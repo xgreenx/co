@@ -424,7 +424,7 @@ fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
     };
     let [a, b, c, d, e, f] = ["A", "B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
     assert_eq!(named()?, [a, b, c, d, e, None]);
-    own("held (until 2099-01-01)")?;
+    own("held (until run 128)")?;
     assert_eq!(desk.piece("dev-row", Ended)?, f);
     Ok(())
 }
@@ -476,7 +476,7 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
     };
     let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
         let roster = Roster::of(desk.store())?;
-        let untaken = desk.co("dev-row").untaken(&roster, desk.store().now())?;
+        let untaken = desk.co("dev-row").untaken(&roster)?;
         let heard = untaken.iter().map(|one| one.heard.len()).sum();
         Ok((untaken.iter().map(|one| one.since).collect(), heard))
     };

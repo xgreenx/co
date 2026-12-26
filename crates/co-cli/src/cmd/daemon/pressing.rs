@@ -8,7 +8,7 @@ use std::{io, slice, thread};
 
 use co_core::daemon::Handler;
 use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors};
+use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::{KeptStaff, Staff};
@@ -49,6 +49,7 @@ pub struct LiveLooks {
     build: Build,
     store: Arc<Store>,
     known: Known,
+    second_look: SecondLook,
     room: Arc<Room>,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
@@ -87,7 +88,7 @@ impl LiveLooks {
 
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
-        Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
+        Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())
     }
 
     /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
@@ -186,6 +187,7 @@ impl Daemon {
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone(),
+            second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
             mirrors: self.mirrors(PRESSED),
         }

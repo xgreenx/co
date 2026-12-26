@@ -778,6 +778,7 @@ impl<'d> Routes<'d> {
             standings: self.standings.clone(),
             github: self.github.clone(),
             config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
             limits: self.limits.clone(),
             room: self.room.clone(),
             built: Provenance::here().commit().map(str::to_owned),

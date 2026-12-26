@@ -4,6 +4,58 @@ What each version changes for a company, and what the company has to do. `co --v
 
 The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
 
+## 0.6.0
+
+**What you have to do**
+
+- **An ask is parked until something that `co` sees come, never for a time:** `co msg park --until` takes a message, a pull
+  request, a row, a question, a release or a run, and refuses a moment or a day. An ask that was parked for a time stands
+  in its member's queue again: answer it, hand it on or name what it waits for.
+
+**What you may add**
+
+- **A build server of your own,** in `server/`: a rented Ubuntu machine that runs each job of a public repository in a
+  throwaway virtual machine without network, with its limits, its images kept fresh, and a door that only hands jobs
+  in. Its README says how to set it up and add a repository.
+- **`wait = "5m"` in `[gate.merge.self]` of `approvals.toml`:** a complete line merges by itself no sooner than that after it
+  was sent and after the last verdict on its request, so that a member can still hold it with `co pr hold`. Without it such
+  a line merges at once.
+- **`asks_steps = true` in `routing.toml`** refuses a new row of a plan without the steps in which it is built, and offers a
+  row without them to nobody: a free one's lead is asked for them once. Write those of the open rows first, with
+  `co plan steps <task>/<row> --body-file -`.
+- **A pin may name a state of `main` between two numbers:** `co version main-1a2b3c4d` brings it live as it does a numbered
+  version, with its checksum and its signed record. The releases of `xgreenx/co` list the states; each stands for a day.
+- **A row and a parked ask can wait for a run of the queue:** `run 128` in the `after` cell, or `co msg park M-… --until "run
+  128"`. Its end offers the row and brings the ask back. An older `co` reads it as the name of a row that no plan has.
+- **A member whose row used up its time is asked what held it up,** and at half of it too while no request is open. The text
+  says how long reviews and queues took, and names `co gripe` for the rest. The owner's holds do not count as time used.
+  Without `times.toml` nobody is asked.
+- **A row closes once it is seen working; whether it still works after days is a later look.** `co remind add 2026-01-31 "<what
+  to see, and the number to compare>" --row T-0001/Menu` holds no row open. From its day on `co` asks the member who wrote it
+  each day, or one of their role once they are gone. `co remind done <id>` ends it with `--seen "<what it showed>"`, or with
+  `--fails "<finding>"`, which the lead of the task hears. `co task show` lists both.
+- **`co page door` says who gets in at the owner's page.** It asks the page's socket as the owner, a stranger and the
+  open internet would, the socket for the internet where the page has an address there, and with `--address` the address too, through the proxy. Each line begins with `ok` or `WRONG`,
+  and it exits 0 where only the owner got in and no data came out.
+
+**Changed**
+
+- **A merge line with `--by-itself` may be sent as soon as its request is ready.** While a review is missing or asks for
+  changes, or after a push, it waits and nobody is told. `wait` in `[gate.merge.self]` gives its author time to read the
+  last review.
+- **A pruned folder's name counts as named wherever folders go on to a program,** also where a `find` starts that program
+  itself. A `find` that shows files alone and starts none keeps its pattern.
+- **`co` works out whom a push concerns,** by the files that each approve names: whoever named a changed file; everybody for a new file and for those in `all_read`; and one reviewer for a file that nobody named, whoever last asked for a change, else a team lead. Each push is written to `watch-told/recalls.jsonl` in the daemon's state. Every reviewer is still called; `enforce_reviews = false` in `build/second-look.toml` calls those alone, and the approves of the others count at the merge.
+- **A row ends while a request that somebody outside the company opened is still open,** where its owner linked that request
+  for no row, only to review it.
+- **An approve stands after a merge of the base with a conflict in it,** where the author changed no line of the pull request to solve it: each line it adds or takes out is the one its reviewer read, at its old place or where the base's own change moved it. Until now each reviewer was asked again.
+- **An approve names the files that bring the pull request back to its reviewer,** as `back` in the findings file: paths, folders (`src/**`) or patterns, `"**"` for every file. `co pr diff` offers the files of the reviewer's own findings and the paths that ask for the role; an approve without a list is refused where `co` calls the reviewers. The list stands in the thread and in `co pr state`. Each reviewer is still called after each push.
+- **An ask has the time of one point in `times.toml`,** from its first read or from the end of its park. At the end of it
+  its member is asked once what holds it up. Larger work gets a row of a plan. Without `times.toml` nobody is asked.
+- **`co pr state` answers at once for an open request** from what the daemon keeps of it, with the time at which GitHub
+  told it, at most five minutes ago. It asks GitHub itself for a draft, for one that ended, and where the daemon does not
+  keep all of it. A merge still reads GitHub.
+
 ## 0.5.0
 
 **What you have to do**

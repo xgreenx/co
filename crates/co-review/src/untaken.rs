@@ -64,9 +64,9 @@ impl Untaken {
 }
 
 impl Company<'_> {
-    /// The rows free at `now` that somebody heard of and nobody took since.
-    pub fn untaken(&self, roster: &Roster, now: Timestamp) -> Result<Vec<Untaken>, CompanyError> {
-        let board = self.board(roster, now)?;
+    /// The free rows that somebody heard of and nobody took since.
+    pub fn untaken(&self, roster: &Roster) -> Result<Vec<Untaken>, CompanyError> {
+        let board = self.board(roster)?;
         Ok(board
             .vacant()
             .filter_map(|(task, row)| Untaken::of(task, row))

@@ -1662,28 +1662,6 @@ fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
     );
 }
 
-/// Break: print nothing of a row's day, and a lead learns that a date it wrote rings nobody only by missing it.
-#[test]
-fn a_plan_write_prints_which_due_days_ring() {
-    let case = Case::new();
-    case.daemon();
-    let held = case
-        .folder
-        .store()
-        .text(&case.task, TaskFile::Plan)
-        .expect("the held plan");
-    let base = case.saved("base.md", &held);
-    let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", &base];
-    let plan = PLAN.replace("A. the docs", "A. the docs, due 2026-12-01, then due 9999-01-01");
-    let ran = case.co("manager", &args, &plan);
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let said = format!(
-        "\n{0}: A never rings on 2026-12-01: the day is not after today\n{0}: A rings on 9999-01-01\n",
-        case.task
-    );
-    assert!(ran.out.contains(&said), "{}", ran.out);
-}
-
 /// Breaks: print the route without the roles that agree it, and the manager does not learn whom to ask; parse an
 /// unknown step as some other step, and the task moves where nobody asked.
 #[test]

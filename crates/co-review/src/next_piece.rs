@@ -227,7 +227,7 @@ impl Company<'_> {
         if self.awaiting_fresh(&roster)?.contains_key(&member.session) {
             return Ok(None);
         }
-        let board = self.board(&roster, now)?;
+        let board = self.board(&roster)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named.iter().filter(|one| one.member == member.session).collect();
         let mut own = board.to_start(member);
