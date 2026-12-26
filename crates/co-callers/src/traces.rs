@@ -27,6 +27,9 @@ pub struct Traces {
     pub index: Sha,
     /// How many commits the change's base holds that the index does not know.
     pub behind: u32,
+    /// What is missing from the index, a sentence each.
+    #[serde(default)]
+    pub gaps: Vec<String>,
     /// What lies on a way, and each changed name.
     items: Vec<Node>,
     /// Who names whom.
@@ -118,6 +121,7 @@ impl Traces {
             head,
             index,
             behind,
+            gaps: above.gaps(),
             calls: links.collect(),
             items: kept
                 .iter()

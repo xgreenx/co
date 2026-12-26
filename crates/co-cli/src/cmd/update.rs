@@ -225,12 +225,12 @@ impl Only {
             Only::Try { program, github } => {
                 let at = |path: &Path, e: &io::Error| Refusal::new(format!("{}: {e}", path.display()));
                 let program = path::absolute(&program).map_err(|e| at(&program, &e))?;
-                let mut trial = Trial::at(ctx.company.home()?.clone());
+                let mut trial = Trial::at(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
                 if let Some(github) = github {
                     trial.github = fs::read_to_string(&github).map_err(|e| at(&github, &e))?;
                 }
-                trial.run(&program)?;
-                Ok(format!("{} passed its trial\n", program.display()))
+                let passed = trial.run(&program)?;
+                Ok(format!("{} passed its trial and {passed}\n", program.display()))
             }
         }
     }
@@ -450,15 +450,19 @@ impl Update<'_> {
             let mut unsettled = Vec::new();
             for job in Job::ALL {
                 match job.unsettled(&bin, now) {
-                    Some(Read::AsItRuns) if self.taken(&tree, out, err)? => {}
-                    Some(_) => unsettled.push(job),
+                    Some(job) if job.read == Read::AsItRuns && self.taken(&tree, out, err)? => {}
+                    Some(job) => unsettled.push(job),
                     None => {}
                 }
             }
             if !unsettled.is_empty() {
-                Update::mark(&bin, &tree, &unsettled)?;
-                let jobs: Vec<String> = unsettled.iter().map(Job::to_string).collect();
-                writeln!(out, "co update: the settings {} read changed", jobs.join(", ")).ok();
+                let jobs: Vec<Job> = unsettled.iter().map(|unsettled| unsettled.job).collect();
+                Update::mark(&bin, &tree, &jobs)?;
+                let named: Vec<String> = jobs.iter().map(Job::to_string).collect();
+                writeln!(out, "co update: the settings {} read changed", named.join(", ")).ok();
+                for why in &unsettled {
+                    writeln!(out, "co update: {why}").ok();
+                }
             }
         }
         self.hooks(&binary, err);
