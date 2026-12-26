@@ -40,17 +40,14 @@ impl Git<'_> {
     fn run(&self, words: &[&str], input: &str, more: Option<(&str, &OsStr)>) -> Result<Done, Stays> {
         let mut env = Env::current().real().for_repo();
         env.0.extend(more.map(|(name, value)| (name.into(), value.into())));
-        let argv = [
-            "git",
+        let settings = [
             "--no-replace-objects",
             "-c",
             "color.ui=false",
             "-c",
             "core.quotePath=false",
-        ]
-        .iter()
-        .chain(words);
-        let command = Command::new(argv.map(|word| (*word).to_owned()), DEADLINE);
+        ];
+        let command = Command::git(settings.iter().chain(words), DEADLINE);
         let done = self.runner.run(&command.cwd(self.clone).env(env).input(input));
         done.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
     }

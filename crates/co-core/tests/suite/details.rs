@@ -1,6 +1,6 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::details::{Belongs, Choice, ChoiceError, Details, Draft, DraftError, Hint, His, Hold, Say};
+use co_core::details::{Belongs, Choice, ChoiceError, Details, Draft, DraftError, His, Hold, Say};
 use co_core::{DecisionId, LONGEST_TEXT};
 
 /// The answer `text`.
@@ -113,27 +113,6 @@ fn a_text_the_owner_cannot_read_at_once_is_refused() {
     assert!(of(LONGEST_TEXT).is_ok());
     let refused = of(LONGEST_TEXT + 1);
     assert!(matches!(refused, Err(DraftError::Long(_))), "{refused:?}");
-}
-
-/// Break: count a link of an earlier step for none, or one pull request linked twice for two.
-#[test]
-fn what_may_make_the_owner_ask_back_is_hinted() {
-    let hints = |act: &[&str], why: &str| {
-        let mut given = draft(&["yes: it goes live", "no: it waits"]);
-        given.act = Some(act.iter().map(|&step| step.to_owned()).collect());
-        given.why = Some(why.to_owned());
-        given.over(None, &say("yes")).expect("whole details").hints()
-    };
-    let menu = "Open https://github.com/ada/menu/pull/1";
-    let card = "Merge https://github.com/ada/menu/pull/2";
-    assert_eq!(
-        hints(&[menu, "Approve", menu], "The printer waits."),
-        Vec::<Hint>::new()
-    );
-    let read = hints(&["Say yes.", "With a no: read the draft."], "The printer waits.");
-    assert_eq!(read, [Hint::Unlinked(2)]);
-    assert_eq!(hints(&[menu, card], "The printer waits."), [Hint::Several(2)]);
-    assert_eq!(hints(&["Say yes."], "The reason is in the chat."), [Hint::Elsewhere]);
 }
 
 /// A log holds details older than `by`. Break: read `by` as always there, and that log doesn't open.

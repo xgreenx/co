@@ -377,8 +377,7 @@ impl Checkout {
 
 impl Ancestry for Checkout {
     fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
-        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-        let command = Command::new(argv, GIT_DEADLINE)
+        let command = Command::git(args, GIT_DEADLINE)
             .cwd(&self.path)
             .env(Env::current().real().for_repo());
         System::default().run(&command)
