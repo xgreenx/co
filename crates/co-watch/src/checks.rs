@@ -283,7 +283,8 @@ impl<R> Checks<R> {
             | Work::DaemonCost(_)
             | Work::RolePin(_)
             | Work::McpServer(_)
-            | Work::DeployedImage(_) => true,
+            | Work::DeployedImage(_)
+            | Work::SameCopy(_) => true,
         }
     }
 }
