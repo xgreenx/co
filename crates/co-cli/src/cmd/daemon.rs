@@ -64,6 +64,7 @@ use co_core::{
     SessionRecords, System, SystemClock, Wakes,
 };
 use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, TellsCompares, Work};
+use co_lints::Reader;
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -129,6 +130,7 @@ use sessions::AwsSessions;
 use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
+use crate::cmd::lints::FreeFunctionsArgs;
 use crate::cmd::msg::Print;
 use crate::cmd::update::Job;
 use crate::unwound::Unwound;
@@ -499,6 +501,11 @@ impl Daemon {
         } else {
             store
         });
+        let own = env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let reader = Reader {
+            program: vec![own.display().to_string(), FreeFunctionsArgs::NAME.to_owned()],
+            runner: Arc::new(System::default()),
+        };
         let state = home.state_dir(&id);
         let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
@@ -516,7 +523,7 @@ impl Daemon {
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
-            linter: Linter { copies },
+            linter: Linter { copies, reader },
             refused,
             asked,
             carry: Arc::new(carry),

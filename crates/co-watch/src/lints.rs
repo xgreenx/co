@@ -10,7 +10,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{PullRequestRef, Repo, RunError, Sha, System};
 use co_github::github::pull_request::PullRequest;
 use co_github::{Answers, Copies, GitHub, GitHubError};
-use co_lints::{Added, Edited};
+use co_lints::{Added, Edited, ReadError, Reader};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
@@ -26,10 +26,12 @@ const EVERY: Duration = Duration::from_secs(60);
 const RUST: &str = ".rs";
 
 /// Reads what a request adds.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Linter {
     /// The daemon's copies in which commits are compared.
     pub copies: Arc<Copies>,
+    /// Parses them: a text can end the process that does.
+    pub reader: Reader,
 }
 
 /// Why nothing is said of a request.
@@ -41,12 +43,15 @@ pub enum LintError {
     /// git did not give the files.
     #[error(transparent)]
     Run(#[from] RunError),
+    /// The files were not parsed.
+    #[error(transparent)]
+    Read(#[from] ReadError),
 }
 
 impl Linter {
     /// The free functions that `head` adds to `repo` since it left `base`.
     pub fn added(&self, repo: &Repo, base: &Sha, head: &Sha) -> Result<Added, LintError> {
-        let read = self.copies.reading(repo, (base, head), |clone, start, compare| {
+        self.copies.reading(repo, (base, head), |clone, start, compare| {
             let rust = compare.files.iter().filter(|file| file.filename.ends_with(RUST));
             let sides: Vec<(&str, &str)> = rust
                 .map(|file| {
@@ -70,9 +75,8 @@ impl Linter {
                     after: after.get(*new).map(String::as_str),
                 })
                 .collect();
-            Ok::<_, RunError>(Added::by(&edited))
-        })?;
-        Ok(read?)
+            Ok::<_, LintError>(self.reader.added(&edited)?)
+        })?
     }
 }
 
@@ -88,8 +92,7 @@ pub struct LintAsk {
 }
 
 impl LintAsk {
-    /// That of `pr`; none where its base was not read, and for a stranger's, whose text the daemon does not parse: one
-    /// nested deep enough ends the process that does.
+    /// That of `pr`; none where its base was not read, and for a stranger's, whose text is not parsed.
     pub fn of(pr: &PullRequest) -> Option<LintAsk> {
         let base = pr.base_sha.clone().filter(|_| !pr.outside())?;
         Some(LintAsk {
@@ -180,7 +183,8 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         self.unread.then(|| now + RETRY)
     }
 
-    /// A head that can't be read keeps none of the others back, and is read at a later pass.
+    /// A head that can't be read keeps none of the others back, and is read at a later pass. A stranger's is not read, as
+    /// for [`LintAsk::of`].
     fn pass(&mut self, told: &mut LintsTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
         self.unread = false;
         let repos = self.reviewed.repositories();
@@ -188,7 +192,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let Some(open) = known.filter(|_| !repos.is_empty()) else {
             return Ok(Vec::new());
         };
-        let mut due: Vec<UnderReview> = open.into_iter().flatten().collect();
+        let mut due: Vec<UnderReview> = open.into_iter().flatten().filter(|request| request.ours).collect();
         let links: Vec<String> = due.iter().map(|request| request.pr.to_string()).collect();
         told.0.retain(|link, _| links.contains(link));
         due.retain(|request| told.0.get(&request.pr.to_string()) != Some(&request.head));

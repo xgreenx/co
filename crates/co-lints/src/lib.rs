@@ -10,11 +10,13 @@
     clippy::unwrap_used
 )]
 
+mod apart;
 mod change;
 mod free;
 mod standing;
 mod taken;
 
+pub use apart::{ReadError, Reader, Sides};
 pub use change::{Added, Edited};
 pub use free::{Free, NotRust};
 pub use standing::{Judged, OnGitHub, Standing, Unread};

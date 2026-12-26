@@ -1,6 +1,8 @@
 //! What a change adds, told by its two sides.
 
-use co_lints::{Added, Edited};
+use co_lints::Edited;
+
+use crate::apart::Scripted;
 
 /// The functions that the change of `files` adds, each as `file: name on Type`; each file is its path and its two texts.
 fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
@@ -8,7 +10,7 @@ fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
         .iter()
         .map(|&(path, before, after)| Edited { path, before, after })
         .collect();
-    let added = Added::by(&files);
+    let added = Scripted::reader().added(&files).expect("they are read");
     let new = added.new.iter();
     new.map(|(path, free)| format!("{path}: {} on {}", free.name, free.on))
         .collect()
@@ -58,11 +60,13 @@ fn a_second_copy_of_a_function_is_new() {
 #[test]
 fn a_file_that_does_not_read_is_told_and_adds_nothing() {
     assert_eq!(added(&[("a.rs", Some("fn ("), Some("fn old(row: &Row) {}"))]), [""; 0]);
-    let broken = Added::by(&[Edited {
-        path: "a.rs",
-        before: None,
-        after: Some("fn ("),
-    }]);
+    let broken = Scripted::reader()
+        .added(&[Edited {
+            path: "a.rs",
+            before: None,
+            after: Some("fn ("),
+        }])
+        .expect("it is read");
     assert!(broken.new.is_empty());
     assert!(
         broken
@@ -75,11 +79,13 @@ fn a_file_that_does_not_read_is_told_and_adds_nothing() {
 /// Break: name a way to leave the function as it is.
 #[test]
 fn what_is_told_names_the_place_the_type_and_what_to_do() {
-    let added = Added::by(&[Edited {
-        path: "src/a.rs",
-        before: None,
-        after: Some("\nfn next(row: &Row) {}"),
-    }]);
+    let added = Scripted::reader()
+        .added(&[Edited {
+            path: "src/a.rs",
+            before: None,
+            after: Some("\nfn next(row: &Row) {}"),
+        }])
+        .expect("it is read");
     assert_eq!(
         added.to_string(),
         "- src/a.rs:2: fn next belongs on Row: make it a method, or a trait's where the type is another crate's\n"

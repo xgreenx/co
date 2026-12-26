@@ -117,6 +117,12 @@ impl<'lock> Command<'lock> {
         &self.argv
     }
 
+    /// What it gets on standard input; empty where it gets nothing.
+    #[cfg(feature = "test-helpers")]
+    pub fn given(&self) -> &[u8] {
+        self.input.as_ref().map_or(&[], |Input(input)| input)
+    }
+
     /// The same command with `argv` in place of its own.
     #[cfg(feature = "test-helpers")]
     pub fn with_argv(mut self, argv: impl IntoIterator<Item = String>) -> Command<'lock> {

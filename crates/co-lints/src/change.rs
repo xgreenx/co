@@ -1,6 +1,7 @@
 //! The free functions that a change adds, told by its own two sides: a repository needs no list for it.
 
-use crate::free::{Free, NotRust};
+use crate::apart::Sides;
+use crate::free::Free;
 use crate::standing::MEND;
 use std::fmt;
 
@@ -20,23 +21,28 @@ pub struct Edited<'c> {
 pub struct Added {
     /// The free functions that belong on a type and stood nowhere in the changed files before, each with its file.
     pub new: Vec<(String, Free)>,
-    /// The files that do not read as Rust after the change; nothing is said of their functions.
-    pub unread: Vec<(String, NotRust)>,
+    /// The files that do not read as Rust after the change, each with why; nothing is said of their functions.
+    pub unread: Vec<(String, String)>,
 }
 
 impl Added {
-    /// What the change of `files` adds. A function that stood in the same file by its name, or in any of them by its name
-    /// and its type, is not new: it was edited or moved.
-    pub fn by(files: &[Edited<'_>]) -> Added {
+    /// What a change adds by the `files` it touches, each with its path; without its sides where it ended who read it. A
+    /// function that stood in the same file by its name, or in any of them by its name and its type, is not new: it was
+    /// edited or moved.
+    pub(crate) fn by<'p>(files: impl Iterator<Item = (&'p str, Option<Sides>)>) -> Added {
         let mut added = Added::default();
         let mut stood = Vec::new();
         let mut new = Vec::new();
-        for file in files {
-            let before = file.before.map_or_else(|| Ok(Vec::new()), Free::of);
+        for (path, sides) in files {
+            let Some(Sides { before, after }) = sides else {
+                let why = "it nests too deep or takes too long".to_owned();
+                added.unread.push((path.to_owned(), why));
+                continue;
+            };
             // What a file held that did not read is not known, so nothing in it is called new.
-            let Ok(before) = before else { continue };
+            let Some(before) = before else { continue };
             let mut before: Vec<Option<Free>> = before.into_iter().map(Some).collect();
-            match file.after.map_or_else(|| Ok(Vec::new()), Free::of) {
+            match after {
                 Ok(after) => new.extend(after.into_iter().filter_map(|free| {
                     let same = |one: &&mut Option<Free>| one.as_ref().is_some_and(|one| one.name == free.name);
                     match before.iter_mut().find(same) {
@@ -44,10 +50,10 @@ impl Added {
                             *one = None;
                             None
                         }
-                        None => Some((file.path.to_owned(), free)),
+                        None => Some((path.to_owned(), free)),
                     }
                 })),
-                Err(error) => added.unread.push((file.path.to_owned(), error)),
+                Err(why) => added.unread.push((path.to_owned(), why)),
             }
             stood.extend(before.into_iter().flatten());
         }
@@ -73,6 +79,6 @@ impl fmt::Display for Added {
         }
         self.unread
             .iter()
-            .try_for_each(|(path, error)| writeln!(f, "- {path} does not read, so nothing is said of it: {error}"))
+            .try_for_each(|(path, why)| writeln!(f, "- {path} does not read, so nothing is said of it: {why}"))
     }
 }

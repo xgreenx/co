@@ -1078,6 +1078,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update duties co",
                 "update try co",
                 "commands",
+                "free-functions",
                 "settings",
                 "settings acts folder",
                 "settings check folder",

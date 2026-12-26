@@ -133,6 +133,7 @@ impl Desk {
             pr: self.pr(),
             head: head.clone(),
             base: "main".to_owned(),
+            ours: true,
         });
         let (news, heard) = IndexNews::of();
         news.hear(&Desk::event("o/r", "callers.yml", false));

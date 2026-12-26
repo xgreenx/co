@@ -384,6 +384,7 @@ impl Told {
             pr: pr.clone(),
             head: ci.head.clone(),
             base: ci.base.clone(),
+            ours: ci.opener.opened_by_us(),
         });
         Some(told.collect())
     }

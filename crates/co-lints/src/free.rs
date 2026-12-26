@@ -1,6 +1,7 @@
 //! The free functions of a file whose first parameter is an object.
 
 use crate::taken::Taken;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use syn::visit::{self, Visit};
 use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMod, Pat, Signature};
@@ -27,7 +28,7 @@ const KNOWN: [&str; 16] = [
 ];
 
 /// A free function that belongs on the type of its first parameter.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Free {
     /// Its line in the file, from 1.
     pub line: usize,

@@ -27,7 +27,7 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
-    mod lints;
+    pub mod lints;
     pub mod listening;
     pub mod lock;
     pub mod memory;
@@ -87,11 +87,12 @@ use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, aws::AwsArgs, callers::CallersArgs, claude::ClaudeArgs,
     company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs,
-    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs,
-    names::NamesArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs,
-    run::RunCommand, run::start::StartCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
-    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs,
-    update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, lints::FreeFunctionsArgs, lock::LockArgs,
+    memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
+    question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand, self_merge::SelfMergeCommand,
+    settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs,
+    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs,
+    watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -1036,6 +1037,10 @@ pub enum Area {
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
+    /// The free functions of the Rust files on standard input, before and after a change, a line for each file: the daemon
+    /// starts it, since a text that nests deep enough ends whoever parses it.
+    #[command(hide = true)]
+    FreeFunctions(FreeFunctionsArgs),
     /// The settings the services read at their start, each read as they read it, which
     /// `co update` asks before a restart.
     #[command(hide = true)]
@@ -1109,6 +1114,7 @@ impl Command for Area {
             Area::Lock(args) => args.queue(),
             Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
+            Area::FreeFunctions(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
@@ -1167,6 +1173,7 @@ impl Command for Area {
             Area::Lock(args) => checked.hand(ctx, args),
             Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
+            Area::FreeFunctions(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),

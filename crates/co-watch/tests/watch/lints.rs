@@ -7,10 +7,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Serves as _;
-use co_core::{PrState, Repo, Sha};
+use co_core::{Command, CommandRunner, Done, PrState, Repo, RunError, Sha};
 use co_fixtures::github::{FakeGitHub, Repo as _, TRUNK};
 use co_fixtures::tasks::{REPO, URL, commit_id};
 use co_github::{Copies, FetchLogin, Mirrors, PullRequest, Source};
+use co_lints::{Reader, Sides};
 use co_messages::members::KeptStaff;
 use co_watch::callersindex::{Reviewed, UnderReview};
 use co_watch::duty::{Duty as _, Tell};
@@ -18,6 +19,23 @@ use co_watch::lints::{LintAsk, Linted, Linter, Lints, LintsTold};
 use jiff::Timestamp;
 
 use crate::duties::Desk;
+
+/// Reads the files in this process, as the program of a [`Reader`] does in its own.
+struct Here;
+
+impl CommandRunner for Here {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let mut stdout = Vec::new();
+        Sides::answer(command.given(), &mut stdout).expect("the files read");
+        Ok(Done {
+            program: "here".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout,
+            stderr: Vec::new(),
+        })
+    }
+}
 
 /// The requests under review; none while they are not known.
 #[derive(Default)]
@@ -80,6 +98,7 @@ impl Case {
             pr: URL.parse().expect("a pull request"),
             head: head.clone(),
             base: TRUNK.to_owned(),
+            ours: true,
         }]);
         head
     }
@@ -94,6 +113,10 @@ impl Case {
                     login: FetchLogin::Nobody,
                 },
             })),
+            reader: Reader {
+                program: vec!["here".to_owned()],
+                runner: Arc::new(Here),
+            },
         }
     }
 
@@ -203,7 +226,19 @@ fn a_head_that_can_not_be_read_is_read_later() {
     assert_eq!(case.pass(&head).0.len(), 1);
 }
 
-/// Break: read a stranger's request too, whose text can end the process that parses it.
+/// Break: read each request under review whose branch is the repository's own, whoever opened it.
+#[test]
+fn a_stranger_s_request_from_the_repository_s_own_branch_is_passed_over() {
+    let mut case = Case::new();
+    let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
+    let mut open = case.open.0.lock().expect("the requests");
+    open.iter_mut().flatten().for_each(|request| request.ours = false);
+    drop(open);
+    assert_eq!(case.pass(&head), (Vec::new(), false));
+    assert_eq!(case.told, LintsTold::default(), "it was not read");
+}
+
+/// Break: read a stranger's request too.
 #[test]
 fn a_stranger_s_request_is_not_read() {
     let of = |login: &str, bot| {

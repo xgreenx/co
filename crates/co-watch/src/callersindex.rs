@@ -42,6 +42,8 @@ pub struct UnderReview {
     pub head: Sha,
     /// The branch it goes into.
     pub base: String,
+    /// Whether the company opened it: a stranger who may write opens one from a branch of the repository's own too.
+    pub ours: bool,
 }
 
 /// Tells the requests under review.
