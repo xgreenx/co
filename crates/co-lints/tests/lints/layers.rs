@@ -390,6 +390,25 @@ impl Workspace {
         &given[..end.unwrap_or(given.len())]
     }
 
+    /// Each line of a crate's source that switches a repository's hooks or programs off by itself.
+    fn own_switches(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            found.extend(self.lines_where(package, |line| {
+                [
+                    "\"core.hooksPath=/",
+                    "\"core.fsmonitor=",
+                    "\"--attr-source=",
+                ]
+                .iter()
+                .any(|switch| line.contains(switch))
+            })?);
+        }
+        let shared = "crates/co-core/src/process/run.rs:";
+        found.retain(|line| !line.starts_with(shared));
+        Ok(found)
+    }
+
     /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
     fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
@@ -572,5 +591,12 @@ fn a_test_in_a_library_without_a_test_program_is_named() -> Result<(), Box<dyn E
     )?;
     let workspace = Workspace::at(&root.path().join("Cargo.toml"))?;
     assert_eq!(workspace.unrun_tests()?, ["a/src/parts/mod.rs:1"]);
+    Ok(())
+}
+
+/// `co_core::Command::STEADY` holds the switches, and `steady_git` runs with them. Break: write one beside a call of git.
+#[test]
+fn the_switches_of_a_steady_git_stand_in_one_list() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.own_switches()?, Vec::<String>::new());
     Ok(())
 }

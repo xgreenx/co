@@ -8,10 +8,8 @@ use crate::github::pull_request::{
 };
 
 /// git's call for the files between two commits. What a setting could change is said here.
-pub(crate) const DIFF: [&str; 17] = [
+pub(crate) const DIFF: [&str; 15] = [
     "--no-replace-objects",
-    "-c",
-    "core.hooksPath=/dev/null",
     "diff-tree",
     "-r",
     "-z",

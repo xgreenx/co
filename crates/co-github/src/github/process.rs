@@ -24,6 +24,8 @@ pub(crate) const DEADLINE: Duration = Duration::from_secs(20);
 /// A program `co` reads through, each call bounded by its deadline.
 pub(crate) struct Tool {
     program: PathBuf,
+    /// What stands before the words of each call.
+    lead: &'static [&'static str],
     pub(crate) env: Env,
     pub(crate) process: System,
     deadline: Duration,
@@ -34,6 +36,7 @@ impl Tool {
     pub(crate) fn new(program: impl Into<PathBuf>) -> Tool {
         Tool {
             program: program.into(),
+            lead: &[],
             env: Env::current().real(),
             process: System::default(),
             deadline: DEADLINE,
@@ -49,10 +52,12 @@ impl Tool {
         }
     }
 
-    /// git under the settings of the repository it runs in alone ([`Env::own_git`]).
+    /// git under the settings of the repository it runs in alone ([`Env::own_git`]), but for those that
+    /// [`Command::STEADY`] switches off.
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");
         Tool {
+            lead: &Command::STEADY,
             env: git.env.own_git(),
             ..git
         }
@@ -66,7 +71,8 @@ impl Tool {
     /// `program <args>` on the PATH without the company's shims, which would judge co's own calls again.
     pub(crate) fn command(&self, args: &[&str]) -> Command<'_> {
         let program = self.program.to_string_lossy().into_owned();
-        let argv = iter::once(program).chain(args.iter().map(|a| (*a).to_owned()));
+        let argv = iter::once(program)
+            .chain(self.lead.iter().chain(args).map(|a| (*a).to_owned()));
         Command::new(argv, self.deadline).env(self.env.clone())
     }
 }

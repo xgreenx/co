@@ -23,17 +23,6 @@ const PROFILE: &str = r#"(version 1)(allow default)
 /// What [`SANDBOX`] ends with where it starts no program, as inside a sandbox of its caller's own. Git never does.
 pub const UNSTARTED: i32 = 71;
 
-/// The settings of a clone that name a program, switched off, and its attributes, by which a file names one.
-const UNLED: [&str; 7] = [
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "-c",
-    "core.attributesFile=/dev/null",
-    "--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904",
-];
-
 /// A clone whose files and settings others write.
 #[derive(Clone, Copy)]
 pub struct OthersClone<'a> {
@@ -82,7 +71,7 @@ impl<'a> OthersClone<'a> {
             .into_owned();
         let param = format!("GIT={git}");
         let lead = [SANDBOX, "-D", &param, "-p", PROFILE, &git];
-        let argv = [&lead[..], &UNLED, args].concat();
+        let argv = [&lead[..], &Command::STEADY, args].concat();
         let command = Command::new(argv.into_iter().map(str::to_owned), self.deadline);
         let unread = |why: String| RunError::Unread {
             clone: self.top.to_path_buf(),
