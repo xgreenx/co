@@ -202,8 +202,8 @@ impl Tasks for Write<'_> {
 
     /// The task as the store keeps it; read through this write where it changed it.
     fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
-        let own = |path: &str| path.split('/').next() == Some(task_id);
-        match self.changed_paths().any(|path| own(path)) {
+        let mut changed = self.changed_paths().filter_map(|path| path.split('/').next());
+        match changed.any(|task| task == task_id) {
             true => self.load(task_id).map(Arc::new),
             false => self.store.shared(task_id),
         }
