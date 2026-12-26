@@ -26,6 +26,7 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::untaken::LeftFree;
 use co_cli::cmd::offer::LiveOffers;
+use co_cli::piped::Piped;
 use co_cli::{Command as _, Context};
 use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};

@@ -198,20 +198,17 @@ impl Next {
         }
     }
 
-    /// Whether it leaves the row's member something to write: a draft does while one of its `steps` before the merge is
-    /// open, and else waits as a request that is ready does.
-    pub fn writes(&self, steps: Option<&Steps>) -> bool {
+    /// Whether it leaves the member of a row with these `requests` something to write. A draft among them does, whatever
+    /// another waits for, until each of the row's `steps` before the merge is done; one of a row without steps does until
+    /// it is ready.
+    pub fn writes(&self, requests: &[RowRequest], steps: Option<&Steps>) -> bool {
         match self {
             Next::Begin(_) | Next::Write | Next::Build(_) | Next::Mend | Next::Answer => true,
-            Next::Finish => steps.and_then(Steps::to_write).is_some(),
-            Next::Lift(_)
-            | Next::Come(_)
-            | Next::Approve(_)
-            | Next::Check
-            | Next::Merge
-            | Next::Serve
-            | Next::Confirm
-            | Next::Look => false,
+            Next::Lift(_) | Next::Come(_) => false,
+            Next::Finish | Next::Approve(_) | Next::Check | Next::Merge | Next::Serve | Next::Confirm | Next::Look => {
+                requests.iter().any(|one| one.stands == Requested::Draft)
+                    && steps.is_none_or(|steps| steps.to_write().is_some())
+            }
         }
     }
 

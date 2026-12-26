@@ -4,8 +4,10 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use co_core::Paused;
-use co_review::plan::HandFile;
+use co_core::{Paused, TakeSaid};
+use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
+use co_review::wanted::Wanted;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
@@ -438,5 +440,48 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
         ("Till", "Pay", "only dev-8"),
         ("Basket", "Buy", "only dev-9"),
     ]))?;
+    Ok(())
+}
+
+/// Whoever has a piece in work takes a part that was split off it since, and no other row of its feature. Breaks: go by the
+/// feature alone; or by the last plan that named the row, where one that stood there before counts as new.
+#[test]
+fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
+    let desk = Desk::open()?.asking_split();
+    desk.hire("dev-9", "developer", "claude")?;
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
+    let row = |id: &str, owner: &str| format!("| {id} | Buy | {owner} | 1 | open |\n");
+    let write = |rows: &[String]| -> Outcome {
+        let head = "| row | feature | owner | points | state |\n|---|---|---|---|---|\n";
+        let text = format!("{head}{}", rows.concat());
+        let rewrite = Rewrite {
+            split: SplitAnswer::Owed,
+            ..desk.rewrite(HandFile::Plan, &text, None)
+        };
+        desk.co("manager").plan(&rewrite)?;
+        Ok(())
+    };
+    let take = |row: &str| {
+        let wanted = Wanted {
+            rows: vec![row.to_owned()],
+            said: TakeSaid {
+                alone: Some("the test's".to_owned()),
+                ..TakeSaid::default()
+            },
+        };
+        desk.co("dev-9")
+            .take(desk.id(), wanted)
+            .map(|took| took.row.id().to_owned())
+    };
+    let free = |id: &str| row(id, "free (developer)");
+    write(&[free("Cart"), free("Till")])?;
+    assert_eq!(take("Cart")?, "Cart");
+    let taken = row("Cart", "dev-9 (took; was free (developer))");
+    write(&[taken, free("Till"), free("Basket")])?;
+
+    let refused = take("Till").err().map(|why| why.to_string()).unwrap_or_default();
+    assert!(refused.contains("Cart in work"), "{refused}");
+    assert_eq!(take("Basket")?, "Basket");
     Ok(())
 }

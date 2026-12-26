@@ -11,13 +11,13 @@ use co_review::allowance::InWork;
 use co_review::at_work::{AtRest, SENT_BACK};
 use co_review::company::Company;
 use co_review::free::FreeRow;
-use co_review::last_row::Turn;
+use co_review::last_row::{MembersNow, Turn};
 use co_review::plan::Freed;
 use co_review::untaken::Untaken;
 use co_store::Row;
 use co_store::called::{self, called};
 use co_store::roster::{Member, Roster};
-use co_store::store::{ReadStore, Store};
+use co_store::store::Store;
 use co_watch::duty::Tell;
 use co_watch::resolved::{Offer, Offering, Vacancy};
 use co_watch::ring::{Cuts, Processes as _};
@@ -102,14 +102,10 @@ pub struct Idle<'m> {
 }
 
 impl<'m> Idle<'m> {
-    /// Those of `roster` by the open tasks of `co`, and by the sessions and the cuts that `machine` reads. Where the
-    /// sessions do not read, each member with a row to work on counts as at work.
-    pub fn of<S: AsRef<ReadStore>>(
-        co: &Company<'_, S>,
-        roster: &Roster,
-        machine: &'m Machine,
-    ) -> Result<Idle<'m>, Refusal> {
-        let in_work = co.busy(roster)?;
+    /// The members but those that `machine` reads at work or stopped, of those with something `in_work`, and those that
+    /// begin an empty conversation first, whose sessions are `fresh`. Where the sessions do not read, each member with a
+    /// row to work on counts as at work.
+    fn of(in_work: BTreeMap<String, InWork>, fresh: impl Iterator<Item = String>, machine: &'m Machine) -> Idle<'m> {
         let mut busy: BTreeSet<String> = in_work.keys().cloned().collect();
         if !busy.is_empty() {
             match machine.records() {
@@ -120,12 +116,12 @@ impl<'m> Idle<'m> {
                 Err(error) => tracing::warn!(%error, "the offers count each member with an open row as at work"),
             }
         }
-        busy.extend(co.awaiting_fresh(roster)?.into_keys());
-        Ok(Idle {
+        busy.extend(fresh);
+        Idle {
             in_work,
             busy,
             cuts: machine.cuts(),
-        })
+        }
     }
 
     /// Whether an offer reaches `member`.
@@ -159,13 +155,14 @@ impl Offering for LiveOffers {
         let roster = Roster::of(&**store)?;
         let limits = self.build.limits()?;
         let mut company = self.looks.company();
+        let MembersNow { busy, turns, rest } = company.members_now(&roster)?;
         let mut round = Round {
-            idle: Idle::of(&company, &roster, &self.machine)?,
-            turns: company.turns(&roster)?,
+            idle: Idle::of(busy, company.awaiting_fresh(&roster)?.into_keys(), &self.machine),
+            turns,
             first: BTreeSet::new(),
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
-            rest: company.at_rest(&roster)?,
+            rest,
         };
         let offers = rows
             .iter()
