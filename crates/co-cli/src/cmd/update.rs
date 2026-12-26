@@ -120,6 +120,10 @@ pub enum Only {
     Try {
         /// The program, such as bin/co of a checkout.
         program: PathBuf,
+        /// What answers it for GitHub: `crates/co-cli/src/cmd/update/trial/gh.sh` of another version, by which that version
+        /// tries the program. This version's own without it.
+        #[arg(long, value_name = "FILE")]
+        github: Option<PathBuf>,
     },
 }
 
@@ -217,10 +221,13 @@ impl Only {
                     _ => Err(Refusal::of(rehearsed)),
                 }
             }
-            Only::Try { program } => {
-                let program =
-                    path::absolute(&program).map_err(|e| Refusal::new(format!("{}: {e}", program.display())))?;
-                let trial = Trial::of(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
+            Only::Try { program, github } => {
+                let at = |path: &Path, e: &io::Error| Refusal::new(format!("{}: {e}", path.display()));
+                let program = path::absolute(&program).map_err(|e| at(&program, &e))?;
+                let mut trial = Trial::at(ctx.company.home()?.clone(), &ctx.company.main_checkout()?);
+                if let Some(github) = github {
+                    trial.github = fs::read_to_string(&github).map_err(|e| at(&github, &e))?;
+                }
                 let passed = trial.run(&program)?;
                 Ok(format!("{} passed its trial and {passed}\n", program.display()))
             }

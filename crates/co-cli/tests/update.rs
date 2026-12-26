@@ -4074,7 +4074,7 @@ impl Tries for Versions {
         self.tried.lock().whole().push(program.to_owned());
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(Passed { records: Some(3) }),
+            false => Ok(Passed::Read(3)),
         }
     }
 }
@@ -4951,10 +4951,6 @@ fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the daemon names its callers by macOS's LOCAL_PEERTOKEN and answers no one it cannot name"
-)]
 fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words() {
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");

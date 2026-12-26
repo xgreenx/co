@@ -200,7 +200,7 @@ impl Company<'_> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let (faults, said) = match Copy::lay(self, program, &folder)?.faults(self.pace) {
+        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?.faults(self.pace) {
             Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
             Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
             Err(Broken::Rehearsal(why)) => return Err(why),
@@ -217,6 +217,11 @@ impl Company<'_> {
     }
 }
 
+/// The tables of the checkout that holds `program` in its `bin`.
+fn tables(program: &Path) -> PathBuf {
+    program.parent().and_then(Path::parent).unwrap_or(program).join(BUILT)
+}
+
 /// A store of made-up content, over which a version reads what the one before it keeps.
 pub struct Handover<'a> {
     /// The home of whoever tries the version.
@@ -228,26 +233,40 @@ pub struct Handover<'a> {
 }
 
 impl Handover<'_> {
-    /// Has the daemon of `before` write its duties' records over a copy in `folder`.
-    pub fn left_by(&self, before: &Path, folder: &Path) -> Result<Left, Refusal> {
+    /// Whether this system has the sandbox that the daemons run in.
+    pub fn has_sandbox() -> bool {
+        Path::new(SANDBOX).exists()
+    }
+
+    /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables of the checkout that holds
+    /// `program`, for which they are.
+    pub fn left_by(&self, before: &Path, program: &Path, folder: &Path) -> Result<Left, Refusal> {
         let company = Company {
             home: self.home,
             store: self.store,
             pace: PACE,
         };
-        let copy = Copy::lay(&company, before, folder)?;
-        copy.turns(self.turns)
-            .map_err(|why| Refusal::new(format!("the version before, {}: {why}", before.display())))?;
-        Ok(Left {
+        let in_before = |why: String| Refusal::new(format!("the version before, {}: {why}", before.display()));
+        // The name that serves is a link, and the settings lie beside what it leads to.
+        let serves = before.canonicalize().map_err(|e| in_before(e.to_string()))?;
+        let copy = Copy::lay(&company, &serves, &tables(program), folder)?;
+        copy.turns(self.turns).map_err(|why| in_before(why.to_string()))?;
+        let left = Left {
             copy,
+            program: program.to_owned(),
             turns: self.turns,
-        })
+        };
+        match left.count()? {
+            0 => Err(in_before("its duties left no record".to_owned())),
+            _ => Ok(left),
+        }
     }
 }
 
 /// What the daemon of a version left for the next.
 pub struct Left {
     copy: Copy,
+    program: PathBuf,
     turns: Duration,
 }
 
@@ -257,14 +276,17 @@ impl Left {
         Records::of(&self.copy.home(), &self.copy.id).folder
     }
 
-    /// Has the daemon of `program` read them: how many there were. Refused where one doesn't read, with the duty and the
-    /// reason as the daemon's log names them; the folder then stays.
-    pub fn read_by(self, program: &Path) -> Result<usize, Refusal> {
+    fn count(&self) -> Result<usize, Refusal> {
         let records = self.records();
-        let at = |e: io::Error| Refusal::new(format!("{}: {e}", records.display()));
-        let left = fs::read_dir(&records).map_err(at)?;
-        let left = left.collect::<Result<Vec<_>, _>>().map_err(at)?.len();
-        self.copy.lay_program(program)?;
+        let count = || Ok(fs::read_dir(&records)?.collect::<io::Result<Vec<_>>>()?.len());
+        count().map_err(|e: io::Error| Refusal::new(format!("{}: {e}", records.display())))
+    }
+
+    /// Has the daemon of the program under trial read them: how many there were. Refused where one doesn't read, with the
+    /// duty and the reason as the daemon's log names them; the folder then stays.
+    pub fn read(self) -> Result<usize, Refusal> {
+        let left = self.count()?;
+        self.copy.lay_program(&self.program, &tables(&self.program))?;
         let unread = self.copy.turns(self.turns)?;
         if !unread.is_empty() {
             let unread: Vec<String> = unread.into_iter().collect();
@@ -310,9 +332,9 @@ struct Copy {
 }
 
 impl Copy {
-    /// Lays the copy for `company` in `folder`: `program`, its settings and its tables, then the parts of the store that
+    /// Lays the copy for `company` in `folder`: `program`, its settings and `tables`, then the parts of the store that
     /// [`COPIED`] names, and the messages.
-    fn lay(company: &Company<'_>, program: &Path, folder: &Path) -> Result<Copy, Refusal> {
+    fn lay(company: &Company<'_>, program: &Path, tables: &Path, folder: &Path) -> Result<Copy, Refusal> {
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let unwound = Unwound::hold().map_err(at)?;
         fs::remove_dir_all(folder).if_there().map_err(at)?;
@@ -338,7 +360,7 @@ impl Copy {
             folder,
             unwound,
         };
-        copy.lay_program(program)?;
+        copy.lay_program(program, tables)?;
         copy.lay_store(company.store).map_err(at)?;
         if Roster::of(&ReadStore::folder(&store))?.full_hold().is_some() {
             copy.lift().map_err(at)?;
@@ -378,16 +400,16 @@ impl Copy {
         self.home().path().join(STORE)
     }
 
-    /// Lays the checkout that holds `program`, its settings and its tables, in place of one that stands.
-    fn lay_program(&self, program: &Path) -> Result<(), Refusal> {
+    /// Lays the checkout that holds `program`, its settings and `tables`, in place of one that stands.
+    fn lay_program(&self, program: &Path, tables: &Path) -> Result<(), Refusal> {
         let checkout = self.checkout();
-        self.lay_files(program)
+        self.lay_files(program, tables)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
         self.commits(&checkout, "main", BUILT)?;
         self.git(&checkout, &["update-ref", "refs/remotes/origin/main", "HEAD"])
     }
 
-    fn lay_files(&self, program: &Path) -> io::Result<()> {
+    fn lay_files(&self, program: &Path, tables: &Path) -> io::Result<()> {
         fs::remove_dir_all(self.checkout()).if_there()?;
         let bin = self.checkout().join("bin");
         fs::create_dir_all(&bin)?;
@@ -396,7 +418,6 @@ impl Copy {
             fs::copy(Settings::beside(program), Settings::beside(&file))?;
         }
         symlink(&self.git, bin.join("git"))?;
-        let tables = program.parent().and_then(Path::parent).unwrap_or(program).join(BUILT);
         tables.copy_into(&self.checkout().join(BUILT))
     }
 

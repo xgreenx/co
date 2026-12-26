@@ -1,17 +1,16 @@
 //! The trial of a program on a store of its own: this build passes it, and a build that does one thing wrong fails at the
 //! step that does it.
-//!
-//! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
 
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command as Process;
 
-use co_cli::cmd::update::trial::{Trial, Tries as _};
+#[cfg(target_os = "macos")]
+use co_cli::cmd::update::trial::Passed;
+use co_cli::cmd::update::trial::{GITHUB, Trial, Tries as _};
 use co_core::Home;
 use co_fixtures::Program as _;
-use co_fixtures::github::Repo as _;
 use co_fixtures::renamed::Renamed;
 use co_sys::FileLock;
 use tempfile::TempDir;
@@ -27,14 +26,7 @@ struct Tried {
 impl Tried {
     /// One whose program is this build.
     fn open() -> Tried {
-        let company = Renamed::open().expect("a company");
-        // A program finds the main checkout by the repository that its tables lie in, and a task's pin on origin's main there.
-        let folder = company.at(".");
-        folder.init("main");
-        folder.commit_all("the company");
-        folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        let company = Renamed::serving(env!("CARGO_BIN_EXE_co").as_ref()).expect("a company");
         Tried {
             company,
             home: short_home(),
@@ -63,7 +55,16 @@ impl Tried {
 
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
-        let trial = Trial::of(Home::at(self.home.path()), &self.company.at(""));
+        self.run_with(GITHUB)
+    }
+
+    /// Tries it while `github` answers for GitHub: why it failed.
+    fn run_with(&self, github: &str) -> Result<(), String> {
+        let trial = Trial {
+            home: Home::at(self.home.path()),
+            github: github.to_owned(),
+            before: self.company.at("bin/co-current"),
+        };
         let passed = trial.run(&self.company.at("bin/co"));
         passed.map(drop).map_err(|e| e.to_string())
     }
@@ -98,6 +99,26 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
 
     assert!(!command("another").status.success());
+}
+
+/// The name of the program that serves is a link, and its settings lie beside what it leads to. Breaks: look for them
+/// beside the link; or pass where the version before left nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_trial_reads_the_records_of_the_version_that_serves() {
+    let tried = Tried::open();
+    let at = |name: &str| tried.company.at(name);
+    at("bin/co-7e57")
+        .copy_of(&at("bin/co"))
+        .expect("the version that serves");
+    fs::copy(at("bin/co.toml"), at("bin/co-7e57.toml")).expect("its settings");
+    symlink("co-7e57", at("bin/co-current")).expect("the name that serves");
+
+    let trial = Trial::at(Home::at(tried.home.path()), &at(""));
+    let passed = trial.run(&at("bin/co")).map_err(|why| why.to_string());
+
+    assert!(matches!(passed, Ok(Passed::Read(records)) if records > 3), "{passed:?}");
+    assert!(!tried.folder().exists());
 }
 
 /// Break: copy the program over what stands there.
@@ -180,4 +201,15 @@ fn a_verdict_that_leaves_no_line_fails_the_trial() {
 #[test]
 fn a_ringer_that_ends_fails_the_trial() {
     fails("msg ring", "exit 0", "ringer: `co msg ring` ended before it said");
+}
+
+/// Break: try the program with this version's own answers whatever is named.
+#[test]
+fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words() {
+    let other = GITHUB.replace("\"api repos/trial/trial/compare/\"*)", "\"api another/form/\"*)");
+    assert_ne!(other, GITHUB);
+
+    let why = Tried::open().run_with(&other).expect_err("no answer to the compare");
+
+    assert!(why.contains("no answer to: api repos/trial/trial/compare/"), "{why}");
 }

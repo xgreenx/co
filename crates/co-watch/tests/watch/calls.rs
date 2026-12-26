@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Fix, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits, StaffRow,
-    Tags, Trigger, Verdict, WATCHER,
+    Body, Build, Config, Decision, Fix, Group, PrMends, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits,
+    StaffRow, Tags, Trigger, Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
 use co_fixtures::settings::{configured, settings};
@@ -192,12 +192,17 @@ impl Seats {
 
     /// The author links the requests `new`, each ready; GitHub tells all from 10 on beside PR 9.
     fn requests(&mut self, new: RangeInclusive<u64>) {
+        self.requests_of(AUTHOR, new);
+    }
+
+    /// The same, linked by the member `by`.
+    fn requests_of(&mut self, by: &str, new: RangeInclusive<u64>) {
         let mut github = FakeGitHub::from(READY);
         for number in 10..=*new.end() {
             let url = URL.replace("/pull/9", &format!("/pull/{number}"));
             READY.add(&url, &mut github);
             if new.contains(&number) {
-                self.write(AUTHOR, linked(&url));
+                self.write(by, linked(&url));
             }
         }
         self.reads(Arc::new(github));
@@ -1068,4 +1073,68 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+}
+
+/// Breaks: offer it to the whole role; ask that reader while it works; call it without a word of what it mends.
+#[test]
+fn a_repair_goes_first_to_who_read_the_merged_request() {
+    for (state, told) in [(Presence::Idle, vec![SECOND]), (Presence::Working, vec![FIRST])] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.verdict(SECOND, "developer", Decision::Approve);
+        let settled = PrSettled {
+            url: pull(URL),
+            state: PrState::Merged,
+        };
+        seats.write(MANAGER, settled);
+        seats.is(SECOND, "developer", state);
+        let tenth = URL.replace("/pull/9", "/pull/10");
+        seats.requests(10..=10);
+        let mend = PrMends {
+            url: pull(&tenth),
+            mends: pull(URL),
+        };
+        seats.write(AUTHOR, mend);
+
+        let calls = seats.turn();
+
+        let of_developers: Vec<&(String, String)> = calls
+            .iter()
+            .filter(|(to, _)| [FIRST, SECOND].contains(&to.as_str()))
+            .collect();
+        let heard: Vec<&str> = of_developers.iter().map(|(to, _)| to.as_str()).collect();
+        assert_eq!(heard, told, "{calls:?}");
+        for (_, text) in of_developers {
+            assert!(text.contains(&format!("It mends {URL}: ")), "{text}");
+            assert!(!text.contains("your review again"), "{text}");
+        }
+    }
+}
+
+/// Breaks: count the self-review of the merged request's author as a reader's verdict.
+#[test]
+fn a_repair_by_another_member_goes_first_to_the_reader_and_not_to_the_merged_requests_author() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.is(AUTHOR, "developer", Presence::Idle);
+    seats.verdict(SECOND, "developer", Decision::Approve);
+    seats.verdict(AUTHOR, "developer", Decision::Approve);
+    let settled = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    seats.write(MANAGER, settled);
+    let tenth = URL.replace("/pull/9", "/pull/10");
+    seats.requests_of(FIRST, 10..=10);
+    let mend = PrMends {
+        url: pull(&tenth),
+        mends: pull(URL),
+    };
+    seats.write(FIRST, mend);
+
+    let calls = seats.turn();
+
+    let developers = calls.iter().map(|(to, _)| to.as_str());
+    let heard: Vec<&str> = developers.filter(|to| [AUTHOR, FIRST, SECOND].contains(to)).collect();
+    assert_eq!(heard, [SECOND], "{calls:?}");
 }

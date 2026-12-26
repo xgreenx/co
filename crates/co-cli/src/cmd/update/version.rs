@@ -329,7 +329,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
-        let trial = Trial::of(home, &main);
+        let trial = Trial::at(home, &main);
         let way = Way {
             update: Update {
                 checkout: main.clone(),

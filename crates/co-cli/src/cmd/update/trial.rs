@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
 use super::CURRENT;
-use super::duties::Handover;
+use super::duties::{Handover, Left};
 use super::version::Tail;
 use crate::unwound::Unwound;
 
@@ -57,28 +57,68 @@ pub trait Tries {
     fn run(&self, program: &Path) -> Result<Passed, Refusal>;
 }
 
-/// What a trial read.
+/// What a program that passed its trial read of the records that the duties of the version before left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Passed {
-    /// The records of the daemon's duties that the version before wrote; none where no version serves here.
-    pub records: Option<usize>,
+pub enum Passed {
+    /// All of them, so many.
+    Read(usize),
+    /// None: no version serves here.
+    NoneServes,
+    /// None: this system has no sandbox to run the duties in.
+    NoSandbox,
 }
 
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.records {
-            Some(records) => write!(f, "read the {records} records that the version before left"),
-            None => f.write_str("read no record, for no version serves here"),
+        match self {
+            Passed::Read(records) => write!(f, "read the {records} records that the version before left"),
+            Passed::NoneServes => f.write_str("read no record, for no version serves here"),
+            Passed::NoSandbox => f.write_str("read no record, for this system has no sandbox for the duties"),
         }
     }
 }
 
+/// What answers a trial's program for GitHub: a shell script after the lines that set `base`, `head` and `link`.
+pub const GITHUB: &str = include_str!("trial/gh.sh");
+
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
 pub struct Trial {
-    /// The home.
+    /// That home.
     pub home: Home,
+    /// What answers for GitHub: [`GITHUB`], or that of another version.
+    pub github: String,
     /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
     pub before: PathBuf,
+}
+
+impl Trial {
+    /// The trial under `home` of a program for the checkout `main`, as a version gives it to the next one.
+    pub fn at(home: Home, main: &Path) -> Trial {
+        Trial {
+            home,
+            github: GITHUB.to_owned(),
+            before: main.join("bin").join(CURRENT),
+        }
+    }
+
+    /// What the program of `place` reads of the one that serves.
+    fn reads(&self, place: &Place) -> Result<Passed, Refusal> {
+        if !self.before.exists() {
+            return Ok(Passed::NoneServes);
+        }
+        if !Handover::has_sandbox() {
+            return Ok(Passed::NoSandbox);
+        }
+        let handover = Handover {
+            home: &self.home,
+            store: &place.store(),
+            turns: TURNS,
+        };
+        let left = handover.left_by(&self.before, &place.program, &place.folder.join("r"));
+        left.and_then(Left::read)
+            .map(Passed::Read)
+            .map_err(|why| Refusal::new(format!("records: {why}")))
+    }
 }
 
 impl Tries for Trial {
@@ -98,40 +138,15 @@ impl Tries for Trial {
             claude: program.with_file_name("claude"),
             program: program.to_owned(),
             folder: folder.clone(),
+            github: &self.github,
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
         let stays = |why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display()));
-        let records = self.reads(&place).map_err(stays)?;
+        let passed = self.reads(&place).map_err(stays)?;
         place.steps().map_err(stays)?;
         fs::remove_dir_all(&folder).map_err(at)?;
-        Ok(Passed { records })
-    }
-}
-
-impl Trial {
-    /// The trial under `home` of a program for the main checkout `main`.
-    pub fn of(home: Home, main: &Path) -> Trial {
-        Trial {
-            home,
-            before: main.join("bin").join(CURRENT),
-        }
-    }
-
-    /// The records that the program of `place` reads of the one that serves.
-    fn reads(&self, place: &Place) -> Result<Option<usize>, Refusal> {
-        if !self.before.exists() {
-            return Ok(None);
-        }
-        let handover = Handover {
-            home: &self.home,
-            store: &place.store(),
-            turns: TURNS,
-        };
-        let left = handover.left_by(&self.before, &place.folder.join("r"));
-        left.and_then(|left| left.read_by(&place.program))
-            .map(Some)
-            .map_err(|why| Refusal::new(format!("records: {why}")))
+        Ok(passed)
     }
 }
 
@@ -211,8 +226,10 @@ impl Who {
 }
 
 /// A trial's folder, which is the home of each of its processes, and the program it tries.
-struct Place {
+struct Place<'a> {
     folder: PathBuf,
+    /// What answers its programs for GitHub.
+    github: &'a str,
     program: PathBuf,
     /// Its copy that a member's session runs as: the daemon knows a claude by the name of its file.
     claude: PathBuf,
@@ -220,7 +237,7 @@ struct Place {
     unwound: Unwound,
 }
 
-impl Place {
+impl Place<'_> {
     fn store(&self) -> PathBuf {
         self.folder.join("store")
     }
@@ -316,7 +333,7 @@ impl Place {
         let base = git(checkout, &["rev-parse", "refs/remotes/origin/main"])?.stdout;
         let base = String::from_utf8_lossy(&base).trim().to_owned();
         let gh = self.folder.join("bin/gh");
-        let answers = include_str!("trial/gh.sh");
+        let answers = self.github;
         fs::write(
             &gh,
             format!("#!/bin/sh\nbase={base}\nhead={HEAD}\nlink={LINK}\n{answers}"),

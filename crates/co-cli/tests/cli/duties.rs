@@ -317,8 +317,8 @@ mod sandboxed {
     }
 
     /// A record that this build's daemon left, as an older one may have written it, stops the next one's trial by its
-    /// duty's name; those left as they were read all. Breaks: read by the program that wrote them; take a duty whose turn
-    /// failed for one that read; or count nothing.
+    /// duty's name; those left as they were read all. Breaks: take a duty whose turn failed for
+    /// one that read; or count nothing.
     #[test]
     fn a_version_reads_the_records_that_the_one_before_left_or_says_whose_it_can_not() {
         let company = Renamed::open().expect("a company");
@@ -332,15 +332,15 @@ mod sandboxed {
             turns: Duration::from_secs(5),
         };
 
-        let left = handover.left_by(&program, &folder).expect("its records");
-        assert!(left.read_by(&program).expect("they read") > 3);
+        let left = handover.left_by(&program, &program, &folder).expect("its records");
+        assert!(left.read().expect("they read") > 3);
         assert!(!folder.exists());
 
-        let left = handover.left_by(&program, &folder).expect("its records");
+        let left = handover.left_by(&program, &program, &folder).expect("its records");
         let record = left.records().join("reminders.json");
         assert!(record.exists());
         fs::write(record, r#"{"told":7,"posted":[]}"#).expect("a record of another shape");
-        let why = left.read_by(&program).expect_err("it does not read").to_string();
+        let why = left.read().expect_err("it does not read").to_string();
         assert!(
             why.contains("the turn of reminders failed") && why.contains("invalid type"),
             "{why}"
