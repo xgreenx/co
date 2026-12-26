@@ -6,6 +6,7 @@ mod owner;
 mod plain;
 mod planned;
 mod points;
+mod shares;
 mod stage;
 mod state;
 mod typed;
@@ -57,6 +58,11 @@ pub use planned::LastPlanned;
 pub use points::{
     OffScale,
     Points,
+};
+use shares::SHARES;
+pub use shares::{
+    Share,
+    ShareError,
 };
 pub use stage::{
     Lacks,
@@ -119,6 +125,8 @@ static READS_ALONE: LazyLock<Regex> = pattern!(r"(?i)\bnone, a review\s*$");
 static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 /// The column that lists what a row waits for, each by its name alone.
 const NEEDS: &str = "after";
+/// The cells of a column of names that name nothing.
+const NOTHING: [&str; 7] = ["", "-", "–", "—", "none", "any", "now"];
 /// The column of how much work a row is.
 const POINTS: &str = "points";
 /// The column of what a row does, in plain words.
@@ -176,6 +184,9 @@ pub struct Row {
     pub files: String,
     /// What it waits for, as its `after` column lists it; empty in a table without one.
     pub needs: Vec<Need>,
+    /// The rows of other repositories with which it does one thing, as its `shares` column names them; none in a table
+    /// without one.
+    pub shares: Result<Vec<Share>, ShareError>,
     /// How much work it is; none where its `points` cell says none of the scale, or its table has no such column.
     pub points: Option<Points>,
     /// The features it serves; empty in a table without that column.
@@ -483,6 +494,11 @@ impl Row {
         more.is_some_and(|more| more.starts_with(|c| !name_char(c)))
     }
 
+    /// Whether it was given up: it is over and nothing of it was done.
+    pub fn dropped(&self) -> bool {
+        self.closed() && !self.done()
+    }
+
     /// Whether it is closed as done.
     pub fn done(&self) -> bool {
         self.standing() == DONE
@@ -696,6 +712,8 @@ impl Plan {
                     needs: get(NEEDS)
                         .map(|cell| Need::listed(&cell))
                         .unwrap_or_default(),
+                    shares: get(SHARES)
+                        .map_or(Ok(Vec::new()), |cell| Share::listed(&cell)),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
                     features: get(FEATURE)
                         .map(|cell| FeatureName::listed(&cell))

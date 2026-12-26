@@ -1,7 +1,7 @@
 {
   "held": {
     "started": "2026-05-04T08:00:00+00:00",
-    "change": 7,
+    "change": 14,
     "topics": [
       "table",
       "staff",
@@ -9,7 +9,14 @@
       "merges",
       "mail",
       "waits",
-      "disk"
+      "disk",
+      "switches",
+      "notes",
+      "gripes",
+      "wishes",
+      "roles",
+      "messages",
+      "day"
     ]
   },
   "topics": {
@@ -1235,6 +1242,731 @@
             "mark": "6155c6f758c1b7d1463bc824c821f4e0a5f3a17944efaa2c3a104d72298dd71d",
             "goes": [],
             "stays": []
+          }
+        }
+      ],
+      "gone": []
+    },
+    "switches": {
+      "whole": true,
+      "set": [
+        {
+          "switches": {
+            "stopped": null,
+            "quiet": {
+              "since": null
+            }
+          }
+        }
+      ],
+      "gone": []
+    },
+    "notes": {
+      "whole": true,
+      "set": [
+        {
+          "notes": {
+            "notes": [
+              "N-0001",
+              "N-0002",
+              "N-0003",
+              "N-0004"
+            ],
+            "waiting": 1,
+            "unread": 0
+          }
+        },
+        {
+          "note": {
+            "id": "N-0001",
+            "text": "Unlock the label printer with its own key: https://github.com/acme/site/pull/12 has the steps.",
+            "by": "dev-1",
+            "since": "2026-05-01T15:00:00+00:00",
+            "repositories": [
+              "acme/site"
+            ],
+            "roles": [
+              "developer"
+            ],
+            "event": {
+              "on": "answer",
+              "words": [
+                [
+                  "label printer is locked",
+                  "label printer was locked"
+                ]
+              ],
+              "lacks": [],
+              "command": [
+                [
+                  "till open"
+                ]
+              ]
+            },
+            "question": {
+              "topic": "Label printer",
+              "question": "What opens the label printer?"
+            },
+            "program": "Unlocks the printer first.",
+            "learned_in": "acme/site",
+            "source": "https://github.com/acme/site/blob/HEAD@%7B2026-05-01T09:00:00Z%7D/docs/printer.md",
+            "shown": {
+              "times": 3,
+              "members": 2,
+              "last": "2026-05-04T10:00:00+00:00"
+            }
+          }
+        },
+        {
+          "note": {
+            "id": "N-0002",
+            "text": "A `new price` holds from the next morning on.",
+            "by": "dev-1",
+            "since": "2026-05-02T15:00:00+00:00",
+            "repositories": [],
+            "roles": [],
+            "event": {
+              "on": "message",
+              "words": [
+                [
+                  "new price"
+                ]
+              ],
+              "lacks": [],
+              "command": []
+            },
+            "question": null,
+            "program": null,
+            "learned_in": null,
+            "source": null,
+            "shown": {
+              "times": 0,
+              "members": 0,
+              "last": null
+            }
+          }
+        },
+        {
+          "note": {
+            "id": "N-0003",
+            "text": "Seeds keep for two years in a dry room.",
+            "by": "dev-1",
+            "since": "2026-05-01T15:00:00+00:00",
+            "repositories": [],
+            "roles": [],
+            "event": null,
+            "question": {
+              "topic": "Seeds",
+              "question": "How are seeds kept and sold?"
+            },
+            "program": null,
+            "learned_in": null,
+            "source": "D-001",
+            "shown": {
+              "times": 0,
+              "members": 0,
+              "last": null
+            }
+          }
+        },
+        {
+          "note": {
+            "id": "N-0004",
+            "text": "The app rounds a weight up to ten grams.",
+            "by": "dev-1",
+            "since": "2026-05-03T15:00:00+00:00",
+            "repositories": [
+              "acme/app"
+            ],
+            "roles": [],
+            "event": null,
+            "question": {
+              "topic": "Seeds",
+              "question": "How are seeds kept and sold?"
+            },
+            "program": null,
+            "learned_in": null,
+            "source": "D-001",
+            "shown": {
+              "times": 0,
+              "members": 0,
+              "last": null
+            }
+          }
+        }
+      ],
+      "gone": []
+    },
+    "gripes": {
+      "whole": true,
+      "set": [
+        {
+          "gripes": [
+            "G-0001",
+            "G-0002",
+            "G-0003",
+            "G-0004",
+            "G-0005"
+          ]
+        },
+        {
+          "gripe": {
+            "id": "G-0001",
+            "text": "Labels are typed twice, once for the till and once for the shelf",
+            "times": 3,
+            "by": [
+              "dev-1",
+              "dev-2",
+              "rev-1"
+            ],
+            "lost": 85,
+            "since": "2026-05-01T09:00:00+00:00",
+            "stands": {
+              "is": "open"
+            }
+          }
+        },
+        {
+          "gripe": {
+            "id": "G-0002",
+            "text": "The label printer stops after ten labels",
+            "times": 2,
+            "by": [
+              "dev-1",
+              "dev-2"
+            ],
+            "lost": 40,
+            "since": "2026-05-01T09:00:00+00:00",
+            "stands": {
+              "is": "mending",
+              "task": "T-0001",
+              "row": "Printer"
+            }
+          }
+        },
+        {
+          "gripe": {
+            "id": "G-0003",
+            "text": "The paper for the labels ran out on a Saturday",
+            "times": 1,
+            "by": [
+              "dev-2"
+            ],
+            "lost": 30,
+            "since": "2026-05-01T09:00:00+00:00",
+            "stands": {
+              "is": "mended",
+              "task": "T-0001",
+              "row": "Paper"
+            }
+          }
+        },
+        {
+          "gripe": {
+            "id": "G-0004",
+            "text": "Two members count the same shelf",
+            "times": 1,
+            "by": [
+              "rev-1"
+            ],
+            "lost": 15,
+            "since": "2026-05-01T09:00:00+00:00",
+            "stands": {
+              "is": "decided",
+              "decision": "P-0002"
+            }
+          }
+        },
+        {
+          "gripe": {
+            "id": "G-0005",
+            "text": "The till is slow in the morning",
+            "times": 1,
+            "by": [
+              "dev-1"
+            ],
+            "lost": 0,
+            "since": "2026-05-01T09:00:00+00:00",
+            "stands": {
+              "is": "no",
+              "reason": "The till is due for a new one in June."
+            }
+          }
+        }
+      ],
+      "gone": []
+    },
+    "wishes": {
+      "whole": true,
+      "set": [
+        {
+          "wishes": {
+            "wishes": [
+              {
+                "section": "What you do on the page",
+                "number": 1,
+                "wish": "Close a day"
+              },
+              {
+                "section": "The shop",
+                "number": 1,
+                "wish": "A calendar of the days without delivery"
+              },
+              {
+                "section": "The shop",
+                "number": 2,
+                "wish": "Stops by the sea"
+              },
+              {
+                "section": "The shop",
+                "number": 3,
+                "wish": "A second colour"
+              },
+              {
+                "section": "The shop",
+                "number": 4,
+                "wish": "A paper catalogue"
+              },
+              {
+                "section": "The shop",
+                "number": 5,
+                "wish": "Gift cards"
+              },
+              {
+                "section": "The shop",
+                "number": 6,
+                "wish": "A bell at the door"
+              }
+            ],
+            "unread": 0
+          }
+        },
+        {
+          "wish": {
+            "number": 1,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "A calendar of the days without delivery",
+            "what": null,
+            "said": "1 May, 10:00",
+            "state": "in work",
+            "written": "planned",
+            "rows": [
+              {
+                "task": "T-0001",
+                "row": "Calendar",
+                "state": "held"
+              },
+              {
+                "task": "T-0001",
+                "row": "Paper",
+                "state": "done"
+              }
+            ],
+            "lost": [],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 2,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "Stops by the sea",
+            "what": null,
+            "said": null,
+            "state": "in work",
+            "written": "in work",
+            "rows": [
+              {
+                "task": "T-0002",
+                "row": "Stops",
+                "state": "done"
+              },
+              {
+                "task": "T-0002",
+                "row": "Ferry",
+                "state": "dropped"
+              }
+            ],
+            "lost": [],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 3,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "A second colour",
+            "what": null,
+            "said": null,
+            "state": "with you",
+            "written": null,
+            "rows": [],
+            "lost": [
+              {
+                "task": "T-0001",
+                "row": "Colour"
+              }
+            ],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 4,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "A paper catalogue",
+            "what": null,
+            "said": null,
+            "state": "dropped: nobody asked for one",
+            "written": null,
+            "rows": [],
+            "lost": [],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 5,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "Gift cards",
+            "what": null,
+            "said": null,
+            "state": "built: the till takes them from Monday on",
+            "written": null,
+            "rows": [],
+            "lost": [],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 6,
+            "kind": "wish",
+            "section": "The shop",
+            "wish": "A bell at the door",
+            "what": null,
+            "said": null,
+            "state": "hangs since 2 May, 21:30, and rings",
+            "written": null,
+            "rows": [],
+            "lost": [],
+            "prs": []
+          }
+        },
+        {
+          "wish": {
+            "number": 1,
+            "kind": "action",
+            "section": "What you do on the page",
+            "wish": "Close a day",
+            "what": "The calendar shows it grey at once.",
+            "said": "2 May",
+            "state": "live",
+            "written": null,
+            "rows": [],
+            "lost": [],
+            "prs": [
+              {
+                "owner": "acme",
+                "repo": "site",
+                "number": 12
+              },
+              {
+                "owner": "acme",
+                "repo": "site",
+                "number": 14
+              }
+            ]
+          }
+        }
+      ],
+      "gone": []
+    },
+    "roles": {
+      "whole": true,
+      "set": [
+        {
+          "roles": {
+            "roles": [
+              "developer",
+              "reviewer"
+            ],
+            "unread": 0
+          }
+        },
+        {
+          "role": {
+            "id": "developer",
+            "title": "Developer",
+            "description": "Builds what the plan names, with a test for each change.",
+            "model": "opus",
+            "effort": "medium",
+            "tools": [
+              "Read",
+              "Edit",
+              "Bash"
+            ],
+            "skills": [
+              "plain-words"
+            ],
+            "opens": [
+              {
+                "when": "before a change of the shop",
+                "what": "docs/shop.md"
+              }
+            ],
+            "prompt": [
+              {
+                "depth": 0,
+                "title": null,
+                "text": "You build the shop."
+              },
+              {
+                "depth": 1,
+                "title": "How you work",
+                "text": "Write the test first.\n\n- One change at a time.\n- <b>No markup</b> of yours is drawn."
+              },
+              {
+                "depth": 2,
+                "title": null,
+                "text": null
+              },
+              {
+                "depth": 2,
+                "title": "When you are done",
+                "text": "Say what you did not check. Load `plain-words` for it."
+              }
+            ],
+            "members": [
+              {
+                "name": "dev-1",
+                "current": true
+              },
+              {
+                "name": "dev-2",
+                "current": false
+              },
+              {
+                "name": "dev-3",
+                "current": null
+              }
+            ],
+            "reviews": [],
+            "changed": {
+              "at": "2026-05-03T15:00:00+00:00",
+              "subject": "Ask for the test first",
+              "pr": {
+                "owner": "acme",
+                "repo": "site",
+                "number": 8
+              }
+            }
+          }
+        },
+        {
+          "role": {
+            "id": "reviewer",
+            "title": "Reviewer",
+            "description": null,
+            "model": "opus",
+            "effort": "high",
+            "tools": [
+              "Read"
+            ],
+            "skills": [],
+            "opens": [],
+            "prompt": [
+              {
+                "depth": 1,
+                "title": "What you look for",
+                "text": "What breaks an order."
+              }
+            ],
+            "members": [
+              {
+                "name": "rev-1",
+                "current": true
+              }
+            ],
+            "reviews": [
+              {
+                "asked": "always",
+                "any_of": [
+                  "reviewer"
+                ],
+                "paths": []
+              },
+              {
+                "asked": "security",
+                "any_of": [
+                  "reviewer",
+                  "auditor"
+                ],
+                "paths": [
+                  {
+                    "repo": "acme/site",
+                    "globs": [
+                      "pay/**",
+                      "login/**"
+                    ]
+                  }
+                ]
+              }
+            ],
+            "changed": {
+              "at": "2026-05-01T06:00:00+00:00",
+              "subject": "Write the roles",
+              "pr": {
+                "owner": "acme",
+                "repo": "site",
+                "number": 3
+              }
+            }
+          }
+        }
+      ],
+      "gone": []
+    },
+    "messages": {
+      "whole": true,
+      "set": [
+        {
+          "messages": {
+            "more": false
+          }
+        },
+        {
+          "message": {
+            "id": "M-200011",
+            "at": "2026-05-04T10:11:00+00:00",
+            "from": "rev-1",
+            "to": [
+              "dev-2"
+            ],
+            "kind": "answer",
+            "re": null,
+            "task": null
+          }
+        },
+        {
+          "message": {
+            "id": "M-200012",
+            "at": "2026-05-04T10:12:00+00:00",
+            "from": "dev-1",
+            "to": [
+              "rev-1"
+            ],
+            "kind": "ask",
+            "re": null,
+            "task": "T-0001"
+          }
+        },
+        {
+          "message": {
+            "id": "M-200013",
+            "at": "2026-05-04T10:13:00+00:00",
+            "from": "rev-1",
+            "to": [
+              "dev-1"
+            ],
+            "kind": "answer",
+            "re": null,
+            "task": "T-0001"
+          }
+        },
+        {
+          "message": {
+            "id": "M-200014",
+            "at": "2026-05-04T10:15:00+00:00",
+            "from": "dev-2",
+            "to": [
+              "dev-1"
+            ],
+            "kind": "ask",
+            "re": null,
+            "task": "T-0004"
+          }
+        }
+      ],
+      "gone": []
+    },
+    "day": {
+      "whole": true,
+      "set": [
+        {
+          "day": {
+            "titles": {
+              "T-0001": "Garden shop",
+              "T-0002": "Bus times",
+              "T-0009": "Town map"
+            },
+            "more": false,
+            "unread": 0
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:00:00+00:00",
+            "task": "T-0001",
+            "by": "dev-1",
+            "kind": "linked",
+            "pr": "https://github.com/acme/shop/pull/7"
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:20:00+00:00",
+            "task": "T-0001",
+            "by": "dev-1",
+            "kind": "settled",
+            "pr": "https://github.com/acme/shop/pull/7",
+            "state": "merged"
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:10:00+00:00",
+            "task": "T-0002",
+            "by": "dev-1",
+            "kind": "created"
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:15:00+00:00",
+            "task": "T-0002",
+            "by": null,
+            "kind": "moved",
+            "to": "next"
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:30:00+00:00",
+            "task": "T-0003",
+            "by": "dev-1",
+            "kind": "blocked",
+            "to": "owner"
+          }
+        },
+        {
+          "happened": {
+            "n": 0,
+            "at": "2026-05-04T07:40:00+00:00",
+            "task": "T-0009",
+            "by": "dev-1",
+            "kind": "taken",
+            "row": "Map"
           }
         }
       ],

@@ -163,7 +163,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
-    typed("developer", "order $TASK").may(&[NAMED]),
+    typed("developer", "order $TASK").may(&[PLANS, STAMPS]),
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
@@ -189,7 +189,7 @@ pub(super) const TYPED: &[Typed] = &[
     ])
     .then(&[NAMED]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
-        .may(&[LOGS, STAMPS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
