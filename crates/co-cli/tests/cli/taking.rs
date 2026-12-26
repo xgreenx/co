@@ -1,15 +1,20 @@
 //! The daemon takes the settings that stand, as it runs.
 
 use std::fs;
+use std::slice;
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::taking::Taking;
+use co_cli::cmd::reading::AppReads;
 use co_cli::cmd::update::Took;
-use co_core::Build;
 use co_core::daemon::Serves as _;
+use co_core::{Build, PullRequestRef};
+use co_fixtures::github::{Answer, ScriptedGh};
+use co_github::GitHub as _;
 use co_messages::messages::room::Room;
 use co_store::settings::Settings;
 use co_watch::calls::CallNews;
+use co_watch::ownlogin::Refused;
 use co_watch::watched::{LiveRows, RowsRead, WatchedRows};
 use tempfile::TempDir;
 
@@ -100,6 +105,42 @@ fn the_daemon_takes_the_watched_runs_as_it_runs() -> Outcome {
     }
     Ok(())
 }
+
+/// GitHub's answer for the checks of pull request 31 of acme/site, which goes into main.
+const CHECKS: &str = include_str!("../../../co-github/tests/checks/cancelled-try.json");
+
+/// The reader of GitHub that the daemon made as it started, by which its merges go. Break: name the jobs of the start.
+#[test]
+fn a_job_added_to_a_main_branch_tests_a_head_as_the_daemon_runs() -> Outcome {
+    let company = Company::open()?;
+    let main = |jobs: &str| {
+        format!("[[main]]\nrepo = \"acme/site\"\nbranch = \"main\"\nworkflows = {{ {jobs} }}\nrepair = \"30m\"\n")
+    };
+    company.takes("runs.toml", &main("\"ci.yml\" = \"whole\""))?;
+    let script = ScriptedGh::new(&[
+        Answer::ok(CHECKS),
+        Answer::ok(NO_NOTES),
+        Answer::ok(CHECKS),
+        Answer::ok(NO_NOTES),
+    ]);
+    let build = company.taking.build.clone();
+    let reads = AppReads {
+        app: Arc::new(build.clone()),
+        build,
+        refused: Refused::default(),
+    };
+    let github = reads.github_as_it_runs(script.path(), company.taking.watched.clone());
+    let pr: PullRequestRef = "https://github.com/acme/site/pull/31".parse()?;
+    let tests = || -> Outcome<Vec<String>> { Ok(github.checks(slice::from_ref(&pr))?.whole()?[&pr].tests.clone()) };
+    assert_eq!(tests()?, ["whole"]);
+
+    company.takes("runs.toml", &main("\"ci.yml\" = \"whole\", \"new.yml\" = \"added\""))?;
+    assert_eq!(tests()?, ["whole", "added"]);
+    Ok(())
+}
+
+/// GitHub's answer for the annotations of no check.
+const NO_NOTES: &str = r#"{"data": {"nodes": []}}"#;
 
 /// Break: take the limits beside it.
 #[test]

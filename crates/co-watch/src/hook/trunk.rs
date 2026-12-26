@@ -111,8 +111,8 @@ struct Hearers {
 /// The watch of the main branches.
 pub(crate) struct Trunk<G> {
     rows: LiveRows,
-    /// The repositories whose checks were read since a row named them.
-    begun: BTreeSet<Repo>,
+    /// The checks that were read since a row named them: each repository, branch, workflow and gate.
+    begun: BTreeSet<(Repo, String, String, String)>,
     github: Arc<G>,
     staff: Arc<KeptStaff>,
     settings: Settings,
@@ -143,10 +143,17 @@ impl<G: GitHub> Trunk<G> {
         }
     }
 
-    /// The repositories that rows name since the last call: their checks are to be read without an event.
-    pub(crate) fn begins(&mut self) -> Vec<Repo> {
-        let named: BTreeSet<Repo> = self.rows.now().mains.iter().map(|row| row.repo.clone()).collect();
-        let new = named.difference(&self.begun).cloned().collect();
+    /// The repositories of which rows name a check since the last call: it is to be read without an event.
+    pub(crate) fn begins(&mut self) -> BTreeSet<Repo> {
+        let rows = self.rows.now();
+        let named = rows.mains.iter().flat_map(|row| {
+            let of = |(workflow, gate): (&String, &String)| {
+                (row.repo.clone(), row.branch.clone(), workflow.clone(), gate.clone())
+            };
+            row.workflows.iter().map(of)
+        });
+        let named: BTreeSet<_> = named.collect();
+        let new = named.difference(&self.begun).map(|(repo, ..)| repo.clone()).collect();
         self.begun = named;
         new
     }

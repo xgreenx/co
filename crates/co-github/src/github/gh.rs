@@ -60,8 +60,8 @@ const RUNS: usize = 30;
 pub struct Gh {
     pub(crate) api: Api,
     files: Mutex<HashMap<String, KeptFiles>>,
-    /// What tests each main branch.
-    mains: Vec<MainRow>,
+    /// What tests each main branch, asked at each look.
+    mains: Box<dyn Fn() -> Vec<MainRow> + Send + Sync>,
 }
 
 /// An open PR's paths, with the base and head they were read at.
@@ -92,7 +92,7 @@ impl Gh {
                 heads: false,
             },
             files: Mutex::new(HashMap::new()),
-            mains: Vec::new(),
+            mains: Box::new(Vec::new),
         }
     }
 
@@ -161,9 +161,12 @@ impl Gh {
         }
     }
 
-    /// The same, a head counting as tested only once each job that `mains` names for its base branch has run there.
-    pub fn testing_by(self, mains: Vec<MainRow>) -> Self {
-        Self { mains, ..self }
+    /// The same, a head counting as tested only once each job that `mains` names then for its base branch has run there.
+    pub fn testing_by(self, mains: impl Fn() -> Vec<MainRow> + Send + Sync + 'static) -> Self {
+        Self {
+            mains: Box::new(mains),
+            ..self
+        }
     }
 
     /// The same, reading on the login `gh` holds once the App's limit is used up: for a verdict and a merge, which
@@ -191,11 +194,9 @@ impl Gh {
 
     /// The jobs that test what goes into `branch` of `repo`.
     fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
-        let rows = self
-            .mains
-            .iter()
-            .filter(|row| row.repo == *repo && row.branch == branch);
-        rows.flat_map(|row| row.workflows.values().cloned()).collect()
+        let rows = (self.mains)().into_iter();
+        let rows = rows.filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.into_values()).collect()
     }
 
     /// How the PR stands now, in one read.

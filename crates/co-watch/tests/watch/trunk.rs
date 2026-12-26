@@ -290,13 +290,15 @@ fn a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair() {
     assert!(red.values().all(|(text, _)| text.contains(&link(12))), "{red:?}");
 }
 
-/// A row that came as the daemon runs: its branch is red already, and the news is of another repository. Break: read a
-/// branch without an event at the start alone.
+/// A workflow that a row names as the daemon runs: it is red already, and the news is of another repository. Breaks: read a
+/// branch without an event at the start alone; or take a repository that was watched already for read.
 #[test]
-fn a_main_branch_named_as_the_daemon_runs_is_read_at_the_next_news() {
+fn a_check_named_as_the_daemon_runs_is_read_at_the_next_news() {
     let mut branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Red(&["first"]))], REPAIR);
-    let rows = LiveRows::from(WatchedRows::default());
     let named = WatchedRows::clone(&branch.ground.mains.now());
+    let mut other = named.clone();
+    other.mains[0].workflows = [("pages.yml".to_owned(), "pages".to_owned())].into();
+    let rows = LiveRows::from(other);
     branch.ground.mains = rows.clone();
     let daemon = branch.daemon();
     daemon.quiet();
