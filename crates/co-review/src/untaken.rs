@@ -45,7 +45,9 @@ impl Untaken {
                     // Nobody hears of it twice but with an offer to all anew, as when the owner's hold ends.
                     if named.why.is_none() && heard.contains_key(&named.member) {
                         since = None;
-                        heard.retain(|_, (at, _)| *at == event.at);
+                        // Its lines each take their own second.
+                        let since = Timestamp::from(event.at) - OFFERED;
+                        heard.retain(|_, (at, _)| Timestamp::from(*at) > since);
                     }
                     since.get_or_insert(Timestamp::from(event.at));
                     let (_, why) = heard.entry(named.member.clone()).or_insert((event.at, None));
