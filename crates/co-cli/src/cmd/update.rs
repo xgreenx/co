@@ -24,7 +24,8 @@ use co_core::{
 use co_github::{Ancestry, Commit, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
-use co_sys::{Bytes, FileLock};
+use co_sys::FileLock;
+use co_watch::diskspace::Room;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -73,8 +74,6 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The command by which a binary reads the acts in a folder.
 const CHECK: [&str; 2] = ["settings", "acts"];
-/// 43 GB: under it the current binary keeps serving.
-const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.
@@ -186,7 +185,7 @@ impl CliCommand for UpdateArgs {
             env: ctx.company.env(),
             tell: &tell,
             page: &tell,
-            min_free: MIN_FREE,
+            min_free: Room::in_build(ctx.company.build())?.update(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,

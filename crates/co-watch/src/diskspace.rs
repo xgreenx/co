@@ -17,8 +17,9 @@ use crate::duty::{Duty, Tell};
 
 /// How a message of this duty begins; how much is free follows.
 pub const ABOUT_THE_DISK: &str = "**The disk has ";
-/// How much is free once what was told is forgotten, so a disk that hovers at a mark is told once.
-const ROOMY: u64 = 59 * Bytes::GB;
+/// How far above the first mark the disk has to be before what was told is forgotten, so a disk that hovers at a mark is
+/// told once.
+const ROOMY: u64 = 5 * Bytes::GB;
 /// How long after a pass the next one looks.
 const EVERY: Duration = Duration::from_secs(300);
 /// How far back a folder's writes count.
@@ -32,32 +33,94 @@ const BLOCK: u64 = 512;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mark {
-    /// Under 54 GB.
+    /// Under the first of [`Room`]'s marks.
     Low,
-    /// Under 48 GB.
+    /// Under the second.
     Lower,
-    /// Under 40 GB.
+    /// Under the third.
     Scarce,
-    /// Under 20 GB.
+    /// Under the last.
     Critical,
 }
 
-impl Mark {
-    /// The mark `free` bytes are under; none while there is room.
-    fn of(free: u64) -> Option<Mark> {
-        [Mark::Critical, Mark::Scarce, Mark::Lower, Mark::Low]
-            .into_iter()
-            .find(|mark| free < mark.bytes())
+/// How much free disk co asks for: `[room]` of `checks.toml`, in GB of 10^9 bytes. A company without builds needs little,
+/// so the defaults are small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "RoomGb")]
+pub struct Room {
+    /// Under it `co update` keeps the binary that serves.
+    update: u64,
+    /// Under each the daemon tells that the disk fills up, from the first mark to the last.
+    marks: [u64; 4],
+}
+
+/// [`Room`] as `checks.toml` writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RoomGb {
+    update_gb: u64,
+    marks_gb: [u64; 4],
+}
+
+/// The default of `update_gb`.
+const UPDATE_GB: u64 = 2;
+/// The default of `marks_gb`.
+const MARKS_GB: [u64; 4] = [10, 5, 2, 1];
+
+impl Default for RoomGb {
+    fn default() -> RoomGb {
+        RoomGb {
+            update_gb: UPDATE_GB,
+            marks_gb: MARKS_GB,
+        }
+    }
+}
+
+impl Default for Room {
+    fn default() -> Room {
+        Room {
+            update: UPDATE_GB * Bytes::GB,
+            marks: MARKS_GB.map(|gb| gb * Bytes::GB),
+        }
+    }
+}
+
+impl TryFrom<RoomGb> for Room {
+    type Error = String;
+
+    fn try_from(RoomGb { update_gb, marks_gb }: RoomGb) -> Result<Room, String> {
+        if !marks_gb.is_sorted_by(|first, next| first > next) || marks_gb[3] == 0 {
+            return Err(format!("`marks_gb` falls from mark to mark and ends above 0, not {marks_gb:?}"));
+        }
+        Ok(Room {
+            update: update_gb * Bytes::GB,
+            marks: marks_gb.map(|gb| gb * Bytes::GB),
+        })
+    }
+}
+
+impl Room {
+    /// The bytes under which `co update` keeps the binary that serves.
+    pub fn update(&self) -> u64 {
+        self.update
     }
 
-    /// The bytes under which it is reached.
-    pub fn bytes(self) -> u64 {
-        match self {
-            Mark::Low => 54 * Bytes::GB,
-            Mark::Lower => 48 * Bytes::GB,
-            Mark::Scarce => 40 * Bytes::GB,
-            Mark::Critical => 20 * Bytes::GB,
+    /// The bytes under which `mark` is reached.
+    pub fn of(&self, mark: Mark) -> u64 {
+        let [low, lower, scarce, critical] = self.marks;
+        match mark {
+            Mark::Low => low,
+            Mark::Lower => lower,
+            Mark::Scarce => scarce,
+            Mark::Critical => critical,
         }
+    }
+
+    /// The mark `free` bytes are under; none while there is room.
+    fn mark(&self, free: u64) -> Option<Mark> {
+        [Mark::Critical, Mark::Scarce, Mark::Lower, Mark::Low]
+            .into_iter()
+            .find(|mark| free < self.of(*mark))
     }
 }
 
@@ -82,6 +145,8 @@ pub struct DiskSpace<D> {
     pub disk: D,
     /// The folder of the members' work folders.
     pub work: PathBuf,
+    /// How much free disk is asked for.
+    pub room: Room,
 }
 
 /// What the disk space duty keeps between passes.
@@ -101,17 +166,17 @@ impl<D: Disk> Duty for DiskSpace<D> {
 
     fn pass(&mut self, told: &mut DiskSpaceTold, now: Timestamp) -> io::Result<Vec<Tell>> {
         let free = self.disk.free()?;
-        if free > ROOMY {
+        if free > self.room.of(Mark::Low) + ROOMY {
             told.mark = None;
         }
-        let Some(mark) = Mark::of(free).filter(|mark| Some(*mark) > told.mark) else {
+        let Some(mark) = self.room.mark(free).filter(|mark| Some(*mark) > told.mark) else {
             return Ok(Vec::new());
         };
         told.mark = Some(mark);
         let mut text = format!(
             "{ABOUT_THE_DISK}{} free, under {}.** Nothing is deleted.",
             Bytes(free),
-            Bytes(mark.bytes())
+            Bytes(self.room.of(mark))
         );
         let written = Written::since(&self.work, now - LATELY)?;
         if !written.0.is_empty() {

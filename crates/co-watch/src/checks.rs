@@ -25,6 +25,7 @@ use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::day::DAY;
+use crate::diskspace::Room;
 use crate::dockerkeep::DockerHeard;
 use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
@@ -196,12 +197,14 @@ impl TryFrom<String> for Every {
     }
 }
 
-/// `build/checks.toml`: its rows.
+/// `build/checks.toml`: its rows, and how much free disk co asks for.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ChecksFile {
     #[serde(default)]
     check: Vec<Check>,
+    #[serde(default)]
+    room: Room,
 }
 
 /// Why `build/checks.toml` gave no checks.
@@ -224,6 +227,13 @@ impl Check {
             Some(check) => Err(ChecksFileError::Twice(check.name.clone())),
             None => Ok(file.check),
         }
+    }
+}
+
+impl Room {
+    /// `[room]` of `checks.toml` in `build`; the defaults where there is no such file or table.
+    pub fn in_build(build: &Build) -> Result<Room, ConfigError> {
+        Ok(build.read_if_there::<ChecksFile>(FILE)?.unwrap_or_default().room)
     }
 }
 

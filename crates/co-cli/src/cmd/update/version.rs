@@ -23,6 +23,7 @@ use co_github::Commit;
 use co_messages::queue::QueueCheck;
 use co_store::order::Subtask;
 use co_store::store::Store;
+use co_watch::diskspace::Room;
 use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -36,7 +37,7 @@ use super::pin::{FOLDER, LOCKED, PIN, Pin};
 use super::proofs::{CHECKOUT, Proofs, Tried};
 use super::trial::{Trial, Tries};
 use super::turn::Turn;
-use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
+use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::git_in::GitIn;
 use crate::{Checked, Command as CliCommand, Context};
@@ -343,7 +344,7 @@ impl CliCommand for VersionArgs {
                 env,
                 tell: &tell,
                 page: &tell,
-                min_free: MIN_FREE,
+                min_free: Room::in_build(ctx.company.build())?.update(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

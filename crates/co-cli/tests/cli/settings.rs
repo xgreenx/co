@@ -630,6 +630,23 @@ fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
     Ok(())
 }
 
+/// `[room]` of `checks.toml` is asked with the file: marks that fall pass, marks that rise are a fault. Break: read
+/// `checks.toml` past `[room]`, or take its marks as they come.
+#[test]
+fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join("build/checks.toml");
+    fs::write(&file, "[room]\nupdate_gb = 43\nmarks_gb = [54, 48, 40, 20]\n")?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    fs::write(&file, "[room]\nmarks_gb = [20, 40, 48, 54]\n")?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(faults.as_slice(), [fault] if fault.contains("checks.toml") && fault.contains("falls from mark to mark")),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
 /// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
