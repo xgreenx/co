@@ -53,6 +53,9 @@ pub struct AwsAccounts {
     pub region: String,
     /// The programs that sign in, by name: each prints a session as a `credential_process` of `aws` does.
     pub sign_in: BTreeMap<String, SignIn>,
+    /// What no session does, whatever a policy allows, such as `lambda:ListFunctions`, which prints each function's variables.
+    #[serde(default)]
+    pub closed_actions: Vec<String>,
     /// What a member gets under each profile's name.
     #[serde(default)]
     pub profile: BTreeMap<String, Profile>,
@@ -90,6 +93,9 @@ pub struct Profile {
     /// The buckets whose objects a session never reads.
     #[serde(default)]
     pub closed_buckets: Vec<String>,
+    /// What no session does, as [`AwsAccounts::closed_actions`] names it.
+    #[serde(skip)]
+    closed_actions: Vec<String>,
 }
 
 /// A role's ARN.
@@ -147,8 +153,11 @@ impl AwsAccounts {
         Build::parse::<AwsAccounts>(FILE, text)?.checked()
     }
 
-    /// Itself, unless nothing cuts a profile or no program signs in for it.
-    fn checked(self) -> Result<AwsAccounts, AwsError> {
+    /// Itself, each profile with what no session does, unless nothing cuts one or no program signs in for it.
+    fn checked(mut self) -> Result<AwsAccounts, AwsError> {
+        for profile in self.profile.values_mut() {
+            profile.closed_actions.clone_from(&self.closed_actions);
+        }
         for (name, profile) in &self.profile {
             if profile.policies.is_empty() {
                 return Err(AwsError::Uncut(name.clone()));
@@ -476,6 +485,7 @@ impl AssumeRole<'_> {
             role,
             policies,
             closed_buckets,
+            closed_actions,
             ..
         } = self.profile;
         let mut fields = vec![
@@ -487,8 +497,9 @@ impl AssumeRole<'_> {
         ];
         let numbered = (1..).zip(policies);
         fields.extend(numbered.map(|(n, policy)| (format!("PolicyArns.member.{n}.arn"), policy.clone())));
-        if !closed_buckets.is_empty() {
-            fields.push(("Policy".to_owned(), Policy::closing(closed_buckets).to_string()));
+        if !closed_buckets.is_empty() || !closed_actions.is_empty() {
+            let policy = Policy::closing(closed_buckets, closed_actions);
+            fields.push(("Policy".to_owned(), policy.to_string()));
         }
         fields
     }
@@ -499,7 +510,7 @@ impl AssumeRole<'_> {
 #[serde(rename_all = "PascalCase")]
 struct Policy {
     version: &'static str,
-    statement: [Statement; 1],
+    statement: Vec<Statement>,
 }
 
 /// What a policy forbids.
@@ -507,23 +518,28 @@ struct Policy {
 #[serde(rename_all = "PascalCase")]
 struct Statement {
     effect: &'static str,
-    action: &'static str,
+    action: Vec<String>,
     resource: Vec<String>,
 }
 
 impl Policy {
-    /// No object of `buckets` is read.
-    fn closing(buckets: &[String]) -> Policy {
+    /// No object of `buckets` is read, and none of `actions` is done anywhere.
+    fn closing(buckets: &[String], actions: &[String]) -> Policy {
+        let objects = buckets.iter().map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"));
+        let closed = [
+            (vec!["s3:GetObject*".to_owned()], objects.collect()),
+            (actions.to_owned(), vec!["*".to_owned()]),
+        ];
+        let statements = closed.map(|(action, resource)| Statement {
+            effect: "Deny",
+            action,
+            resource,
+        });
+        // AWS refuses a statement without an action or a place.
+        let whole = |closed: &Statement| !closed.action.is_empty() && !closed.resource.is_empty();
         Policy {
             version: POLICY_VERSION,
-            statement: [Statement {
-                effect: "Deny",
-                action: "s3:GetObject*",
-                resource: buckets
-                    .iter()
-                    .map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"))
-                    .collect(),
-            }],
+            statement: statements.into_iter().filter(whole).collect(),
         }
     }
 }
