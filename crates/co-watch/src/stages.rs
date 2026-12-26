@@ -322,7 +322,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         let mut steps: BTreeMap<&str, RowSteps> = BTreeMap::new();
         let mut told = Told::default();
         for task in asked {
-            match RowSteps::of(&*self.store, &task.id) {
+            match RowSteps::among(&*self.store, task, &tasks) {
                 Ok(read) => drop(steps.insert(&task.id, read)),
                 Err(error) => told.fails(&error),
             }

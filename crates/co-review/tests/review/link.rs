@@ -19,6 +19,7 @@ use co_review::pr_row::{JoinedRows, RowLine, RowOfPr};
 use co_store::order::Subtask;
 use co_store::roster::{Change, Session};
 use co_store::task::{NoCarry, Step, Task, Tasks};
+use co_sys::Used;
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 
@@ -219,11 +220,13 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
 fn a_member_linking_its_own_pr_again_writes_nothing() -> Outcome {
     let desk = Desk::open()?;
     let before = desk.file("events.jsonl");
+    let looks = Used::so_far().looks;
     assert_eq!(
         desk.co("developer").may_link(&desk.task, &Pr::of(URL)?)?,
         Linking::Again
     );
     desk.co("developer").link(&desk.task, &Pr::at(URL)?)?;
+    assert_eq!(Used::so_far().looks, looks);
     assert_eq!(desk.file("events.jsonl"), before);
     Ok(())
 }

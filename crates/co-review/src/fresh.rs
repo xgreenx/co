@@ -336,11 +336,10 @@ impl FreshStart<'_> {
         }
     }
 
-    /// The row that each of them ended last since its conversation began, by session, as the logs of `store`'s tasks
-    /// tell.
-    fn ended(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+    /// The row that each of them ended last since its conversation began, by session, as `tasks` tell.
+    pub(crate) fn ended_in(&self, tasks: &[Arc<Task>]) -> BTreeMap<String, EndedRow> {
         let mut awaiting: BTreeMap<String, EndedRow> = BTreeMap::new();
-        self.wrote(&store.tasks()?.tasks, |task, event| {
+        self.wrote(tasks, |task, event| {
             let Some(ended) = EndedRow::of(task, event) else {
                 return;
             };
@@ -352,7 +351,13 @@ impl FreshStart<'_> {
                 }
             }
         });
-        Ok(awaiting)
+        awaiting
+    }
+
+    /// The row that each of them ended last since its conversation began, by session, as the logs of `store`'s tasks
+    /// tell.
+    fn ended(&self, store: &ReadStore) -> Result<BTreeMap<String, EndedRow>, StoreError> {
+        Ok(self.ended_in(&store.tasks()?.tasks))
     }
 
     /// Those whose conversation is over, by session, and by what: the row they ended last, or enough reviews.
@@ -460,14 +465,22 @@ impl FreshStart<'_> {
         let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, &told)?;
         let board = board.told(tells.stages.stages());
         let unneeded = over.into_iter().filter_map(|(wrote, session, over)| {
-            let (member, running) = (roster.by_session(&session)?, roster.running.get(&session)?);
-            let writes = board.to_start(member).iter().any(|row| {
-                let take = board.take(row).filter(|take| take.name == member.name);
-                take.is_some_and(|take| take.at > running.since || matches!(over, Over::Reviews(_)))
-            });
-            (!writes).then_some((session, (over, wrote)))
+            let keeps = self.keeps_memory(&board, &session, matches!(over, Over::Reviews(_)));
+            (!keeps).then_some((session, (over, wrote)))
         });
         Ok(unneeded.collect())
+    }
+
+    /// Whether `session`, whose conversation ended by reviews (`by_reviews`) or an ended row, still writes a row on
+    /// `board` (without the owner's hold) that its memory is needed for, or is not running on the roster.
+    pub(crate) fn keeps_memory(&self, board: &Board<'_>, session: &str, by_reviews: bool) -> bool {
+        let Some((member, running)) = self.roster.by_session(session).zip(self.roster.running.get(session)) else {
+            return true;
+        };
+        board.to_start(member).iter().any(|row| {
+            let take = board.take(row).filter(|take| take.name == member.name);
+            take.is_some_and(|take| take.at > running.since || by_reviews)
+        })
     }
 }
 
@@ -500,7 +513,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    fn fresh_start<'a>(&'a self, roster: &'a Roster, reviews: Option<&'a FreshReviews>) -> FreshStart<'a> {
+    pub(crate) fn fresh_start<'a>(&'a self, roster: &'a Roster, reviews: Option<&'a FreshReviews>) -> FreshStart<'a> {
         FreshStart {
             served: &self.config.routing.fresh_start,
             roster,

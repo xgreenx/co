@@ -121,6 +121,11 @@ impl MovedRepos {
         self.spoken.insert(pr.clone());
     }
 
+    /// Whether an event may have moved the checks or head of `pr`, whose last checks are `ci`.
+    fn checks_moved(&self, pr: &PullRequestRef, ci: &Ci) -> bool {
+        self.moves(pr, Some(ci)) || self.pushed.contains(&(pr.repo.clone(), ci.branch.clone()))
+    }
+
     /// Whether an event may have moved the merge state of `pr`, whose checks are `ci`.
     fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
         let at = |ci: &Ci| self.heads.contains(&(pr.repo.clone(), ci.head.clone()));
@@ -171,6 +176,8 @@ impl MovedRepos {
 pub struct Standing {
     /// The checks at its head.
     pub ci: Option<Ci>,
+    /// When [`Standing::ci`] was read.
+    ci_read: Option<Timestamp>,
     /// Its merge, once its reviews are in.
     pub merge: Option<Merge>,
     state: Option<Kept<MergeState>>,
@@ -219,13 +226,22 @@ impl Standing {
         Some((&self.state.as_ref()?.told, &self.activity.as_ref()?.told))
     }
 
-    /// When the older of what [`Standing::told`] gives was read.
+    /// When the older of what [`Standing::told`] and [`Standing::ci`] give was read.
     pub fn read(&self) -> Option<Timestamp> {
         let reads = [
+            self.ci_read,
             self.state.as_ref().map(|kept| kept.read),
             self.activity.as_ref().map(|kept| kept.read),
         ];
         reads.into_iter().flatten().min()
+    }
+
+    /// The checks with when they were read.
+    fn kept_ci(&self) -> Option<Kept<Ci>> {
+        Some(Kept {
+            told: self.ci.clone()?,
+            read: self.ci_read?,
+        })
     }
 
     /// The path of each file it changes at its head, and the old path of each it renames; none where they are not read
@@ -448,7 +464,11 @@ impl Told {
         let listing = outside.store.tasks()?;
         let mut refs = Told::open(&listing);
         refs.extend(outside.named.iter().cloned());
-        let mut checks = look.checks(&refs);
+        let mut kept_checks = look.checks(&refs, &listing);
+        let checks: ByPr<Ci> = kept_checks
+            .iter()
+            .map(|(pr, kept)| (pr.clone(), kept.told.clone()))
+            .collect();
         let (folds, carried) = look.folds(&listing, &refs, &checks, carry);
         let at_merge = || folds.values().flat_map(|fold| &fold.at_merge);
         let mut states = look.states(&refs, &checks, at_merge());
@@ -458,8 +478,10 @@ impl Told {
         let behind = |pr: &PullRequestRef| (pr.clone(), last.of(pr).and_then(|_| last.looked_at(pr)));
         let standing = |pr: PullRequestRef| {
             let before = last.of(&pr);
+            let ci = kept_checks.remove(&pr);
             let mut standing = Standing {
-                ci: checks.remove(&pr),
+                ci_read: ci.as_ref().map(|kept| kept.read),
+                ci: ci.map(|kept| kept.told),
                 merge: merges.remove(&pr),
                 state: states.remove(&pr),
                 activity: activities.remove(&pr),
@@ -530,20 +552,26 @@ impl Look<'_> {
     }
 
     /// The checks at the head of each of `prs`.
-    fn checks(&mut self, prs: &BTreeSet<PullRequestRef>) -> ByPr<Ci> {
-        if prs.is_empty() {
-            return ByPr::new();
-        }
-        let (checks, last) = (self.outside.checks, self.last);
-        let kept = |pr: &PullRequestRef| Some((pr.clone(), last.of(pr)?.ci.clone()?));
-        let asked: Vec<PullRequestRef> = prs.iter().cloned().collect();
-        match self.ask_many(&asked, checks) {
-            Some((mut told, unread)) => {
-                told.extend(unread.prs().filter_map(kept));
-                told
+    fn checks(&mut self, prs: &BTreeSet<PullRequestRef>, listing: &Listing) -> ByPr<Kept<Ci>> {
+        let (outside, moved) = (self.outside, self.moved);
+        let known: HashSet<*const Task> = self.last.tasks.iter().map(Arc::as_ptr).collect();
+        let mut reviewed_at: BTreeMap<&PullRequestRef, &Sha> = BTreeMap::new();
+        for task in listing.tasks.iter().filter(|task| !known.contains(&Arc::as_ptr(task))) {
+            for pr in task.unsettled() {
+                let thread = task.thread(&pr.into());
+                if let Some(sha) = thread.iter().rev().find_map(|entry| entry.verdict()?.sha.as_ref()) {
+                    reviewed_at.insert(pr, sha);
+                }
             }
-            None => prs.iter().filter_map(kept).collect(),
         }
+        self.renewed(
+            prs,
+            Standing::kept_ci,
+            |pr, kept| {
+                moved.checks_moved(pr, &kept.told) || reviewed_at.get(pr).is_some_and(|sha| **sha != kept.told.head)
+            },
+            |due| (outside.checks)(due),
+        )
     }
 
     /// What `carry` tells of each open task, and all it answered on `refs`, their requests: the tasks that moved are read anew, the others stand.
@@ -633,12 +661,12 @@ impl Look<'_> {
     fn renewed<T: Clone>(
         &mut self,
         prs: &BTreeSet<PullRequestRef>,
-        last: impl Fn(&Standing) -> Option<&Kept<T>>,
+        last: impl Fn(&Standing) -> Option<Kept<T>>,
         moved: impl Fn(&PullRequestRef, &Kept<T>) -> bool,
         read: impl FnOnce(&[PullRequestRef]) -> Result<Answers<T>, GitHubError>,
     ) -> ByPr<Kept<T>> {
         let (told, now) = (self.last, self.outside.now);
-        let held = |pr: &PullRequestRef| Some((pr.clone(), last(told.of(pr)?)?.clone()));
+        let held = |pr: &PullRequestRef| Some((pr.clone(), last(told.of(pr)?)?));
         let mut kept: ByPr<Kept<T>> = prs.iter().filter_map(held).collect();
         let old = kept.iter().filter(|(_, one)| !one.within(PERIOD, now));
         let old: BTreeSet<&str> = old.map(|(pr, _)| pr.repo.owner()).collect();
@@ -674,7 +702,7 @@ impl Look<'_> {
         let reviewed: BTreeSet<&PullRequestRef> = at_merge.filter(elsewhere).map(|one| &one.pr).collect();
         self.renewed(
             prs,
-            |standing| standing.state.as_ref(),
+            |standing| standing.state.clone(),
             |pr, state| {
                 let worked_out = state.working() && !state.within(SOON, outside.now);
                 worked_out || moved.moves(pr, checks.get(pr)) || reviewed.contains(pr) || pushed(pr)
@@ -688,7 +716,7 @@ impl Look<'_> {
         let (outside, spoken) = (self.outside, &self.moved.spoken);
         self.renewed(
             prs,
-            |standing| standing.activity.as_ref(),
+            |standing| standing.activity.clone(),
             |pr, _| spoken.contains(pr),
             |due| Ok(outside.github.activity(due)?.map(|_, one| Some(Arc::new(one)))),
         )

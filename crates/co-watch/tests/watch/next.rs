@@ -28,13 +28,16 @@ use co_github::{
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
+use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record, Wake};
 use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
+use co_store::log::LogRow as _;
 use co_store::raised::TaskQuestions;
-use co_store::roster::FOLDER;
+use co_store::roster::{Change, Except, FOLDER};
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
+use co_sys::Used;
 use co_watch::callersindex::{Reviewed as _, UnderReview};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
@@ -142,6 +145,7 @@ impl Desk {
         let reads = Reads {
             ledger: Some(&ledger),
             store: self.folder.store(),
+            staff: None,
             told,
             conflicts: self.conflicts.as_ref(),
             holds: &|_| self.holds.clone(),
@@ -400,6 +404,7 @@ fn every() -> Next {
         conflicts: Vec::new(),
         conflicts_unread: false,
         behind: Some(Behind::Minutes(7)),
+        hold: None,
     }
 }
 
@@ -850,6 +855,7 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let standings = Arc::new(OpenRequests::of(room(cache.path())));
     let nexts = Nexts {
         store: Arc::clone(desk.folder.shared().reading()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(desk.folder.shared().reading()))),
         standings: standings.clone(),
         holds: Arc::new(Items(Vec::new())),
         items: Arc::new(Items(vec![item("M-0008", true)])),
@@ -892,6 +898,14 @@ fn an_ask_after_a_look_asks_github_nothing() {
     github.asked.lock().expect("the reads").clear();
     github.batched.lock().expect("the reads").clear();
     let first = next(&nexts);
+    let looks_before = Used::so_far().looks;
+    let again = next(&nexts);
+    assert_eq!(
+        Used::so_far().looks,
+        looks_before,
+        "unchanged store needs no stamp look"
+    );
+    assert_eq!(again, first);
     assert_eq!(
         (&first.moves, first.questions.len(), first.asks.len()),
         (&alone.moves, 1, 0)
@@ -1108,6 +1122,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
     let desk = Desk::open();
     let reads = Reads {
         store: desk.folder.store(),
+        staff: None,
         told: None,
         conflicts: Some(&ConflictsTold::default()),
         ledger: None,
@@ -1322,6 +1337,63 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
 }
 
+/// Checks are asked again only once an event may have moved the request or its head, a verdict names another head, or
+/// five minutes elapsed. Breaks, each in turn: ask for every request at each event; pass over a merge, a push to the
+/// request's branch or base, a check on its commit, or a verdict at a newer head.
+#[test]
+fn checks_are_asked_again_only_where_an_event_may_have_moved_them() {
+    let mut desk = Desk::open();
+    desk.at_merge();
+    let clean = || github(ci(HEAD, RollupState::Success, &[]));
+    let asked = |desk: &Desk, github: &FakeGitHub, last: &Told, moved: &MovedRepos| {
+        let told = desk.look(github, &mut NoCarry, last, moved);
+        (github.batched(Batch::Checks).len(), told)
+    };
+    let none = MovedRepos::default();
+    let (times, told) = asked(&desk, &clean(), &Told::default(), &none);
+    assert_eq!(times, 1);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
+    let suite = |head: &str| GitHubEvent {
+        number: None,
+        head: Some(commit_id(head)),
+        ..event(Kind::CheckRun)
+    };
+    let other = |change: PrChange| GitHubEvent {
+        number: Some(12),
+        change: Some(change),
+        ..event(Kind::PullRequest)
+    };
+    let own = |change: PrChange| GitHubEvent {
+        change: Some(change),
+        ..event(Kind::PullRequest)
+    };
+    let push = |branch: Option<&str>| GitHubEvent {
+        number: None,
+        branch: branch.map(str::to_owned),
+        ..event(Kind::Push)
+    };
+    for (event, times) in [
+        (suite(HEAD), 1),
+        (suite(MERGED), 0),
+        (other(PrChange::State), 1),
+        (other(PrChange::Pushed), 0),
+        (own(PrChange::Pushed), 1),
+        (push(Some("main")), 1),
+        (push(Some("t9")), 1),
+        (push(Some("t12")), 0),
+        (push(None), 0),
+    ] {
+        let mut moved = MovedRepos::default();
+        moved.hear(&event);
+        assert_eq!(asked(&desk, &clean(), &told, &moved).0, times, "{event:?}");
+    }
+    desk.now += Duration::from_secs(5 * 60);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "an event may be lost");
+    desk.now = Stopped.now();
+    desk.self_review(MERGED);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "verdict at another head");
+}
+
 /// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
 /// that. Breaks, each in turn: ask at each look; pass over a comment; ask after the end of a run too; tell it when it is
 /// too old, or date it by the newer of its parts; rest longer than the oldest part lasts.
@@ -1440,7 +1512,7 @@ fn a_task_is_read_anew_only_once_it_moved() {
         moved.hear(&event);
         assert_eq!(read(&desk, HEAD, &told, &moved).0, anew, "{event:?}");
     }
-    assert!(read(&desk, MERGED, &told, &none).0, "another head");
+    assert!(read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0, "another head");
     desk.now += Duration::from_secs(5 * 60);
     assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");
     desk.now = Stopped.now();
@@ -1591,16 +1663,19 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), None, "a draft");
 
     let first = looks(ci(HEAD, RollupState::Success, &[]), &["a.rs"]);
+    standings.hear(&event(Kind::PullRequest));
     look(&first);
     assert_eq!(files(), None, "not listed yet");
     standings.list(&first, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]));
     let same = looks(ci(HEAD, RollupState::Failure, &["Tests"]), &["b.rs"]);
+    standings.hear(&event(Kind::CheckSuite));
     look(&same);
     standings.list(&same, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]), "the list stands");
 
     let pushed = looks(ci(MERGED, RollupState::Success, &[]), &["b.rs"]);
+    standings.hear(&event(Kind::PullRequest));
     look(&pushed);
     assert_eq!(files(), None, "another head");
     standings.list(&pushed, &kept, standings.changes());
@@ -1639,6 +1714,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         base: ready.base.clone(),
     };
     assert_eq!(look(draft), Some(Vec::new()));
+    standings.hear(&event(Kind::PullRequest));
     assert_eq!(look(ready), Some(vec![open]));
 }
 
@@ -1878,4 +1954,88 @@ fn moves_name_the_age_of_what_a_paused_account_does_not_tell() {
     desk.now += Duration::from_secs(420);
     let part = desk.look(&one_paused(RollupState::Success), &mut NoCarry, &first, &none);
     assert_eq!(Behind::of(&part, desk.now), Some(Behind::Part(7)));
+}
+
+/// Break: read every open task's plan for a developer who cannot receive the idle-rows move, skip a task's plan for its
+/// lead while a request is unsettled, or drop the owner's hold from [`Next`].
+#[test]
+fn developer_next_reads_no_plan_and_carries_the_hold() {
+    let desk = Desk::open();
+    let plan = "| task | owner | state |\n|---|---|---|\n| A | free (developer) | open |\n";
+    std::fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan).expect("a plan");
+    let hold = Change::Held {
+        at: AT.parse().expect("a moment"),
+        entry: "W-0001".to_owned(),
+        words: "stop all work".to_owned(),
+        except: Except::default(),
+    };
+    let line = hold.line().expect("a line");
+    desk.folder
+        .store()
+        .write(|write| write.add_lines(FOLDER, &[line], "staff"))
+        .expect("a hold");
+
+    let staff = KeptStaff::of(Arc::clone(desk.folder.shared().reading()));
+    staff.members().expect("warm staff");
+    let reads = Reads {
+        store: desk.folder.store(),
+        staff: Some(&staff),
+        told: None,
+        conflicts: Some(&ConflictsTold::default()),
+        ledger: None,
+        holds: &|_| Ok(Vec::new()),
+        questions: &|_| Ok(TaskQuestions::default()),
+    };
+
+    // While PR 9 is still unsettled: developer reads no plan.md, lead still reads plan.md.
+    let before = Used::so_far();
+    let dev = Next::of("local_developer", &reads, Vec::new()).expect("developer next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
+    assert!(
+        dev.hold
+            .as_deref()
+            .is_some_and(|text| text.starts_with("held by Ada since ")),
+        "{:?}",
+        dev.hold
+    );
+
+    let before = Used::so_far();
+    Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(
+        after.files - before.files,
+        1,
+        "lead reads plan.md even with an open request"
+    );
+
+    // Once PR 9 settles: developer still reads no plan.md, lead receives the idle-rows move.
+    desk.write(
+        "manager",
+        PrSettled {
+            url: pull(URL),
+            state: PrState::Merged,
+        },
+    );
+    staff.members().expect("refresh staff");
+
+    let before = Used::so_far();
+    Next::of("local_developer", &reads, Vec::new()).expect("developer next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    assert_eq!(after.files - before.files, 0, "developer reads no plan.md");
+
+    let before = Used::so_far();
+    let lead = Next::of("local_team-lead", &reads, Vec::new()).expect("lead next");
+    let after = Used::so_far();
+    assert_eq!(after.looks - before.looks, 0, "kept staff skips stamp looks");
+    let moves = &lead.moves;
+    assert!(
+        moves
+            .iter()
+            .any(|m| m.why.iter().any(|why| why.contains("close or move on plan rows"))),
+        "{moves:?}"
+    );
 }
