@@ -198,12 +198,21 @@ impl Lint {
 }
 
 /// `lints.toml`: what each lint does in a company.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Settings {
+    /// Whether the authors of changes are asked. Where they are not, those lints alone run that refuse from the start.
+    #[serde(default = "Settings::asked")]
+    asked: bool,
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
+}
+
+impl Settings {
+    fn asked() -> bool {
+        true
+    }
 }
 
 /// What the settings say of one lint.
@@ -246,7 +255,8 @@ pub enum LintsError {
 
 impl Refuses for LintsError {}
 
-/// What each lint does, by a company's settings. Without them those alone run that refuse, and nobody is asked.
+/// What each lint does, by a company's settings. Without them, or where they ask nobody, those alone run that refuse from
+/// the start.
 #[derive(Debug)]
 pub struct LintRules(Option<Settings>);
 
@@ -263,7 +273,7 @@ impl LintRules {
         let mut named = settings.iter().flat_map(|settings| settings.lint.keys());
         match named.find(|name| Lint::called(name.as_str()).is_none()) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
-            None => Ok(LintRules(settings)),
+            None => Ok(LintRules(settings.filter(|settings| settings.asked))),
         }
     }
 
