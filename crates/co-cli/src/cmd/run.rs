@@ -385,7 +385,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
     }
 
-    /// Makes the call to the other machine for the process at the other end of standard input.
+    /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
+    /// what it came to.
     fn call(&self) -> Result<ExitCode, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         let folder = lanes
@@ -394,10 +395,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let machine = Machine::of(&self.company.home()?.path().join(folder))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin().as_fd().try_clone_to_owned().map(UnixStream::from);
-        caller
+        let relayed = caller
             .and_then(|caller| machine.relays(&caller))
             .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
-        Ok(ExitCode::SUCCESS)
+        Ok(ExitCode::from(relayed.code()))
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
