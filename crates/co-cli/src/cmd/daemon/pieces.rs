@@ -6,7 +6,6 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{Refusal, Whole as _};
 use co_messages::answer::Identify;
 use co_review::next_piece::{GivenPiece, Looking, OnTheWay, PieceAsk, PieceRoute};
-use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
@@ -34,7 +33,7 @@ impl Pieces {
         let asking = self.identify.asking(caller)?;
         let now = Timestamp::now();
         let store = self.store.reading();
-        let roster = Roster::of(&**store)?;
+        let roster = store.roster()?;
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };

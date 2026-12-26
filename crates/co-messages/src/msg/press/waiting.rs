@@ -7,7 +7,6 @@ use std::{fs, io, iter, thread};
 
 use co_core::{At, IfThere as _, Refusal, Replace as _, Sha, Whole as _};
 use co_github::{Act, HeldBack, Seen};
-use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -155,7 +154,7 @@ impl WaitingPress {
         if !signed_in(&self.browser)? {
             return Ok(Some("You were signed out while it waited. Press again."));
         }
-        let roster = Roster::of(&*pressing.store).map_err(Refusal::of)?;
+        let roster = pressing.store.roster().map_err(Refusal::of)?;
         let stopped = roster.was_held_since(self.since);
         Ok(stopped.then_some("All work was stopped while it waited. Press again."))
     }

@@ -399,6 +399,11 @@ where
             if !self.is_on() {
                 break;
             }
+            if !self.sending.room.read(|mailroom| mailroom.line_stands(&line)) {
+                // It was merged or taken back while it was judged.
+                self.judged.reads.remove(&line.pr);
+                continue;
+            }
             let why = self.keep(&line, subject, looked, now);
             for why in told.entry(line.pr.clone()).or_default().news(why) {
                 let why = self.sending.secrets.clean(why);

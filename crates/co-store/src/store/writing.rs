@@ -199,6 +199,7 @@ impl Store {
                 guarded: OnceLock::new(),
                 identity: OnceLock::new(),
                 plans: Mutex::default(),
+                roster: Mutex::default(),
             }),
             ..self
         }

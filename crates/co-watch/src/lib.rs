@@ -46,6 +46,7 @@ pub mod pace;
 pub mod passedkeys;
 mod plain;
 pub mod power;
+pub mod program;
 pub mod prs;
 pub mod published;
 pub mod queues;

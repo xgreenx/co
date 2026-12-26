@@ -24,6 +24,7 @@ use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
 use co_watch::hook::GitHubSettlements;
 use co_watch::offers::OfferNews;
+use co_watch::program::{Built, Program};
 use co_watch::standings::OpenRequests;
 use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
@@ -33,6 +34,10 @@ use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
 use super::{BUILD, Daemon};
+use crate::provenance::Provenance;
+
+/// The folder of the copy that tells what this program holds, in the daemon's state.
+const PROGRAMS: &str = "program-mirrors";
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
@@ -45,6 +50,8 @@ pub struct Common<'d> {
     pub staff: Arc<KeptStaff>,
     /// What the routes read GitHub through.
     pub github: Arc<Gh>,
+    /// Which commits of co's code this program holds; none for a development build.
+    pub program: Option<Arc<dyn Program>>,
     /// The time.
     pub clock: Arc<SystemClock>,
     /// What names the member behind a request.
@@ -160,7 +167,14 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             judged: Mutex::default(),
         };
+        let built = Provenance::here()
+            .commit()
+            .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
+                let copies = daemon.mirrors(PROGRAMS);
+                Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
+            });
         Ok(Common {
+            program: built.transpose()?,
             versions: Arc::new(versions),
             carried: Arc::new(carried),
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),

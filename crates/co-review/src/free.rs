@@ -114,7 +114,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let snapshot = store.snapshot()?;
         let open = Open::of(&snapshot)?;
         let told = self.questions_of(open.tasks())?;
-        let roster = Roster::of(store)?;
+        let roster = store.roster()?;
         let listed = self.listed(store, &open);
         let plan = |id: &str| snapshot.planned(id);
         let board = Board::of(self.crew(&roster), open, plan, &told)?.offering(listed);

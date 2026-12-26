@@ -9,7 +9,6 @@ use co_messages::members::KeptStaff;
 use co_page::hidden_tasks;
 use co_review::news::{GivenNews, Looking, NewsRoute};
 use co_shown::Screens;
-use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
@@ -37,7 +36,7 @@ impl News {
     fn untold(&self, caller: &Caller) -> Result<Option<GivenNews>, Refusal> {
         let asking = self.identify.asking(caller)?;
         let store = self.store.reading();
-        let roster = Roster::of(&**store)?;
+        let roster = store.roster()?;
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };

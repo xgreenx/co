@@ -23,7 +23,6 @@ use co_messages::messages::record::Wake;
 use co_messages::messages::room::Part;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::send::Secrets;
-use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use jiff::{SignedDuration, Timestamp};
@@ -591,7 +590,7 @@ impl Keeper {
 
     /// Refused while the owner's stop of all work stands.
     fn may_run(&self) -> Result<(), NotHeld> {
-        match Roster::of(&*self.keeping.store) {
+        match self.keeping.store.roster() {
             Ok(roster) if roster.full_hold().is_some() => Err(NotHeld::Stopped),
             Ok(_) => Ok(()),
             Err(error) => Err(NotHeld::Daemon(format!(
