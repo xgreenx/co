@@ -11,12 +11,13 @@ use std::thread;
 
 use clap::CommandFactory as _;
 use co_cli::Cli;
-use co_core::{TakeSaid, Taken, Used};
+use co_core::{TakeSaid, Taken};
 use co_fixtures::Program as _;
 use co_fixtures::cost::{Cost, FEW, MANY};
 use co_fixtures::github::Called;
 use co_fixtures::tasks::step;
 use co_messages::queue::OpenRoute;
+use co_sys::Used;
 use serde::de::IgnoredAny;
 
 use self::typed::{ASKS, TYPED, UNMEASURED};
@@ -157,6 +158,7 @@ impl Firm {
                 files: count("files"),
                 bytes: count("bytes"),
                 looks: count("looks"),
+                ..Used::default()
             },
         };
         let read = told(READ).and_then(|bytes| bytes.trim().parse().ok());

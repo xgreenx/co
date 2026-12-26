@@ -1,0 +1,112 @@
+//! What a thread, and the whole process, ask of the system: the programs they start and what those cost, and the files
+//! they read and look at.
+
+use std::cell::Cell;
+use std::ops::Sub;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use crate::process::Process;
+
+/// The program that each call of GitHub starts.
+const GITHUB: &str = "gh";
+
+thread_local! {
+    static THREAD: Cell<Used> = const { Cell::new(Used::NOTHING) };
+}
+
+static PROCESS: Mutex<Used> = Mutex::new(Used::NOTHING);
+
+/// What was asked of the system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Used {
+    /// The programs that were started and ended.
+    pub programs: u64,
+    /// Those of them that asked GitHub.
+    pub github: u64,
+    /// The programs' processor time, with that of the ones they started.
+    pub children: Duration,
+    /// The bytes the programs read from a disk.
+    pub children_read: u64,
+    /// The store's files that were read.
+    pub files: u64,
+    /// The bytes of those files.
+    pub bytes: u64,
+    /// The files whose size and time were asked for to learn whether they changed.
+    pub looks: u64,
+}
+
+impl Used {
+    const NOTHING: Used = Used {
+        programs: 0,
+        github: 0,
+        children: Duration::ZERO,
+        children_read: 0,
+        files: 0,
+        bytes: 0,
+        looks: 0,
+    };
+
+    /// What this thread has asked for since it began. A thread it starts counts for itself.
+    pub fn so_far() -> Used {
+        THREAD.get()
+    }
+
+    /// What all threads of the process have asked for since it began.
+    pub fn by_the_process() -> Used {
+        PROCESS.lock().map(|used| *used).unwrap_or_default()
+    }
+
+    /// Counts the `program` that ended at `pid` and that nobody waited for yet.
+    pub fn ended(program: &str, pid: u32) {
+        let spent = Process(pid.cast_signed()).spent().unwrap_or_default();
+        let github = Path::new(program).file_name().is_some_and(|name| name == GITHUB);
+        Used::add(|used| {
+            used.programs += 1;
+            used.github += u64::from(github);
+            used.children += spent.own + spent.children;
+            used.children_read += spent.read;
+        });
+    }
+
+    /// Counts a file of the store read whole, of `bytes`.
+    pub fn file(bytes: usize) {
+        Used::add(|used| {
+            used.files += 1;
+            used.bytes += bytes as u64;
+        });
+    }
+
+    /// Counts `files` looked at.
+    pub fn looks(files: usize) {
+        Used::add(|used| used.looks += files as u64);
+    }
+
+    fn add(more: impl Fn(&mut Used)) {
+        let mut thread = THREAD.get();
+        more(&mut thread);
+        THREAD.set(thread);
+        // Nothing panics while it is held.
+        if let Ok(mut process) = PROCESS.lock() {
+            more(&mut process);
+        }
+    }
+}
+
+impl Sub for Used {
+    type Output = Used;
+
+    /// What was asked for after `before`, an earlier count of the same thread or of the process.
+    fn sub(self, before: Used) -> Used {
+        Used {
+            programs: self.programs - before.programs,
+            github: self.github - before.github,
+            children: self.children - before.children,
+            children_read: self.children_read - before.children_read,
+            files: self.files - before.files,
+            bytes: self.bytes - before.bytes,
+            looks: self.looks - before.looks,
+        }
+    }
+}

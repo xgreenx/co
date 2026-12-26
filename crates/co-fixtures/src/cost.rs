@@ -5,7 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use co_core::Used;
+use co_core::System;
+use co_sys::Used;
 
 use crate::github::{Called, FakeGitHub};
 
@@ -49,6 +50,7 @@ pub struct Cost {
 impl Cost {
     /// What `run` asks for, of `github` and of the system, beside what it answers.
     pub fn of<T>(github: &FakeGitHub, run: impl FnOnce() -> T) -> (T, Cost) {
+        System::tell_ended(Used::ended);
         github.take_calls();
         let before = Used::so_far();
         let answer = run();

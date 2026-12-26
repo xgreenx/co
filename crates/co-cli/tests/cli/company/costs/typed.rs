@@ -127,7 +127,6 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS_TWICE]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[PLANS, STAMPS_TWICE]),
-    typed("developer", "pr unhold $PR"),
     typed("team-lead", "pr tag $PR security").may(&[LOGS]),
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar")
@@ -214,7 +213,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
 ];
 
-/// The commands that the daemon answers: each asks it once and reads nothing itself.
+/// The commands that the daemon answers: each asks once by each of its routes and reads nothing itself.
 pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg inbox", &["msg.inbox"]),
     asks("developer", "msg unread", &["msg.inbox"]),
@@ -224,6 +223,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
+    asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(
         "developer",
         "ask --why 'it is' $TASK/Menu 'which paper'",
@@ -246,6 +246,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "cargo",
     "claude",
     "commands",
+    "costs",
     "daemon",
     "decision add",
     "decision confirm",

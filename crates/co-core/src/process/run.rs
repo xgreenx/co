@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdout, Command as Spawn, Stdio};
-use std::sync::mpsc;
+use std::sync::{OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,6 @@ use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process
 
 use super::Env;
 use crate::refusal::Refuses;
-use crate::used::Used;
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -264,6 +263,8 @@ impl CommandRunner for System {
             Some(ended) => ended,
             None => {
                 self.end(&mut child, &exited, command.guest.is_some());
+                ENDED.get().inspect(|hear| hear(&program, child.id()));
+                drop(child.wait());
                 return Err(RunError::Timeout {
                     program,
                     deadline: command.deadline,
@@ -278,6 +279,7 @@ impl CommandRunner for System {
             // The leader is unreaped, so the group's number is still its own; the kill fails where nobody is left in it.
             kill_process_group(RawPid::from_child(&child), Signal::KILL).ok();
         }
+        ENDED.get().inspect(|hear| hear(&program, child.id()));
         let status = child.wait().map_err(|source| RunError::Wait {
             program: program.clone(),
             source,
@@ -300,7 +302,15 @@ impl CommandRunner for System {
     }
 }
 
+/// Hears of each command that ended, by its program and its pid, which is still its own.
+static ENDED: OnceLock<fn(&str, u32)> = OnceLock::new();
+
 impl System {
+    /// Has `hear` told of each command that ends from now on; the first one given stays.
+    pub fn tell_ended(hear: fn(&str, u32)) {
+        ENDED.get_or_init(|| hear);
+    }
+
     fn spawn(&self, command: &Command) -> io::Result<Child> {
         let (program, args) = command
             .argv
@@ -334,12 +344,10 @@ impl System {
             };
             child.fd_mappings(vec![mapping]).map_err(io::Error::other)?;
         }
-        let child = child.spawn()?;
-        Used::program();
-        Ok(child)
+        child.spawn()
     }
 
-    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed; then reaps it.
+    /// Tells the child to end, with its `group` where it leads one, and kills it once the grace passed.
     fn end(&self, child: &mut Child, exited: &Exited, group: bool) {
         // The pid is still the child's, since nothing has reaped it; a kill that fails finds it gone.
         let pid = RawPid::from_child(child);
@@ -354,8 +362,6 @@ impl System {
         if group {
             kill_process_group(pid, Signal::KILL).ok();
         }
-        // Reaps it: it has exited or was killed.
-        drop(child.wait());
     }
 }
 

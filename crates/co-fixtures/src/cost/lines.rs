@@ -207,6 +207,7 @@ const UNMEASURED: &[&str] = &[
     "closed places",
     "company-checks",
     "conflicts",
+    "costs",
     "crowded",
     "daily",
     "dayreader",
