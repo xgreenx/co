@@ -10,7 +10,7 @@ use std::iter;
 use std::num::ParseIntError;
 use std::str::FromStr;
 
-use co_core::{At, Body, Orbit, Refuses, RowMoved, StoreJson, TaskId, json_lines};
+use co_core::{At, Body, Orbit, Refuses, RowMoved, StoreJson, TaskId, WordId, json_lines};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -18,6 +18,10 @@ use crate::log::LogRow;
 use crate::plan::{Plan, Row};
 use crate::store::StoreError;
 use crate::task::{Place, Task, TaskFile, Tasks};
+
+mod put;
+
+pub use put::{Put, PutError, Work};
 
 /// The version of the log's lines.
 const VERSION: u32 = 1;
@@ -126,6 +130,9 @@ pub struct Stamp {
     pub by: String,
     /// The order it was made from: how many of its kind were written before it.
     pub base: Base,
+    /// The word of the owner's that wrote it; none for one from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 #[derive(Serialize)]
@@ -151,6 +158,15 @@ enum Kind {
     /// A kind this version does not know.
     #[serde(other)]
     Other,
+}
+
+impl Change {
+    /// Who wrote it, when and from which one.
+    fn written(&self) -> &Stamp {
+        match self {
+            Change::Tasks { written, .. } | Change::Subtasks { written, .. } | Change::Set { written, .. } => written,
+        }
+    }
 }
 
 impl LogRow for Change {
@@ -200,6 +216,16 @@ impl Refuses for OrderError {}
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Base(u32);
+
+impl Base {
+    /// Refuses a change made from this one once `stands` is the one that stands.
+    fn still(self, stands: Base) -> Result<(), OrderError> {
+        match self == stands {
+            true => Ok(()),
+            false => Err(OrderError::Moved { read: self, stands }),
+        }
+    }
+}
 
 impl fmt::Display for Base {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -258,13 +284,12 @@ pub enum End {
 }
 
 impl End {
-    /// The keys of an order that puts `key` at this end of `placed`.
-    pub fn of<K: Clone + PartialEq>(self, key: &K, placed: Vec<Placed<K>>) -> Vec<K> {
-        let at = match self {
+    /// The place at this end, counted from 0.
+    pub fn place(self) -> usize {
+        match self {
             End::First => 0,
-            End::Last => placed.len(),
-        };
-        Placed::put(key, at, placed)
+            End::Last => usize::MAX,
+        }
     }
 }
 
@@ -285,9 +310,9 @@ impl<K: Clone + PartialEq> Placed<K> {
         let others = placed.iter().filter(|one| one.key != *key);
         let wanted = others.zip(1..).filter(|(one, _)| now(&one.key)).last();
         match to {
-            Orbit::Now => End::First.of(key, placed),
+            Orbit::Now => Placed::put(key, End::First.place(), placed),
             Orbit::Next => Placed::put(key, wanted.map_or(0, |(_, at)| at), placed),
-            Orbit::Later => End::Last.of(key, placed),
+            Orbit::Later => Placed::put(key, End::Last.place(), placed),
         }
     }
 }
@@ -331,12 +356,7 @@ impl<K: Clone + Eq + Hash + ToString> Order<K> {
     /// places before. A new thing that it leaves out stays new. Refused whole for another base, for what is not open and
     /// for what is named twice.
     pub fn listed(&self, list: &str, base: Base, placed: &[Placed<K>]) -> Result<Listed<K>, OrderError> {
-        if base != self.base {
-            return Err(OrderError::Moved {
-                read: base,
-                stands: self.base,
-            });
-        }
+        base.still(self.base)?;
         let open: HashMap<String, &K> = placed.iter().map(|one| (one.key.to_string(), &one.key)).collect();
         let (mut keys, mut named, mut wrong) = (Vec::new(), HashSet::new(), Vec::new());
         for line in list.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -380,7 +400,7 @@ impl SetRows {
     }
 
     /// The list that puts `key` at `place`, counted from 0, of the open rows `all`; past their end, it is the last.
-    pub fn put(&self, key: &Subtask, place: usize, all: &[Placed<Subtask>]) -> Vec<SetRow> {
+    fn put(&self, key: &Subtask, place: usize, all: &[Placed<Subtask>]) -> Vec<SetRow> {
         let others = all.iter().filter(|one| one.key != *key);
         let row = SetRow {
             key: key.clone(),
@@ -390,7 +410,7 @@ impl SetRows {
     }
 
     /// The list without `key`, of the open rows `all`.
-    pub fn without(&self, key: &Subtask, all: &[Placed<Subtask>]) -> Vec<SetRow> {
+    fn without(&self, key: &Subtask, all: &[Placed<Subtask>]) -> Vec<SetRow> {
         self.with(key, None, all)
     }
 
@@ -453,6 +473,8 @@ pub struct Orders {
     rows: HashMap<TaskId, Order<Subtask>>,
     /// The rows set to a place of their own.
     pub set: SetRows,
+    /// The owner's words that wrote one of them.
+    words: HashSet<WordId>,
 }
 
 impl FromStr for Orders {
@@ -474,7 +496,9 @@ impl FromStr for Orders {
                 );
                 continue;
             }
-            match serde_json::from_str(line).map_err(unread)? {
+            let change: Change = serde_json::from_str(line).map_err(unread)?;
+            orders.words.extend(change.written().word);
+            match change {
                 Change::Tasks { keys, .. } => orders.tasks = orders.tasks.next(keys),
                 Change::Subtasks { of, keys, .. } => {
                     let next = orders.of_task(&of).next(keys);
@@ -512,6 +536,11 @@ impl Orders {
     pub fn places<'t>(&self, tasks: impl IntoIterator<Item = (&'t Task, Vec<Row>)>) -> Places {
         let placed = self.placed_all(tasks).into_iter();
         Places(placed.map(|one| one.key.to_string()).zip(0..).collect())
+    }
+
+    /// Whether `word` wrote one of them.
+    pub fn changed_by(&self, word: WordId) -> bool {
+        self.words.contains(&word)
     }
 
     /// The order of the rows of `task`.

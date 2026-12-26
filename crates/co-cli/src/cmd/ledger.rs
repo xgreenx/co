@@ -19,10 +19,10 @@ use co_core::company::BOARD_ACCOUNTS;
 use co_core::daemon::{Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,
-    StoreJson, TaskId,
+    ScopedAnswer as _, StoreJson, TaskId,
 };
 use co_github::GitHub;
-use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
+use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
@@ -44,6 +44,7 @@ use std::fs;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::thread;
 
 use crate::about::About;
 use crate::{Checked, Command, Context};
@@ -530,6 +531,14 @@ impl Office<'_> {
         }
         Ok(units)
     }
+
+    /// The `limit` best of the records the caller may read, with `mail` its messages among them.
+    fn recalled(&self, recall: &Recall, mail: Option<&[Received]>, limit: usize) -> Result<Hits, Refusal> {
+        let staffed = Staffed::of(self.store, self.build)?;
+        let units = self.units(&staffed, mail)?;
+        let ledger = Ledger::of(self.store)?.shown(|task| staffed.shows(task, self.session));
+        Ok(recall.search(&ledger, &units, &self.asker(&staffed)?, limit))
+    }
 }
 
 impl RecallArgs {
@@ -547,11 +556,13 @@ impl RecallArgs {
             .all
             .then(|| ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
-        let staffed = Staffed::of(office.store, office.build)?;
-        let units = office.units(&staffed, mail.as_deref())?;
-        let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
-        let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
-        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
+        // The notes' model starts as long as all records take: neither waits for the other.
+        let (hits, notes) = thread::scope(|scope| {
+            let notes = scope.spawn(|| known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref()));
+            let hits = office.recalled(&recall, mail.as_deref(), self.limit);
+            (hits, notes.joined())
+        });
+        let hits = hits?;
         let mut printed = notes.nearest + &hits.to_string();
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);

@@ -397,14 +397,6 @@ impl Links {
         };
         task.prs.keys().filter_map(line).collect()
     }
-
-    /// The lines of `task`'s open PRs.
-    pub(crate) fn open(&self, task: &Task) -> Vec<String> {
-        self.lines(task)
-            .into_iter()
-            .filter_map(|(open, line)| open.then_some(line))
-            .collect()
-    }
 }
 
 /// `co task list`'s table: each task's place in the order of the tasks, or its orbit before the first order, then its id,

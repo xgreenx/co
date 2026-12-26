@@ -337,6 +337,11 @@ impl FilesAt {
         self.head.as_ref()
     }
 
+    /// Each file; none where GitHub may have cut the list short.
+    pub fn files(&self) -> Option<&[FileDiff]> {
+        self.files.as_deref()
+    }
+
     /// The path of each, and the old path of each that was renamed; none where GitHub may have cut the list short.
     pub fn paths(&self) -> Option<Vec<String>> {
         let files = self.files.as_ref()?;
