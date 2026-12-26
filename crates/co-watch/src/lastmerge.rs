@@ -76,6 +76,7 @@ use crate::{
     },
     program::{
         Program,
+        Served,
         Serving,
     },
 };
@@ -669,8 +670,16 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         &mut self,
         prs: &BTreeSet<&PullRequestRef>,
     ) -> Result<BTreeSet<PullRequestRef>, PassError> {
-        let programs = self.serving.now()?;
-        let (mut waiting, mut unread) = (BTreeSet::new(), BTreeSet::new());
+        let Served { programs, unread } = self.serving.now();
+        if let Some(error) = &unread {
+            tracing::warn!(%error, "co_watch::lastmerge: what else serves is not known, so other merges wait");
+        }
+        let others = prs.iter().filter(|pr| !programs.contains_key(&pr.repo));
+        let mut waiting: BTreeSet<PullRequestRef> = others
+            .filter(|_| unread.is_some())
+            .map(|pr| (*pr).clone())
+            .collect();
+        let mut failed = BTreeSet::new();
         let named: Vec<(&PullRequestRef, &Arc<dyn Program>)> = prs
             .iter()
             .filter_map(|pr| Some((*pr, programs.get(&pr.repo)?)))
@@ -680,11 +689,11 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         self.look_up(&unknown.cloned().collect::<Vec<_>>())?;
         for (pr, program) in named {
             let commit = self.merges.get(pr);
-            let commit = commit.filter(|_| !unread.contains(&pr.repo));
+            let commit = commit.filter(|_| !failed.contains(&pr.repo));
             let serves = commit.map(|commit| program.holds(commit)).transpose();
             let serves = serves.unwrap_or_else(|error| {
                 tracing::warn!(repo = %pr.repo, %error, "co_watch::lastmerge: what serves does not read, so its merges wait");
-                unread.insert(&pr.repo);
+                failed.insert(&pr.repo);
                 None
             });
             if serves != Some(true) {

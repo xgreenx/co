@@ -38,8 +38,17 @@ pub trait Program: Send + Sync {
 
 /// Tells what serves now.
 pub trait Serving: Send + Sync {
-    /// The programs whose commits are known, each by its repository. A merge of any other repository is live at once.
-    fn now(&self) -> Result<BTreeMap<Repo, Arc<dyn Program>>, Refusal>;
+    /// What is known of it now.
+    fn now(&self) -> Served;
+}
+
+/// What serves at one moment.
+#[derive(Clone, Default)]
+pub struct Served {
+    /// The programs whose commits are known, each by its repository.
+    pub programs: BTreeMap<Repo, Arc<dyn Program>>,
+    /// Why it is not known what else serves. A merge of any other repository waits then; without it, it is live at once.
+    pub unread: Option<Refusal>,
 }
 
 /// A program built at a commit of main, whose history git tells from a copy of the repository: one read answers for every

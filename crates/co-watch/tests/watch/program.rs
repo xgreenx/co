@@ -1,7 +1,6 @@
 //! Which merges the program that runs holds, as git tells it from a copy of the repository.
 
 use std::{
-    collections::BTreeMap,
     fs,
     path::PathBuf,
     sync::{
@@ -34,6 +33,7 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
+    Served,
     Serving,
 };
 use tempfile::TempDir;
@@ -66,21 +66,27 @@ impl Program for Holding {
     }
 }
 
-/// The programs that serve, as a test last put them.
+/// What serves, as a test last put it.
 #[derive(Default)]
-pub(crate) struct Programs(Mutex<BTreeMap<Repo, Arc<dyn Program>>>);
+pub(crate) struct Programs(Mutex<Served>);
 
 impl Programs {
     /// The one of `repo` is now the one built at `commit`, of which `github` tells.
     pub(crate) fn puts(&self, github: &Arc<FakeGitHub>, repo: &Repo, commit: &str) {
         let program = Arc::new(Holding::of(github, repo, commit));
-        self.0.lock().unwrap().insert(repo.clone(), program);
+        let mut served = self.0.lock().unwrap();
+        served.programs.insert(repo.clone(), program);
+    }
+
+    /// Nobody can tell what else serves.
+    pub(crate) fn unread(&self) {
+        self.0.lock().unwrap().unread = Some(Refusal::new("no settings"));
     }
 }
 
 impl Serving for Programs {
-    fn now(&self) -> Result<BTreeMap<Repo, Arc<dyn Program>>, Refusal> {
-        Ok(self.0.lock().unwrap().clone())
+    fn now(&self) -> Served {
+        self.0.lock().unwrap().clone()
     }
 }
 

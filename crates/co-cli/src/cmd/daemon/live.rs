@@ -1,7 +1,6 @@
 //! What serves now: this program, and the page beside it.
 
 use std::{
-    collections::BTreeMap,
     fs,
     io,
     path::{
@@ -28,6 +27,7 @@ use co_github::{
 use co_watch::program::{
     Built,
     Program,
+    Served,
     Serving,
 };
 use co_web::WebPage;
@@ -96,22 +96,31 @@ impl Live {
 }
 
 impl Serving for Live {
-    fn now(&self) -> Result<BTreeMap<Repo, Arc<dyn Program>>, Refusal> {
-        let mut serving = BTreeMap::new();
-        if let Some(page) = self.page()? {
-            let mut last = self.page.lock().whole();
-            let known = last.take().filter(|(commit, _)| *commit == page);
-            let (page, program) = known.unwrap_or_else(|| {
-                let built =
-                    Built::at(page.repo.clone(), page.rev.as_str(), self.copies.clone());
-                (page, Arc::new(built))
-            });
-            serving.insert(page.repo.clone(), Arc::clone(&program));
-            *last = Some((page, program));
+    fn now(&self) -> Served {
+        let mut served = Served::default();
+        match self.page() {
+            Ok(Some(page)) => {
+                let mut last = self.page.lock().whole();
+                let known = last.take().filter(|(commit, _)| *commit == page);
+                let (page, program) = known.unwrap_or_else(|| {
+                    let (repo, copies) = (page.repo.clone(), self.copies.clone());
+                    let built = Built::at(repo, page.rev.as_str(), copies);
+                    (page, Arc::new(built))
+                });
+                served
+                    .programs
+                    .insert(page.repo.clone(), Arc::clone(&program));
+                *last = Some((page, program));
+            }
+            Ok(None) => {}
+            // A page stands there, but not even its repository is known.
+            Err(error) => served.unread = Some(error),
         }
         if let Some(program) = &self.program {
-            serving.insert(self.repo.clone(), Arc::clone(program));
+            served
+                .programs
+                .insert(self.repo.clone(), Arc::clone(program));
         }
-        Ok(serving)
+        served
     }
 }

@@ -104,7 +104,7 @@ fn the_page_beside_the_program_tells_which_merges_serve() {
     let [older, newer] = ["one", "two"].map(|text| installed.merges(text));
     let live = installed.live(None);
     let page: Repo = PAGE.parse().unwrap();
-    let holds = |commit: &Sha| live.now().unwrap()[&page].holds(commit).unwrap();
+    let holds = |commit: &Sha| live.now().programs[&page].holds(commit).unwrap();
     installed.names(&newer);
     installed.lays(&older);
     assert_eq!([&older, &newer].map(holds), [true, false], "not laid yet");
@@ -123,7 +123,7 @@ fn a_repository_is_told_of_once_its_commit_is_known() {
     let built = Built::at(own.clone(), commit.as_str(), installed.copies());
     let live = installed.live(Some(Arc::new(built)));
     let told = |live: &Live| -> Vec<String> {
-        live.now().unwrap().keys().map(Repo::to_string).collect()
+        live.now().programs.keys().map(Repo::to_string).collect()
     };
     assert_eq!(told(&live), [own.to_string()], "no page stands there");
     installed.lays(&commit);
@@ -132,7 +132,16 @@ fn a_repository_is_told_of_once_its_commit_is_known() {
     let mut both = [own.to_string(), PAGE.to_owned()];
     both.sort();
     assert_eq!(told(&live), both);
+    assert!(live.now().unread.is_none());
     assert_eq!(told(&installed.live(None)), [PAGE], "a development build");
     fs::write(installed.at("web.toml"), "repository = 1\n").unwrap();
-    assert!(live.now().is_err());
+    assert_eq!(
+        told(&live),
+        [own.to_string()],
+        "it serves whatever the page does"
+    );
+    assert!(
+        live.now().unread.is_some(),
+        "the page's repository is not known"
+    );
 }
