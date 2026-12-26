@@ -56,6 +56,7 @@ use co_store::{
         Session,
     },
     settings::Settings,
+    stamp::UtcDay as _,
     store::{
         Store,
         StoreError,
@@ -70,7 +71,6 @@ use co_store::{
         Telling,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,

@@ -1,5 +1,6 @@
 //! What a function takes first: an object, or plain data.
 
+use crate::foreign::Foreign;
 use syn::{
     GenericArgument,
     Ident,
@@ -9,7 +10,7 @@ use syn::{
 };
 
 /// The types of the standard library and of common crates that hold plain data: a text, a number, a list, a moment.
-const PLAIN: [&str; 60] = [
+const PLAIN: [&str; 61] = [
     "Address",
     "B256",
     "BTreeMap",
@@ -43,6 +44,7 @@ const PLAIN: [&str; 60] = [
     "OsString",
     "Path",
     "PathBuf",
+    "Pubkey",
     "Range",
     "RangeInclusive",
     "Result",
@@ -95,17 +97,16 @@ pub(crate) struct Taken {
 
 impl Taken {
     /// That of a parameter of type `ty`; none for plain data, for a list, and for what a trait or one of `generics` stands
-    /// for.
-    pub(crate) fn of(ty: &Type, generics: &[&Ident]) -> Option<Taken> {
+    /// for. `foreign` names more plain data of the file.
+    pub(crate) fn of(ty: &Type, generics: &[&Ident], foreign: &Foreign) -> Option<Taken> {
         match ty {
-            Type::Reference(reference) => {
-                Taken::of(&reference.elem, generics).map(|taken| Taken {
+            Type::Reference(reference) => Taken::of(&reference.elem, generics, foreign)
+                .map(|taken| Taken {
                     lent: true,
                     ..taken
-                })
-            }
-            Type::Paren(inner) => Taken::of(&inner.elem, generics),
-            Type::Group(inner) => Taken::of(&inner.elem, generics),
+                }),
+            Type::Paren(inner) => Taken::of(&inner.elem, generics, foreign),
+            Type::Group(inner) => Taken::of(&inner.elem, generics, foreign),
             Type::Path(path) if path.qself.is_none() => {
                 let last = path.path.segments.last()?;
                 let first = path.path.segments.first()?;
@@ -118,13 +119,17 @@ impl Taken {
                         return None;
                     };
                     return inner.args.iter().find_map(|argument| match argument {
-                        GenericArgument::Type(inner) => Taken::of(inner, generics),
+                        GenericArgument::Type(inner) => {
+                            Taken::of(inner, generics, foreign)
+                        }
                         _ => None,
                     });
                 }
-                (!is(&PLAIN) && !is(&NUMBERS)).then(|| Taken {
-                    name: last.ident.to_string(),
-                    lent: false,
+                (!is(&PLAIN) && !is(&NUMBERS) && !foreign.holds(&path.path)).then(|| {
+                    Taken {
+                        name: last.ident.to_string(),
+                        lent: false,
+                    }
                 })
             }
             _ => None,
@@ -132,27 +137,28 @@ impl Taken {
     }
 
     /// Whether a function with this `output` gives something other than plain data or nothing.
-    pub(crate) fn made(output: &ReturnType) -> bool {
+    pub(crate) fn made(output: &ReturnType, foreign: &Foreign) -> bool {
         match output {
             ReturnType::Default => false,
-            ReturnType::Type(_, ty) => Taken::makes(ty),
+            ReturnType::Type(_, ty) => Taken::makes(ty, foreign),
         }
     }
 
-    fn makes(ty: &Type) -> bool {
+    fn makes(ty: &Type, foreign: &Foreign) -> bool {
         match ty {
-            Type::Tuple(tuple) => tuple.elems.iter().any(Taken::makes),
-            Type::Array(array) => Taken::makes(&array.elem),
+            Type::Tuple(tuple) => tuple.elems.iter().any(|ty| Taken::makes(ty, foreign)),
+            Type::Array(array) => Taken::makes(&array.elem, foreign),
             Type::ImplTrait(_) | Type::TraitObject(_) => true,
             Type::Path(path) => path.path.segments.last().is_some_and(|last| {
                 let PathArguments::AngleBracketed(inner) = &last.arguments else {
-                    return Taken::of(ty, &[]).is_some();
+                    return Taken::of(ty, &[], foreign).is_some();
                 };
                 let first = inner.args.iter().find_map(|argument| match argument {
                     GenericArgument::Type(inner) => Some(inner),
                     _ => None,
                 });
-                Taken::of(ty, &[]).is_some() || first.is_some_and(Taken::makes)
+                Taken::of(ty, &[], foreign).is_some()
+                    || first.is_some_and(|ty| Taken::makes(ty, foreign))
             }),
             _ => false,
         }

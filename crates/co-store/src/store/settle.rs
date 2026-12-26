@@ -1,7 +1,11 @@
 //! The store brought to its last commit before a write: people's edits are committed, and a change to a file only co
 //! writes is dropped.
 
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+};
 
 use co_core::{
     Fold as _,
@@ -14,6 +18,8 @@ use super::{
     ReadStore,
     Store,
     StoreError,
+    commit::PLAIN,
+    files::Blob,
     mark::REFS,
     turn::{
         LOCK,
@@ -43,38 +49,52 @@ const STATUS: [&str; 6] = [
 /// Asks without writing the index: a writer may hold it.
 const READ_ONLY: &str = "--no-optional-locks";
 
-/// The store found as its last commit left it, before the write took the store lock.
+/// The most files that a write asks git for by name; more are settled.
+const DOUBTFUL: usize = 100;
+
+/// What a write saw of the store before it took the store lock.
 pub(crate) struct Look {
-    /// The lock's number, read before all else.
-    pub(crate) turn: Turn,
-    /// The branch's last commit.
-    pub(crate) tip: String,
+    /// What git named as changed while another write was at work: that write's own files, or an edit.
+    doubtful: Vec<String>,
 }
 
 impl Store {
-    /// The store where it is as its last commit left it, asked before the write takes the store lock, so that no other
-    /// write waits for the answer. It changes nothing: what is to settle is settled under the lock.
+    /// Asks git what is to settle before the write takes the store lock, so that no other write waits for the answer;
+    /// none where something is. It changes nothing: what is to settle is settled under the lock.
     pub(crate) fn look(&self) -> Result<Option<Look>, StoreError> {
         // A write that landed may still bring the index to the branch.
         drop(self.index_lock()?);
-        let Some(turn) =
-            Turn::whole(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))?
-        else {
+        let lock = self.root.join(LOCK);
+        let number = || Turn::at(&lock).map_err(|e| self.io(LOCK, e));
+        let Some(before) = number()? else {
             return Ok(None);
         };
         let status: Vec<&str> = [READ_ONLY].into_iter().chain(STATUS).collect();
-        let [refs, flags, status] = self.ask_at_once([&REFS, &FLAGS, &status]);
+        let [flags, status] = self.ask_at_once([&FLAGS, &status]);
+        let doubtful = self.unsettled(&status?)?;
+        let alone = before.is_whole() && number()? == Some(before);
+        let settled = !flags?.split('\0').any(ReadStore::flagged)
+            && (doubtful.is_empty() || !alone);
+        Ok(settled.then_some(Look { doubtful }))
+    }
+
+    /// The branch's last commit where the store is as that commit left it, by what this write saw in `look` and what
+    /// stands now that it holds the store lock; none where the store is to settle. A write that landed since the look
+    /// left the store whole.
+    pub(crate) fn standing(&self, look: &Look) -> Result<Option<String>, StoreError> {
         let git = self.git_folder()?;
         let on_branch = fs::read_to_string(git.join("HEAD"))
             .is_ok_and(|head| head == format!("ref: {HEADS}\n"));
-        let clean = on_branch
-            && self.untouched(&status?)?
-            && !flags?.split('\0').any(ReadStore::flagged)
-            && !UNFINISHED
-                .iter()
-                .any(|name| git.join(name).try_exists().unwrap_or(true));
-        let tip = Store::marked(&refs?).filter(|_| clean);
-        Ok(tip.map(|tip| Look { turn, tip }))
+        let unfinished = UNFINISHED
+            .iter()
+            .any(|name| git.join(name).try_exists().unwrap_or(true));
+        if !on_branch || unfinished {
+            return Ok(None);
+        }
+        match self.marked()? {
+            Some(tip) if self.holds(&tip, &look.doubtful)? => Ok(Some(tip)),
+            _ => Ok(None),
+        }
     }
 
     /// Measures the branch against the mark, then brings the store to its last commit: an uncommitted change to a file
@@ -230,22 +250,61 @@ impl Store {
 }
 
 impl ReadStore {
-    /// Whether what [`STATUS`] answered names nothing to settle: only ignored files that co did not write.
-    fn untouched(&self, status: &str) -> Result<bool, StoreError> {
+    /// The paths to settle of those that [`STATUS`] answered with: all but the ignored files that co did not write.
+    fn unsettled(&self, status: &str) -> Result<Vec<String>, StoreError> {
+        let mut unsettled = Vec::new();
         for (state, path) in ReadStore::entries(status) {
             let mut stand = Vec::new();
             match path.strip_suffix('/') {
                 Some(folder) if Store::holds_owned(folder) => {
                     self.inside(folder, &mut stand)?
                 }
-                None if self.stands_in(&path) => return Ok(false),
+                None if self.stands_in(&path) => stand.push(path.clone()),
                 _ => {}
             }
             if state != "!!" || !stand.is_empty() {
-                return Ok(false);
+                unsettled.push(path);
             }
         }
-        Ok(true)
+        Ok(unsettled)
+    }
+
+    /// Whether each of `paths` stands on the disk as `commit` holds it: the same bytes in a plain file, or no file in
+    /// either. A folder, a link and a file that runs are never taken for that.
+    fn holds(&self, commit: &str, paths: &[String]) -> Result<bool, StoreError> {
+        if paths.is_empty() {
+            return Ok(true);
+        }
+        if paths.len() > DOUBTFUL {
+            return Ok(false);
+        }
+        let mut stand = BTreeMap::new();
+        for path in paths {
+            let found = fs::symlink_metadata(self.root.join(path))
+                .if_there()
+                .map_err(|e| self.io(path, e))?;
+            let plain = found.is_none_or(|found| {
+                found.is_file() && found.permissions().mode() & 0o111 == 0
+            });
+            if !plain || path.ends_with('/') {
+                return Ok(false);
+            }
+            if let Some(content) = self.disk(path)? {
+                stand.insert(path.as_str(), (PLAIN, Blob::of(Some(&content))));
+            }
+        }
+        let mut args = vec!["ls-tree", "-z", commit, "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let listed = self.run(&args, None)?;
+        let held: BTreeMap<&str, (&str, Blob)> = listed
+            .split('\0')
+            .filter_map(|entry| entry.split_once('\t'))
+            .filter_map(|(meta, path)| {
+                let mut meta = meta.split_whitespace();
+                Some((path, (meta.next()?, Blob::from(meta.nth(1)?))))
+            })
+            .collect();
+        Ok(stand == held)
     }
 
     /// Whether an entry that [`FLAGS`] answered with has a flag that keeps git from seeing a change to its file.
