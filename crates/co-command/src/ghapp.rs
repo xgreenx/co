@@ -82,6 +82,7 @@ use serde::{
 use thiserror::Error;
 
 use crate::{
+    curl::CurlCall,
     path::PosixPath,
     python::Pattern,
 };
@@ -595,32 +596,19 @@ impl Http for Curl {
         headers: &[(&str, String)],
         body: Option<&str>,
     ) -> Result<Answer, AppError> {
-        let mut lines = vec![
-            format!("request = {}", CurlQuoted(method)),
-            format!("url = {}", CurlQuoted(url)),
-            "silent".to_owned(),
-            "show-error".to_owned(),
-            "fail-with-body".to_owned(),
-            format!("max-time = {}", TIMEOUT.as_secs()),
-            format!("write-out = {}", CurlQuoted(LINK)),
-        ];
-        lines.extend(
-            headers
-                .iter()
-                .map(|(k, v)| format!("header = {}", CurlQuoted(&format!("{k}: {v}")))),
-        );
-        if let Some(body) = body {
-            lines.push(format!(
-                "header = {}",
-                CurlQuoted("Content-Type: application/json")
-            ));
-            lines.push(format!("data = {}", CurlQuoted(body)));
+        let mut asked = CurlCall::to(url, TIMEOUT)
+            .flag("fail-with-body")
+            .text("request", method)
+            .text("write-out", LINK);
+        for (name, value) in headers {
+            asked = asked.text("header", &format!("{name}: {value}"));
         }
-        // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the JWT and token out.
-        let argv = ["curl", "-q", "--config", "-"].map(str::to_owned);
-        let command = Command::new(argv, TIMEOUT + CURL_ENDS)
-            .env(self.env.clone())
-            .input(lines.join("\n") + "\n");
+        if let Some(body) = body {
+            asked = asked
+                .text("header", "Content-Type: application/json")
+                .text("data", body);
+        }
+        let command = asked.command(CURL_ENDS).env(self.env.clone());
         let (method, url) = (method.to_owned(), url.to_owned());
         let done = match System::default().run(&command) {
             Ok(done) => done,
@@ -659,19 +647,6 @@ impl Http for Curl {
 
 /// curl's exit code for an HTTP status of 400 or more, under `fail-with-body`.
 const HTTP_ERROR: i32 = 22;
-
-/// A value in curl's config syntax: in double quotes, its backslashes and quotes escaped.
-pub struct CurlQuoted<'a>(pub &'a str);
-
-impl fmt::Display for CurlQuoted<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "\"{}\"",
-            self.0.replace('\\', "\\\\").replace('"', "\\\"")
-        )
-    }
-}
 
 /// The `message` of a GitHub error body; empty for any other text.
 struct GitHubMessage<'a>(&'a str);

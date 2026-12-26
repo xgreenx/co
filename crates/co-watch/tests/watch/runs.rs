@@ -1161,6 +1161,21 @@ mod held {
         assert!(Watched::stops(&build).is_err(), "a row names its workflows");
     }
 
+    /// Break: read the `[[main]]` rows with the others where nobody asks for them, and a wrong one stops the run watch too.
+    #[test]
+    fn a_wrong_main_row_stops_the_whole_file_and_no_single_part() {
+        let folder = tempfile::tempdir().expect("a temp folder");
+        let build = Build::at(folder.path());
+        fs::write(
+            build.path().join("runs.toml"),
+            format!("[[main]]\nrepo = \"{SITE}\"\n"),
+        )
+        .expect("the file writes");
+        assert!(Watched::all(&build).is_ok());
+        assert!(Watched::stops(&build).is_ok());
+        assert!(WatchedRows::of(&build).is_err());
+    }
+
     /// Break: compare alerts with their digits.
     #[test]
     fn an_alert_held_over_hours_tells_once() {

@@ -3,6 +3,7 @@
 use std::fs;
 
 use co_core::{
+    PrLook,
     PrRow,
     ReposAdded,
     company::OWNER,
@@ -125,6 +126,13 @@ impl Clone {
             beside: Vec::new(),
         };
         folder.append(task, &session("local_developer"), row.into(), None)?;
+        let look = PrLook {
+            url: pr(),
+            row: "Lock".to_owned(),
+            how: "shop lock --show".to_owned(),
+            shows: "one key".to_owned(),
+        };
+        folder.append(task, &session("local_developer"), look.into(), None)?;
         Ok(self)
     }
 }
@@ -151,7 +159,7 @@ fn the_files_that_the_row_does_not_own_are_named() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the row, the aim or the decisions of one level; print a decision for another row or another repository of the
+/// Breaks: leave out the row, how to see it live, the aim or the decisions of one level; print a decision for another row or another repository of the
 /// task; or count the header
 /// of a file among its lines.
 #[test]
@@ -162,6 +170,7 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "you read the whole of it as developer; files: 6, lines added: 300, removed: 100\n",
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
+        "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
         "the lock is brass",
         "no key leaves the shop",
         "a tag before each release",

@@ -1013,6 +1013,9 @@ impl Post<'_, '_> {
         } else if co.config.routing.asks_split {
             self.out.print(Needs::of(&planned.before, &planned.after))?;
         }
+        for apart in co.apart(id, planned)? {
+            self.out.print(apart)?;
+        }
         for (row, step) in &planned.lost {
             self.out.print(format_args!(
                 "{id}: no longer a step of {row}, and its mark went with it: {}\n",

@@ -125,6 +125,13 @@ pub struct NotListed(pub u32);
 
 impl Refuses for NotListed {}
 
+/// What the owner reads of an item, after its number, that is off the list.
+pub(crate) const GONE: &str =
+    "is not on your list any more: it was answered or taken off";
+/// What the owner reads of what they answer, once it is not what they opened.
+pub(crate) const CHANGED: &str =
+    "has changed since you opened it. Close it and open it again";
+
 /// What ends an item by itself. On the wire it is its link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]

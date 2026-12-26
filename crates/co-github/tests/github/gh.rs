@@ -825,6 +825,24 @@ mod file_text {
         let short = texts(&["README", "no/such.file", "a third"]);
         assert!(matches!(short, Err(GitHubError::Shape { .. })), "{short:?}");
     }
+
+    /// Break: keep the texts of one query alone.
+    #[test]
+    fn files_past_one_query_are_all_told() {
+        let mut files = r#""file":{"text":"a"}"#.to_owned();
+        for n in 1..50 {
+            files.push_str(&format!(r#","file{n}":{{"text":"a"}}"#));
+        }
+        let commit = "7".repeat(40);
+        let told = format!(
+            r#"{{"data":{{"repository":{{"commit":{{"oid":"{commit}"}},{files}}}}}}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(told)]);
+        let paths: Vec<String> = (0..100).map(|n| format!("src/{n}.rs")).collect();
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let texts = script.gh().file_texts(&repo("acme/r"), &paths, "HEAD");
+        assert_eq!(texts.expect("the texts").len(), 100);
+    }
 }
 
 /// A call GitHub refused because it holds no such thing is an answer; an outage, a spent rate limit or a call that ran

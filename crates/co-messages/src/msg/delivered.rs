@@ -468,11 +468,7 @@ impl Deliveries {
         if moved {
             sessions.retain(|_, taken| taken.holds());
             if let Err(error) = self.save(&sessions) {
-                tracing::warn!(
-                    session = %asking.session,
-                    %error,
-                    "co daemon: the delivered record did not save; the daemon keeps it until a save lands"
-                );
+                error.warn(&asking.session);
             }
         }
         drop(sessions);
@@ -510,6 +506,15 @@ impl Deliveries {
 }
 
 impl DeliveredError {
+    /// Logs that the record of `session`'s messages did not save.
+    pub(crate) fn warn(&self, session: &CompanySession) {
+        tracing::warn!(
+            %session,
+            error = %self,
+            "co daemon: the delivered record did not save; the daemon keeps it until a save lands"
+        );
+    }
+
     fn io(path: &Path, error: io::Error) -> DeliveredError {
         DeliveredError::Io {
             path: path.to_path_buf(),

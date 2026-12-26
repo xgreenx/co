@@ -6,6 +6,10 @@ use std::{
         Path,
         PathBuf,
     },
+    sync::{
+        Arc,
+        Mutex,
+    },
     time::Duration,
 };
 
@@ -20,6 +24,7 @@ use co_core::{
     Repo,
     System,
     WATCHER,
+    Whole as _,
 };
 use co_github::{
     Git,
@@ -27,7 +32,10 @@ use co_github::{
     MainRow,
 };
 use co_page::merges::MergesAlone;
-use co_store::settings::Settings;
+use co_store::settings::{
+    Settings,
+    SettingsSet,
+};
 
 use crate::{
     cmd::update::version::Trials,
@@ -162,17 +170,55 @@ impl<'m> MainHead<'m> {
 
 /// The settings that origin/main holds, as the daemon's page reads them.
 pub struct MainSettings {
+    env: Env,
     /// The main checkout.
-    pub main: PathBuf,
+    main: PathBuf,
     /// All but the merge gate, as the daemon took it.
-    pub settings: Settings,
+    settings: Settings,
+    last: Mutex<Option<Alone>>,
+}
+
+/// Which repositories merge complete requests by themselves, and what says so.
+struct Alone {
+    /// The commit of origin/main whose merge gate it is.
+    pin: String,
+    /// The settings that the gate was read into.
+    set: Arc<SettingsSet>,
+    repos: Vec<Repo>,
+}
+
+impl MainSettings {
+    /// Those of the main checkout `main`, read with the tools `env` finds, their merge gate in `settings`.
+    pub fn of(env: Env, main: PathBuf, settings: Settings) -> MainSettings {
+        MainSettings {
+            env,
+            main,
+            settings,
+            last: Mutex::default(),
+        }
+    }
 }
 
 impl MergesAlone for MainSettings {
-    /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page.
+    /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page,
+    /// and the gate is read once for each commit and each set of settings. One that does not read is read again.
     fn repos(&self) -> Result<Vec<Repo>, Refusal> {
-        let main = MainHead::of(&Env::current(), &self.main);
-        let config = main.gated_at(&main.pin()?, &self.settings.now().config)?;
-        Ok(config.approvals.merge.by_itself().to_vec())
+        let head = MainHead::of(&self.env, &self.main);
+        let (pin, set) = (head.pin()?, self.settings.now());
+        let mut last = self.last.lock().whole();
+        if let Some(last) = &*last
+            && last.pin == pin
+            && Arc::ptr_eq(&last.set, &set)
+        {
+            return Ok(last.repos.clone());
+        }
+        let gated = head.gated_at(&pin, &set.config)?;
+        let repos = gated.approvals.merge.by_itself().to_vec();
+        *last = Some(Alone {
+            pin,
+            set,
+            repos: repos.clone(),
+        });
+        Ok(repos)
     }
 }

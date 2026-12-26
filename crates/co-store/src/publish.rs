@@ -59,7 +59,6 @@ use crate::{
     origin::{
         Origin,
         OriginError,
-        REWRITES,
     },
     store::{
         HEADS,
@@ -686,19 +685,11 @@ impl<'s> Publisher<'s> {
             }
             self.refused = None;
         }
-        // `origin` as written, before any `insteadOf`, and no setting that would send the settings' address elsewhere:
-        // the push lands where the settings say.
-        let named = self
-            .git(&["config", "--get", "remote.origin.url"])?
-            .checked()?
-            .stdout;
+        // The push lands where the company's settings say.
         let address = self
             .origin
-            .checked(&String::from_utf8_lossy(&named))?
+            .of_checkout(|args| self.git(args).map_err(PublishError::from))?
             .to_owned();
-        let rewrites = self.git(&["config", "-z", "--get-regexp", REWRITES])?;
-        self.origin
-            .unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
         let left = match self.store.leave_statuses(self.routing) {
             Ok(left) => left,
             // An event that went out without its `status.md` would leave it old until the task's next event.
