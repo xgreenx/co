@@ -227,6 +227,7 @@ fn stretch(version: &str, began: u32, (runs, ms): (usize, u32), core: u64) -> St
         whole: Cost::default(),
         parts: BTreeMap::from([("duty offers".to_owned(), offers)]),
         commands: BTreeMap::from([("next".to_owned(), vec![ms; runs])]),
+        refused: BTreeMap::new(),
     }
 }
 
@@ -355,14 +356,15 @@ fn a_duty_s_turns_are_a_part() {
     drop(meter);
 }
 
-/// Breaks: begin a new stretch at each start; count the time the daemon was away; count another version's commands.
+/// Breaks: begin a new stretch at each start; count the time the daemon was away; count another version's commands; count a
+/// refused run among those that did their work, or for none.
 #[test]
 fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
     let meter = meter();
     let kitchen = Kitchen::open();
     let mut told = CostsTold::default();
     let ran = Ran::of(&kitchen.home());
-    ran.note("1.0", "next", MINUTE)
+    ran.note("1.0", "next", MINUTE, true)
         .expect("without a daemon nothing is written");
     assert_eq!(kitchen.stretches(), []);
 
@@ -371,9 +373,11 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
         assert_eq!(duty.pass(&mut told, now).expect("a pass"), [])
     };
     pass(&mut duty, at(0) + MINUTE * 3);
-    ran.note("1.0", "next", Duration::from_millis(30))
+    ran.note("1.0", "next", Duration::from_millis(30), true)
         .expect("a time");
-    ran.note("0.9", "next", MINUTE).expect("a time");
+    ran.note("1.0", "next", Duration::from_millis(2), false)
+        .expect("a time");
+    ran.note("0.9", "next", MINUTE, true).expect("a time");
     // The first look after it moves the lines aside, the second reads them.
     pass(&mut duty, at(0) + MINUTE * 4);
     pass(&mut duty, at(0) + MINUTE * 5);
@@ -391,6 +395,8 @@ fn a_stretch_goes_on_after_a_restart_until_it_is_full() {
         full.commands,
         BTreeMap::from([("next".to_owned(), vec![30])])
     );
+    assert_eq!(full.refused, BTreeMap::from([("next".to_owned(), vec![2])]));
+    assert_eq!(full.runs(), 2);
     assert_eq!((next.began, next.served_ms), (at(5) + MINUTE * 3, 120_000));
     assert!(full.whole.own_us > 0);
 
@@ -668,6 +674,30 @@ fn a_stretch_that_lasted_longer_counts_by_its_pace() {
     assert_eq!(compared.costlier(), []);
 }
 
+/// Break: compare the refused runs too: most of those before ended at once, and the middle of all is then theirs.
+#[test]
+fn a_command_is_compared_by_the_runs_that_did_their_work() {
+    let refusing = |version, began, (runs, ms), refused| Stretch {
+        refused: BTreeMap::from([("next".to_owned(), vec![210; refused])]),
+        ..stretch(version, began, (runs, ms), 100)
+    };
+    let before = refusing("1.0", 0, (25, 3_100), 75);
+    let same = [before.clone(), refusing("2.0", 1, (62, 3_200), 0)];
+    let compared = against_before(&same).expect("a version before");
+    assert_eq!(compared.costlier(), []);
+    let slower = [before, refusing("2.0", 1, (25, 6_200), 75)];
+    let compared = against_before(&slower).expect("a version before");
+    let said: Vec<String> = compared
+        .costlier()
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        said,
+        ["- **co next:** 6200 ms in the middle, before 3100 ms in the middle"]
+    );
+}
+
 /// A stretch of an earlier version may lack a number that this one counts, and the others are never opened. Breaks: ask for
 /// each field; read all stretches.
 #[test]
@@ -697,7 +727,7 @@ fn only_the_stretches_that_are_compared_are_read() {
     assert_eq!(compared.now.began, at(4));
 }
 
-/// Break: sort by name.
+/// Breaks: sort by name; leave out the refused runs, or a command that was only refused.
 #[test]
 fn the_table_begins_with_the_dearest() {
     let mut now = stretch("2.0", 1, (100, 50), 5);
@@ -707,6 +737,8 @@ fn the_table_begins_with_the_dearest() {
     };
     now.parts.insert("route zeta".to_owned(), dear);
     now.commands.insert("slow".to_owned(), vec![10, 900, 700]);
+    now.refused.insert("slow".to_owned(), vec![5, 5]);
+    now.refused.insert("never".to_owned(), vec![5]);
     let printed = Table {
         stretch: now,
         compared: None,
@@ -719,12 +751,10 @@ fn the_table_begins_with_the_dearest() {
     };
     assert!(place("route zeta") < place("duty offers"), "{printed}");
     assert!(place("\nslow") < place("\nnext"), "{printed}");
-    let slow = printed
-        .lines()
-        .find(|line| line.starts_with("slow"))
-        .expect("a line");
-    assert_eq!(
-        slow.split_whitespace().collect::<Vec<_>>(),
-        ["slow", "3", "700", "900"]
-    );
+    let line = |name: &str| {
+        let line = printed.lines().find(|line| line.starts_with(name));
+        line.expect("a line").split_whitespace().collect::<Vec<_>>()
+    };
+    assert_eq!(line("slow"), ["slow", "3", "700", "900", "2"]);
+    assert_eq!(line("never"), ["never", "0", "0", "0", "1"]);
 }
