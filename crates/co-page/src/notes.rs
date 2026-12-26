@@ -57,6 +57,10 @@ pub struct LiveNote {
     pub question: Option<Question>,
     /// What a program would do in its place.
     pub program: Option<Line>,
+    /// Where its writer worked when it learned it, a repository or a folder.
+    pub learned_in: Option<Line>,
+    /// What says that it is true: a link, or the id of a decision; none where only the members can read it.
+    pub source: Option<Line>,
     /// How often it was shown.
     pub shown: Shown,
 }
@@ -186,6 +190,14 @@ impl Reader {
             Some(program) => Some(self.line(&program.does, &repos)?),
             None => None,
         };
+        let learned_in = match &note.form.learned_in {
+            Some(place) => Some(self.line(place, &repos)?),
+            None => None,
+        };
+        let source = match note.form.source.found_at() {
+            Some(place) => Some(self.line(&place, &repos)?),
+            None => None,
+        };
         Some(LiveNote {
             id: note.id,
             text: self.line(&note.form.text.to_string(), &repos)?,
@@ -196,6 +208,8 @@ impl Reader {
             event,
             question,
             program,
+            learned_in,
+            source,
             shown: showings.into(),
         })
     }
