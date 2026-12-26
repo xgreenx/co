@@ -1,6 +1,12 @@
 //! What the daemon does with a write that a command hands over.
 
-use std::sync::Arc;
+use std::{
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
 use co_cli::cmd::daemon::writes::Writes;
 use co_core::{
@@ -27,8 +33,18 @@ use co_review::hands::{
     Applied,
     WriteRoute,
 };
-use co_store::store::Hand;
-use serde_json::value::RawValue;
+use co_store::{
+    log::LogRow,
+    store::{
+        Hand,
+        Handed,
+        Store,
+        StoreError,
+        Way,
+    },
+};
+use serde::Serialize;
+use serde_json::value::to_raw_value;
 
 const CALLER: Caller = Caller {
     pid: 1,
@@ -49,21 +65,57 @@ impl Identify for Seat {
     }
 }
 
-/// What the daemon answers `seat` for a gripe of `by`.
-fn applied(folder: &TaskFolder, seat: Option<&'static str>, by: &str) -> Applied {
-    let store = Arc::clone(folder.shared());
-    let writes = Writes {
-        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
-        store,
-        identify: Arc::new(Seat(seat)),
-    };
-    let ask = format!(
-        r#"{{"read":{{}},"names":null,"added":[["gripes/events.jsonl","{{\"kind\":\"added\",\"by\":\"{by}\"}}\n"]],"replaced":[],"status":{{}},"kinds":["gripes: gripe"]}}"#
-    );
-    let ask = RawValue::from_string(ask).expect("an ask");
-    match writes.handle(&CALLER, WriteRoute::NAME, &ask) {
-        Reply::Answer(answer) => serde_json::from_str(answer.get()).expect("an answer"),
-        Reply::Refused(why) => panic!("{why}"),
+/// The daemon's handler as the one who applies a store's writes, and what it answered last.
+struct Applier {
+    writes: Writes,
+    answered: Arc<Mutex<Option<Applied>>>,
+}
+
+impl Way for Applier {
+    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+        let ask = to_raw_value(handed).expect("an ask");
+        let answer = match self.writes.handle(&CALLER, WriteRoute::NAME, &ask) {
+            Reply::Answer(answer) => {
+                serde_json::from_str(answer.get()).expect("an answer")
+            }
+            Reply::Refused(why) => panic!("{why}"),
+        };
+        *self.answered.lock().expect("the answer") = Some(answer);
+        Ok(Some(Hand::Kept))
+    }
+}
+
+/// A gripe that names who writes it.
+#[derive(Serialize)]
+struct Gripe {
+    kind: &'static str,
+    by: &'static str,
+}
+
+impl LogRow for Gripe {
+    const FOLDER: &'static str = "gripes";
+}
+
+impl Seat {
+    /// What the daemon answers this caller for a gripe of `by`.
+    fn gripes(self, folder: &TaskFolder, by: &'static str) -> Applied {
+        let store = Arc::clone(folder.shared());
+        let answered = Arc::default();
+        let applier = Applier {
+            writes: Writes {
+                staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+                store,
+                identify: Arc::new(self),
+            },
+            answered: Arc::clone(&answered),
+        };
+        let gripe = Gripe { kind: "added", by };
+        Store::folder(folder.root())
+            .handing(applier)
+            .write(|write| write.add_rows(slice::from_ref(&gripe), "gripe"))
+            .expect("a write");
+        let answered = answered.lock().expect("the answer").take();
+        answered.expect("a write that was handed over")
     }
 }
 
@@ -72,11 +124,11 @@ fn applied(folder: &TaskFolder, seat: Option<&'static str>, by: &str) -> Applied
 fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     let folder = TaskFolder::open();
     folder.create("a task", &session("local_a"));
-    let kept = applied(&folder, Some("local_a"), "local_a");
+    let kept = Seat(Some("local_a")).gripes(&folder, "local_a");
     assert_eq!(kept, Applied::Took(Hand::Kept));
-    let posing = applied(&folder, Some("local_a"), "local_b");
+    let posing = Seat(Some("local_a")).gripes(&folder, "local_b");
     assert!(matches!(posing, Applied::Refused(_)), "{posing:?}");
-    let nobody = applied(&folder, None, "local_a");
+    let nobody = Seat(None).gripes(&folder, "local_a");
     assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);

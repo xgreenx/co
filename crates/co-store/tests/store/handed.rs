@@ -119,15 +119,21 @@ fn body(id: &str) -> Body {
     blocker.into()
 }
 
-/// Appends a blocker to `task`, whatever it holds.
-fn blocks(store: &Store, folder: &TaskFolder, task: &str, id: &str) -> Outcome {
-    let writer = Writer {
-        session: &session("local_a"),
-        routing: folder.routing(),
-        carry: &mut NoCarry,
-    };
-    store.append(task, |_| Ok::<_, LoadError>(body(id)), writer, None)?;
-    Ok(())
+trait Blocks {
+    /// Appends a blocker to `task`, whatever it holds.
+    fn block(&self, folder: &TaskFolder, task: &str, id: &str) -> Outcome;
+}
+
+impl Blocks for Store {
+    fn block(&self, folder: &TaskFolder, task: &str, id: &str) -> Outcome {
+        let writer = Writer {
+            session: &session("local_a"),
+            routing: folder.routing(),
+            carry: &mut NoCarry,
+        };
+        self.append(task, |_| Ok::<_, LoadError>(body(id)), writer, None)?;
+        Ok(())
+    }
 }
 
 /// Break: apply the lines without the commit's subject, or by a commit for each file.
@@ -187,7 +193,8 @@ fn a_write_is_decided_anew_where_a_file_it_read_moved() -> Outcome {
                     };
                     store.write(write).expect("another plan");
                 }
-                _ => blocks(store, &other, &moved, &format!("b-{number}"))
+                _ => store
+                    .block(&other, &moved, &format!("b-{number}"))
                     .expect("another event"),
             }) as Meanwhile],
         );
