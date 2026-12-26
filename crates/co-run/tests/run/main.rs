@@ -19,7 +19,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -126,7 +126,7 @@ fn a_run() {
                     leaves: lanes.leaving().expect("what may leave").clone(),
                     github,
                     search: &away::Finds,
-                    runner: Box::new(System::default()),
+                    runner: Arc::new(System::default()),
                     machine: Ok(co_run::Machine {
                         call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),

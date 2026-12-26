@@ -1,6 +1,6 @@
 //! `projects.toml`: the repositories that make each project.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use co_core::{Build, ConfigError, Globs, Repo};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,15 @@ impl Projects {
     /// The projects' names, in the alphabet's order.
     pub fn names(&self) -> impl Iterator<Item = &ProjectName> {
         self.0.keys()
+    }
+
+    /// The other repositories of the projects that `repo` is part of, as far as they are named in full.
+    pub fn beside(&self, repo: &Repo) -> BTreeSet<Repo> {
+        let shared = self.0.values().filter(|globs| globs.holds(repo.as_str()));
+        let named = shared
+            .flat_map(|globs| &globs.globs)
+            .filter_map(|glob| glob.parse().ok());
+        named.filter(|other| other != repo).collect()
     }
 
     /// The projects `repo` is part of.

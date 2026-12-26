@@ -1011,6 +1011,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "word show W-0001",
                 "callers of",
                 "callers traces",
+                "callers uses",
                 "callers keep /tmp/index.scip 0123456789abcdef0123456789abcdef01234567",
                 "disk",
                 "disk --stays",
@@ -1242,7 +1243,8 @@ fn a_command_that_waits_is_not_timed() {
         "update",
         "version 0.3.0",
         "cargo +nightly fmt --check",
-        "run add -- cargo test",
+        "run turn {}",
+        "run call",
         "agent",
         "webhook",
         "msg wait",
@@ -1258,6 +1260,7 @@ fn a_command_that_waits_is_not_timed() {
         "msg inbox",
         "msg send dev-2 --body-file -",
         "hook stop",
+        "run add -- cargo test",
         "wait list",
     ] {
         assert!(!waits(line), "{line}");

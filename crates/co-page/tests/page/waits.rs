@@ -31,7 +31,7 @@ const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
 const PLAIN: &str = "Open <b>the shop</b>";
 
 /// The second of the day at which the list is read.
-const NOW: u32 = 600;
+pub(crate) const NOW: u32 = 600;
 
 /// A clock that stands at [`NOW`].
 struct Now;
@@ -43,7 +43,7 @@ impl Clock for Now {
 }
 
 /// Item `n` put off until the second `until`, or taken back.
-fn later(n: u32, until: Option<u32>) -> Record {
+pub(crate) fn later(n: u32, until: Option<u32>) -> Record {
     Record::AwaitedLater(AwaitedLater {
         n,
         at: at(NOW - 1),
