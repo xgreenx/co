@@ -42,7 +42,7 @@ impl News {
         };
         let company = self.looks.company();
         // Every turn of every member ends here: the page is read only for one the company names news to.
-        if !company.config.routing.news.serves(&member.name) {
+        if !company.config.routing.news.serves(&member.name, &member.role) {
             return Ok(None);
         }
         let hidden = hidden_tasks(&self.staff, &*self.screens, &self.build)?;
