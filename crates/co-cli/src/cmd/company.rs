@@ -300,7 +300,7 @@ impl crate::Company<'_> {
     pub(crate) fn carry(&self) -> Result<Option<Lent<'_>>, Refusal> {
         Ok(match self.copy_folder() {
             Some(_) => None,
-            None => Some(Lent::new(self.daemon()?)),
+            None => Some(Lent::new(self.daemon()?, Carry::monotonic())),
         })
     }
 }

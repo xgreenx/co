@@ -9,7 +9,8 @@ use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{
-    FileDiff, GitHub as _, GitHubError, Lent, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState,
+    Carry, FileDiff, GitHub as _, GitHubError, Lent, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState,
+    RollupState,
 };
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
@@ -166,7 +167,7 @@ fn a_button_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("team-lead", approve(URL, "team-lead", &["team-lead"]))?;
     let mut co = desk.co("manager");
-    co.carry = Box::new(Lent::new(&Down).anew());
+    co.carry = Box::new(Lent::new(&Down, Carry::monotonic()).anew());
     let buttons = Buttons::of(co.build)?;
     let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?);
     let why = look.expect_err("no answer came").to_string();

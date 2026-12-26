@@ -4,13 +4,13 @@
 use std::convert::Infallible;
 use std::mem;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Serves, Unanswered};
 use co_core::{PullRequestRef, Sha, Verdict};
 use serde::{Deserialize, Serialize};
 
-use super::{Carried, Carries, Carry, CarryError, KeptCarry, Recorder, Step, Untold};
+use super::{Carried, Carries, Carry, CarryError, Clock, FRESH, KeptCarry, Recorder, Step, Untold};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::Tips;
 
@@ -99,7 +99,8 @@ impl Serves for KeptCarry {
 /// One question of a command to the daemon.
 struct Asking<'a> {
     daemon: &'a dyn Daemon,
-    since: Option<Instant>,
+    /// How long ago who merges began.
+    since: Option<Duration>,
     within: Duration,
     /// Why the daemon gave no answer.
     silent: Option<Unanswered>,
@@ -115,7 +116,7 @@ impl Asking<'_> {
         let ask = CarryAsk {
             pr: pr.clone(),
             asked,
-            since: self.since.map(|began| began.elapsed()),
+            since: self.since,
         };
         match daemon::ask::<CarryRoute>(self.daemon, &ask, self.within) {
             Ok(answer) => answer.and_then(read).ok_or(Untold),
@@ -178,11 +179,16 @@ impl Carries for Asking<'_> {
     fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
 }
 
-/// The carry of a command: what the daemon answers, each question once. A daemon that gave no answer is asked nothing more.
+/// The carry of a command: what the daemon answers, each question once in [`FRESH`]. A daemon that gave no answer is
+/// asked nothing more.
 pub struct Lent<'a> {
     daemon: &'a dyn Daemon,
+    clock: Clock<'a>,
     carried: Carried,
-    since: Option<Instant>,
+    /// When the first of `carried` was asked at the earliest.
+    asked: Duration,
+    /// When who merges began.
+    since: Option<Duration>,
     /// Whether no earlier verdict counts where no answer comes, in place of an error.
     lenient: bool,
     held: bool,
@@ -190,10 +196,12 @@ pub struct Lent<'a> {
 }
 
 impl<'a> Lent<'a> {
-    /// What `daemon` answers.
-    pub fn new(daemon: &'a dyn Daemon) -> Lent<'a> {
+    /// What `daemon` answers, timed by `clock`.
+    pub fn new(daemon: &'a dyn Daemon, clock: Clock<'a>) -> Lent<'a> {
         Lent {
             daemon,
+            asked: clock(),
+            clock,
             carried: Carried::default(),
             since: None,
             lenient: false,
@@ -205,7 +213,7 @@ impl<'a> Lent<'a> {
     /// The same for who merges from now on: the daemon answers from what it reads of the request from this moment.
     pub fn anew(self) -> Lent<'a> {
         Lent {
-            since: Some(Instant::now()),
+            since: Some((self.clock)()),
             ..self
         }
     }
@@ -222,6 +230,11 @@ impl<'a> Lent<'a> {
         none: T,
         question: impl Fn(&mut dyn Carries<Error = Untold>) -> Result<T, Untold>,
     ) -> Result<T, CarryError> {
+        let now = (self.clock)();
+        if !self.held && now.saturating_sub(self.asked) >= FRESH {
+            self.carried = Carried::default();
+            self.asked = now;
+        }
         if let Ok(answer) = question(&mut &self.carried) {
             return Ok(answer);
         }
@@ -230,7 +243,7 @@ impl<'a> Lent<'a> {
             None => {
                 let mut asking = Asking {
                     daemon: self.daemon,
-                    since: self.since,
+                    since: self.since.map(|began| now.saturating_sub(began)),
                     within: if self.held { LOCKED } else { ANSWERS },
                     silent: None,
                 };

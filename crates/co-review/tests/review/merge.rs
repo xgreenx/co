@@ -19,8 +19,8 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, HeldBack, IssueText, Lent,
-    Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState,
+    Act, ActError, Acting, Activity, AskAgain, Association, Before, Carry, Ci, GitHubReview, Head, HeldBack, IssueText,
+    Lent, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState,
     RollupState, Seen, Tips,
 };
 use co_messages::queue::HeldPr;
@@ -930,7 +930,7 @@ fn a_merge_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
     let desk = Desk::open()?;
     desk.write_as("team-lead", approve(URL, "team-lead", &["team-lead"]))?;
     let mut co = desk.co("manager");
-    co.carry = Box::new(Lent::new(&Down).anew());
+    co.carry = Box::new(Lent::new(&Down, Carry::monotonic()).anew());
     let why = co
         .state(&github(), &URL.parse()?)
         .expect_err("no answer came")

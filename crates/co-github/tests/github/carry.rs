@@ -1422,7 +1422,7 @@ mod announced {
                 answers: Cell::new(1),
                 asked: RefCell::default(),
             };
-            let mut carry = Lent::new(&daemon);
+            let mut carry = Lent::new(&daemon, Carry::monotonic());
             if lenient {
                 carry = carry.lenient();
             }
@@ -1475,10 +1475,39 @@ mod announced {
             answers: Cell::new(0),
             asked: RefCell::default(),
         };
-        for (carry, dated) in [(Lent::new(&daemon), false), (Lent::new(&daemon).anew(), true)] {
+        for (carry, dated) in [
+            (Lent::new(&daemon, Carry::monotonic()), false),
+            (Lent::new(&daemon, Carry::monotonic()).anew(), true),
+        ] {
             let mut carry = carry;
             carry.on_base(&pull(URL), &given).expect_err("no answer");
             assert_eq!(daemon.asked.borrow().contains("\"since\""), dated);
+        }
+    }
+
+    /// A merge of several asks the daemon again what it was told a minute ago, but for one that writes. Break: keep an
+    /// answer for as long as the command runs.
+    #[test]
+    fn what_the_daemon_told_a_command_stands_for_a_minute() {
+        let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
+        let daemon = Lends {
+            carry: Kept::of(one_pr(), &TempDir::new().expect("a folder")).carry,
+            answers: Cell::new(2),
+            asked: RefCell::default(),
+        };
+        let time = Cell::new(Duration::ZERO);
+        let mut carry = Lent::new(&daemon, Box::new(|| time.get())).anew();
+        for (at, held, left) in [
+            (0, false, 1),
+            (59, false, 1),
+            (60, true, 1),
+            (60, false, 0),
+            (119, false, 0),
+        ] {
+            time.set(at * SECOND);
+            carry.hold(held);
+            assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
+            assert_eq!(daemon.answers.get(), left, "after {at} s");
         }
     }
 
