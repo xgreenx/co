@@ -1,9 +1,10 @@
-//! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design opens
-//! those of the roles that write it while it is one. Of its members who are free, or at work while none is free, as many
-//! hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]: first who judged the
-//! request before, then whoever has the shortest conversation. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push without a take, while free. An ask
-//! without a verdict goes back to the role after [`READ`]. It ends with the verdict, and the watcher takes it back once
-//! the request merges, closes, turns draft or is held.
+//! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role; a design
+//! opens those of the roles that write it while it is one. Of its members who are free, or at work while none is
+//! free, as many hear of it as `calls_at_once` says, and the next ones where nobody took it within [`NEXT`]: first
+//! who judged the request before, then whoever has the shortest conversation, and last who had the seat and gave no
+//! verdict. The first to take it gets one ask with the link. Who gave the last verdict gets that ask after a push
+//! without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It ends with the
+//! verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
 
 mod board;
 
@@ -285,6 +286,9 @@ struct Call {
     /// When the last of them heard.
     #[serde(default)]
     asked: Option<At>,
+    /// Who had the seat and let the time pass without a verdict.
+    #[serde(default)]
+    late: BTreeSet<String>,
 }
 
 /// A seat that no verdict fills at the newest commit.
@@ -1074,6 +1078,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let alone = given.as_ref().is_some_and(|given| given.alone);
         let words = Words::of(round, vacant, alone);
         let reading = self.reading(round, vacant, &words, last);
+        let mut late = last.map(|last| last.late.clone()).unwrap_or_default();
+        let had = reading.as_ref().and_then(|reading| reading.to.clone());
         let mut tells = Vec::new();
         let mut call = Call {
             group: group.clone(),
@@ -1086,6 +1092,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
             asked: None,
+            late: BTreeSet::new(),
         };
         if let Some(reading) =
             reading.filter(|reading| self.reads_on(reading, given.as_ref(), now))
@@ -1095,6 +1102,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             given.filter(|given| given.alone || last.is_none())
         {
             // An open seat is only taken.
+            late.extend(had);
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
             tells.push(Tell::owed(&to, &call.text, Wake::Now));
             call.to = Some(to);
@@ -1108,6 +1116,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 tells.push(Tell::owed(lead, &call.text, Wake::Now));
             }
         } else {
+            late.extend(had);
             if let Some(open) = last.filter(|last| last.to.is_none() && !last.nobody) {
                 call.at = open.at;
                 let (heard, asked) = self.board.heard(pr, group);
@@ -1126,16 +1135,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             if !(waits && may_take) {
                 // A turn can last for hours, and the seat would wait for its end.
                 let rides = sitters.free.is_empty();
-                let mut left = match rides {
+                let left = match rides {
                     true => &(&sitters.working - &call.heard) - &call.rode,
                     false => &sitters.free - &call.heard,
                 };
-                // Whoever let their time pass hears of it after the others.
-                let late = last
-                    .and_then(|last| last.to.as_ref())
-                    .and_then(|to| left.take(to));
-                let mut next = self.in_order(left, vacant);
-                next.extend(late);
+                let mut next = self.in_order(left, vacant, &late);
                 next.truncate(self.settings.now().config.routing.calls_at_once.get());
                 let wake = if rides { Wake::Ride } else { Wake::Now };
                 tells.extend(
@@ -1158,6 +1162,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 }
             }
         }
+        call.late = late;
         let shows = OpenSeat {
             group: group.clone(),
             readers: round.readers(vacant),
@@ -1179,9 +1184,15 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         Seated { call, shows, tells }
     }
 
-    /// `members` in the order in which they hear of the open seat `vacant`: those who heard of no other in this pass, who
-    /// judged the request before, the last one first, then by how long their conversations are, one not known last.
-    fn in_order(&self, members: BTreeSet<String>, vacant: &Vacant) -> Vec<String> {
+    /// `members` in the order in which they hear of the open seat `vacant`: those who are not `late`, those who heard
+    /// of no other in this pass, who judged the request before, the last one first, then by how long their
+    /// conversations are, one not known last.
+    fn in_order(
+        &self,
+        members: BTreeSet<String>,
+        vacant: &Vacant,
+        late: &BTreeSet<String>,
+    ) -> Vec<String> {
         let mut members: Vec<String> = members.into_iter().collect();
         if members.len() < 2 {
             return members;
@@ -1191,6 +1202,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         members.sort_by_cached_key(|member| {
             let judged = vacant.judges.iter().position(|judge| judge == member);
             (
+                late.contains(member),
                 self.looked.rung.contains(member),
                 judged.unwrap_or(usize::MAX),
                 sizes.get(member).copied().unwrap_or(u64::MAX),
@@ -1234,6 +1246,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
             asked: None,
+            late: BTreeSet::new(),
         })
     }
 

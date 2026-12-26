@@ -912,6 +912,24 @@ fn who_judged_the_request_before_hears_first() {
     assert_eq!(seats.called(), [SECOND, LEAD]);
 }
 
+/// Break: forget who let the time of a seat pass once the next member heard, and it goes back to them before the others.
+#[test]
+fn who_let_the_time_of_a_seat_pass_hears_after_all_others() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.desk.hire(THIRD, "dry-third", "developer");
+    seats.is(THIRD, "developer", Presence::Idle);
+    let sizes = [(FIRST, 100), (SECOND, 500), (THIRD, 900)];
+    seats.duty.sizes = Arc::new(Sizes::of(&sizes));
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(seats.called(), [""; 0]);
+    for (at, told) in [("10:20", SECOND), ("10:23", THIRD), ("10:26", FIRST)] {
+        seats.desk.at(&format!("2026-12-17T{at}:00Z"));
+        assert_eq!(seats.called(), [told], "{at}");
+    }
+}
+
 /// Break: choose for each seat by itself, and one member hears of both while another rests.
 #[test]
 fn two_open_requests_go_to_two_members() {
