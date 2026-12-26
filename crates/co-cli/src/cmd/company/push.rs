@@ -18,13 +18,15 @@ use crate::{Checked, Command, Context};
 /// How long one call of git may take.
 const CALL: Duration = Duration::from_secs(120);
 
-/// Push a reviewed commit onto a branch of its repository, a manager alone: one its author cannot push, such as a
-/// change of `.github/workflows`, from the account gh is signed in as. Its author asked for the push, and the last
-/// verdict of each reviewer at that commit approves, a security auditor's among them; the author is not you. The
-/// commit comes from `refs/heads/<branch>` of the author's clone and lands only as a fast-forward, never on the default
-/// branch or one a ruleset or protection guards. The first call prints the change and its digest; a second that names
-/// the digest in --seen pushes, then reads the branch back. A change that adds `secrets.`, `environment:`,
-/// `id-token: write`, `contents: write`, `pull_request_target`, `workflow_run` or `inputs:` also needs --yes.
+/// Push a reviewed commit onto a branch of its repository: one its author cannot push, such as a change of
+/// `.github/workflows`, from the account gh is signed in as, by an owner of `[gate.push]` in approvals.toml who is not
+/// its author. Its author approves that commit, nobody asks for changes there, and others' approves meet the groups the
+/// gate and the paths ask for, a security auditor's among them for a file below `.github/`. The commit comes from
+/// `refs/heads/<branch>` of the author's clone and lands only as a fast-forward, never on the default branch or one a
+/// ruleset or protection guards. The first call prints the change and its digest; a second that names the digest in
+/// --seen pushes, then reads the branch back. A change is judged by all its lines: below `.github/`, a line other than a
+/// blank one, a comment, a plain name or a pin that moves to a full commit also needs --decision. It stops while the
+/// owner's stop of all work stands, and never reads a CO_STORE folder.
 #[derive(Debug, Args)]
 pub struct PushArgs {
     /// `push:<owner>/<repo>@<branch>`: where the commit lands.
@@ -39,9 +41,9 @@ pub struct PushArgs {
     /// The digest the first call printed, once you read its change.
     #[arg(long, value_name = "DIGEST")]
     seen: Option<String>,
-    /// The owner's recorded decision that holds for this push.
-    #[arg(long, value_name = "DECISION")]
-    yes: Option<DecisionId>,
+    /// The owner's recorded decision whose words name the commit or the push.
+    #[arg(long)]
+    decision: Option<DecisionId>,
 }
 
 impl Command for PushArgs {
@@ -51,13 +53,18 @@ impl Command for PushArgs {
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
+        if place.copy_folder().is_some() {
+            return Err(Refusal::new(
+                "a push reads the company's own store, never a CO_STORE folder.",
+            ));
+        }
         let github = place.github()?;
         let PushArgs {
             push,
             sha,
             from,
             seen,
-            yes,
+            decision,
         } = self;
         push.refusal(&System::default())?;
         let trunk = github.repo_default_branch(&push.repo)?;
@@ -66,26 +73,55 @@ impl Command for PushArgs {
                 "{push}: a reviewed push never lands on the default branch or a guarded one."
             )));
         }
-        let author = place.reviewing(&github)?.pushable(&push, &sha, yes)?;
         let git = Pushing::new(format!("https://github.com/{}.git", push.repo))?;
         let landing = Landing {
             from: &from,
             branch: &push.branch,
             trunk: &trunk,
             sha: &sha,
-            seen: seen.as_deref(),
-            decided: yes.is_some(),
         };
-        let told = match git.land(&landing)? {
-            Landed::Shown(shown) => format!(
-                "{}\nThe change of {author} from {} to {sha}. Read it, then push it with --seen {}.\n",
-                shown.diff,
-                shown.base,
-                shown.digest()
-            ),
-            Landed::Pushed => format!("Pushed {sha} of {author} onto {push}.\n"),
+        let Some(shown) = git.show(&landing)? else {
+            ctx.out
+                .print(format!("{push} stands at {sha} already: nothing to push.\n"))?;
+            return Ok(ExitCode::SUCCESS);
         };
-        ctx.out.print(told)?;
+        let pushable = place
+            .reviewing(&github)?
+            .pushable(&push, &sha, &shown.files(), decision)?;
+        let unsure = shown.unsure();
+        let digest = shown.digest();
+        if seen.as_deref() != Some(digest.as_str()) {
+            let mut told = format!(
+                "{}\nThe change of {} from {} to {sha}.\n",
+                shown.diff, pushable.author, shown.base
+            );
+            if let Some(settles) = &pushable.settles {
+                told += &format!("The owner's decision settles: {settles}\n");
+            }
+            if !unsure.is_empty() && decision.is_none() {
+                told += &format!(
+                    "These lines also need --decision, the owner's decision that names the push:\n{}\n",
+                    unsure.join("\n")
+                );
+            }
+            told += &format!("Read it, then push it with --seen {digest}.\n");
+            ctx.out.print(told)?;
+            return match seen {
+                None => Ok(ExitCode::SUCCESS),
+                Some(_) => Err(Refusal::new(
+                    "nothing is pushed: --seen names another change than the one above.",
+                )),
+            };
+        }
+        if !unsure.is_empty() && decision.is_none() {
+            return Err(Refusal::new(format!(
+                "nothing is pushed: these lines also need --decision, the owner's decision that names the push:\n{}",
+                unsure.join("\n")
+            )));
+        }
+        git.push(&push.branch, &sha)?;
+        ctx.out
+            .print(format!("Pushed {sha} of {} onto {push}.\n", pushable.author))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -112,19 +148,6 @@ pub struct Landing<'a> {
     pub trunk: &'a str,
     /// The commit.
     pub sha: &'a Sha,
-    /// The digest of the change that the person who pushes read.
-    pub seen: Option<&'a str>,
-    /// Whether the owner's decision for this push holds, which lets lines through that no rule knows as harmless.
-    pub decided: bool,
-}
-
-/// What a landing did.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Landed {
-    /// Nothing yet: here is the change, whose digest a call that pushes names.
-    Shown(Shown),
-    /// The commit stands at the end of the branch.
-    Pushed,
 }
 
 /// An empty repository of its own where the commit is fetched, read and pushed: none of the author's settings or hooks
@@ -150,17 +173,14 @@ impl Pushing {
         Ok(pushing)
     }
 
-    /// Fetches the commit, then shows its change, or pushes it where `seen` names that change's digest and reads the
-    /// branch back. Refused where the clone's branch holds another commit, where it lands as no fast-forward, and where
-    /// the change holds a line under `.github/` that no rule knows as harmless and nothing is decided.
-    pub fn land(&self, landing: &Landing<'_>) -> Result<Landed, Refusal> {
+    /// The change the landing brings, its commit fetched here; none where the branch stands at the commit already.
+    /// Refused where the clone's branch holds another commit, and where the commit lands as no fast-forward.
+    pub fn show(&self, landing: &Landing<'_>) -> Result<Option<Shown>, Refusal> {
         let Landing {
             from,
             branch,
             trunk,
             sha,
-            seen,
-            decided,
         } = *landing;
         let fetched = self.fetch(from, branch)?;
         if fetched != *sha {
@@ -170,6 +190,9 @@ impl Pushing {
             )));
         }
         let base = self.base(branch, trunk, sha)?;
+        if base == *sha {
+            return Ok(None);
+        }
         let (from_base, to) = (base.to_string(), sha.to_string());
         let diff = [
             "diff",
@@ -180,25 +203,18 @@ impl Pushing {
             &from_base,
             &to,
         ];
-        let shown = Shown {
+        Ok(Some(Shown {
             diff: self.git(&diff)?,
             base,
             head: sha.clone(),
-        };
-        let unsure = shown.unsure();
-        if !unsure.is_empty() && !decided {
-            return Err(Refusal::new(format!(
-                "these lines are of no kind known to be harmless, so the push also needs --yes, the owner's decision \
-                 naming it:\n{}",
-                unsure.join("\n")
-            )));
-        }
-        if seen != Some(shown.digest().as_str()) {
-            return Ok(Landed::Shown(shown));
-        }
+        }))
+    }
+
+    /// Pushes `sha`, which [`Pushing::show`] fetched, onto `branch` without force, then reads the branch back.
+    pub fn push(&self, branch: &str, sha: &Sha) -> Result<(), Refusal> {
         self.git(&["push", "--quiet", &self.address, &format!("{sha}:refs/heads/{branch}")])?;
         match self.tip(branch)? {
-            Some(tip) if tip == *sha => Ok(Landed::Pushed),
+            Some(tip) if tip == *sha => Ok(()),
             tip => Err(Refusal::new(format!(
                 "pushed, but {branch} is at {}.",
                 tip.map_or_else(|| "no commit".to_owned(), |tip| tip.to_string())

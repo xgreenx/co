@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Decision, DecisionId, MANAGER, PushRef, Refusal, RoleKey, SECURITY_AUDITOR, Sha, Subject, Verdict};
+use co_core::{Decision, DecisionId, GateName, PushRef, Refusal, RoleKey, SECURITY_AUDITOR, Sha, Subject, Verdict};
 use co_store::called::called;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -11,12 +11,33 @@ use sha2::{Digest as _, Sha256};
 
 use crate::company::{Company, CompanyError};
 
+/// What lets a push go: who asked for it, and what the owner's decision for it settles, where one is named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pushable {
+    /// The member who asked for the push.
+    pub author: String,
+    /// What the named decision settles.
+    pub settles: Option<String>,
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The member who asked for the push of `sha` onto `push`, where this session is a manager of the task that holds
-    /// its verdicts and not that member, and the last verdict of each reviewer at `sha` approves, a security auditor's
-    /// among them, and `yes`, where given, is the owner's decision that holds for it; refused with what is missing.
-    pub fn pushable(&self, push: &PushRef, sha: &Sha, yes: Option<DecisionId>) -> Result<String, CompanyError> {
+    /// What lets the push of `sha`, which changes `files`, go onto `push`: while no stop of all work stands, this
+    /// session holds a position `[gate.push]` names as an owner in the task that holds its verdicts, and is not its
+    /// author; the author approves `sha`, nobody asks for changes there, and the approves of others meet each group the
+    /// gate and the paths ask for, a security auditor's among them where a file lies below `.github/`. `decision`, where
+    /// named, is the owner's and names the push. Refused with what is missing.
+    pub fn pushable(
+        &self,
+        push: &PushRef,
+        sha: &Sha,
+        files: &[String],
+        decision: Option<DecisionId>,
+    ) -> Result<Pushable, CompanyError> {
         let subject = Subject::Push(push.clone());
+        let staff = self.staff()?;
+        if let Some(hold) = staff.full_hold() {
+            return Err(Refusal::new(format!("{subject} is not pushed, all work is {hold}.")).into());
+        }
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&subject) else {
             return Err(Refusal::new(format!(
@@ -25,16 +46,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             ))
             .into());
         };
-        self.member(task, &[MANAGER])?;
+        let gate = self.config.approvals.gate(GateName::Push);
+        let owners: Vec<&str> = gate
+            .map(|gate| gate.owners.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        self.member_in(task, &staff, &owners)?;
         let author = task
             .requester(&subject)
             .ok_or_else(|| Refusal::new(format!("{subject} has no author's approve in {}.", task.id)))?;
         if task.member_id(&self.session.id) == author {
-            return Err(Refusal::new(format!(
-                "{author} asked for {subject}: another {} pushes it.",
-                called(MANAGER)
-            ))
-            .into());
+            return Err(Refusal::new(format!("{author} asked for {subject}: another member pushes it.")).into());
         }
         let mut last: BTreeMap<(&str, &RoleKey), &Verdict> = BTreeMap::new();
         for entry in task.thread(&subject) {
@@ -42,34 +63,54 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 last.insert((task.member_id(&entry.event.session), &verdict.role), verdict);
             }
         }
-        let at = last.iter().filter(|(_, verdict)| verdict.sha.as_ref() == Some(sha));
+        let at: Vec<(&str, &RoleKey, Decision)> = last
+            .iter()
+            .filter(|(_, verdict)| verdict.sha.as_ref() == Some(sha))
+            .map(|((member, role), verdict)| (*member, *role, verdict.decision))
+            .collect();
         let changes: Vec<String> = at
-            .clone()
-            .filter(|(_, verdict)| verdict.decision == Decision::Changes)
-            .map(|((member, role), _)| format!("{member} as {}", called(role.as_str())))
+            .iter()
+            .filter(|(_, _, decision)| *decision == Decision::Changes)
+            .map(|(member, role, _)| format!("{member} as {}", called(role.as_str())))
             .collect();
         if !changes.is_empty() {
+            return Err(Refusal::new(format!("{subject} asks for changes at {sha}: {}.", changes.join(", "))).into());
+        }
+        let by_author = |member: &str| *member == *author;
+        if !at
+            .iter()
+            .any(|(member, _, decision)| by_author(member) && *decision == Decision::Approve)
+        {
+            return Err(Refusal::new(format!("{author} approves {sha} of {subject} first.")).into());
+        }
+        let roles: Vec<&str> = at
+            .iter()
+            .filter(|(member, _, decision)| !by_author(member) && *decision == Decision::Approve)
+            .map(|(_, role, _)| role.as_str())
+            .collect();
+        let mut groups = self.config.required(&push.repo, files, GateName::Push, &[]);
+        if files.iter().any(|file| file.starts_with(GUARDED)) {
+            groups.push(vec![SECURITY_AUDITOR.to_owned()]);
+        }
+        let lacking: Vec<String> = groups
+            .iter()
+            .filter(|group| !group.iter().any(|role| roles.contains(&role.as_str())))
+            .map(|group| group.iter().map(|role| called(role)).collect::<Vec<_>>().join(" or "))
+            .collect();
+        if !lacking.is_empty() {
             return Err(Refusal::new(format!(
-                "{} asks for changes at {sha}: {}.",
-                subject,
-                changes.join(", ")
+                "{subject} at {sha} lacks the approve of another member: {}.",
+                lacking.join("; ")
             ))
             .into());
         }
-        let audited = at
-            .clone()
-            .any(|((_, role), verdict)| role.as_str() == SECURITY_AUDITOR && verdict.decision == Decision::Approve);
-        if !audited {
-            return Err(Refusal::new(format!(
-                "a {} approves {sha} of {subject} first.",
-                called(SECURITY_AUDITOR)
-            ))
-            .into());
-        }
-        if let Some(id) = yes {
-            self.yes_to_push(id, &task.id, push, sha)?;
-        }
-        Ok(author.to_owned())
+        let settles = decision
+            .map(|id| self.yes_to_push(id, &task.id, push, sha))
+            .transpose()?;
+        Ok(Pushable {
+            author: author.to_owned(),
+            settles,
+        })
     }
 }
 
@@ -101,6 +142,19 @@ impl Shown {
             .take(8)
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// The files the change touches, each by the names of both its sides.
+    pub fn files(&self) -> Vec<String> {
+        let names = self.diff.lines().filter_map(|line| line.strip_prefix("diff --git "));
+        let mut files: Vec<String> = names
+            .flat_map(|names| names.split(' '))
+            .filter_map(|name| name.strip_prefix("a/").or_else(|| name.strip_prefix("b/")))
+            .map(str::to_owned)
+            .collect();
+        files.sort();
+        files.dedup();
+        files
     }
 
     /// Each line the change adds or takes away under [`GUARDED`] that is not of a kind known to be harmless, with its

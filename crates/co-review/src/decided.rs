@@ -245,7 +245,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// Refused unless the owner's decision `id` is recorded, holds now, reaches `push` of `task` (that task, its
     /// repository, a project that has it, or the company) and names `sha` or `push` in its words: a decision about
-    /// anything else never lets a push through.
+    /// anything else never lets a push through. Answers what it settles.
     pub(crate) fn yes_to_push(
         &self,
         id: DecisionId,
@@ -279,7 +279,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             None => false,
         };
         match reached {
-            true => Ok(()),
+            true => Ok(decision.settles.clone()),
             false => Err(refused("it holds for something else".to_owned()).into()),
         }
     }

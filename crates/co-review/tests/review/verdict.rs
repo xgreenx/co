@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 
 use co_core::{
     Assigned, Body, Build, CompanyRoles, Config, Decision, Event, Fix, GateName, Group, Joined, MANAGER, PrLinked,
-    PrState, PullRequestRef, Scope, Sha, Subject, Tags, Trigger, Verdict,
+    PrState, PullRequestRef, SECURITY_AUDITOR, Scope, Sha, Subject, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::Repo as _;
 use co_fixtures::github::{FakeGitHub, opened};
@@ -30,6 +30,7 @@ use co_review::findings::Findings;
 use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read, Reads};
 use co_review::verdict::{Judgment, Word};
+use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
@@ -1174,10 +1175,10 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
 /// A manager pushes a commit once its author and a security auditor approved it there and no reviewer's last verdict at
 /// it asks for changes; its author never does.
 ///
-/// Break: let the push go without the auditor's approve, past a changes, by its author, or by a decision nobody
-/// recorded or one that names neither the commit nor the push.
+/// Break: let the push go without one group's approve, past a changes, by its author, by the author's approve alone,
+/// or by a decision nobody recorded or one that names neither the commit nor the push.
 #[test]
-fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Outcome {
+fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outcome {
     let bench = Bench::seated(&[])?;
     let text = format!("push:{REPO}@t9");
     let on = subject(&text);
@@ -1190,23 +1191,25 @@ fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Out
             ..bench.ask()
         })
     };
-    let pushable = |key: &str| bench.co(key).pushable(push, &AT_HEAD, None);
+    let workflow = [".github/workflows/ci.yml".to_owned()];
+    let pushable = |key: &str, decision: Option<&str>| {
+        let decision = decision.map(str::parse).transpose().expect("a decision's id");
+        bench.co(key).pushable(push, &AT_HEAD, &workflow, decision)
+    };
     judged("developer", Decision::Approve)?;
-    let unaudited = pushable("manager").refused();
-    assert!(
-        unaudited.contains(&format!("approves {} of {text} first", *AT_HEAD)),
-        "{unaudited}"
-    );
+    let alone = pushable("manager", None).refused();
+    assert!(alone.contains("lacks the approve of another member"), "{alone}");
+    assert!(alone.contains(&called(SECURITY_AUDITOR)), "{alone}");
     judged("security-auditor", Decision::Changes)?;
-    let changes = pushable("manager").refused();
+    let changes = pushable("manager", None).refused();
     assert!(changes.contains("asks for changes"), "{changes}");
-    judged("security-auditor", Decision::Approve)?;
-    assert_eq!(pushable("manager")?, "local_developer");
-    assert!(pushable("developer").refused().starts_with("this belongs to"));
-    let unrecorded = bench
-        .co("manager")
-        .pushable(push, &AT_HEAD, Some("P-9999".parse()?))
-        .refused();
+    for key in ["security-auditor", "team-lead", "manager"] {
+        judged(key, Decision::Approve)?;
+    }
+    let pushed = pushable("manager", None)?;
+    assert_eq!(pushed.author, "local_developer");
+    assert!(pushable("developer", None).refused().starts_with("this belongs to"));
+    let unrecorded = pushable("manager", Some("P-9999")).refused();
     assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
     let company = || Reach::of(Level::Company, Ends::Replaced);
     let settles = format!("{text} may name a secret");
@@ -1217,18 +1220,12 @@ fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Out
             ("P-0008", &settles, Some(company()?)),
         ],
     )?;
-    let other = bench
-        .co("manager")
-        .pushable(push, &AT_HEAD, Some("P-0007".parse()?))
-        .refused();
+    let other = pushable("manager", Some("P-0007")).refused();
     assert!(
         other.contains(&format!("it names neither {} nor {text}", *AT_HEAD)),
         "{other}"
     );
-    assert_eq!(
-        bench.co("manager").pushable(push, &AT_HEAD, Some("P-0008".parse()?))?,
-        "local_developer"
-    );
+    assert_eq!(pushable("manager", Some("P-0008"))?.settles, Some(settles));
     Ok(())
 }
 
