@@ -159,14 +159,6 @@ struct RateLimit {
 }
 
 impl Gh {
-    /// The same, counting its calls in `counts`.
-    pub fn counted_in(self, counts: Counts) -> Self {
-        Self {
-            api: Api { counts, ..self.api },
-            ..self
-        }
-    }
-
     /// What GitHub says of the limits of `payer`; none where the App gives no token for it. The question takes from no
     /// limit, so it is neither counted nor held by a pause.
     pub fn limits(&self, payer: &Payer) -> Result<Option<Limits>> {

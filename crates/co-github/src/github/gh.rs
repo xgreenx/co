@@ -124,6 +124,14 @@ impl Gh {
         }
     }
 
+    /// The same, counting its calls in `counts`.
+    pub fn counted_in(self, counts: Counts) -> Self {
+        Self {
+            api: Api { counts, ..self.api },
+            ..self
+        }
+    }
+
     /// The same, a head counting as tested only once each job that `mains` names for its base branch has run there.
     pub fn testing_by(self, mains: Vec<MainRow>) -> Self {
         Self { mains, ..self }
