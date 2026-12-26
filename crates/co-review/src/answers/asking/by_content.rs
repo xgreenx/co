@@ -5,6 +5,7 @@ use std::iter;
 use co_core::{
     InScope,
     PrTagged,
+    PrUntagged,
     PullRequestRef,
     ScopeName,
     ScopePlaces,
@@ -45,7 +46,7 @@ use crate::{
 pub struct ByContent {
     /// Whether a rule for its repository was there to ask.
     pub asked: bool,
-    /// Each importance the look gave it, with the places that call for it.
+    /// Each importance that a place new to it calls for, with all places that do.
     pub tagged: IndexMap<String, ScopePlaces>,
     /// Its author, where that is a member.
     pub author: Option<String>,
@@ -56,9 +57,10 @@ pub struct ByContent {
 }
 
 impl Company<'_> {
-    /// Gives `pr`, whose head is `head`, each importance that a scope rule names for a scope its change is in. One it
-    /// carries stays as it is, and one that somebody took back for a reason comes again only for another place. Where no
-    /// rule is left to ask, GitHub is not asked either.
+    /// Gives `pr`, whose head is `head`, each importance that a scope rule names for a scope its change is in, with the
+    /// places at that head; one that it had for what the change held goes where none is left. A person's tag stays as it
+    /// is, and one that somebody took back for a reason comes again only for another place. Where no rule is left to ask,
+    /// GitHub is not asked either.
     pub fn tag_by_content(
         &mut self,
         github: &impl GitHub,
@@ -79,7 +81,11 @@ impl Company<'_> {
         };
         let left = |task: &Task| -> Vec<&ScopeRule> {
             let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
-            let left = rules.iter().filter(|rule| !tags.contains(&rule.importance));
+            let by_person = |rule: &&&ScopeRule| {
+                tags.contains(&rule.importance)
+                    && task.called_by_content(pr, &rule.importance).is_none()
+            };
+            let left = rules.iter().filter(|rule| !by_person(rule));
             left.copied().collect()
         };
         let named: Vec<&ScopeName> = left(task).iter().map(|rule| &rule.scope).collect();
@@ -125,18 +131,36 @@ impl Company<'_> {
                         rule.importance == *importance && rule.scope == one.scope
                     })
                 };
-                let places = ScopePlaces(held.iter().filter(calls).cloned().collect());
-                let notes = task.tag_notes.get(pr);
-                let set_aside = |one: &InScope| match notes?.get(importance)? {
-                    TagNote::TakenBack { places, .. } => places.cover(one).then_some(()),
-                    TagNote::Holds(_) => None,
+                let note = task
+                    .tag_notes
+                    .get(pr)
+                    .and_then(|notes| notes.get(importance));
+                let (known, carried) = match note {
+                    Some(TagNote::Holds(before)) => (before.clone(), true),
+                    Some(TagNote::TakenBack { places, .. }) => (places.clone(), false),
+                    None => (ScopePlaces::default(), false),
                 };
-                if places.0.iter().all(|one| set_aside(one).is_some()) {
+                // A place in a file that nobody could read may be there still.
+                let kept = |one: &&InScope| carried && found.unread.contains(&one.file);
+                let here = held.iter().filter(calls);
+                let here = here.chain(known.0.iter().filter(kept));
+                let places = ScopePlaces(here.cloned().collect());
+                let new = places.0.iter().any(|one| !known.cover(one));
+                if carried && places.is_empty() {
+                    let gone = PrUntagged {
+                        url: pr.clone(),
+                        importance: importance.clone(),
+                        reason: None,
+                    };
+                    self.append(write, &task.id, gone.into(), None)?;
+                    continue;
+                }
+                if !new && !(carried && !places.same(&known)) {
                     continue;
                 }
                 let groups = self.config.routing.importance.get(importance);
                 let groups = groups.cloned().unwrap_or_default();
-                if let Some(author) = task.self_reviewer(pr) {
+                if let Some(author) = task.self_reviewer(pr).filter(|_| !carried) {
                     match self.only_reviewer(write, pr, &groups, author) {
                         Err(CompanyError::Refused(why)) => {
                             found.unmet.push(why.reason().to_owned());
@@ -152,7 +176,10 @@ impl Company<'_> {
                     holds: places.clone(),
                 };
                 self.append(write, &task.id, tag.into(), None)?;
-                found.tagged.insert(importance.clone(), places);
+                // Fewer places call nobody anew.
+                if new {
+                    found.tagged.insert(importance.clone(), places);
+                }
             }
             Ok::<_, CompanyError>(())
         })?;

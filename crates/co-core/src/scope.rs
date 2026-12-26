@@ -65,6 +65,14 @@ impl ScopePlaces {
         self.0.is_empty()
     }
 
+    /// Whether they are the same as `others`, wherever in its file the first line stands: a push moves lines.
+    pub fn same(&self, others: &ScopePlaces) -> bool {
+        let within = |some: &ScopePlaces, all: &ScopePlaces| {
+            some.0.iter().all(|one| all.cover(one))
+        };
+        within(self, others) && within(others, self)
+    }
+
     /// Whether `other` is one of them: its scope in its file, with no more lines there.
     pub fn cover(&self, other: &InScope) -> bool {
         self.0.iter().any(|one| {

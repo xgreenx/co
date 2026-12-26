@@ -119,17 +119,19 @@ fn a_change_in_the_scope_calls_the_role_and_another_change_of_the_file_does_not(
 /// Breaks: ask GitHub before the rules; say that a rule was asked where none was; leave the tag it has out of what is settled; or look at a closed request.
 #[test]
 fn a_look_that_can_give_nothing_asks_github_nothing() -> Outcome {
-    let mut case = Case::scoped()?;
+    let case = Case::scoped()?;
     let asked = ByContent {
         asked: true,
         ..ByContent::default()
     };
     let reads = |case: &Case| case.github.file_reads.load(Ordering::Relaxed);
-    assert_eq!(case.looked()?.tagged.len(), 1);
-    assert_eq!(reads(&case), 1);
-    case.push(NEXT, &SHAPE);
+    case.desk.co("team-lead").tag(&pull(URL), "design")?;
     assert_eq!(case.looked()?, asked, "a rule was there to ask");
-    assert_eq!(reads(&case), 1, "it carries the only tag a rule can give");
+    assert_eq!(
+        reads(&case),
+        0,
+        "a person gave the only tag a rule can give"
+    );
 
     let unruled = Case::by_role()?;
     assert_eq!(unruled.looked()?, ByContent::default());
@@ -226,6 +228,44 @@ fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
         found.lines(),
         ["design for stored-shape: src/net.rs:1; stored-shape: src/table.rs:1"]
     );
+    Ok(())
+}
+
+/// Breaks: look at no head of a request that carries the tag; keep the places of the first head; keep a tag whose places
+/// are gone; take it off though a file was not read; or tell the author of a line that moved.
+#[test]
+fn a_tag_names_the_places_of_the_newest_head_and_goes_with_the_last() -> Outcome {
+    let mut case = Case::scoped()?;
+    let told = |of: &str| format!("tagged design for what it changes: {of}");
+    case.looked()?;
+    case.push(NEXT, &["struct Before;", SHAPE[0], SHAPE[1]]);
+    let events = |case: &Case| -> Outcome<usize> {
+        Ok(case.desk.store().load(&case.desk.task)?.events.len())
+    };
+    let before = events(&case)?;
+    assert!(case.looked()?.tagged.is_empty(), "the line moved alone");
+    assert_eq!(events(&case)?, before, "nothing new to keep");
+
+    case.push(NEXT, &[SHAPE[0], SHAPE[1], SHAPE[0], "struct Other;"]);
+    assert_eq!(case.looked()?.tagged.len(), 1);
+    assert_eq!(
+        case.told()?,
+        [told("stored-shape: src/net.rs:1 and 1 more")]
+    );
+    case.push(NEXT, &SHAPE);
+    assert!(case.looked()?.tagged.is_empty(), "one place less");
+    assert_eq!(case.told()?, [told("stored-shape: src/net.rs:1")]);
+
+    case.push(NEXT, &PLAIN);
+    let patch = case.github.patches.remove("src/net.rs").ok_or("a patch")?;
+    case.looked()?;
+    assert_eq!(case.tags()?, ["design"], "the file was not read");
+    case.github.patches.insert("src/net.rs".to_owned(), patch);
+    case.looked()?;
+    assert_eq!(case.tags()?, [""; 0]);
+    assert_eq!(case.told()?, [""; 0]);
+    case.push(NEXT, &SHAPE);
+    assert_eq!(case.looked()?.tagged.len(), 1, "it comes again");
     Ok(())
 }
 

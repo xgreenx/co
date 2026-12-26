@@ -441,7 +441,7 @@ impl Giver<'_> {
         let PrUntagged {
             url, importance, ..
         } = untagged;
-        let own = self.asking.member.as_str();
+        let own = task.member_id(self.asking.member.as_str());
         let called = task
             .called_by_content(url, importance)
             .into_iter()
