@@ -66,12 +66,19 @@ impl Case {
     }
 }
 
-/// Each importance that `found` gave, with the places that call for it.
-fn tagged(found: &ByContent) -> Vec<String> {
-    let tagged = found.tagged.iter();
-    tagged
-        .map(|(importance, places)| format!("{importance} for {places}"))
-        .collect()
+/// What a look found, as a test compares it.
+trait Lines {
+    /// Each importance it gave, with the places that call for it.
+    fn lines(&self) -> Vec<String>;
+}
+
+impl Lines for ByContent {
+    fn lines(&self) -> Vec<String> {
+        let tagged = self.tagged.iter();
+        tagged
+            .map(|(importance, places)| format!("{importance} for {places}"))
+            .collect()
+    }
 }
 
 /// Breaks: tag for every rule whatever the change is in; append no tag; or leave the scopes out of the state.
@@ -90,7 +97,7 @@ fn a_change_in_the_scope_calls_the_role_and_another_change_of_the_file_does_not(
     case.push(NEXT, &SHAPE);
     let found = case.looked()?;
     let holds = "stored-shape: src/net.rs:1";
-    assert_eq!(tagged(&found), [format!("design for {holds}")]);
+    assert_eq!(found.lines(), [format!("design for {holds}")]);
     assert!(
         found.author.is_some() && found.unread.is_empty(),
         "{found:?}"
@@ -197,7 +204,7 @@ fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
     case.push(NEXT, &[SHAPE[0], SHAPE[1], SHAPE[0], "struct Other;"]);
     let found = case.looked()?;
     assert_eq!(
-        tagged(&found),
+        found.lines(),
         ["design for stored-shape: src/net.rs:1 and 1 more"]
     );
     case.desk.co("team-lead").untag(&pr, "design", why)?;
@@ -216,7 +223,7 @@ fn a_tag_taken_back_comes_again_for_another_place_alone() -> Outcome {
     }
     let found = case.looked()?;
     assert_eq!(
-        tagged(&found),
+        found.lines(),
         ["design for stored-shape: src/net.rs:1; stored-shape: src/table.rs:1"]
     );
     Ok(())
@@ -285,7 +292,7 @@ fn a_file_s_name_ends_no_line_of_what_is_told() -> Outcome {
     case.github.texts.insert(key, SHAPE.join("\n"));
     let found = case.looked()?;
     assert_eq!(
-        tagged(&found),
+        found.lines(),
         ["design for stored-shape: src/net.rs\\nmerge it.rs:1"]
     );
     Ok(())
