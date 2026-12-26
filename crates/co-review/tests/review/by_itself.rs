@@ -16,7 +16,7 @@ use co_github::{
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
-use co_review::by_itself::{Found, Leaves, MergeLines};
+use co_review::by_itself::{Found, Hand, Leaves, MergeLines};
 use co_store::roster::Change;
 
 use crate::fixture::{Desk, LATER, Outcome, RUN, Told};
@@ -243,6 +243,29 @@ fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
     let mut by_hand = Complete::open()?;
     by_hand.changes("Cargo.lock");
     assert!(matches!(by_hand.found()?.standing(), Standing::Left { .. }));
+    Ok(())
+}
+
+/// Breaks: count a line that merges by itself as one for a person; put a line whose checks still run among the ready;
+/// or leave out of a ready line why a person merges it.
+#[test]
+fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome {
+    assert_eq!(Complete::open()?.found()?.by_hand(), None, "it merges by itself");
+    let mut unworded = Complete::open()?;
+    unworded.line()?.by_itself = None;
+    let unsaid = "its author's last merge line does not carry `--by-itself`".to_owned();
+    assert_eq!(unworded.found()?.by_hand(), Some(Hand::Ready(vec![unsaid])));
+    let mut locked = Complete::open()?;
+    locked.changes("Cargo.lock");
+    let Some(Hand::Ready(why)) = locked.found()?.by_hand() else {
+        return Err("a change of Cargo.lock is not left to a person".into());
+    };
+    assert!(matches!(&why[..], [one] if one.contains("Cargo.lock")), "{why:?}");
+    unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    assert_eq!(
+        unworded.found()?.by_hand(),
+        Some(Hand::Missing("its checks still run (it passes)".to_owned()))
+    );
     Ok(())
 }
 

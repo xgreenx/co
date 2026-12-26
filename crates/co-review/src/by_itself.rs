@@ -148,6 +148,37 @@ impl Leaves {
         }
     }
 
+    /// Whether a person's merge settles it: it keeps the line from merging by itself, not from a merge by hand.
+    fn is_for_a_person(&self) -> bool {
+        match self {
+            Leaves::NoWord
+            | Leaves::Joint
+            | Leaves::ByHand(_)
+            | Leaves::Fork
+            | Leaves::Commit { .. }
+            | Leaves::Person { .. }
+            | Leaves::Stranger { .. }
+            | Leaves::Unchecked => true,
+            Leaves::Stop(stop) => matches!(stop.kind, StopKind::Company | StopKind::Owners(_) | StopKind::ToRead),
+            Leaves::Unlinked
+            | Leaves::NoLine
+            | Leaves::NoCommit(_)
+            | Leaves::After(_)
+            | Leaves::Closed(_)
+            | Leaves::Circle(_)
+            | Leaves::Work(_)
+            | Leaves::Running
+            | Leaves::Unsettled
+            | Leaves::Moved(_)
+            | Leaves::Owner(_)
+            | Leaves::Method(_)
+            | Leaves::Headless(_)
+            | Leaves::Red { .. }
+            | Leaves::Unwatched(_)
+            | Leaves::Unsaid { .. } => false,
+        }
+    }
+
     /// Who clears it.
     fn clears(&self) -> &'static str {
         match self {
@@ -266,6 +297,15 @@ impl Leaves {
     }
 }
 
+/// Where a merge line that a person merges stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hand {
+    /// Only a person's merge is missing: why it is left to one, a line each.
+    Ready(Vec<String>),
+    /// Something else is missing first, with who clears it.
+    Missing(String),
+}
+
 /// What was found of one request.
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -285,6 +325,19 @@ impl Found {
             leaves,
             merge: None,
         }
+    }
+
+    /// Where the line stands for a person who merges it; none where it has no line, or nothing but time and events keeps
+    /// it from merging by itself.
+    pub fn by_hand(&self) -> Option<Hand> {
+        self.line.as_ref()?;
+        if !self.leaves.iter().any(Leaves::is_for_a_person) {
+            return None;
+        }
+        Some(match self.leaves.iter().find(|why| !why.is_for_a_person()) {
+            Some(why) => Hand::Missing(format!("{why} ({})", why.clears())),
+            None => Hand::Ready(self.leaves.iter().map(ToString::to_string).collect()),
+        })
     }
 
     /// What becomes of the line. What passes by itself is told of nobody, and what else there is once it has passed.

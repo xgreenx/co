@@ -17,7 +17,7 @@ use crate::members::{Reach, Staff};
 use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing};
+use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing, StandingLinesRoute};
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -180,6 +180,19 @@ impl Answer<LastMergeLinesRoute> for Reading {
         Ok(self
             .room
             .read(|mailroom| mailroom.last_merge_lines(&pr).cloned().collect()))
+    }
+}
+
+impl Answer<StandingLinesRoute> for Reading {
+    /// For any caller, as [`MergeLinesRoute`] is.
+    fn answer(&self, _asking: &Asking, (): ()) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self.room.read(|mailroom| {
+            let started = |line: &MergeLine| {
+                let head = line.sha.parse();
+                head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
+            };
+            mailroom.last_lines().filter(|line| !started(line)).cloned().collect()
+        }))
     }
 }
 

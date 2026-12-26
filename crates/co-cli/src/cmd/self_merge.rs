@@ -1,4 +1,4 @@
-//! `co self-merge`: which merge lines merge by themselves.
+//! `co self-merge`: which merge lines merge by themselves, and which a person merges.
 
 use std::fmt;
 use std::process::ExitCode;
@@ -10,10 +10,10 @@ use co_messages::messages::record::MergeLine;
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
     LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
-    Stop,
+    StandingLinesRoute, Stop,
 };
-use co_review::by_itself::{Found, MergeLines};
-use co_review::company::Company;
+use co_review::by_itself::{Found, Hand, MergeLines};
+use co_review::company::{Company, CompanyError};
 use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
@@ -33,6 +33,9 @@ pub enum SelfMergeCommand {
         /// The pull request's link.
         url: PullRequestRef,
     },
+    /// Lists each standing merge line that a person merges: those that only the merge is missing for, with one `co pr
+    /// merge` for all of them, then the others with the one thing missing first. It merges nothing.
+    Hand,
     /// Lists what the daemon merged by itself, by UTC day: the last days', where no day is named.
     List {
         /// From this UTC day on, as `2026-12-15`.
@@ -46,7 +49,7 @@ impl Command for SelfMergeCommand {
         match self {
             SelfMergeCommand::On => QueueCheck::Forward,
             SelfMergeCommand::Off => QueueCheck::Stop(Stop::Hold),
-            SelfMergeCommand::Try { .. } | SelfMergeCommand::List { .. } => QueueCheck::Read,
+            SelfMergeCommand::Try { .. } | SelfMergeCommand::Hand | SelfMergeCommand::List { .. } => QueueCheck::Read,
         }
     }
 
@@ -61,6 +64,7 @@ impl Command for SelfMergeCommand {
             SelfMergeCommand::On => SelfMergeSwitch::On,
             SelfMergeCommand::Off => SelfMergeSwitch::Off,
             SelfMergeCommand::Try { url } => return Self::tries(url, ctx),
+            SelfMergeCommand::Hand => return Self::hands(ctx),
             SelfMergeCommand::List { since } => {
                 let merges = ask::<SelfMergesRoute>(place.daemon()?, &since, ANSWER)?;
                 ctx.out.print(Listed(merges))?;
@@ -77,6 +81,38 @@ impl SelfMergeCommand {
     /// Runs `co self-merge try`.
     fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
+        let judged = Self::judged(place, vec![url.clone()])?.pop();
+        let found = judged.ok_or_else(|| Refusal::new(format!("{url} was not judged")))?.1?;
+        let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
+        ctx.out.print(Tried { url, found })?;
+        ctx.out.print(Stands(stands))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// Runs `co self-merge hand`. A line that cannot be judged stands among the others, with why.
+    fn hands(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+        let place = &ctx.company;
+        let lines = ask::<StandingLinesRoute>(place.daemon()?, &(), ANSWER)?;
+        let judged = Self::judged(place, lines.iter().map(|line| line.pr.clone()).collect())?;
+        let mut hands = Hands::default();
+        for (line, (_, found)) in lines.into_iter().zip(judged) {
+            match found.map(|found| found.by_hand()) {
+                Ok(Some(Hand::Ready(why))) => hands.ready.push((line, why.join("; "))),
+                Ok(Some(Hand::Missing(why))) => hands.missing.push((line, why)),
+                Ok(None) => {}
+                Err(error) => hands.missing.push((line, format!("it can't be judged: {error}"))),
+            }
+        }
+        ctx.out.print(hands)?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// What keeps each of `prs` from merging by itself, by the rules of the newest commit of the main branch, each with
+    /// its pull request; a read that fails for one leaves the others judged.
+    fn judged(
+        place: &crate::Company<'_>,
+        prs: Vec<PullRequestRef>,
+    ) -> Result<Vec<(PullRequestRef, Result<Found, CompanyError>)>, Refusal> {
         let github = place.github()?.with_reserve();
         let checkout = place.main_checkout()?;
         let main = MainHead::of(place.env(), &checkout);
@@ -88,11 +124,45 @@ impl SelfMergeCommand {
             carry: Box::new(place.carry(&github)?),
             ..place.looking()?
         };
-        let found = co.tried(&github, &Told(place), &mains, &url)?;
-        let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
-        ctx.out.print(Tried { url, found })?;
-        ctx.out.print(Stands(stands))?;
-        Ok(ExitCode::SUCCESS)
+        Ok(prs
+            .into_iter()
+            .map(|pr| {
+                let found = co.tried(&github, &Told(place), &mains, &pr);
+                (pr, found)
+            })
+            .collect())
+    }
+}
+
+/// What `co self-merge hand` prints: each line with why it is left to a person, or what is missing first.
+#[derive(Default)]
+struct Hands {
+    ready: Vec<(MergeLine, String)>,
+    missing: Vec<(MergeLine, String)>,
+}
+
+impl fmt::Display for Hands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.ready.is_empty() && self.missing.is_empty() {
+            return writeln!(f, "no merge line waits for a person");
+        }
+        let each = |f: &mut fmt::Formatter<'_>, lines: &[(MergeLine, String)]| {
+            lines.iter().try_for_each(|(line, why)| {
+                let why = why.trim_end().replace('\n', "\n  ");
+                writeln!(f, "- {} at {}, by {}: {why}", line.pr, line.sha, line.id)
+            })
+        };
+        if !self.ready.is_empty() {
+            writeln!(f, "Only a person's merge is missing:")?;
+            each(f, &self.ready)?;
+            let ids: Vec<String> = self.ready.iter().map(|(line, _)| line.id.to_string()).collect();
+            writeln!(f, "co pr merge {}", ids.join(" "))?;
+        }
+        if !self.missing.is_empty() {
+            writeln!(f, "Something else is missing first:")?;
+            each(f, &self.missing)?;
+        }
+        Ok(())
     }
 }
 
