@@ -195,11 +195,22 @@ impl PreInput {
         })
     }
 
+    /// The shell command line and working folder when the call runs a shell tool.
+    fn shell(&self) -> Option<(&str, &Path)> {
+        let tool = self.call.tool_name.as_str();
+        let line = self
+            .call
+            .tool_input
+            .command
+            .as_deref()
+            .filter(|_| SHELL.contains(&tool) || tool == TERMINAL)?;
+        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
+        Some((line, folder))
+    }
+
     /// Why the call's line is refused, when it names a closed path and `build/shell.toml` has such a line refused.
     fn closed(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
-        let line = self.call.tool_input.command.as_deref();
-        let tool = self.call.tool_name.as_str();
-        let Some(line) = line.filter(|_| SHELL.contains(&tool) || tool == TERMINAL) else {
+        let Some((line, folder)) = self.shell() else {
             return Ok(None);
         };
         let shell = ShellToml::of(ctx.company.build())?;
@@ -207,7 +218,6 @@ impl PreInput {
             return Ok(None);
         }
         let home = ctx.company.home()?.path();
-        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
         let closed = Closed::of(&ctx.company.main_checkout()?, home)?.listed_in(ctx.company.state_dir().ok());
         let Some(refused) = closed.refused(line, folder, home) else {
             return Ok(None);
@@ -224,15 +234,12 @@ impl PreInput {
 
     /// Why the call's line is refused, when a member starts a build or a test with it that the queue starts.
     fn past_queue(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
-        let line = self.call.tool_input.command.as_deref();
-        let tool = self.call.tool_name.as_str();
-        let Some(line) = line.filter(|_| SHELL.contains(&tool) || tool == TERMINAL) else {
+        let Some((line, folder)) = self.shell() else {
             return Ok(None);
         };
         let Some(lanes) = Lanes::if_there(ctx.company.build())? else {
             return Ok(None);
         };
-        let folder = self.call.tool_input.cwd.as_deref().unwrap_or(&self.cwd);
         let Some(past) = PastQueue::of(&lanes, line, ctx.company.home()?.path(), folder) else {
             return Ok(None);
         };

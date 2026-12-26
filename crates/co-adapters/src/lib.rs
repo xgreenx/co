@@ -22,8 +22,9 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::Duration;
 
-use co_core::{CliTokens, Env, MemberName, RunError};
+use co_core::{CliTokens, Command, CommandRunner, Done, Env, MemberName, RunError, System};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -64,6 +65,9 @@ impl Vendor {
         }
     }
 
+    /// How long a CLI's sign-in status command may run.
+    const STATUS_WITHIN: Duration = Duration::from_secs(30);
+
     /// The adapter that runs the CLI `install` names.
     pub fn adapter(self, install: Install) -> Result<Box<dyn Adapter>, AdapterError> {
         match self {
@@ -71,6 +75,25 @@ impl Vendor {
             Vendor::Codex => codex::adapter(install),
             Vendor::Kimi => kimi::adapter(install),
         }
+    }
+
+    /// Runs `argv` under `home` and `env` to check sign-in: [`AdapterError::SignIn`] with `missing`'s reason when it
+    /// flags a missing sign-in, [`AdapterError::Run`] when the command failed to run or exited non-zero otherwise.
+    pub(crate) fn check_sign_in(
+        self,
+        argv: impl IntoIterator<Item = String>,
+        home: &Path,
+        env: &[(&'static str, String)],
+        missing: impl FnOnce(&Done) -> Option<String>,
+    ) -> Result<(), AdapterError> {
+        let ran = |source| AdapterError::Run { vendor: self, source };
+        let done = System::default()
+            .run(&Command::new(argv, Self::STATUS_WITHIN).env(Env::of_member(home, env)))
+            .map_err(ran)?;
+        if let Some(why) = missing(&done) {
+            return Err(AdapterError::SignIn { vendor: self, why });
+        }
+        done.checked().map(drop).map_err(ran)
     }
 }
 
