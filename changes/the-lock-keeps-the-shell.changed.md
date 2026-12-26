@@ -1,0 +1,1 @@
+- **Under the lock a command runs in the shell of its session again,** not in `sh`: what zsh alone reads broke. Hooks and tool servers keep `sh`.
