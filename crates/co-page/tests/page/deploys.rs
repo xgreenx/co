@@ -8,7 +8,8 @@ use co_core::{Body, Conclusion, Deployed, RunRef};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
 use co_messages::underway::{self, Running, Underway, Usual};
-use co_page::deploys::{Ask, Deploy, Stands, StepStands, TaskDeploys};
+use co_page::OneTask;
+use co_page::deploys::{Deploy, Stands, StepStands, TaskDeploys};
 
 use crate::day::{Page, at};
 
@@ -88,7 +89,7 @@ impl Desk {
 
     fn of(&self, task: &str) -> Result<Vec<Deploy>, String> {
         let task = task.parse().expect("a task");
-        let answer = self.route.serve(Ask { task });
+        let answer = self.route.serve(OneTask { task });
         answer.map(|found| found.deploys).map_err(|refusal| refusal.to_string())
     }
 }

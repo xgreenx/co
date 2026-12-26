@@ -44,3 +44,14 @@ pub mod tasks;
 pub mod waits;
 pub mod wishes;
 pub mod written;
+
+use co_core::TaskId;
+use serde::{Deserialize, Serialize};
+
+/// Which task's: the question of a route about one task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OneTask {
+    /// The task.
+    pub task: TaskId,
+}

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{At, Conclusion, Deployed, RunRef};
 use co_messages::underway::{Running, Step, StepStands, Underway, Usual};
-use co_page::deploys::{Ask, Deploys, TaskDeploys};
+use co_page::OneTask;
+use co_page::deploys::{Deploys, TaskDeploys};
 
 use crate::{Company, HEAD, MEMBERS, Outcome, TASKS};
 
@@ -76,7 +77,7 @@ pub(crate) fn sample() -> Outcome<Deploys> {
         staff: company.staff(),
         screens: company.screens(),
     };
-    Ok(route.serve(Ask {
+    Ok(route.serve(OneTask {
         task: "T-0001".parse()?,
     })?)
 }

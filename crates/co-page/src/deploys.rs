@@ -1,9 +1,10 @@
 //! `page.deploys`: the deployments of one task that go on, with their steps, and the last one that ended.
 
+use crate::OneTask;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Conclusion, Deployed, Refusal, Repo, RunRef, TaskId};
+use co_core::{At, Body, Conclusion, Deployed, Refusal, Repo, RunRef};
 use co_messages::members::KeptStaff;
 use co_messages::underway::{self, Running, Underway};
 use co_shown::{Line, Screens};
@@ -16,17 +17,9 @@ pub struct DeploysRoute;
 
 impl Route for DeploysRoute {
     const NAME: &'static str = "page.deploys";
-    type Ask = Ask;
+    type Ask = OneTask;
     type Answer = Deploys;
     const WRITES: bool = false;
-}
-
-/// Which task's.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Ask {
-    /// The task.
-    pub task: TaskId,
 }
 
 /// The deployments of a task.
@@ -135,7 +128,7 @@ impl Serves for TaskDeploys {
 
     /// The deployments. One whose run or name the page may not show is left out, and a task the page never shows is
     /// refused in the words of one that does not exist.
-    fn serve(&self, Ask { task }: Ask) -> Result<Deploys, Refusal> {
+    fn serve(&self, OneTask { task }: OneTask) -> Result<Deploys, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let found = self.staff.read(|index, _| {
             let known = index.task(&task)?;
