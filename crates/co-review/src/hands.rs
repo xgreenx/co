@@ -15,7 +15,6 @@ use co_core::{
     MANAGER,
     RoleNames,
     SECURITY_AUDITOR,
-    Step,
     TEAM_LEAD,
     daemon::Route,
 };
@@ -33,6 +32,7 @@ use co_store::{
         ReadStore,
     },
     task::{
+        Step,
         Task,
         TaskFile,
         Tasks as _,
@@ -181,7 +181,6 @@ impl Hands {
             | Body::Routed(_)
             | Body::ReposAdded(_)
             | Body::ReposRemoved(_)
-            | Body::LearnedOwed(_)
             | Body::Pinned(_)
             | Body::Moved(_)
             | Body::Needed(_)
@@ -190,7 +189,9 @@ impl Hands {
             | Body::WindowGranted(_)
             | Body::ActGranted(_)
             | Body::PushLetGo(_) => Hands::Manager,
+            // The last comes with a new `spec.md`.
             Body::Titled(_)
+            | Body::FeatureSaid(_)
             | Body::Released(_)
             | Body::PlanSplit(_)
             | Body::PrTagged(_)
@@ -213,7 +214,9 @@ impl Hands {
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
             | Body::LookOpened(_) => Hands::Daemon,
+            // co writes the second with a step that it takes by itself.
             Body::Learned(_)
+            | Body::LearnedOwed(_)
             | Body::PrLinked(_)
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
@@ -236,7 +239,6 @@ impl Hands {
             | Body::LastRows(_)
             | Body::PieceNamed(_)
             | Body::NewsNamed(_)
-            | Body::FeatureSaid(_)
             | Body::Told(_) => Hands::Any,
         }
     }
@@ -244,9 +246,13 @@ impl Hands {
     /// The roles that may hand in a line of `kind` into the log of `folder`, outside every task.
     fn of_log(folder: &str, kind: &str) -> Hands {
         match (folder, kind) {
+            ("gripes", "ended") => Hands::Manager,
             ("notes" | "gripes" | "reminders", _) | ("staff", "began") => Hands::Any,
-            ("staff", "held" | "lifted") | ("decisions", _) => Hands::Leads,
-            ("staff" | "order", _) => Hands::Manager,
+            ("staff", "held" | "lifted") | ("decisions", "wanted" | "confirmed") => {
+                Hands::Leads
+            }
+            // Any other line of a decision holds the owner's words.
+            ("staff" | "order" | "decisions", _) => Hands::Manager,
             _ => Hands::Daemon,
         }
     }

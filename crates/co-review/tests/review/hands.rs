@@ -197,6 +197,9 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         ),
         ("developer", "decisions", r#"{"kind":"added"}"#, false),
         ("team-lead", "decisions", r#"{"kind":"confirmed"}"#, true),
+        ("team-lead", "decisions", r#"{"kind":"added"}"#, false),
+        ("manager", "gripes", r#"{"kind":"ended"}"#, true),
+        ("developer", "gripes", r#"{"kind":"ended"}"#, false),
         (
             "manager",
             "decisions",
@@ -405,6 +408,7 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
     let step = |step: &str, note: &str| {
         format!(r#""kind":"step","step":"{step}","note":"{note}""#)
     };
+    let feature = r#""kind":"feature-said","names":[]"#;
     let offered = |member: &str| {
         format!(r#""kind":"piece-named","member":"local_{member}","row":"One""#)
     };
@@ -428,6 +432,13 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         ("team-lead", kept("aud-9"), false),
         ("manager", r#""kind":"standing""#.to_owned(), false),
         ("developer", offered("developer"), true),
+        (
+            "developer",
+            r#""kind":"learned-owed","members":[]"#.to_owned(),
+            true,
+        ),
+        ("developer", feature.to_owned(), false),
+        ("team-lead", feature.to_owned(), true),
         ("developer", offered("aud-9"), false),
     ] {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
