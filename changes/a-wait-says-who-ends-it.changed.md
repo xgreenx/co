@@ -1,0 +1,1 @@
+- **A row that waits says who ends the wait** where `co` does not see it happen: its owner tells it, or the team lead mends the plan. It read "co cannot follow that".

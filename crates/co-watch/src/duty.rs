@@ -15,8 +15,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::StoreId;
-use co_core::{Clock, ConfigError, Home, MANAGER, Refusal, TEAM_LEAD, Used};
-use co_github::GitHubError;
+use co_core::{Clock, ConfigError, Home, MANAGER, Refusal, TEAM_LEAD};
+use co_github::{GitHubError, Part};
 use co_ledger::LogError;
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::MailroomError;
@@ -28,6 +28,7 @@ use co_store::store::{ReadStore, StoreError};
 use co_store::task::LoadError;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
+use co_sys::Used;
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -535,7 +536,7 @@ impl Running {
             .name(format!("co duty {}", D::NAME))
             .spawn(move || {
                 loop {
-                    let passed = duties.turn(&mut duty);
+                    let passed = Part::here().does(|| duties.turn(&mut duty));
                     let wait = passed.wait(duty.every(duties.clock.now()));
                     if heard.stopped_within(wait, D::REST) {
                         break;

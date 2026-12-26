@@ -12,8 +12,7 @@ use co_github::{GitHub, Settlement};
 use co_messages::members::Staff as _;
 use co_messages::messages::WATCHER;
 use co_messages::messages::record::Ending;
-use co_store::Plan;
-use co_store::task::{Judge, MergedAlready, Said, Task, TaskFile, Tasks as _};
+use co_store::task::{Judge, MergedAlready, Said, Task, Tasks as _};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl<G: GitHub> Teller<G> {
@@ -149,11 +148,11 @@ impl<G: GitHub> Teller<G> {
         let now = self.reads.clock.now();
         let names = linking.iter().filter_map(|task| {
             let merged = Merged::with(task, Some((pr, now.into())))?;
-            let plan = self.reads.plans.text(&task.id, TaskFile::Plan);
+            let plan = self.reads.plans.plan(&task.id);
             let plan = plan.inspect_err(|error| {
                 tracing::warn!(task = %task.id, %error, "co watch.github: a plan did not read, so a merge is told apart");
             });
-            Some(merged.askers_of(pr, &Plan::from(plan.ok()?.as_str()), Moment {
+            Some(merged.askers_of(pr, &*plan.ok()?, Moment {
                 now,
                 holds: &HashMap::new(),
             }))

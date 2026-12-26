@@ -5,9 +5,8 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-use co_core::Used;
 use co_core::replace::beside;
-use co_sys::PlainFile as _;
+use co_sys::{PlainFile as _, Used};
 use sha1::{Digest, Sha1};
 
 /// The mode of every file the store writes.

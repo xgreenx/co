@@ -78,6 +78,7 @@ mod trunk;
 mod unbegun;
 mod unjudged;
 mod unnamed;
+mod versioncosts;
 mod versions;
 mod watcher;
 mod weekly;

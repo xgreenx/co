@@ -4,13 +4,14 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
 use co_core::{MANAGER, Refusal, TaskId};
 use co_store::called::called;
 use co_store::order::{Base, Change, End, Listed, Orders, Placed, Put, Stamp, Subtask, Work};
 use co_store::roster::Directory;
 use co_store::store::{ReadStore, Write};
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::task::{Task, Tasks};
 use co_store::{Label, Plan, Row};
 
 use crate::company::{Company, CompanyError};
@@ -114,7 +115,7 @@ impl<K: ToString> From<(Base, Listed<K>)> for Set {
 /// The open task `id` with its plan; refused for a closed one.
 struct Epic {
     task: Task,
-    plan: Plan,
+    plan: Arc<Plan>,
 }
 
 impl Epic {
@@ -123,7 +124,7 @@ impl Epic {
         if !task.open() {
             return Err(Refusal::new(format!("{id} is closed; only an open task has an order")).into());
         }
-        let plan = Plan::from(tasks.text(id.as_str(), TaskFile::Plan)?.as_str());
+        let plan = tasks.plan(id.as_str())?;
         Ok(Epic { task, plan })
     }
 
@@ -265,7 +266,7 @@ impl Company<'_> {
     }
 
     fn manages(&self) -> Result<(), CompanyError> {
-        match Directory::load(self.store.as_ref())?.manages(&self.session) {
+        match Directory::managed_by(self.store.as_ref(), &self.session)? {
             true => Ok(()),
             false => Err(Refusal::new(format!("the {} orders the work", called(MANAGER))).into()),
         }

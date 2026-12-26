@@ -7,6 +7,7 @@ mod calls;
 mod checks;
 mod closed_places;
 mod conflicts;
+mod costs;
 mod crowded;
 mod days;
 mod deploys;
@@ -98,6 +99,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["conflicts"],
         start: |starting| starting.conflicts(),
+    },
+    Timed {
+        names: &["costs"],
+        start: |starting| starting.costs(),
     },
     Timed {
         names: &["dayreader"],

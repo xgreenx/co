@@ -58,8 +58,8 @@ impl Company<'_> {
         if spec.features().is_empty() {
             return Ok(Vec::new());
         }
-        let text = |id: &str| tasks.text(id, TaskFile::Plan);
-        let building = Building::of(&BTreeSet::from([id]), &tasks.tasks()?.tasks, text)?;
+        let plan = |id: &str| tasks.plan(id);
+        let building = Building::of(&BTreeSet::from([id]), &tasks.tasks()?.tasks, plan)?;
         let missing = building.missing(id, &spec);
         Ok(missing.map(|feature| format!("{id}/{}", feature.name)).collect())
     }
@@ -84,8 +84,8 @@ impl Company<'_> {
             .collect();
         if !gone.is_empty() {
             let tasks = write.tasks()?.tasks;
-            let text = |id: &str| write.text(id, TaskFile::Plan);
-            let building = Building::of(&BTreeSet::from([task_id.as_str()]), &tasks, text)?;
+            let plan = |id: &str| write.plan(id);
+            let building = Building::of(&BTreeSet::from([task_id.as_str()]), &tasks, plan)?;
             let named: Vec<String> = gone
                 .iter()
                 .flat_map(|name| {

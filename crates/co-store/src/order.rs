@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::log::LogRow;
-use crate::plan::{Plan, Row};
+use crate::plan::Row;
 use crate::store::StoreError;
-use crate::task::{Place, Task, TaskFile, Tasks};
+use crate::task::{Place, Task, Tasks};
 
 mod put;
 
@@ -611,7 +611,7 @@ impl Orders {
                 let RowMoved { row, to: Some(to), .. } = &**moved else {
                     return Ok(None);
                 };
-                let plan = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str());
+                let plan = tasks.plan(&task.id)?;
                 let placed = self.placed_rows(task, &id, plan.rows());
                 let subtask = Subtask {
                     task: id.clone(),

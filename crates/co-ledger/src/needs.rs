@@ -15,7 +15,7 @@ pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
 use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
-use co_github::{GitHub, GitHubError, SearchKind};
+use co_github::{Beside as _, GitHub, GitHubError, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Said, Tasks};
@@ -143,9 +143,9 @@ impl Searches {
         let prs = &prs;
         let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
-            let ours = OURS.map(|login| scope.spawn(move || prs(&format!("--author={login}"))));
-            let approved = scope.spawn(|| prs(APPROVED));
-            let review = scope.spawn(|| prs(&REVIEW_REQUESTED));
+            let ours = OURS.map(|login| scope.beside(move || prs(&format!("--author={login}"))));
+            let approved = scope.beside(|| prs(APPROVED));
+            let review = scope.beside(|| prs(&REVIEW_REQUESTED));
             let blocking = found(SearchKind::Issues, &blocking);
             let [first, second] = ours.map(ScopedAnswer::joined);
             Ok(Searches {
@@ -187,7 +187,7 @@ impl Needs {
         let ready: Vec<PullRequestRef> = company.ready().map(|(pr, _)| pr.clone()).collect();
         // Each PR's merge state and its activity need no answer of the other's: both at once.
         let (states, activity) = thread::scope(|scope| {
-            let activity = scope.spawn(|| reads.github.activity(&ready));
+            let activity = scope.beside(|| reads.github.activity(&ready));
             (reads.github.merge_states(&asked), activity.joined())
         });
         let (states, activity) = (states?, activity?);

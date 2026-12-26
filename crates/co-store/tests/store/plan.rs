@@ -2,7 +2,13 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::fs;
+use std::sync::{Arc, Barrier};
+use std::thread;
 
+use co_fixtures::tasks::TaskFolder;
+use co_store::store::ReadStore;
+use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Label, Outside, OwnerCell, Plain, Plan, Row, Untyped};
 
 /// The one row of a plan whose label is `label` and state `state`.
@@ -421,12 +427,12 @@ fn planned(rows: &[&str]) -> Plan {
 /// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
 /// should read; `T-0002` has the rows `others`.
 fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
-    let other = planned(others);
+    let other = Arc::new(planned(others));
     let plans = |task: &str| {
         Ok::<_, Infallible>(if task == "T-0002" {
             other.clone()
         } else {
-            Plan::from("")
+            Arc::default()
         })
     };
     let Ok(typed) = planned(after).typed(&planned(before), "T-0001", plans);
@@ -690,7 +696,7 @@ fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
     let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
     let waits =
         Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n");
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let Ok(typed) = waits.typed(&old, "T-0001", none);
     assert_eq!(typed, []);
 
@@ -741,7 +747,7 @@ fn taken_rows_of_one_word_are_compared_by_their_whole_first_cell() {
     let with_state = |rows: &[&str]| table("task | owner | after | points | state", rows);
     let shelf = "| Done on Monday: the shelf | dev-1 (took; was free (developer)) | any | 3 | open |";
     let lamp = "| Done on Friday: the lamp | dev-2 (took; was free (developer)) | any | 3 | open |";
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
 
     let Ok(typed) = with_state(&[shelf, lamp]).typed(&was, "T-0001", none);
     assert_eq!(typed, []);
@@ -760,7 +766,7 @@ fn a_table_of_open_rows_has_a_column_for_their_state() {
                 .as_str(),
         )
     };
-    let none = |_: &str| Ok::<_, Infallible>(Plan::from(""));
+    let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let told = |after: Plan, before: &Plan| {
         let Ok(typed) = after.typed(before, "T-0001", none);
         typed.into_iter().map(|one| (one.id, one.why)).collect::<Vec<_>>()
@@ -801,7 +807,7 @@ fn a_new_row_says_how_much_work_it_is() {
         )
     };
     let told = |after: &Plan, before: &Plan| -> Vec<(String, Vec<String>)> {
-        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Plan::from("")));
+        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Arc::<Plan>::default()));
         let texts = |why: Vec<Untyped>| why.iter().map(ToString::to_string).collect();
         typed.into_iter().map(|one| (one.id, texts(one.why))).collect()
     };
@@ -867,4 +873,58 @@ fn a_row_says_in_plain_words_what_it_is_beside_columns_that_nobody_reads() {
     );
     assert_eq!(rows[0].points.map(u8::from), Some(5));
     assert_eq!(rows[1].plain, None);
+}
+
+/// Breaks: keep a plan past a change of its file, and the new row is not seen; or read it at each ask, and the second is
+/// another one.
+#[test]
+fn a_store_reads_a_plan_again_only_once_its_file_changed() {
+    let folder = TaskFolder::open();
+    let store = ReadStore::folder(folder.root());
+    let plan = |rows: &str| format!("| task | owner | state |\n|---|---|---|\n{rows}");
+    let ids = |plan: &Plan| plan.rows().iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
+    assert!(store.plan("T-0001").expect("no file, no rows").every().is_empty());
+    let file = folder.root().join("T-0001").join(TaskFile::Plan.to_string());
+    fs::create_dir_all(folder.root().join("T-0001")).expect("the task's folder");
+    fs::write(&file, plan("| Till | dev-1 | open |\n")).expect("the plan");
+    let first = store.plan("T-0001").expect("the plan");
+    assert_eq!(ids(&first), ["Till"]);
+    assert!(Arc::ptr_eq(&first, &store.plan("T-0001").expect("the same plan")));
+    fs::write(&file, plan("| Till | dev-1 | open |\n| Menu | dev-2 | open |\n")).expect("the plan");
+    assert_eq!(ids(&store.plan("T-0001").expect("the plan")), ["Till", "Menu"]);
+}
+
+/// Break: let go of the kept plans between the look and the read, and two threads each read a plan of their own.
+#[test]
+fn threads_that_ask_for_a_plan_at_once_share_one_read() {
+    const ASKERS: usize = 8;
+    let folder = TaskFolder::open();
+    let text = format!(
+        "| task | owner | state |\n|---|---|---|\n{}",
+        "| Till | dev-1 | open |\n".repeat(500)
+    );
+    let ids: Vec<String> = (1..=50).map(|number| format!("T-{number:04}")).collect();
+    for id in &ids {
+        fs::create_dir_all(folder.root().join(id)).expect("the task's folder");
+        fs::write(folder.root().join(id).join(TaskFile::Plan.to_string()), &text).expect("the plan");
+    }
+    let store = ReadStore::folder(folder.root());
+    let together = Barrier::new(ASKERS);
+    let ask = || -> Vec<Arc<Plan>> {
+        let plan = |id: &String| {
+            together.wait();
+            store.plan(id).expect("the plan")
+        };
+        ids.iter().map(plan).collect()
+    };
+    let asked: Vec<Vec<Arc<Plan>>> = thread::scope(|scope| {
+        let askers: Vec<_> = (0..ASKERS).map(|_| scope.spawn(ask)).collect();
+        askers
+            .into_iter()
+            .map(|asker| asker.join().expect("a thread"))
+            .collect()
+    });
+    for plans in &asked[1..] {
+        assert!(plans.iter().zip(&asked[0]).all(|(one, other)| Arc::ptr_eq(one, other)));
+    }
 }

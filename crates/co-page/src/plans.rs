@@ -11,7 +11,7 @@ use co_shown::Line;
 use co_store::index::Index;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use co_store::{Label, Plan, Row, RowState, Waits};
 use serde::{Deserialize, Serialize};
 
@@ -70,13 +70,13 @@ impl RowsNow {
 
     /// That of `tasks`, with their questions as `told` tells them. An open plan that cannot be read has no rows here.
     pub(crate) fn told(store: &ReadStore, tasks: &[Arc<Task>], told: &TaskQuestions) -> Result<RowsNow, Refusal> {
-        let text = |task: &str| {
-            let text = store.text(task, TaskFile::Plan);
-            Ok(text
+        let plan = |task: &str| {
+            let plan = store.plan(task);
+            Ok(plan
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        Ok(RowsNow(Waits::of(tasks, text, told)?))
+        Ok(RowsNow(Waits::of(tasks, plan, told)?))
     }
 
     /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.
@@ -115,10 +115,10 @@ impl Plans {
         let mut plans = BTreeMap::new();
         for task in tasks {
             plans.entry(task).or_insert_with_key(|task| {
-                let text = store.text(task.as_str(), TaskFile::Plan);
-                text.inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
+                let plan = store.plan(task.as_str());
+                plan.inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                     .ok()
-                    .map(|text| Planned::from(&Plan::from(text.as_str())))
+                    .map(|plan| Planned::from(&*plan))
             });
         }
         Plans(plans)

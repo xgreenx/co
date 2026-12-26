@@ -16,14 +16,14 @@ use co_cli::unwound::Unwound;
 use co_command::ghapp::Scope;
 use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
 use co_core::daemon::{Caller, Handler as _, Reply, Restart, Route as _};
-use co_core::{Build, Home, Refusal, Used};
+use co_core::{Build, Home, Refusal};
 use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_github::GitHub as _;
 use co_messages::answer::{Asking, Identify};
 use co_store::task::Step;
-use co_sys::Process;
+use co_sys::{Process, Used};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -269,12 +269,7 @@ fn first_turns(size: usize) -> Cost {
         turned.len(),
         "the daemon ended before each duty had its turn"
     );
-    let used = turned.into_values().fold(Used::default(), |all, one| Used {
-        programs: all.programs + one.programs,
-        files: all.files + one.files,
-        bytes: all.bytes + one.bytes,
-        looks: all.looks + one.looks,
-    });
+    let used = turned.into_values().fold(Used::default(), |all, one| all + one);
     Cost {
         calls: BTreeMap::new(),
         used,
@@ -295,6 +290,7 @@ fn used(counts: &str) -> Used {
         files,
         bytes,
         looks,
+        ..Used::default()
     }
 }
 

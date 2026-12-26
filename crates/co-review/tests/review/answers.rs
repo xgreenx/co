@@ -6,7 +6,7 @@ use std::path::Path;
 use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::cost::{Cost, FEW, Line, MANY};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
 use co_review::findings::Findings;
@@ -1328,5 +1328,25 @@ fn a_link_reads_the_files_of_the_head_once() -> Outcome {
         Ok([cost, next])
     };
     Line::of("pr link").holds(&turns(FEW)?, &turns(MANY)?);
+    Ok(())
+}
+
+/// Break: read the changed files one after another.
+#[test]
+fn the_changed_files_are_read_in_one_call() -> Outcome {
+    let mut case = Case::open("told")?;
+    let files = ["src/net.rs", "src/one.rs", "src/two.rs"];
+    case.github.add(URL, HEAD, &files);
+    for file in files {
+        let patch = format!("@@ -0,0 +1,1 @@\n+{}\n", ONE[0]);
+        case.github.patches.insert(file.to_owned(), patch);
+        let key = (REPO.to_owned(), file.to_owned(), HEAD.to_owned());
+        case.github.texts.insert(key, ONE[0].to_owned());
+    }
+    case.link("developer", None)?;
+    let asked = case.github.asked.lock().map_err(|_| "a test panicked")?;
+    let texts: Vec<&Asked> = asked.iter().filter(|one| matches!(one, Asked::FileTexts(..))).collect();
+    let paths = files.map(str::to_owned).to_vec();
+    assert_eq!(texts, [&Asked::FileTexts(REPO.to_owned(), paths, HEAD.to_owned())]);
     Ok(())
 }

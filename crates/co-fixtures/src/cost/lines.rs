@@ -28,8 +28,8 @@ const LINES: &[Line] = &[
         first: &[
             Grows {
                 what: What::Files,
-                each: 10,
-                why: "breach: the duties' first turns read each task's log once and its plan nine times",
+                each: 2,
+                why: "the duties' first turns read each task's log and plan once",
             },
             Grows {
                 what: What::Looks,
@@ -41,18 +41,11 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "pr link",
-        first: &[
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the text of each changed file is read by a call of its own",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "the text of each changed file",
-            },
-        ],
+        first: &[Grows {
+            what: What::Asked,
+            each: 1,
+            why: "the text of each changed file",
+        }],
         again: &[Grows {
             what: What::Files,
             each: 0,
@@ -109,14 +102,7 @@ const LINES: &[Line] = &[
                 why: "a start reads each task's log and plan once",
             },
         ],
-        again: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-        ],
+        again: &[STAMP],
     },
     Line {
         of: "left-rows",
@@ -192,11 +178,7 @@ const LINES: &[Line] = &[
                 why: "a start reads each task's log and plan once",
             },
         ],
-        again: &[Grows {
-            what: What::Files,
-            each: 1,
-            why: "breach: each plan is read again though none changed",
-        }],
+        again: &[],
     },
     Line {
         of: "calls",
@@ -401,6 +383,7 @@ const UNMEASURED: &[&str] = &[
     "closed places",
     "company-checks",
     "conflicts",
+    "costs",
     "crowded",
     "daily",
     "dayreader",

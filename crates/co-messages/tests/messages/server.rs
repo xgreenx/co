@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Request, Stamped};
+use co_github::Part;
 #[cfg(target_os = "macos")]
 use co_messages::server::Peer;
 use co_messages::server::{Limits, Server, ServerError};
@@ -61,7 +62,9 @@ impl Handler for Echo {
 
     fn reached(&self, route: &str, answer: &RawValue) {
         let echoed: Echoed = serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
-        self.reached.send(format!("{route} {}", echoed.ask)).ok();
+        self.reached
+            .send(format!("{route} {} for {}", echoed.ask, Part::here()))
+            .ok();
     }
 }
 
@@ -81,7 +84,7 @@ struct Bench {
     server: Arc<Server>,
     release: Sender<()>,
     held: Receiver<()>,
-    /// The asks whose answers reached their caller, each with its route.
+    /// The asks whose answers reached their caller, each with its route and the part that works then.
     reached: Receiver<String>,
 }
 
@@ -306,7 +309,7 @@ fn a_request_its_handler_holds_holds_no_other_connection() {
 }
 
 /// Breaks: tell the handler before the reply is written, or for one past its caller's deadline, and what a caller that
-/// hung up never read counts as read.
+/// hung up never read counts as read; do what follows an answer for no part.
 #[test]
 fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     let bench = Bench::of(Limits::DAEMON);
@@ -325,7 +328,7 @@ fn a_handler_hears_of_each_answer_that_reached_its_waiting_caller_alone() {
     client.ask(ECHO, "read");
     assert_eq!(client.reply(), Echoed::of("read"));
     let first = bench.reached.recv_timeout(Duration::from_secs(10));
-    assert_eq!(first.as_deref(), Ok("test.echo read"));
+    assert_eq!(first.as_deref(), Ok("test.echo read for route test.echo"));
 }
 
 /// Break: `Server::dispatch` times no answer; no line names the route its caller gave up on.

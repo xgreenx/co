@@ -5,11 +5,13 @@ use std::fs;
 use std::io::ErrorKind;
 use std::sync::Arc;
 
-use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Used, Whole as _};
+use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
+use co_sys::Used;
 
 use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
+use crate::plan::Plan;
 use crate::roster::{FOLDER, Roster, RosterError, Session};
 use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, TaskFile, Tasks};
 
@@ -76,6 +78,23 @@ impl Tasks for ReadStore {
         Ok(self.index()?.listing())
     }
 
+    /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
+    /// at once read it once.
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
+        let mut kept = self.read_plans.lock().whole();
+        // Looked at before the read: a write between the two makes the next ask read again.
+        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        if let Some((at, plan)) = kept.get(task_id)
+            && *at == stamp
+        {
+            return Ok(Arc::clone(plan));
+        }
+        let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
+        kept.insert(task_id.to_owned(), (stamp, Arc::clone(&plan)));
+        Ok(plan)
+    }
+
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
     /// ignores case, the Mac's, opens `T-0001/Intake.md` and `./T-0001/intake.md` as `T-0001/intake.md`, and a folder
     /// reached through a link opens its target's files, paths no git tree holds.
@@ -122,6 +141,10 @@ impl Tasks for Store {
 
     fn tasks(&self) -> Result<Listing, StoreError> {
         self.reading().tasks()
+    }
+
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        self.reading().plan(task_id)
     }
 
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
