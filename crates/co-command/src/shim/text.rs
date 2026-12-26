@@ -6,6 +6,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
+use co_github::LoginFile as _;
+
 use super::{Expanded, GhCall, Prose, Shim};
 use crate::args::GhArgs;
 use crate::reads::Shown;

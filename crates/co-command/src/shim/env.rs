@@ -3,6 +3,7 @@
 use std::ffi::{OsStr, OsString};
 
 use co_core::Env;
+use co_github::LoginFile as _;
 
 /// What gh would hand the token to, or send it with: a pager, an editor, a browser, a forced terminal, another host,
 /// another folder of settings.

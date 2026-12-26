@@ -41,7 +41,7 @@ use co_command::ghapp::AppConfig;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, DaemonReads, Gh, Git, Lent, MainRow};
+use co_github::{Carry, DaemonReads, Gh, Git, Lent, LoginFile as _, MainRow};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};

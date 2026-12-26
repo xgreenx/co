@@ -10,7 +10,7 @@ use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
 use co_github::crowd::FromBranch;
-use co_github::{FetchesMain as _, GitHub as _, GitHubError, OpenPull};
+use co_github::{FetchesMain as _, GitHub as _, GitHubError, LoginFile as _, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company;

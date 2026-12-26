@@ -20,7 +20,7 @@ use co_core::daemon::ask;
 use co_core::{Acts, Build, Clock as _, Env, Home, Pid, Proc, Refusal, SystemClock};
 use co_core::{Command as Run, CommandRunner as _, System};
 use co_github::crowd::Few;
-use co_github::{GitHub, MainRow, PLACE, PullRequest};
+use co_github::{GitHub, LoginFile as _, MainRow, PLACE, PullRequest};
 use co_messages::queue::QueueCheck;
 use co_watch::crowded::{CrowdAsk, CrowdRoute};
 use co_watch::placeline::Tip;

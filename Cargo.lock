@@ -505,6 +505,7 @@ dependencies = [
  "base64 0.23.1",
  "co-core",
  "co-fixtures",
+ "co-github",
  "co-shlex",
  "co-store",
  "indexmap",

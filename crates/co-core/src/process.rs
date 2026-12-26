@@ -21,8 +21,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Read};
+use std::fs;
+use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -306,10 +306,6 @@ impl SessionRecords {
 /// The variables whose token gh uses in place of its stored login.
 const GH_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
-/// A folder without settings, for a gh that may not open the user's: it ends at a `hosts.yml` that it cannot read, with a
-/// token in its environment too.
-const NO_SETTINGS: &str = "/var/empty";
-
 /// An environment for a child process, its names and values as the OS holds them.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Env(pub BTreeMap<OsString, OsString>);
@@ -393,21 +389,6 @@ impl Env {
         env
     }
 
-    /// Whether gh's stored login, in the home this environment names, is closed to this process.
-    pub fn login_closed(&self) -> bool {
-        let home = self.0.get(OsStr::new("HOME")).filter(|home| !home.is_empty());
-        let login = home.map(|home| Path::new(home).join(".config/gh/hosts.yml"));
-        login.is_some_and(|login| File::open(login).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied))
-    }
-
-    /// The environment for a gh that starts where its stored login is closed too: it then reads no settings.
-    pub fn past_closed_login(mut self) -> Env {
-        if self.login_closed() {
-            self.0.insert("GH_CONFIG_DIR".into(), NO_SETTINGS.into());
-        }
-        self
-    }
-
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
     pub fn which_real(&self, tool: &str, cwd: &Path) -> Option<PathBuf> {
         self.on_path(tool, cwd).find(|candidate| !candidate.is_shim())
@@ -448,7 +429,7 @@ pub trait Program {
 impl Program for Path {
     fn head(&self) -> io::Result<Vec<u8>> {
         let mut head = Vec::new();
-        File::open(self)?.take(256).read_to_end(&mut head)?;
+        fs::File::open(self)?.take(256).read_to_end(&mut head)?;
         Ok(head)
     }
 }
