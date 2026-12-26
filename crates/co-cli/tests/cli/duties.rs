@@ -57,6 +57,9 @@ fn eleven_messages_of_the_watcher_are_a_flood() {
 
     assert_eq!(faults(others(10).chain(rows).chain(member)), []);
     assert_eq!(faults(others(11)), [Fault::Flood(11)]);
+    let said = Said::of(others(2)).to_string();
+    assert_eq!(said.lines().count(), 2);
+    assert!(said.contains(" to team-lead: News 1."), "{said}");
 }
 
 /// Break: take an id that only begins with the ask's for it.

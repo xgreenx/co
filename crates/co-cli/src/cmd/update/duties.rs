@@ -23,7 +23,7 @@ use co_store::roster::{self, Change, Roster};
 use co_store::store::ReadStore;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
-use jiff::Timestamp;
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
@@ -154,6 +154,8 @@ pub struct Rehearsed {
     pub commit: Sha,
     /// What was wrong.
     pub faults: Vec<Fault>,
+    /// Whether a day began meanwhile: what the watcher says by the day is then among its messages.
+    pub midnight: bool,
 }
 
 impl fmt::Display for Rehearsed {
@@ -166,6 +168,12 @@ impl fmt::Display for Rehearsed {
         )?;
         for fault in &self.faults {
             write!(f, "\n- {fault}")?;
+        }
+        if self.midnight {
+            write!(
+                f,
+                "\n\nA day began meanwhile, so what comes by the day is among the messages."
+            )?;
         }
         write!(f, "\n\nIt was built of {commit}.")
     }
@@ -214,19 +222,22 @@ impl Company<'_> {
         lead: &dyn TellLead,
     ) -> Result<String, Refusal> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
+        let today = || Zoned::now().date();
+        let began = today();
         let found = Copy::lay(self, program, &folder).and_then(|copy| copy.faults(self.pace));
         let (faults, why) = match found {
-            Ok(faults) if faults.is_empty() => {
+            Ok((faults, _)) if faults.is_empty() => {
                 fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
                 return Ok(format!("co {version} passed the rehearsal of its duties\n"));
             }
-            Ok(faults) => (faults, String::new()),
+            Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
             Err(why) => (vec![Fault::Stopped], format!("{why}\n")),
         };
         let rehearsed = Rehearsed {
             version,
             commit,
             faults,
+            midnight: today() != began,
         };
         let told = match self.told(&rehearsed, lead) {
             Ok(()) => String::new(),
@@ -425,8 +436,9 @@ impl Copy {
             .collect()
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end.
-    fn faults(&self, pace: Pace) -> Result<Vec<Fault>, Refusal> {
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
+    /// what it said.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Refusal> {
         let log = self.state().join(MESSAGES).join(LOG);
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
         // A company that sent no message yet has no log; the daemon starts one.
@@ -453,7 +465,8 @@ impl Copy {
         let rested = Worked::of(&daemon)?;
         daemon.runs(pace.tells)?;
         drop(daemon);
-        let mut faults = Said::since(&log, before).map_err(unread)?.faults(asked);
+        let said = Said::since(&log, before).map_err(unread)?;
+        let mut faults = said.faults(asked);
         faults.extend(rested.since(began).restless(pace.rests));
         // A company that watches no runs has no such record.
         let watched = self.checkout().join(BUILT).join(Setting::Runs.file()).exists();
@@ -461,7 +474,7 @@ impl Copy {
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
         }
-        Ok(faults)
+        Ok((faults, said))
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.
@@ -619,6 +632,16 @@ impl Said {
         .into_iter()
         .flatten()
         .collect()
+    }
+}
+
+impl fmt::Display for Said {
+    /// Each message by its time, whom it went to and its first line.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|sent| {
+            let first = sent.text.lines().next().unwrap_or_default();
+            writeln!(f, "- {} to {}: {first}", sent.at, sent.address)
+        })
     }
 }
 

@@ -3218,6 +3218,7 @@ fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
         version: "0.3.0".parse().expect("a version"),
         commit: commit.parse().expect("a commit"),
         faults: vec![Fault::Flood(11), Fault::Restless(6)],
+        midnight: true,
     };
 
     leads.serve(rehearsed).expect("it is told");
@@ -3227,7 +3228,13 @@ fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
         panic!("one message: {inbox:?}");
     };
     assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
-    for words in ["co 0.3.0 failed", "sent 11 messages", "took 6 % of a core", &commit] {
+    for words in [
+        "co 0.3.0 failed",
+        "sent 11 messages",
+        "took 6 % of a core",
+        "A day began meanwhile",
+        &commit,
+    ] {
         assert!(sent.text.contains(words), "{words}: {}", sent.text);
     }
     assert_eq!(office.inbox("local_m1"), []);
