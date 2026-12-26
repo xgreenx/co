@@ -67,6 +67,12 @@ use co_github::{
     GitHubReadRoute,
     Read,
 };
+use co_lints::{
+    Find,
+    Found,
+    LintName,
+    Linted,
+};
 use co_messages::{
     envelope::{
         Kind,
@@ -116,7 +122,6 @@ use co_watch::{
     lints::{
         LintAsk,
         LintRoute,
-        Linted,
     },
 };
 use serde::{
@@ -280,7 +285,7 @@ impl Case {
         let line = held.line().expect("a roster line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("the staff's log");
     }
 
@@ -585,7 +590,7 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
 fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     let case = Case::new();
     let manager = session("local_manager");
-    let writer = Writer {
+    let mut writer = Writer {
         session: &manager,
         routing: case.folder.routing(),
         carry: &mut NoCarry,
@@ -594,7 +599,12 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         .folder
         .store()
         .write(|write| {
-            write.create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+            write.create(
+                "The shop",
+                &["ada/shop".into()],
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .expect("a task");
     let task = case.staffed(opened.id);
@@ -662,7 +672,7 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     let line = hired.line().expect("a roster line");
     let store = case.folder.store();
     store
-        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
         .expect("the staff's log");
     let plan =
         "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
@@ -2106,15 +2116,25 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         home: home.path(),
         tasks: joining.case.folder.root(),
     };
+    let lint: LintName = "free-function".parse().expect("a lint's name");
     let mut answers = vec![
-        Some(Linted {
-            refused: true,
-            says: "- a/b.rs:2: fn next belongs on Row\n".to_owned(),
-        }),
-        Some(Linted {
-            refused: false,
-            says: "- a/c.rs does not read\n".to_owned(),
-        }),
+        Linted {
+            read: [lint.clone()].into(),
+            finds: vec![Found {
+                lint,
+                file: "a/b.rs".to_owned(),
+                find: Find {
+                    line: 2,
+                    key: "fn next".to_owned(),
+                    says: "fn next belongs on Row".to_owned(),
+                },
+            }],
+            unread: Vec::new(),
+        },
+        Linted {
+            unread: vec!["a/c.rs does not read".to_owned()],
+            ..Linted::default()
+        },
     ]
     .into_iter();
     stand_in.serve(move |asked: Request<LintAsk>| {
@@ -2132,7 +2152,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err
     };
-    let held = "stays a draft: it adds free functions that belong on a type.\n- a/b.rs:2: fn next belongs on Row";
+    let held = "stays a draft until each of these is mended:\n- a/b.rs:2: fn next belongs on Row";
     let said = ready();
     assert!(said.contains(held), "{said}");
     let said = ready();
@@ -2142,7 +2162,7 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
     );
     let said = ready();
     assert!(
-        said.contains("were not looked at") && said.contains("no App token"),
+        said.contains("did not look at it") && said.contains("no App token"),
         "{said}"
     );
 }

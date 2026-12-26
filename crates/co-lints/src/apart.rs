@@ -2,6 +2,7 @@
 //! that process can stop this.
 
 use std::{
+    collections::BTreeSet,
     io::{
         self,
         Read,
@@ -29,19 +30,44 @@ use crate::{
         Added,
         Edited,
     },
+    find::{
+        Found,
+        LintName,
+    },
     free::Free,
+    lints::{
+        FREE_FUNCTION,
+        Lint,
+    },
 };
 
+/// How a Rust file's name ends.
+const RUST: &str = ".rs";
 /// How long one process may read.
 const READ: Duration = Duration::from_secs(30);
 
-/// The free functions of a file on the two sides of a change; a side without the file has none.
+/// What one file says on the two sides of a change; a side without the file has no functions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sides {
-    /// Those before; none where that text does not read.
+    /// The free functions before; none where that text does not read.
     pub(crate) before: Option<Vec<Free>>,
     /// Those after, or why that text does not read.
     pub(crate) after: Result<Vec<Free>, String>,
+    /// What the lints that read one file at a time find in it.
+    #[serde(default)]
+    pub(crate) found: Vec<Found>,
+    /// Why one of them can't read it.
+    #[serde(default)]
+    pub(crate) unread: Option<String>,
+}
+
+/// What such a process is handed.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Handed {
+    /// The lints that run.
+    pub lints: BTreeSet<LintName>,
+    /// Each file: its path, and its text before and after.
+    pub files: Vec<(String, Option<String>, Option<String>)>,
 }
 
 /// Why nothing was read of a change.
@@ -84,18 +110,28 @@ impl Answers for Program {
 pub struct Reader(pub Arc<dyn Answers>);
 
 impl Sides {
-    /// Reads the files on `input`, the text of each before and after, and writes the [`Sides`] of each on a line of
+    /// Reads what is [`Handed`] on `input`, and writes the [`Sides`] of each on a line of
     /// `output` before it reads the next: whoever waits knows at which file it ended.
     pub fn answer(input: impl Read, mut output: impl Write) -> io::Result<()> {
-        let files: Vec<(Option<String>, Option<String>)> =
-            serde_json::from_reader(input)?;
-        let free = |text: Option<String>| {
-            text.map_or_else(|| Ok(Vec::new()), |text| Free::of(&text))
-        };
-        for (before, after) in files {
+        let Handed { lints, files } = serde_json::from_reader(input)?;
+        let on = |lint: &&Lint| lints.contains(lint.name);
+        let functions = lints.contains(FREE_FUNCTION);
+        for (path, before, after) in files {
+            let edited = Edited {
+                path: &path,
+                before: before.as_deref(),
+                after: after.as_deref(),
+            };
+            let free = |text: Option<&str>| {
+                text.filter(|_| functions && path.ends_with(RUST))
+                    .map_or_else(|| Ok(Vec::new()), Free::of)
+            };
+            let (found, unread) = Lint::in_file(Lint::ALL.iter().filter(on), &edited);
             let sides = Sides {
-                before: free(before).ok(),
-                after: free(after).map_err(|error| error.to_string()),
+                before: free(edited.before).ok(),
+                after: free(edited.after).map_err(|error| error.to_string()),
+                found,
+                unread,
             };
             serde_json::to_writer(&mut output, &sides)?;
             output.write_all(b"\n")?;
@@ -106,14 +142,26 @@ impl Sides {
 }
 
 impl Reader {
-    /// What the change of `files` adds. A file that ends the process counts as one that does not read, and another
+    /// What the change of `files` adds by the `lints` that run. A file that ends the process counts as one that does not read, and another
     /// process reads those after it. Those left when the time is over do not read either.
-    pub fn added(&self, files: &[Edited<'_>]) -> Result<Added, ReadError> {
+    pub fn added(
+        &self,
+        files: &[Edited<'_>],
+        lints: BTreeSet<LintName>,
+    ) -> Result<Added, ReadError> {
         let mut read: Vec<Option<Sides>> = Vec::with_capacity(files.len());
         while let Some(left) = files.get(read.len()..).filter(|left| !left.is_empty()) {
-            let texts: Vec<_> =
-                left.iter().map(|file| (file.before, file.after)).collect();
-            let done = match self.0.answer(serde_json::to_vec(&texts)?) {
+            let owned = |text: Option<&str>| text.map(str::to_owned);
+            let handed = Handed {
+                lints: lints.clone(),
+                files: left
+                    .iter()
+                    .map(|file| {
+                        (file.path.to_owned(), owned(file.before), owned(file.after))
+                    })
+                    .collect(),
+            };
+            let done = match self.0.answer(serde_json::to_vec(&handed)?) {
                 Err(RunError::Timeout { .. }) => {
                     read.resize(files.len(), None);
                     break;
@@ -139,6 +187,9 @@ impl Reader {
                 read.push(None);
             }
         }
-        Ok(Added::by(files.iter().map(|file| file.path).zip(read)))
+        Ok(Added {
+            read: lints,
+            ..Added::by(files.iter().map(|file| file.path).zip(read))
+        })
     }
 }

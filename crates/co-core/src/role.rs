@@ -16,7 +16,9 @@ use thiserror::Error;
 
 pub use crate::company::PANEL;
 use crate::company::{
+    OWNER,
     OWNER_LOGIN,
+    OWNER_NAME_WORD,
     OWNER_WORD,
 };
 
@@ -194,7 +196,6 @@ impl RoleNames {
             let names = |other: &str, its: &Option<String>| {
                 other == called || its.as_ref() == Some(called)
             };
-            let kept = [OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER];
             let why = if !called.starts_with(spelt)
                 || !called.chars().all(|c| spelt(c) || c == '-')
             {
@@ -204,7 +205,7 @@ impl RoleNames {
                 .find(|(other, its)| *other != key && names(other, its))
             {
                 Unfit::Taken(other.clone())
-            } else if KNOWN.iter().chain(&kept).any(|name| name == called) {
+            } else if KNOWN.contains(&called.as_str()) || RoleNames::is_kept(called) {
                 Unfit::Kept
             } else {
                 continue;
@@ -213,6 +214,20 @@ impl RoleNames {
             return Err(BadRoleName { key, called, why });
         }
         Ok(RoleNames(roles))
+    }
+
+    /// Whether `name`, in any case, is the owner's, the panel's or co's own: no role and no member has it.
+    pub fn is_kept(name: &str) -> bool {
+        [
+            OWNER_WORD,
+            &OWNER,
+            &OWNER_NAME_WORD,
+            &OWNER_LOGIN,
+            &PANEL,
+            WATCHER,
+        ]
+        .iter()
+        .any(|kept| kept.eq_ignore_ascii_case(name))
     }
 
     /// The key of the role that `name` names, by its key or by what it is called; none where no role has it.

@@ -110,6 +110,7 @@ use co_messages::{
 };
 use co_store::roster::{
     Directory,
+    Former,
     Session,
 };
 use jiff::{
@@ -883,9 +884,13 @@ fn a_claude_session_that_joined_as_a_member_asks_as_that_member_from_its_own_ses
 #[test]
 fn a_session_that_left_the_staff_asks_as_no_member_and_is_told_who_has_its_name() {
     let mut directory = directory();
-    directory
-        .former
-        .insert("local_old".to_owned(), "me".to_owned());
+    directory.former.insert(
+        "local_old".to_owned(),
+        Former {
+            name: "me".to_owned(),
+            heir: Some(ME.to_owned()),
+        },
+    );
     let reach = Reach {
         directory: Arc::new(directory),
     };

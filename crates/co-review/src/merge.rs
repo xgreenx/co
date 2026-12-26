@@ -1131,6 +1131,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     pr,
                     sha,
                     callers: &NoCallers,
+                    linted: None,
                 },
             )?
         {

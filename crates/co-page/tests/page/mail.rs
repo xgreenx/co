@@ -217,11 +217,15 @@ fn a_members_note_stands_in_the_talk_and_is_unread() {
     let told = Told {
         text: "The oven is in.".into(),
         files: vec![picture.clone()],
+        late: None,
     };
     desk.said.page.log("T-0001", 60, "local_dev", told.into());
     assert_eq!(desk.mail(), unread(1));
     let entry = desk.newest();
-    let What::Note { by, text, files } = &entry.what else {
+    let What::Note {
+        by, text, files, ..
+    } = &entry.what
+    else {
         panic!("{entry:?}")
     };
     assert_eq!(

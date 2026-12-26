@@ -13,7 +13,9 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
+    MANAGER,
     TaskId,
 };
 use co_ledger::{
@@ -21,12 +23,15 @@ use co_ledger::{
     stages::TimeParts,
     times::Times,
 };
-use co_messages::messages::{
-    record::{
-        MessageId,
-        Wake,
+use co_messages::{
+    messages::{
+        record::{
+            MessageId,
+            Wake,
+        },
+        room::Room,
     },
-    room::Room,
+    msg::notices::WatcherSends,
 };
 use co_run::Runs;
 use co_store::{
@@ -84,6 +89,8 @@ pub struct Overtime {
     pub runs: Runs,
     /// The settings, whose table of times each pass reads.
     pub build: Build,
+    /// Takes a question at the end of a time back once it is over.
+    pub sends: WatcherSends,
 }
 
 /// How much of its time a row has used.
@@ -107,7 +114,27 @@ pub struct OvertimeTold {
     /// asks nobody.
     #[serde(default)]
     asks: Option<BTreeSet<MessageId>>,
+    /// The questions at the end of a time whose answer the row's talk does not hold yet, by take.
+    #[serde(default)]
+    unanswered: BTreeMap<String, Unanswered>,
 }
+
+/// A question at the end of a take's time that waits for its answer in the talk of one of its rows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Unanswered {
+    task: String,
+    rows: Vec<String>,
+    /// The member asked.
+    member: String,
+    /// The question, by which it is taken back.
+    text: String,
+    at: Timestamp,
+    /// Whether the task's lead heard that it waits.
+    lead: bool,
+}
+
+/// How long a question at the end of a time waits for its answer before the task's lead hears of it.
+const ANSWER_WITHIN: SignedDuration = SignedDuration::from_mins(10);
 
 /// What one take gave, against its time.
 struct Used {
@@ -144,14 +171,17 @@ impl fmt::Display for Used {
             )?,
             Gone::All => write!(
                 f,
-                "The time of {names} is over: {used} used of {given}. What held it up?"
+                "The time of {names} is over: {used} used of {given}. What held it up? Answer in the row's talk: `co \
+                 tell {} --row {} --part <work|reviews|queues> --body-file -`; until then this stands, and in ten \
+                 minutes the task's lead hears of it.",
+                row.task, row.row
             )?,
         }
         write!(
             f,
             " Most of it went to {}: `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
              {row}`, so that it is mended for everybody. Leave out no review and no test for the time.",
-            TimeParts::of(clock, None).longest(),
+            TimeParts::of(clock).longest(),
             Minutes::from(clock.reviews),
             Minutes::from(clock.queue)
         )
@@ -312,7 +342,7 @@ impl Duty for Overtime {
                 if last.is_some_and(|last| last >= gone) {
                     continue;
                 }
-                asked.insert(key, gone);
+                asked.insert(key.clone(), gone);
                 if told.asked.is_none() {
                     continue;
                 }
@@ -327,14 +357,33 @@ impl Duty for Overtime {
                     clock: clock(longest, self.runs.turns(task, longest.id())?),
                     gone,
                 };
-                tells.push(Tell::notice(
-                    take.name.clone(),
-                    used.to_string(),
-                    Wake::Ride,
-                ));
+                let text = used.to_string();
+                tells.push(match gone {
+                    Gone::Half => Tell::notice(take.name.clone(), text, Wake::Ride),
+                    Gone::All => {
+                        told.unanswered.insert(
+                            key,
+                            Unanswered {
+                                task: task.id.clone(),
+                                rows: own.iter().map(|row| row.id().to_owned()).collect(),
+                                member: take.name.clone(),
+                                text: text.clone(),
+                                at: now,
+                                lead: false,
+                            },
+                        );
+                        Tell::owed(take.name.clone(), text, Wake::Now)
+                    }
+                });
             }
         }
         told.asked = Some(asked);
+        let (lead, over) =
+            Overtime::unanswered(&mut told.unanswered, &all, &look.roster, now);
+        tells.extend(lead);
+        for text in over {
+            self.sends.take_back(&text)?;
+        }
         let stopped = look
             .roster
             .hold
@@ -348,6 +397,70 @@ impl Duty for Overtime {
 }
 
 impl Overtime {
+    /// Tells the lead of each of `unanswered` that waits [`ANSWER_WITHIN`] at `now`, once, and forgets each that is over: a
+    /// row's talk in `tasks` answers it, its task closed, or none of its rows is its member's any more. It gives the words
+    /// to the leads and the questions that are over, to take back.
+    fn unanswered(
+        unanswered: &mut BTreeMap<String, Unanswered>,
+        tasks: &[Arc<Task>],
+        roster: &Roster,
+        now: Timestamp,
+    ) -> (Vec<Tell>, Vec<String>) {
+        let mut tells = Vec::new();
+        let mut over = Vec::new();
+        unanswered.retain(|_, waits| {
+            let waiting = Overtime::waits(waits, tasks, roster, now, &mut tells);
+            if !waiting {
+                over.push(std::mem::take(&mut waits.text));
+            }
+            waiting
+        });
+        (tells, over)
+    }
+
+    /// Whether `waits` still waits for its answer, telling its lead of it once in `tells`.
+    fn waits(
+        waits: &mut Unanswered,
+        tasks: &[Arc<Task>],
+        roster: &Roster,
+        now: Timestamp,
+        tells: &mut Vec<Tell>,
+    ) -> bool {
+        let Some(task) = tasks
+            .iter()
+            .find(|task| task.id == waits.task && task.open())
+        else {
+            return false;
+        };
+        let held = |row: &String| {
+            let take = task.row_takes.get(row.as_str());
+            take.is_some_and(|take| take.name == waits.member)
+        };
+        if !waits.rows.iter().any(held) {
+            return false;
+        }
+        let answered = waits.rows.iter().filter_map(|row| task.late_answer(row));
+        if answered
+            .into_iter()
+            .any(|note| Timestamp::from(note.at) >= waits.at)
+        {
+            return false;
+        }
+        if !waits.lead && now.duration_since(waits.at) >= ANSWER_WITHIN {
+            waits.lead = true;
+            let lead = task.standing_lead(roster).unwrap_or(MANAGER);
+            let rows = waits.rows.join(", ");
+            let text = format!(
+                "co asked {} at {} why {rows} of {} ran over its time, and the row's talk holds no answer yet.",
+                waits.member,
+                At::from(waits.at),
+                waits.task
+            );
+            tells.push(Tell::notice(lead, text, Wake::Now));
+        }
+        true
+    }
+
     /// The question to each member of the staff whose asks had `given` and are in its hands still at `now`, but for those `told`.
     fn late(
         &self,

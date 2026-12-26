@@ -77,6 +77,7 @@ fn at(minute: i64) -> Timestamp {
 struct Lab {
     folder: tempfile::TempDir,
     script: ScriptedGh,
+    counts: Counts,
     github: Arc<Gh>,
     duty: GitHubCalls,
     told: RanOut,
@@ -89,10 +90,12 @@ impl Lab {
         let script = ScriptedGh::new(answers);
         let counts = Counts::default();
         let github = Arc::new(script.gh().counted_in(counts.clone()).hearing_limits());
-        let duty = GitHubCalls::new(counts, Arc::clone(&github), log(folder.path()));
+        let duty =
+            GitHubCalls::new(counts.clone(), Arc::clone(&github), log(folder.path()));
         Lab {
             folder,
             script,
+            counts,
             github,
             duty,
             told: RanOut::default(),
@@ -152,7 +155,29 @@ fn the_hour_names_the_part_that_asked_most_first() {
     assert_eq!(
         lab.report(false, 2),
         "the login gh holds, the last hour: 3 calls, 0 refused; GitHub counts 90 of 6000 of GraphQL, 7 of 5000 of REST\n  \
+         not in the daemon's calls: 87 of GraphQL, 7 of REST; members' own commands, and queries that cost more than \
+         one\n  \
          duty calls: 2; graphql Head 2\n  duty approved: 1; graphql Head 1\n"
+    );
+}
+
+/// Breaks: hear only the answers of the reader that the duty asks; or name calls as unnamed that the daemon made.
+#[test]
+fn the_duty_hears_the_limits_from_every_reader_that_shares_its_counts() {
+    let mut lab = Lab::new(&[limits(1), limits(1)]);
+    let script = ScriptedGh::new(&[spent(1), spent(2), spent(300)]);
+    let other = script.gh().counted_in(lab.counts.clone()).hearing_limits();
+    let pull = "https://github.com/o/r/pull/7".parse().expect("a PR link");
+    for (minute, unnamed) in [(1, false), (2, false), (3, true)] {
+        other.heads(std::slice::from_ref(&pull)).ok();
+        lab.pass(minute);
+        let said = lab.report(false, minute);
+        assert_eq!(said.contains("297 of GraphQL"), unnamed, "{said}");
+    }
+    let said = lab.report(false, 3);
+    assert!(
+        said.contains("GitHub counts 300 of 6000 of GraphQL"),
+        "{said}"
     );
 }
 

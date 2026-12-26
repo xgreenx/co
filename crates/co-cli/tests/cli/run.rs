@@ -203,7 +203,7 @@ impl Case {
         let line = change.line().expect("a line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("a write");
     }
 
@@ -596,6 +596,36 @@ fn a_run_for_another_machine_alone_goes_there_once_another_run_did() {
     let said = case.refused("ada", &strange);
     assert!(
         said.contains("it runs on another machine alone (an outsider's code)"),
+        "{said}"
+    );
+}
+
+/// A test that starts a sandbox is for GitHub's macOS machines alone, though its adder named no machine: words that no
+/// other machine takes are refused, not run here. Break: leave the run without that word, and it is queued for this one.
+#[test]
+fn a_test_that_starts_a_sandbox_is_for_another_machine_alone() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let of = "[repo.\"ada/engine\"]";
+    let leaves = "[leaves]\nrepositories = [\"ada/engine\"]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\n\
+                  [leaves.hosted.\"ada/engine\"]\nstarts = [\"sandbox-exec\"]\nbranch = \"macos/\"\njobs = [\"Tests\"]\n";
+    fs::write(&lanes, settings.replacen(of, &format!("{leaves}\n{of}"), 1))
+        .expect("the settings");
+    let clone = case.path("clone");
+    fs::create_dir(clone.join("tests")).expect("a folder");
+    let test = "#[cfg(target_os = \"macos\")]\n#[test]\nfn a_door_stays_shut() {\n    starts(\"sandbox-exec\");\n}\n";
+    fs::write(clone.join("tests/door.rs"), test).expect("a file");
+    clone.commit_paths(&["tests/door.rs"], "a door");
+
+    let words = ["add", "--", "cargo", "test", "stays_shut", "--", "$name"];
+    let said = case.refused("ada", &words);
+    assert!(
+        said.contains("not queued: the other machine takes plain words alone"),
+        "{said}"
+    );
+    assert!(
+        said.contains("it runs on another machine alone (a test of it starts a sandbox"),
         "{said}"
     );
 }

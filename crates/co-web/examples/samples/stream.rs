@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::daemon::Serves as _;
+use co_messages::traffic::TrafficRoute;
 use co_page::{
     disk::{
         DiskRoute,
@@ -20,6 +21,7 @@ use co_page::{
     runs::RunsRoute,
     stream::{
         Changes,
+        OpenMail,
         OpenWork,
         Stream,
         Streams,
@@ -46,6 +48,7 @@ use crate::{
     runs,
     table,
     talk,
+    traffic,
 };
 
 pub(crate) fn sample(
@@ -60,18 +63,24 @@ pub(crate) fn sample(
         open: Arc::new(Told::<TasksRoute>(open)),
     };
     let staff = Arc::new(Told::<MembersRoute>(crew));
+    let clock = Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?);
+    let mail = OpenMail {
+        unread: Arc::new(Told::<MailRoute>(talk::mail()?)),
+        messages: Arc::new(Told::<TrafficRoute>(traffic::sample()?)),
+        clock: clock.clone(),
+    };
     let route = Streams::of(
         vec![
             Arc::new(work),
             staff,
             Arc::new(Told::<RunsRoute>(runs::sample()?)),
             Arc::new(Told::<MergesRoute>(merges::sample()?)),
-            Arc::new(Told::<MailRoute>(talk::mail()?)),
+            Arc::new(mail),
             Arc::new(Told::<WaitsRoute>(waits)),
             Arc::new(Told::<DiskRoute>(disk)),
         ],
         company.room(Vec::new())?,
-        Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?),
+        clock,
     );
     Ok(route.serve(Stream {
         known: None,

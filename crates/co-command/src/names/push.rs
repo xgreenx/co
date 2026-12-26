@@ -16,6 +16,7 @@ use co_core::{
     CommandRunner as _,
     Done,
     Env,
+    Repo,
     RunError,
     System,
     pattern,
@@ -98,6 +99,28 @@ impl Git {
         Ok(["user.name", "user.email"].map(last))
     }
 
+    /// The remotes of `clone` known to hold no more than `remote` does, its name or its address: `remote` itself, and each
+    /// that git reads and pushes there alone. What git saw such a one hold, a push there sends no more.
+    fn remotes(&self, clone: &Path, remote: &str) -> Result<BTreeSet<String>, RunError> {
+        let there = Repo::of_remote(remote);
+        let lies =
+            |url: &str| url == remote || there.is_some() && Repo::of_remote(url) == there;
+        let told = self.told(clone, &["remote", "-v"], "")?;
+        // Each line is a name, a tab, an address, and in brackets what git does there.
+        let mut remotes: BTreeMap<String, bool> = BTreeMap::new();
+        for line in String::from_utf8_lossy(&told).lines() {
+            let Some((name, rest)) = line.split_once('\t') else {
+                continue;
+            };
+            let url = rest.rsplit_once(" (").map_or(rest, |(url, _)| url);
+            *remotes.entry(name.to_owned()).or_insert(true) &= lies(url);
+        }
+        let known = remotes.into_iter().filter(|(_, lie)| *lie);
+        let mut names: BTreeSet<String> = known.map(|(name, _)| name).collect();
+        names.insert(remote.to_owned());
+        Ok(names)
+    }
+
     /// Whether `clone` holds the object `sha`.
     fn holds(&self, clone: &Path, sha: &str) -> Result<bool, RunError> {
         Ok(self.run(clone, &["cat-file", "-e", sha], "")?.succeeded())
@@ -110,8 +133,8 @@ fn none(sha: &str) -> bool {
 }
 
 impl Names {
-    /// What a push from `clone` to `remote` sends beyond what the remote is known to hold. `lines` are git's to a `pre-push` hook, each
-    /// a ref here, its commit, the ref there and that one's commit.
+    /// What a push from `clone` to `remote`, a name or an address, sends beyond what the remote is known to hold. `lines` are
+    /// git's to a `pre-push` hook, each a ref here, its commit, the ref there and that one's commit.
     pub fn push(
         &self,
         clone: &Path,
@@ -119,6 +142,12 @@ impl Names {
         lines: &str,
     ) -> Result<Finds, NamesError> {
         let mut finds = Finds::default();
+        let known: Vec<String> = self
+            .git
+            .remotes(clone, remote)?
+            .iter()
+            .map(|name| format!("--remotes={name}"))
+            .collect();
         for line in lines.lines() {
             let mut words = line.split_whitespace();
             let (Some(_), Some(new), Some(there), Some(old), None) = (
@@ -134,8 +163,8 @@ impl Names {
                 continue;
             }
             self.read_text(there, there, &mut finds);
-            let remotes = format!("--remotes={remote}");
-            let mut range = vec![new, "--not", &remotes];
+            let mut range = vec![new, "--not"];
+            range.extend(known.iter().map(String::as_str));
             if !none(old) && self.git.holds(clone, old)? {
                 range.push(old);
             }

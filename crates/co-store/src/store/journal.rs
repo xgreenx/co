@@ -7,7 +7,10 @@
 use std::{
     collections::BTreeSet,
     fs,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
 };
 
 use co_core::{
@@ -61,7 +64,13 @@ impl Store {
         };
         let lines: String = folders.iter().map(|id| format!("{id}\n")).collect();
         let full = fs::metadata(&path).is_ok_and(|info| info.len() >= JOURNAL_LIMIT);
-        let file = OnDisk(&path);
+        let (Some(root), Some(name)) = (path.parent(), path.file_name()) else {
+            return Ok(());
+        };
+        let file = OnDisk {
+            root,
+            path: Path::new(name),
+        };
         let landed = match full {
             true => file.replace(lines.as_bytes()),
             false => file.append(lines.as_bytes()),

@@ -9,7 +9,10 @@ use co_core::{
 };
 use co_ledger::decisions::Ledger;
 use co_messages::queue::QueueCheck;
-use co_review::joined::Joined;
+use co_review::{
+    answers::CountsLints as _,
+    joined::Joined,
+};
 use co_store::{
     raised::TaskQuestions,
     task::Tasks as _,
@@ -129,7 +132,8 @@ impl Company<'_> {
         )))
     }
 
-    /// Prints the newest version's last full eight minutes, or its first while that goes on, and what joining spared.
+    /// Prints the newest version's last full eight minutes, or its first while that goes on, what joining spared, and what
+    /// came of each lint's finds.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
         let stretches = Stretches::of(self.home()?);
         let Some(stretch) = stretches.newest()? else {
@@ -144,6 +148,12 @@ impl Company<'_> {
         let joined = Joined::of(&self.reader()?.tasks()?.tasks, since.into());
         if !joined.0.is_empty() {
             out.print(format_args!("\njoined in the last seven days\n{joined}"))?;
+        }
+        let lints = self.reader()?.lint_counts(Timestamp::now())?;
+        if !lints.0.is_empty() {
+            out.print(format_args!(
+                "\nwhat the lints found in the last thirty days\n{lints}"
+            ))?;
         }
         Ok(ExitCode::SUCCESS)
     }

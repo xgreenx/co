@@ -1,10 +1,20 @@
-use std::sync::Arc;
+use std::{
+    env,
+    sync::Arc,
+};
 
 use co_core::Refusal;
 use co_watch::lastmerge::LastMerge;
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::{
+    daemon::{
+        common::Common,
+        copies::CopyUse,
+        live::Live,
+    },
+    update::web::WEB,
+};
 
 impl Starting<'_> {
     /// Starts [`LastMerge`].
@@ -16,11 +26,15 @@ impl Starting<'_> {
             room,
             ..
         } = self.common;
+        let binary = env::current_exe()
+            .map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let copies = daemon.mirrors(CopyUse::Programs);
+        let live = Live::of(program.clone(), binary, daemon.main.join(WEB), copies)?;
         let last = LastMerge::new(
             Arc::clone(staff),
             self.duties.sends.clone(),
             daemon.github(),
-            program.clone(),
+            Arc::new(live),
             daemon.offers(room, staff),
         );
         self.start(last)

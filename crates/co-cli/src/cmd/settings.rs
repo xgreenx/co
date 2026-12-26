@@ -62,6 +62,7 @@ use co_ledger::{
     Projects,
     times::Times,
 };
+use co_lints::LintRules;
 use co_memory::config::MemoryToml;
 use co_messages::{
     button::Buttons,
@@ -441,6 +442,8 @@ pub enum Setting {
     Lanes,
     /// What the members never take.
     Limits,
+    /// What each lint does with what it finds.
+    Lints,
     /// Whether a note goes through `co memory propose` alone.
     Memory,
     /// The files whose own words are no names of the company, and what to write in place of a word.
@@ -521,6 +524,7 @@ impl Setting {
         Setting::Issues,
         Setting::Lanes,
         Setting::Limits,
+        Setting::Lints,
         Setting::Memory,
         Setting::Names,
         Setting::Notes,
@@ -567,6 +571,7 @@ impl Setting {
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
+            Setting::Lints => "lints.toml",
             Setting::Memory => "memory.toml",
             Setting::Names => "names.toml",
             Setting::Notes => "notes.toml",
@@ -603,6 +608,7 @@ impl Setting {
             | Setting::Disk
             | Setting::Harness
             | Setting::Lanes
+            | Setting::Lints
             | Setting::Memory
             | Setting::Names
             | Setting::Notes
@@ -648,6 +654,7 @@ impl Setting {
                 | Setting::Harness
                 | Setting::Lanes
                 | Setting::Limits
+                | Setting::Lints
                 | Setting::Memory
                 | Setting::Notes
                 | Setting::Projects
@@ -702,6 +709,7 @@ impl Setting {
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
+            Setting::Lints => drop(LintRules::of(build)?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
