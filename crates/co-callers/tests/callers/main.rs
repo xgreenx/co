@@ -656,6 +656,20 @@ fn a_changed_type_reaches_who_names_it() {
     assert_eq!((name.as_str(), ways), ("SendArgs", vec!["Command send: ".to_owned()]));
 }
 
+/// Breaks: see nothing where only the attributes above an item go; or take the item after one that goes whole for changed.
+#[test]
+fn an_attribute_that_goes_changes_the_item_below_it() {
+    let names = |old: &str, new: &str| {
+        let changed = Post::new().changed(&[(old, new)]);
+        changed.into_iter().map(|one| one.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names("#[derive(Parser)]\n", ""), ["Cli"]);
+    let hook = "pub enum HookArgs {\n    BeforeStop(StopArgs),\n}\n";
+    let with = format!("#[derive(Subcommand)]\n{hook}");
+    assert_eq!(names(&with, hook), ["HookArgs"]);
+    assert!(!names(&format!("{with}\n"), "").contains(&"SendArgs".to_owned()));
+}
+
 /// A direct call does not hide those who reach the function by the type, as `parse` does.
 #[test]
 fn who_names_the_type_is_told_beside_a_direct_call() {

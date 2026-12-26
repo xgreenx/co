@@ -410,6 +410,10 @@ impl<'i> Graph<'i> {
                     [Some(one), Some(other)] if took && one == other && starts.len() == before => {
                         starts.insert(one);
                     }
+                    // Attributes stand above their item, which begins right after them.
+                    [_, Some(below)] if hunk.bares() && starts.len() == before => {
+                        starts.insert(below);
+                    }
                     _ => starts.extend(first.filter(|_| took)),
                 }
             }

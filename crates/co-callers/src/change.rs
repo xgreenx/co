@@ -7,6 +7,8 @@ use std::sync::LazyLock;
 use co_core::pattern;
 use co_core::regex::Regex;
 
+use crate::added::defines;
+
 static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// The files of a change, by their path at its head.
@@ -117,6 +119,18 @@ impl Hunk<'_> {
             let line = line.trim();
             !line.is_empty() && !line.starts_with("//")
         })
+    }
+
+    /// Whether it only takes out attributes, over several lines each too, with the comments beside them.
+    pub(crate) fn bares(&self) -> bool {
+        let lines = self.removed.iter().map(|line| line.trim());
+        let lines: Vec<&str> = lines
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        self.new.is_empty()
+            && lines.first().is_some_and(|line| line.starts_with("#["))
+            && lines.last().is_some_and(|line| line.ends_with(']'))
+            && !lines.iter().any(|line| defines(line).is_some())
     }
 
     /// Whether it changes a line of an item that stands on the lines `first` to `last` before it.
