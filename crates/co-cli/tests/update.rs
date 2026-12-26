@@ -38,8 +38,8 @@ use co_command::shim::Shim;
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Serves as _, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, Sha, ShortSha as _, SystemClock, WATCHER,
-    Whole as _,
+    Acts, At, Build, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
+    SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::staff::hired;
@@ -3618,6 +3618,10 @@ struct Versions {
     unlinked: bool,
     /// The row that the requests are for.
     row: Option<Subtask>,
+    /// The version whose release is a draft; an empty text is none.
+    draft: &'static str,
+    /// Whether somebody closed the requests that are open.
+    closed: bool,
 }
 
 impl Requests for Versions {
@@ -3694,7 +3698,7 @@ impl Versions {
             checkout,
             origin,
             commits,
-            server: Releases::open(vec![Releases::holds(RELEASED); 6]),
+            server: Releases::open(vec![Releases::holds(RELEASED); 12]),
             requests: Mutex::default(),
             approved: false,
             squashes: false,
@@ -3704,6 +3708,8 @@ impl Versions {
             faulty: false,
             unlinked: false,
             row: None,
+            draft: "0.4.0",
+            closed: false,
         }
     }
 
@@ -3727,6 +3733,16 @@ impl Versions {
 
     /// `co version <to>`, with `--seen <seen>`.
     fn go_on(&self, to: &str, seen: Option<&str>) -> Result<String, Refusal> {
+        self.called(to, seen, None)
+    }
+
+    /// `co version next --done <done>`.
+    fn done(&self, done: &str) -> Result<String, Refusal> {
+        self.called("next", None, Some(done))
+    }
+
+    /// `co version <to>` with what `--seen` and `--done` say.
+    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
         let there = if self.gone {
             &self.commits[..1]
         } else {
@@ -3737,11 +3753,34 @@ impl Versions {
         github.built_of = built
             .map(|(program, commit)| (program.into(), (own(commit), RELEASES.to_owned())))
             .into();
+        let program = self.checkout._folder.path().join("program");
+        let merged = program.run(&["log", "--first-parent", "--format=%H", "main"]);
+        github.merged_in.insert(
+            PROGRAM_REPOSITORY.to_owned(),
+            merged
+                .lines()
+                .map(|rev| Landed {
+                    commit: sha(rev),
+                    pr: None,
+                })
+                .collect(),
+        );
+        for tag in program.run(&["tag"]).lines().filter(|tag| *tag != self.draft) {
+            let repo = PROGRAM_REPOSITORY.parse().expect("a repository");
+            github.published.insert(ReleaseRef {
+                repo,
+                tag: tag.to_owned(),
+            });
+        }
         for (at, (branch, _)) in self.requests.lock().whole().iter().enumerate() {
             if !branch.is_empty() {
                 let link = Origin::link(at + 1);
                 let mut request = opened(link.clone(), self.origin.run(&["rev-parse", branch]));
                 request.head_branch = branch.clone();
+                if self.closed {
+                    request.state = PrState::Closed;
+                    github.prs.insert(branch.clone(), request.clone());
+                }
                 github.prs.insert(link.to_string(), request);
             }
         }
@@ -3780,8 +3819,9 @@ impl Versions {
         };
         let mut out = Vec::new();
         let args = VersionArgs {
-            to: to.parse().expect("a version or back"),
+            to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
+            done: done.map(str::to_owned),
             row: self.row.clone(),
         };
         way.go(&args, &mut out)?;
@@ -3893,6 +3933,147 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(tried.len(), 1);
     let rehearsed = versions.rehearsed.lock().whole().clone();
     assert_eq!(rehearsed, [(versions.commits[1].clone(), tried[0].clone())]);
+}
+
+/// Breaks: take the newest version before the open request; take a draft for a release.
+#[test]
+fn next_ends_the_open_request_before_a_newer_version_begins() {
+    let mut versions = Versions::open("");
+    let opened = versions.go("next").expect("a request");
+    versions.draft = "";
+    let waits = versions.go("next").expect_err("an approval is missing").to_string();
+    versions.approved = true;
+    let live = versions.go("next").expect("live");
+    versions.draft = "0.4.0";
+    let after = versions.go("next").expect("an answer");
+
+    assert!(opened.starts_with("next: `co version 0.3.0`\n"), "{opened}");
+    assert!(waits.contains("waits for an approval"), "{waits}");
+    assert!(
+        live.ends_with(&format!("live: {}\n", own(&versions.commits[1]))),
+        "{live}"
+    );
+    assert_eq!(
+        after,
+        format!("nothing newer than {} is out\n", own(&versions.commits[1]))
+    );
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+/// Break: take a version that serves for one that passed its look.
+#[test]
+fn next_looks_again_before_a_newer_version_begins() {
+    let mut versions = Versions::open("look = [[\"/bin/test\", \"-e\", \"looks-well\"]]");
+    versions.go("next").expect("a request");
+    versions.approved = true;
+    versions.go("next").expect_err("the look fails");
+    versions.draft = "";
+    let again = versions.go("next").expect_err("the look fails").to_string();
+    fs::write(versions.checkout.root.join("looks-well"), "").expect("a file");
+    let live = versions.go("next").expect("live");
+
+    assert!(again.contains("the step `look`"), "{again}");
+    assert!(
+        live.starts_with("next: `co version 0.3.0`\n") && live.contains("live: "),
+        "{live}"
+    );
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+/// Breaks: try it again without an answer; try it again after one.
+#[test]
+fn next_waits_for_an_answer_after_a_trial_that_failed() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    let failed = versions.go("next").expect_err("the trial fails").to_string();
+    versions.faulty = false;
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let done = versions.done("the next one mends it").expect("an answer");
+    let unasked = versions.done("again").expect_err("nothing waits").to_string();
+
+    for told in [failed, waits] {
+        assert!(
+            told.contains("a take is not refused") && told.contains("co version next --done"),
+            "{told}"
+        );
+    }
+    assert!(done.starts_with("nothing newer than "), "{done}");
+    assert!(unasked.contains("nothing waits for --done"), "{unasked}");
+    assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// Break: take the version that the company left for the newest.
+#[test]
+fn next_does_not_bring_back_what_the_company_went_back_from() {
+    let mut versions = Versions::open("");
+    versions.approved = true;
+    for to in ["0.3.0", "0.3.0", "back", "back"] {
+        versions.go(to).expect("a step");
+    }
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let done = versions.done("a newer one mends it").expect("an answer");
+
+    assert!(
+        waits.contains(&format!("{}: the company went back from it", versions.commits[1])),
+        "{waits}"
+    );
+    assert!(done.starts_with("nothing newer than "), "{done}");
+}
+
+/// Break: open the request of a version anew once somebody closed it.
+#[test]
+fn next_takes_a_closed_request_for_a_no() {
+    let mut versions = Versions::open("");
+    versions.go("next").expect("a request");
+    versions.closed = true;
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let done = versions.done("the next one is better").expect("an answer");
+
+    assert!(waits.contains("the request of 0.3.0, was closed"), "{waits}");
+    assert!(done.starts_with("nothing newer than "), "{done}");
+    assert_eq!(versions.requests.lock().whole().len(), 1);
+}
+
+/// A release takes the notes of its changes into one text, so a note counts though the version has its file no longer.
+/// Breaks: read the files of the version alone; ask of a note twice.
+#[test]
+fn next_waits_until_the_company_did_what_a_note_says() {
+    let mut versions = Versions::open("");
+    let program = versions.checkout._folder.path().join("program");
+    fs::create_dir(program.join("changes")).expect("a folder");
+    let note = program.join("changes").join("a-key.do.md");
+    fs::write(&note, "- **Name a key** in `x.toml`.\n").expect("a note");
+    program.commit_all("a change");
+    fs::remove_file(&note).expect("no note");
+    versions.commits[1] = program.commit_all("a release");
+    program.run(&["tag", "0.5.0"]);
+
+    let waits = versions.go("next").expect_err("no answer yet").to_string();
+    let tried = versions.tried.lock().whole().len();
+    let opened = versions.done("named it").expect("a request");
+    versions.approved = true;
+    let live = versions.go("next").expect("live");
+
+    assert!(
+        waits.contains("0.5.0 asks something of the company:\n- **Name a key** in `x.toml`."),
+        "{waits}"
+    );
+    assert_eq!(tried, 0);
+    assert!(opened.starts_with("next: `co version 0.5.0`\n"), "{opened}");
+    assert!(live.contains("live: "), "{live}");
+}
+
+/// Break: merge on the trial's word alone.
+#[test]
+fn a_version_merges_only_while_its_program_is_the_pinned_one() {
+    let mut versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    versions.approved = true;
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    let refused = versions.go("0.3.0").expect_err("another program").to_string();
+
+    assert!(refused.contains("the step `merge`"), "{refused}");
+    assert_eq!(versions.branches(), "co-0.3.0");
 }
 
 /// A state of `main` goes live by its name as a numbered version does. Break: fetch a state that no
@@ -4107,6 +4288,7 @@ fn a_version_that_does_not_install_has_a_way_back() {
     let first = versions.checkout.current();
     versions.approved = true;
     versions.go("0.3.0").expect("a request");
+    versions.merged(1);
     versions.gone = true;
     let stopped = versions.go("0.3.0").expect_err("no such commit").to_string();
     assert!(stopped.contains("the step `install`"), "{stopped}");
@@ -4189,8 +4371,9 @@ fn a_request_whose_settings_its_program_refuses_fails_its_trial() {
 #[test]
 fn a_way_back_fetches_the_program_that_bin_holds_no_longer() {
     let mut versions = Versions::open("");
-    let answers = [RELEASED, RELEASED, WRONG, WRONG, WRONG, RELEASED, RELEASED].map(Releases::holds);
-    versions.server = Releases::open(answers.into());
+    let answers = [&[RELEASED; 3][..], &[WRONG; 4], &[RELEASED; 2]].concat();
+    let answers = answers.into_iter().map(Releases::holds);
+    versions.server = Releases::open(answers.collect());
     versions.approved = true;
     for version in ["0.3.0", "0.4.0"] {
         versions.go(version).expect("a request");

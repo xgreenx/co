@@ -233,6 +233,11 @@ impl Program {
 }
 
 impl Release {
+    /// Its version.
+    pub(crate) fn version(&self) -> &Version {
+        &self.version
+    }
+
     /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
     /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
     /// short left there goes first.
