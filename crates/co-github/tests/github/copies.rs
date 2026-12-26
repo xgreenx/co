@@ -355,7 +355,10 @@ fn a_copy_heeds_no_other_parents_than_a_commit_has() {
 
     assert_eq!(shelf.compared(&base, &head).expect("the copy tells"), whole);
     assert_eq!(parents(&base).expect("the copy tells"), []);
-    assert_eq!(parents(&head).expect("the copy tells"), [first.clone()]);
+    assert_eq!(
+        parents(&head).expect("the copy tells"),
+        slice::from_ref(&first)
+    );
     let commits = shelf.copies().commits(&repo(REPO), (&base, &head));
     assert_eq!(commits.expect("the copy tells"), [first, head]);
 }
