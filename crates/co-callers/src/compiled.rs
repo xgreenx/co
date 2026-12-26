@@ -2,13 +2,13 @@
 //! commit to the next: then only the crates that a change reaches compile again.
 
 use crate::{
-    fence::{
-        Bounds,
-        Fence,
-        FenceError,
+    fence::Bounds,
+    fenced::{
         Fenced,
+        FencedError,
+        Fencing,
         Step,
-        Toolchain,
+        Written as _,
     },
     lists::{
         COMPILER,
@@ -27,7 +27,6 @@ use co_core::{
     RunError,
     Sha,
 };
-use co_sys::PlainFile as _;
 use serde::Deserialize;
 use std::{
     collections::{
@@ -35,10 +34,7 @@ use std::{
         BTreeSet,
     },
     fs,
-    io::{
-        self,
-        Read as _,
-    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -70,9 +66,9 @@ pub enum CompileError {
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
-    /// The code is of other people, and no fence stands around its build.
+    /// The code compiles in a fence alone, and there it does not.
     #[error(transparent)]
-    Fence(#[from] FenceError),
+    Fenced(#[from] FencedError),
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -190,13 +186,29 @@ struct SoFar {
     compiled: Compiled,
 }
 
-/// Whose code is compiled: its build scripts and macros run with it.
+/// Whose code is compiled, and where: its build scripts and macros run with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Whose {
     /// That of a repository whose changes are reviewed: it runs as any `cargo check` of it does.
     Ours,
-    /// Other people's: it runs in a fence of the system, which these bounds end.
+    /// The same in a fence of the system, within these bounds.
+    Fenced(Bounds),
+    /// Other people's, in the same fence: what they wrote is told by our own words, and their names are cut.
     Others(Bounds),
+}
+
+impl Whose {
+    /// The bounds of its fence; none where it needs none.
+    fn bounds(self) -> Option<Bounds> {
+        match self {
+            Whose::Ours => None,
+            Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
+        }
+    }
+
+    fn is_others(self) -> bool {
+        matches!(self, Whose::Others(_))
+    }
 }
 
 /// A clone and the folder that its build is kept in, beside a checkout of its own: the clone stays as it is, with its
@@ -228,12 +240,12 @@ impl Build<'_> {
             began: Instant::now(),
             done: BTreeSet::new(),
             compiled: Compiled {
-                others: self.whose != Whose::Ours,
+                others: self.whose.is_others(),
                 ..Compiled::default()
             },
         };
         for folder in self.workspaces(commit, runner)? {
-            if let Whose::Others(bounds) = self.whose
+            if let Some(bounds) = self.whose.bounds()
                 && so_far.began.elapsed() >= bounds.time
             {
                 let over = "the time for all of it was over".to_owned();
@@ -296,19 +308,19 @@ impl Build<'_> {
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
         let (at, lists) = (self.code().join(folder), self.lists());
-        let fence = self.fence(folder, so_far.began, runner)?;
-        let fetches = fence.as_ref().map(|fence| fence.step(Step::Fetch, runner));
-        let compiles = fence
+        let fenced = self.fenced(folder, so_far.began, runner)?;
+        let outer = runner;
+        let compiles = fenced
             .as_ref()
-            .map(|fence| fence.step(Step::Compile, runner));
+            .map(|fenced| fenced.step(Step::Compile, outer));
         let runner = compiles
             .as_ref()
-            .map_or(runner, |fenced| fenced as &dyn CommandRunner);
-        let env = self.env(&at, &lists, fence.as_ref(), runner)?;
-        if let Some(fetches) = fetches {
+            .map_or(outer, |steps| steps as &dyn CommandRunner);
+        let env = self.env(&at, &lists, fenced.as_ref(), runner)?;
+        if let Some(fenced) = &fenced {
             let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
             let fetch = Command::new(words, BUILD).cwd(&at).env(env.clone());
-            fetches.run(&fetch)?.checked()?;
+            fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
         }
         let workspace = self.workspace(&at, &env, runner)?;
         if so_far.done.contains(&workspace.folder) {
@@ -381,9 +393,9 @@ impl Build<'_> {
                 fs::remove_dir_all(folder).map_err(io_at(folder))?;
             }
             // The file is named by what the build says of itself.
-            return Err(CompileError::NoList(match self.whose {
-                Whose::Ours => file,
-                Whose::Others(_) => lists.to_owned(),
+            return Err(CompileError::NoList(match self.whose.is_others() {
+                true => lists.to_owned(),
+                false => file,
             }));
         };
         let target = Target {
@@ -409,51 +421,36 @@ impl Build<'_> {
         self.folder.join("target")
     }
 
-    /// The fence around the build of the workspace in `folder`; none around our own code. What the project says of cargo
-    /// and of the compiler leaves the checkout first: the version that it names is read as text.
-    fn fence(
+    /// The fence around the build of the workspace in `folder`; none where it needs none.
+    fn fenced(
         &self,
         folder: &str,
         began: Instant,
         runner: &dyn CommandRunner,
-    ) -> Result<Option<Fence>, CompileError> {
-        let Whose::Others(bounds) = self.whose else {
-            return Ok(None);
-        };
+    ) -> Result<Option<Fenced>, FencedError> {
         let code = self.code();
-        let mut named = None;
-        for above in Path::new(folder).ancestors() {
-            let above = code.join(above);
-            for file in ["rust-toolchain.toml", "rust-toolchain"] {
-                let file = above.join(file);
-                named = named.or_else(|| Channel::of(&file.text()?));
-                file.leave().map_err(io_at(&file))?;
-            }
-            let settings = above.join(".cargo");
-            settings.leave().map_err(io_at(&settings))?;
-        }
-        let named = named.as_ref().map(|Channel(named)| named.as_str());
-        let toolchain = Toolchain::of(named, self.folder, runner)?;
-        let fenced = Fenced {
+        let fencing = self.whose.bounds().map(|bounds| Fencing {
             folder: self.folder,
+            code: &code,
+            workspace: folder,
             built: [self.target(), self.lists()],
             program: self.program,
-            toolchain,
+            others: self.whose.is_others(),
             bounds,
             began,
-        };
-        Ok(Some(fenced.fence(runner)?))
+        });
+        fencing.map(|fencing| fencing.stand(runner)).transpose()
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where no `fence` does.
+    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
     fn env(
         &self,
         at: &Path,
         lists: &Path,
-        fence: Option<&Fence>,
+        fenced: Option<&Fenced>,
         runner: &dyn CommandRunner,
     ) -> Result<Env, CompileError> {
-        let mut env = fence.map_or_else(|| Env::current().for_repo(), Fence::env);
+        let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
         let words = ["rustc", "-vV"].map(str::to_owned);
         let asked = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&asked)?.checked()?.stdout;
@@ -513,10 +510,10 @@ impl Build<'_> {
         fs::create_dir_all(&code).map_err(io_at(&code))?;
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
-        let env = match self.whose {
-            Whose::Ours => env,
+        let env = match self.whose.is_others() {
+            false => env,
             // The files of others name filters, of which only this user's settings could make programs.
-            Whose::Others(_) => env.own_git(),
+            true => env.own_git(),
         };
         let git = |args: &[&str], at: &Path| {
             runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()))
@@ -539,62 +536,6 @@ impl Build<'_> {
         // For a build script that asks which commit it is.
         git(&["update-ref", "--no-deref", "HEAD", &commit], &code)?.checked()?;
         Ok(())
-    }
-}
-
-/// The version of the compiler that a `rust-toolchain.toml` names, as rustup knows its toolchains.
-struct Channel(String);
-
-impl Channel {
-    /// The one that `text` names: in TOML, or as its only line. None where it is no plain name, as a path is none.
-    fn of(text: &str) -> Option<Channel> {
-        #[derive(Deserialize)]
-        struct File {
-            toolchain: Named,
-        }
-        #[derive(Deserialize)]
-        struct Named {
-            channel: Option<String>,
-        }
-        let named = match toml::from_str::<File>(text) {
-            Ok(file) => file.toolchain.channel?,
-            Err(_) => text.trim().to_owned(),
-        };
-        let plain = |letter: char| {
-            letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '_')
-        };
-        let is_name = named.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && named.len() < 64
-            && named.chars().all(plain);
-        is_name.then_some(Channel(named))
-    }
-}
-
-/// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
-trait Written {
-    /// The text of the file; none where it is no plain file of this very path.
-    fn text(&self) -> Option<String>;
-
-    /// Takes it away, whatever it is; a link goes alone.
-    fn leave(&self) -> io::Result<()>;
-}
-
-impl Written for Path {
-    fn text(&self) -> Option<String> {
-        let mut text = String::new();
-        self.open_plain().ok()??.read_to_string(&mut text).ok()?;
-        Some(text)
-    }
-
-    fn leave(&self) -> io::Result<()> {
-        match fs::symlink_metadata(self) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            // Something above it is a file or leads nowhere, so nothing is read there either.
-            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(()),
-            Err(error) => Err(error),
-            Ok(held) if held.is_dir() => fs::remove_dir_all(self),
-            Ok(_) => fs::remove_file(self),
-        }
     }
 }
 

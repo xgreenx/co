@@ -88,12 +88,16 @@ impl Project {
 
     /// What comes of its build within `bounds`.
     fn compiled(&self, bounds: Bounds) -> Outcome<Result<Compiled, CompileError>> {
+        self.build(Whose::Others(bounds))
+    }
+
+    fn build(&self, whose: Whose) -> Outcome<Result<Compiled, CompileError>> {
         let commit = self.clone.path().commit_all("the project").parse()?;
         let build = Build {
             clone: self.clone.path(),
             folder: &self.kept()?,
             program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
-            whose: Whose::Others(bounds),
+            whose,
         };
         Ok(build.run(&commit, &System::default()))
     }
@@ -208,6 +212,26 @@ pub fn {long}() -> u8 {{
 
 /// A program that leaves a word where it starts.
 const LEAVES: &str = "#!/bin/sh\necho started >> \"$TMPDIR/started\"\nexit 1\n";
+
+/// Breaks: tell the fence's words of our own code; or compile it without the fence.
+#[test]
+fn of_our_own_code_the_compilers_error_is_told() -> Outcome {
+    let project = Project::of(&[
+        ("src/lib.rs", "pub fn told() -> u8 {\n    nowhere()\n}\n"),
+        (
+            "build.rs",
+            "fn main() {\n    let home = std::env::var(\"HOME\").unwrap();\n    std::fs::write(home + \"/home\", \"x\").unwrap();\n}\n",
+        ),
+    ])?;
+    let refused = project.build(Whose::Fenced(Bounds::default()))?;
+    let refused = refused.expect_err("it calls nothing").to_string();
+    assert!(
+        refused.contains("cannot find function `nowhere`"),
+        "{refused}"
+    );
+    assert_eq!(project.word("home")?.as_deref(), Some("x"));
+    Ok(())
+}
 
 /// Breaks: start cargo through rustup, or leave `.cargo` in the checkout.
 #[test]

@@ -1,5 +1,5 @@
-//! The fence of macOS around the programs that fetch and compile code of other people: cargo from a toolchain of this
-//! machine, over a copy of the code, with nothing of this user's in reach.
+//! The fence of macOS around the programs that read, fetch and compile code of other people, with nothing of this user's in
+//! reach.
 //!
 //! The system refuses what the fence does not name, to each program inside and to all they start. A watch beside them ends
 //! them all where they pass a bound. They are found by the service that their fence alone lets them look up, so one that
@@ -10,6 +10,7 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
+    Refuses,
     RunError,
     SANDBOX,
 };
@@ -25,7 +26,10 @@ use rustix::process::{
 };
 use std::{
     collections::BTreeSet,
-    ffi::CString,
+    ffi::{
+        CString,
+        OsStr,
+    },
     fmt::Write as _,
     fs,
     hash::{
@@ -34,11 +38,11 @@ use std::{
         Hasher as _,
     },
     io,
-    iter,
     path::{
         Path,
         PathBuf,
     },
+    slice,
     sync::mpsc::{
         self,
         Receiver,
@@ -57,7 +61,7 @@ const LOOK: Duration = Duration::from_secs(1);
 const LOOKS_A_COUNT: u32 = 5;
 /// How long the ended processes have to go.
 const GONE: Duration = Duration::from_secs(10);
-/// How long to wait before looking again whether they went: the system announces none that is another's child.
+/// How long to wait before looking again whether they went.
 const AGAIN: Duration = Duration::from_millis(20);
 /// How long a program of the system may take to answer.
 const ASK: Duration = Duration::from_secs(60);
@@ -104,6 +108,9 @@ const OUTSIDE: &str = r#"(allow network-outbound (remote tcp4 "*:443"))
 (allow mach-lookup (global-name "com.apple.trustd") (global-name "com.apple.trustd.agent"))
 "#;
 
+/// Apple's compiler where it came with Xcode, by whatever version stands in the name.
+const XCODE: &str = "(allow file-read* process-exec* file-map-executable (regex #\"^/Applications/Xcode[^/]*[.]app(/|$)\"))\n";
+
 /// How much the fenced programs of one build may take together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bounds {
@@ -133,9 +140,9 @@ impl Default for Bounds {
 pub enum FenceError {
     /// Only macOS has this sandbox, and it starts none inside another.
     #[error(
-        "the system starts no sandbox here, and code of other people compiles in one alone"
+        "the system starts no sandbox here, and code of other people compiles in one alone: {0}"
     )]
-    NoSandbox,
+    NoSandbox(String),
     /// A path that no rule can name.
     #[error("{}: its name is no text", .0.display())]
     NoText(PathBuf),
@@ -152,164 +159,84 @@ pub enum FenceError {
     },
 }
 
-/// The compiler and cargo of one toolchain of this machine.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Toolchain(PathBuf);
+impl Refuses for FenceError {}
 
-impl Toolchain {
-    /// The one that is installed for the version `named`; the machine's default where none is, or none is named. It is
-    /// asked for in `folder`, which holds nothing of the project's.
-    pub(crate) fn of(
-        named: Option<&str>,
-        folder: &Path,
-        runner: &dyn CommandRunner,
-    ) -> Result<Toolchain, RunError> {
-        let named =
-            named.and_then(|named| Toolchain::asked(Some(named), folder, runner).ok());
-        match named.filter(|found| found.program("cargo").is_file()) {
-            Some(found) => Ok(found),
-            None => Toolchain::asked(None, folder, runner),
-        }
-    }
-
-    fn asked(
-        named: Option<&str>,
-        folder: &Path,
-        runner: &dyn CommandRunner,
-    ) -> Result<Toolchain, RunError> {
-        let mut env = Env::current();
-        // Rustup would fetch a toolchain that is not there.
-        env.0.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
-        if let Some(named) = named {
-            env.0.insert("RUSTUP_TOOLCHAIN".into(), named.into());
-        }
-        let words = ["rustc", "--print", "sysroot"].map(str::to_owned);
-        let asked = Command::new(words, ASK).cwd(folder).env(env);
-        let told = runner.run(&asked)?.checked()?.stdout;
-        let folder = PathBuf::from(String::from_utf8_lossy(&told).trim());
-        // The sandbox knows a program by its path without links.
-        Ok(Toolchain(folder.canonicalize().unwrap_or(folder)))
-    }
-
-    fn program(&self, name: &str) -> PathBuf {
-        self.0.join("bin").join(name)
-    }
-}
-
-/// What a fenced program does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Step {
-    /// Gets the packages from other machines. No program but the toolchain's starts.
-    Fetch,
-    /// Compiles, and so runs what the project says, without a network.
-    Compile,
-}
-
-impl Step {
-    /// What is said of one that failed, in the form in which cargo tells an error. The project's own code writes what cargo
-    /// says, so none of that is told.
-    fn failed(self) -> &'static str {
-        match self {
-            Step::Fetch => {
-                "error: a package of it is not to be had: only what everybody may fetch by https is"
-            }
-            Step::Compile => "error: the code does not compile here, without a network",
-        }
-    }
-}
-
-/// The folders of one build. Each lies in the build's own folder, by its path without links.
-#[derive(Clone, Debug)]
-struct Folders {
-    /// The checkout.
-    code: PathBuf,
-    /// The packages that cargo fetched for this build alone.
-    store: PathBuf,
-    /// For what is written for a moment: the programs' home too.
-    moment: PathBuf,
-    /// What a build writes.
-    built: [PathBuf; 2],
+/// What the programs of one command may do in a fence, beyond what it allows each.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct May {
+    /// The folders and files whose programs start, and which are read.
+    pub(crate) starts: Vec<PathBuf>,
+    /// Whether those of the system and Apple's compiler start too.
+    pub(crate) system: bool,
+    /// The folders below which they write.
+    pub(crate) writes: Vec<PathBuf>,
+    /// Whether they reach other machines, by https alone.
+    pub(crate) outside: bool,
 }
 
 /// The fence around the programs of one build.
 #[derive(Clone, Debug)]
 pub(crate) struct Fence {
-    folders: Folders,
-    toolchain: Toolchain,
-    /// The program that cargo starts in the compiler's place.
-    program: PathBuf,
+    /// What each of them reads.
+    reads: Vec<PathBuf>,
+    /// For what is written for a moment, which each may: the programs' home too.
+    moment: PathBuf,
     inside: Inside,
 }
 
-/// The build that a fence goes around.
-pub(crate) struct Fenced<'b> {
-    /// Its own folder, by the path without links.
-    pub(crate) folder: &'b Path,
-    /// What the compiling writes to, in that folder.
-    pub(crate) built: [PathBuf; 2],
-    /// The program that cargo starts in the compiler's place.
-    pub(crate) program: &'b Path,
-    /// What compiles.
-    pub(crate) toolchain: Toolchain,
-    /// How much it may take.
-    pub(crate) bounds: Bounds,
-    /// When it began.
-    pub(crate) began: Instant,
-}
-
-impl Fenced<'_> {
-    /// Its fence, in which nothing runs yet: what an earlier build of this folder left is ended.
-    pub(crate) fn fence(self, runner: &dyn CommandRunner) -> Result<Fence, FenceError> {
-        let inside = Inside::of(self.folder, self.bounds, self.began);
+impl Fence {
+    /// The fence of the build whose own folder is `folder` and that `began` then: its programs read `reads` too. Each path
+    /// is the one without links. Nothing runs in it yet, and what an earlier build of this folder left is ended.
+    pub(crate) fn around(
+        folder: &Path,
+        reads: Vec<PathBuf>,
+        (bounds, began): (Bounds, Instant),
+        runner: &dyn CommandRunner,
+    ) -> Result<Fence, FenceError> {
+        let inside = Inside::of(folder, bounds, began);
         inside.end().map_err(FenceError::Remain)?;
-        let folders = Folders {
-            code: self.folder.join("code"),
-            store: self.folder.join("store"),
-            moment: self.folder.join("moment"),
-            built: self.built,
-        };
-        if folders.moment.exists() {
-            fs::remove_dir_all(&folders.moment).map_err(io_at(&folders.moment))?;
+        let moment = folder.join("moment");
+        if moment.exists() {
+            fs::remove_dir_all(&moment).map_err(io_at(&moment))?;
         }
-        for folder in [&folders.store, &folders.moment]
-            .into_iter()
-            .chain(&folders.built)
-        {
-            fs::create_dir_all(folder).map_err(io_at(folder))?;
-        }
-        let program = self.program.canonicalize().map_err(io_at(self.program))?;
+        fs::create_dir_all(&moment).map_err(io_at(&moment))?;
         let fence = Fence {
-            folders,
-            toolchain: self.toolchain,
-            program,
+            reads,
+            moment,
             inside,
         };
-        let version = Command::new(["cargo", "--version"].map(str::to_owned), ASK)
-            .cwd(self.folder)
-            .env(fence.env());
-        let starts = fence.command(&version, Step::Compile)?;
-        match runner.run(&starts) {
+        let nothing = Command::new(["/usr/bin/true".to_owned()], ASK)
+            .cwd(folder)
+            .env(fence.env(&[]));
+        let system = May {
+            system: true,
+            ..May::default()
+        };
+        match runner.run(&fence.command(&nothing, &system)?) {
             Ok(done) if done.succeeded() => Ok(fence),
-            _ => Err(FenceError::NoSandbox),
+            Ok(done) => Err(FenceError::NoSandbox(done.said())),
+            Err(error) => Err(FenceError::NoSandbox(error.to_string())),
         }
     }
-}
 
-impl Fence {
-    /// The environment of a fenced program: nothing of this process's own.
-    pub(crate) fn env(&self) -> Env {
-        let mut path = self.toolchain.0.join("bin").into_os_string();
-        path.push(":/usr/bin:/bin:/usr/sbin:/sbin");
-        let moment = self.folders.moment.as_os_str();
+    /// Where the programs write for a moment.
+    pub(crate) fn moment(&self) -> &Path {
+        &self.moment
+    }
+
+    /// The environment of a fenced program, which finds others in `folders` first: nothing of this process's own.
+    pub(crate) fn env(&self, folders: &[&Path]) -> Env {
+        let system = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(Path::new);
+        let path: Vec<&OsStr> = folders
+            .iter()
+            .chain(&system)
+            .map(|folder| folder.as_os_str())
+            .collect();
+        let moment = self.moment.as_os_str();
         let set = [
-            ("PATH", path),
+            ("PATH", path.join(OsStr::new(":"))),
             ("HOME", moment.into()),
             ("TMPDIR", moment.into()),
-            ("CARGO_HOME", self.folders.store.clone().into()),
-            ("RUSTC", self.toolchain.program("rustc").into()),
-            ("RUSTDOC", self.toolchain.program("rustdoc").into()),
-            // Queries are checked against the answers that the project keeps, not against a database.
-            ("SQLX_OFFLINE", "true".into()),
         ];
         Env(set
             .into_iter()
@@ -317,15 +244,15 @@ impl Fence {
             .collect())
     }
 
-    /// What runs a command of `step` in the fence: cargo or rustc by its bare name, which is the toolchain's.
-    pub(crate) fn step<'f>(
+    /// What runs commands here that do what they `may`. Each names its program by the path without links.
+    pub(crate) fn lets<'f>(
         &'f self,
-        step: Step,
+        may: May,
         runner: &'f dyn CommandRunner,
     ) -> Runs<'f> {
         Runs {
             fence: self,
-            step,
+            may,
             runner,
         }
     }
@@ -334,11 +261,8 @@ impl Fence {
     fn command<'l>(
         &self,
         command: &Command<'l>,
-        step: Step,
+        may: &May,
     ) -> Result<Command<'l>, FenceError> {
-        let mut words = command.argv().iter();
-        let program = words.next().map_or("", String::as_str);
-        let program = text(&self.toolchain.program(program))?.to_owned();
         let running = Process::of_user().map_or(0, |all| all.len());
         let most = running + self.inside.bounds.processes as usize;
         let lead = [
@@ -349,60 +273,51 @@ impl Fence {
             &self.inside.bounds.time.as_secs().max(1).to_string(),
             SANDBOX,
             "-p",
-            &self.profile(step)?,
+            &self.profile(may)?,
         ]
         .map(str::to_owned);
-        let argv = lead.into_iter().chain([program]).chain(words.cloned());
+        let argv = lead.into_iter().chain(command.argv().iter().cloned());
         Ok(command.clone().with_argv(argv).guest(OUTPUT))
     }
 
-    /// The rules of the fence for `step`.
-    fn profile(&self, step: Step) -> Result<String, FenceError> {
-        let Folders {
-            code,
-            store,
-            moment,
-            built,
-            ..
-        } = &self.folders;
-        let toolchain = &self.toolchain.0;
+    /// The rules for programs that do what they `may`.
+    fn profile(&self, may: &May) -> Result<String, FenceError> {
         let mut rules = BEGINS.to_owned();
-        let system = SYSTEM.iter().chain(&CHOSEN).map(Path::new);
-        let own = [toolchain, code, store, moment].map(PathBuf::as_path);
-        let (starts, writes): (Vec<&Path>, Vec<&Path>) = match step {
-            Step::Fetch => (vec![toolchain], vec![store, moment]),
-            Step::Compile => (
-                SYSTEM
-                    .iter()
-                    .map(Path::new)
-                    .chain(own)
-                    .chain([self.program.as_path()])
-                    .chain(built.iter().map(PathBuf::as_path))
-                    .collect(),
-                iter::once(moment)
-                    .chain(built)
-                    .map(PathBuf::as_path)
-                    .collect(),
-            ),
-        };
-        let reads: Vec<&Path> = system.chain(own).chain(starts.iter().copied()).collect();
+        let system = SYSTEM.iter().map(Path::new);
+        let starts: Vec<&Path> = may
+            .starts
+            .iter()
+            .map(PathBuf::as_path)
+            .chain(system.clone().filter(|_| may.system))
+            .collect();
+        let writes: Vec<&Path> = may
+            .writes
+            .iter()
+            .chain([&self.moment])
+            .map(PathBuf::as_path)
+            .collect();
+        let reads: Vec<&Path> = system
+            .chain(CHOSEN.iter().map(Path::new))
+            .chain(self.reads.iter().map(PathBuf::as_path))
+            .chain(starts.iter().copied())
+            .chain(writes.iter().copied())
+            .collect();
         let above: BTreeSet<&Path> = reads
             .iter()
             .flat_map(|path| path.ancestors().skip(1))
             .collect();
         rules.allow("file-read*", "subpath", &reads)?;
         rules.allow("file-read-metadata", "literal", above)?;
-        rules.allow("process-exec* file-map-executable", "subpath", &starts)?;
-        if step == Step::Compile {
-            // Apple's compiler, where it came with Xcode, by whatever version stands in the name.
-            rules.push_str(
-                "(allow file-read* process-exec* file-map-executable (regex #\"^/Applications/Xcode[^/]*[.]app(/|$)\"))\n",
-            );
+        if !starts.is_empty() {
+            rules.allow("process-exec* file-map-executable", "subpath", &starts)?;
+        }
+        if may.system {
+            rules.push_str(XCODE);
         }
         rules.allow("file-write*", "subpath", &writes)?;
         // Else a link could take the place of the folder itself, and lead who reads it later elsewhere.
         rules.deny("file-write*", "literal", &writes)?;
-        if step == Step::Fetch {
+        if may.outside {
             rules.push_str(OUTSIDE);
         }
         let mark = self.inside.mark.to_string_lossy();
@@ -411,24 +326,23 @@ impl Fence {
     }
 }
 
-/// What runs the commands of one step in a fence.
+/// What runs commands in a fence.
 pub(crate) struct Runs<'f> {
     fence: &'f Fence,
-    step: Step,
+    may: May,
     runner: &'f dyn CommandRunner,
 }
 
 impl CommandRunner for Runs<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let program = command.argv().first().cloned().unwrap_or_default();
-        let unstarted = |source: io::Error| RunError::Spawn {
-            program: program.clone(),
-            source,
-        };
-        let fenced = self
-            .fence
-            .command(command, self.step)
-            .map_err(|error| unstarted(io::Error::other(error)))?;
+        let fenced =
+            self.fence
+                .command(command, &self.may)
+                .map_err(|error| RunError::Spawn {
+                    program: program.clone(),
+                    source: io::Error::other(error),
+                })?;
         let inside = &self.fence.inside;
         let (done, passed) = thread::scope(|scope| {
             let (ran, ended) = mpsc::channel::<()>();
@@ -441,25 +355,17 @@ impl CommandRunner for Runs<'_> {
             program: program.clone(),
             source,
         })?;
-        let failed = |why: String| RunError::Failed {
+        let ended = |why: String| RunError::Failed {
             program: program.clone(),
             code: None,
             stderr: format!("error: {why}"),
         };
         match passed {
             Ok(None) => {}
-            Ok(Some(bound)) => return Err(failed(bound)),
-            Err(_) => return Err(failed("nothing watched over it".to_owned())),
+            Ok(Some(bound)) => return Err(ended(bound)),
+            Err(_) => return Err(ended("nothing watched over it".to_owned())),
         }
-        let done = done?;
-        Ok(Done {
-            stderr: match done.succeeded() {
-                true => Vec::new(),
-                false => self.step.failed().into(),
-            },
-            program,
-            ..done
-        })
+        Ok(Done { program, ..done? })
     }
 }
 
@@ -537,10 +443,10 @@ impl Inside {
         if held > memory.0 {
             return Some(format!("it took more than {memory} of memory"));
         }
-        if look % LOOKS_A_COUNT > 0 {
+        if !look.is_multiple_of(LOOKS_A_COUNT) {
             return None;
         }
-        match Size::of(&[self.folder.clone()]) {
+        match Size::of(slice::from_ref(&self.folder)) {
             Ok(bytes) if bytes <= folder.0 => None,
             Ok(_) => Some(format!("it wrote more than {folder}")),
             Err(_) => Some("what it wrote could not be counted".to_owned()),
@@ -549,6 +455,10 @@ impl Inside {
 
     /// Ends all that runs inside, and waits until it is gone. Each is stopped before any is ended: one that runs on could
     /// start another meanwhile.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the system announces the end of its own children alone"
+    )]
     fn end(&self) -> io::Result<()> {
         let until = Instant::now() + GONE;
         loop {

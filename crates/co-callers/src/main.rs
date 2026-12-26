@@ -2,7 +2,8 @@
 //! such as rust-analyzer wrote of it.
 //!
 //! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
-//! build for the next commit. `co-callers compile --others …` does the same with code of other people, in a fence of macOS.
+//! build for the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of
+//! other people.
 //! As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::{
@@ -40,13 +41,18 @@ fn main() -> ExitCode {
         [word, folder, commit, index] if word == "compile" => {
             compiled(Whose::Ours, folder, commit, index)
         }
+        [word, fenced, folder, commit, index]
+            if word == "compile" && fenced == "--fenced" =>
+        {
+            compiled(Whose::Fenced(Bounds::default()), folder, commit, index)
+        }
         [word, others, folder, commit, index]
             if word == "compile" && others == "--others" =>
         {
             compiled(Whose::Others(Bounds::default()), folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile [--others] <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, or co-callers compile [--fenced|--others] <folder> <commit> <index>",
         )),
     };
     match made {

@@ -20,6 +20,7 @@ mod commands;
 mod compiled;
 mod doors;
 mod fence;
+mod fenced;
 mod graph;
 mod index;
 mod join;
@@ -50,6 +51,7 @@ pub use fence::{
     Bounds,
     FenceError,
 };
+pub use fenced::FencedError;
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{
