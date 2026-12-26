@@ -70,6 +70,7 @@ use co_github::{
 use co_ledger::stages::{
     Ask,
     Stages,
+    TimeUsed,
 };
 use co_messages::{
     members::KeptStaff,
@@ -381,9 +382,11 @@ fn each_open_row_has_its_stage() {
     assert_eq!(stages.counted(&id).to_string(), sum);
     let oven = stages
         .rows
-        .values()
-        .find(|row| row.stage == Stage::InReview);
-    let oven = oven.expect("the row in review").to_string();
+        .iter()
+        .find(|(_, row)| row.stage == Stage::InReview);
+    let (key, _) = oven.expect("the row in review");
+    let shown = stages.shown(key).expect("shown");
+    let oven = shown.at(Timestamp::now()).to_string();
     assert!(oven.starts_with("in review, 1 of 3 steps done: "), "{oven}");
     assert!(
         oven.contains(URL) && oven.contains("last change 2026-12-17T10:00:00"),
@@ -659,10 +662,12 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
     let mut reads = epic.reads(github());
     let mut shown = |minutes: i64| {
         let taken: Timestamp = AT.parse().expect("a moment");
-        reads.clock = Arc::new(Hands::at(taken + SignedDuration::from_mins(minutes)));
+        let now = taken + SignedDuration::from_mins(minutes);
+        reads.clock = Arc::new(Hands::at(now));
         let stages = reads.serve(Ask::default()).expect("the store reads");
         let rows = stages.rows.iter();
-        rows.map(|(key, row)| (key.row.clone(), row.time.map(|time| time.to_string())))
+        let time = |time: TimeUsed| time.at(now).to_string();
+        rows.map(|(key, row)| (key.row.clone(), row.time.map(time)))
             .collect::<Vec<_>>()
     };
     let rows = |used: &str| {
@@ -714,13 +719,45 @@ fn a_row_names_who_helped_with_its_request() {
         .serve(Ask::default())
         .expect("the store reads");
 
-    let rows = stages.rows.iter();
-    let helped = rows.filter(|(_, row)| {
-        row.to_string()
+    let now = AT.parse().expect("a moment");
+    let helped = stages.all_shown().filter(|(_, shown)| {
+        shown
+            .at(now)
+            .to_string()
             .contains("helped by dry-peer, 10 min: merged main in")
     });
     let helped: Vec<&str> = helped.map(|(key, _)| key.row.as_str()).collect();
     assert_eq!(helped, ["Oven"]);
+}
+
+/// A row's time goes out as moments, so an answer a minute later, with nothing else changed, is the same; a reader counts
+/// the minutes. Breaks: send the minutes used, which change each minute; or count to the last turn alone.
+#[test]
+fn a_row_s_time_is_the_same_a_minute_later() {
+    let epic = Epic::open();
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n";
+    epic.timed(plan);
+    epic.takes("Oven");
+    let mut reads = epic.reads(github());
+    let taken: Timestamp = AT.parse().expect("a moment");
+    let mut time = |minutes: i64| {
+        reads.clock = Arc::new(Hands::at(taken + SignedDuration::from_mins(minutes)));
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        stages.rows.values().next().and_then(|row| row.time)
+    };
+    let (first, later) = (time(20), time(21));
+    assert_eq!(first, later);
+    let later = later.expect("a time");
+    let now = taken + SignedDuration::from_mins(21);
+    assert!(
+        later
+            .at(now)
+            .to_string()
+            .starts_with("21 min of 40 min used: 21 min of work"),
+        "{}",
+        later.at(now)
+    );
 }
 
 /// A row taken again after its last merge uses none of its time while nothing new is open, and tells how long ago it
@@ -741,10 +778,11 @@ fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
 
     let mut reads = epic.reads(github());
     let used = |reads: &mut StageReads<FakeGitHub>| {
-        reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
+        let now = again + SignedDuration::from_mins(5);
+        reads.clock = Arc::new(Hands::at(now));
         let stages = reads.serve(Ask::default()).expect("the store reads");
         let used = stages.rows.values().next().and_then(|row| row.time);
-        used.map(|used| used.to_string())
+        used.map(|used| used.at(now).to_string())
     };
     assert_eq!(
         used(&mut reads).as_deref(),
@@ -896,7 +934,7 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
             (stage, short),
             "{stages:#?}"
         );
-        let text = row.to_string();
+        let text = row.at(Timestamp::now()).to_string();
         assert!(text.contains(next), "{text}");
     };
     let says = |body: Body| {
@@ -926,10 +964,10 @@ fn a_merged_row_says_who_looks_and_what_a_failed_look_saw() {
         found: Found::Fails("it stays cold".to_owned()),
     }));
     let stages = reads.serve(Ask::default()).expect("the store reads");
-    let rows = stages.rows.values().map(ToString::to_string);
+    let mut rows = stages.rows.keys().filter_map(|key| stages.shown(key));
     let cold = "that it does not work: it stays cold; ";
     assert!(
-        rows.into_iter().any(|row| row.contains(cold)),
+        rows.any(|row| row.at(Timestamp::now()).to_string().contains(cold)),
         "{stages:#?}"
     );
 }

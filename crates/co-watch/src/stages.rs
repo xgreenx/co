@@ -25,6 +25,7 @@ use co_core::{
     At,
     Build,
     Clock,
+    OneLine as _,
     PrState,
     PullRequestRef,
     Refusal,
@@ -42,10 +43,10 @@ use co_github::{
 use co_ledger::{
     stages::{
         Ask,
+        LateAnswer,
         Stages,
         StagesRoute,
         Standing,
-        TimeParts,
         TimeUsed,
     },
     times::Times,
@@ -319,15 +320,10 @@ impl OpenRow<'_> {
         });
         let merges: Option<Vec<Timestamp>> = merges.collect();
         let last = merges.and_then(|merges| merges.into_iter().max());
+        // A row taken again after its merge counts nothing until a new request opens.
         let until = last.map_or(now, |last| last.max(since));
-        let clock = taken.clock(self.row, rests, Vec::new(), until);
-        let since_merge = last.map(|last| now.duration_since(last).into());
-        let parts = TimeParts::of(&clock, since_merge);
-        Some(TimeUsed {
-            given,
-            used: clock.used().into(),
-            parts: Some(parts),
-        })
+        let turned = taken.turned(self.row, rests, Vec::new(), until);
+        Some(TimeUsed::of(given, &turned, last, until))
     }
 }
 
@@ -602,8 +598,15 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             if hold.as_ref().is_some_and(|hold| hold.stops(task, row)) {
                 stood.next = Next::stopped(stood.next);
             }
-            let standing = Standing::of(&stood, &requests, steps, used);
-            let standing = standing.with_helps(tasks.iter().map(Arc::as_ref));
+            let mut standing = Standing::of(&stood, &requests, steps, used);
+            standing = standing.with_helps(tasks.iter().map(Arc::as_ref));
+            standing.late = task.late_answer(row.id()).and_then(|note| {
+                Some(LateAnswer {
+                    part: note.told.late.as_ref()?.part,
+                    text: note.told.text.one_line(),
+                    at: note.at,
+                })
+            });
             rows_told.insert(key, standing.with_look(task, row.id()));
         }
         Ok(Stages {

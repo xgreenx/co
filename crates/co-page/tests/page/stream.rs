@@ -34,9 +34,16 @@ use co_messages::{
     messages::{
         record::{
             Awaited,
+            MessageId,
             Record,
         },
         room::Part,
+    },
+    traffic::{
+        Moves,
+        OpenAsk,
+        TrafficRoute,
+        Waits as Waiting,
     },
     word::Word,
 };
@@ -77,6 +84,7 @@ use co_page::{
         Entry,
         Held,
         Key,
+        OpenMail,
         OpenWork,
         Source,
         Stream,
@@ -431,6 +439,7 @@ struct Company {
     runs: Arc<Kept<RunsRoute>>,
     merges: Arc<Kept<MergesRoute>>,
     mail: Arc<Kept<MailRoute>>,
+    messages: Arc<Kept<TrafficRoute>>,
     waits: Arc<Kept<WaitsRoute>>,
     disk: Arc<Kept<DiskRoute>>,
 }
@@ -453,6 +462,7 @@ impl Company {
         });
         let merges = Kept::of(no_merges());
         let mail = Kept::of(Mail { tasks: Vec::new() });
+        let messages = Kept::of(asked(&[]));
         let waits = Kept::of(Waits::open().waits_with(Vec::new(), None));
         let disk = Kept::of(no_disk());
         let work = Arc::new(OpenWork {
@@ -464,7 +474,11 @@ impl Company {
             staff.clone(),
             runs.clone(),
             merges.clone(),
-            mail.clone(),
+            Arc::new(OpenMail {
+                unread: mail.clone(),
+                messages: messages.clone(),
+                clock: Arc::new(Hands::at(at(0).into())),
+            }),
             waits.clone(),
             disk.clone(),
         ];
@@ -477,6 +491,7 @@ impl Company {
             runs,
             merges,
             mail,
+            messages,
             waits,
             disk,
         }
@@ -531,6 +546,30 @@ fn no_merges() -> Merges {
         merged_more: 0,
         merged_hidden: 0,
     }
+}
+
+/// The open asks: each message by its number, with who owes the answer and how it stands.
+fn asked(asks: &[(u32, &str, Waiting)]) -> Moves {
+    let ask = |&(n, to, state): &(u32, &str, Waiting)| OpenAsk {
+        id: message(n),
+        since: at(4),
+        from: "ada".parse().expect("a name"),
+        to: to.parse().expect("a name"),
+        read: None,
+        review: false,
+        state,
+        task: None,
+    };
+    Moves {
+        asks: asks.iter().map(ask).collect(),
+        older: None,
+        messages: Vec::new(),
+        more: false,
+    }
+}
+
+fn message(n: u32) -> MessageId {
+    format!("M-{n:04}").parse().expect("a message's id")
 }
 
 /// `members`, each at work.
@@ -1236,6 +1275,45 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
         (read.keys(), read.gone),
         (vec![], vec![Key::Mail(task("T-0001"))])
     );
+}
+
+/// Breaks: send the other asks with one that moved; keep one that is answered; or take the two members who owe the answer
+/// to one message for one.
+#[test]
+fn an_ask_that_moves_comes_alone_and_goes_once_it_is_answered() {
+    let ask = |n, to: &str| Key::Ask(message(n), to.parse().expect("a name"));
+    let company = Company::of(&[]);
+    let first = [
+        (1, "bo", Waiting::Waiting),
+        (1, "cy", Waiting::Waiting),
+        (2, "bo", Waiting::Waiting),
+    ];
+    company.messages.is(Ok(asked(&first)));
+    let parked = company.news(Part::Store, |company| {
+        let now = [first[0], (1, "cy", Waiting::Parked), first[2]];
+        company.messages.is(Ok(asked(&now)));
+    });
+    assert_eq!((parked.keys(), parked.gone), (vec![ask(1, "cy")], vec![]));
+
+    let answered = company.news(Part::Store, |company| {
+        company.messages.is(Ok(asked(&[first[0]])))
+    });
+    assert_eq!(
+        (answered.keys(), answered.gone),
+        (vec![], vec![ask(1, "cy"), ask(2, "bo")])
+    );
+}
+
+/// Break: keep both entries of one name, and each look finds the one or the other changed.
+#[test]
+fn two_members_of_one_name_owe_one_answer_without_a_change_at_each_look() {
+    let company = Company::of(&[]);
+    let both = [(1, "bo", Waiting::Waiting), (1, "bo", Waiting::Parked)];
+    company.messages.is(Ok(asked(&both)));
+    let first = company.page.each(None, &[Topic::Mail]);
+    assert_eq!(first.topics[&Topic::Mail].set.len(), 1);
+    let again = company.page.each(Some(&first.held), &[Topic::Mail]);
+    assert_eq!(again.topics, [].into());
 }
 
 /// Breaks: leave out a part, and what it changed shows only once another one moves; send the other items with one; or keep

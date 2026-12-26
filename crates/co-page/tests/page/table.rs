@@ -7,11 +7,13 @@ use co_core::{
     PullRequestRef,
     Refusal,
     RowCancelled,
+    TimePart,
     daemon::Serves,
 };
 use co_fixtures::orders::Orders as _;
 use co_ledger::stages::{
     Ask,
+    LateAnswer,
     Stages,
     StagesRoute,
     Standing,
@@ -24,6 +26,7 @@ use co_messages::{
 use co_page::table::{
     Awaited,
     Awaits,
+    LateLine,
     Plain,
     RequestState,
     Sum,
@@ -105,6 +108,7 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         looker: None,
         helps: Vec::new(),
         for_owner: None,
+        late: None,
         merged: 0,
         requests: requests.collect(),
         drafts: Vec::new(),
@@ -366,6 +370,47 @@ fn a_row_shows_the_stage_it_was_last_known_at() {
     assert_eq!(row.next, Some(text("approves by architect")));
     assert_eq!(table.sum.stages, [(Stage::InReview, 1)].into());
     assert_eq!(table.stages_at, None);
+}
+
+/// A row's answer to why its time ran out stands as a line the page may show. Breaks: hand the answer on as written, so
+/// one that names what the page never shows stands in the table.
+#[test]
+fn a_row_shows_its_late_answer_unless_it_names_what_the_page_never_shows() {
+    let late = |text: &str| -> Option<LateLine> {
+        let desk = Desk::open(BEGAN);
+        let page = &desk.said.page;
+        page.write(
+            "T-0001",
+            "plan.md",
+            &plan(&[
+                "Till | dev-1 | any | 5 | | | | open",
+                "Lamp of T-0008 | dev-1 | any | 8 | | | | open",
+            ]),
+        );
+        let mut till = standing(Stage::Working, "is being written", &[]);
+        till.late = Some(LateAnswer {
+            part: TimePart::Reviews,
+            text: text.to_owned(),
+            at: at(80),
+        });
+        let stages = Stages {
+            rows: [("T-0001/Till".parse().expect("a key"), till)].into(),
+            before: [].into(),
+            failed: None,
+            at: Some(at(90)),
+        };
+        let table = desk.table(Ok(stages));
+        assert_eq!(table.hidden, 1);
+        table.epics[0].rows[0].facts.late.clone()
+    };
+
+    let shown = LateLine {
+        part: TimePart::Reviews,
+        text: text("two rounds of review"),
+        at: at(80),
+    };
+    assert_eq!(late("two rounds of review"), Some(shown));
+    assert_eq!(late("waited on T-0008"), None);
 }
 
 /// Break: refuse the table where the stages are refused.
