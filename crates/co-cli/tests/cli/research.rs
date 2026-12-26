@@ -52,7 +52,7 @@ question = [{ name = "owner", text = "Who owns the fact?", card = "cards/archite
 
 /// A claude that keeps its arguments, judges an answer that it is given as a hit, and answers anything else.
 const CLAUDE: &str = r#"#!/bin/sh
-printf '%s\n' "$@" >> "$HOME/argv"
+printf '%s\n' "$@" > "$HOME/argv/$$"
 answer='a guard'
 grep -q '^You judge one answer' && answer='{\"mark\": \"hit\", \"false_alarms\": [], \"quotes\": [\"a guard\"]}'
 printf '{"type":"result","is_error":false,"result":"%s","modelUsage":{},"total_cost_usd":0.5}' "$answer"
@@ -125,6 +125,13 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     checkout.commit_paths(&["."], "cards");
     checkout.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     fs::write(&card, "a card that nobody merged")?;
+    let argv = home.join("argv");
+    fs::create_dir(&argv)?;
+    let started = || -> Outcome<Vec<String>> {
+        let each = fs::read_dir(&argv)?;
+        each.map(|file| Ok(fs::read_to_string(file?.path())?))
+            .collect()
+    };
     fs::create_dir(home.join("bin"))?;
     home.join("bin/claude").script(CLAUDE)?;
     desk.co(&["new", "wallet"])?;
@@ -163,7 +170,7 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     assert!(refused.contains("The manager says yes first"), "{refused}");
     let line = "`co research agree wallet --dollars 39`";
     assert!(refused.contains(line), "{refused}");
-    assert!(!home.join("argv").exists());
+    assert_eq!(started()?.len(), 0);
 
     // A file that a member writes is no yes, and neither is one to another round.
     fs::write(
@@ -172,7 +179,7 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
     )?;
     desk.agrees(2, 39)?;
     assert!(run()?.is_err());
-    assert!(!home.join("argv").exists());
+    assert_eq!(started()?.len(), 0);
 
     desk.agrees(1, 39)?;
     let told = run()??;
@@ -186,12 +193,11 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_its_table() -> Outcome
         let answer = desk.wallet().join(format!("round-1/answers/{number}.md"));
         assert_eq!(fs::read_to_string(answer)?, "a guard");
     }
-    let argv = fs::read_to_string(home.join("argv"))?;
-    assert_eq!(
-        argv.matches("--system-prompt\nYou design.\n").count(),
-        20,
-        "{argv}"
-    );
+    let started = started()?;
+    let agents = started
+        .iter()
+        .filter(|argv| argv.contains("--system-prompt\nYou design.\n"));
+    assert_eq!(agents.count(), 20, "{started:?}");
     Ok(())
 }
 
