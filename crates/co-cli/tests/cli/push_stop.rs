@@ -1,6 +1,7 @@
 //! The owner's stop on a push, as `co git` asks it: a push of a request or of a member's one row that the owner's
 //! stop holds is refused; one it lets go on, one it cannot place, and every other git command go.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -27,6 +28,9 @@ const REQUEST: &str = "https://github.com/ada/engine/pull/7";
 
 /// The request of the branch `spare`, linked for no row.
 const SPARE: &str = "https://github.com/ada/engine/pull/8";
+
+/// A request that grace links in the tests that need one of hers.
+const OWN: &str = "https://github.com/ada/engine/pull/11";
 
 /// The request of the branch `brakes`, which one test links for `Brakes`.
 const BRAKES: &str = "https://github.com/ada/engine/pull/9";
@@ -132,11 +136,16 @@ impl Case {
 
     /// The owner stops all work but the rows `except` of the task.
     fn holds_but(&self, except: &[&str]) {
+        self.holds(except.iter().map(|row| format!("{}/{row}", self.task)).collect());
+    }
+
+    /// The owner stops all work but `except`.
+    fn holds(&self, except: BTreeSet<String>) {
         self.staff(Change::Held {
             at: at(),
             entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
             words: "stop all work but these".to_owned(),
-            except: except.iter().map(|row| format!("{}/{row}", self.task)).collect(),
+            except: except.into(),
         });
     }
 
@@ -217,28 +226,56 @@ fn a_push_is_refused_while_gh_s_login_is_closed() {
     assert!(refused.contains("nothing was sent"), "{refused}");
 }
 
-/// Break: let a push go where the question ends with an error.
+/// A gh that fails, and leaves the file `asked` beside itself.
+const FAILS: &str = "#!/bin/sh\ntouch \"$0.asked\"\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
+
+/// Breaks: let it go where a request of the pusher is held, or its one row; or refuse whoever has neither.
 #[test]
-fn a_push_is_refused_where_github_answers_with_an_error() {
+fn an_error_of_github_refuses_the_push_of_a_member_whose_own_work_is_held() {
     let case = Case::new();
-    let gh = "#!/bin/sh\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
-    case.path("bin/gh").script(gh).expect("a gh that fails");
-    assert_eq!(
-        case.goes("grace", &["push", "origin", "lights"]),
-        "",
-        "nothing is stopped"
-    );
+    case.path("bin/gh").script(FAILS).expect("a gh that fails");
     case.holds_but(&["Brakes"]);
-    let refused = case.refused("grace", &["push", "origin", "lights"]);
-    for part in ["nothing was sent", "could not be asked", "HTTP 500", "`git push` again"] {
-        assert!(refused.contains(part), "{refused}");
+    let push = ["push", "origin", "lights"];
+    let row = format!("your one open row, Lights of {}", case.task);
+    let said = case.goes("ada", &push);
+    assert!(said.contains("the stop is not asked, so the push goes"), "{said}");
+    case.folder
+        .append(&case.task, &session("local_ada"), linked(OWN), None)
+        .expect("a link");
+    for (name, own) in [("ada", OWN), ("grace", &row)] {
+        let refused = case.refused(name, &push);
+        for part in [
+            "nothing was sent",
+            own,
+            "could not be asked",
+            "HTTP 500",
+            "`git push` again",
+        ] {
+            assert!(refused.contains(part), "{part}: {refused}");
+        }
     }
+}
+
+/// Break: ask GitHub where the stop holds nothing that the push can be for.
+#[test]
+fn github_is_not_asked_where_nothing_there_is_held() {
+    let case = Case::new();
+    case.path("bin/gh").script(FAILS).expect("a gh that fails");
+    let push = ["push", "origin", "lights"];
+    assert_eq!(case.goes("grace", &push), "", "nothing is stopped");
+    case.holds(BTreeSet::from([case.task.clone()]));
+    assert_eq!(case.goes("grace", &push), "");
+    assert!(!case.path("bin/gh.asked").exists());
 }
 
 /// Break: refuse a push for an answer that is only late.
 #[test]
 fn a_push_goes_where_the_answer_takes_too_long() {
     let case = Case::new();
+    let grace = session("local_grace");
+    case.folder
+        .append(&case.task, &grace, linked(OWN), None)
+        .expect("a link");
     case.holds_but(&["Brakes"]);
     case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
     let stand_in = StandIn {
