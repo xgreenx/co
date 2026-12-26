@@ -50,7 +50,6 @@ use crate::cmd::doers::CompanyDoers;
 use crate::cmd::settings::head::HeadCheck;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
-use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
 
 /// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
