@@ -8,7 +8,7 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Env, Globs, Repo, RunError, Sha};
 
 use crate::Place;
-use crate::names::{Name, NameKind, Names, parts};
+use crate::names::{Name, NameKind, Names, TooMany, parts};
 use crate::texts::Files;
 
 /// How long one git may take.
@@ -17,6 +17,8 @@ const GIT: Duration = Duration::from_secs(30);
 const PASSED_OVER: [&str; 5] = ["*.rs", "*.json", "*.jsonc", "*.lock", "*Cargo.toml"];
 /// The settings: they hold fields and words, and no command.
 const SETTINGS: &str = ".toml";
+/// The most bytes that the commands and options looked for take: one git gets them all in its arguments.
+const SOUGHT: usize = 256 * 1024;
 /// How many characters of a line that uses a name are told.
 const SHOWN: usize = 120;
 
@@ -44,6 +46,15 @@ pub struct Uses<'u> {
     pub beside: &'u [Beside],
     /// The files that tell what was, such as a list of changes: a name stands there rightly.
     pub past: &'u Globs,
+}
+
+/// What is found of the names that a change takes away or alters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Those that are used, in the order of the names.
+    pub used: Vec<Used>,
+    /// Whether the commands are too many to follow: then no command and no option is looked for.
+    pub too_many_commands: bool,
 }
 
 /// A name that a change takes away or alters, and that is used.
@@ -107,8 +118,8 @@ struct Sought<'n> {
 }
 
 impl Uses<'_> {
-    /// Each name that the change takes away or alters and that is used, in the order of the names.
-    pub fn found(&self, runner: &dyn CommandRunner) -> Result<Vec<Used>, RunError> {
+    /// Each name that the change takes away or alters and that is used.
+    pub fn found(&self, runner: &dyn CommandRunner) -> Result<Found, RunError> {
         let own = Repository {
             folder: self.clone,
             runner,
@@ -148,28 +159,24 @@ impl Uses<'_> {
                 }
             }
         }
-        let (before, after) = (before.commands(), after.commands());
-        let sought = altered.into_iter().filter_map(|(name, gone, at)| {
-            let (writes, with) = match name.kind {
-                // A word of one part, such as `base`, stands in every file.
-                NameKind::Field | NameKind::Word if parts(&name.text).len() < 2 => return None,
-                NameKind::Field | NameKind::Word => (BTreeSet::from([name.text.clone()]), BTreeSet::new()),
-                // The code of a command that moved to another type is the same command.
-                NameKind::Command => (before.commands(name, gone.then_some(&after))?, BTreeSet::new()),
-                NameKind::Option => {
-                    let with = before.option(name, gone.then_some(&after))?;
-                    (BTreeSet::from([name.text.clone()]), with)
-                }
-            };
-            Some(Sought {
-                name,
-                gone,
-                at,
-                writes,
-                with,
-            })
+        let (commands, plain): (Vec<_>, Vec<_>) = altered.into_iter().partition(|(name, ..)| of_commands(name.kind));
+        // A word of one part, such as `base`, stands in every file.
+        let plain = plain.into_iter().filter(|(name, ..)| parts(&name.text).len() > 1);
+        let plain = plain.map(|(name, gone, at)| Sought {
+            name,
+            gone,
+            at,
+            writes: BTreeSet::from([name.text.clone()]),
+            with: BTreeSet::new(),
         });
-        self.search(&sought.collect::<Vec<_>>(), runner)
+        let commands = Sought::of_commands(&commands, &before, &after);
+        let too_many_commands = commands.is_err();
+        let mut sought: Vec<_> = commands.unwrap_or_default().into_iter().chain(plain).collect();
+        sought.sort_by_key(|one| one.name);
+        Ok(Found {
+            used: self.search(&sought, runner)?,
+            too_many_commands,
+        })
     }
 
     /// The files of code that the change touches, tests aside.
@@ -245,7 +252,40 @@ impl Uses<'_> {
     }
 }
 
-impl Sought<'_> {
+impl<'n> Sought<'n> {
+    /// Those of the commands and options `altered`, each with whether it is gone and where it is declared: what is left of
+    /// it, by the files `before` and `after` the change that declare commands.
+    fn of_commands(
+        altered: &[(&'n Name, bool, &'n Place)],
+        before: &Names,
+        after: &Names,
+    ) -> Result<Vec<Sought<'n>>, TooMany> {
+        let (before, after) = (before.commands()?, after.commands()?);
+        let mut left = SOUGHT;
+        let mut sought = Vec::new();
+        for &(name, gone, at) in altered {
+            // The code of a command that moved to another type is the same command.
+            let after = gone.then_some(&after);
+            let found = match name.kind {
+                NameKind::Command => before.commands(name, after).map(|writes| (writes, BTreeSet::new())),
+                _ => before
+                    .option(name, after)
+                    .map(|with| (BTreeSet::from([name.text.clone()]), with)),
+            };
+            let Some((writes, with)) = found else { continue };
+            let takes = writes.iter().chain(&with).map(String::len).sum();
+            left = left.checked_sub(takes).ok_or(TooMany)?;
+            sought.push(Sought {
+                name,
+                gone,
+                at,
+                writes,
+                with,
+            });
+        }
+        Ok(sought)
+    }
+
     /// Whether the line `text` of `file` uses it.
     fn stands_in(&self, file: &str, text: &str) -> bool {
         let of_commands = matches!(self.name.kind, NameKind::Command | NameKind::Option);

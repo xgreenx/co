@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Source, Step, Trace, Used, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Found, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
 use co_core::{
     Build, Command as Run, CommandRunner as _, GitDir, Globs, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha,
     ShortSha as _, System,
@@ -152,7 +152,7 @@ impl Callers for InClone {
     }
 
     /// Nothing is asked about the names of a change that git can't tell, and the log says why.
-    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Vec<Used>> {
+    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Found> {
         if pr.repo != self.here.repo {
             return None;
         }

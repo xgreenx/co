@@ -1,6 +1,6 @@
 //! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
-use co_callers::{Answer, Changed, Entry, Kind, NameKind, Place, Reaches, Source, Step, Use, Used, Way};
+use co_callers::{Answer, Changed, Entry, Found, Kind, NameKind, Place, Reaches, Source, Step, Use, Used, Way};
 use co_core::{Globs, PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
@@ -55,14 +55,14 @@ card = "cards/developer.md:4"
 
 /// Tells the same uses of names for every change, and follows none.
 #[derive(Debug)]
-struct Names(Vec<Used>);
+struct Names(Found);
 
 impl Callers for Names {
     fn reaches(&self, _: &PullRequestRef, _: &Sha) -> Option<Answer> {
         None
     }
 
-    fn uses(&self, _: &PullRequestRef, _: &Sha, past: &Globs) -> Option<Vec<Used>> {
+    fn uses(&self, _: &PullRequestRef, _: &Sha, past: &Globs) -> Option<Found> {
         assert!(past.holds("history.md"));
         Some(self.0.clone())
     }
@@ -96,7 +96,7 @@ impl Callers for Index {
         Some(self.0.clone())
     }
 
-    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Vec<Used>> {
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
         None
     }
 }
@@ -245,17 +245,27 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
 }
 
 /// Breaks: ask about an altered name before one that is gone; leave out where it is used, or how many are not asked about;
-/// or ask again at a later head, where the name's line is another one, what was answered.
+/// ask again at a later head, where the name's line is another one, what was answered; or keep it back that no command is
+/// looked for.
 #[test]
 fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcome {
     let mut case = Case::of_ways()?;
     case.set("questions.toml", USES)?;
-    let names = Names(vec![
-        used("--all", 3, false, 1),
-        used("--foo", 9, true, 5),
-        used("--ink", 12, false, 1),
-    ]);
-    let said = case.follow(&names, None)?;
+    let names = |used, too_many_commands| {
+        Names(Found {
+            used,
+            too_many_commands,
+        })
+    };
+    let all = names(
+        vec![
+            used("--all", 3, false, 1),
+            used("--foo", 9, true, 5),
+            used("--ink", 12, false, 1),
+        ],
+        false,
+    );
+    let said = case.follow(&all, None)?;
     assert_eq!(
         places(&said),
         [
@@ -264,13 +274,17 @@ fn the_author_is_asked_about_each_name_that_is_used_outside_the_code() -> Outcom
             "2. the option `--all` (src/args.rs:3) is altered, and used in run.sh:1: mended",
         ]
     );
-    assert!(said.contains("1 more names of the change are used"), "{said}");
+    let untold = "commands and options is not asked";
+    assert!(
+        said.contains("1 more names of the change are used") && !said.contains(untold),
+        "{said}"
+    );
 
     let answer = r#"{"answers": [{"set": "uses", "place": 1, "question": "mended", "cannot": "The scripts go."}]}"#;
-    case.follow(&names, Some(answer))?;
+    case.follow(&all, Some(answer))?;
     case.push(LATER, FILE);
-    let said = case.follow(&Names(vec![used("--foo", 14, true, 4)]), None)?;
-    assert!(said.contains("is answered"), "{said}");
+    let said = case.follow(&names(vec![used("--foo", 14, true, 4)], true), None)?;
+    assert!(said.contains("is answered") && said.contains(untold), "{said}");
     Ok(())
 }
 

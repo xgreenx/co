@@ -112,6 +112,16 @@ pub(crate) struct Names {
     types: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// The most bytes that the ways down to the types of all programs take: each way on which a type is met is one, so types
+/// that hold each other many times over have no end of them.
+const MOST: usize = 4 * 1024 * 1024;
+/// The most types below each other.
+const DEEPEST: usize = 64;
+
+/// The commands of the programs are more than are followed.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TooMany;
+
 /// The traits that make a name one from outside, as a derive names them.
 const DERIVES: [&str; 5] = ["Deserialize", "Args", "Parser", "Subcommand", "ValueEnum"];
 
@@ -198,16 +208,17 @@ impl Names {
     }
 
     /// The commands that these types make, from the types down that clap's `Parser` reads.
-    pub(crate) fn commands(&self) -> Commands<'_> {
+    pub(crate) fn commands(&self) -> Result<Commands<'_>, TooMany> {
         let mut commands = Commands {
             names: self,
             of: BTreeMap::new(),
             programs: BTreeMap::new(),
+            left: MOST,
         };
         for (of, program) in &self.programs {
-            commands.follow(of, &[], program, &mut Vec::new());
+            commands.follow(of, &[], program, &mut Vec::new())?;
         }
-        commands
+        Ok(commands)
     }
 }
 
@@ -219,31 +230,40 @@ pub(crate) struct Commands<'n> {
     of: BTreeMap<Type, BTreeSet<Vec<String>>>,
     /// The program that each stands in.
     programs: BTreeMap<Type, &'n str>,
+    /// How many bytes the ways still to come may take.
+    left: usize,
 }
 
 impl<'n> Commands<'n> {
     /// Takes in what stands below the type `of`, whose commands begin with `words`; `above` are the types on the way down
     /// to it, none of which is followed again.
-    fn follow(&mut self, of: &Type, words: &[String], program: &'n str, above: &mut Vec<Type>) {
+    fn follow(&mut self, of: &Type, words: &[String], program: &'n str, above: &mut Vec<Type>) -> Result<(), TooMany> {
+        let takes = words.iter().map(|word| size_of::<String>() + word.len());
+        let takes = size_of::<Vec<String>>() + takes.sum::<usize>();
+        self.left = self.left.checked_sub(takes).ok_or(TooMany)?;
         if above.contains(of) || !self.of.entry(of.clone()).or_default().insert(words.to_vec()) {
-            return;
+            return Ok(());
+        }
+        if above.len() == DEEPEST {
+            return Err(TooMany);
         }
         self.programs.insert(of.clone(), program);
         above.push(of.clone());
         let names = self.names;
         for held in names.takes.get(of).into_iter().flatten() {
             for inner in names.meant(held, &of.file) {
-                self.follow(&inner, words, program, above);
+                self.follow(&inner, words, program, above)?;
             }
         }
         for listed in names.lists.get(of).into_iter().flatten() {
             let below: Vec<String> = words.iter().chain(&listed.word).cloned().collect();
-            self.follow(&listed.own, &below, program, above);
+            self.follow(&listed.own, &below, program, above)?;
             for inner in listed.holds.iter().flat_map(|held| names.meant(held, &of.file)) {
-                self.follow(&inner, &below, program, above);
+                self.follow(&inner, &below, program, above)?;
             }
         }
         above.pop();
+        Ok(())
     }
 
     /// The words of each command that the type `of` holds the arguments or the commands of.
@@ -258,7 +278,7 @@ impl<'n> Commands<'n> {
         let same =
             |other: &&Name| other.kind == name.kind && other.text == name.text && self.program(&other.of) == program;
         let mut all = self.names.names.keys().filter(same);
-        all.any(|other| self.words(&other.of).any(|here| here == words))
+        all.any(|other| self.of.get(&other.of).is_some_and(|here| here.contains(words)))
     }
 
     /// How the command `name` is written, with the words before it, but where `after` still has it; none where nothing is

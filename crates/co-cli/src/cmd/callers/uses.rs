@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use co_callers::{Beside, Used, Uses};
+use co_callers::{Beside, Found, Uses};
 use co_core::{Build, Globs, Refusal, Repo, Sha, System};
 use co_github::{Mirror, Mirrors};
 use co_ledger::Projects;
@@ -57,7 +57,7 @@ impl Neighbours {
     }
 
     /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`.
-    pub(crate) fn uses(&self, clone: &Path, (base, head): (&Sha, &Sha), past: &Globs) -> Result<Vec<Used>, Refusal> {
+    pub(crate) fn uses(&self, clone: &Path, (base, head): (&Sha, &Sha), past: &Globs) -> Result<Found, Refusal> {
         let uses = Uses {
             clone,
             base,
@@ -75,10 +75,15 @@ impl UsesArgs {
         let (base, head) = here.ends(&self.head, self.since.as_deref())?;
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours = Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
-        let mut used = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
+        let Found {
+            mut used,
+            too_many_commands,
+        } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
-        if used.is_empty() {
+        if too_many_commands {
+            text.push_str("Not looked for: the commands and the options, which are too many to follow.\n");
+        } else if used.is_empty() {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
             );

@@ -153,11 +153,12 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.followed = Some(followed);
         }
         if let Some(uses) = questions.uses()
-            && let Some(used) = self.at.callers.uses(self.at.pr, self.at.sha, &uses.past)
+            && let Some(found) = self.at.callers.uses(self.at.pr, self.at.sha, &uses.past)
         {
-            let (points, past) = AskedUse::asked(&used, uses);
+            let (points, past) = AskedUse::asked(&found.used, uses);
             asked.points.extend(points);
             asked.unasked_uses = past;
+            asked.too_many_commands = found.too_many_commands;
         }
         asked.scopes = Some(InScope::of(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
@@ -732,6 +733,12 @@ impl fmt::Display for AskedOfAuthor<'_> {
                 f,
                 "{} more names of the change are used outside the code: `co callers uses` tells them.",
                 self.head.unasked_uses
+            )?;
+        }
+        if self.head.too_many_commands {
+            writeln!(
+                f,
+                "who uses the change's commands and options is not asked: they are too many to follow."
             )?;
         }
         if self.questions.traces().is_some() {

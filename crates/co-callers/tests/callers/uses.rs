@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use co_callers::{Beside, Used, Uses};
+use co_callers::{Beside, Found, Used, Uses};
 use co_core::{Globs, Sha, System};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
@@ -102,6 +102,12 @@ impl Shop {
     }
 
     fn found(&self, head: &Sha) -> Vec<Used> {
+        let found = self.all(head);
+        assert!(!found.too_many_commands);
+        found.used
+    }
+
+    fn all(&self, head: &Sha) -> Found {
         let beside = Beside {
             repo: "ada/scripts".parse().expect("a repository"),
             git_dir: self.beside.path().join(".git"),
@@ -347,4 +353,42 @@ fn a_command_may_hold_a_type_of_its_own_name() {
         used.iter().map(Shop::line).collect::<Vec<_>>(),
         ["--dry-run gone: run.sh:1"]
     );
+}
+
+/// The program `till` with `deep` types of `wide` commands, each of which holds the next type; the innermost has `count`
+/// commands that begin with `last`.
+fn nested(deep: usize, wide: usize, last: &str, count: usize) -> String {
+    let mut code = "#[derive(Parser)]\n#[command(name = \"till\")]\nstruct Cli {\n    #[command(subcommand)]\n    \
+                    command: List0,\n}\n"
+        .to_owned();
+    for at in 0..=deep {
+        let commands: String = if at < deep {
+            (0..wide).map(|one| format!("    Go{one}(List{}),\n", at + 1)).collect()
+        } else {
+            (0..count).map(|one| format!("    {last}{one},\n")).collect()
+        };
+        code += &format!("#[derive(Subcommand)]\nenum List{at} {{\n{commands}}}\n");
+    }
+    code
+}
+
+/// Breaks, each in turn: follow every way down, however many there are; go down without an end; write every way of every
+/// name that goes; or tell no field where the commands are too many.
+#[test]
+fn commands_that_are_too_many_are_told_as_not_looked_for() {
+    let field = |name: &str| format!("#[derive(Deserialize)]\nstruct Shelf {{\n    {name}: u32,\n}}\n");
+    // A quarter of a million ways, one deep way, and more text than one git takes.
+    for (deep, wide, count) in [(5, 12, 1), (100, 1, 1), (1, 200, 200)] {
+        let shop = Shop::new();
+        let code = |last: &str, name: &str| nested(deep, wide, last, count) + &field(name);
+        let file = "crates/till/src/main.rs";
+        write(shop.own.path(), file, &code("Old", "row_below"));
+        let base = commit(shop.own.path());
+        let shop = Shop { base, ..shop };
+        write(shop.own.path(), file, &code("New", "row_above"));
+        let found = shop.all(&commit(shop.own.path()));
+        assert!(found.too_many_commands, "{deep} types of {wide} commands");
+        let told: Vec<_> = found.used.iter().map(Shop::line).collect();
+        assert_eq!(told, [both_set("row_below gone", 6, 2)]);
+    }
 }

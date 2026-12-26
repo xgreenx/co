@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use co_callers::{Answer, Changed, Kind, Reaches, Used, Way};
+use co_callers::{Answer, Changed, Found, Kind, Reaches, Way};
 use co_core::{Globs, PullRequestRef, Sha};
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ pub trait Callers: fmt::Debug {
 
     /// The names of the change of `pr` at `head` that are used outside the code, but for the files that `past` names; none
     /// where nobody can look here.
-    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Vec<Used>>;
+    fn uses(&self, pr: &PullRequestRef, head: &Sha, past: &Globs) -> Option<Found>;
 }
 
 /// Follows no change: the command has no clone of the repository.
@@ -35,7 +35,7 @@ impl Callers for NoCallers {
         None
     }
 
-    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Vec<Used>> {
+    fn uses(&self, _: &PullRequestRef, _: &Sha, _: &Globs) -> Option<Found> {
         None
     }
 }

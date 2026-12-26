@@ -6,6 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::Not;
 
 use co_core::{At, PullRequestRef, RoleKey, Sha, checked_text};
 use co_ledger::LogError;
@@ -182,6 +183,9 @@ struct AskedHere {
     /// How many names that are used outside the code nobody is asked about, past the settings' number.
     #[serde(default, skip_serializing_if = "is_none")]
     unasked_uses: usize,
+    /// Whether the change's commands and options are too many to look for.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    too_many_commands: bool,
 }
 
 /// Whether nothing is left out.
@@ -544,6 +548,7 @@ impl AnswerLog {
             unread: asked.unread.clone(),
             followed: asked.followed.clone(),
             unasked_uses: asked.unasked_uses,
+            too_many_commands: asked.too_many_commands,
             marked: self.stricter().is_some(),
         })
     }
@@ -610,6 +615,8 @@ struct AskedHead {
     followed: Option<Followed>,
     /// How many names that are used outside the code nobody is asked about.
     unasked_uses: usize,
+    /// Whether its commands and options are too many to look for.
+    too_many_commands: bool,
     /// Whether the author said which functions got stricter.
     marked: bool,
 }
