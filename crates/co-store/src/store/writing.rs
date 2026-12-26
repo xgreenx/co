@@ -31,6 +31,7 @@ use co_core::{
     CommandRunner,
     Fold as _,
     RunError,
+    company::remote,
 };
 use co_sys::FileLock;
 
@@ -88,6 +89,9 @@ const OWNED: [(&str, Kept); 10] = [
     ("*/threads/*", Kept::Appended),
     ("*/meetings.md", Kept::Rewritten),
 ];
+
+/// The lock of the store's start, in the main checkout's git folder.
+pub(crate) const START: &str = "co-store-start.lock";
 
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
@@ -512,7 +516,8 @@ impl Store {
         Ok(())
     }
 
-    /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
+    /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none or the company
+    /// has no remote. The work tree is made
     /// under the checkout's start lock, so two writers of a new clone make it once. Nothing is made where this store may
     /// not write.
     pub fn start(&self) -> Result<(), StoreError> {
@@ -535,12 +540,13 @@ impl Store {
             return Ok(());
         }
         let main = self.checkout();
-        if !self
-            .git_in(&main)
-            .run(&["ls-remote", "origin", HEADS], None)?
-            .trim()
-            .is_empty()
-        {
+        let at_origin = remote()
+            && !self
+                .git_in(&main)
+                .run(&["ls-remote", "origin", HEADS], None)?
+                .trim()
+                .is_empty();
+        if at_origin {
             self.git_in(&main)
                 .run(&["fetch", "-q", "origin", &format!("{HEADS}:{SEEN}")], None)?;
             self.make_tree(Remake::Yes)?;
@@ -575,7 +581,7 @@ impl Store {
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
     fn start_lock(&self) -> Result<FileLock, StoreError> {
-        let path = self.common_dir()?.join("co-store-start.lock");
+        let path = self.common_dir()?.join(START);
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 

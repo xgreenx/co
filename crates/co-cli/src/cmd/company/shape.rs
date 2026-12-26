@@ -14,6 +14,7 @@ use clap::{
 };
 use co_core::{
     ARCHITECT,
+    ChangeName,
     PullRequestRef,
     Refusal,
     ShapeAsked,
@@ -217,7 +218,7 @@ impl Command for ShapeArgs {
                 }
                 let asked = ShapeAsked {
                     row: posed.row,
-                    pr: ask.code.clone(),
+                    pr: ask.code.clone().map(ChangeName::from),
                     seconds,
                     answer: answered.ok().map(|answer| answer.text),
                 };

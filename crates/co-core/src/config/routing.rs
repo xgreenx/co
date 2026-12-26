@@ -164,6 +164,11 @@ impl Designs {
         format!("{}{name}/design.md", Designs::FOLDER)
     }
 
+    /// The file beside it that lists the rows into which the design named `name` splits its own.
+    pub fn rows(name: &str) -> String {
+        format!("{}{name}/rows.md", Designs::FOLDER)
+    }
+
     /// Whether `files` of a request in `repo` are designs and nothing else.
     pub fn hold(&self, repo: &Repo, files: &[String]) -> bool {
         let is_design = |file: &String| file.starts_with(Designs::FOLDER);

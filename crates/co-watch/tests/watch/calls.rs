@@ -582,7 +582,7 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(draft);
     for role in ["architect", "developer"] {
         let seat = PrTagged {
-            url: pull(URL),
+            url: pull(URL).into(),
             importance: format!("design:{role}"),
             groups: vec![vec![role.to_owned()]],
             holds: ScopePlaces::default(),
@@ -692,7 +692,7 @@ fn who_opened_a_request_says_whether_it_is_from_outside_and_not_the_name_alone()
         let mut seats = Seats::of(READY);
         let url = URL.replace("/pull/9", "/pull/10");
         let linked = PrLinked {
-            url: pull(&url),
+            url: pull(&url).into(),
             author: WATCHER.to_owned(),
         };
         seats.write(WATCHER, linked);
@@ -1115,7 +1115,7 @@ fn who_works_on_the_requests_row_is_not_called_for_it() {
         .desk
         .plan(&[("Menu the menu", "dry-developer, dry-peer", "open")]);
     let row = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     };
@@ -1143,7 +1143,7 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
         changes: String::new(),
         because: None,
         back: Some("Another row comes first.".to_owned()),
-        handed_on: BTreeMap::from([(pull(URL), "dry-peer".to_owned())]),
+        handed_on: BTreeMap::from([(pull(URL).into(), "dry-peer".to_owned())]),
     };
     seats.write(AUTHOR, left);
     seats.write(FIRST, linked(URL));
@@ -1258,7 +1258,7 @@ fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
 fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
     let closed = |seats: &mut Seats| {
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Closed,
         };
         seats.write(MANAGER, settled);
@@ -1669,7 +1669,7 @@ fn a_repair_goes_first_to_who_read_the_merged_request() {
         seats.second("dry-second", Presence::Idle);
         seats.verdict(SECOND, "developer", Decision::Approve);
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         };
         seats.write(MANAGER, settled);
@@ -1677,8 +1677,8 @@ fn a_repair_goes_first_to_who_read_the_merged_request() {
         let tenth = URL.replace("/pull/9", "/pull/10");
         seats.requests(10..=10);
         let mend = PrMends {
-            url: pull(&tenth),
-            mends: pull(URL),
+            url: pull(&tenth).into(),
+            mends: pull(URL).into(),
         };
         seats.write(AUTHOR, mend);
 
@@ -1707,15 +1707,15 @@ fn a_repair_by_another_member_goes_first_to_the_reader_and_not_to_the_merged_req
     seats.verdict(SECOND, "developer", Decision::Approve);
     seats.verdict(AUTHOR, "developer", Decision::Approve);
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     seats.write(MANAGER, settled);
     let tenth = URL.replace("/pull/9", "/pull/10");
     seats.requests_of(FIRST, 10..=10);
     let mend = PrMends {
-        url: pull(&tenth),
-        mends: pull(URL),
+        url: pull(&tenth).into(),
+        mends: pull(URL).into(),
     };
     seats.write(FIRST, mend);
 

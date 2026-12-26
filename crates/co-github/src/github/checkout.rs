@@ -13,6 +13,10 @@ use co_core::{
     ORIGIN_MAIN,
     RunError,
     Sha,
+    company::{
+        main_ref,
+        remote,
+    },
 };
 
 use crate::github::{
@@ -122,7 +126,7 @@ impl Git {
             return Ok(PinState::Unknown);
         }
         let held = At { git: self, cwd }
-            .holds(ORIGIN_MAIN, commit.as_str())
+            .holds(main_ref(), commit.as_str())
             .map_err(|source| GitHubError::Run {
                 command: format!("git merge-base in {}", cwd.display()),
                 source,
@@ -164,11 +168,11 @@ impl GitReads for Git {
         })
     }
 
-    /// Checked in the clone, then once more after fetching main, so a commit merged since the last fetch counts and a
+    /// Checked in the clone, then, in a company with a remote, once more after fetching main, so a commit merged since the last fetch counts and a
     /// branch head never does.
     fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
         let state = self.pin_once(cwd, commit)?;
-        if state == PinState::Merged {
+        if state == PinState::Merged || !remote() {
             return Ok(state);
         }
         // git moves origin/main at this fetch too, by the clone's own settings.

@@ -25,6 +25,7 @@ pub(crate) struct Git<'a> {
     cwd: &'a Path,
     held: Option<File>,
     env: Option<Env>,
+    deadline: Duration,
 }
 
 impl<'a> Git<'a> {
@@ -35,7 +36,13 @@ impl<'a> Git<'a> {
             cwd,
             held: None,
             env: None,
+            deadline: DEADLINE,
         }
+    }
+
+    /// Each git run for `deadline` at most.
+    pub(crate) fn within(self, deadline: Duration) -> Git<'a> {
+        Git { deadline, ..self }
     }
 
     /// Each git holding the store lock `held`, so the lock outlives a writer killed while that git runs.
@@ -105,9 +112,9 @@ impl<'a> Git<'a> {
                     "--pathspec-from-file=-".to_owned(),
                     "--pathspec-file-nul".to_owned(),
                 ]);
-                Command::new(argv, DEADLINE).input(paths.join("\0"))
+                Command::new(argv, self.deadline).input(paths.join("\0"))
             }
-            None => Command::new(argv, DEADLINE),
+            None => Command::new(argv, self.deadline),
         };
         let env = self
             .env

@@ -16,6 +16,7 @@ use co_github::{
     RunEvent,
 };
 use co_run::{
+    Host,
     HostedEnd,
     Lane,
     Place,
@@ -64,7 +65,8 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let lanes = format!(
             "programs = [\"cargo test\"]\n[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\
-             [leaves.hosted.\"{REPO}\"]\nstarts = [\"BOX\"]\nbranch = \"macos/\"\njobs = [\"{FIRST}\"]\n"
+             [leaves.hosted.\"{REPO}\"]\nstarts = [\"BOX\"]\nbranch = \"macos/\"\njobs = [\"{FIRST}\"]\n\
+             [leaves.whole.\"{REPO}\"]\nbranch = \"linux/\"\ntests = \"Tests\"\n"
         );
         fs::write(folder.path().join("lanes.toml"), lanes).expect("the settings");
         let runs = Runs::at(folder.path().join("runs")).expect("the queue");
@@ -73,7 +75,20 @@ impl Desk {
 
     /// A run that pushed `commit`, and the file by which it hears.
     fn pushed(&self, commit: &Sha) -> (Place, PathBuf) {
-        let what = What {
+        self.added(commit, Desk::named())
+    }
+
+    /// `what`, which pushed `commit`, and the file by which it hears.
+    fn added(&self, commit: &Sha, what: What) -> (Place, PathBuf) {
+        let place = self.runs.add(what, Timestamp::now().into());
+        let place = place.expect("a place");
+        let news = self.runs.hears_of(commit, place.id());
+        (place, news.expect("the file"))
+    }
+
+    /// A run of tests by their name.
+    fn named() -> What {
+        What {
             owner: "local_ada".to_owned(),
             task: None,
             row: None,
@@ -91,11 +106,8 @@ impl Desk {
             public: true,
             part: None,
             in_turn: None,
-        };
-        let place = self.runs.add(what, Timestamp::now().into());
-        let place = place.expect("a place");
-        let news = self.runs.hears_of(commit, place.id());
-        (place, news.expect("the file"))
+            github: None,
+        }
     }
 
     /// A pass of a daemon that has just started and reads `case`'s GitHub.
@@ -292,4 +304,55 @@ fn the_end_of_a_workflow_run_has_the_duty_look() {
     };
     assert!(in_days(6) && !in_days(8));
     desk.runs.leaves(place);
+}
+
+/// Breaks: end the run with the first job; tell an end for each job; or say that all is well where a job failed beside its
+/// tests.
+#[test]
+fn a_whole_run_has_one_end_once_all_that_share_it_ended() {
+    let passed = || Some(Conclusion::Success);
+    let red = || Some(Conclusion::Failure);
+    let end = |ends: [Option<Conclusion>; 2], second: &str| {
+        let desk = Desk::new();
+        let mut case = Case::new();
+        let what = What {
+            command: ["cargo", "test", "--workspace"].map(str::to_owned).to_vec(),
+            github: Some(Host::Linux),
+            ..Desk::named()
+        };
+        let (place, news) = desk.added(&case.commit, what);
+        let [one, two] = ends;
+        let jobs = [("Tests, 1 of 2", 1, one), ("Tests, 2 of 2", 1, two)];
+        case.run(7, RunEvent::Other, &jobs);
+        case.log(7, "    PASS [   0.003s] (1/1) engine::suite turns::first\n");
+        case.log(8, second);
+        desk.pass(case).expect("a pass");
+        let end = HostedEnd::told(&news).expect("its text");
+        desk.runs.leaves(place);
+        end
+    };
+    let second = "    PASS [   0.003s] (1/1) engine::suite brakes::first\n";
+    assert_eq!(end([passed(), None], second), None);
+    assert_eq!(end([red(), None], second), None);
+    let all = end([passed(), passed()], second).expect("an end");
+    assert!(
+        all.passed
+            && all.says.starts_with("on GitHub's Linux machines, ")
+            && all.says.ends_with("test result: ok. 2 passed; 0 failed;"),
+        "{}",
+        all.says
+    );
+    let beside = end([red(), passed()], second).expect("an end");
+    assert!(
+        !beside.passed && beside.says.contains("but Tests, 1 of 2: "),
+        "{}",
+        beside.says
+    );
+    let failed = second.replace("PASS", "FAIL");
+    let one = end([passed(), red()], &failed).expect("an end");
+    assert!(
+        !one.passed && one.says.contains("test brakes::first ... FAILED"),
+        "{}",
+        one.says
+    );
 }

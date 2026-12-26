@@ -64,7 +64,7 @@ pub struct Looked<'t> {
 impl<A: Acting> LeftApprovals<'_, A> {
     /// Takes back what was left on each pull request that `tasks` link and that is not known to have ended.
     pub fn take_back<'t>(&self, tasks: &'t [Arc<Task>]) -> Vec<Looked<'t>> {
-        let open = tasks.iter().flat_map(|task| task.unsettled());
+        let open = tasks.iter().flat_map(|task| task.unsettled_prs());
         let named = open.filter(|pr| self.repos.contains(&pr.repo));
         let looked = named.map(|pr| Looked {
             pr,

@@ -967,6 +967,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha1",

@@ -229,7 +229,7 @@ pub(crate) fn created() -> Body {
 
 pub(crate) fn settled(url: &str, state: PrState) -> Body {
     PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state,
     }
     .into()

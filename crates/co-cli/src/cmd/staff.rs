@@ -139,7 +139,10 @@ use crate::{
     Context,
     cmd::{
         daemon::hearing::StoreHearing,
-        env_file::EnvFile,
+        env_file::{
+            EnvFile,
+            StartLine,
+        },
         hook::{
             lines::Lines,
             post::GAP,
@@ -348,9 +351,13 @@ impl CliCommand for StaffArgs {
                 if card.hook
                     && read.standing
                     && let Some(env_file) = EnvFile::of(company.env())
-                    && let Err(error) = env_file.append(EnvFile::NONOMATCH)
+                    && let Err(why) = company.starts(env_file, StartLine::Nonomatch)
                 {
-                    tracing::warn!(%error, "co staff card: the session's shell keeps zsh's nomatch");
+                    writeln!(
+                        ctx.out,
+                        "co staff card: zsh ends a command at a pattern that matches no file, so quote it: {why}"
+                    )
+                    .ok();
                 }
                 if card.hook
                     && let Some(conversation) = input.session_id

@@ -157,6 +157,7 @@ fn run(
         public: false,
         part: None,
         in_turn: None,
+        github: None,
     };
     let entry = Entry {
         v: 1,

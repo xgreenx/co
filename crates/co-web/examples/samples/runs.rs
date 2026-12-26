@@ -154,6 +154,7 @@ impl Queue {
                 public: false,
                 part: None,
                 in_turn: None,
+                github: None,
             },
             added: at(added)?,
             process: None,

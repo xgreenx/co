@@ -395,7 +395,7 @@ impl Serves for RecentRuns {
             let settled = index.tasks().flat_map(|task| &task.settled);
             let settled: HashSet<PullRequestRef> = settled
                 .filter(|(_, settled)| settled.body.state != PrState::Open)
-                .map(|(pr, _)| pr.clone())
+                .filter_map(|(name, _)| name.pull_request().cloned())
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
             let titles: BTreeMap<String, String> = titled
@@ -405,7 +405,10 @@ impl Serves for RecentRuns {
             let closed = index.tasks().filter(|task| !task.open());
             let mut links: HashMap<PullRequestRef, Linked> = HashMap::new();
             for task in index.open().chain(closed) {
-                for (pr, by) in task.prs.iter().filter(|(pr, _)| known.contains(pr)) {
+                let shown = task.prs.iter();
+                let shown =
+                    shown.filter_map(|(name, by)| Some((name.pull_request()?, by)));
+                for (pr, by) in shown.filter(|(pr, _)| known.contains(pr)) {
                     links.entry(pr.clone()).or_insert_with(|| Linked {
                         task: task.id.clone(),
                         title: task.title.clone(),
