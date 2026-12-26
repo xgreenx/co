@@ -12,6 +12,7 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 const LEND: &str = "pub trait Whole { fn whole(self) -> u8; }
 impl Whole for Result<u8, u8> { fn whole(self) -> u8 { 1 } }
 pub struct Sha(pub u8);
+pub static LENT: [u8; 2] = [1, 2];
 impl From<Sha> for String { fn from(_: Sha) -> String { String::new() } }
 pub fn add(_: fn()) {}
 #[macro_export]
@@ -30,6 +31,25 @@ pub fn turns(sha: Sha) -> String { sha.into() }
 pub fn hands_on(cups: &[Cup]) -> Vec<u8> { cups.iter().map(Cup::sip).collect() }
 pub fn by_macro() { lend::routes!(plain); }
 pub fn in_closure() { (|| plain())() }
+pub const SIZE: usize = 3;
+pub static TABLE: [u8; 2] = [1, 2];
+impl Cup { pub const MOST: u8 = 9; }
+pub fn reads_constant() -> usize { SIZE + 1 }
+pub fn reads_static() -> u8 { TABLE[0] }
+pub fn reads_lent() -> u8 { lend::LENT[0] }
+pub fn reads_own_constant() -> u8 { Cup::MOST }
+pub fn quotes() -> (&'static str, usize) { (\"const \\\"NONE \", SIZE) }
+pub fn long(size: [u8; SIZE]) -> usize { size.len() }
+pub fn make() -> Option<Cup> { None }
+pub fn names_no_type() { let _made = make(); }
+pub fn over_lines(
+    cup: Cup,
+) -> u8 {
+    cup.sip()
+}
+macro_rules! makes { ($name:ident) => { pub fn $name() { plain() } } }
+makes!(made);
+pub async fn waits(cup: Cup) -> u8 { std::future::ready(()).await; cup.sip() }
 ";
 
 /// A workspace whose crate `kinds` holds `code`.
@@ -80,17 +100,15 @@ fn list(folder: &TempDir, name: &str) -> Outcome<Option<String>> {
     Ok(None)
 }
 
-/// Whom the function `name` calls by `list`, each with its place.
-fn called<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
-    let mut lines = list
+/// What the list says below the function `name`, but the calls of the standard traits on standard types.
+fn below<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
+    let lines = list
         .lines()
         .skip_while(|line| !line.starts_with(&format!("F\t{name}\t")))
         .skip(1);
-    let mut calls = Vec::new();
-    while let Some(call) = lines.next().and_then(|line| line.strip_prefix("C\t")) {
-        calls.push(call);
-    }
-    calls
+    let own = lines.take_while(|line| !line.starts_with("F\t"));
+    own.filter(|line| !line.starts_with("C\t<std::") || line.contains("lend::"))
+        .collect()
 }
 
 /// Break: leave out any one kind; give a call the place of its function; or name the file of a macro in place of none.
@@ -120,15 +138,68 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
         ("hands_on", "Cup::sip\tkinds/src/lib.rs:9"),
         ("in_closure::{closure#0}", "plain\tkinds/src/lib.rs:11"),
     ] {
-        assert!(called(&list, by).contains(&expected), "{by}: {list}");
+        assert!(
+            below(&list, by).contains(&format!("C\t{expected}").as_str()),
+            "{by}: {list}"
+        );
     }
-    let handed = called(&list, "by_macro");
+    let handed = below(&list, "by_macro");
     assert!(
-        handed.iter().any(|call| call.starts_with("plain\tlend/src/lib.rs:")),
+        handed.iter().any(|call| call.starts_with("C\tplain\tlend/src/lib.rs:")),
         "{list}"
     );
     let standard = |line: &str| line.starts_with("C\tstd::") || line.starts_with("C\tcore::");
     assert!(!list.lines().any(standard), "{list}");
+    Ok(())
+}
+
+/// Break: read functions alone, and who changes a constant is told that nobody reads it.
+#[test]
+fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
+    let folder = workspace(KINDS)?;
+    let checked = check(&folder, "0")?;
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    for (by, expected) in [
+        ("reads_constant", vec!["C\tSIZE\tkinds/src/lib.rs:15"]),
+        ("reads_lent", vec!["C\tlend::LENT\tkinds/src/lib.rs:17"]),
+        ("reads_static", vec!["C\tTABLE\tkinds/src/lib.rs:16"]),
+        ("reads_own_constant", vec!["C\tCup::MOST\tkinds/src/lib.rs:18"]),
+        ("quotes", vec!["C\tSIZE\tkinds/src/lib.rs:19"]),
+        ("long::{constant#0}", vec!["C\tSIZE\tkinds/src/lib.rs:20"]),
+    ] {
+        assert_eq!(below(&list, by), expected, "{by}: {list}");
+    }
+    assert!(list.contains("F\tSIZE\tkinds/src/lib.rs:12\n"), "{list}");
+    assert!(list.contains("F\tTABLE\tkinds/src/lib.rs:13\n"), "{list}");
+    Ok(())
+}
+
+/// Break: take the types that the source names, and a change of `Cup` misses who only holds one.
+#[test]
+fn a_type_is_listed_where_a_function_holds_it() -> Outcome {
+    let folder = workspace(KINDS)?;
+    let checked = check(&folder, "0")?;
+    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
+    for (by, expected) in [
+        ("make", vec!["T\tCup\tkinds/src/lib.rs:21"]),
+        (
+            "names_no_type",
+            vec!["T\tCup\tkinds/src/lib.rs:22", "C\tmake\tkinds/src/lib.rs:22"],
+        ),
+        (
+            "over_lines",
+            vec!["T\tCup\tkinds/src/lib.rs:25", "C\tCup::sip\tkinds/src/lib.rs:26"],
+        ),
+        ("made", vec!["C\tplain\tkinds/src/lib.rs:28"]),
+        (
+            "waits::{closure#0}",
+            vec!["T\tCup\tkinds/src/lib.rs:30", "C\tCup::sip\tkinds/src/lib.rs:30"],
+        ),
+    ] {
+        assert_eq!(below(&list, by), expected, "{by}: {list}");
+    }
     Ok(())
 }
 

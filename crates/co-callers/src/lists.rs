@@ -2,8 +2,12 @@
 //! compiler (`RUSTC_WORKSPACE_WRAPPER`) and has it write down each function as it first lowers it.
 //!
 //! A list begins with `<form>\t<crate>\t<the compiler's commit>`. Then comes `F\t<function>\t<file>:<line>` for each
-//! function, and below it `C\t<function>\t<file>:<line>` for each one that it names.
+//! function, constant and static. Below it stand `T\t<type>\t<file>:<line>` for each type that it holds, written or not,
+//! and `C\t<name>\t<file>:<line>` for each function, constant and static that it names. A constant in a pattern is in no
+//! list: the compiler has put its value there.
 
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -152,58 +156,179 @@ impl Dump<'_> {
     }
 }
 
-/// A function as the compiler writes it.
+/// A function, constant or static as the compiler writes it.
 struct Lowered<'t>(&'t str);
 
-impl Lowered<'_> {
-    /// Its lines of the list; none for a file that holds no function.
+impl<'t> Lowered<'t> {
+    /// Its lines of the list; none for a file that holds no code.
     fn listed(&self) -> Option<String> {
-        let name = self.0.lines().find_map(Lowered::named)?;
-        let lines = || self.0.lines();
-        let place = lines().find_map(|line| Some(line.split_once("// return place in scope 0 at ")?.1))?;
-        let mut listed = format!("F\t{name}\t{}\n", Lowered::line_of(place));
+        let heads = |line: &&str| !line.is_empty() && !line.starts_with("//") && !line.starts_with('|');
+        let head = self.0.lines().find(heads)?;
+        let name = Lowered::named(head)?;
+        let place = self.0.lines().find_map(|line| {
+            let (_, note) = line.rsplit_once("// return place in scope ")?;
+            Some(line_of(note.split_once(" at ")?.1))
+        })?;
+        // What it holds is told once each: a type for the whole function, a call for each line.
+        let mut types = BTreeMap::new();
+        let mut calls = BTreeSet::new();
+        let takes = head.split_once(name).map_or("", |(_, takes)| takes);
+        types.extend(Type::all(takes).map(|name| (name, place)));
         let mut span = "";
-        for line in lines() {
-            if let Some((_, place)) = line.split_once("// + span: ") {
-                span = place;
-            } else if let Some(called) = Lowered::called(line) {
-                listed.push_str(&format!("C\t{called}\t{}\n", Lowered::line_of(span)));
+        for line in self.0.lines() {
+            let line = line.trim();
+            if let Some(told) = line.strip_prefix("// + ") {
+                if let Some(place) = told.strip_prefix("span: ") {
+                    span = line_of(place);
+                } else if let Some(called) = told.strip_prefix("const_: ").and_then(Lowered::called) {
+                    calls.insert((called, span));
+                }
+                continue;
+            }
+            let Some((code, at)) = line
+                .rsplit_once("// ")
+                .and_then(|(code, note)| Some((code, line_of(note.split_once(" at ")?.1))))
+            else {
+                continue;
+            };
+            if let Some((_, of)) = code.strip_prefix("let ").and_then(|local| local.split_once(": ")) {
+                for name in Type::all(of) {
+                    types.entry(name).or_insert(at);
+                }
+            } else {
+                calls.extend(Constants(code).map(|name| (Cow::from(name), at)));
             }
         }
-        Some(listed)
+        let types = types.iter().map(|(name, at)| format!("T\t{name}\t{at}\n"));
+        let calls = calls.iter().map(|(name, at)| format!("C\t{name}\t{at}\n"));
+        Some(format!(
+            "F\t{name}\t{place}\n{}",
+            types.chain(calls).collect::<String>()
+        ))
     }
 
-    /// The name of the function, constant or static whose first line `line` is.
-    fn named(line: &str) -> Option<&str> {
+    /// The name of the code whose first line `head` is.
+    fn named(head: &str) -> Option<&str> {
         let kinds = ["fn ", "const fn ", "const ", "static mut ", "static "];
-        let rest = kinds.iter().find_map(|kind| line.strip_prefix(kind))?;
+        let rest = kinds.iter().find_map(|kind| head.strip_prefix(kind)).unwrap_or(head);
+        let end = outside(rest).find(|(at, letter)| {
+            *letter == '(' || *letter == ':' && rest.get(*at..).is_some_and(|rest| rest.starts_with(": "))
+        });
+        rest.get(..end?.0)
+    }
+
+    /// The function or static that a constant's note tells of; none for one of the standard library. A trait's function
+    /// stays, whatever type it is called on: the trait can be the repository's own.
+    fn called(note: &'t str) -> Option<Cow<'t, str>> {
+        let (of, value) = note.strip_prefix("Const { ty: ")?.rsplit_once(", val: Value(")?;
+        let value = value.strip_suffix(") }")?;
+        if let Some((_, held)) = value.split_once("<static(DefId(") {
+            // `<crate's number>:<number> ~ <crate>[<hash>]::<path>`: the number 0 is the crate itself.
+            let (number, name) = held.strip_suffix("))>")?.split_once(" ~ ")?;
+            let (library, path) = name.split_once("]::")?;
+            let library = library.split_once('[')?.0;
+            let own = number.starts_with("0:");
+            let name = if own {
+                path.into()
+            } else {
+                Cow::from(format!("{library}::{path}"))
+            };
+            return (!is_standard(&name)).then_some(name);
+        }
+        (of.contains("fn(") && !is_standard(value)).then_some(value.into())
+    }
+}
+
+/// Whether the standard library holds `name`.
+fn is_standard(name: &str) -> bool {
+    STANDARD.iter().any(|library| name.starts_with(library))
+}
+
+/// `<file>:<line>` of a place `<file>:<line>:<column>: <line>:<column>`.
+fn line_of(place: &str) -> &str {
+    let from = place.rsplit_once(": ").map_or(place, |(from, _)| from);
+    from.rsplit_once(':').map_or(from, |(line, _)| line)
+}
+
+/// The letters of `text` that stand in no brackets `<>` or `{}`, each with its place.
+fn outside(text: &str) -> impl Iterator<Item = (usize, char)> {
+    let mut depth = 0_u32;
+    text.char_indices().filter(move |(_, letter)| {
+        match letter {
+            '<' | '{' => depth += 1,
+            '>' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth == 0
+    })
+}
+
+/// The types that a type is made of.
+struct Type;
+
+impl Type {
+    /// What stands in a type and is none that a crate defines.
+    const WORDS: [&str; 26] = [
+        "as", "bool", "char", "const", "dyn", "f32", "f64", "fn", "for", "i8", "i16", "i32", "i64", "i128", "impl",
+        "isize", "mut", "str", "u8", "u16", "u32", "u64", "u128", "unsafe", "usize", "extern",
+    ];
+
+    /// Each path in `text`, but those of the standard library. What stands in `{}` is a closure or a function's name.
+    fn all(text: &str) -> impl Iterator<Item = &str> {
         let mut depth = 0_u32;
-        for (place, letter) in rest.char_indices() {
+        let words = text.split(move |letter: char| {
             match letter {
-                '<' | '{' => depth += 1,
-                '>' | '}' => depth = depth.saturating_sub(1),
-                '(' if depth == 0 => return rest.get(..place),
-                ':' if depth == 0 && rest.get(place..).is_some_and(|rest| rest.starts_with(": ")) => {
-                    return rest.get(..place);
-                }
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
                 _ => {}
             }
+            depth > 0 || !(letter.is_alphanumeric() || matches!(letter, '_' | ':' | '\''))
+        });
+        words.map(|word| word.trim_end_matches(':')).filter(|word| {
+            word.starts_with(|first: char| first.is_alphabetic()) && !Type::WORDS.contains(word) && !is_standard(word)
+        })
+    }
+}
+
+/// The constants with a name that a line of code reads, but those of the standard library. A static has a note of its own.
+struct Constants<'t>(&'t str);
+
+impl<'t> Iterator for Constants<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        loop {
+            let (before, rest) = self.0.split_once("const ")?;
+            let quote = before.find('"').map(|at| before.split_at(at).1);
+            if let Some(quoted) = quote.and_then(|quoted| quoted.strip_prefix('"')) {
+                // A text can hold the word too: go on behind its end.
+                let from = self.0.len() - rest.len() - "const ".len() - quoted.len();
+                self.0 = after_text(self.0.get(from..)?);
+                continue;
+            }
+            self.0 = rest;
+            let end = outside(rest).find(|(_, letter)| matches!(letter, ',' | ')' | ';' | ' ' | ']'));
+            let name = end.map_or(rest, |(at, _)| rest.get(..at).unwrap_or(rest));
+            let begins = name.starts_with(|first: char| first.is_alphabetic() || matches!(first, '_' | '<'));
+            if begins
+                && !name.contains('"')
+                && !matches!(name, "true" | "false")
+                && !name.starts_with("<static(")
+                && !is_standard(name)
+            {
+                return Some(name);
+            }
         }
-        None
     }
+}
 
-    /// The function that `line` tells of, where it is a constant of a function's type; none for one of the standard
-    /// library. A trait's function stays, whatever type it is called on: the trait can be the repository's own.
-    fn called(line: &str) -> Option<&str> {
-        let (_, constant) = line.split_once("// + const_: Const { ty: ")?;
-        let (of, value) = constant.trim_end().rsplit_once(", val: Value(")?;
-        let value = value.strip_suffix(") }")?;
-        (of.contains("fn(") && !STANDARD.iter().any(|name| value.starts_with(name))).then_some(value)
-    }
-
-    /// `<file>:<line>` of a place `<file>:<line>:<column>: <line>:<column>`.
-    fn line_of(place: &str) -> &str {
-        let from = place.rsplit_once(": ").map_or(place, |(from, _)| from);
-        from.rsplit_once(':').map_or(from, |(line, _)| line)
-    }
+/// What follows the end of a quoted text, which `text` begins inside of.
+fn after_text(text: &str) -> &str {
+    let mut escaped = false;
+    let end = text.char_indices().find(|(_, letter)| {
+        let ends = *letter == '"' && !escaped;
+        escaped = *letter == '\\' && !escaped;
+        ends
+    });
+    end.and_then(|(at, _)| text.get(at + 1..)).unwrap_or_default()
 }
