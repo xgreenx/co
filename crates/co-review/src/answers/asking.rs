@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use co_callers::{Answer, Reaches};
-use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
+use co_core::{At, DEVELOPER, Decision, Group, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
 use co_github::GitHub;
 use co_store::called::called;
 use co_store::store::{ReadStore, Store};
@@ -44,6 +44,16 @@ pub struct AskedAt<'a> {
     pub sha: &'a Sha,
     /// Tells what its change reaches.
     pub callers: &'a dyn Callers,
+}
+
+/// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
+/// auditor where one group is the auditor's alone, else a developer.
+fn judge_of(groups: &[Group]) -> &'static str {
+    let auditors = |group: &Group| !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR);
+    match groups.iter().any(auditors) {
+        true => SECURITY_AUDITOR,
+        false => DEVELOPER,
+    }
 }
 
 /// The files of a pull request at its head, each read from GitHub once.
@@ -244,8 +254,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(log.at(at.sha))
     }
 
+    /// Whether nobody of the staff wrote the pull request at `at`: its author reads no question of `co`, so none is put.
+    fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
+        Ok(self.store.as_ref().load(at.task_id)?.outside.contains_key(at.pr))
+    }
+
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
-    /// approves back.
+    /// approves back, and none for a change from outside the staff.
     pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         if let Some(why) = unread {
@@ -254,6 +269,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(questions) = questions.filter(Questions::held) else {
             return Ok(None);
         };
+        if self.by_outsider(at)? {
+            return Ok(None);
+        }
         let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
         let waits = head.and_then(|head| head.waits());
         Ok(waits.map(|waits| match waits {
@@ -313,7 +331,7 @@ impl Company<'_, Store> {
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on. The questions past the limit come with `all`. In `told` a head that can't be asked is
+    /// where no questions are on, or nobody of the staff wrote it. The questions past the limit come with `all`. In `told` a head that can't be asked is
     /// a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
@@ -328,6 +346,16 @@ impl Company<'_, Store> {
                 None => Ok(String::new()),
             };
         };
+        if self.by_outsider(at)? {
+            return match given {
+                Some(_) => Err(Refusal::new(format!(
+                    "nobody of the staff wrote {}, so its author is asked nothing and no answer is recorded.",
+                    at.pr
+                ))
+                .into()),
+                None => Ok(String::new()),
+            };
+        }
         let mut texts = HeadTexts::new(github, at);
         let mut head = match self.ask(&mut texts, &questions) {
             Err(why) if !questions.held() && given.is_none() => return Ok(NotAsked(&why).to_string()),
@@ -431,11 +459,17 @@ impl Company<'_, Store> {
         }
         let reviewer = self.reviewer(pr, asked.on_behalf)?;
         let task = &reviewer.task;
-        let auditors = |group: &Vec<String>| !group.is_empty() && group.iter().all(|role| role == SECURITY_AUDITOR);
-        let judge = match live.required.iter().any(auditors) {
-            true => SECURITY_AUDITOR,
-            false => DEVELOPER,
-        };
+        if task.outside.contains_key(pr) {
+            return match given {
+                [] => Ok(Weighed::default()),
+                _ => Err(Refusal::new(format!(
+                    "answers: nobody of the staff wrote {pr}, so its author gave none to judge; give what you found as a \
+                     finding"
+                ))
+                .into()),
+            };
+        }
+        let judge = judge_of(&live.required);
         let author = task.prs.get(pr).filter(|_| task.id == asked.task_id);
         if reviewer.role.as_str() != judge || author.is_none_or(|author| *author == reviewer.member) {
             return match given {
@@ -665,6 +699,42 @@ impl fmt::Display for Lists<'_> {
             "\nAn entry of \"answers\": {shape}, or with \"finding\":1 in place of \"held\":true; [1,2] names \
              two places."
         )
+    }
+}
+
+/// The calls of a change whose author is asked nothing, for the reviewer that would judge the answers; empty for none.
+struct ToRead<'h> {
+    head: &'h AskedHead,
+    questions: &'h Questions,
+}
+
+impl fmt::Display for ToRead<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.head.unread().fmt(f)?;
+        let of_calls = |question: &Question| question.set == SetName::calls();
+        let mut asked = self.head.questions(|_| true);
+        asked.retain(of_calls);
+        if asked.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "This change calls other services, and its author, who is not of the staff, is asked nothing about them. Look \
+             at each call yourself, and give what you find as a finding:"
+        )?;
+        Texts {
+            questions: self.questions,
+            open: &asked,
+        }
+        .fmt(f)?;
+        for (place, questions) in &self.head.points {
+            let names = questions.iter().filter(|(question, _)| of_calls(question));
+            let names: Vec<String> = names.map(|(question, _)| question.question.to_string()).collect();
+            if !names.is_empty() {
+                writeln!(f, "- {place}: {}", names.join(", "))?;
+            }
+        }
+        writeln!(f)
     }
 }
 

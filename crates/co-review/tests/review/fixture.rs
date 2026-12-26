@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use co_core::company::OWNER_WORD;
 use co_core::{
     At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
-    PullRequestRef, QuestionId, Refusal, ReposAdded, TaskId, Verdict,
+    PullRequestRef, QuestionId, Refusal, ReposAdded, SECURITY_AUDITOR, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -417,6 +417,12 @@ impl Desk {
     /// The same desk where a row that names a member who has not begun it is open to the others of its role.
     pub(crate) fn sharing(mut self) -> Desk {
         self.config.routing.named_rows_free = Some(Timestamp::UNIX_EPOCH.into());
+        self
+    }
+
+    /// The same desk where each merge needs an approve of the security auditor.
+    pub(crate) fn audited(mut self) -> Desk {
+        self.config.routing.always.push(vec![SECURITY_AUDITOR.to_owned()]);
         self
     }
 

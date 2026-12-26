@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{PrState, Refusal, RoleKey};
+use co_core::{GateName, PrState, Refusal, RoleKey};
 use co_github::{GitHub, PullRequest};
 use co_store::called::called;
 use co_store::store::Store;
@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 
 use super::by_trace::Put;
 use super::pick::{Past, Picked};
-use super::{AskedAt, HeadTexts};
+use super::{AskedAt, HeadTexts, ToRead, judge_of};
 use crate::answers::{AddAnswers, AnswerLog, AnswerRow, Callers, NoCallers, Own, OwnAnswered, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::outside::QuestionName;
@@ -65,7 +65,7 @@ pub(crate) struct Asker {
 
 impl Company<'_, Store> {
     /// The questions of its role put to this session before its verdict on the pull request at `at`, and recorded as
-    /// asked; none where the settings hold none for a reviewer.
+    /// asked, after the calls it reads in place of an author outside the staff; none where the settings hold neither.
     pub fn ask_reviewer(
         &self,
         github: &impl GitHub,
@@ -76,9 +76,12 @@ impl Company<'_, Store> {
         if let Some(why) = unread {
             return Err(why.into());
         }
-        let Some(questions) = questions.filter(Questions::asks_reviewers) else {
+        let Some(questions) = questions else {
             return Ok(None);
         };
+        if !questions.asks_reviewers() && !(questions.calls.is_some() && self.by_outsider(at)?) {
+            return Ok(None);
+        }
         let mut texts = HeadTexts::new(github, at);
         let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
             return Err(Refusal::new(format!(
@@ -87,6 +90,7 @@ impl Company<'_, Store> {
             ))
             .into());
         };
+        let calls = self.calls_to_read(&texts, &questions, &asker)?;
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
         let fitting = !asked.is_empty();
@@ -95,13 +99,13 @@ impl Company<'_, Store> {
         let untold = put.as_ref().map(Put::untold).unwrap_or_default();
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
             return Ok(Some(format!(
-                "{}{traces}\nNo verdict is recorded yet.\n",
+                "{calls}{}{traces}\nNo verdict is recorded yet.\n",
                 questions.listed(&asked)
             )));
         }
         if fitting && asked.is_empty() {
             return Ok(Some(format!(
-                "{untold}you answered each question of the {} about {} at {}; no verdict is recorded.\n",
+                "{calls}{untold}you answered each question of the {} about {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
@@ -109,21 +113,22 @@ impl Company<'_, Store> {
         }
         if asked.is_empty() {
             return Ok(Some(format!(
-                "{untold}no question of the {} fits {} at {}; no verdict is recorded.\n",
+                "{calls}{untold}no question of the {} fits {} at {}; no verdict is recorded.\n",
                 called(role.as_str()),
                 at.pr,
                 at.sha
             )));
         }
         Ok(Some(format!(
-            "{}{untold}No verdict is recorded yet.\n",
+            "{calls}{}{untold}No verdict is recorded yet.\n",
             questions.listed(&asked)
         )))
     }
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
-    /// try. Before them, who uses the names of the change outside the code. None where nothing is left of these, for its
+    /// try. Before them, who uses the names of the change outside the code, and the calls it reads in place of an author
+    /// outside the staff. None where nothing is left of these, for its
     /// author, for who has no role in its task, and once the request is merged or closed.
     pub fn ask_reader(
         &self,
@@ -133,8 +138,7 @@ impl Company<'_, Store> {
         on_behalf: Option<&str>,
     ) -> Result<Option<String>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
-        let tells = |questions: &Questions| questions.asks_reviewers() || questions.uses().is_some();
-        let Some(questions) = questions.filter(tells) else {
+        let Some(questions) = questions else {
             return Ok(None);
         };
         if pr.state != PrState::Open {
@@ -145,6 +149,10 @@ impl Company<'_, Store> {
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
+        let reads_calls = questions.calls.is_some() && task.outside.contains_key(&pr.reference);
+        if !questions.asks_reviewers() && questions.uses().is_none() && !reads_calls {
+            return Ok(None);
+        }
         let at = AskedAt {
             task_id: &task.id,
             pr: &pr.reference,
@@ -164,8 +172,31 @@ impl Company<'_, Store> {
                 false => put.to_string(),
             });
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
-        let put = uses.unwrap_or_default() + &questions.listed(&asked) + &traces.unwrap_or_default();
+        let calls = self.calls_to_read(&texts, &questions, &asker)?;
+        let put = uses.unwrap_or_default() + &calls + &questions.listed(&asked) + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
+    }
+
+    /// The calls of a change from outside the staff, for the one reviewer that judges the answers of a member; empty for
+    /// anybody else and for a member's change.
+    fn calls_to_read<G: GitHub>(
+        &self,
+        texts: &HeadTexts<'_, G>,
+        questions: &Questions,
+        asker: &Asker,
+    ) -> Result<String, CompanyError> {
+        let AskedAt { pr, .. } = texts.at;
+        if questions.calls.is_none() || !asker.task.outside.contains_key(pr) {
+            return Ok(String::new());
+        }
+        let files = texts.github.whole_files(pr)?.unwrap_or_default();
+        let files: Vec<String> = files.iter().map(|file| file.filename.clone()).collect();
+        let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
+        if asker.role.as_str() != judge_of(&required) {
+            return Ok(String::new());
+        }
+        let head = self.head(texts.at, &[])?;
+        Ok(ToRead { head: &head, questions }.to_string())
     }
 
     /// The traces put to this session; none where it is asked about none. A change that can't be followed is reviewed all
