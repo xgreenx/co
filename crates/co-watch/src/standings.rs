@@ -48,14 +48,14 @@ pub struct Told {
     /// When a read of the last looks failed; none once every read came through.
     failed: Option<Timestamp>,
     /// The events that no look answered whole.
-    owed: MovedRepos,
+    owed: Moved,
     /// Every task as the last look found it.
     tasks: Vec<Arc<Task>>,
     /// What the last looks read of each open one, by its id.
     folds: BTreeMap<String, Fold>,
 }
 
-/// What was read of an open task. It stands until the task, a request of it or its repository's commits move.
+/// What was read of an open task. It stands until the task, a request of it or the branch that merges into moves.
 #[derive(Clone, Debug)]
 struct Fold {
     read: Timestamp,
@@ -70,37 +70,71 @@ struct AtMerge {
     said: Said,
 }
 
-/// The repositories GitHub's events named since a look.
+/// What GitHub's events named since a look: a check its commit, a push its branch, all else a request.
 #[derive(Clone, Debug, Default)]
-pub struct MovedRepos {
-    any: BTreeSet<Repo>,
-    /// Those where a branch or a pull request moved, on which hangs which earlier verdicts count.
-    commits: BTreeSet<Repo>,
-    /// The requests somebody may have written on or pushed to.
+pub struct Moved {
+    /// The commits whose checks went on or ended.
+    commits: BTreeSet<(Repo, Sha)>,
+    /// The branches pushed to.
+    branches: BTreeSet<(Repo, String)>,
+    /// The requests that an event of their own told of: opened, pushed, merged, retargeted.
+    changed: BTreeSet<PullRequestRef>,
+    /// Those and the ones somebody may have written on.
     spoken: BTreeSet<PullRequestRef>,
+    /// The repositories of the events that named none of these.
+    whole: BTreeSet<Repo>,
+    /// Those of them where a branch or a pull request moved, on which hangs which earlier verdicts count.
+    shifted: BTreeSet<Repo>,
 }
 
-impl MovedRepos {
-    /// Takes in `event`.
+impl Moved {
+    /// Takes in `event`. One of an issue moves no request.
     pub fn hear(&mut self, event: &GitHubEvent) {
-        self.any.insert(event.repo.clone());
-        if matches!(event.kind, Kind::PullRequest | Kind::Push) {
-            self.commits.insert(event.repo.clone());
-        }
-        if let Some(number) = event.number
-            && !matches!(event.kind, Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun)
-        {
-            self.spoken.insert(PullRequestRef {
-                repo: event.repo.clone(),
-                number,
-            });
+        let repo = || event.repo.clone();
+        let request = event.number.map(|number| PullRequestRef { repo: repo(), number });
+        let named = match event.kind {
+            Kind::Issues => return,
+            Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun => {
+                event.head.clone().map(|head| self.commits.insert((repo(), head)))
+            }
+            Kind::Push => {
+                let branch = event.branch.clone();
+                branch.map(|branch| self.branches.insert((repo(), branch)))
+            }
+            Kind::PullRequest => request.map(|pr| {
+                self.changed.insert(pr.clone());
+                self.spoken.insert(pr)
+            }),
+            Kind::PullRequestReview | Kind::PullRequestReviewComment | Kind::IssueComment => {
+                request.map(|pr| self.spoken.insert(pr))
+            }
+        };
+        if named.is_none() {
+            self.whole.insert(repo());
+            if matches!(event.kind, Kind::PullRequest | Kind::Push) {
+                self.shifted.insert(repo());
+            }
         }
     }
 
-    fn add(&mut self, others: &MovedRepos) {
-        self.any.extend(others.any.iter().cloned());
+    fn add(&mut self, others: &Moved) {
         self.commits.extend(others.commits.iter().cloned());
+        self.branches.extend(others.branches.iter().cloned());
+        self.changed.extend(others.changed.iter().cloned());
         self.spoken.extend(others.spoken.iter().cloned());
+        self.whole.extend(others.whole.iter().cloned());
+        self.shifted.extend(others.shifted.iter().cloned());
+    }
+
+    /// Whether the checks at `head` of a request in `repo` moved.
+    fn checked(&self, repo: &Repo, head: &Sha) -> bool {
+        self.commits.contains(&(repo.clone(), head.clone()))
+    }
+
+    /// Whether the branch that `pr` merges into moved: `base`, or any of its repository's while nobody told which.
+    fn pushed_under(&self, pr: &PullRequestRef, base: Option<&str>) -> bool {
+        let mut branches = self.branches.iter().filter(|(repo, _)| *repo == pr.repo);
+        branches.any(|(_, branch)| base.is_none_or(|base| base == branch))
     }
 }
 
@@ -301,13 +335,13 @@ impl Told {
         }
     }
 
-    /// How the open requests stand now, by `outside` and `carry`. What `last` told stands where neither its task nor its
-    /// repository, by `moved`, moved since; what a failed read did not tell stays as `last` has it, with its time.
+    /// How the open requests stand now, by `outside` and `carry`. What `last` told stands where neither its task nor
+    /// what `moved` names of it moved since; what a failed read did not tell stays as `last` has it, with its time.
     pub fn read<C: Carries + ?Sized>(
         outside: &Outside<'_>,
         carry: &mut C,
         last: &Told,
-        moved: &MovedRepos,
+        moved: &Moved,
     ) -> Result<Told, StoreError> {
         let now = outside.now;
         let mut moved = moved.clone();
@@ -353,7 +387,7 @@ impl Told {
             requests: refs.into_iter().map(standing).collect(),
             carried,
             failed: if paused { last.failed } else { Some(now) }.filter(|_| !whole),
-            owed: if whole { MovedRepos::default() } else { moved },
+            owed: if whole { Moved::default() } else { moved },
             tasks: listing.tasks,
             folds,
         })
@@ -364,7 +398,7 @@ impl Told {
 struct Look<'l> {
     outside: &'l Outside<'l>,
     last: &'l Told,
-    moved: &'l MovedRepos,
+    moved: &'l Moved,
     /// Whether a read failed so lately that GitHub is asked for nothing.
     paused: bool,
     /// Whether every read so far came through.
@@ -443,7 +477,18 @@ impl Look<'_> {
         self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
             && task
                 .unsettled()
-                .all(|pr| !stale.contains(pr) && !self.moved.commits.contains(&pr.repo) && same(pr))
+                .all(|pr| !stale.contains(pr) && !self.shifted(pr) && same(pr))
+    }
+
+    /// Whether `pr` or the branch it merges into moved, on which hangs which earlier verdicts count.
+    fn shifted(&self, pr: &PullRequestRef) -> bool {
+        self.moved.changed.contains(pr) || self.moved.shifted.contains(&pr.repo) || self.pushed_under(pr)
+    }
+
+    /// Whether the branch moved that `pr` merges into.
+    fn pushed_under(&self, pr: &PullRequestRef) -> bool {
+        let state = self.last.of(pr).and_then(|standing| standing.state.as_ref());
+        self.moved.pushed_under(pr, state.map(|state| state.told.base.as_str()))
     }
 
     /// Asks `recorder` all that tells whose move `task` is and what its requests lack: the reviews at the head its
@@ -529,8 +574,10 @@ impl Look<'_> {
             |standing| standing.state.as_ref(),
             |pr, state| {
                 let worked_out = state.working() && !state.within(SOON, outside.now);
-                let named = moved.any.contains(&pr.repo) || moved.spoken.contains(pr);
-                worked_out || named || reviewed.contains(pr) || pushed(pr)
+                let checked = checks.get(pr).is_some_and(|ci| moved.checked(&pr.repo, &ci.head));
+                let named = checked || moved.spoken.contains(pr) || moved.whole.contains(&pr.repo);
+                let rebased = moved.pushed_under(pr, Some(&state.told.base));
+                worked_out || named || rebased || reviewed.contains(pr) || pushed(pr)
             },
             |due| outside.github.merge_states(due),
         )
@@ -802,7 +849,7 @@ pub struct OpenRequests {
     room: Arc<Room>,
     told: Mutex<Arc<Told>>,
     /// What GitHub told an event of since the last look began.
-    moved: Mutex<MovedRepos>,
+    moved: Mutex<Moved>,
     /// How many events came.
     heard: AtomicU64,
     /// How many times somebody had a request read anew.

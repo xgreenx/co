@@ -58,6 +58,7 @@ impl Orphans {
                 rebaseable: true,
                 state: PrState::Open,
                 stacked_on: None,
+                base: "main".to_owned(),
                 into_default: true,
                 by_itself: false,
                 methods: MergeMethods {

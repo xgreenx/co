@@ -42,7 +42,7 @@ use co_watch::next::{
 };
 use co_watch::prs::Hears as _;
 use co_watch::queues::{Queued, Queues};
-use co_watch::standings::{MovedRepos, OpenRequests, Outside, RequestSources, Told};
+use co_watch::standings::{Moved, OpenRequests, Outside, RequestSources, Told};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -115,12 +115,12 @@ impl Desk {
 
     /// What waits on `local_<key>` once a look at `github` ended, counting what `carry` carries.
     fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut impl Carries) -> Result<Next, NextError> {
-        let told = github.map(|github| self.look(github, carry, &Told::default(), &MovedRepos::default()));
+        let told = github.map(|github| self.look(github, carry, &Told::default(), &Moved::default()));
         self.answer(key, told.as_ref())
     }
 
     /// A look at `github` after `last`, with the events of `moved` since.
-    fn look(&self, github: &dyn GitHub, carry: &mut impl Carries, last: &Told, moved: &MovedRepos) -> Told {
+    fn look(&self, github: &dyn GitHub, carry: &mut impl Carries, last: &Told, moved: &Moved) -> Told {
         let outside = Outside {
             store: self.folder.store(),
             merge: &self.config.approvals.merge,
@@ -180,8 +180,8 @@ fn event(kind: Kind) -> GitHubEvent {
 }
 
 /// What an event of this kind moved.
-fn moved(kind: Kind) -> MovedRepos {
-    let mut moved = MovedRepos::default();
+fn moved(kind: Kind) -> Moved {
+    let mut moved = Moved::default();
     moved.hear(&event(kind));
     moved
 }
@@ -216,6 +216,7 @@ fn github(ci: Ci) -> FakeGitHub {
         rebaseable: true,
         state: PrState::Open,
         stacked_on: None,
+        base: "main".to_owned(),
         into_default: true,
         by_itself: false,
         methods: ALL_METHODS,
@@ -948,6 +949,7 @@ fn a_merged_pr_drops() {
                 rebaseable: true,
                 state: PrState::Merged,
                 stacked_on: None,
+                base: "main".to_owned(),
                 into_default: true,
                 by_itself: false,
                 methods: ALL_METHODS,
@@ -1112,7 +1114,7 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
     let mut desk = Desk::open();
     desk.at_merge();
     let red = github(ci(HEAD, RollupState::Failure, &["Tests"]));
-    let first = desk.look(&red, &mut NoCarry, &Told::default(), &MovedRepos::default());
+    let first = desk.look(&red, &mut NoCarry, &Told::default(), &Moved::default());
     assert_eq!(first.at(), Some(Stopped.now()));
     let failing = FakeGitHub {
         failing: [Batch::Checks, Batch::MergeStates].into(),
@@ -1128,7 +1130,7 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
     let state = standing.merge.as_ref().map(|merge| merge.state.status);
     assert_eq!(state, Some(MergeStatus::Clean));
     // What failed is left alone for a moment, then asked with the event it owes.
-    let none = MovedRepos::default();
+    let none = Moved::default();
     let back = github(ci(HEAD, RollupState::Failure, &["Tests"]));
     let paused = desk.look(&back, &mut NoCarry, &second, &none);
     assert_eq!(paused.at(), first.at());
@@ -1139,7 +1141,7 @@ fn a_failed_look_keeps_what_was_told_and_its_time() {
     assert_eq!(back.batched(Batch::MergeStates), [URL]);
 }
 
-/// A merge state is asked again once its repository had an event, its head moved or GitHub was working it out. Breaks,
+/// A merge state is asked again once an event may be of it, its head moved or GitHub was working it out. Breaks,
 /// each in turn: ask at each look; never ask again; keep the state of another head, of `Unknown`, or of a request that
 /// GitHub's answer leaves out.
 #[test]
@@ -1147,11 +1149,11 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     let mut desk = Desk::open();
     desk.at_merge();
     let clean = || github(ci(HEAD, RollupState::Success, &[]));
-    let asked = |desk: &Desk, github: &FakeGitHub, last: &Told, moved: &MovedRepos| {
+    let asked = |desk: &Desk, github: &FakeGitHub, last: &Told, moved: &Moved| {
         let told = desk.look(github, &mut NoCarry, last, moved);
         (github.batched(Batch::MergeStates).len(), told)
     };
-    let (none, here) = (MovedRepos::default(), moved(Kind::CheckSuite));
+    let (none, here) = (Moved::default(), moved(Kind::CheckSuite));
     let (times, told) = asked(&desk, &clean(), &Told::default(), &none);
     assert_eq!(times, 1);
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
@@ -1189,6 +1191,62 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
 }
 
+/// Each kind of event has the requests asked that it names, and no other. Breaks: ask all of the repository at each event;
+/// take a check for the request of its number; leave out a kind; or pass over an event that names nothing.
+#[test]
+fn an_event_has_the_requests_asked_that_it_names() {
+    let mut desk = Desk::open();
+    desk.named = [pull(ASIDE)].into();
+    let clean = || {
+        let mut github = github_aside(MergeStatus::Clean);
+        github
+            .ci
+            .insert(ASIDE.to_owned(), ci(MERGED, RollupState::Success, &[]));
+        let aside = github.merge_state.get_mut(ASIDE).expect("its state");
+        aside.base = "release".to_owned();
+        github
+    };
+    let told = desk.look(&clean(), &mut NoCarry, &Told::default(), &Moved::default());
+    let asked = |event: GitHubEvent| {
+        let mut moved = Moved::default();
+        moved.hear(&event);
+        let github = clean();
+        desk.look(&github, &mut NoCarry, &told, &moved);
+        github.batched(Batch::MergeStates)
+    };
+    let unnamed = |kind| GitHubEvent {
+        number: None,
+        ..event(kind)
+    };
+    for kind in [Kind::CheckRun, Kind::CheckSuite, Kind::WorkflowRun] {
+        let at = |head: &str| GitHubEvent {
+            head: Some(commit_id(head)),
+            ..event(kind)
+        };
+        assert_eq!(asked(at(MERGED)), [ASIDE], "{kind:?}");
+        assert_eq!(asked(at(&"d".repeat(40))), [""; 0], "{kind:?} elsewhere");
+    }
+    let push = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        ..unnamed(Kind::Push)
+    };
+    assert_eq!(asked(push("main")), [URL]);
+    assert_eq!(asked(push("release")), [ASIDE]);
+    assert_eq!(asked(push("a-topic")), [""; 0]);
+    for kind in [
+        Kind::PullRequest,
+        Kind::PullRequestReview,
+        Kind::PullRequestReviewComment,
+        Kind::IssueComment,
+    ] {
+        assert_eq!(asked(event(kind)), [URL], "{kind:?}");
+    }
+    assert_eq!(asked(event(Kind::Issues)), [""; 0]);
+    for kind in [Kind::CheckRun, Kind::Push, Kind::PullRequest, Kind::IssueComment] {
+        assert_eq!(asked(unnamed(kind)), [URL, ASIDE], "{kind:?} that names nothing");
+    }
+}
+
 /// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
 /// that. Breaks, each in turn: ask at each look; pass over a comment; ask after the end of a run too; tell it when it is
 /// too old, or date it by the newer of its parts; rest longer than the oldest part lasts.
@@ -1206,12 +1264,12 @@ fn what_was_written_on_a_request_is_told_for_five_minutes() {
             ..github(ci(HEAD, RollupState::Success, &[]))
         }
     };
-    let asked = |desk: &Desk, last: &Told, moved: &MovedRepos| {
+    let asked = |desk: &Desk, last: &Told, moved: &Moved| {
         let github = spoken();
         let told = desk.look(&github, &mut NoCarry, last, moved);
         (github.batched(Batch::Activity).len(), told)
     };
-    let (none, minute) = (MovedRepos::default(), Duration::from_secs(60));
+    let (none, minute) = (Moved::default(), Duration::from_secs(60));
     let since = |told: &Told, now| told.fresh(&pull(URL), now).map(|(_, since)| since);
     let began = desk.now;
     let (times, first) = asked(&desk, &Told::default(), &none);
@@ -1265,19 +1323,19 @@ impl Carries for Counted {
     fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
-/// A task is read anew once its log, a commit of its request's repository or the head moved, or an event may be lost;
+/// A task is read anew once its log, its request, the branch that merges into or the head moved, or an event may be lost;
 /// what was read of it before stands else. Breaks, each in turn: read each task at each look; read none again; take a
 /// check's end for a commit; never read again without an event.
 #[test]
 fn a_task_is_read_anew_only_once_it_moved() {
     let mut desk = Desk::open();
     desk.at_merge();
-    let read = |desk: &Desk, head: &str, last: &Told, moved: &MovedRepos| {
+    let read = |desk: &Desk, head: &str, last: &Told, moved: &Moved| {
         let mut carry = Counted::default();
         let told = desk.look(&github(ci(head, RollupState::Success, &[])), &mut carry, last, moved);
         (carry.0 > 0, told)
     };
-    let none = MovedRepos::default();
+    let none = Moved::default();
     let (first, told) = read(&desk, HEAD, &Told::default(), &none);
     assert!(first);
     let (again, same) = read(&desk, HEAD, &told, &none);
@@ -1287,7 +1345,27 @@ fn a_task_is_read_anew_only_once_it_moved() {
         desk.answer("manager", Some(&told)).expect("the moves")
     );
     assert!(!read(&desk, HEAD, &told, &moved(Kind::CheckSuite)).0, "checks ended");
-    assert!(read(&desk, HEAD, &told, &moved(Kind::Push)).0, "a branch moved");
+    assert!(
+        read(&desk, HEAD, &told, &moved(Kind::Push)).0,
+        "a push that names no branch"
+    );
+    let after = |event: GitHubEvent| {
+        let mut moved = Moved::default();
+        moved.hear(&event);
+        read(&desk, HEAD, &told, &moved).0
+    };
+    let push = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        ..event(Kind::Push)
+    };
+    assert!(after(push("main")), "its base moved");
+    assert!(!after(push("a-topic")), "another branch moved");
+    let aside = GitHubEvent {
+        number: Some(12),
+        ..event(Kind::PullRequest)
+    };
+    assert!(after(event(Kind::PullRequest)), "it moved");
+    assert!(!after(aside), "another request moved");
     assert!(read(&desk, MERGED, &told, &none).0, "another head");
     desk.now += Duration::from_secs(5 * 60);
     assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");
@@ -1303,7 +1381,7 @@ fn a_request_stands_since_github_first_told_it_so() {
     let mut desk = Desk::open();
     desk.named = [pull(ASIDE)].into();
     let stood = |told: &Told| told.of(&pull(ASIDE)).expect("the request").stood().expect("all of it");
-    let none = MovedRepos::default();
+    let none = Moved::default();
     let clean = github_aside(MergeStatus::Clean);
     let first = desk.look(&clean, &mut NoCarry, &Told::default(), &none);
     let began = desk.now;
@@ -1545,7 +1623,7 @@ fn a_look_that_left_something_untold_is_followed_soon() {
     let rest = |github: &FakeGitHub| {
         let cache = TempDir::new().expect("a folder");
         let mut carry = Carry::new(github, Known::new(cache.path()), Carry::monotonic());
-        desk.look(github, &mut carry, &Told::default(), &MovedRepos::default())
+        desk.look(github, &mut carry, &Told::default(), &Moved::default())
             .rest()
     };
     let mut told = github(ci(MERGED, RollupState::Success, &[]));
@@ -1565,7 +1643,7 @@ fn a_look_tells_the_reviews_at_a_head_nobody_wrote_of() {
     let desk = Desk::open();
     desk.at_merge();
     let pushed = github(ci(MERGED, RollupState::Success, &[]));
-    let told = desk.look(&pushed, &mut NoCarry, &Told::default(), &MovedRepos::default());
+    let told = desk.look(&pushed, &mut NoCarry, &Told::default(), &Moved::default());
     let task = desk.folder.store().load(&desk.task).expect("the task");
     let (pr, head) = (pull(URL), commit_id(MERGED));
     let mut carried = told.carried();

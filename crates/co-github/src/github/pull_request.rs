@@ -178,6 +178,8 @@ pub struct MergeState {
     pub state: PrState,
     /// Where its base is another open PR's head branch, that PR's link: merged now, it would land there.
     pub stacked_on: Option<PullRequestRef>,
+    /// The branch it merges into.
+    pub base: String,
     /// Whether its base is the repo's default branch.
     pub into_default: bool,
     /// The merge methods its repo allows.
