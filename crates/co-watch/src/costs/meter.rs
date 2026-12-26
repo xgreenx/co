@@ -72,15 +72,21 @@ impl AddAssign for Cost {
 /// A part at work on this thread. Dropped, by a panic too, it is counted.
 pub struct Part {
     name: String,
+    turns: u64,
     began: Duration,
     used: Used,
 }
 
 impl Part {
-    /// `work`, counted for the part `name`, for what this thread does.
+    /// `work`, a turn of the part `name`, for what this thread does.
     pub fn of<T>(name: &str, work: impl FnOnce() -> T) -> T {
+        Part::counted(name, 1, work)
+    }
+
+    fn counted<T>(name: &str, turns: u64, work: impl FnOnce() -> T) -> T {
         let part = Part {
             name: name.to_owned(),
+            turns,
             began: ThisThread::used(),
             used: Used::so_far(),
         };
@@ -98,7 +104,7 @@ impl Part {
 impl Drop for Part {
     fn drop(&mut self) {
         let cost = Cost {
-            turns: 1,
+            turns: self.turns,
             own_us: Cost::micros(ThisThread::used().saturating_sub(self.began)),
             ..Cost::from(Used::so_far() - self.used)
         };
@@ -119,6 +125,7 @@ impl Handler for Metered {
     }
 
     fn reached(&self, route: &str, answer: &RawValue) {
-        Part::of(&format!("route {route}"), || self.0.reached(route, answer));
+        // It belongs to the turn that gave the answer.
+        Part::counted(&format!("route {route}"), 0, || self.0.reached(route, answer));
     }
 }

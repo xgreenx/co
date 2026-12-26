@@ -50,20 +50,24 @@ impl Built {
     }
 }
 
+impl Built {
+    /// What `ask` takes from the copy and the history, once the copy has the program's commit.
+    fn known<T>(&self, ask: impl FnOnce(&HashSet<Sha>) -> Result<T, GitHubError>) -> Result<T, GitHubError> {
+        let mut history = self.history.lock().whole();
+        let held = match history.take() {
+            Some(held) => held,
+            None => self.read()?,
+        };
+        ask(history.insert(held))
+    }
+}
+
 impl Program for Built {
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError> {
-        let mut history = self.history.lock().whole();
-        if history.is_none() {
-            *history = Some(self.read()?);
-        }
-        Ok(history.as_ref().is_some_and(|held| held.contains(commit)))
+        self.known(|held| Ok(held.contains(commit)))
     }
 
     fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
-        // One at a time with the read that may fetch.
-        let reading = self.history.lock().whole();
-        let brought = self.copies.of(&self.repo).brought(before, &self.commit);
-        drop(reading);
-        brought
+        self.known(|_| self.copies.of(&self.repo).brought(before, &self.commit))
     }
 }

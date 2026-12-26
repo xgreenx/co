@@ -2,21 +2,24 @@
 //! full hour against that of the version before.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
+use co_core::daemon::{Caller, Handler as _, Route, Serves};
 use co_core::{Command, CommandRunner as _, Home, Sha, System, TEAM_LEAD, Whole as _};
 use co_fixtures::tasks::{linked, session};
 use co_github::{Brought, GitHubError};
 use co_messages::members::KeptStaff;
 use co_sys::Used;
-use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Part, Ran, Serving, Table};
+use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Metered, Part, Ran, Serving, Table};
 use co_watch::duty::{Duty as _, Running};
 use co_watch::program::Program;
 use jiff::Timestamp;
+use serde_json::value::RawValue;
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -48,7 +51,12 @@ impl Program for Changed {
     }
 
     fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError> {
-        assert_eq!(before, "aaaa");
+        if before != "aaaa" {
+            return Err(GitHubError::Shape {
+                what: "the copy".to_owned(),
+                answer: "it lacks the commit".to_owned(),
+            });
+        }
         let brought = |n, file: &str| Brought {
             pr: Changed::request(n).parse().expect("a request"),
             files: vec![file.to_owned()],
@@ -56,6 +64,7 @@ impl Program for Changed {
         Ok(vec![
             brought(7, "crates/co-watch/src/offers.rs"),
             brought(8, "crates/co-watch/tests/watch/offers.rs"),
+            brought(8, "crates/co-core/src/whole.rs"),
         ])
     }
 }
@@ -221,7 +230,7 @@ fn a_part_is_costlier_by_the_hour_and_by_the_run() {
         let hours = [before.clone(), hour("1.0", 1, (100, 50), 900), now];
         let compared = Compared::before(&hours, &hours[2]).expect("a version before");
         let found = compared.costlier();
-        found.into_iter().map(|one| one.what).collect::<Vec<_>>()
+        found.into_iter().map(|one| one.what.to_string()).collect::<Vec<_>>()
     };
     assert_eq!(costlier(hour("2.0", 2, (100, 50), 200)), ["duty offers"]);
     assert_eq!(costlier(hour("2.0", 2, (200, 50), 200)), [""; 0], "twice the load");
@@ -270,6 +279,10 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     kitchen.keeps(&hour("1.0", 0, (100, 50), 100));
     kitchen.keeps(&Hour {
         served_ms: 3_600_000 - 60_000,
+        whole: Cost {
+            own_us: 400_000_000,
+            ..Cost::default()
+        },
         ..hour("2.0", 1, (100, 200), 400)
     });
     let mut told = CostsTold::default();
@@ -283,14 +296,104 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     for part in ["duty offers", "400.0 s", "100.0 s", "4.0 times", &Changed::request(7)] {
         assert!(developer.contains(part), "{part} in {developer}");
     }
-    for other in ["co next", &Changed::request(8)] {
+    for other in ["co next", "the whole daemon", &Changed::request(8)] {
         assert!(!developer.contains(other), "{other} in {developer}");
     }
-    assert!(to[TEAM_LEAD].contains("**co next:** 200 ms"), "{}", to[TEAM_LEAD]);
+    let lead = to[TEAM_LEAD];
+    assert!(
+        lead.contains("**co next:** 200 ms") && lead.contains("**the whole daemon:**"),
+        "{lead}"
+    );
 
     assert_eq!(duty.pass(&mut told, at(4)).expect("a pass"), []);
     let mut again = kitchen.duty("2.0", at(5));
     assert_eq!(again.pass(&mut told, at(6)).expect("a pass"), []);
+    drop(meter);
+}
+
+/// Breaks: keep the last version alone; keep those whose hours are gone.
+#[test]
+fn a_way_back_tells_nothing_again() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    kitchen.keeps(&hour("1.0", 0, (100, 50), 100));
+    kitchen.keeps(&hour("2.0", 1, (100, 50), 400));
+    kitchen.keeps(&hour("3.0", 2, (100, 50), 1600));
+    let mut told = CostsTold::default();
+    let mut tells = |version: &str, began: u32| {
+        let mut duty = kitchen.duty(version, at(began));
+        duty.pass(&mut told, at(began) + MINUTE).expect("a pass").len()
+    };
+    let told = ["2.0", "3.0", "2.0", "3.0"]
+        .into_iter()
+        .zip(3..)
+        .map(|(version, began)| tells(version, began));
+    assert_eq!(told.collect::<Vec<_>>(), [1, 1, 0, 0]);
+    drop(meter);
+}
+
+/// Break: fail the pass.
+#[test]
+fn a_team_lead_hears_of_them_all_where_no_request_is_known() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    kitchen.keeps(&Hour {
+        commit: Some("gone".to_owned()),
+        ..hour("1.0", 0, (100, 50), 100)
+    });
+    kitchen.keeps(&hour("2.0", 1, (100, 50), 400));
+    let mut duty = kitchen.duty("2.0", at(2));
+    let tells = duty.pass(&mut CostsTold::default(), at(2) + MINUTE).expect("a pass");
+    let [tell] = tells.as_slice() else { panic!("{tells:?}") };
+    assert!(
+        tell.address == TEAM_LEAD && tell.text.contains("duty offers"),
+        "{tell:?}"
+    );
+    drop(meter);
+}
+
+/// Break: compare what stands in the two files.
+#[test]
+fn an_hour_that_lasted_longer_counts_by_its_pace() {
+    let long = |version, began, core| Hour {
+        served_ms: 36_000_000,
+        ..hour(version, began, (1000, 50), core)
+    };
+    let hours = [long("1.0", 0, 1000), hour("2.0", 10, (100, 50), 400)];
+    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    let said: Vec<String> = compared.costlier().iter().map(ToString::to_string).collect();
+    let costlier = "- **duty offers:** 400.0 s of processor time, before 100.0 s of processor time; 4.0 times as much for \
+                    each command that ran";
+    assert_eq!(said, [costlier]);
+    let hours = [hour("1.0", 0, (100, 50), 100), long("2.0", 1, 1000)];
+    let compared = Compared::before(&hours, &hours[1]).expect("a version before");
+    assert_eq!(compared.costlier(), []);
+}
+
+/// Break: count what follows an answer as a turn.
+#[test]
+fn what_follows_an_answer_is_no_turn_of_its_own() {
+    struct Bakes;
+    impl Route for Bakes {
+        const NAME: &'static str = "bakes";
+        type Ask = ();
+        type Answer = ();
+    }
+    struct Answers;
+    impl Serves for Answers {
+        type Route = Bakes;
+        type Error = Infallible;
+        fn serve(&self, (): ()) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+    let meter = meter();
+    let route = Metered(Arc::new(Answers));
+    let nothing = RawValue::from_string("null".to_owned()).expect("a value");
+    let caller = Caller { pid: 1, pid_version: 1 };
+    route.handle(&caller, Bakes::NAME, &nothing);
+    route.reached(Bakes::NAME, &nothing);
+    assert_eq!(Part::take()["route bakes"].turns, 1);
     drop(meter);
 }
 

@@ -7,7 +7,7 @@ mod meter;
 mod ran;
 mod table;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -16,13 +16,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Home, IfThere as _, Refusal};
-use co_github::GitHubError;
 use co_messages::members::KeptStaff;
 use co_sys::{Process, Spent, Used};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-pub use compared::Compared;
+pub use compared::{Compared, Costed};
 pub use meter::{Cost, Metered, Part};
 pub use ran::Ran;
 pub use table::Table;
@@ -63,6 +62,12 @@ impl Hour {
     /// Whether a whole hour was served.
     pub fn is_full(&self) -> bool {
         u128::from(self.served_ms) >= FULL.as_millis()
+    }
+
+    /// How many times as much an hour at its pace has: an hour can last longer, since nothing is written down under the
+    /// owner's hold.
+    fn times(&self) -> f64 {
+        FULL.as_millis() as f64 / self.served_ms.max(1) as f64
     }
 
     /// The commands that ran in it.
@@ -156,9 +161,6 @@ pub enum CostsError {
     /// The system tells nothing of the daemon itself.
     #[error("the system does not tell what this process has used")]
     Untold,
-    /// The changes between the two versions.
-    #[error("what changed since the version before: {0}")]
-    Changes(#[from] GitHubError),
     /// The members.
     #[error(transparent)]
     Staff(#[from] Refusal),
@@ -195,10 +197,10 @@ pub struct Costs {
     due: bool,
 }
 
-/// What the duty keeps between passes: the last version whose first full hour was compared.
+/// What the duty keeps between passes: the versions whose first full hour was compared and is still on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostsTold {
-    compared: Option<String>,
+    compared: BTreeSet<String>,
 }
 
 impl Costs {
@@ -281,7 +283,7 @@ impl Duty for Costs {
 
     fn pass(&mut self, told: &mut CostsTold, now: Timestamp) -> Result<Vec<Tell>, CostsError> {
         self.due |= self.write(now)?;
-        if !self.due || told.compared.as_ref() == Some(&self.serving.version) {
+        if !self.due || told.compared.contains(&self.serving.version) {
             return Ok(Vec::new());
         }
         let hours = self.hours.all()?;
@@ -293,10 +295,20 @@ impl Duty for Costs {
             return Ok(Vec::new());
         };
         let tells = match Compared::before(&hours, first) {
-            Some(compared) => compared.tells(self.serving.program.as_deref(), &self.staff)?,
+            Some(compared) => {
+                let brought = compared
+                    .brought(self.serving.program.as_deref())
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "costs: a team lead hears of them all, since no request is known");
+                        Vec::new()
+                    });
+                compared.tells(&brought, &self.staff)?
+            }
             None => Vec::new(),
         };
-        told.compared = Some(self.serving.version.clone());
+        told.compared.insert(self.serving.version.clone());
+        told.compared
+            .retain(|version| hours.iter().any(|hour| hour.version == *version));
         self.due = false;
         Ok(tells)
     }

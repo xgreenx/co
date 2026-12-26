@@ -107,14 +107,13 @@ fn a_program_tells_its_merges_from_one_fetch() {
     assert!(held(&newer, &later) && held(&newer, &latest));
 }
 
-/// Break: name the commits of a request's own branch.
+/// Breaks: name the commits of a request's own branch; ask the copy before its first fetch.
 #[test]
 fn a_program_names_the_requests_it_brought_and_their_files() {
     let shelf = Shelf::open();
     let [before, _, served] = ["one", "two (#5)", "three (#6)"].map(|text| shelf.merges(text));
     let program = shelf.built(&served);
-    assert!(program.holds(&before).expect("git tells"));
-    let brought = program.brought(before.as_str()).expect("git tells");
+    let brought = program.brought(before.as_str()).expect("one fetch brings the copy");
     let of = |n: u64| Brought {
         pr: format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
             .parse()

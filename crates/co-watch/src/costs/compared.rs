@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::TEAM_LEAD;
-use co_github::Brought;
+use co_github::{Brought, GitHubError};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 
@@ -72,26 +72,52 @@ impl Measure {
     }
 }
 
-/// A part or a command that costs clearly more than in the version before.
+/// What costs something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Costed {
+    /// The daemon in all: no request's code is all of it.
+    Whole,
+    /// A part of it: `duty offers`, `route stages.read`.
+    Part(String),
+    /// A command: `pr state`.
+    Command(String),
+}
+
+impl Costed {
+    /// Whether `file` is code of it, by its name: `lastmerge.rs` and `last_merge.rs` are of `duty last-merge`.
+    fn is_of(&self, file: &str) -> bool {
+        let plain = |text: &str| text.replace(['-', '_'], "");
+        let name = match self {
+            Costed::Whole => None,
+            Costed::Part(part) => part.split([' ', '.']).nth(1),
+            Costed::Command(command) => command.split(' ').next(),
+        };
+        let Some(name) = name.map(plain) else { return false };
+        let code = file.strip_suffix(".rs").filter(|file| file.contains("/src/"));
+        code.is_some_and(|code| code.split('/').any(|part| plain(part) == name))
+    }
+}
+
+impl fmt::Display for Costed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Costed::Whole => f.write_str("the whole daemon"),
+            Costed::Part(part) => f.write_str(part),
+            Costed::Command(command) => write!(f, "co {command}"),
+        }
+    }
+}
+
+/// What costs clearly more than in the version before.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Costlier {
-    /// `duty offers`, `route stages.read`, `co pr state`, or the whole daemon.
-    pub what: String,
+    /// What does.
+    pub what: Costed,
     measure: Measure,
     before: f64,
     now: f64,
     /// The same for each command that ran in the hour; none for a command's own time.
     each: Option<(f64, f64)>,
-}
-
-impl Costlier {
-    /// Whether `file` is code of it, by its name: `lastmerge.rs` and `last_merge.rs` are of `duty last-merge`.
-    fn is_of(&self, file: &str) -> bool {
-        let plain = |text: &str| text.replace(['-', '_'], "");
-        let name = self.what.split([' ', '.']).nth(1).map(plain);
-        let code = file.strip_suffix(".rs").filter(|file| file.contains("/src/"));
-        code.is_some_and(|code| code.split('/').any(|part| Some(plain(part)) == name))
-    }
 }
 
 impl fmt::Display for Costlier {
@@ -131,18 +157,19 @@ impl<'h> Compared<'h> {
         let nothing = Cost::default();
         let parts = self.now.parts.iter().map(|(part, now)| {
             let before = self.before.parts.get(part).unwrap_or(&nothing);
-            (part.as_str(), before, now)
+            (Costed::Part(part.clone()), before, now)
         });
-        let whole = ("the whole daemon", &self.before.whole, &self.now.whole);
+        let whole = (Costed::Whole, &self.before.whole, &self.now.whole);
         let mut found = Vec::new();
         for (what, before, now) in parts.chain([whole]) {
             found.extend(Measure::OF_A_PART.iter().filter_map(|&measure| {
-                let runs = |hour: &Hour| hour.runs().max(1) as f64;
-                let (before, now) = (measure.of(before), measure.of(now));
+                let runs = |hour: &Hour| hour.runs().max(1) as f64 * hour.times();
+                let before = measure.of(before) * self.before.times();
+                let now = measure.of(now) * self.now.times();
                 let each = (before / runs(self.before), now / runs(self.now));
                 let more = now - before >= measure.worth() && now >= before * TIMES && each.1 >= each.0 * TIMES;
                 more.then(|| Costlier {
-                    what: what.to_owned(),
+                    what: what.clone(),
                     measure,
                     before,
                     now,
@@ -164,7 +191,7 @@ impl<'h> Compared<'h> {
             );
             if now - before >= Measure::Middle.worth() && now >= before * TIMES {
                 found.push(Costlier {
-                    what: format!("co {command}"),
+                    what: Costed::Command(command.clone()),
                     measure: Measure::Middle,
                     before,
                     now,
@@ -177,20 +204,22 @@ impl<'h> Compared<'h> {
         found
     }
 
-    /// The messages: to each member the costlier parts whose code their requests changed since the version before, as
-    /// `program` tells, and to a team lead those that nobody's did.
-    pub(crate) fn tells(&self, program: Option<&dyn Program>, staff: &KeptStaff) -> Result<Vec<Tell>, CostsError> {
-        let costlier = self.costlier();
-        if costlier.is_empty() {
-            return Ok(Vec::new());
+    /// The requests since the version before with their files, as `program` tells; none where either is a development
+    /// build.
+    pub(crate) fn brought(&self, program: Option<&dyn Program>) -> Result<Vec<Brought>, GitHubError> {
+        match (program, &self.before.commit) {
+            (Some(program), Some(before)) => program.brought(before),
+            _ => Ok(Vec::new()),
         }
-        let brought = match (program, &self.before.commit) {
-            (Some(program), Some(before)) => program.brought(before)?,
-            _ => Vec::new(),
-        };
+    }
+
+    /// The messages: to each member the costlier parts whose code their requests, some of `brought`, changed, and to a
+    /// team lead those that nobody's did.
+    pub(crate) fn tells(&self, brought: &[Brought], staff: &KeptStaff) -> Result<Vec<Tell>, CostsError> {
+        let costlier = self.costlier();
         let mut to: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for one in &costlier {
-            let of = |brought: &&Brought| brought.files.iter().any(|file| one.is_of(file));
+            let of = |brought: &&Brought| brought.files.iter().any(|file| one.what.is_of(file));
             let changed: Vec<&Brought> = brought.iter().filter(of).collect();
             let authors = staff.read(|index, roster| {
                 let author = |brought: &&Brought| {
@@ -210,7 +239,7 @@ impl<'h> Compared<'h> {
         }
         let tell = |(address, lines): (String, Vec<String>)| {
             let text = format!(
-                "co {} costs clearly more than {} in the first hour that each served:\n{}\nFind out why, and mend it or \
+                "co {} costs clearly more than {}, by the pace of the first full hour that each served:\n{}\nFind out why, and mend it or \
                  answer why it is worth that. `co costs` shows all of it.",
                 self.now.version,
                 self.before.version,
