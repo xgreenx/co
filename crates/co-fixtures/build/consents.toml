@@ -1,3 +1,9 @@
+# The lists whose new entries somebody agrees to before they merge, such as the accepted licences: `repo`, the TOML file
+# in `path`, the key of its `list`, the `topic` of `routing.toml` whose owner answers, and the question in `ask`, `yes`,
+# `no` and `undo`.
+# The author of a pull request that adds an entry gets the `co ask` command at its link and at the push.
+# Without the file nobody is asked.
+
 # The lists whose new entries somebody agrees to before they merge. The author of a pull request that adds one is told at
 # its link and at the push, with the command that asks: `topic` is the one of `routing.toml` whose owner answers.
 [[file]]
