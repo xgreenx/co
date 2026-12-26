@@ -56,6 +56,8 @@ struct Read {
     again: Timestamp,
     /// Whether an event of the request brings that forward: none does where its repository merges none by itself.
     events: bool,
+    /// Whether nothing brings it forward, a new line neither: GitHub refused its merge a moment ago.
+    rests: bool,
     /// Whether the branch it goes into keeps it.
     base: bool,
     /// How many reads failed since one did not.
@@ -109,7 +111,7 @@ impl Read {
     fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
         let base = || self.base && named.branches.contains(&pr.repo);
         let heard = || self.events && subject.is_named(pr, named);
-        self.subject != *subject || self.again <= now || heard() || base()
+        self.again <= now || !self.rests && (self.subject != *subject || heard() || base())
     }
 }
 
@@ -197,7 +199,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
             false => MergeEnd::Again,
         };
         Ok(match self.ends(&line.pr, seen, refused)? {
-            Some(MergeEnd::Again) => Standing::Until(now + PAUSE),
+            Some(MergeEnd::Again) => Standing::Again(now + PAUSE),
             _ => Standing::Waits,
         })
     }
@@ -248,6 +250,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
             subject,
             again: now + WHOLE,
             events: true,
+            rests: false,
             base: false,
             failed: 0,
             runs: None,
@@ -276,6 +279,11 @@ impl<G, J, A> SelfMerging<G, J, A> {
             }
             Ok(Standing::Until(until)) => {
                 read.again = until;
+                Vec::new()
+            }
+            Ok(Standing::Again(until)) => {
+                read.again = until;
+                read.rests = true;
                 Vec::new()
             }
             Ok(Standing::Untold) => {
@@ -397,6 +405,10 @@ where
                 // It was merged or taken back while it was judged.
                 self.judged.reads.remove(&line.pr);
                 continue;
+            }
+            if matches!(looked, Ok(Standing::Again(_))) {
+                // Nothing stood in its way any more, so what comes from here is news.
+                told.remove(&line.pr);
             }
             let why = self.keep(&line, subject, looked, now);
             for why in told.entry(line.pr.clone()).or_default().news(why) {

@@ -744,6 +744,51 @@ fn a_refused_merge_starts_once_more_where_nothing_is_missing() {
     assert_eq!(desk.started(), [URL]);
 }
 
+/// Break: tell the sender of the first line that stands, whoever wrote it.
+#[test]
+fn a_refused_merge_is_told_to_whose_line_it_was() {
+    let mut desk = Desk::open();
+    desk.add(Record::MergeLine(MergeLine {
+        by: "local_peer".to_owned(),
+        ..line("M-900002", URL, HEAD, true)
+    }));
+    desk.asks("M-900003", URL, HEAD);
+    desk.shows(not_done(), not_done());
+    for _ in 0..3 {
+        desk.passes(1);
+    }
+    assert_eq!(desk.started(), [URL, URL]);
+    let told = |member: &str| desk.room.read(|mailroom| mailroom.inbox(member).unread().count());
+    assert_eq!((told(AUTHOR), told("local_peer")), (1, 0));
+}
+
+/// Break: let an event of the request bring the second start forward.
+#[test]
+fn a_refused_merge_waits_its_minute_whatever_is_heard_of_it() {
+    let mut desk = Desk::open();
+    desk.shows(not_done(), not_done());
+    desk.passes(0);
+    desk.hears_of(Some(9), None);
+    desk.passes(0);
+    assert_eq!(desk.started(), [URL], "the minute is not over");
+    desk.passes(1);
+    assert_eq!(desk.started(), [URL, URL]);
+}
+
+/// Break: keep a cause as told though its merge was started since.
+#[test]
+fn a_cause_that_is_back_after_a_start_is_told_again() {
+    let mut desk = Desk::open();
+    desk.says(URL, left("its checks failed"));
+    assert_eq!(desk.passes(0).len(), 1);
+    desk.asks("M-900002", URL, HEAD);
+    desk.shows(not_done(), not_done());
+    assert_eq!(desk.passes(1), Vec::<String>::new());
+    assert_eq!(desk.started(), [URL]);
+    desk.says(URL, left("its checks failed"));
+    assert_eq!(desk.passes(1), [format!("- {URL} at {HEAD}: its checks failed")]);
+}
+
 /// Breaks: turn it off at the first read that fails; or never.
 #[test]
 fn a_state_that_does_not_read_is_read_three_times_before_it_goes_off() {

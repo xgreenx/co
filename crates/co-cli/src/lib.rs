@@ -38,7 +38,7 @@ pub mod cmd {
     pub mod plan_row;
     pub mod prs;
     pub mod question;
-    mod reading;
+    pub mod reading;
     pub mod roles;
     pub mod run;
     pub mod self_merge;

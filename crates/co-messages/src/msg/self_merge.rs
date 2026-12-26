@@ -50,6 +50,8 @@ pub enum Standing {
     Waits,
     /// Nothing is missing but the time until then.
     Until(Timestamp),
+    /// GitHub refused its merge, which starts once more then, whatever is heard of it before.
+    Again(Timestamp),
     /// The end of a check is missing, which GitHub tells.
     Runs,
     /// The same, and no event tells when it ends: GitHub works out whether it merges, or the owner stops all work.
@@ -168,7 +170,7 @@ impl Sending {
     }
 
     /// Writes down that the merge of `pr` that was started last ended as `seen`, which is `end`, and tells the managers in
-    /// the same write, and the line's sender where it is left to a person. An end that nobody meant turns the switch off
+    /// the same write, and the sender of its line where it is left to a person. An end that nobody meant turns the switch off
     /// with it.
     pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
         // The end and the off are logged where nobody can be told, too.
@@ -215,8 +217,9 @@ impl Sending {
                 wake: Wake::Now,
             });
             let heard = told.as_ref().map_or(&[][..], |told| &told.to[..]);
-            let sender = mailroom.last_merge_lines(pr).find(|line| line.by_itself.is_some());
-            let sender = sender
+            let started = mailroom.open_self_merges().find(|merge| merge.start.pr() == Some(pr));
+            let sender = started
+                .and_then(|merge| mailroom.merge_line(merge.start.line))
                 .map(|line| &line.by)
                 .filter(|by| !heard.contains(by))
                 .zip(refused);

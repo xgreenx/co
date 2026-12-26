@@ -3,18 +3,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_command::ghapp::{Age, AppConfig, Mint};
+use co_command::ghapp::{Age, AppConfig, AppError, Mint};
 use co_core::Build;
 use co_github::{Gh, MainRow, ReadTokens};
 use co_watch::ownlogin::Refused;
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
-pub(crate) struct AppReads {
-    pub(crate) build: Build,
+pub struct AppReads {
+    /// The company's settings.
+    pub build: Build,
     /// What gives them.
-    pub(crate) app: Arc<dyn Mint + Send + Sync>,
+    pub app: Arc<dyn Mint + Send + Sync>,
     /// Where each account goes that a token was refused for.
-    pub(crate) refused: Refused,
+    pub refused: Refused,
 }
 
 impl AppReads {
@@ -33,9 +34,14 @@ impl ReadTokens for AppReads {
         if !AppConfig::named(&self.build) {
             return None;
         }
-        self.app.reads(account, Age::Kept).unwrap_or_else(|error| {
-            self.refused.note(account, &error);
-            None
-        })
+        match self.app.reading(account, Age::Kept) {
+            Ok(token) => Some(token),
+            Err(AppError::NotInstalled { .. }) => None,
+            Err(error) => {
+                tracing::warn!(account, %error, "co: no reading token of the App, so gh's own login reads");
+                self.refused.note(account, &error);
+                None
+            }
+        }
     }
 }
