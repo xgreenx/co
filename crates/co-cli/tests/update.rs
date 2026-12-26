@@ -4120,6 +4120,13 @@ impl Versions {
         self.checkout._folder.path().join("program")
     }
 
+    /// What the daemon reads of the last call; none where no call wrote any.
+    fn told(&self) -> Option<End> {
+        let file = self.checkout._folder.path().join("co-update/versions/next.json");
+        let last = fs::read(file).ok()?;
+        Some(serde_json::from_slice::<LastCall>(&last).expect("its end").end)
+    }
+
     /// How far a call of the daemon came.
     fn end(&self) -> End {
         self.go("next").expect("an answer");
@@ -4408,18 +4415,15 @@ fn next_tries_a_version_again_once_its_cause_is_mended() {
     assert_eq!(versions.tried.lock().whole().len(), 2);
 }
 
-/// Where the daemon brings the versions it goes on after a call by hand. Breaks: write nothing of a call by hand; write of
-/// a request that the call links itself, or in a company whose members bring the versions.
+/// The settings of a company whose daemon brings the versions.
+const BY_DAEMON: &str = "[next]\nrow = \"T-0001/Menu\"\n";
+
+/// Where the daemon brings the versions it goes on after a call by hand. Break: write nothing of such a call.
 #[test]
 fn the_daemon_goes_on_where_a_call_by_hand_ended() {
-    let ends = |versions: &Versions| {
-        let file = versions.checkout._folder.path().join("co-update/versions/next.json");
-        let last = fs::read(file).ok()?;
-        Some(serde_json::from_slice::<LastCall>(&last).expect("its end").end)
-    };
-    let mut versions = Versions::open("[next]\nrow = \"T-0001/Menu\"\n");
+    let mut versions = Versions::open(BY_DAEMON);
     let opened = versions.go("0.3.0").expect("a request");
-    let offered = ends(&versions);
+    let offered = versions.told();
     versions.approved = true;
     versions.go("0.3.0").expect("live");
 
@@ -4428,16 +4432,24 @@ fn the_daemon_goes_on_where_a_call_by_hand_ended() {
         matches!(&offered, Some(End::Opened(opened)) if opened.pr == Origin::link(1)),
         "{offered:?}"
     );
-    assert_eq!(ends(&versions), Some(End::Live));
+    assert_eq!(versions.told(), Some(End::Live));
+}
 
-    let mut linked = Versions::open("[next]\nrow = \"T-0001/Menu\"\n");
-    linked.row = Some("T-0001/Menu".parse().expect("a row"));
-    linked.go("0.3.0").expect("a request");
-    assert_eq!(ends(&linked), None);
+/// Break: hand the daemon a request that the call links itself.
+#[test]
+fn a_request_linked_by_hand_is_not_the_daemon_s() {
+    let mut versions = Versions::open(BY_DAEMON);
+    versions.row = Some("T-0001/Menu".parse().expect("a row"));
+    versions.go("0.3.0").expect("a request");
+    assert_eq!(versions.told(), None);
+}
 
-    let by_members = Versions::open("");
-    by_members.go("0.3.0").expect("a request");
-    assert_eq!(ends(&by_members), None);
+/// Break: write how far a call came where no daemon reads it.
+#[test]
+fn a_call_by_hand_is_told_to_no_daemon_where_members_bring_the_versions() {
+    let versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    assert_eq!(versions.told(), None);
 }
 
 /// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
