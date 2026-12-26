@@ -1151,6 +1151,41 @@ fn a_request_made_a_draft_again_gives_its_place_to_the_next() {
     assert_eq!(crowding.in_line(), ["change-12", "sign"]);
 }
 
+/// Break: take each draft that GitHub shows again for one made a draft again, and it goes to the end of the line, or loses
+/// its place, at every look.
+#[test]
+fn a_draft_that_github_shows_again_stands_where_it_stood() {
+    let draft = OpenPull {
+        draft: true,
+        commits: vec!["b".repeat(40).parse().expect("a commit")],
+        ..open(9, "c.rs")
+    };
+    let full = || vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()];
+    let mut crowding = Crowding::new(full());
+    let line = &crowding.judge.0.line;
+    line.join(waits(Some(URL), "change-9"));
+    // It changes a file of the draft's, so the two never go into one request.
+    line.join(changes("peer", "sign", &["c.rs"]));
+    for _ in 0..2 {
+        crowding.shows(full());
+        assert_eq!(crowding.told(), [], "no place is free");
+        assert_eq!(crowding.in_line(), ["change-9", "sign"]);
+    }
+
+    let free = || vec![open(5, "a.rs"), draft.clone()];
+    crowding.shows(free());
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains(&format!("`gh pr ready {URL}`")),
+        "{told:?}"
+    );
+    for _ in 0..2 {
+        crowding.shows(free());
+        assert_eq!(crowding.told(), [], "the place is still that draft's");
+        assert_eq!(crowding.in_line(), ["change-9", "sign"]);
+    }
+}
+
 /// Break: leave the drafts that waited before their files were kept to go in one by one.
 #[test]
 fn a_draft_in_line_goes_with_others_by_the_files_that_github_shows() {
