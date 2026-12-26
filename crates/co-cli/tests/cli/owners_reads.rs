@@ -92,6 +92,22 @@ impl TellsCompares for Alike {
         Ok(true)
     }
 
+    fn fork(&self, _: &Repo, (base, _): (&Sha, &Sha)) -> Result<Sha, GitHubError> {
+        Ok(base.clone())
+    }
+
+    fn parents(&self, _: &Repo, _: &Sha) -> Result<Vec<Sha>, GitHubError> {
+        Ok(Vec::new())
+    }
+
+    fn commits(
+        &self,
+        _: &Repo,
+        (_, head): (&Sha, &Sha),
+    ) -> Result<Vec<Sha>, GitHubError> {
+        Ok(vec![head.clone()])
+    }
+
     /// Each file holds the commit it is read at.
     fn texts(
         &self,

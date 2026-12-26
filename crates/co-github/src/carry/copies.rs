@@ -41,6 +41,15 @@ pub trait TellsCompares: Debug + Send + Sync {
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool>;
 
+    /// The commit that the two of `pair` share.
+    fn fork(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Sha>;
+
+    /// The parents of `commit`, first parent first.
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>>;
+
+    /// The commits that the head of `pair` holds and its base lacks, the oldest first.
+    fn commits(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Vec<Sha>>;
+
     /// The text of each of `paths` of `repo` at `commit`; none for a file that is not there.
     fn texts(
         &self,
@@ -136,6 +145,18 @@ impl TellsCompares for Copies {
 
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
         self.told(repo, &[newer, older], |copy| copy.holds(newer, older))
+    }
+
+    fn fork(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
+        self.told(repo, &[base, head], |copy| copy.shared(base, head))
+    }
+
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>> {
+        self.told(repo, &[commit], |copy| copy.parents(commit))
+    }
+
+    fn commits(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Vec<Sha>> {
+        self.told(repo, &[base, head], |copy| copy.commits(base, head))
     }
 
     fn texts(

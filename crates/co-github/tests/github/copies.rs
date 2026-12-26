@@ -15,6 +15,7 @@ use std::{
         Path,
         PathBuf,
     },
+    slice,
     sync::{
         Arc,
         atomic::{
@@ -27,16 +28,20 @@ use std::{
 use co_core::{
     Decision,
     IfThere as _,
+    PrState,
     Repo as Name,
     Sha,
     Verdict,
 };
 use co_fixtures::{
     github::{
+        Answer,
         FakeGitHub,
         REPO,
         Repo as _,
+        ScriptedGh,
         TRUNK,
+        opened,
     },
     tasks::{
         URL,
@@ -46,14 +51,17 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Answers,
     Carry,
     Compare,
     Copies,
     FetchLogin,
     FileDiff,
+    GitHub as _,
     GitHubError,
     Known,
     Mirrors,
+    ReadTokens,
     Source,
     TellsCompares,
     carry::KEPT_PATCHES,
@@ -203,6 +211,167 @@ fn a_copy_gives_so_many_bytes_of_files_at_most() {
     assert_eq!(one["one.txt"].as_ref().map(String::len), Some(9 << 20));
     let why = texts(&["one.txt", "two.txt"]).expect_err("too many bytes");
     assert!(why.to_string().contains("at most"), "{why}");
+}
+
+/// The App on the account of [`REPO`], or on none.
+struct App(bool);
+
+impl ReadTokens for App {
+    fn token(&self, _: &str) -> Option<String> {
+        self.0.then(|| "reads".to_owned())
+    }
+}
+
+/// GitHub's word on where the ends of a request stand, and how many files it counts between them.
+fn ends(base: &Sha, head: &Sha, files: usize) -> Answer {
+    Answer::ok(format!(
+        r#"{{"data": {{"p0": {{"pullRequest": {{"baseRefOid": "{base}", "headRefOid": "{head}", "changedFiles": {files}}}}}}}}}"#
+    ))
+}
+
+/// A repository whose request of two commits moves one file and writes another, with the base, the first commit and the head.
+fn requested(shelf: &Shelf) -> [Sha; 3] {
+    let at = shelf.origin();
+    shelf.write("old.txt", numbered("line", 20));
+    let base = shelf.commit("start");
+    at.run(&["checkout", "-q", "-b", "feature"]);
+    fs::rename(at.join("old.txt"), at.join("new.txt")).expect("it moves");
+    let first = shelf.commit("it moves");
+    shelf.write("more.txt", "more\n");
+    [base, first, shelf.commit("one more")]
+}
+
+/// Breaks: read any of these from GitHub's own routes though a copy holds it; or name a rename by its new path alone, and
+/// whoever must review the old one is not asked.
+#[test]
+fn what_git_holds_comes_from_the_copy_and_github_says_where_the_ends_stand() {
+    let shelf = Shelf::open();
+    let [base, first, head] = requested(&shelf);
+    let script = ScriptedGh::new(&[ends(&base, &head, 2)]);
+    let github = script
+        .gh()
+        .reading_with(App(true))
+        .copied_in(Arc::new(shelf.copies()));
+    let (name, pr) = (repo(REPO), pull(URL));
+
+    let files = github.pr_files(&pr).expect("its files");
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.filename.as_str(), file.status.as_str()))
+        .collect();
+    assert_eq!(files, [("more.txt", "added"), ("new.txt", "renamed")]);
+    let every = ["more.txt", "new.txt", "old.txt"].map(str::to_owned);
+    let paths = github.changed_paths(slice::from_ref(&pr));
+    let paths = paths.and_then(Answers::whole).expect("its paths");
+    assert_eq!(paths[&pr].as_deref(), Some(&every[..]));
+    let commits = github.pr_commits(&pr).expect("its commits");
+    assert_eq!(commits, [first.clone(), head.clone()]);
+    assert_eq!(
+        script.calls().len(),
+        3,
+        "one question each: where the ends stand"
+    );
+
+    let mut request = opened(pr, head.as_str());
+    (request.base_sha, request.changed_count) = (Some(base.clone()), 2);
+    for state in [PrState::Open, PrState::Merged] {
+        request.state = state;
+        assert_eq!(github.changed_files(&request).expect("its paths"), every);
+    }
+    assert_eq!(github.parents(&name, &head).expect("its parents"), [first]);
+    assert_eq!(github.parents(&name, &base).expect("none"), []);
+    let (from, to) = (base.as_str(), head.as_str());
+    let compare = github.compare(&name, from, to).expect("a compare");
+    assert_eq!(compare.merge_base, from);
+    assert!(github.contains(&name, &base, to).expect("it holds it"));
+    assert!(!github.contains(&name, &head, from).expect("it lacks it"));
+    assert_eq!(github.ahead(&name, &base, to).expect("two"), 2);
+    assert_eq!(github.merge_base(&name, from, to).expect("the base"), base);
+    let text = github.file_text(&name, "more.txt", to).expect("a text");
+    assert_eq!(text.as_deref(), Some("more\n"));
+    assert_eq!(
+        script.calls().len(),
+        3,
+        "GitHub is asked for nothing that git holds"
+    );
+}
+
+/// Breaks: take the copy's list where GitHub counts another number of files, and a copy that is not what GitHub holds decides
+/// who reviews; ask a copy for a repository of an account without the App; or for where a branch stands.
+#[test]
+fn github_tells_what_no_copy_does() {
+    let shelf = Shelf::open();
+    let [base, _, head] = requested(&shelf);
+    let listed = r#"[{"filename": "of-github.txt", "status": "added", "patch": null, "changes": 0}]"#;
+    let answers = |answers: &[Answer], app: bool| {
+        let script = ScriptedGh::new(answers);
+        let github = script
+            .gh()
+            .reading_with(App(app))
+            .copied_in(Arc::new(shelf.copies()));
+        (script, github)
+    };
+    let more = [ends(&base, &head, 3), Answer::ok(listed)];
+    for (told, app) in [(&more[..], true), (&more[1..], false)] {
+        let (script, github) = answers(told, app);
+        let files = github.pr_files(&pull(URL)).expect("GitHub's list");
+        assert_eq!(files[0].filename, "of-github.txt", "{app}");
+        let calls = script.calls();
+        let last = calls.last().expect("a call");
+        assert!(last.iter().any(|word| word.contains("/files?")), "{last:?}");
+    }
+    let ahead = Answer::ok(r#"{"status": "ahead"}"#);
+    let (script, github) = answers(&[ahead], true);
+    let held = github.contains(&repo(REPO), &base, "refs/heads/trunk");
+    assert!(held.expect("GitHub's word"));
+    assert_eq!(script.calls().len(), 1);
+}
+
+/// Whoever writes a line into the copy's folder makes a request smaller than it is. Breaks: heed `info/grafts`, and a commit
+/// that brought a file counts as one of the base's; or heed `refs/replace`.
+#[test]
+fn a_copy_heeds_no_other_parents_than_a_commit_has() {
+    let shelf = Shelf::open();
+    let [base, first, head] = requested(&shelf);
+    let whole = shelf.compared(&base, &head).expect("the copy tells");
+    let parents = |commit: &Sha| shelf.copies().parents(&repo(REPO), commit);
+    let copy = shelf.copy();
+    fs::create_dir_all(copy.join("info")).expect("a folder");
+    fs::write(copy.join("info/grafts"), format!("{base} {first}\n")).expect("a graft");
+    let replaced = copy.join("refs/replace").join(head.as_str());
+    fs::create_dir_all(replaced.parent().expect("a folder")).expect("a folder");
+    fs::write(replaced, format!("{base}\n")).expect("another commit in its place");
+
+    assert_eq!(shelf.compared(&base, &head).expect("the copy tells"), whole);
+    assert_eq!(parents(&base).expect("the copy tells"), []);
+    assert_eq!(parents(&head).expect("the copy tells"), [first]);
+}
+
+/// Whoever writes a change says how long it is. Break: read every line of it, and one request fills the daemon's memory.
+#[test]
+fn a_copy_lists_a_very_long_change_without_its_lines() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    shelf.write("a.txt", "two\n");
+    shelf.write("long.txt", "line\n".repeat(27 << 20));
+    let head = shelf.commit("a long file");
+    let compare = shelf.compared(&base, &head).expect("the copy tells");
+    let told: Vec<_> = compare
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.filename.as_str(),
+                file.status.as_str(),
+                file.patch.is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        told,
+        [("a.txt", "modified", false), ("long.txt", "added", false)]
+    );
 }
 
 /// `text` numbered from one, `lines` lines of it.
@@ -524,6 +693,18 @@ impl TellsCompares for Long {
 
     fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
         Ok(false)
+    }
+
+    fn fork(&self, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Sha, GitHubError> {
+        Ok(base.clone())
+    }
+
+    fn parents(&self, _: &Name, _: &Sha) -> Result<Vec<Sha>, GitHubError> {
+        Ok(Vec::new())
+    }
+
+    fn commits(&self, _: &Name, _: (&Sha, &Sha)) -> Result<Vec<Sha>, GitHubError> {
+        Ok(Vec::new())
     }
 
     fn texts(

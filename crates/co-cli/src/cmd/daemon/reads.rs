@@ -170,9 +170,11 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         drop(running);
         tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match told {
-            Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(
-                format!("the answer is longer than the {LONGEST} bytes the daemon gives"),
-            )),
+            Told::Read(answer) if answer.get().len() > LONGEST => Ok(Told::TooLong {
+                what: "the answer's words".to_owned(),
+                bytes: answer.get().len() as u64,
+                most: LONGEST as u64,
+            }),
             told => Ok(told),
         }
     }
