@@ -11,6 +11,9 @@ use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
 use super::staff::StaffRoll;
+use crate::cmd::update::BUILDS;
+use crate::cmd::update::pin::{PIN, Pin};
+use crate::cmd::update::proofs::{Proofs, Tried};
 use crate::provenance::Provenance;
 
 /// How long fetching and laying a tree may take, each step.
@@ -57,7 +60,17 @@ impl HeadFiles for HeadCheck<'_> {
         }
         let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
         let had = before.listed(before.wrong());
-        let new = merged.beyond(&before);
+        let laid = self.laid_by_version(sha.as_str(), &tree).map_err(unchecked)?;
+        let own: Vec<String> = laid.iter().map(|file| Found::differs(file)).collect();
+        let mut new = merged.beyond(&before);
+        new.retain(|fault| !own.iter().any(|own| own == fault));
+        if new.is_empty() && !laid.is_empty() {
+            return Ok(Files::Pass(format!(
+                "`co settings check` finds nothing more at the merge than the texts that the version it names laid in its \
+                 trial here: {}{had}",
+                laid.join(", ")
+            )));
+        }
         if new.is_empty() {
             return Ok(Files::Pass(format!(
                 "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
@@ -76,6 +89,31 @@ impl HeadFiles for HeadCheck<'_> {
 }
 
 impl HeadCheck<'_> {
+    /// The files that a version of co laid in its trial on this machine, where `sha` is the very commit that this trial
+    /// passed and the merge's `tree` holds them as they are there; none for any other request, whatever its pin names.
+    fn laid_by_version(&self, sha: &str, tree: &str) -> Result<Vec<String>, String> {
+        // A request without the pin brings no version.
+        let Ok(manifest) = self.git(&["show", &format!("{sha}:{PIN}")], None) else {
+            return Ok(Vec::new());
+        };
+        let Ok(Some(pin)) = Pin::of(&manifest) else {
+            return Ok(Vec::new());
+        };
+        let folder = Proofs::folder_in(&self.home.work().join(BUILDS));
+        let tried = Tried::of(&folder, &pin.source()).map_err(|e| e.to_string())?;
+        let laid = tried
+            .filter(|tried| tried.head.as_str() == sha)
+            .map_or_else(Vec::new, |tried| tried.laid);
+        let blob = |of: &str, file: &str| self.git(&["rev-parse", "--verify", &format!("{of}:{file}")], None);
+        // Main may have changed a file since.
+        for file in &laid {
+            if blob(tree, file)? != blob(sha, file)? {
+                return Ok(Vec::new());
+            }
+        }
+        Ok(laid)
+    }
+
     /// What `co settings check` finds in the tree of `to` that it does not find in that of `from`, a line each; none where
     /// it finds nothing new.
     pub(crate) fn new_between(&self, from: &str, to: &str) -> Result<Option<String>, String> {

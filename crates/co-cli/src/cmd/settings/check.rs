@@ -218,6 +218,11 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
+    /// The fault of `laid`, a file that co lays, where another text stands there.
+    pub(crate) fn differs(laid: &str) -> String {
+        format!("{laid}: {}; `co settings lay` lays it", Unlike::Differs)
+    }
+
     /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
     /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
     /// that serves laid it, and `co update` lays the new one.
@@ -230,6 +235,7 @@ impl Found {
             }
             match laid.unlike(root, places) {
                 Ok(None) => {}
+                Ok(Some(Unlike::Differs)) => self.wrong.push(Found::differs(laid.path())),
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
                 Err(e) => self.wrong.push(format!("{laid}: {e}")),
             }
