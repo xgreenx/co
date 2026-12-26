@@ -34,7 +34,6 @@ pub enum LexError {
 enum State {
     Between,
     Word,
-    Punctuation,
     Quote(char),
     Escape(Resume),
     Comment,
@@ -48,35 +47,23 @@ enum Resume {
     DoubleQuote,
 }
 
+/// What stands between two words.
+const WHITESPACE: &str = " \t\r\n";
+
 /// The words of a text, one at a time; a `#` starts a comment for [`Lexer::commented`] alone.
 #[derive(Clone, Debug)]
 pub struct Lexer<'a> {
     chars: Chars<'a>,
-    pushback: Option<char>,
-    whitespace: &'a str,
-    punctuation: &'a str,
     /// Whether it reads as Go's `google/shlex` does.
     commented: bool,
     state: State,
 }
 
 impl<'a> Lexer<'a> {
-    /// Words split at spaces, tabs and line ends, no punctuation, no comments.
+    /// Words split at spaces, tabs and line ends, no comments.
     pub fn split(text: &'a str) -> Lexer<'a> {
-        Lexer::punctuated(text, "", " \t\r\n")
-    }
-
-    /// Words split at `whitespace`, with each run of `punctuation` characters a word of its own.
-    pub fn punctuated(
-        text: &'a str,
-        punctuation: &'a str,
-        whitespace: &'a str,
-    ) -> Lexer<'a> {
         Lexer {
             chars: text.chars(),
-            pushback: None,
-            whitespace,
-            punctuation,
             commented: false,
             state: State::Between,
         }
@@ -91,10 +78,6 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn next_char(&mut self) -> Option<char> {
-        self.pushback.take().or_else(|| self.chars.next())
-    }
-
     /// The next word, None at the end. An error ends the text, so it comes once.
     fn word(&mut self) -> Result<Option<String>, LexError> {
         let mut token = String::new();
@@ -103,14 +86,14 @@ impl<'a> Lexer<'a> {
             if self.state == State::End {
                 break;
             }
-            let next = self.next_char();
+            let next = self.chars.next();
             match (self.state, next) {
                 (State::End, _) => break,
-                (State::Between, None) | (State::Word | State::Punctuation, None) => {
+                (State::Between | State::Word, None) => {
                     self.state = State::End;
                     break;
                 }
-                (State::Between, Some(c)) if self.whitespace.contains(c) => {
+                (State::Between, Some(c)) if WHITESPACE.contains(c) => {
                     if !token.is_empty() || quoted {
                         break;
                     }
@@ -122,10 +105,6 @@ impl<'a> Lexer<'a> {
                 (State::Comment, Some('\n')) => self.state = State::Between,
                 (State::Comment, Some(_)) => {}
                 (State::Between, Some('\\')) => self.state = State::Escape(Resume::Word),
-                (State::Between, Some(c)) if self.punctuation.contains(c) => {
-                    token.push(c);
-                    self.state = State::Punctuation;
-                }
                 (State::Between, Some(c @ ('\'' | '"'))) => self.state = State::Quote(c),
                 (State::Between, Some(c)) => {
                     token.push(c);
@@ -164,33 +143,15 @@ impl<'a> Lexer<'a> {
                         Resume::DoubleQuote => State::Quote('"'),
                     };
                 }
-                (State::Word | State::Punctuation, Some(c))
-                    if self.whitespace.contains(c) =>
-                {
+                (State::Word, Some(c)) if WHITESPACE.contains(c) => {
                     self.state = State::Between;
                     if !token.is_empty() || quoted {
-                        break;
-                    }
-                }
-                (State::Punctuation, Some(c)) => {
-                    if self.punctuation.contains(c) {
-                        token.push(c);
-                    } else {
-                        self.pushback = Some(c);
-                        self.state = State::Between;
                         break;
                     }
                 }
                 (State::Word, Some(c @ ('\'' | '"'))) => self.state = State::Quote(c),
                 (State::Word, Some('\\')) => self.state = State::Escape(Resume::Word),
-                (State::Word, Some(c)) if !self.punctuation.contains(c) => token.push(c),
-                (State::Word, Some(c)) => {
-                    self.pushback = Some(c);
-                    self.state = State::Between;
-                    if !token.is_empty() || quoted {
-                        break;
-                    }
-                }
+                (State::Word, Some(c)) => token.push(c),
             }
         }
         Ok((quoted || !token.is_empty()).then_some(token))
