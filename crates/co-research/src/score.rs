@@ -84,7 +84,7 @@ impl JudgeAsk<'_> {
              What the code has to do:\n{goals}\n\n\
              What its owner accepted already, so that finding it again earns nothing:\n{accepted}\n\n\
              {key}\n\n\
-             ArmScore only what the answer proposes to change or says that it would build. A false alarm is each change it \
+             Score only what the answer proposes to change or says that it would build. A false alarm is each change it \
              asks for that rests on something the code does not do, or that gains no goal: name the change and the \
              file:line that shows it. Quote the sentences each mark rests on, word for word.\n\n\
              Reply with one JSON object and nothing else: \
