@@ -6,7 +6,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use co_core::{At, Build, Conclusion, Decision, Sha, TakeSaid, Taken, Verdict};
+use co_core::{At, Build, Conclusion, Decision, RowCancelled, Sha, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
@@ -16,7 +16,7 @@ use co_github::{Ci, MainRow, OpenPull, RollupState, WorkflowRun};
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::KeptStaff;
 use co_watch::calls::CallBoard;
-use co_watch::crowded::{Crowd, CrowdAsk, CrowdRoute, Crowded, OpenPulls};
+use co_watch::crowded::{Crowd, CrowdAsk, CrowdRoute, Crowded, FirstRoute, OpenPulls, PutFirst};
 use co_watch::duty::{Duty as _, Passed};
 use co_watch::event::{GitHubEvent, PrChange};
 use co_watch::hook::Kind;
@@ -441,6 +441,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         told: None,
         mends: None,
         room: false,
+        first: None,
     }
 }
 
@@ -646,6 +647,83 @@ fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
         rows.push(waiting.last().and_then(|one| one.row.as_ref().map(ToString::to_string)));
     }
     assert_eq!(rows, [Some(format!("{TASK}/Oven")), None]);
+}
+
+/// Break: go on calling a branch whose row the owner cancelled; or let go one whose row goes on.
+#[test]
+fn a_branch_of_a_cancelled_row_leaves_the_line() {
+    let mut crowding = Crowding::new(Vec::new());
+    for row in ["Oven", "Door"] {
+        crowding.judge.0.line.join(Finished {
+            row: Some(format!("{TASK}/{row}").parse().expect("a row")),
+            ..waits(None, &row.to_lowercase())
+        });
+    }
+    let cancelled = RowCancelled {
+        row: "Oven".to_owned(),
+        state: Some("open".to_owned()),
+        word: "W-0001".parse().expect("a word"),
+    };
+    crowding
+        .desk
+        .tasks
+        .append(TASK, &session(LEAD), cancelled.into(), None)
+        .expect("the word");
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+}
+
+/// Breaks: let any member put a change first; put it before what mends the red main branch, or before one that was called;
+/// lose its place where its author asks again; or keep the reason from those it goes past.
+#[test]
+fn a_team_lead_puts_a_change_first_in_line() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let other = |branch: &str| Finished {
+        member: "local_peer".to_owned(),
+        name: "dry-peer".to_owned(),
+        ..waits(None, branch)
+    };
+    for one in [waits(None, "oven"), other("door"), waits(None, "sign")] {
+        crowding.judge.0.line.join(one);
+    }
+    let first = |crowding: &Crowding, key: &str, branch: &str| {
+        let member = format!("local_{key}");
+        let asking = Asking {
+            name: format!("dry-{key}").parse().expect("a name"),
+            member: member.parse().expect("a member"),
+            session: member.parse().expect("a session"),
+        };
+        let put = PutFirst {
+            branch: branch.to_owned(),
+            because: "each build waits for it.".to_owned(),
+        };
+        Answer::<FirstRoute>::answer(&crowding.judge.0, &asking, put).map_err(|why| why.to_string())
+    };
+    let refused = first(&crowding, "developer", "sign").expect_err("no lead");
+    assert!(refused.contains("team-lead's word"), "{refused}");
+    let unknown = first(&crowding, "team-lead", "roof").expect_err("not in line");
+    assert!(unknown.contains("these wait: oven, door, sign"), "{unknown}");
+    assert_eq!(first(&crowding, "team-lead", "sign"), Ok(0));
+    assert_eq!(in_line(&crowding), ["sign", "oven", "door"]);
+
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].0 == "local_peer" && told[0].1.contains("each build waits for it."),
+        "{told:?}"
+    );
+    assert_eq!(crowding.told(), []);
+    let why = crowding.judge.refused_at(None, &["c.rs"], "", tip("roof", "a"));
+    let why = why.expect("both places are taken");
+    assert!(
+        why.contains("3 before it (`sign` goes first, by dry-team-lead: each build waits for it.)"),
+        "{why}"
+    );
+    crowding.judge.0.line.join(waits(None, "sign"));
+    crowding.judge.0.line.join(Finished {
+        mends: Some("https://github.com/acme/r/actions/runs/1".to_owned()),
+        ..waits(None, "mend")
+    });
+    assert_eq!(in_line(&crowding), ["mend", "sign", "oven", "door", "roof"]);
 }
 
 /// Break: ring for each event, though nobody waits there; or for a check that ended.

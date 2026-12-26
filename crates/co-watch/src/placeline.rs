@@ -1,5 +1,5 @@
 //! The line of finished work that the limit of ready requests keeps from its reviewers. Its author goes on with another
-//! piece meanwhile, and hears once a place is free, whoever waited longest first.
+//! piece meanwhile, and hears once a place is free, whoever waited longest first, but for one that a team lead puts first.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -32,6 +32,28 @@ pub struct Tip {
     pub head: Sha,
 }
 
+/// Why a finished change goes before the others in line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct First {
+    /// The team lead whose word it is, by name.
+    pub by: String,
+    /// Their reason.
+    pub because: String,
+    /// Whether the authors it went past heard of it.
+    pub told: bool,
+}
+
+/// What goes before what in the line of a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// It mends the red main branch.
+    Mends,
+    /// A team lead put it first.
+    First,
+    /// It waits its turn.
+    Turn,
+}
+
 /// A finished change that waits for a place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Finished {
@@ -57,12 +79,52 @@ pub struct Finished {
     /// Whether a team lead was asked to make room for it.
     #[serde(default)]
     pub room: bool,
+    /// Who put it first; none where it waits its turn.
+    #[serde(default)]
+    pub first: Option<First>,
 }
 
 impl Finished {
     /// Those of `line` whose author has not heard of a place.
     fn waiting(line: &[Finished]) -> impl Iterator<Item = &Finished> {
         line.iter().filter(|one| one.told.is_none())
+    }
+
+    fn rank(&self) -> Rank {
+        match (&self.mends, &self.first) {
+            (Some(_), _) => Rank::Mends,
+            (None, Some(_)) => Rank::First,
+            (None, None) => Rank::Turn,
+        }
+    }
+
+    /// The place in `line` before all of its repository that it goes before by rank; none where there are none.
+    fn before(&self, line: &[Finished]) -> Option<usize> {
+        line.iter()
+            .position(|other| other.repo == self.repo && other.rank() > self.rank())
+    }
+
+    /// What the authors hear, once, whom the changes that a team lead put first went past in the line of `repo`.
+    fn passed(line: &mut [Finished], repo: &Repo) -> Vec<Tell> {
+        let mut tells = Vec::new();
+        for at in 0..line.len() {
+            let (to, behind) = line.split_at_mut(at + 1);
+            let Some(one) = to.last_mut().filter(|one| one.repo == *repo) else {
+                continue;
+            };
+            let Some(first) = one.first.as_mut().filter(|first| !first.told) else {
+                continue;
+            };
+            first.told = true;
+            let text = format!(
+                "**The branch `{}`, {}'s, goes before yours to the next free place of {repo}:** {} put it first. {}",
+                one.tip.branch, one.name, first.by, first.because
+            );
+            let others = Finished::waiting(behind).filter(|other| other.repo == *repo && other.member != one.member);
+            let others: BTreeSet<&str> = others.map(|other| other.member.as_str()).collect();
+            tells.extend(others.into_iter().map(|to| Tell::notice(to, text.clone(), Wake::Ride)));
+        }
+        tells
     }
 
     fn is(&self, repo: &Repo, branch: &str) -> bool {
@@ -222,7 +284,7 @@ impl PlaceLine {
     }
 
     /// Puts `finished` at the end of its line, or leaves it where it stands already, and says how many stand before it.
-    /// What mends the red main branch goes before all that does not.
+    /// What mends the red main branch goes before all that does not, and what a team lead put first before the rest.
     pub fn join(&self, mut finished: Finished) -> usize {
         let before = self.change(|line| {
             let mut at = line.iter().position(|one| one.is(&finished.repo, &finished.tip.branch));
@@ -230,13 +292,9 @@ impl PlaceLine {
                 finished.since = stands.since;
                 finished.row = stands.row.or(finished.row.take());
                 finished.room = stands.room;
+                finished.first = stands.first;
             }
-            if finished.mends.is_some() {
-                let other = line
-                    .iter()
-                    .position(|one| one.repo == finished.repo && one.mends.is_none());
-                at = other.into_iter().chain(at).min();
-            }
+            at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
             let before = line.iter().take(at).filter(|one| one.repo == finished.repo).count();
             line.insert(at, finished);
@@ -264,9 +322,11 @@ impl PlaceLine {
         self.change(|line| {
             let ended: Vec<Finished> = line.extract_if(.., |one| over(one)).collect();
             for one in ended {
-                let later = |other: &Finished| other.repo == *repo && other.mends.is_none() && other.since > one.since;
+                let one = Finished { mends: None, ..one };
+                let place = |one: &Finished| (one.rank(), one.since);
+                let later = |other: &Finished| other.repo == *repo && place(other) > place(&one);
                 let at = line.iter().position(later).unwrap_or(line.len());
-                line.insert(at, Finished { mends: None, ..one });
+                line.insert(at, one);
             }
         });
     }
@@ -286,12 +346,45 @@ impl PlaceLine {
         self.change(|line| line.retain(|one| !one.is(repo, branch)));
     }
 
-    /// Takes out what another of the `open` requests of `repo` brings: no place is kept for it.
-    pub(crate) fn let_go(&self, repo: &Repo, open: &[OpenPull]) {
-        let brought = |one: &Finished| one.repo == *repo && one.is_brought(open);
-        if self.line.lock().whole().state().iter().any(brought) {
-            self.change(|line| line.retain(|one| !brought(one)));
+    /// Takes out what needs no place any more: what another of the `open` requests of `repo` brings, and what was for a row
+    /// that `is_cancelled`.
+    pub(crate) fn let_go(&self, repo: &Repo, open: &[OpenPull], is_cancelled: impl Fn(&Subtask) -> bool) {
+        let over =
+            |one: &Finished| one.repo == *repo && (one.is_brought(open) || one.row.as_ref().is_some_and(&is_cancelled));
+        if self.line.lock().whole().state().iter().any(over) {
+            self.change(|line| line.retain(|one| !over(one)));
         }
+    }
+
+    /// Puts the change on `branch` before all of its repository that wait their turn, by the word `first`, and says how many
+    /// stand before it still. Where no such change waits, the error names the branches that do.
+    pub(crate) fn put_first(&self, branch: &str, first: First) -> Result<usize, Vec<String>> {
+        let before = self.change(|line| {
+            let Some(at) = line
+                .iter()
+                .position(|one| one.tip.branch == branch && one.told.is_none())
+            else {
+                return Err(Finished::waiting(line)
+                    .map(|one| one.tip.branch.clone())
+                    .collect::<Vec<_>>());
+            };
+            let mut one = line.remove(at);
+            one.first = Some(first);
+            let at = one.before(line).unwrap_or(at);
+            let before = line.iter().take(at).filter(|other| other.repo == one.repo).count();
+            line.insert(at, one);
+            Ok(before)
+        })?;
+        // Full or closed: a look is due already, or nobody looks.
+        let _ = self.bell.try_send(());
+        Ok(before)
+    }
+
+    /// The change that a team lead put first in the line of `repo` and that waits still, but for the one on `branch`.
+    pub(crate) fn first(&self, repo: &Repo, branch: &str) -> Option<Finished> {
+        let line = self.line.lock().whole();
+        let mut waiting = Finished::waiting(line.state()).filter(|one| one.repo == *repo && one.tip.branch != branch);
+        waiting.find(|one| one.first.is_some()).cloned()
     }
 
     /// Those that wait and whose author has not heard of a place.
@@ -319,7 +412,6 @@ impl PlaceLine {
 
     /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
     pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
-        self.let_go(places.repo, open);
         self.change(|line| {
             for one in line
                 .iter_mut()
@@ -331,7 +423,7 @@ impl PlaceLine {
                 one.own = draft.map(|pull| pull.pr.clone());
             }
             line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.missed(places.now));
-            let mut tells = Vec::new();
+            let mut tells = Finished::passed(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line
                     .get(at)

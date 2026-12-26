@@ -6,6 +6,7 @@ mod handed;
 mod assign;
 mod diff;
 mod finish;
+mod first;
 mod halves;
 mod handover;
 mod hold;
@@ -67,6 +68,7 @@ use co_watch::ownlogin::Refused;
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
+pub use first::FirstArgs;
 pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
@@ -156,6 +158,7 @@ handed! {
         Join(JoinArgs),
         Tag(TagArgs),
         Take(SeatArgs),
+        First(FirstArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }

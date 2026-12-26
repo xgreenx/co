@@ -261,6 +261,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         told: None,
         mends: None,
         room: false,
+        first: None,
     }
 }
 
