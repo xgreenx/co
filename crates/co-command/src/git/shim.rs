@@ -269,9 +269,13 @@ impl GitShim<'_> {
                 .ok()
                 .map(|folder| (folder.dev(), folder.ino()))
         };
-        Ok(there
-            .and_then(file)
-            .is_some_and(|there| file(&here) == Some(there)))
+        // A store with a repository of its own has the checkout's address all the same.
+        let store = self.checkout.join(".tasks/.git");
+        Ok(there.and_then(file).is_some_and(|there| {
+            [&here, &store]
+                .map(|ours| file(ours))
+                .contains(&Some(there))
+        }))
     }
 
     /// The environment git runs with.

@@ -578,6 +578,11 @@ impl Looked {
 }
 
 impl Lock {
+    /// Whether no locked command writes to `path`, in `home`, or below it.
+    pub fn keeps(&self, path: &Path, home: &Path) -> bool {
+        self.kept.iter().any(|kept| kept.holds(path, home))
+    }
+
     /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.
     fn fixed(&self) -> impl Iterator<Item = &LockedPath> {
         let paths = self.places.iter().chain(&self.kept);
