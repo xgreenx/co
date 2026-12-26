@@ -83,7 +83,7 @@ pub trait GitHub: Sync {
     /// own ([`GitHub::whole_files`]): it renames one, or changes more than one answer lists.
     fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>>;
     /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>>;
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Look>>;
     /// How each PR merged or closed.
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.

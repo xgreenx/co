@@ -322,9 +322,9 @@ impl GitHub for Gh {
         self.api.each::<PathsRaw, _>(prs)
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
-        Ok(read.and_then(Look::of))
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Look>> {
+        let read = self.api.pull_requests::<LookRaw>(prs)?.into_iter();
+        Ok(read.filter_map(|(pr, raw)| Some((pr, Look::of(raw)?))).collect())
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {

@@ -24,6 +24,10 @@ type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// What an index says that an indexer made without compiling the code.
 const GAP: &str = "Many calls are missing: the code was read, not compiled.\n";
+/// What an answer says of an index that `co callers keep` kept.
+const OWN: &str = " that a member made by hand";
+/// What it says of a new function that nothing calls.
+const OPEN: &str = "newer than the index, and no call of it was found in the changed files";
 /// The one file of the clone, before its change.
 const CODE: &str = "fn main() {}\n";
 
@@ -82,10 +86,10 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
 
     let answered = world.co(&["of"])?;
     let short = &world.base[..7];
-    let expected = format!("No entry point known for 1: fresh.\nBy the index of {short}.\n{GAP}");
+    let expected = format!("fresh: {OPEN}.\nBy the index of {short}{OWN}.\n{GAP}");
     assert_eq!(answered.stdout, expected, "{answered}");
     let named = world.co(&["of", "--names"])?;
-    let expected = format!("fresh, src/main.rs:3\n  no caller known\nBy the index of {short}.\n{GAP}");
+    let expected = format!("fresh, src/main.rs:3\n  {OPEN}\nBy the index of {short}{OWN}.\n{GAP}");
     assert_eq!(named.stdout, expected, "{named}");
     Ok(())
 }
@@ -159,7 +163,7 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     let short = &world.base[..7];
 
     let answered = world.co(&["traces"])?;
-    let expected = format!("fresh, src/main.rs:3: no entry point known\nBy the index of {short}.\n{GAP}");
+    let expected = format!("fresh, src/main.rs:3: {OPEN}\nBy the index of {short}{OWN}.\n{GAP}");
     assert_eq!(answered.stdout, expected, "{answered}");
     let other = world.co(&["traces", "--name", "other"])?;
     assert!(other.stdout.starts_with("It changes no such function"), "{other}");
@@ -193,6 +197,54 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     );
     let all = world.co(&["traces", pr, "--name", "fresh", "--all"])?;
     assert_eq!(all.stdout.matches("command `go`: ").count(), 12, "{all}");
+    Ok(())
+}
+
+/// Fourteen steps, each by one of two callers: 16,384 ways. Breaks: print on, and one name of a large project fills the
+/// disk; or leave the name after it without a trace.
+#[test]
+fn all_traces_end_at_a_bound_and_the_rest_is_counted() -> Outcome {
+    let world = World::new()?;
+    let pr = "https://github.com/acme/station/pull/8";
+    let place = r#""at":{"file":"src/main.rs","line":3},"body":{"start":3,"end":6}"#;
+    let mut items = vec![format!(r#"{{"name":"fresh",{place},"changed":true}}"#)];
+    let mut calls = Vec::new();
+    let mut below = vec![0];
+    for step in 0..14 {
+        let two = [items.len(), items.len() + 1];
+        items.extend(two.map(|n| format!(r#"{{"name":"by{n}",{place}}}"#)));
+        for (to, by) in below.iter().flat_map(|to| two.map(|by| (to, by))) {
+            calls.push(format!(r#"{{"to":{to},"by":{by},"line":{}}}"#, step + 1));
+        }
+        below = two.to_vec();
+    }
+    items.push(format!(r#"{{"name":"later",{place},"changed":true}}"#));
+    calls.push(format!(r#"{{"to":{},"by":1,"line":9}}"#, items.len() - 1));
+    let main = items.len();
+    items.push(format!(
+        r#"{{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}"#
+    ));
+    calls.extend(below.iter().map(|to| format!(r#"{{"to":{to},"by":{main},"line":20}}"#)));
+    let text = format!(
+        r#"{{"form":1,"head":"{0}","index":"{0}","behind":0,"items":[{1}],"calls":[{2}]}}"#,
+        world.base,
+        items.join(","),
+        calls.join(",")
+    );
+    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
+    TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
+    let all = world.co(&["traces", pr, "--all"])?;
+    let (first, later) = all.stdout.split_once("\nlater, ").ok_or("the name after it")?;
+    assert_eq!(first.matches("command `go`: ").count(), 10_000, "the bound");
+    assert!(
+        later.contains("the shortest from 1 of 1 entry points:\n  command `go`: "),
+        "{later}"
+    );
+    assert!(
+        all.stdout
+            .contains("\n  6384 left out: one run prints 10000 or 16 MiB at the most\n"),
+        "the rest is counted"
+    );
     Ok(())
 }
 

@@ -10,6 +10,17 @@ use co_core::Sha;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
+/// How the head of a change differs from what an index knows.
+#[derive(Debug, Default)]
+pub(crate) struct Differs<'d> {
+    /// What the change does.
+    pub(crate) change: Change<'d>,
+    /// All that is another way than the index has it, by whomever.
+    pub(crate) moves: Change<'d>,
+    /// What the change does to its base, where that is a later commit than the index's: apart from what others did there.
+    pub(crate) beside: Option<Change<'d>>,
+}
+
 /// The code at the head of a change: the items of the index by their numbers, then those that the change adds.
 pub(crate) struct Graph<'i> {
     index: &'i Index,
@@ -19,9 +30,18 @@ pub(crate) struct Graph<'i> {
     texts: &'i Texts,
     /// The same by their lines.
     lines: HashMap<&'i str, Vec<&'i str>>,
+    /// What the index does not hold: what the change adds, and what others added since the index was made.
     added: Vec<Added>,
-    /// The changed items of the index, each with where it stands at the head.
-    changed: BTreeMap<u32, Place>,
+    /// The numbers of those that the change adds.
+    fresh: BTreeSet<u32>,
+    /// The items of each file that differs, by their lines at the head.
+    standing: HashMap<&'i str, Vec<(Range<u32>, u32)>>,
+    /// Where the items stand at the head whose definition was found there.
+    places: BTreeMap<u32, Place>,
+    /// The functions of an `impl` of a trait that stand there, each with that trait.
+    implements: Vec<(u32, String)>,
+    /// All that the change changes or adds.
+    starts: BTreeSet<u32>,
     /// What serves tests alone at the head.
     tests: TestCode<'i>,
     /// Who names an item on a new line.
@@ -44,21 +64,17 @@ pub(crate) struct Callers {
     pub(crate) gone: Vec<u32>,
 }
 
-/// The items of the index in each file that a change touches.
+/// The items of the index in each file that differs.
 type Touched<'i> = BTreeMap<&'i str, Vec<(u32, &'i Item)>>;
 
 impl<'i> Graph<'i> {
-    /// `index` after `change` to the commit `head`, where the changed files have the `texts`. `moves` is all that differs
-    /// between the index's commit and the head.
-    pub(crate) fn of(
-        index: &'i Index,
-        (change, moves): (&'i Change<'i>, &'i Change<'i>),
-        texts: &'i Texts,
-        head: &Sha,
-    ) -> Graph<'i> {
+    /// `index` with what `differs` at the commit `head`, where those files have the `texts`.
+    pub(crate) fn of(index: &'i Index, differs: &'i Differs<'i>, texts: &'i Texts, head: &Sha) -> Graph<'i> {
+        let Differs { change, moves, beside } = differs;
         let mut touched = Touched::new();
         for (number, item) in (0..).zip(&index.items) {
-            if change.files.contains_key(item.at.file.as_str()) {
+            let file = item.at.file.as_str();
+            if change.files.contains_key(file) || moves.files.contains_key(file) {
                 touched.entry(&item.at.file).or_default().push((number, item));
             }
         }
@@ -73,23 +89,32 @@ impl<'i> Graph<'i> {
                 .collect(),
             tests: TestCode::of(texts).with(&index.test_modules),
             added: Vec::new(),
-            changed: BTreeMap::new(),
+            fresh: BTreeSet::new(),
+            standing: HashMap::new(),
+            places: BTreeMap::new(),
+            implements: Vec::new(),
+            starts: BTreeSet::new(),
             calls: HashMap::new(),
         };
-        graph.find_changed(&touched);
+        let own = beside.as_ref().unwrap_or(change);
+        graph.stand(&touched, own);
+        graph.start(&touched, own);
         // An index of the head knows them.
         if index.commit != *head {
             graph.join_new_lines(&touched);
+            graph.join_implementations();
         }
         graph
     }
 
     /// The numbers of all that the change changes or adds.
     pub(crate) fn starts(&self) -> impl Iterator<Item = u32> {
-        self.changed
-            .keys()
-            .copied()
-            .chain((self.known()..).zip(&self.added).map(|(number, _)| number))
+        self.starts.iter().copied()
+    }
+
+    /// Whether the index does not hold the item, so that its callers are those alone that a new line names.
+    pub(crate) fn is_beyond(&self, number: u32) -> bool {
+        self.added(number).is_some()
     }
 
     /// How many items the index knows.
@@ -126,21 +151,22 @@ impl<'i> Graph<'i> {
     pub(crate) fn is_new(&self, number: u32) -> bool {
         let (place, body) = (self.place(number), self.body(number));
         let hunks = self.change.files.get(place.file.as_str());
-        self.added(number).is_some()
-            || hunks.is_some_and(|hunks| {
-                let whole = |hunk: &Hunk<'_>| hunk.new.start <= place.line && body.end <= hunk.new.end;
-                let was = |hunk: &Hunk<'_>| {
-                    hunk.removed
-                        .iter()
-                        .any(|line| defines(line) == Some(own(self.name(number))))
-                };
-                hunks.parts.iter().any(|hunk| whole(hunk) && !was(hunk))
-            })
+        self.fresh.contains(&number)
+            || self.item(number).is_some()
+                && hunks.is_some_and(|hunks| {
+                    let whole = |hunk: &Hunk<'_>| hunk.new.start <= place.line && body.end <= hunk.new.end;
+                    let was = |hunk: &Hunk<'_>| {
+                        hunk.removed
+                            .iter()
+                            .any(|line| defines(line) == Some(own(self.name(number))))
+                    };
+                    hunks.parts.iter().any(|hunk| whole(hunk) && !was(hunk))
+                })
     }
 
     /// Where the item stands at the head.
     pub(crate) fn place(&self, number: u32) -> Place {
-        if let Some(place) = self.changed.get(&number) {
+        if let Some(place) = self.places.get(&number) {
             return place.clone();
         }
         match (self.item(number), self.added(number)) {
@@ -203,12 +229,29 @@ impl<'i> Graph<'i> {
                 let Some(by) = self.item(call.by).filter(|by| !by.test) else {
                     continue;
                 };
-                match self.call_line(item, call.line, &by.at.file) {
-                    Some(line) => callers.names.push(Names {
+                // It is said by the trait's own function, wherever that stands.
+                if call.how == How::Trait
+                    && (self.places.contains_key(&call.by) || !self.moves.files.contains_key(by.at.file.as_str()))
+                {
+                    let line = self.place(call.by).line;
+                    callers.names.push(Names {
                         by: call.by,
                         line,
                         how: call.how,
-                    }),
+                    });
+                    continue;
+                }
+                match self.call_line(item, call.line, &by.at.file) {
+                    // The call may have moved to another function with the lines around it.
+                    Some(line) => {
+                        let differs = self.moves.files.contains_key(by.at.file.as_str());
+                        let holds = differs.then(|| self.innermost(&by.at.file, line)).flatten();
+                        callers.names.push(Names {
+                            by: holds.unwrap_or(call.by),
+                            line,
+                            how: call.how,
+                        });
+                    }
                     None if self.takes_out(&by.at.file, call.line) => {}
                     None => callers.gone.push(call.by),
                 }
@@ -255,129 +298,270 @@ impl<'i> Graph<'i> {
         hunk.is_some_and(|hunk| !hunk.removed.is_empty())
     }
 
-    /// Finds the items that the change changes, and reads the ones it adds. One that goes in one place and comes in
-    /// another has moved.
-    fn find_changed(&mut self, touched: &Touched<'i>) {
-        let mut gone: HashMap<&str, u32> = HashMap::new();
-        // Those whose first line goes though the rest stays, as when another function takes over what they held.
-        let mut beheaded: Vec<(&str, u32)> = Vec::new();
-        let mut new: Vec<(&str, &str, u32)> = Vec::new();
-        for (file, hunks) in &self.change.files {
-            let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
-                let mut here: BTreeSet<&str> = BTreeSet::new();
-                for (number, item) in hunk.innermost(items) {
-                    let own = own(&item.name);
-                    let defined = |lines: &[&str]| lines.iter().any(|line| defines(line) == Some(own));
-                    // One that a macro makes has no definition: it stays where the macro's call still names it.
-                    let made = || !defined(&hunk.removed) && hunk.added.iter().any(|line| line.holds(own));
-                    let stays = || defined(&hunk.added) || made();
-                    if item.test {
-                        continue;
-                    }
-                    if hunk.takes(item.at.line, item.last) && !stays() {
-                        gone.insert(own, number);
-                        continue;
-                    }
-                    if hunk.old.contains(&item.at.line) && !stays() {
-                        beheaded.push((file, number));
-                    }
-                    here.insert(own);
-                    let line = hunks.moved(item.at.line);
-                    let file = (*file).to_owned();
-                    self.changed.entry(number).or_insert(Place { file, line });
-                }
-                let begin = (hunk.new.start..).zip(&hunk.added);
-                let begin = begin.filter_map(|(line, text)| Some((*file, defines(text)?, line)));
-                new.extend(begin.filter(|(_, name, line)| !here.contains(name) && !hunk.others.contains(line)));
+    /// Finds where the items of the files that differ stand at the head, and reads what stands there that the index does
+    /// not hold, on a new line of `own`, the change to its base, or of another change.
+    fn stand(&mut self, touched: &Touched<'i>, own: &Change<'_>) {
+        let mut files: Vec<(&'i str, Vec<Definition>)> = Vec::new();
+        // Those that no definition of their file is.
+        let mut lost: HashMap<(&str, Option<&str>), u32> = HashMap::new();
+        for (file, items) in touched {
+            if !self.lines.contains_key(file) {
+                lost.extend(
+                    items
+                        .iter()
+                        .filter(|(_, item)| !item.test)
+                        .map(|(number, item)| (item.known_by(), *number)),
+                );
             }
         }
-        for (file, name, line) in new {
-            if self.tests.holds(file, line) {
-                continue;
+        for file in self.texts.keys() {
+            let mut definitions = self.definitions(file);
+            let items = touched.get(file.as_str()).map_or(&[][..], Vec::as_slice);
+            let items = items.iter().filter(|(_, item)| !item.test);
+            let mut open: Vec<(u32, &Item, u32)> = items
+                .map(|(number, item)| (*number, *item, self.line(file, item.at.line)))
+                .collect();
+            // The full name says more than the line, which says more where two have one name.
+            let fits: [fn(&Added, &Item, u32) -> bool; 3] = [
+                |read, item, line| read.name == item.name && read.at.line == line,
+                |read, item, _| read.name == item.name,
+                |read, item, line| read.known_by() == item.known_by() && read.at.line == line,
+            ];
+            for fits in fits {
+                open.retain(|(number, item, line)| {
+                    let free = definitions.iter_mut().filter(|one| one.of.is_none());
+                    let nearest = free
+                        .filter(|one| fits(&one.read, item, *line))
+                        .min_by_key(|one| one.read.at.line.abs_diff(*line));
+                    nearest.map(|one| one.of = Some(*number)).is_none()
+                });
             }
-            if let Some(number) = gone.get(name) {
-                let file = file.to_owned();
-                self.changed.entry(*number).or_insert(Place { file, line });
-            } else if let Some(added) = self.lines.get(file).and_then(|lines| Added::read(file, lines, line)) {
-                let same = |(old, number): &(&str, u32)| *old == file && self.name(*number) == added.name;
-                match beheaded.iter().position(same) {
-                    Some(at) => {
-                        let (_, number) = beheaded.swap_remove(at);
-                        self.changed.insert(number, added.at);
+            lost.extend(open.iter().map(|(number, item, _)| (item.known_by(), *number)));
+            files.push((file, definitions));
+        }
+        for (file, definitions) in files {
+            let new: BTreeSet<u32> = self.new_lines(file).map(|(line, _)| line).collect();
+            let own = own.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
+            let is_own = |line: u32| own.iter().any(|hunk| hunk.new.contains(&line));
+            for Definition { read, of } in definitions {
+                let line = read.at.line;
+                let is_new = new.contains(&line) || is_own(line);
+                let moved = lost.get(&read.known_by()).copied();
+                let of = of.or(moved.filter(|number| is_new && !self.places.contains_key(number)));
+                let lines = read.first..read.last + 1;
+                let implements = read.implements.clone();
+                let number = match of {
+                    Some(number) => {
+                        self.places.insert(number, read.at);
+                        number
                     }
-                    None => self.added.push(added),
-                }
+                    None if is_new => {
+                        let number = self.known() + u32::try_from(self.added.len()).unwrap_or(u32::MAX);
+                        self.added.push(read);
+                        if is_own(line) {
+                            self.fresh.insert(number);
+                        }
+                        number
+                    }
+                    None => continue,
+                };
+                self.implements.extend(implements.map(|of| (number, of)));
+                self.standing.entry(file).or_default().push((lines, number));
             }
         }
     }
 
+    /// What is defined in `file` at the head outside tests.
+    fn definitions(&self, file: &str) -> Vec<Definition> {
+        let lines = self.lines.get(file).map_or(&[][..], Vec::as_slice);
+        let defined = (1..).zip(lines).filter(|(_, text)| defines(text).is_some());
+        defined
+            .filter(|(line, _)| !self.tests.holds(file, *line))
+            .filter_map(|(line, _)| Added::read(file, lines, line))
+            .map(|read| Definition { read, of: None })
+            .collect()
+    }
+
+    /// Finds what `own`, the change to its base, changes: the innermost item on each line of code, and of an item without a
+    /// definition, as a macro makes one, what the index says of its lines.
+    fn start(&mut self, touched: &Touched<'i>, own: &Change<'_>) {
+        let mut starts = BTreeSet::new();
+        for (file, hunks) in &own.files {
+            let code = |line: &u32| {
+                let text = self
+                    .lines
+                    .get(file)
+                    .and_then(|lines| lines.get(line.checked_sub(1)? as usize));
+                text.is_some_and(|text| text.is_code()) && !self.tests.holds(file, *line)
+            };
+            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
+                let before = starts.len();
+                starts.extend(
+                    hunk.new
+                        .clone()
+                        .filter(code)
+                        .filter_map(|line| self.innermost(file, line)),
+                );
+                // Lines are taken out of the item that goes on after them.
+                let took = hunk.removed.iter().any(|text| text.is_code());
+                let around = [hunk.new.start.saturating_sub(1), hunk.new.end].map(|line| self.innermost(file, line));
+                let first = self.innermost(file, hunk.new.start).filter(|_| !hunk.new.is_empty());
+                match around {
+                    [Some(one), Some(other)] if took && one == other && starts.len() == before => {
+                        starts.insert(one);
+                    }
+                    // Attributes stand above their item, which begins right after them.
+                    [_, Some(below)] if hunk.bares() && starts.len() == before => {
+                        starts.insert(below);
+                    }
+                    _ => starts.extend(first.filter(|_| took)),
+                }
+            }
+        }
+        for (file, hunks) in &self.change.files {
+            let items = touched.get(file).map_or(&[][..], Vec::as_slice);
+            for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
+                for (number, item) in hunk.innermost(items) {
+                    // One that a macro makes has no definition: it stays where the macro's call still names it.
+                    let defined = hunk.removed.iter().any(|line| defines(line) == Some(item.own()));
+                    let named = hunk.added.iter().any(|line| line.holds(item.own()));
+                    let goes = hunk.old.contains(&item.at.line) && (defined || !named);
+                    if !item.test && !goes && !self.places.contains_key(&number) {
+                        starts.insert(number);
+                    }
+                }
+            }
+        }
+        self.starts = starts;
+    }
+
+    /// The innermost item that holds the line `line` of `file` at the head.
+    fn innermost(&self, file: &str, line: u32) -> Option<u32> {
+        let standing = self.standing.get(file)?;
+        let holds = standing.iter().filter(|(lines, _)| lines.contains(&line));
+        holds.max_by_key(|(lines, _)| lines.start).map(|(_, number)| *number)
+    }
+
+    /// The lines of `file` that the index has not read, by their numbers at the head.
+    fn new_lines(&self, file: &str) -> impl Iterator<Item = (u32, &'i str)> {
+        let lines = self.lines.get(file).map_or(&[][..], Vec::as_slice);
+        let hunks = self.moves.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
+        let new = hunks.iter().flat_map(|hunk| hunk.new.clone());
+        let new: Vec<(u32, &'i str)> = new
+            .filter_map(|line| Some((line, *lines.get(line.checked_sub(1)? as usize)?)))
+            .collect();
+        new.into_iter()
+    }
+
     /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
-        let new = self.change.files.values().flat_map(|hunks| &hunks.parts);
-        let said: HashSet<&str> = new
-            .flat_map(|hunk| &hunk.added)
-            .flat_map(|text| text.words())
-            .map(|(_, word)| word)
+        let new: Vec<(&'i str, Vec<(u32, &'i str)>)> = self
+            .lines
+            .keys()
+            .filter(|file| !self.tests.is_file(file))
+            .map(|file| {
+                let code = self
+                    .new_lines(file)
+                    .filter(|(line, text)| !text.trim_start().starts_with("//") && !self.tests.holds(file, *line));
+                (*file, code.collect())
+            })
             .collect();
+        let lines = new.iter().flat_map(|(_, lines)| lines);
+        let said: HashSet<&str> = lines.flat_map(|(_, text)| text.words()).map(|(_, word)| word).collect();
         let mut wanted: HashMap<&str, Vec<Meant<'_>>> = HashMap::new();
-        let mut shared: HashSet<&str> = HashSet::new();
         let added = u32::try_from(self.added.len()).unwrap_or(u32::MAX);
         for number in 0..self.known().saturating_add(added) {
-            let name = own(self.name(number));
-            if !said.contains(name) {
+            let name = self.name(number);
+            // The program does not name what serves its tests alone.
+            if !said.contains(own(name)) || self.item(number).is_some_and(|item| item.test) {
                 continue;
             }
-            if self.item(number).is_some_and(|item| item.test) {
-                shared.insert(name);
-                continue;
-            }
-            let file = match (self.changed.get(&number), self.item(number), self.added(number)) {
+            let file = match (self.places.get(&number), self.item(number), self.added(number)) {
                 (Some(at), ..) | (None, Some(Item { at, .. }), _) | (None, None, Some(Added { at, .. })) => &at.file,
                 (None, None, None) => continue,
             };
-            wanted.entry(name).or_default().push(Meant {
+            wanted.entry(own(name)).or_default().push(Meant {
                 number,
                 of: self.type_of(number),
+                module: name.rsplit("::").nth(1),
                 is_type: self.is_type(number),
                 file,
-                alone: true,
             });
         }
-        for (name, meant) in &mut wanted {
-            if meant.len() > 1 || shared.contains(name) {
-                meant.iter_mut().for_each(|meant| meant.alone = false);
-            }
-        }
         let mut found = Vec::new();
-        for (file, hunks) in self.change.files.iter().filter(|(file, _)| !self.tests.is_file(file)) {
+        for (file, lines) in &new {
+            let whole = self.lines.get(file).into_iter().flatten();
+            let said: HashSet<&str> = whole.flat_map(|text| text.words()).map(|(_, word)| word).collect();
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
-            for hunk in &hunks.parts {
-                let code = (hunk.new.start..)
-                    .zip(&hunk.added)
-                    .filter(|(line, text)| !text.trim_start().starts_with("//") && !self.tests.holds(file, *line));
-                for (line, text) in code {
-                    let named: Vec<(&str, &Meant<'_>)> = text
-                        .words()
-                        .filter_map(|(at, word)| Some((text.get(..at)?, wanted.get(word)?)))
-                        .filter(|(before, _)| !before.ends_with("fn "))
-                        .flat_map(|(before, meant)| meant.iter().map(move |meant| (before, meant)))
-                        .collect();
-                    if named.is_empty() {
-                        continue;
-                    }
-                    for by in self.around(file, line, hunk, items) {
-                        let within = self.type_of(by);
-                        found.extend(named.iter().filter_map(|(before, meant)| {
-                            let how = meant.named_after(before, file, within)?;
-                            (meant.number != by).then_some((meant.number, Names { by, line, how }))
-                        }));
+            for (line, text) in lines {
+                let named: Vec<(&str, &Vec<Meant<'_>>)> = text
+                    .words()
+                    .filter_map(|(at, word)| Some((text.get(..at)?, wanted.get(word)?)))
+                    .filter(|(before, _)| !before.ends_with("fn "))
+                    .collect();
+                if named.is_empty() {
+                    continue;
+                }
+                for by in self.around(file, *line, items) {
+                    let place = Within {
+                        file,
+                        said: &said,
+                        of: self.type_of(by),
+                    };
+                    for (before, meant) in &named {
+                        let means = place.means(before, meant).into_iter();
+                        let names = |how| Names { by, line: *line, how };
+                        found.extend(
+                            means
+                                .filter(|(number, _)| *number != by)
+                                .map(|(number, how)| (number, names(how))),
+                        );
                     }
                 }
             }
         }
         for (number, caller) in found {
             self.calls.entry(number).or_default().push(caller);
+        }
+    }
+
+    /// Joins each function that implements one of a trait with that one: who calls it by the trait may mean this. An entry
+    /// point is reached by itself.
+    fn join_implementations(&mut self) {
+        if self.implements.is_empty() {
+            return;
+        }
+        let traits: HashSet<&str> = self.implements.iter().map(|(_, of)| of.as_str()).collect();
+        let mut declared: HashMap<(&str, &str), Vec<u32>> = HashMap::new();
+        for number in (0..self.known()).chain((self.known()..).zip(&self.added).map(|(number, _)| number)) {
+            if self.item(number).is_some_and(|item| item.test) {
+                continue;
+            }
+            if let Some(of) = self.type_of(number).filter(|of| traits.contains(of)) {
+                declared.entry((of, own(self.name(number)))).or_default().push(number);
+            }
+        }
+        let mut found = Vec::new();
+        for (number, of) in self
+            .implements
+            .iter()
+            .filter(|(number, _)| self.entry(*number).is_none())
+        {
+            let (number, name) = (*number, own(self.name(*number)));
+            for by in declared.get(&(of.as_str(), name)).into_iter().flatten() {
+                let line = self.place(*by).line;
+                found.push((
+                    number,
+                    Names {
+                        by: *by,
+                        line,
+                        how: How::Trait,
+                    },
+                ));
+            }
+        }
+        for (number, by_trait) in found {
+            self.calls.entry(number).or_default().push(by_trait);
         }
     }
 
@@ -399,15 +583,52 @@ impl<'i> Graph<'i> {
         }
     }
 
-    /// What holds the new line `line` of `file`: the innermost item that the change adds there, else those it changes.
-    fn around(&self, file: &str, line: u32, hunk: &Hunk<'_>, items: &[(u32, &Item)]) -> Vec<u32> {
-        let added = (self.known()..)
-            .zip(&self.added)
-            .filter(|(_, added)| added.at.file == file && (added.at.line..=added.last).contains(&line));
-        match added.max_by_key(|(_, added)| added.at.line) {
-            Some((number, _)) => vec![number],
-            None => hunk.innermost(items).into_iter().map(|(number, _)| number).collect(),
+    /// What holds the new line `line` of `file`: the innermost item that stands there, else what a macro makes of the
+    /// lines that it changes.
+    fn around(&self, file: &str, line: u32, items: &[(u32, &Item)]) -> Vec<u32> {
+        if let Some(number) = self.innermost(file, line) {
+            return vec![number];
         }
+        let standing = self.standing.get(file).map_or(&[][..], Vec::as_slice);
+        let hunks = self.change.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
+        let Some(hunk) = hunks.iter().find(|hunk| hunk.new.contains(&line)) else {
+            return Vec::new();
+        };
+        let met = hunk.innermost(items).into_iter().map(|(number, _)| number);
+        met.filter(|number| self.starts.contains(number) && !standing.iter().any(|(_, known)| known == number))
+            .collect()
+    }
+}
+
+/// What is defined at the head, with the item of the index that it is.
+struct Definition {
+    read: Added,
+    of: Option<u32>,
+}
+
+impl Item {
+    /// The last part of its name.
+    fn own(&self) -> &str {
+        own(&self.name)
+    }
+
+    /// Its own name and its type's, which it keeps in another file.
+    fn known_by(&self) -> (&str, Option<&str>) {
+        (
+            self.own(),
+            self.name
+                .rsplit("::")
+                .nth(1)
+                .filter(|of| of.starts_with(char::is_uppercase)),
+        )
+    }
+}
+
+impl Added {
+    /// As [`Item::known_by`].
+    fn known_by(&self) -> (&str, Option<&str>) {
+        let of = self.of.as_deref().filter(|of| of.starts_with(char::is_uppercase));
+        (own(&self.name), of)
     }
 }
 
@@ -416,39 +637,91 @@ struct Meant<'g> {
     number: u32,
     /// The type it belongs to.
     of: Option<&'g str>,
+    /// The last part of the path around it: its type or its module.
+    module: Option<&'g str>,
     /// Whether it is a type itself.
     is_type: bool,
     file: &'g str,
-    /// Whether nothing else in the code has its name.
-    alone: bool,
 }
 
-impl Meant<'_> {
-    /// How its name after the text `before` means it, in `file` and there in code of the type `within`; none where that
-    /// means another.
-    fn named_after(&self, before: &str, file: &str, within: Option<&str>) -> Option<How> {
-        let near = self.alone || self.file == file;
-        if self.is_type {
-            return near.then_some(How::Type);
+/// How well an item fits a word that names it, the best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    /// The path before the word, or the word's own file, is the item's.
+    Path,
+    /// The word's file names the item's type or module.
+    Near,
+    /// The name alone.
+    Name,
+}
+
+/// How many items a word may mean at once: one that more of them bear tells of none.
+const ALIKE: usize = 4;
+
+/// Where a new line stands.
+struct Within<'g> {
+    file: &'g str,
+    /// The words of the file.
+    said: &'g HashSet<&'g str>,
+    /// The type whose code holds the line.
+    of: Option<&'g str>,
+}
+
+impl Within<'_> {
+    /// Those of `meant`, the items of one name, that this name after the text `before` means: the ones that fit best.
+    fn means(&self, before: &str, meant: &[Meant<'_>]) -> Vec<(u32, How)> {
+        let fits: Vec<(Fit, &Meant<'_>)> = meant
+            .iter()
+            .filter_map(|meant| Some((self.fit(before, meant)?, meant)))
+            .collect();
+        let Some(fit) = fits.iter().map(|(fit, _)| *fit).min() else {
+            return Vec::new();
+        };
+        let best: Vec<&Meant<'_>> = fits
+            .iter()
+            .filter(|(other, _)| *other == fit)
+            .map(|(_, meant)| *meant)
+            .collect();
+        // A bare word is often a variable, which has the name of a function by chance.
+        let by_chance = fit == Fit::Name && best.iter().any(|meant| meant.of.is_none());
+        if best.len() > ALIKE || best.len() > 1 && by_chance {
+            return Vec::new();
         }
-        let likely = near.then_some(How::Word);
+        let sure = fit == Fit::Path && best.len() == 1;
+        let how = |meant: &Meant<'_>| match (meant.is_type, sure) {
+            (true, _) => How::Type,
+            (false, true) => How::Named,
+            (false, false) => How::Word,
+        };
+        best.into_iter().map(|meant| (meant.number, how(meant))).collect()
+    }
+
+    /// How well `meant` fits its name after the text `before`; none where that means another.
+    fn fit(&self, before: &str, meant: &Meant<'_>) -> Option<Fit> {
+        let here = meant.file == self.file;
+        let near = here || meant.module.is_some_and(|module| self.said.contains(module));
+        let likely = Some(if near { Fit::Near } else { Fit::Name });
+        if meant.is_type {
+            return if here { Some(Fit::Path) } else { likely };
+        }
         if let Some(path) = before.strip_suffix("::") {
             let owner = path.trim_end_matches('>').words().last().map_or("", |(_, word)| word);
-            let owner = if owner == "Self" { within } else { Some(owner) };
-            return match self.of {
-                Some(_) => (owner == self.of).then_some(How::Named),
+            let owner = if owner == "Self" { self.of } else { Some(owner) };
+            return match meant.of {
+                Some(_) => (owner == meant.of).then_some(Fit::Path),
                 None if owner.is_some_and(|owner| owner.starts_with(char::is_uppercase)) => None,
+                None if owner == meant.module => Some(Fit::Path),
                 None => likely,
             };
         }
-        match (before.strip_suffix('.'), self.of) {
+        match (before.strip_suffix('.'), meant.of) {
             (Some(on), Some(_))
                 if on.words().last().is_some_and(|(_, word)| word == "self") && on.ends_with("self") =>
             {
-                (within == self.of).then_some(How::Named)
+                (self.of == meant.of).then_some(Fit::Path)
             }
             (Some(_), Some(_)) => likely,
-            (None, None) if self.file == file => Some(How::Named),
+            (None, None) if here => Some(Fit::Path),
             (None, None) => likely,
             _ => None,
         }
@@ -469,9 +742,17 @@ trait Words {
     fn holds(&self, name: &str) -> bool {
         self.words().any(|(_, word)| word == name)
     }
+
+    /// Whether it says more than a comment or the end of a block.
+    fn is_code(&self) -> bool;
 }
 
 impl Words for str {
+    fn is_code(&self) -> bool {
+        let text = self.trim();
+        !text.starts_with("//") && text.contains(|c: char| !"{}()[];,".contains(c))
+    }
+
     fn words(&self) -> impl Iterator<Item = (usize, &str)> {
         let mut end = 0;
         self.split(|c: char| !c.is_alphanumeric() && c != '_')
