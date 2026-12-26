@@ -3,10 +3,6 @@
 use std::{
     collections::HashMap,
     fmt,
-    fs::{
-        File,
-        TryLockError,
-    },
     sync::mpsc,
     thread,
 };
@@ -18,6 +14,8 @@ use co_staff::agent::{
     Model,
     Spent,
 };
+
+use co_sys::FileLock;
 
 use crate::{
     AnswerMark,
@@ -57,26 +55,15 @@ impl fmt::Display for Judged {
     }
 }
 
-/// Holds a research for one run, until it is dropped or its process ends.
-#[derive(Debug)]
-pub struct Held {
-    _file: File,
-}
-
 impl Research {
     const HELD: &str = "held";
 
-    /// Holds it, so that no two runs judge one answer or make one round; refused while another run holds it.
-    pub fn hold(&self) -> Result<Held, ResearchError> {
+    /// Holds it until the lock is dropped, so that no two runs judge one answer or make one round; refused while another run
+    /// holds it.
+    pub fn hold(&self) -> Result<FileLock, ResearchError> {
         let path = self.folder().join(Research::HELD);
-        let file = File::create(&path).map_err(ResearchError::unread(&path))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Held { _file: file }),
-            Err(TryLockError::WouldBlock) => {
-                Err(ResearchError::Running(self.folder().to_owned()))
-            }
-            Err(TryLockError::Error(source)) => Err(ResearchError::unread(&path)(source)),
-        }
+        let held = FileLock::try_open(&path).map_err(ResearchError::unread(&path))?;
+        held.ok_or_else(|| ResearchError::Running(self.folder().to_owned()))
     }
 
     /// Each round with answers that no judge has scored yet.
@@ -137,6 +124,13 @@ impl RoundFolder {
                 job.within(start.within).at_most(start.each_step),
             ));
         }
+        // Each judge counts as all it may spend until it ends, whatever ends this process before.
+        for (number, _) in &jobs {
+            if let Some(run) = drawn.run(*number) {
+                run.cents += start.each_step.0;
+            }
+        }
+        self.tell(drawn)?;
         let mut judged = Judged::default();
         thread::scope(|scope| {
             let (ends, came) = mpsc::channel();
@@ -154,9 +148,8 @@ impl RoundFolder {
                     Ok(Answer { spent, .. }) => spent.cents(),
                     Err(error) => error.cents(start.each_step),
                 };
-                let mut runs = drawn.runs.iter_mut();
-                if let Some(run) = runs.find(|run| run.number == number) {
-                    run.cents += cost.0;
+                if let Some(run) = drawn.run(number) {
+                    run.cents = run.cents.saturating_sub(start.each_step.0) + cost.0;
                 }
                 self.tell(drawn)?;
                 let why = match answer {

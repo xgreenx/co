@@ -60,7 +60,8 @@ pub struct Past {
 }
 
 impl Past {
-    /// The rounds of `research`, whose arms `plan` tells. One counts as far as its answers came.
+    /// The rounds of `research`, whose arms `plan` tells. A run or a judge that never ended counts as all it might
+    /// spend.
     pub fn of(research: &Research, plan: &Plan) -> Result<Past, RoundError> {
         let mut past = Past::default();
         for round in research.rounds()? {

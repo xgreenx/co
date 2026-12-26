@@ -165,12 +165,12 @@ impl Research {
                 source: Box::new(source),
             })?;
         let plan = written.checked(self.folder(), roles)?;
-        self.seal()?.over(&plan, [])?;
+        self.seal()?.over(&plan, &[])?;
         Ok(plan)
     }
 
-    /// The round of `part` of `plan` after those of `past`, which may start now: the bar and what its cases are held
-    /// against are sealed, and [`Research::plan`] refuses a change of them from here on.
+    /// The round of `part` of `plan` after those of `past`, which may start now: the bar, what its arms ask and what its
+    /// cases are held against are sealed, and [`Research::plan`] refuses a change of them from here on.
     pub fn begin<'p>(
         &self,
         plan: &'p Plan,
@@ -178,8 +178,7 @@ impl Research {
         past: &Past,
     ) -> Result<Round<'p>, ResearchError> {
         let round = plan.round(part, past)?;
-        let cases = round.pairs().iter().map(|ask| ask.case);
-        let seal = self.seal()?.over(plan, cases)?;
+        let seal = self.seal()?.over(plan, round.pairs())?;
         let file = self.folder().join(SEAL);
         let unwritten = ResearchError::unread(&file);
         let text = serde_json::to_vec_pretty(&seal).map_err(io::Error::from);

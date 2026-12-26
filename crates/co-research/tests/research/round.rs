@@ -1,5 +1,7 @@
 //! Which round may start, and what may not change after it.
 
+use std::fs;
+
 use co_core::Build;
 use co_research::{
     Broken,
@@ -154,7 +156,7 @@ fn a_case_that_is_kept_back_serves_one_round_with_todays_questions() {
     assert_eq!(plan.asked(&third, &before), served);
 }
 
-/// Break: leave the bar, the goals or the key out of the seal; or seal a case that no agent was asked about.
+/// Break: leave the bar, the goals, the key or an arm's questions out of the seal; or seal a case that no agent was asked about.
 #[test]
 fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
     let desk = Desk::ready();
@@ -185,6 +187,15 @@ fn what_the_answers_are_held_against_stays_as_it_was_at_the_first_round() {
         desk.writes(&text, &text);
         assert_eq!(broken(), None);
     }
+    let code = format!("cases/{}/code/later.sol", SEEN[0]);
+    desk.writes(&code, "what an agent never saw");
+    assert_eq!(broken(), Some(Broken::Case(name(SEEN[0]))));
+    fs::remove_file(desk.at(&code)).unwrap();
+    desk.writes("asks/new-way.md", "another question");
+    let arm = broken();
+    assert!(matches!(arm, Some(Broken::Arm(_))), "{arm:?}");
+    desk.writes("asks/new-way.md", "asks/new-way.md");
+    assert_eq!(broken(), None);
     // Nobody was asked about the case that is kept back.
     desk.edits(
         "name = \"kept\"\ngoals = \"cases/better-known/goals.md\"",
@@ -203,6 +214,7 @@ fn the_rounds_before_tell_what_was_answered_and_what_a_step_cost() {
         number: 1,
         arm: name(arm),
         case: name(SEEN[0]),
+        asked: "a".to_owned(),
         run: 1,
         seconds: 90,
         cents,

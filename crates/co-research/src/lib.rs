@@ -42,7 +42,6 @@ pub use folder::{
 };
 pub use hints::Hint;
 pub use judges::{
-    Held,
     Judged,
     Left,
 };

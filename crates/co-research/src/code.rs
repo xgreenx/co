@@ -1,7 +1,9 @@
 //! The code of a case as its agents get it: a copy without its history, in a folder whose name says nothing.
 
 use std::{
+    collections::BTreeMap,
     fs,
+    os::unix::ffi::OsStrExt as _,
     path::{
         Path,
         PathBuf,
@@ -10,6 +12,10 @@ use std::{
 
 use co_core::CopyFiles as _;
 use co_review::outside::ChangedFile;
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use tempfile::TempDir;
 
 use crate::ResearchError;
@@ -62,26 +68,50 @@ impl Code {
 
     /// Each file of it that is a text, by its path.
     pub(crate) fn texts(&self) -> Result<Vec<Added>, ResearchError> {
-        let mut texts = Vec::new();
-        let mut folders = vec![self.0.clone()];
+        let files = Code::files(&self.0)?.into_iter();
+        Ok(files
+            .filter_map(|(path, bytes)| {
+                Some(Added::whole(
+                    path.to_str()?.to_owned(),
+                    String::from_utf8(bytes).ok()?,
+                ))
+            })
+            .collect())
+    }
+
+    /// The hash of the files that a copy of the folder `from` gets, with their paths.
+    pub(crate) fn hash_of(from: &Path) -> Result<String, ResearchError> {
+        let mut hash = Sha256::new();
+        for (path, bytes) in Code::files(from)? {
+            for part in [path.as_os_str().as_bytes(), &bytes] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part);
+            }
+        }
+        Ok(hex::encode(hash.finalize()))
+    }
+
+    /// The bytes of each file under `root` that a copy gets, by its path there, in the order of the paths.
+    fn files(root: &Path) -> Result<BTreeMap<PathBuf, Vec<u8>>, ResearchError> {
+        let mut files = BTreeMap::new();
+        let mut folders = vec![root.to_owned()];
         while let Some(folder) = folders.pop() {
             for entry in Code::entries(&folder)? {
                 let path = entry.path();
-                if path.is_dir() {
-                    folders.push(path);
+                let kind = entry.file_type().map_err(ResearchError::unread(&path))?;
+                if entry.file_name() == HISTORY {
                     continue;
                 }
-                let bytes = fs::read(&path).map_err(ResearchError::unread(&path))?;
-                let below = path.strip_prefix(&self.0).unwrap_or(&path);
-                if let (Ok(text), Some(below)) =
-                    (String::from_utf8(bytes), below.to_str())
-                {
-                    texts.push(Added::whole(below.to_owned(), text));
+                if kind.is_dir() {
+                    folders.push(path);
+                } else if kind.is_file() {
+                    let bytes = fs::read(&path).map_err(ResearchError::unread(&path))?;
+                    let below = path.strip_prefix(root).unwrap_or(&path).to_owned();
+                    files.insert(below, bytes);
                 }
             }
         }
-        texts.sort_by(|one, other| one.path.cmp(&other.path));
-        Ok(texts)
+        Ok(files)
     }
 }
 

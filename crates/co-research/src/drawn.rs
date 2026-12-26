@@ -87,6 +87,8 @@ pub struct Run {
     pub arm: Name,
     /// The case it was asked about.
     pub case: Name,
+    /// The hash of what it was asked: today's questions are another text once the company changes them.
+    pub asked: String,
     /// Which of the arm's runs on the case it was, from 1.
     pub run: usize,
     /// How long it took.
@@ -100,8 +102,15 @@ pub struct Run {
 /// Whose each answer of a round is. No judge sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Drawn {
-    /// Each run that ended, by its number.
+    /// Each run that started, by its number; one that has not ended counts as cut off with all it may spend.
     pub runs: Vec<Run>,
+}
+
+impl Drawn {
+    /// The run `number`.
+    pub(crate) fn run(&mut self, number: usize) -> Option<&mut Run> {
+        self.runs.iter_mut().find(|run| run.number == number)
+    }
 }
 
 /// The folder of one round.
@@ -159,7 +168,7 @@ impl RoundFolder {
             .join(format!("{number}.md"))
     }
 
-    /// Whose each answer is, as far as they came; none before the first one.
+    /// Whose each answer is; none before the first agent starts.
     pub fn drawn(&self) -> Result<Option<Drawn>, RoundError> {
         let file = self.0.join(RoundFolder::DRAWN);
         let text = fs::read(&file).if_there();

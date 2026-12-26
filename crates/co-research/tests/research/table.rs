@@ -98,6 +98,7 @@ fn an_arm_is_better_only_where_it_clears_the_bar() -> Outcome {
     let none = judged(KeyMark::None, 0);
     let alarm = judged(KeyMark::None, 2);
     let run = |arm, case, judged: Option<_>| MarkedRun {
+        asked: "a",
         arm,
         case,
         answered: judged.is_some(),
@@ -180,6 +181,7 @@ fn each_answer_is_judged_once_and_the_table_reads_the_words_kept() -> Outcome {
         number,
         arm: name("today"),
         case: name(case),
+        asked: "a".to_owned(),
         run: number,
         seconds: 90,
         cents: 25,
@@ -248,6 +250,7 @@ fn runs(first: usize, arm: &str, cases: &[&str]) -> Vec<Run> {
             number: first + n,
             arm: name(arm),
             case: name(case),
+            asked: "a".to_owned(),
             run: n + 1,
             seconds: 60,
             cents: 10,
@@ -256,21 +259,32 @@ fn runs(first: usize, arm: &str, cases: &[&str]) -> Vec<Run> {
         .collect()
 }
 
-/// A round of `research` whose runs are `drawn`, each answer judged `mark` where there is one.
-fn round_of(
-    research: &Research,
-    drawn: &Drawn,
-    mark: Option<KeyMark>,
-) -> Result<RoundFolder, Box<dyn Error>> {
-    let round = research.next_round()?;
-    for run in &drawn.runs {
-        fs::write(round.answer(run.number), "Store each policy once.")?;
-        if let Some(mark) = mark {
-            round.keep(run.number, &judged(mark, 0))?;
+/// What a test makes of a research.
+trait Rounds {
+    /// Its next round, whose runs are `drawn`, each answer judged `mark` where there is one.
+    fn answered(
+        &self,
+        drawn: &Drawn,
+        mark: Option<KeyMark>,
+    ) -> Result<RoundFolder, Box<dyn Error>>;
+}
+
+impl Rounds for Research {
+    fn answered(
+        &self,
+        drawn: &Drawn,
+        mark: Option<KeyMark>,
+    ) -> Result<RoundFolder, Box<dyn Error>> {
+        let round = self.next_round()?;
+        for run in &drawn.runs {
+            fs::write(round.answer(run.number), "Store each policy once.")?;
+            if let Some(mark) = mark {
+                round.keep(run.number, &judged(mark, 0))?;
+            }
         }
+        round.tell(drawn)?;
+        Ok(round)
     }
-    round.tell(drawn)?;
-    Ok(round)
 }
 
 /// An answer that no judge scored, an arm's or today's, gives no arm a standing, and the table counts those answers.
@@ -285,7 +299,7 @@ fn no_arm_stands_while_an_answer_has_no_score() -> Outcome {
     let mut drawn = Drawn {
         runs: runs(1, "two-steps", &cases),
     };
-    let round = round_of(&research, &drawn, Some(KeyMark::Hit))?;
+    let round = research.answered(&drawn, Some(KeyMark::Hit))?;
     drawn.runs.extend(runs(11, "today", &cases));
     for run in &drawn.runs[4..] {
         fs::write(round.answer(run.number), "Leave it.")?;
@@ -317,16 +331,42 @@ fn an_arm_added_later_is_held_against_today_s_earlier_runs() -> Outcome {
     let first = Drawn {
         runs: runs(1, "today", &cases),
     };
-    round_of(&research, &first, Some(KeyMark::None))?;
+    research.answered(&first, Some(KeyMark::None))?;
     let second = Drawn {
         runs: runs(11, "two-steps", &cases),
     };
-    let last = round_of(&research, &second, Some(KeyMark::Hit))?;
+    let last = research.answered(&second, Some(KeyMark::Hit))?;
 
     let table = research.table(&plan(&["today", "two-steps"])?, &last)?;
 
     assert_eq!(table.lines[0].score.runs, 4);
     assert_eq!(table.lines[1].standing, ArmStands::Better);
     assert_eq!(table.cents, 40);
+    Ok(())
+}
+
+/// Once the company asks something else, today's runs under the older words are none of today's. Break: add both up.
+#[test]
+fn today_s_runs_under_older_words_are_left_out() -> Outcome {
+    let root = tempfile::tempdir()?;
+    let research = Research::at(root.path(), &name("guard"));
+    research.create()?;
+    let cases = ["wallet", "guard", "wallet", "guard"];
+    let older = Drawn {
+        runs: runs(1, "today", &cases),
+    };
+    research.answered(&older, Some(KeyMark::None))?;
+    let mut newer = Drawn {
+        runs: runs(11, "today", &cases),
+    };
+    for run in &mut newer.runs {
+        run.asked = "b".to_owned();
+    }
+    let last = research.answered(&newer, Some(KeyMark::Hit))?;
+
+    let table = research.table(&plan(&["today", "two-steps"])?, &last)?;
+
+    let today = &table.lines[0].score;
+    assert_eq!((today.runs, today.hits), (4, 4));
     Ok(())
 }

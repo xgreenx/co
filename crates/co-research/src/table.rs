@@ -2,7 +2,10 @@
 //! today's on the same cases by the plan's bar.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
     fmt,
 };
 
@@ -24,6 +27,8 @@ pub struct MarkedRun<'r> {
     pub arm: &'r Name,
     /// The case it answered.
     pub case: &'r Name,
+    /// The hash of what it was asked.
+    pub asked: &'r str,
     /// Whether it gave an answer for a judge.
     pub answered: bool,
     /// The judge's word; none for a run without an answer, or an answer no judge scored yet.
@@ -140,13 +145,24 @@ impl RoundTable {
             .filter(|case| case.decides)
             .map(|case| &case.name)
             .collect();
-        let runs = || earlier.iter().chain(last);
+        let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
+        let all = || earlier.iter().chain(last);
+        // What co asked last about each case. A run of an older text is none of today's.
+        let newest: HashMap<&Name, &str> = all()
+            .filter(|run| today.is_some_and(|today| run.arm == &today.name))
+            .map(|run| (run.case, run.asked))
+            .collect();
+        let runs = || {
+            all().filter(|run| {
+                today.is_none_or(|today| run.arm != &today.name)
+                    || newest.get(run.case) == Some(&run.asked)
+            })
+        };
         let score = |arm: &Name, decides: bool| {
             ArmScore::of(
                 runs().filter(|run| run.arm == arm && kept.contains(run.case) == decides),
             )
         };
-        let today = plan.arms.iter().find(|arm| arm.asks == Asks::Today);
         let lines = plan.arms.iter().map(|arm| {
             let own = score(&arm.name, false).unwrap_or_default();
             // Today's is read on the cases the arm ran, in whichever round, so an arm added later is held against it too.

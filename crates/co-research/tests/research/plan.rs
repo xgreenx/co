@@ -72,7 +72,7 @@ impl Desk {
         desk
     }
 
-    fn at(&self, file: &str) -> PathBuf {
+    pub(crate) fn at(&self, file: &str) -> PathBuf {
         self.research.folder().join(file)
     }
 

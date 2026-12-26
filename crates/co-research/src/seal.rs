@@ -12,16 +12,23 @@ use sha2::{
 };
 use thiserror::Error;
 
-use crate::plan::{
-    Bar,
-    Case,
-    Design,
-    Name,
-    Plan,
+use crate::{
+    Ask,
+    ResearchError,
+    code::Code,
+    plan::{
+        Arm,
+        Asks,
+        Bar,
+        Case,
+        Design,
+        Name,
+        Plan,
+    },
 };
 
-/// The hashes of the bar, and of the goals and the key of each case that a round asked about. A bar or a key that is
-/// written after the answers fits them.
+/// The hashes of the bar, of the goals, the key and the code of each case that a round asked about, and of what each arm asked. A
+/// bar or a key that is written after the answers fits them, and an arm under other words adds up two questions.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Seal {
@@ -29,6 +36,10 @@ pub struct Seal {
     bar: Option<String>,
     /// Each case's.
     cases: BTreeMap<Name, String>,
+    /// The code's of each case.
+    code: BTreeMap<Name, String>,
+    /// Each arm's.
+    arms: BTreeMap<Name, String>,
 }
 
 /// What changed after an agent had answered.
@@ -41,32 +52,50 @@ pub enum Broken {
     Bar,
     /// What a case is held against.
     #[error(
-        "the goals or the key of case {0} changed after its first answers: put them back, or make it a new case"
+        "the goals, the key or the code of case {0} changed after its first answers: put them back, or make it a new case"
     )]
     Case(Name),
+    /// What an arm asks.
+    #[error(
+        "the questions or the role of arm {0} changed after its first answers: put them back, or make it a new arm"
+    )]
+    Arm(Name),
 }
 
 impl Seal {
-    /// This seal with the bar of `plan` and `cases` of it under it too; refused where one that it holds has changed since.
-    pub fn over<'p>(
-        &self,
-        plan: &'p Plan,
-        cases: impl IntoIterator<Item = &'p Case>,
-    ) -> Result<Seal, Broken> {
+    /// This seal with the bar of `plan`, and the arms and the cases of `asks` under it too; refused where one that it holds
+    /// has changed since.
+    pub fn over(&self, plan: &Plan, asks: &[Ask<'_>]) -> Result<Seal, ResearchError> {
         let mut seal = self.clone();
         let bar = plan.bar.hash();
         if *seal.bar.get_or_insert_with(|| bar.clone()) != bar {
-            return Err(Broken::Bar);
+            return Err(Broken::Bar.into());
         }
         let held = plan
             .cases
             .iter()
             .filter(|case| self.cases.contains_key(&case.name));
-        for case in held.chain(cases) {
+        for case in held.chain(asks.iter().map(|ask| ask.case)) {
             let hash = case.hash();
             let sealed = seal.cases.entry(case.name.clone());
             if *sealed.or_insert_with(|| hash.clone()) != hash {
-                return Err(Broken::Case(case.name.clone()));
+                return Err(Broken::Case(case.name.clone()).into());
+            }
+            let hash = Code::hash_of(&case.code)?;
+            let sealed = seal.code.entry(case.name.clone());
+            if *sealed.or_insert_with(|| hash.clone()) != hash {
+                return Err(Broken::Case(case.name.clone()).into());
+            }
+        }
+        let held = plan
+            .arms
+            .iter()
+            .filter(|arm| self.arms.contains_key(&arm.name));
+        for arm in held.chain(asks.iter().map(|ask| ask.arm)) {
+            let hash = arm.hash();
+            let sealed = seal.arms.entry(arm.name.clone());
+            if *sealed.or_insert_with(|| hash.clone()) != hash {
+                return Err(Broken::Arm(arm.name.clone()).into());
             }
         }
         Ok(seal)
@@ -77,6 +106,29 @@ impl Bar {
     fn hash(self) -> String {
         let shares = [self.hits_percent, self.false_alarms_percent];
         hex::encode(Sha256::digest(shares.map(|share| share.get())))
+    }
+}
+
+impl Arm {
+    /// Of its role and its questions; what co asks today is no part of the plan, and each run keeps it.
+    fn hash(&self) -> String {
+        match &self.asks {
+            Asks::Today => Arm::hash_of([self.role.as_str()]),
+            Asks::Steps(steps) => {
+                let steps = steps.iter().map(String::as_str);
+                Arm::hash_of([self.role.as_str()].into_iter().chain(steps))
+            }
+        }
+    }
+
+    /// Of `texts`, each with its length, so that no words move from one to the next unseen.
+    pub(crate) fn hash_of<'t>(texts: impl IntoIterator<Item = &'t str>) -> String {
+        let mut hash = Sha256::new();
+        for text in texts {
+            hash.update((text.len() as u64).to_le_bytes());
+            hash.update(text.as_bytes());
+        }
+        hex::encode(hash.finalize())
     }
 }
 

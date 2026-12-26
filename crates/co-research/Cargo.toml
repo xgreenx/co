@@ -17,6 +17,7 @@ test = false
 co-core.workspace = true
 co-review.workspace = true
 co-staff.workspace = true
+co-sys.workspace = true
 # hex, sha2: the seal over what the answers are held against.
 hex.workspace = true
 serde.workspace = true

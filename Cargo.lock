@@ -776,6 +776,7 @@ dependencies = [
  "co-fixtures",
  "co-review",
  "co-staff",
+ "co-sys",
  "hex",
  "serde",
  "serde_json",

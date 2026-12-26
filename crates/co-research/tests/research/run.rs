@@ -522,3 +522,46 @@ fn a_research_is_held_by_one_run_until_it_ends() -> Outcome {
     research.hold()?;
     Ok(())
 }
+
+/// Breaks: write down what a round costs only once an agent or a judge has ended, and one that is killed costs nothing.
+#[test]
+fn what_a_round_may_cost_is_written_down_before_anybody_starts() -> Outcome {
+    let desk = Desk::new(&format!(
+        "cp \"$HOME/../guard/round-1/drawn.json\" \"$seen/drawn\"\n{}",
+        answers("a guard", 0.01)
+    ))?;
+
+    let mut ran = desk.round(MINUTE, Cents(100))?;
+
+    let written = |desk: &Desk| -> Outcome<Vec<String>> {
+        let starts = fs::read_dir(desk.path("home/seen"))?;
+        starts
+            .map(|start| Ok(fs::read_to_string(start?.path().join("drawn"))?))
+            .collect()
+    };
+    let agents = written(&desk)?;
+    assert!(!agents.is_empty());
+    for drawn in &agents {
+        assert_eq!(drawn.matches("\"number\"").count(), 8, "{drawn}");
+    }
+
+    let before: u32 = ran.drawn.runs.iter().map(|run| run.cents).sum();
+    fs::remove_dir_all(desk.path("home/seen"))?;
+    fs::create_dir(desk.path("home/seen"))?;
+    let plan = desk.plan()?;
+    desk.starts(MINUTE, Cents(100), |start| {
+        ran.folder.judge(&plan, &mut ran.drawn, start)
+    })?;
+    let after: u32 = ran.drawn.runs.iter().map(|run| run.cents).sum();
+    // Eight judges, a cent each: their share is taken off again.
+    assert_eq!(after, before + 8);
+    // The first judge to start finds all eight shares, and each later one no more than ended since.
+    for drawn in &written(&desk)? {
+        let cents = drawn.lines().filter_map(|line| {
+            let told = line.trim().strip_prefix("\"cents\": ")?;
+            told.trim_end_matches(',').parse::<u32>().ok()
+        });
+        assert!(cents.sum::<u32>() > before + 8, "{drawn}");
+    }
+    Ok(())
+}

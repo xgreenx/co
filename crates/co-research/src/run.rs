@@ -34,6 +34,7 @@ use co_staff::agent::{
 };
 
 use crate::{
+    Arm,
     Ask,
     Asks,
     Case,
@@ -202,11 +203,15 @@ impl Ready<'_> {
         }
         let until = Instant::now() + start.within;
         let folder = research.next_round()?;
+        // Each counts as cut off with all it may spend until it ends, whatever ends this process before.
+        let mut runs: Vec<Run> = agents.iter().map(|agent| agent.cut(start)).collect();
+        runs.sort_by_key(|run| run.number);
         let mut ran = Ran {
             folder,
-            drawn: Drawn::default(),
+            drawn: Drawn { runs },
             spent: Vec::new(),
         };
+        ran.folder.tell(&ran.drawn)?;
         thread::scope(|scope| {
             let (ends, came) = mpsc::channel();
             for agent in &agents {
@@ -222,10 +227,10 @@ impl Ready<'_> {
                     let file = ran.folder.answer(run.number);
                     fs::write(&file, text).map_err(ResearchError::unread(&file))?;
                 }
-                ran.drawn.runs.push(run);
-                ran.drawn.runs.sort_by_key(|run| run.number);
+                if let Some(cut) = ran.drawn.run(run.number) {
+                    *cut = run;
+                }
                 ran.spent.extend(spent);
-                // Told anew after each, so what is there counts whatever ends this process.
                 ran.folder.tell(&ran.drawn)?;
             }
             Ok(ran)
@@ -234,23 +239,38 @@ impl Ready<'_> {
 }
 
 impl Agent<'_> {
+    /// The most that all its steps may spend.
+    fn most(&self, start: &Start<'_>) -> u32 {
+        start.each_step.0.saturating_mul(self.steps.len() as u32)
+    }
+
+    /// Its run where it never ends.
+    fn cut(&self, start: &Start<'_>) -> Run {
+        Run {
+            number: self.number,
+            arm: self.ask.arm.name.clone(),
+            case: self.ask.case.name.clone(),
+            asked: Arm::hash_of(self.steps.iter().copied()),
+            run: self.run,
+            seconds: 0,
+            cents: self.most(start),
+            ended: Ended::Late,
+        }
+    }
+
     /// Its steps, one after the other, until `until`.
     fn answer(&self, start: &Start<'_>, until: Instant) -> End {
         let began = Instant::now();
         let mut end = End {
             run: Run {
-                number: self.number,
-                arm: self.ask.arm.name.clone(),
-                case: self.ask.case.name.clone(),
-                run: self.run,
-                seconds: 0,
                 cents: 0,
                 ended: Ended::Answered,
+                ..self.cut(start)
             },
             text: None,
             spent: Vec::new(),
         };
-        let most = start.each_step.0.saturating_mul(self.steps.len() as u32);
+        let most = self.most(start);
         for step in &self.steps {
             let time = until.saturating_duration_since(Instant::now());
             let left = Cents(most.saturating_sub(end.run.cents));

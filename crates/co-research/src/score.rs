@@ -221,6 +221,7 @@ fn marked((drawn, judged): &Marked) -> Vec<MarkedRun<'_>> {
         .map(|(run, judged)| MarkedRun {
             arm: &run.arm,
             case: &run.case,
+            asked: &run.asked,
             answered: run.ended == Ended::Answered,
             judged: judged.as_ref(),
             seconds: run.seconds,

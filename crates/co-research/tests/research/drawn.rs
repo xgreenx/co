@@ -39,6 +39,7 @@ fn whose_each_answer_is_reads_back_as_it_was_told() -> Outcome {
             number,
             arm: "two-steps".parse()?,
             case: "wallet".parse()?,
+            asked: "a".to_owned(),
             run: number,
             seconds: 90,
             cents,
