@@ -64,7 +64,7 @@ impl Common<'_> {
     }
 
     /// The open tasks, as the owner's page shows them.
-    pub fn open_tasks(&self) -> OpenTasks {
+    fn open_tasks(&self) -> OpenTasks {
         OpenTasks {
             questions: self.room.clone(),
             store: Arc::clone(self.daemon.store.reading()),
