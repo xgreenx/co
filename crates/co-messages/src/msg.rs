@@ -17,6 +17,7 @@ pub mod press;
 pub mod prompt;
 pub mod question;
 pub mod reads;
+pub mod requests;
 pub mod resolve;
 pub mod self_merge;
 pub mod shown;

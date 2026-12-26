@@ -414,7 +414,9 @@ impl<'d> Routes<'d> {
         let door = desk.as_ref().map(SignInDesk::page);
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
-        let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
+        let pressing = self
+            .daemon
+            .buttons((&self.room, &self.standings), &self.github, self.staff.clone());
         let words = Arc::new(self.word_mail(news.wakes()));
         let takes = match (pressing, door) {
             (Some(pressing), door) => Some(Takes::All(Presses {
@@ -744,8 +746,9 @@ impl<'d> Routes<'d> {
         handlers
     }
 
-    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`.
-    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`, and tell
+    /// `presses` of each look.
+    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>, presses: Arc<PressNews>) -> Result<(), Refusal> {
         let clock = self.clock.clone();
         let looks = RequestSources {
             store: Arc::clone(self.daemon.store.reading()),
@@ -754,7 +757,7 @@ impl<'d> Routes<'d> {
             carry: self.carry.clone(),
             checks: Box::new(move |prs| checks.read(prs, clock.now())),
         };
-        let started = Arc::clone(&self.standings).follow(looks);
+        let started = Arc::clone(&self.standings).follow(looks, move || presses.looked());
         started.map_err(|error| {
             Refusal::new(format!(
                 "co daemon: the thread of the open requests did not start: {error}"
@@ -773,7 +776,7 @@ impl<'d> Routes<'d> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
-        self.follow_requests(checks.clone())?;
+        self.follow_requests(checks.clone(), presses.clone())?;
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;

@@ -8,10 +8,11 @@ use std::{io, slice, thread};
 
 use co_core::daemon::Handler;
 use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors, SecondLook};
+use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::{KeptStaff, Staff};
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
@@ -19,6 +20,7 @@ use co_messages::msg::merge::Whose;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::press::{Busy, Looks, Pressing, Waiting};
+use co_messages::msg::requests::{Asked, KeptRequests, Stood};
 use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
@@ -26,6 +28,7 @@ use co_messages::word::{FileRooms, Speakers};
 use co_review::by_itself::MergeLines;
 use co_review::company::Company;
 use co_review::holds::Holds;
+use co_review::state::Kept;
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
@@ -33,6 +36,7 @@ use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
+use co_watch::standings::OpenRequests;
 
 use super::Daemon;
 use super::serves::Serves;
@@ -167,14 +171,83 @@ impl Looks for LiveLooks {
     }
 }
 
+/// The pull requests that the daemon keeps, as a button and an open press read them.
+pub struct PressedRequests {
+    looks: LiveLooks,
+    standings: Arc<OpenRequests>,
+}
+
+impl KeptRequests for PressedRequests {
+    fn stood(&self, pr: &PullRequestRef) -> Option<Stood> {
+        self.standings.told().of(pr)?.stood()
+    }
+
+    fn look(&self, act: &Act) -> Result<Option<Look>, Refusal> {
+        let LiveLooks { github, store, .. } = &self.looks;
+        let told = self.standings.told();
+        let kept = act.pr().and_then(|pr| {
+            let standing = told.of(pr)?;
+            let (merge, activity) = standing.told()?;
+            Some((pr, standing, standing.ci.as_ref()?, merge, activity, standing.stood()?))
+        });
+        let Some((pr, standing, ci, merge, activity, stood)) = kept else {
+            return Ok(None);
+        };
+        let Some(files) = standing.whole_files() else {
+            // GitHub is asked for the files of a draft, and where it did not list them.
+            return match standing.lists_soon(store.now()) {
+                true => Ok(None),
+                false => self.looks.look(act).map(Some),
+            };
+        };
+        let files = files.map(<[FileDiff]>::to_vec);
+        let (mut company, buttons) = (self.looks.company(), self.looks.buttons());
+        let kept = Kept {
+            ci,
+            merge,
+            activity,
+            files: standing,
+            carry: told.carried(),
+            at: stood.read.into(),
+        };
+        let look = if told.links(pr) {
+            company.kept_press(&**github, &buttons, act, (kept, files))
+        } else {
+            let kept = Kept {
+                ci,
+                merge,
+                activity,
+                files: standing,
+                carry: self.looks.carry(),
+                at: stood.read.into(),
+            };
+            company.kept_press(&**github, &buttons, act, (kept, files))
+        };
+        Ok(look?)
+    }
+
+    fn ask(&self, pr: &PullRequestRef) {
+        self.standings.ask(pr);
+    }
+
+    fn moves(&self) -> u64 {
+        self.standings.looked()
+    }
+}
+
 impl Daemon {
     /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
     /// GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> Option<Pressing> {
+    pub fn buttons(
+        &self,
+        (room, standings): (&Arc<Room>, &Arc<OpenRequests>),
+        github: &Arc<Gh>,
+        staff: Arc<dyn Staff>,
+    ) -> Option<Pressing> {
         if self.serves != Serves::Company {
             return None;
         }
-        self.pressing(room, github, &staff)
+        self.pressing((room, standings), github, &staff)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
             .ok()
     }
@@ -237,7 +310,12 @@ impl Daemon {
         }))
     }
 
-    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
+    fn pressing(
+        &self,
+        (room, standings): (&Arc<Room>, &Arc<OpenRequests>),
+        github: &Arc<Gh>,
+        staff: &Arc<dyn Staff>,
+    ) -> Result<Pressing, ActsError> {
         let approvals = &self.config.approvals;
         let folder = self.home.state_dir(&self.id);
         let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
@@ -248,6 +326,11 @@ impl Daemon {
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
             looks: Arc::new(self.looks(room, github)),
+            requests: Arc::new(PressedRequests {
+                looks: self.looks(room, github),
+                standings: Arc::clone(standings),
+            }),
+            asked: Asked::default(),
             acting: Arc::new(doers),
             secrets: Arc::new(self.config.approvals.clone()),
             busy: Busy::default(),
@@ -269,6 +352,19 @@ impl PressNews {
         (PressNews { room, news }, heard)
     }
 
+    /// Tells of a look at the open requests: one of them may be what an open press waits for.
+    pub fn looked(&self) {
+        let waits = |mailroom: &Mailroom| {
+            mailroom
+                .open_presses()
+                .any(|press| press.act().is_some_and(|act| act.pr().is_some()))
+        };
+        if self.room.read(waits) {
+            // One that waits already covers this one.
+            let _ = self.news.try_send(());
+        }
+    }
+
     /// What wakes the thread that goes on with the presses and the words.
     pub fn wakes(&self) -> SyncSender<()> {
         self.news.clone()
@@ -276,12 +372,10 @@ impl PressNews {
 }
 
 impl Hears for PressNews {
+    /// An event of a pull request comes with the look at the open requests that follows it.
     fn hear(&self, event: &GitHubEvent) {
-        let about = |act: &Act| {
-            let number = act.pr().map(|pr| pr.number);
-            *act.repo() == event.repo
-                && ((number.is_some() && number == event.number) || event.head.as_ref() == Some(act.head()))
-        };
+        let about =
+            |act: &Act| act.pr().is_none() && *act.repo() == event.repo && event.head.as_ref() == Some(act.head());
         let open = |act: Option<Act>| act.is_some_and(|act| about(&act));
         if self
             .room
@@ -351,7 +445,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long an open press waits without an event before GitHub is asked: one may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
+    /// pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
