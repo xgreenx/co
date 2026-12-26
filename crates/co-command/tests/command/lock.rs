@@ -60,6 +60,7 @@ impl Home {
             .current_dir(&self.folder)
             .env("CLAUDE_CODE_HOST_SESSION_ID", session)
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env("SHELL", "/bin/zsh")
             .output()?;
         let said = [done.stdout, done.stderr].concat();
         Ok((done.status.success(), String::from_utf8(said)?))
@@ -118,6 +119,33 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
         script.display()
     );
     assert!(!home.runs("member", &again)?.0, "another id takes the lock off");
+    Ok(())
+}
+
+/// Break: start each line with `/bin/sh`, and the one that Claude Code wrote for zsh ends with a syntax error.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_line_runs_in_the_shell_it_is_written_for() -> Outcome {
+    let home = Home::open()?;
+    let shell = "echo \"${ZSH_VERSION:+zsh}\"";
+    let typed = format!(
+        "source ~/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && cat <(echo made) && {shell}"
+    );
+    for off in [false, true] {
+        home.lock.switch(!off)?;
+        for session in ["member", "owner"] {
+            assert_eq!(
+                home.runs(session, &typed)?,
+                (true, "made\nzsh\n".to_owned()),
+                "{session}, off: {off}"
+            );
+            assert_eq!(
+                home.runs(session, shell)?,
+                (true, "\n".to_owned()),
+                "{session}, off: {off}"
+            );
+        }
+    }
     Ok(())
 }
 
