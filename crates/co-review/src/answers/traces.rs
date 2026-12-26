@@ -138,38 +138,6 @@ pub(crate) struct Traced {
 impl Traced {
     /// The traces with a caller to the functions `stricter`, whose rule or answer changed; where none is named, to each
     /// that few entry points reach.
-    pub(crate) fn all(reaches: &Reaches) -> Vec<Reached> {
-        let reaching = reaches.changed.iter().filter(|changed| !changed.ways.is_empty());
-        let mut all: Vec<Reached> = reaching
-            .map(|changed| Reached {
-                name: changed.name.clone(),
-                entries: changed.ways.len(),
-            })
-            .collect();
-        all.sort_by_key(|reached| reached.entries);
-        all
-    }
-}
-
-/// What following a change gives one reviewer to be asked.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
-pub(crate) struct Traced {
-    /// The traces put to it. A trace's number is its order here, from 1.
-    pub(crate) traces: Vec<Trace>,
-    /// How many more there are, past the settings' number.
-    #[serde(default)]
-    pub(crate) past: usize,
-    /// The functions whose traces are not shown, since they reach too many entry points.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) wide: Vec<Reached>,
-    /// Every changed function that a trace starts from at this head.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    from: Vec<String>,
-}
-
-impl Traced {
-    /// The traces with a caller to the functions `stricter`, whose rule or answer changed; where none is named, to each that few entry
-    /// points reach.
     pub(crate) fn all(reaches: &Reaches, stricter: &[String]) -> Traced {
         let Entries { of, wide, elsewhere: _ } = reaches.entries(stricter);
         // An entry point that is itself what changed has no caller that hands it something.
