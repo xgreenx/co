@@ -343,7 +343,7 @@ impl Desk {
             now,
         };
         let second = PrLinked {
-            url: pull(SECOND),
+            url: pull(SECOND).into(),
             author: String::new(),
         };
         desk.tasks

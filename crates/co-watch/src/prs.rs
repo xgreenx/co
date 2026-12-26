@@ -352,7 +352,9 @@ impl<G: GitHub> Prs<G> {
         self.staff.read(|index, _| {
             let settled = index.tasks().flat_map(|task| &task.settled);
             settled
-                .map(|(pr, settled)| (pr.clone(), settled.body.state))
+                .filter_map(|(name, settled)| {
+                    Some((name.pull_request()?.clone(), settled.body.state))
+                })
                 .filter(|(_, state)| *state != PrState::Open)
                 .collect()
         })

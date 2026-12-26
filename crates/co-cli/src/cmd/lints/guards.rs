@@ -193,6 +193,7 @@ impl Guards<'_, '_> {
             public: false,
             part: None,
             in_turn: Some(turn.clone()),
+            github: None,
         };
         if !Lanes::of(self.company.build())?.leaves(&what) {
             return Ok(Tried::Not(format!(

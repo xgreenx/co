@@ -570,6 +570,12 @@ impl TableLine<'_> {
             .collect()
     }
 
+    /// Its cells, each behind the heading of its column.
+    pub fn cells(&self) -> impl Iterator<Item = (&str, &str)> {
+        let headings = self.table.header.iter().map(String::as_str);
+        headings.zip(self.cells.iter().map(String::as_str))
+    }
+
     /// The heading its table stands under, as written; empty above the first.
     pub fn under(&self) -> &str {
         self.table.under.as_deref().unwrap_or_default()

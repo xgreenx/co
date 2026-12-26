@@ -658,7 +658,7 @@ fn a_pinned_line_needs_its_approvals_over_a_merge_without_its_reviews_and_names_
 fn a_pinned_line_moves_on_no_review_over_merges_the_company_approved() -> Outcome {
     let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
     let linked = PrLinked {
-        url: pull(MERGED),
+        url: pull(MERGED).into(),
         author: String::new(),
     };
     desk.write_as("developer", linked)?;

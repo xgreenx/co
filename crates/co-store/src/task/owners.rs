@@ -275,7 +275,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let gone = moves.staffing.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        for pr in task.unsettled() {
+        for pr in task.unsettled_prs() {
             match self.pr_moves(pr, managers, moves) {
                 Ok((moved, rests)) => {
                     found.extend(moved);

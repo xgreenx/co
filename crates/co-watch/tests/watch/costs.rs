@@ -185,7 +185,10 @@ use co_watch::{
 };
 
 use crate::{
-    calls::Other,
+    calls::{
+        Other,
+        Sizes,
+    },
     crowded::{
         self,
         Judge,
@@ -390,7 +393,7 @@ impl Company {
                 said: TakeSaid::default(),
             };
             let row = PrRow {
-                url: pull(&url),
+                url: pull(&url).into(),
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };
@@ -403,7 +406,7 @@ impl Company {
             if state != PrState::Open {
                 bodies.push(
                     PrSettled {
-                        url: pull(&url),
+                        url: pull(&url).into(),
                         state,
                     }
                     .into(),
@@ -440,7 +443,7 @@ impl Company {
     fn approved_by(&self, members: &[(&str, &str)]) {
         let tasks = self.desk.tasks.store().reading().tasks().unwrap();
         for task in tasks.iter() {
-            for (pr, _) in &task.prs {
+            for pr in task.linked_prs() {
                 let Some(open) = self.github.head_states.get(&pr.to_string()) else {
                     continue;
                 };
@@ -674,6 +677,7 @@ impl Company {
                     .join(Pushes::FILE),
             ),
             sides: Arc::new(Other(Vec::new())),
+            sizes: Arc::new(Sizes::default()),
             looked: CallsLooked::default(),
         }
     }

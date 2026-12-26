@@ -1,5 +1,6 @@
 //! The conflicts of the open requests: who hears of one, when, and what it says, over a repository git fetches from.
 
+use co_fixtures::github::APP_LOGIN;
 use std::{
     fs,
     path::{
@@ -17,10 +18,7 @@ use co_core::{
     PullRequestRef,
     Repo,
     Sha,
-    company::{
-        APP_LOGIN,
-        OWNER,
-    },
+    company::OWNER,
 };
 use co_fixtures::{
     github::{
@@ -118,7 +116,7 @@ impl Desk {
                 state: PrState::Open,
                 draft: false,
                 fork: false,
-                author: Login::from(&*APP_LOGIN),
+                author: Login::from(APP_LOGIN),
                 member: false,
                 base: "main".to_owned(),
                 deleted_base: None,
@@ -199,7 +197,7 @@ impl Desk {
     /// Links request `n` to the task, at `head`.
     fn links(&mut self, n: u64, head: Head) {
         let linked = PrLinked {
-            url: pull(n),
+            url: pull(n).into(),
             author: String::new(),
         };
         self.tasks

@@ -70,6 +70,7 @@ use co_core::{
     System,
     SystemClock,
     Whole as _,
+    company::remote,
 };
 use co_sys::Used;
 use jiff::Timestamp;
@@ -750,9 +751,10 @@ impl ReadStore {
         Ok(bytes)
     }
 
-    /// What origin's branch, as this clone last saw it, does not have yet; none when it has everything.
+    /// What origin's branch, as this clone last saw it, does not have yet; none when it has everything, and in a company
+    /// without a remote.
     pub fn unpublished(&self) -> Result<Option<Unpublished>, StoreError> {
-        if !self.git || !self.present()? {
+        if !remote() || !self.git || !self.present()? {
             return Ok(None);
         }
         let mut args = vec!["log", "--format=%cI"];
@@ -813,7 +815,7 @@ impl ReadStore {
         }
         let main = self.checkout();
         let local = self.has(HEADS)?;
-        if !local && !self.has(SEEN)? {
+        if !local && !self.seen()? {
             return Ok(false);
         }
         let trees = self.trees()?;
@@ -847,10 +849,15 @@ impl ReadStore {
         Ok(done.succeeded())
     }
 
+    /// Whether the checkout has origin's branch of the store; it counts for nothing in a company without a remote.
+    fn seen(&self) -> Result<bool, StoreError> {
+        Ok(remote() && self.has(SEEN)?)
+    }
+
     /// Whether there is a store whose work tree is absent: its branch, here or as origin's was last seen, outlives the
     /// entry git keeps of the work tree.
     fn stood(&self) -> Result<bool, StoreError> {
-        Ok(self.has(HEADS)? || self.has(SEEN)? || self.moved()? || self.trees()?.own)
+        Ok(self.has(HEADS)? || self.seen()? || self.moved()? || self.trees()?.own)
     }
 
     /// The error of a read once this store's work tree is gone.

@@ -104,7 +104,7 @@ impl Page {
 
     fn link(&self, url: &str) {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.folder

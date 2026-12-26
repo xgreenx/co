@@ -10,6 +10,7 @@ use std::{
 };
 
 use co_core::{
+    ChangeName,
     ClosedTasks,
     CompanySession,
     MANAGER,
@@ -117,7 +118,8 @@ impl Directory {
         };
         for task in tasks {
             if task.open() {
-                let own = |pr: &PullRequestRef| {
+                let own = |name: &ChangeName| {
+                    let pr = name.pull_request()?;
                     Some((pr.clone(), task.self_reviewer(pr)?.to_owned()))
                 };
                 directory.authors.extend(task.prs.keys().filter_map(own));

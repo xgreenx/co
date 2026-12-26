@@ -2,8 +2,13 @@
 //! an author is told who asks a reviewer by hand.
 
 use std::{
-    collections::BTreeMap,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
     fs,
+    num::NonZeroUsize,
     ops::RangeInclusive,
     sync::{
         Arc,
@@ -101,6 +106,7 @@ use co_watch::{
         Calls,
         HearRoute,
         KnowsSides,
+        KnowsSizes,
         Looked,
         ReadingRoute,
         SeatTakes,
@@ -146,6 +152,7 @@ const NOW: &str = "2026-12-17T10:05:00Z";
 const AUTHOR: &str = "local_developer";
 const FIRST: &str = "local_peer";
 const SECOND: &str = "local_second";
+const THIRD: &str = "local_third";
 const LEAD: &str = "local_team-lead";
 const OTHER_LEAD: &str = "local_other-lead";
 const ARCHITECT: &str = "local_architect";
@@ -265,6 +272,7 @@ impl Seats {
             board: CallBoard::default(),
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
             sides: Arc::new(Other(Vec::new())),
+            sizes: Arc::new(Sizes::default()),
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -361,6 +369,7 @@ impl Seats {
         SeatTakes {
             board: self.duty.board.clone(),
             sends: self.desk.duties.sends.clone(),
+            news: self.duty.news.clone(),
         }
     }
 
@@ -582,7 +591,7 @@ fn a_design_calls_the_roles_named_for_it_while_it_is_a_draft() {
     let mut seats = Seats::of(draft);
     for role in ["architect", "developer"] {
         let seat = PrTagged {
-            url: pull(URL),
+            url: pull(URL).into(),
             importance: format!("design:{role}"),
             groups: vec![vec![role.to_owned()]],
             holds: ScopePlaces::default(),
@@ -692,7 +701,7 @@ fn who_opened_a_request_says_whether_it_is_from_outside_and_not_the_name_alone()
         let mut seats = Seats::of(READY);
         let url = URL.replace("/pull/9", "/pull/10");
         let linked = PrLinked {
-            url: pull(&url),
+            url: pull(&url).into(),
             author: WATCHER.to_owned(),
         };
         seats.write(WATCHER, linked);
@@ -841,43 +850,131 @@ fn a_member_that_goes_off_leaves_its_call_to_another_and_keeps_no_ask() {
     assert_eq!(seats.called(), Vec::<String>::new());
 }
 
-/// Breaks: tell one member alone; ring one at work; or tell the one at work nothing as its turn ends, or twice.
+/// Breaks: tell every member at rest; tell the next one early, or never; or have no pass come when their time is over.
 #[test]
-fn every_member_at_rest_hears_of_an_open_seat_and_one_at_work_as_its_turn_ends() {
-    use Presence::{
-        Idle,
-        Off,
-        Working,
-    };
-    for (first, second, told, rides) in [
-        (Working, Idle, &[SECOND, LEAD] as &[&str], None),
-        (Idle, Working, &[FIRST, LEAD], None),
-        (Idle, Idle, &[FIRST, SECOND, LEAD], None),
-        (Off, Working, &[LEAD], Some(SECOND)),
+fn one_member_hears_of_an_open_seat_and_the_next_one_three_minutes_later() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    assert_eq!(seats.called(), [""; 0], "FIRST has time to take it");
+    let after = "2026-12-17T10:08:00Z";
+    let now = NOW.parse().unwrap();
+    assert_eq!(seats.duty.next(now), Some(after.parse().unwrap()));
+    for (at, told) in [
+        ("2026-12-17T10:07:59Z", &[] as &[&str]),
+        (after, &[SECOND]),
+        ("2026-12-17T10:11:00Z", &[]),
     ] {
-        let mut seats = Seats::of(READY);
-        seats.second("dry-second", second);
-        seats.is(FIRST, "developer", first);
-        let mut all: Vec<&str> = told.iter().copied().chain(rides).collect();
-        all.sort_unstable();
-        assert_eq!(seats.called(), all, "{first:?} {second:?}");
-        for member in [FIRST, SECOND] {
-            let heard = told.contains(&member);
-            assert_eq!(
-                seats.hears(member).is_none(),
-                heard,
-                "{member}: {first:?} {second:?}"
-            );
-            assert_eq!(seats.hears(member), None);
-        }
-        seats.is(SECOND, "developer", Idle);
-        assert_eq!(seats.called(), Vec::<String>::new(), "each heard of it");
-        assert_eq!(seats.hears(ARCHITECT), None, "no seat of its role");
-        assert_eq!(seats.hears(AUTHOR), None, "its own request");
+        seats.desk.at(at);
+        assert_eq!(seats.called(), told, "{at}");
     }
 }
 
-/// Breaks: tell nobody while a whole role is at work; wake it; tell it at each pass; tell it beside one who is at rest;
+/// Break: go by who heard alone, and a seat that somebody took rings the next one.
+#[test]
+fn a_take_in_time_lets_nobody_else_hear() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.called();
+    seats.take(FIRST, Some(URL)).unwrap();
+    seats.desk.at("2026-12-17T10:08:00Z");
+    assert_eq!(seats.called(), [""; 0]);
+}
+
+/// Breaks: ask by name alone; put a long conversation first; or one whose length is not known before one that is.
+#[test]
+fn the_shortest_conversation_hears_first() {
+    let cases: [(&[(&str, u64)], &str); 3] = [
+        (&[(FIRST, 900), (SECOND, 100)], SECOND),
+        (&[(FIRST, 100), (SECOND, 900)], FIRST),
+        (&[(SECOND, 900)], SECOND),
+    ];
+    for (sizes, first) in cases {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.duty.sizes = Arc::new(Sizes::of(sizes));
+        assert_eq!(seats.called(), [first, LEAD], "{sizes:?}");
+    }
+}
+
+/// Break: go by the conversations' lengths alone, or by the last reader alone, who is at work.
+#[test]
+fn who_judged_the_request_before_hears_first() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.verdict(SECOND, "developer", Decision::Approve);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.desk.hire(THIRD, "dry-third", "developer");
+    seats.is(THIRD, "developer", Presence::Idle);
+    seats.duty.sizes = Arc::new(Sizes::of(&[(SECOND, 900), (THIRD, 100)]));
+    seats.github(Told { sha: NEXT, ..READY });
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+}
+
+/// Break: forget who let the time of a seat pass once the next member heard, and it goes back to them before the others.
+#[test]
+fn who_let_the_time_of_a_seat_pass_hears_after_all_others() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.desk.hire(THIRD, "dry-third", "developer");
+    seats.is(THIRD, "developer", Presence::Idle);
+    let sizes = [(FIRST, 100), (SECOND, 500), (THIRD, 900)];
+    seats.duty.sizes = Arc::new(Sizes::of(&sizes));
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    seats.take(FIRST, Some(URL)).unwrap();
+    assert_eq!(seats.called(), [""; 0]);
+    for (at, told) in [("10:20", SECOND), ("10:23", THIRD), ("10:26", FIRST)] {
+        seats.desk.at(&format!("2026-12-17T{at}:00Z"));
+        assert_eq!(seats.called(), [told], "{at}");
+    }
+}
+
+/// Break: choose for each seat by itself, and one member hears of both while another rests.
+#[test]
+fn two_open_requests_go_to_two_members() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.requests(10..=10);
+    let mut calls = seats.called();
+    calls.retain(|to| to != LEAD);
+    assert_eq!(calls, [FIRST, SECOND]);
+}
+
+/// Break: ask one whatever the settings say.
+#[test]
+fn the_settings_say_how_many_hear_at_a_time() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let mut config = seats.duty.settings.now().config.clone();
+    config.routing.calls_at_once = NonZeroUsize::new(2).unwrap();
+    seats.duty.settings = configured(config, StaffLimits::default());
+    assert_eq!(seats.called(), [FIRST, SECOND, LEAD]);
+}
+
+/// Breaks: tell one whose turn ends while another has time to take the seat; tell it twice, or of a seat that is not for
+/// it; or ring the next one at rest though this one just heard.
+#[test]
+fn a_member_whose_turn_ends_hears_of_a_seat_that_nobody_was_just_told_of() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Working);
+    seats.desk.hire(THIRD, "dry-third", "developer");
+    seats.is(THIRD, "developer", Presence::Working);
+    assert_eq!(seats.called(), [FIRST, LEAD]);
+    assert_eq!(seats.hears(SECOND), None, "FIRST has time to take it");
+    seats.is(THIRD, "developer", Presence::Idle);
+    seats.desk.at("2026-12-17T10:08:00Z");
+    assert_eq!(seats.hears(ARCHITECT), None, "no seat of its role");
+    assert_eq!(seats.hears(AUTHOR), None, "its own request");
+    assert_eq!(seats.hears(FIRST), None, "it heard");
+    assert!(seats.hears(SECOND).is_some());
+    assert_eq!(seats.hears(SECOND), None, "once");
+    assert_eq!(seats.called(), [""; 0], "SECOND has time to take it");
+    seats.desk.at("2026-12-17T10:11:00Z");
+    assert_eq!(seats.called(), [THIRD]);
+}
+
+/// Breaks: tell nobody while a whole role is at work; wake it; tell all of it at once; tell it beside one who is at rest;
 /// or count what rode as heard, and a turn that ends unread names no review.
 #[test]
 fn a_role_that_is_all_at_work_hears_of_an_open_seat_beside_its_work() {
@@ -896,12 +993,16 @@ fn a_role_that_is_all_at_work_hears_of_an_open_seat_beside_its_work() {
         .map(|sent| (sent.to.join(" "), sent.wake, sent.notice))
         .collect();
     told.sort_by(|one, other| one.0.cmp(&other.0));
-    let rides = |member: &str| (member.to_owned(), Some(Wake::Ride), true);
+    let rides = (FIRST.to_owned(), Some(Wake::Ride), true);
     let wakes = (LEAD.to_owned(), Some(Wake::Now), true);
-    assert_eq!(told, [rides(FIRST), rides(SECOND), wakes]);
-    assert_eq!(seats.called(), [""; 0], "once each");
+    assert_eq!(told, [rides, wakes]);
+    assert_eq!(seats.called(), [""; 0], "once");
+    seats.desk.at("2026-12-17T10:08:00Z");
+    assert_eq!(seats.called(), [SECOND], "the next one");
 
+    seats.desk.at("2026-12-17T10:11:00Z");
     assert!(seats.hears(FIRST).is_some(), "its turn ends");
+    seats.desk.at("2026-12-17T10:14:00Z");
     seats.is(SECOND, "developer", Idle);
     assert_eq!(seats.called(), [SECOND]);
     seats.take(SECOND, Some(URL)).unwrap();
@@ -1029,7 +1130,7 @@ fn a_seat_without_a_verdict_goes_back_to_the_role_after_a_quarter_of_an_hour() {
         };
         seats.is(SECOND, "developer", Presence::Idle);
         seats.github(Told { sha: NEXT, ..READY });
-        for (at, told) in ends.into_iter().zip([&[] as &[&str], &[FIRST, SECOND]]) {
+        for (at, told) in ends.into_iter().zip([&[] as &[&str], &[SECOND]]) {
             seats.desk.at(at);
             assert_eq!(seats.called(), told, "{at}: {closes} {longer}");
         }
@@ -1051,7 +1152,7 @@ fn a_seat_that_its_last_reader_let_pass_stays_open_to_the_role() {
     seats.github(Told { sha: NEXT, ..READY });
     assert_eq!(seats.called(), [FIRST], "the last reader has it first");
     seats.desk.at("2026-12-17T10:20:00Z");
-    assert_eq!(seats.called(), [FIRST, SECOND], "its time is over");
+    assert_eq!(seats.called(), [SECOND], "its time is over");
     assert_eq!(seats.called(), Vec::<String>::new(), "the seat stays open");
     seats.take(SECOND, None).unwrap();
 }
@@ -1115,7 +1216,7 @@ fn who_works_on_the_requests_row_is_not_called_for_it() {
         .desk
         .plan(&[("Menu the menu", "dry-developer, dry-peer", "open")]);
     let row = PrRow {
-        url: pull(URL),
+        url: pull(URL).into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     };
@@ -1143,7 +1244,7 @@ fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
         changes: String::new(),
         because: None,
         back: Some("Another row comes first.".to_owned()),
-        handed_on: BTreeMap::from([(pull(URL), "dry-peer".to_owned())]),
+        handed_on: BTreeMap::from([(pull(URL).into(), "dry-peer".to_owned())]),
     };
     seats.write(AUTHOR, left);
     seats.write(FIRST, linked(URL));
@@ -1170,7 +1271,7 @@ fn the_manager_is_called_for_a_request_that_the_lead_wrote() {
 fn a_leads_seat_is_open_to_every_lead() {
     let mut seats = Seats::of(READY);
     seats.other_lead();
-    assert_eq!(seats.called(), [OTHER_LEAD, FIRST, LEAD]);
+    assert_eq!(seats.called(), [OTHER_LEAD, FIRST]);
     seats.take(OTHER_LEAD, None).unwrap();
     assert!(seats.take(LEAD, Some(URL)).is_err());
 }
@@ -1234,6 +1335,29 @@ impl KnowsSides for Other {
     }
 }
 
+/// How long the members' conversations are, by their sessions.
+#[derive(Default)]
+pub(crate) struct Sizes(HashMap<String, u64>);
+
+impl Sizes {
+    fn of(known: &[(&str, u64)]) -> Sizes {
+        let sizes = known
+            .iter()
+            .map(|(member, size)| ((*member).to_owned(), *size));
+        Sizes(sizes.collect())
+    }
+}
+
+impl KnowsSizes for Sizes {
+    fn sizes(&self, members: &BTreeSet<&str>) -> HashMap<String, u64> {
+        let known = self.0.iter();
+        known
+            .filter(|(member, _)| members.contains(member.as_str()))
+            .map(|(member, size)| (member.clone(), *size))
+            .collect()
+    }
+}
+
 /// Breaks: call a reviewer without the other request; or name it in the offer, which goes to everybody.
 #[test]
 fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
@@ -1258,7 +1382,7 @@ fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
 fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
     let closed = |seats: &mut Seats| {
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Closed,
         };
         seats.write(MANAGER, settled);
@@ -1491,6 +1615,10 @@ fn a_request_whose_files_do_not_read_stops_no_other() {
     github.files.remove(&second);
     seats.reads(Arc::new(github));
     assert_eq!(seats.called(), [FIRST, LEAD]);
+    for member in [FIRST, LEAD] {
+        seats.take(member, Some(URL)).unwrap();
+    }
+    assert_eq!(seats.called(), [""; 0]);
     assert_eq!(
         seats.duty.every(NOW.parse().unwrap()),
         Duration::from_secs(5 * 60)
@@ -1669,7 +1797,7 @@ fn a_repair_goes_first_to_who_read_the_merged_request() {
         seats.second("dry-second", Presence::Idle);
         seats.verdict(SECOND, "developer", Decision::Approve);
         let settled = PrSettled {
-            url: pull(URL),
+            url: pull(URL).into(),
             state: PrState::Merged,
         };
         seats.write(MANAGER, settled);
@@ -1677,8 +1805,8 @@ fn a_repair_goes_first_to_who_read_the_merged_request() {
         let tenth = URL.replace("/pull/9", "/pull/10");
         seats.requests(10..=10);
         let mend = PrMends {
-            url: pull(&tenth),
-            mends: pull(URL),
+            url: pull(&tenth).into(),
+            mends: pull(URL).into(),
         };
         seats.write(AUTHOR, mend);
 
@@ -1707,15 +1835,15 @@ fn a_repair_by_another_member_goes_first_to_the_reader_and_not_to_the_merged_req
     seats.verdict(SECOND, "developer", Decision::Approve);
     seats.verdict(AUTHOR, "developer", Decision::Approve);
     let settled = PrSettled {
-        url: pull(URL),
+        url: pull(URL).into(),
         state: PrState::Merged,
     };
     seats.write(MANAGER, settled);
     let tenth = URL.replace("/pull/9", "/pull/10");
     seats.requests_of(FIRST, 10..=10);
     let mend = PrMends {
-        url: pull(&tenth),
-        mends: pull(URL),
+        url: pull(&tenth).into(),
+        mends: pull(URL).into(),
     };
     seats.write(FIRST, mend);
 

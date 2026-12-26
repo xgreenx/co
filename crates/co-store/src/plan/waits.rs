@@ -15,6 +15,7 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Finished,
     PrState,
     PullRequestRef,
@@ -587,7 +588,7 @@ pub struct Waits {
     /// What each row of an open task waits for since its member let it go, by the task and the row's id.
     left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
     /// The open requests for each row of an open task, by the task and the row's id.
-    linked: BTreeMap<String, BTreeMap<String, Vec<PullRequestRef>>>,
+    linked: BTreeMap<String, BTreeMap<String, Vec<ChangeName>>>,
 }
 
 impl Waits {
@@ -657,8 +658,8 @@ impl Waits {
     }
 
     /// The open requests for each row of `task`.
-    fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
-        let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
+    fn linked(task: &Task) -> BTreeMap<String, Vec<ChangeName>> {
+        let mut linked: BTreeMap<String, Vec<ChangeName>> = BTreeMap::new();
         for pr in task.awaited() {
             for row in task.work_in(pr) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
