@@ -118,8 +118,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Asked,
-                each: 1,
-                why: "breach: the checks of every open request are asked for again, not only of the event's",
+                each: 0,
+                why: "only the checks and merge state of the event's request",
             },
         ],
     },

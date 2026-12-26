@@ -1322,6 +1322,63 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
 }
 
+/// Checks are asked again only once an event may have moved the request or its head, a verdict names another head, or
+/// five minutes elapsed. Breaks, each in turn: ask for every request at each event; pass over a merge, a push to the
+/// request's branch or base, a check on its commit, or a verdict at a newer head.
+#[test]
+fn checks_are_asked_again_only_where_an_event_may_have_moved_them() {
+    let mut desk = Desk::open();
+    desk.at_merge();
+    let clean = || github(ci(HEAD, RollupState::Success, &[]));
+    let asked = |desk: &Desk, github: &FakeGitHub, last: &Told, moved: &MovedRepos| {
+        let told = desk.look(github, &mut NoCarry, last, moved);
+        (github.batched(Batch::Checks).len(), told)
+    };
+    let none = MovedRepos::default();
+    let (times, told) = asked(&desk, &clean(), &Told::default(), &none);
+    assert_eq!(times, 1);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 0, "nothing moved");
+    let suite = |head: &str| GitHubEvent {
+        number: None,
+        head: Some(commit_id(head)),
+        ..event(Kind::CheckRun)
+    };
+    let other = |change: PrChange| GitHubEvent {
+        number: Some(12),
+        change: Some(change),
+        ..event(Kind::PullRequest)
+    };
+    let own = |change: PrChange| GitHubEvent {
+        change: Some(change),
+        ..event(Kind::PullRequest)
+    };
+    let push = |branch: Option<&str>| GitHubEvent {
+        number: None,
+        branch: branch.map(str::to_owned),
+        ..event(Kind::Push)
+    };
+    for (event, times) in [
+        (suite(HEAD), 1),
+        (suite(MERGED), 0),
+        (other(PrChange::State), 1),
+        (other(PrChange::Pushed), 0),
+        (own(PrChange::Pushed), 1),
+        (push(Some("main")), 1),
+        (push(Some("t9")), 1),
+        (push(Some("t12")), 0),
+        (push(None), 0),
+    ] {
+        let mut moved = MovedRepos::default();
+        moved.hear(&event);
+        assert_eq!(asked(&desk, &clean(), &told, &moved).0, times, "{event:?}");
+    }
+    desk.now += Duration::from_secs(5 * 60);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "an event may be lost");
+    desk.now = Stopped.now();
+    desk.self_review(MERGED);
+    assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "verdict at another head");
+}
+
 /// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
 /// that. Breaks, each in turn: ask at each look; pass over a comment; ask after the end of a run too; tell it when it is
 /// too old, or date it by the newer of its parts; rest longer than the oldest part lasts.
@@ -1440,7 +1497,7 @@ fn a_task_is_read_anew_only_once_it_moved() {
         moved.hear(&event);
         assert_eq!(read(&desk, HEAD, &told, &moved).0, anew, "{event:?}");
     }
-    assert!(read(&desk, MERGED, &told, &none).0, "another head");
+    assert!(read(&desk, MERGED, &told, &moved(Kind::CheckSuite)).0, "another head");
     desk.now += Duration::from_secs(5 * 60);
     assert!(read(&desk, HEAD, &told, &none).0, "an event may be lost");
     desk.now = Stopped.now();
@@ -1591,16 +1648,19 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), None, "a draft");
 
     let first = looks(ci(HEAD, RollupState::Success, &[]), &["a.rs"]);
+    standings.hear(&event(Kind::PullRequest));
     look(&first);
     assert_eq!(files(), None, "not listed yet");
     standings.list(&first, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]));
     let same = looks(ci(HEAD, RollupState::Failure, &["Tests"]), &["b.rs"]);
+    standings.hear(&event(Kind::CheckSuite));
     look(&same);
     standings.list(&same, &kept, standings.changes());
     assert_eq!(files(), Some(vec!["a.rs".to_owned()]), "the list stands");
 
     let pushed = looks(ci(MERGED, RollupState::Success, &[]), &["b.rs"]);
+    standings.hear(&event(Kind::PullRequest));
     look(&pushed);
     assert_eq!(files(), None, "another head");
     standings.list(&pushed, &kept, standings.changes());
@@ -1639,6 +1699,7 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         base: ready.base.clone(),
     };
     assert_eq!(look(draft), Some(Vec::new()));
+    standings.hear(&event(Kind::PullRequest));
     assert_eq!(look(ready), Some(vec![open]));
 }
 
