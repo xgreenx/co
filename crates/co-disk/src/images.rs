@@ -117,9 +117,10 @@ impl Images<'_> {
         match users {
             Ok(users) if users.docker_off => Some("we can't tell who uses it while Docker is off".to_owned()),
             Ok(users) => users
-                .images
-                .contains(&image.id)
-                .then(|| "a container was made from it".to_owned()),
+                .containers
+                .iter()
+                .find(|container| container.image == image.id)
+                .map(|container| format!("the container {} was made from it", container.name)),
             Err(error) => Some(format!("we can't tell who uses it: {error}")),
         }
     }

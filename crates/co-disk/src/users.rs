@@ -24,17 +24,26 @@ pub struct Open {
     pub path: PathBuf,
 }
 
+/// A container and what it uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    /// Its name, which says whose it is where `co docker` gave it.
+    pub name: String,
+    /// The id of the image it was made from.
+    pub image: String,
+    /// The folders it mounts, by their paths without links.
+    pub mounts: Vec<PathBuf>,
+}
+
 /// Who uses what on the machine at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Users {
     /// The files that are open.
     pub open: Vec<Open>,
-    /// The folders that containers mount, those of stopped ones too, by their paths without links.
-    pub mounted: Vec<PathBuf>,
+    /// The containers, stopped ones too.
+    pub containers: Vec<Container>,
     /// The folders that a container can see once Docker's machine, off now, is on, by their paths without links.
     pub next: Vec<PathBuf>,
-    /// The ids of the images that containers were made from, those of stopped ones too.
-    pub images: Vec<String>,
     /// Whether Docker's machine is off and no Docker answers: `next` alone says what containers can see.
     pub docker_off: bool,
 }
@@ -57,9 +66,9 @@ pub enum UsersError {
     /// Docker's answer does not read.
     #[error("Docker's list of mounts: {0}")]
     Mounts(#[from] serde_json::Error),
-    /// A container's line has no image.
-    #[error("Docker names no image of a container")]
-    NoImage,
+    /// A container's line lacks its image or its name.
+    #[error("Docker names no image or no name of a container")]
+    Unnamed,
 }
 
 /// A mount of a container, as `docker inspect` prints it.
@@ -116,7 +125,7 @@ impl Users {
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
         if !ids.is_empty() {
-            let asked = ["inspect", "--format", "{{.Image}} {{json .Mounts}}"]
+            let asked = ["inspect", "--format", "{{.Image}} {{.Name}} {{json .Mounts}}"]
                 .into_iter()
                 .chain(ids);
             let printed = docker.call(asked, DEADLINE).map_err(UsersError::Docker)?;
@@ -154,19 +163,22 @@ impl Users {
         open
     }
 
-    /// Adds what the containers use: a line for each, its image's id and then its mounts.
+    /// Adds the containers: a line for each, its image's id, its name and then its mounts.
     fn containers(&mut self, printed: &str) -> Result<(), UsersError> {
         for line in printed.lines().filter(|line| !line.is_empty()) {
-            let (image, mounts) = line.split_once(' ').ok_or(UsersError::NoImage)?;
-            self.images.push(image.to_owned());
+            let (image, rest) = line.split_once(' ').ok_or(UsersError::Unnamed)?;
+            let (name, mounts) = rest.split_once(' ').ok_or(UsersError::Unnamed)?;
             let mounts: Vec<Mount> = serde_json::from_str(mounts)?;
-            self.mounted.extend(
-                mounts
+            self.containers.push(Container {
+                name: name.trim_start_matches('/').to_owned(),
+                image: image.to_owned(),
+                mounts: mounts
                     .into_iter()
                     .map(|mount| mount.source)
                     .filter(|path| path.is_absolute())
-                    .map(Users::real),
-            );
+                    .map(Users::real)
+                    .collect(),
+            });
         }
         Ok(())
     }
@@ -184,14 +196,14 @@ impl Users {
     }
 
     /// What containers have to do with `folder`, something in it, or a folder above it.
-    pub(crate) fn container_near(&self, folder: &Path) -> Option<&'static str> {
+    pub(crate) fn container_near(&self, folder: &Path) -> Option<String> {
         let near = |mount: &PathBuf| mount.starts_with(folder) || folder.starts_with(mount);
-        if self.mounted.iter().any(near) {
-            return Some("a container mounts it");
+        if let Some(container) = self.containers.iter().find(|one| one.mounts.iter().any(near)) {
+            return Some(format!("the container {} mounts it", container.name));
         }
         self.next
             .iter()
             .any(near)
-            .then_some("a container can see it once Docker is on")
+            .then(|| "a container can see it once Docker is on".to_owned())
     }
 }

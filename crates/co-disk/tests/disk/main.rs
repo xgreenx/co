@@ -10,7 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use co_core::{Clock as _, Command as Asked, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
+use co_disk::{Cache, Container, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
 use co_fixtures::Program as _;
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
@@ -186,10 +186,14 @@ fn a_folder_in_use_stays() {
     home.stays_beside(&Ok(runs), "engine is using it (process 7)");
     for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
         let mounts = Users {
-            mounted: vec![mounted],
+            containers: vec![Container {
+                name: "ada-shop-pg".to_owned(),
+                image: "sha256:bb".to_owned(),
+                mounts: vec![mounted],
+            }],
             ..Users::default()
         };
-        home.stays_beside(&Ok(mounts), "a container mounts it");
+        home.stays_beside(&Ok(mounts), "the container ada-shop-pg mounts it");
     }
     home.stays_beside(
         &Err(UsersError::NoFiles),

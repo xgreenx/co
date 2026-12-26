@@ -26,7 +26,7 @@ sha256:ee 0B
 sha256:ff 1.15GB
 ";
 
-/// A Docker with those images, one container made from the second, and a registry that lost the third.
+/// A Docker with those images, a container made from the last and one from the second, and a registry that lost the third.
 #[derive(Default)]
 struct Docker {
     /// The images it was told to remove, each call whole.
@@ -38,8 +38,10 @@ impl CommandRunner for Docker {
         let said = command.argv().join(" ");
         let (code, stdout) = match said.as_str() {
             "lsof -nP -w -Fpcfn" => (0, "p1\ncinit\nn/\n"),
-            "docker ps --all --quiet --no-trunc" => (0, "c1\n"),
-            "docker inspect --format {{.Image}} {{json .Mounts}} c1" => (0, "sha256:bb []\n"),
+            "docker ps --all --quiet --no-trunc" => (0, "c1\nc2\n"),
+            "docker inspect --format {{.Image}} {{.Name}} {{json .Mounts}} c1 c2" => {
+                (0, "sha256:ff /ada-shop-rust []\nsha256:bb /ada-shop-pg []\n")
+            }
             "docker image ls --no-trunc --format {{.ID}} {{.Size}}" => (0, SIZES),
             "docker image inspect --format {{json .}} sha256:aa sha256:bb sha256:cc sha256:dd sha256:ee sha256:ff" => {
                 (0, IMAGES)
@@ -64,8 +66,8 @@ impl CommandRunner for Docker {
 }
 
 /// Breaks: count the download for the size; go by an image's first name alone; remove one that a container was made from,
-/// or while nobody can say, one the settings do not name, or one no registry confirms; or let Docker remove its parents
-/// too.
+/// or while nobody can say, one the settings do not name, or one no registry confirms; let Docker remove its parents too;
+/// or name another container than the one that keeps it.
 #[test]
 fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from_it() {
     let mut home = Home::new();
@@ -99,7 +101,7 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         stays,
         [
             ("engine@sha256:dd", "we don't know what it is, so it stays"),
-            ("postgres@sha256:bb", "a container was made from it"),
+            ("postgres@sha256:bb", "the container ada-shop-pg was made from it"),
             (
                 "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578",
                 "the clean-up itself needs it"
