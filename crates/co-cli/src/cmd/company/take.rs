@@ -232,7 +232,7 @@ impl BeforeCode<'_> {
             writeln!(f, "  Branch: {branch} of {repo}")?;
         }
         for (request, name) in handed_on {
-            match self.task.names.get(self.taker) == Some(name) {
+            match self.task.self_reviewer(request) == Some(self.taker) {
                 true => writeln!(
                     f,
                     "  {request} is yours now: push to its branch, answer what is open there, and give your self-review."

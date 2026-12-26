@@ -893,7 +893,7 @@ impl Company<'_> {
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;
-            for url in now.handed_to(row.id(), &name) {
+            for url in now.goes_with(row.id()) {
                 let linked = PrLinked {
                     url: url.clone(),
                     author: String::new(),

@@ -66,7 +66,8 @@ struct BackSaid {
     /// Give the row back as it is, with one sentence why: it is offered at once, and nothing else is asked.
     #[arg(long, value_name = "WHY")]
     back: Option<String>,
-    /// With --back: the member who goes on with your open request for the row alone.
+    /// With --back: the member to go on with your open request for the row alone, who hears of it first. Whoever takes the
+    /// row gets the request with it.
     #[arg(long, value_name = "MEMBER", requires = "back")]
     request: Option<String>,
 }

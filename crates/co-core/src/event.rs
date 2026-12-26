@@ -321,7 +321,8 @@ pub struct Left {
     /// Why its member gave the row back as it is; none for one that waits for an answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub back: Option<String>,
-    /// That member's open requests for the row, each with the name of the member who goes on with it.
+    /// That member's open requests for the row, each with the name of the member asked first to go on with it; they go
+    /// with the row to whoever takes it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub handed_on: BTreeMap<PullRequestRef, String>,
 }

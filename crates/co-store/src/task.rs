@@ -826,15 +826,16 @@ impl Task {
         left.is_some_and(|left| left.back.is_some() && left.name == name)
     }
 
-    /// The open requests that whoever gave `row` back as the last still holds, and that `name` was named to go on with.
-    pub fn handed_to(&self, row: &str, name: &str) -> Vec<PullRequestRef> {
+    /// The open requests that go with `row` to whoever takes it: those that the last member to give it back handed on
+    /// with it and still holds.
+    pub fn goes_with(&self, row: &str) -> Vec<PullRequestRef> {
         let Some(left) = self.row_lefts.get(row) else {
             return Vec::new();
         };
         let open = self
             .unsettled_links()
             .filter(|(_, by)| self.names.get(*by) == Some(&left.name))
-            .filter(|(pr, _)| left.handed_on.get(*pr).is_some_and(|named| named == name));
+            .filter(|(pr, _)| left.handed_on.contains_key(*pr));
         open.map(|(pr, _)| pr.clone()).collect()
     }
 

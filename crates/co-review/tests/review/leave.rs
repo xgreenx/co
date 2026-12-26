@@ -521,7 +521,7 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
 
 /// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; hand on one
 /// that is for another row of the member too; take a name that is no other member's, or one for no request; leave the request with
-/// the member that gave the row back once the named one took it; or take that member's review of it.
+/// the member that gave the row back once another took it; or take that member's review of it.
 #[test]
 fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let desk = desk()?;
@@ -625,9 +625,10 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     Ok(())
 }
 
-/// Break: move the request to whoever takes the row.
+/// Breaks: leave the request with the member that gave the row back once another than the named one takes it; give the row
+/// to one that reviewed the request; or offer it to that one.
 #[test]
-fn a_request_goes_to_the_member_that_was_named_alone() -> Outcome {
+fn a_request_goes_to_whoever_takes_its_row() -> Outcome {
     let desk = desk()?;
     let url = pull(pr!(31));
     let link = PrLinked {
@@ -641,11 +642,27 @@ fn a_request_goes_to_the_member_that_was_named_alone() -> Outcome {
     };
     desk.write_to(&desk.task, "dev-9", link)?;
     desk.write_to(&desk.task, "dev-9", named)?;
-    let back = Leaving::back("The door comes first.".to_owned(), Some("dev-10".to_owned()))?;
-    desk.co("dev-9").leave(desk.id(), "A", back)?;
-    desk.hire("dev-11", "developer", "claude")?;
-    let task = desk.co("dev-11").take(desk.id(), "A")?.task;
-    assert_eq!(task.self_reviewer(&url), Some("local_dev-9"));
+    for member in ["dev-11", "dev-12"] {
+        desk.hire(member, "developer", "claude")?;
+    }
+    let verdict = || Verdict {
+        subject: Subject::from(&url),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    for member in ["dev-9", "dev-11"] {
+        desk.write_to(&desk.task, member, verdict())?;
+    }
+    let back = |to: &str| Leaving::back("The door comes first.".to_owned(), Some(to.to_owned()));
+    desk.co("dev-9").leave(desk.id(), "A", back("dev-10")?)?;
+    let reviewer = desk.co("dev-11").take(desk.id(), "A").refused();
+    let why = format!("you reviewed {url}, which goes with row A of {}", desk.task);
+    assert!(reviewer.contains(&why), "{reviewer}");
+    let task = desk.co("dev-12").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
+    assert_eq!(task.rows_of(&url), ["A"]);
+    desk.co("dev-12").leave(desk.id(), "A", back("dev-10")?)?;
+    let task = desk.co("dev-9").take(desk.id(), "A")?.task;
+    assert_eq!(task.self_reviewer(&url), Some("local_dev-9"), "its first author again");
     Ok(())
 }
 
