@@ -1029,7 +1029,10 @@ impl Next {
         };
         let laid: String = laid
             .iter()
-            .map(|file| format!("\n- `{file}` is the text that this version lays."))
+            .map(|file| match self.made {
+                Made::Release(_) => format!("\n- `{file}` is the text that this version lays."),
+                Made::Merge(_) => format!("\n- `{file}` goes back too."),
+            })
             .collect();
         let served = took.map_or_else(String::new, |took| {
             let took = took.as_secs();
