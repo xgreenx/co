@@ -6,7 +6,6 @@ use std::iter;
 
 use co_core::At;
 use co_github::{Act, Before, Seen};
-use co_store::roster::Roster;
 
 use super::{Begun, Held, NotPressed, Origin, Pressing};
 use crate::awaited::Item;
@@ -286,7 +285,7 @@ impl Pressing {
     /// Refuses the next item of `kept` where the owner stopped all work after he last let the list run, and where that
     /// can't be read. A list that he lets run while the stop stands goes on: his later word counts.
     fn may_start(&self, kept: &KeptList) -> Result<(), NotPressed> {
-        match Roster::of(&*self.store)?.was_held_since(kept.said_at()) {
+        match self.store.roster()?.was_held_since(kept.said_at()) {
             true => Err(NotPressed::AllStopped),
             false => Ok(()),
         }

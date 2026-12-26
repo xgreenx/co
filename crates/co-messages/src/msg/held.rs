@@ -76,8 +76,10 @@ impl HoldNotices {
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let roster =
-            Roster::of(&*self.store).map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
+        let roster = self
+            .store
+            .roster()
+            .map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
         let held_at = roster
             .last_held()
             .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;

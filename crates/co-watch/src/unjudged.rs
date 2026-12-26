@@ -9,7 +9,7 @@ use co_ledger::LogError;
 use co_ledger::notes::Notes;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -126,7 +126,7 @@ impl<A: Attendance> Duty for Unjudged<A> {
                 self.sends.take_back(&text)?;
             }
         }
-        if !day_over || waiting.is_empty() || Roster::of(&*self.store)?.hold.is_some() {
+        if !day_over || waiting.is_empty() || self.store.roster()?.hold.is_some() {
             return Ok(Vec::new());
         }
         let last = told.as_ref().map(|handed| handed.reader.as_str());
