@@ -612,8 +612,11 @@ fn a_crate_without_its_list_is_built_anew() -> Outcome {
 /// The change is in one file, the calls are in another, which is no longer as the index knows it.
 const SIP: Edit<'_> = ("lend/src/inner.rs", "self.0 + 20", "self.0 + 21");
 
+/// Who calls, each with the line.
+type Lines = Vec<(String, u32)>;
+
 /// The line at which each caller of the one changed name calls it, and what is missing.
-fn lines(others: &[Edit<'_>]) -> Outcome<(Vec<(String, u32)>, Vec<String>)> {
+fn lines(others: &[Edit<'_>]) -> Outcome<(Lines, Vec<String>)> {
     let reaches = since(others, SIP)?;
     let callers = reaches.changed.iter().flat_map(|one| &one.callers);
     let callers = callers.map(|caller| (caller.step.name.clone(), caller.step.at.line));
