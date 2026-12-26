@@ -763,6 +763,20 @@ impl<'d> Routes<'d> {
         })
     }
 
+    /// What was said about each task.
+    fn talk(&self) -> TaskTalk<Standings> {
+        TaskTalk {
+            store: Arc::clone(self.daemon.store.reading()),
+            words: self.words.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
+        }
+    }
+
     /// The handlers of GitHub's events, which tell `arrived`, `presses` and `buttons` of each, of the PRs they change,
     /// of a wake's end, of the pinned versions, and of the titles of the requests the page lists.
     fn events(
@@ -803,10 +817,8 @@ impl<'d> Routes<'d> {
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let table = WorkTable {
-            store: Arc::clone(store.reading()),
-            staff: staff.clone(),
-            questions: self.room.clone(),
-            screens: self.screens.clone(),
+            talk: Arc::new(self.talk()),
+            seen: Arc::clone(&self.seen),
             stages: stages.clone(),
         };
         let queue = Runs::home(home)
@@ -976,16 +988,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
         };
-        let talk = Arc::new(TaskTalk {
-            store: Arc::clone(store.reading()),
-            words: self.words.clone(),
-            room: self.room.clone(),
-            staff: self.staff.clone(),
-            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-            clock: self.clock.clone(),
-        });
+        let talk = Arc::new(self.talk());
         let unread = Unread {
             talk: Arc::clone(&talk),
             seen: Arc::clone(&self.seen),
