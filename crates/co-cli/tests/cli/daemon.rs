@@ -56,7 +56,7 @@ use co_session::session::SessionId;
 use co_store::log::LogRow as _;
 use co_store::roster::{Began, Change, Roster};
 use co_store::store::Writer;
-use co_store::task::{LoadError, NoCarry};
+use co_store::task::{LoadError, NoCarry, Tasks as _};
 use co_usage::document::{Ask, Live};
 use co_usage::{Document, document::VERSION};
 use co_watch::prs;
@@ -103,6 +103,15 @@ const SERVE_HOME: &str = "CO_DAEMON_TEST_SERVE_HOME";
 const SERVE_TASKS: &str = "CO_DAEMON_TEST_SERVE_TASKS";
 /// The settings folder a daemon child reads in place of the compiled one.
 const SERVE_BUILD: &str = "CO_DAEMON_TEST_SERVE_BUILD";
+/// The test whose daemon child reads the settings folder it is given.
+const OWN_BUILD: &str = "daemon::a_page_without_a_sign_in_takes_no_browser_and_no_press";
+/// Who a daemon commits as, whose home may hold no git settings: it commits what it writes to the store.
+const COMMITS_AS: [(&str, &str); 4] = [
+    ("GIT_AUTHOR_NAME", "t"),
+    ("GIT_AUTHOR_EMAIL", "t@t"),
+    ("GIT_COMMITTER_NAME", "t"),
+    ("GIT_COMMITTER_EMAIL", "t@t"),
+];
 /// Set in a sender child: the home whose session records name it.
 const SEND_HOME: &str = "CO_DAEMON_TEST_SEND_HOME";
 /// Set in a sender child: the socket it sends through.
@@ -476,6 +485,7 @@ impl Lab {
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
                 .args(["--exact", test, "--nocapture"])
                 .env(SERVE_BUILD, build)
+                .envs(COMMITS_AS)
                 .env(SERVE_HOME, self.home.path())
                 .env(SERVE_TASKS, self.store.root()),
         )
@@ -487,9 +497,7 @@ impl Lab {
             Command::new(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
                 .args(["--exact", OWN_HOME, "--nocapture"])
                 .env("HOME", self.home.path())
-                // The home holds no git settings, and the daemon commits what it writes to the store.
-                .envs([("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@t")])
-                .envs([("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@t")])
+                .envs(COMMITS_AS)
                 .env(SERVE_TASKS, self.store.root()),
         )
     }
@@ -814,19 +822,80 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     );
 }
 
-/// Break: open the copies before the older version's folders are moved, or never move them.
+/// Break: take a folder that stands beside the copies for one of them.
 #[test]
-fn a_daemon_s_start_takes_over_the_copies_of_an_older_version() {
+fn a_daemon_s_start_takes_no_folder_into_its_copies() {
     let lab = Lab::open();
     let daemon = lab.daemon();
-    let old = daemon.folder().with_file_name("mirrors");
-    fs::create_dir_all(&old).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(old.join("held"), "").unwrap_or_else(|e| panic!("{e}"));
+    let beside = [
+        "mirrors",
+        "program-mirrors",
+        "pressed-mirrors",
+        "traced-mirrors",
+        "compared",
+        "run-heads",
+        "reverts",
+        "names",
+    ];
+    let beside = beside.map(|name| daemon.folder().with_file_name(name));
+    for folder in &beside {
+        fs::create_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(folder.join("held"), "").unwrap_or_else(|e| panic!("{e}"));
+    }
 
     lab.serving(RESTART).crash();
 
-    assert!(daemon.mirrors(CopyUse::Conflicts).folder.join("held").exists());
-    assert!(!old.exists());
+    for folder in beside {
+        assert!(folder.join("held").exists(), "{}", folder.display());
+    }
+    for used in [CopyUse::Conflicts, CopyUse::Compares, CopyUse::Reverts] {
+        assert!(!daemon.mirrors(used).folder.join("held").exists(), "{used:?}");
+    }
+}
+
+/// `co tell --file` through a real daemon. Breaks: have the command store the file, or the daemon keep the command's own.
+#[test]
+fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let (store, build) = (lab.store.store(), Build::compiled());
+    let routing = Config::load(&build)?.routing;
+    let author = session("local_dev");
+    let opens = Writer {
+        session: &author,
+        routing: &routing,
+        carry: &mut NoCarry,
+    };
+    let task = store
+        .write(|write| write.create("The oven", &[REPO.into()], opens, &build))?
+        .id;
+    let home = Home::at(lab.home.path());
+    let own = home.work().join("dev-1");
+    fs::create_dir_all(&own)?;
+    let (note, plan) = (own.join("note.md"), own.join("plan.txt"));
+    fs::write(&note, "The plan of the oven.")?;
+    fs::write(&plan, "It bakes at noon.")?;
+    let path = |path: &Path| path.display().to_string();
+
+    let serving = lab.serving_build(OWN_BUILD, &lab.main_with_page("unnamed = []\n")?);
+    let told = lab.run_as(
+        "local_dev",
+        &["tell", &task, "--body-file", &path(&note), "--file", &path(&plan)],
+    );
+    serving.crash();
+
+    assert_eq!((told.code, told.err.as_str()), (Some(0), ""), "{}", told.out);
+    let id = StoreId::of(lab.store.root())?;
+    let names = |folder: PathBuf| -> io::Result<Vec<PathBuf>> {
+        fs::read_dir(folder)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect()
+    };
+    let kept = names(home.words_dir(&id).join("files"))?;
+    let texts: Vec<String> = kept.iter().map(fs::read_to_string).collect::<Result<_, _>>()?;
+    assert_eq!(texts, ["It bakes at noon."]);
+    assert!(names(home.members_dir(&id).join("files"))?.is_empty());
+    assert_eq!(store.load(&task)?.notes().count(), 1);
+    Ok(())
 }
 
 /// Break: leave the limit of open files as the daemon finds it.
@@ -1995,7 +2064,7 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() -> Result<(), Box<dy
         "unnamed = []\n[site]\nhost = \"mac.example\"\nowner = \"ada@example\"\nasked = \"Host\"\n\
          login = \"Proxy-Login\"\noutside = \"Proxy-Outside\"\n",
     )?;
-    let serving = lab.serving_build("daemon::a_page_without_a_sign_in_takes_no_browser_and_no_press", &build);
+    let serving = lab.serving_build(OWN_BUILD, &build);
     let socket = Socket::at(lab.socket)?;
     let start = ask::<StartRoute>(
         &socket,
