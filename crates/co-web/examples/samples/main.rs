@@ -110,6 +110,7 @@ fn main() -> Outcome<ExitCode> {
     let company = Company::sample()?;
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
+    let (disk, waits) = (disk::sample()?, waits::sample()?);
     let mut stale = false;
     let answers = [
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
@@ -127,10 +128,10 @@ fn main() -> Outcome<ExitCode> {
         (WishesRoute::NAME, json(&wishes::sample()?)?),
         (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
-        (DiskRoute::NAME, json(&disk::sample()?)?),
+        (DiskRoute::NAME, json(&disk)?),
         (RolesRoute::NAME, json(&roles::sample()?)?),
         (VersionsRoute::NAME, json(&versions::sample()?)?),
-        (WaitsRoute::NAME, json(&waits::sample()?)?),
+        (WaitsRoute::NAME, json(&waits)?),
         (SwitchesRoute::NAME, json(&empty.switches()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
@@ -139,7 +140,12 @@ fn main() -> Outcome<ExitCode> {
         (TableRoute::NAME, json(&table::sample()?)?),
         (
             StreamRoute::NAME,
-            json(&stream::sample(company.crew(&room)?, company.standing(&room)?)?)?,
+            json(&stream::sample(
+                company.crew(&room)?,
+                company.standing(&room)?,
+                waits.clone(),
+                disk.clone(),
+            )?)?,
         ),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();

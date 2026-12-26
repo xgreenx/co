@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::Serves as _;
+use co_page::disk::{DiskRoute, DiskStands};
 use co_page::mail::MailRoute;
 use co_page::members::{Crew, MembersRoute};
 use co_page::merges::MergesRoute;
@@ -11,10 +12,11 @@ use co_page::runs::RunsRoute;
 use co_page::stream::{Changes, OpenWork, Stream, Streams};
 use co_page::table::TableRoute;
 use co_page::tasks::{Standing, TasksRoute};
+use co_page::waits::{OnOwner, WaitsRoute};
 
-use crate::{Company, MEMBERS, Outcome, Told, merges, runs, table, talk};
+use crate::{Company, Hand, MEMBERS, Outcome, Told, merges, runs, table, talk};
 
-pub(crate) fn sample(crew: Crew, open: Standing) -> Outcome<Changes> {
+pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStands) -> Outcome<Changes> {
     let company = Company::of(&MEMBERS)?;
     let work = OpenWork {
         table: Arc::new(Told::<TableRoute>(table::sample()?)),
@@ -28,9 +30,11 @@ pub(crate) fn sample(crew: Crew, open: Standing) -> Outcome<Changes> {
             Arc::new(Told::<RunsRoute>(runs::sample()?)),
             Arc::new(Told::<MergesRoute>(merges::sample()?)),
             Arc::new(Told::<MailRoute>(talk::mail()?)),
+            Arc::new(Told::<WaitsRoute>(waits)),
+            Arc::new(Told::<DiskRoute>(disk)),
         ],
         company.room(Vec::new())?,
-        "2026-05-04T08:00:00+00:00".parse()?,
+        Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?),
     );
     let first = Stream {
         known: None,

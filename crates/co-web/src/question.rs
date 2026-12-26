@@ -99,6 +99,8 @@ pub(crate) enum Holds {
     Secret,
     /// None: it goes packed.
     Nothing,
+    /// What the topics it is asked for hold.
+    ByTopic,
 }
 
 /// A route a page may ask. It only reads.
@@ -154,7 +156,7 @@ pub(crate) const QUESTIONS: [Question; 26] = [
     Question {
         name: StreamRoute::NAME,
         sample: include_str!("../answers/page.stream.json"),
-        holds: Holds::Nothing,
+        holds: Holds::ByTopic,
         read: |fields, daemon, _| {
             let ask = fields.stream()?;
             answer_within::<StreamRoute>(&ask, daemon, StreamRoute::POLL.saturating_add(DEADLINE))
@@ -202,9 +204,16 @@ impl Question {
         }
     }
 
-    /// Whether its answer goes out packed.
-    pub(crate) fn packs(self) -> bool {
-        self.holds == Holds::Nothing
+    /// Whether its answer to `query` goes out packed.
+    pub(crate) fn packs(self, query: &str) -> bool {
+        match self.holds {
+            Holds::Nothing => true,
+            Holds::Secret => false,
+            Holds::ByTopic => {
+                let asked = Fields::read(query).and_then(Fields::stream);
+                asked.is_ok_and(|asked| !asked.topics.iter().any(|topic| topic.grants()))
+            }
+        }
     }
 
     /// Whether the pages share one copy of its answer, by whose tag each asks for it again. A copy of the others would

@@ -10,7 +10,7 @@ use crate::page::PageScreen;
 /// One line that the page may show: at most [`LONGEST_TEXT`] characters, none of them a control or a mark that turns
 /// or hides text. [`Line::of`] alone judges a text; over the socket a line keeps its shape, and is not judged again.
 /// Markup stays in it as text, for the page to escape.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "Received", into = "String")]
 pub struct Line(String);
 

@@ -8,9 +8,14 @@ use std::time::Duration;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Presence, Refusal, RowCancelled};
+use co_disk::KindName;
+use co_fixtures::clock::Hands;
 use co_ledger::stages::Stages;
+use co_messages::button::Mark;
+use co_messages::messages::record::Record;
 use co_messages::messages::room::Part;
 use co_messages::word::Word;
+use co_page::disk::{DiskFacts, DiskRoute, DiskStands, ShownKind};
 use co_page::link::PrLink;
 use co_page::mail::{Mail, MailRoute, TaskMail};
 use co_page::members::{Crew, Member, MembersRoute};
@@ -19,14 +24,17 @@ use co_page::runs::{How, QueuedRun, RunEnd, RunsRoute, TestRuns, Tested, TestedR
 use co_page::stream::{Changes, Entry, Held, Key, OpenWork, Source, Stream, StreamRoute, Streams, Topic};
 use co_page::table::TableRoute;
 use co_page::tasks::{RowMore, Stand, TaskMore, TasksRoute};
+use co_page::waits::WaitsRoute;
 use co_store::Stage;
+use jiff::{SignedDuration, Timestamp};
 
 use co_fixtures::tasks::linked;
 
-use crate::day::{HIDDEN, at};
+use crate::day::{HIDDEN, Page as Waits, at};
 use crate::mail::Desk;
 use crate::table::{plan, standing};
-use crate::talk::task;
+use crate::talk::{question, task};
+use crate::waits::{NOW, item, later};
 
 const BEGAN: &str = "2026-01-01T00:00:00Z";
 const UNTOLD: &str = "GitHub is still being read";
@@ -35,6 +43,8 @@ const UNTOLD: &str = "GitHub is still being read";
 struct Page {
     desk: Desk,
     streams: Streams,
+    /// The streams' clock.
+    clock: Hands,
 }
 
 impl Page {
@@ -46,9 +56,17 @@ impl Page {
             table: Arc::new(desk.work_table(stages)),
             open: Arc::new(desk.said.page.tasks()),
         };
+        Page::telling(vec![Arc::new(work)], desk)
+    }
+
+    /// What `sources` tell, from the moment 0 on.
+    fn telling(sources: Vec<Arc<dyn Source>>, desk: Desk) -> Page {
+        let clock = Hands::at(at(0).into());
+        let room = Arc::clone(&desk.said.mail.room);
         Page {
-            streams: Streams::of(vec![Arc::new(work)], Arc::clone(&desk.said.mail.room), at(0)),
+            streams: Streams::of(sources, room, Arc::new(clock.clone())),
             desk,
+            clock,
         }
     }
 
@@ -231,6 +249,8 @@ struct Company {
     runs: Arc<Kept<RunsRoute>>,
     merges: Arc<Kept<MergesRoute>>,
     mail: Arc<Kept<MailRoute>>,
+    waits: Arc<Kept<WaitsRoute>>,
+    disk: Arc<Kept<DiskRoute>>,
 }
 
 impl Company {
@@ -251,6 +271,8 @@ impl Company {
         });
         let merges = Kept::of(no_merges());
         let mail = Kept::of(Mail { tasks: Vec::new() });
+        let waits = Kept::of(Waits::open().waits_with(Vec::new(), None));
+        let disk = Kept::of(no_disk());
         let work = OpenWork {
             table: table.clone(),
             open: open.clone(),
@@ -261,16 +283,19 @@ impl Company {
             runs.clone(),
             merges.clone(),
             mail.clone(),
+            waits.clone(),
+            disk.clone(),
         ];
-        let streams = Streams::of(sources, Arc::clone(&desk.said.mail.room), at(0));
         Company {
-            page: Page { desk, streams },
+            page: Page::telling(sources, desk),
             table,
             open,
             staff,
             runs,
             merges,
             mail,
+            waits,
+            disk,
         }
     }
 
@@ -284,6 +309,25 @@ impl Company {
 
     fn moved(&self, part: Part) {
         self.page.desk.said.mail.room.moved(part);
+    }
+}
+
+/// A disk nobody looked at.
+fn no_disk() -> DiskStands {
+    DiskStands {
+        facts: DiskFacts {
+            looked_at: None,
+            looking: false,
+            failed: None,
+            free: 7,
+            docker_off: false,
+            by_settings: false,
+            freeing: None,
+            run: None,
+            run_failed: None,
+            docker: None,
+        },
+        kinds: Vec::new(),
     }
 }
 
@@ -749,4 +793,97 @@ fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
 
     let read = company.news(Part::Answers, |company| company.mail.is(unread(&[("T-0002", 4)])));
     assert_eq!((keys(&read), read.gone), (vec![], vec![Key::Mail(task("T-0001"))]));
+}
+
+/// Breaks: leave out a part, and what it changed shows only once another one moves; send the other items with one; or keep
+/// one that is off the list.
+#[test]
+fn each_part_the_waiting_list_comes_from_ends_a_wait_and_the_item_comes_alone() {
+    let list = Waits::open();
+    let holds = |items: &[(u32, &str)]| {
+        let records = items.iter().map(|(n, what)| item(*n, what).into()).collect();
+        Ok(list.waits_with(records, None))
+    };
+    for part in [Part::Store, Part::Buttons, Part::Conflicts, Part::Answers] {
+        let company = Company::of(&[]);
+        company.waits.is(holds(&[(1, "Pick a name"), (2, "Pick a day")]));
+        let other = company.news(part, |company| {
+            company.waits.is(holds(&[(1, "Pick a name"), (2, "Pick a shop")]));
+        });
+        assert_eq!((keys(&other), other.gone), (vec![Key::Item(2)], vec![]), "{part:?}");
+        let off = company.news(part, |company| company.waits.is(holds(&[(1, "Pick a name")])));
+        assert_eq!(
+            (keys(&off), off.gone),
+            (vec![Key::Waits], vec![Key::Item(2)]),
+            "{part:?}"
+        );
+    }
+}
+
+/// Break: hear the parts alone, and an item that the manager adds shows only once a task changes.
+#[test]
+fn an_item_added_to_the_list_ends_a_wait() {
+    let company = Company::of(&[]);
+    let first = company.page.since(None);
+    let list = Waits::open();
+    company
+        .waits
+        .is(Ok(list.waits_with(vec![item(1, "Pick a name").into()], None)));
+    let room = &company.page.desk.said.mail.room;
+    room.add(vec![Record::Awaited(question())]).expect("a question");
+    assert_eq!(keys(&company.page.since(Some(&first.held))), [Key::Waits, Key::Item(1)]);
+}
+
+/// Break: wait for a move alone, and an item whose time has come stays among those put off.
+#[test]
+fn an_item_put_off_comes_back_though_nothing_moves() {
+    let list = Waits::open();
+    let holds = |records: Vec<Record>| Ok(list.waits_with(records, None));
+    let company = Company::of(&[]);
+    company
+        .waits
+        .is(holds(vec![item(1, "Pick a name").into(), later(1, Some(NOW + 60))]));
+    let until = Timestamp::from(at(NOW + 60));
+    company.page.clock.set(until - SignedDuration::from_millis(200));
+    let first = company.page.since(None);
+    let head = |changes: &Changes| {
+        changes.set.iter().find_map(|entry| match entry {
+            Entry::Waits(head) => Some((head.items.clone(), head.later.len())),
+            _ => None,
+        })
+    };
+    assert_eq!(head(&first), Some((vec![], 1)));
+
+    company.waits.is(holds(vec![item(1, "Pick a name").into()]));
+    let back = company.page.since(Some(&first.held));
+    assert_eq!((keys(&back), head(&back)), (vec![Key::Waits], Some((vec![1], 0))));
+}
+
+/// Break: send what goes of every kind once one changes.
+#[test]
+fn a_look_at_the_disk_sends_the_kinds_that_changed() {
+    let kind = |kind, bytes| ShownKind {
+        kind,
+        name: "Things".to_owned(),
+        ticked: true,
+        up_to: false,
+        bytes,
+        things: 1,
+        mark: Mark::of(&bytes).expect("a mark"),
+        goes: Vec::new(),
+        stays: Vec::new(),
+    };
+    let found = |builds, images| {
+        Ok(DiskStands {
+            kinds: vec![kind(KindName::Builds, builds), kind(KindName::Images, images)],
+            ..no_disk()
+        })
+    };
+    let company = Company::of(&[]);
+    company.disk.is(found(1, 5));
+    let looked = company.news(Part::Disk, |company| company.disk.is(found(2, 5)));
+    assert_eq!(
+        (keys(&looked), looked.gone),
+        (vec![Key::DiskKind(KindName::Builds)], vec![])
+    );
 }
