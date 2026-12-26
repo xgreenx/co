@@ -1091,6 +1091,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run out 1 --because answered",
                 "run hold --front measurement --because quiet",
                 "run turn {}",
+                "run again https://github.com/ada/company/actions/runs/7",
+                "run stop --re M-0002",
                 "run call",
                 "agent",
                 "memory look",

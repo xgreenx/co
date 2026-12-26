@@ -183,7 +183,7 @@ impl Link {
         match button {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => Some(Link::PullRequest(pr.clone())),
             Act::ApproveRun { run, .. } => Some(Link::Run(run.clone())),
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::PublishRelease { .. } => None,
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::Cancel { .. } | Act::PublishRelease { .. } => None,
         }
     }
 

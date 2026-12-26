@@ -363,6 +363,8 @@ impl Queues {
                 | Record::SelfMergeOff(_)
                 | Record::SelfMergeStarted(_)
                 | Record::SelfMergeEnded(_)
+                | Record::OrderStarted(_)
+                | Record::OrderEnded(_)
                 | Record::Awaited(_)
                 | Record::AwaitedChoice(_)
                 | Record::AwaitedEdited(_)
