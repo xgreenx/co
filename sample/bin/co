@@ -8,14 +8,18 @@ if [ -n "$COMPANY_TASKS" ] && [ -z "$CO_STORE" ]; then
   echo "co: COMPANY_TASKS names no store: put the test store's folder in CO_STORE" >&2
   exit 2
 fi
-# Takes the shims off PATH: co's git shim runs this file, so a git of this file that met it would never end.
+# Takes the shims and the stand-ins of cargo and forge off PATH: co's git shim runs this file, so a git of this file that
+# met it would never end, and the first build runs the real cargo.
 without_shims() {
   set -f
   IFS=:
   kept=
   for folder in $PATH; do
     named=${folder%"${folder##*[!/]}"}
-    [ "${named##*/}" = shims ] || kept=$kept${kept:+:}$folder
+    case ${named##*/} in
+    shims | builds) ;;
+    *) kept=$kept${kept:+:}$folder ;;
+    esac
   done
   unset IFS
   set +f

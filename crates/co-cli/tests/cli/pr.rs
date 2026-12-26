@@ -12,7 +12,7 @@ use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, Body, Build, PrLinked, PrRow};
+use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::Repo;
 use co_fixtures::store::{git, repository};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
@@ -310,6 +310,47 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
     );
+}
+
+/// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
+#[test]
+fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
+    let case = Case::new();
+    let peer = session("local_peer");
+    let row = PrRow {
+        url: pull(FIRST),
+        row: "Lights".to_owned(),
+        beside: Vec::new(),
+    };
+    let settled = PrSettled {
+        url: pull(FIRST),
+        state: PrState::Merged,
+    };
+    let link = PrLinked {
+        url: pull(FIRST),
+        author: String::new(),
+    };
+    for body in [Body::from(link), row.into(), settled.into()] {
+        case.folder
+            .append(&case.task, &peer, body, None)
+            .expect("the merged one");
+    }
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+
+    let words = ["pr", "link", &case.task, NEW, "--mends", FIRST];
+    let ran = case.co("developer", &words, &checkout.path());
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
+    assert!(ran.out.contains(&mends), "{}", ran.out);
+    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    let told = [format!("{NEW} mends your {FIRST}, for Lights of {}.", case.task)];
+    assert_eq!(case.inbox("peer"), told);
+    let again = case.co("developer", &words, &checkout.path());
+    assert_eq!(again.code, Some(0), "{}", again.err);
+    assert_eq!(case.inbox("peer"), told, "once");
 }
 
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.
