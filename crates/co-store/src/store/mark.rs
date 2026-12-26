@@ -31,7 +31,7 @@ impl Store {
     }
 
     /// The user's name and address from their own settings, read once for this store; none where they set none.
-    fn identity(&self) -> &[(&'static str, String)] {
+    pub(crate) fn identity(&self) -> &[(&'static str, String)] {
         self.identity.get_or_init(|| {
             ["user.name", "user.email"]
                 .into_iter()
@@ -42,6 +42,16 @@ impl Store {
                 })
                 .collect()
         })
+    }
+
+    /// The commit that both the branch and the mark stand at, by what [`REFS`] answered; none where they part.
+    pub(crate) fn marked(refs: &str) -> Option<String> {
+        let mut commits = refs
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(_, commit)| commit);
+        let (one, other) = (commits.next()?, commits.next()?);
+        (one == other).then(|| one.to_owned())
     }
 
     /// Moves the mark to the branch's head: after each commit of co's.

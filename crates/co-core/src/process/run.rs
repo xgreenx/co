@@ -1,8 +1,7 @@
 //! Running a command with a deadline: one given up on is told to end before it is killed, so git removes its lock
 //! files, which would stop every later git.
 
-use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -16,6 +15,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
 
 use super::Env;
+use super::said::{Said, Say};
 use crate::refusal::Refuses;
 
 /// How long a command given up on has to end once told.
@@ -28,21 +28,11 @@ pub struct Command<'lock> {
     argv: Vec<String>,
     cwd: Option<PathBuf>,
     env: Option<Env>,
-    input: Option<Input>,
+    said: Option<Said>,
     held: Option<Held<'lock>>,
     /// How much of each output is read, for a guest.
     guest: Option<u64>,
     deadline: Duration,
-}
-
-/// What a command reads on its standard input. It can hold a credential, so its debug text gives its length alone.
-#[derive(Clone, PartialEq, Eq)]
-struct Input(Vec<u8>);
-
-impl fmt::Debug for Input {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Input({} bytes)", self.0.len())
-    }
 }
 
 /// A descriptor a command's child holds open, at the same number, for as long as it runs: the store lock, so a
@@ -65,7 +55,7 @@ impl<'lock> Command<'lock> {
             argv: argv.into_iter().collect(),
             cwd: None,
             env: None,
-            input: None,
+            said: None,
             held: None,
             guest: None,
             deadline,
@@ -92,7 +82,14 @@ impl<'lock> Command<'lock> {
 
     /// Run with `input` on its standard input; without, its standard input is empty.
     pub fn input(mut self, input: impl Into<Vec<u8>>) -> Command<'lock> {
-        self.input = Some(Input(input.into()));
+        self.said = Some(Said::from(input.into()));
+        self
+    }
+
+    /// Run in a talk: `next` tells what is said on its standard input by all it answered on its standard output so far,
+    /// first by nothing. It takes the place of an input.
+    pub fn talk(mut self, next: impl Fn(&[u8]) -> Say + Send + Sync + 'static) -> Command<'lock> {
+        self.said = Some(Said::talk(next));
         self
     }
 
@@ -249,12 +246,7 @@ impl CommandRunner for System {
             source,
         })?;
         let until = Instant::now() + command.deadline;
-        let writer = Background::start(command.input.clone().zip(child.stdin.take()).map(
-            |(Input(input), mut stdin)| {
-                // A child that exits without reading its input closes the pipe: the write's error says nothing more.
-                move || drop(stdin.write_all(&input))
-            },
-        ));
+        let said = Background::start(command.said.clone().map(|said| said.to(&mut child)));
         let longest = command.guest.unwrap_or(u64::MAX);
         let stdout = Background::start(child.stdout.take().map(|pipe| pipe.drain(longest)));
         let stderr = Background::start(child.stderr.take().map(|pipe| pipe.drain(longest)));
@@ -289,14 +281,14 @@ impl CommandRunner for System {
             program: program.clone(),
             deadline: command.deadline,
         };
-        writer.within(until).ok_or_else(timeout)?;
+        let talked = said.within(until).ok_or_else(timeout)?.flatten();
         let stdout = stdout.within(until).ok_or_else(timeout)?;
         let stderr = stderr.within(until).ok_or_else(timeout)?;
         Ok(Done {
             program,
             code: status.code(),
             signal: status.signal(),
-            stdout: stdout.unwrap_or_default(),
+            stdout: talked.or(stdout).unwrap_or_default(),
             stderr: stderr.unwrap_or_default(),
         })
     }
@@ -323,7 +315,7 @@ impl System {
         let mut child = Spawn::new(path.as_deref().unwrap_or(Path::new(program)));
         child.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
         child.arg0(program);
-        child.stdin(if command.input.is_some() {
+        child.stdin(if command.said.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()

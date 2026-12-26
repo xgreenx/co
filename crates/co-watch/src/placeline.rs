@@ -517,18 +517,23 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again, but one whose author heard of a place keeps that, and one that a team lead
-    /// put first keeps that word for when its author asks again. A request that is ready or closed has left the line, and
-    /// one that merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red
-    /// main one.
+    /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
+    /// keeps that word for when its author asks again, and one that is deleted leaves the line. A request that is ready or
+    /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
+    /// branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
+        let mut gone = false;
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
                 let now = self.clock.now().into();
+                gone = event.deletes_branch();
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if moved(one) {
+                            if gone {
+                                return false;
+                            }
                             one.tip.head = head.clone();
                             one.pushed(now);
                             return one.told.is_some() || one.first.is_some();
@@ -547,7 +552,8 @@ impl Hears for PlaceLine {
         }
         let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));
         let ends = event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
-        if (frees || ends && self.mends(&event.repo)) && self.waiting().iter().any(|one| one.repo == event.repo) {
+        if (frees || gone || ends && self.mends(&event.repo)) && self.waiting().iter().any(|one| one.repo == event.repo)
+        {
             // Full or closed: a look is due already, or nobody looks.
             let _ = self.bell.try_send(());
         }

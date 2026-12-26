@@ -178,7 +178,11 @@ fn the_owner_reads_how_a_row_stands_without_our_own_words() {
         (waits.clone(), "waits for", true),
         (waits.stopped(), "Stopped by you. Before that it waited for", true),
         (held.clone(), "is held: the key", false),
-        (held.stopped(), "Stopped by you. Before that: is held: the key", false),
+        (
+            held.stopped(),
+            "Stopped by you. Before that it was held: the key",
+            false,
+        ),
         (build, "is being written, step 2 of 3", false),
         (
             approve,

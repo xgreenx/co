@@ -6,6 +6,7 @@ use std::fs;
 use co_core::{Fold as _, IfThere as _, RunError};
 
 use super::mark::REFS;
+use super::turn::{LOCK, Turn};
 use super::{HEADS, ReadStore, Store, StoreError};
 use crate::task::TaskFile;
 
@@ -27,11 +28,45 @@ const STATUS: [&str; 6] = [
     "--no-renames",
 ];
 
+/// Asks without writing the index: a writer may hold it.
+const READ_ONLY: &str = "--no-optional-locks";
+
+/// The store found as its last commit left it, before the write took the store lock.
+pub(crate) struct Look {
+    /// The lock's number, read before all else.
+    pub(crate) turn: Turn,
+    /// The branch's last commit.
+    pub(crate) tip: String,
+}
+
 impl Store {
+    /// The store where it is as its last commit left it, asked before the write takes the store lock, so that no other
+    /// write waits for the answer. It changes nothing: what is to settle is settled under the lock.
+    pub(crate) fn look(&self) -> Result<Option<Look>, StoreError> {
+        // A write that landed may still bring the index to the branch.
+        drop(self.index_lock()?);
+        let Some(turn) = Turn::whole(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))? else {
+            return Ok(None);
+        };
+        let status: Vec<&str> = [READ_ONLY].into_iter().chain(STATUS).collect();
+        let [refs, flags, status] = self.ask_at_once([&REFS, &FLAGS, &status]);
+        let git = self.git_folder()?;
+        let on_branch = fs::read_to_string(git.join("HEAD")).is_ok_and(|head| head == format!("ref: {HEADS}\n"));
+        let clean = on_branch
+            && self.untouched(&status?)?
+            && !flags?.split('\0').any(ReadStore::flagged)
+            && !UNFINISHED
+                .iter()
+                .any(|name| git.join(name).try_exists().unwrap_or(true));
+        let tip = Store::marked(&refs?).filter(|_| clean);
+        Ok(tip.map(|tip| Look { turn, tip }))
+    }
+
     /// Measures the branch against the mark, then brings the store to its last commit: an uncommitted change to a file
     /// only co writes is dropped, and the edits people made to the others are committed, their folders named in the
     /// journal. Git is asked all it takes at once, and nothing is written before each answer is there.
     pub(crate) fn settle(&self) -> Result<(), StoreError> {
+        let index = self.index_lock()?;
         let [refs, flags, status] = self.ask_at_once([&REFS, &FLAGS, &STATUS]);
         self.follow(&refs?)?;
         let head = self.git_folder()?.join("HEAD");
@@ -57,6 +92,7 @@ impl Store {
         };
         let edits = self.drop_unwritten(entries)?;
         if edits.is_empty() {
+            drop(index);
             return Ok(());
         }
         match self.run(&["add", "-A", "--ignore-errors"], Some(&edits)) {
@@ -78,6 +114,7 @@ impl Store {
             let folders = edited.filter_map(|path| Store::folder_of(path)).map(str::to_owned);
             self.journal_folders(&folders.collect());
         }
+        drop(index);
         Ok(())
     }
 
@@ -159,6 +196,27 @@ impl Store {
 }
 
 impl ReadStore {
+    /// Whether what [`STATUS`] answered names nothing to settle: only ignored files that co did not write.
+    fn untouched(&self, status: &str) -> Result<bool, StoreError> {
+        for (state, path) in ReadStore::entries(status) {
+            let mut stand = Vec::new();
+            match path.strip_suffix('/') {
+                Some(folder) if Store::holds_owned(folder) => self.inside(folder, &mut stand)?,
+                None if self.stands_in(&path) => return Ok(false),
+                _ => {}
+            }
+            if state != "!!" || !stand.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether an entry that [`FLAGS`] answered with has a flag that keeps git from seeing a change to its file.
+    fn flagged(entry: &str) -> bool {
+        entry.starts_with('S') || entry.starts_with(|c: char| c.is_lowercase())
+    }
+
     /// Each path that is not as in the last commit, after git's two letters: the index's state and the file's.
     fn status(&self) -> Result<Vec<(String, String)>, StoreError> {
         Ok(ReadStore::entries(&self.run(&STATUS, None)?))
@@ -218,7 +276,7 @@ impl Store {
     fn clear(&self, listed: &str) -> Result<bool, StoreError> {
         let flagged: Vec<&str> = listed
             .split('\0')
-            .filter(|entry| entry.starts_with('S') || entry.starts_with(|c: char| c.is_lowercase()))
+            .filter(|entry| ReadStore::flagged(entry))
             .filter_map(|entry| entry.get(2..))
             .collect();
         if flagged.is_empty() {

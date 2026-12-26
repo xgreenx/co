@@ -99,6 +99,12 @@ impl GitHubEvent {
         })
     }
 
+    /// Whether it is a push that deleted a branch: GitHub names forty zeros as the new commit.
+    pub fn deletes_branch(&self) -> bool {
+        let zeros = |head: &Sha| head.as_str().bytes().all(|digit| digit == b'0');
+        self.kind == Kind::Push && self.branch.is_some() && self.head.as_ref().is_some_and(zeros)
+    }
+
     /// The news that `pr` merged at `head`, from the command that merged it.
     pub fn merged(pr: &PullRequestRef, head: &Sha) -> GitHubEvent {
         GitHubEvent {
