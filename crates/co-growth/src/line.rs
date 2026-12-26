@@ -54,12 +54,17 @@ impl<K: Ord + Debug> Line<K> {
     /// [`Line::holds`] for a piece that has no repeat, such as a start.
     #[track_caller]
     pub fn holds_first(&self, sizes: Sizes, few: &Counts<K>, many: &Counts<K>) {
-        self.passes(&Self::faults(self.first, sizes, few, many, false));
+        self.passes(&self.broken_first(sizes, few, many));
+    }
+
+    /// Where a first run asked for something else than the line says.
+    pub fn broken_first(&self, sizes: Sizes, few: &Counts<K>, many: &Counts<K>) -> Vec<String> {
+        Self::faults(self.first, sizes, few, many, false)
     }
 
     /// Where the first run and the repeat asked for something else than the line says.
     pub fn broken(&self, sizes: Sizes, few: &[Counts<K>; 2], many: &[Counts<K>; 2]) -> Vec<String> {
-        let mut faults = Self::faults(self.first, sizes, &few[0], &many[0], false);
+        let mut faults = self.broken_first(sizes, &few[0], &many[0]);
         let again = Self::faults(self.again, sizes, &few[1], &many[1], true);
         faults.extend(again.into_iter().map(|fault| format!("again: {fault}")));
         faults

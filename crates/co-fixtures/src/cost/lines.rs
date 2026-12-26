@@ -2,12 +2,10 @@
 
 use super::{Grows, Line, What};
 
-impl Line {
-    /// The line of `piece`.
-    #[track_caller]
-    pub fn of(piece: &str) -> &'static Line {
-        LINES.iter().find(|line| line.of == piece).expect("a line")
-    }
+/// The line of `piece`.
+#[track_caller]
+pub fn line(piece: &str) -> &'static Line {
+    LINES.iter().find(|line| line.of == piece).expect("a line")
 }
 
 const LOG: Grows = Grows {

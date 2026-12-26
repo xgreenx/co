@@ -1,26 +1,33 @@
 //! What a piece of a program asks of GitHub and of the system, held at two sizes of what it works on.
 //!
-//! A [`Line`] names what may grow with the size, by how much and why. The growth it names is exact, so a mend lowers
-//! its number too. A repeat, before which nothing changed, asks only for what its line names.
+//! [`co_growth`] holds the counts against a [`Line`]; here stand what `co` counts, how, and the line of each piece.
 
 use std::collections::BTreeMap;
 
 use co_core::System;
+use co_growth::{Counts, Sizes};
 use co_sys::Used;
 
 use crate::github::{Called, FakeGitHub};
 
 mod lines;
 
-pub use lines::unlisted;
+pub use lines::{line, unlisted};
 
 /// The smaller size.
 pub const FEW: usize = 10;
 /// The larger size.
 pub const MANY: usize = 300;
+/// Both.
+pub const SIZES: Sizes = Sizes { few: FEW, many: MANY };
+
+/// What a piece of `co` may ask for.
+pub type Line = co_growth::Line<What>;
+/// A thing that a piece of `co` asks for, and by how much it may grow.
+pub type Grows = co_growth::Grows<What>;
 
 /// What a count is of.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum What {
     /// Calls of GitHub.
     Calls,
@@ -71,66 +78,41 @@ impl Cost {
     }
 }
 
-/// A count that a run may ask for, `each` more for one more of what it works on.
-#[derive(Clone, Copy, Debug)]
-pub struct Grows {
-    /// What is counted.
-    pub what: What,
-    /// By how much it grows; 0 for one that stays the same at each size.
-    pub each: u64,
-    /// Why it may, or what is wrong where it should not.
-    pub why: &'static str,
+impl From<&Cost> for Counts<What> {
+    /// Each thing that was asked for at all.
+    fn from(cost: &Cost) -> Counts<What> {
+        let counted = What::ALL.map(|what| (what, cost.count(what)));
+        counted.into_iter().filter(|(_, count)| *count > 0).collect()
+    }
 }
 
-/// What a piece of the program may ask for.
-#[derive(Clone, Copy, Debug)]
-pub struct Line {
-    /// The piece: a duty, a command or a hook, by its name.
-    pub of: &'static str,
-    /// What its first run may.
-    pub first: &'static [Grows],
-    /// What a repeat may, before which nothing changed but what the line's test says.
-    pub again: &'static [Grows],
-}
-
-impl Line {
+/// A line held against what runs of `co` cost. A failure prints the costs too, which name each call.
+pub trait HoldsCosts {
     /// Fails unless the first run and the repeat ask for what the line says: `few` at [`FEW`], `many` at [`MANY`].
     #[track_caller]
-    pub fn holds(&self, few: &[Cost; 2], many: &[Cost; 2]) {
-        let faults = self.broken(few, many);
-        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
-    }
-
-    /// Where the first run and the repeat ask for something else than the line says.
-    pub fn broken(&self, few: &[Cost; 2], many: &[Cost; 2]) -> Vec<String> {
-        let mut faults = Line::faults(self.first, &few[0], &many[0], false);
-        let again = Line::faults(self.again, &few[1], &many[1], true);
-        faults.extend(again.into_iter().map(|fault| format!("again: {fault}")));
-        faults
-    }
-
-    /// [`Line::holds`] for a piece that has no repeat, such as a start.
+    fn holds_costs(&self, few: &[Cost; 2], many: &[Cost; 2]);
+    /// [`HoldsCosts::holds_costs`] for a piece that has no repeat, such as a start.
     #[track_caller]
-    pub fn holds_first(&self, few: &Cost, many: &Cost) {
-        let faults = Line::faults(self.first, few, many, false);
+    fn holds_first_costs(&self, few: &Cost, many: &Cost);
+    /// Where the first run and the repeat ask for something else than the line says.
+    fn broken_by(&self, few: &[Cost; 2], many: &[Cost; 2]) -> Vec<String>;
+}
+
+impl HoldsCosts for Line {
+    #[track_caller]
+    fn holds_costs(&self, few: &[Cost; 2], many: &[Cost; 2]) {
+        let faults = self.broken_by(few, many);
         assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
     }
 
-    fn faults(may: &[Grows], few: &Cost, many: &Cost, repeat: bool) -> Vec<String> {
-        let fault = |what: What| {
-            let (few, many) = (few.count(what), many.count(what));
-            let named = may.iter().find(|grows| grows.what == what);
-            let each = named.map_or(0, |grows| grows.each);
-            let grew = many.saturating_sub(few).div_ceil((MANY - FEW) as u64);
-            if grew != each {
-                let why = named.map_or("no reason", |grows| grows.why);
-                return Some(format!(
-                    "{what:?} grow by {grew} for each, from {few} to {many}; the line says {each}: {why}"
-                ));
-            }
-            let idle = repeat && named.is_none() && many > 0;
-            idle.then(|| format!("{what:?}: {many}, though nothing changed"))
-        };
-        What::ALL.into_iter().filter_map(fault).collect()
+    #[track_caller]
+    fn holds_first_costs(&self, few: &Cost, many: &Cost) {
+        let faults = self.broken_first(SIZES, &few.into(), &many.into());
+        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+    }
+
+    fn broken_by(&self, few: &[Cost; 2], many: &[Cost; 2]) -> Vec<String> {
+        let counts = |costs: &[Cost; 2]| costs.each_ref().map(Counts::from);
+        self.broken(SIZES, &counts(few), &counts(many))
     }
 }

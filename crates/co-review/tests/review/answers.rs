@@ -5,7 +5,7 @@ use std::path::Path;
 
 use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict};
 use co_fixtures::Suite;
-use co_fixtures::cost::{Cost, FEW, Line, MANY};
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::github::{Asked, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
 use co_review::answers::{AskedAt, AskedTask, GivenAnswers, Weighed};
@@ -1364,7 +1364,7 @@ fn a_link_reads_the_files_of_the_head_once() -> Outcome {
         again?;
         Ok([cost, next])
     };
-    Line::of("pr link").holds(&turns(FEW)?, &turns(MANY)?);
+    line("pr link").holds_costs(&turns(FEW)?, &turns(MANY)?);
     Ok(())
 }
 

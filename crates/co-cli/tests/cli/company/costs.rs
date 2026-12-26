@@ -13,7 +13,7 @@ use clap::CommandFactory as _;
 use co_cli::Cli;
 use co_core::{TakeSaid, Taken};
 use co_fixtures::Program as _;
-use co_fixtures::cost::{Cost, FEW, MANY};
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY};
 use co_fixtures::github::Called;
 use co_fixtures::tasks::step;
 use co_messages::queue::OpenRoute;
@@ -215,7 +215,7 @@ fn a_command_asks_for_what_its_line_says() {
             }
         }
         let costs = |of: &[Counted; 2]| of.each_ref().map(|counted| counted.cost.clone());
-        wrong.extend(typed.line.broken(&costs(few), &costs(many)));
+        wrong.extend(typed.line.broken_by(&costs(few), &costs(many)));
         let named = typed.line.first.iter().any(|grows| grows.each > 0);
         if let (false, Some(few), Some(many)) = (named, few[0].read, many[0].read)
             && many.saturating_sub(few) > UNNAMED * (MANY - FEW) as u64
