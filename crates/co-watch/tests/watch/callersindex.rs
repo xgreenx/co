@@ -13,15 +13,18 @@ use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::prs::Hears as _;
+use co_watch::standings::OpenRequests;
 use jiff::Timestamp;
 use tempfile::TempDir;
+
+use crate::moves::room;
 
 /// The heads under review.
 struct Heads(Vec<Sha>);
 
 impl Reviewed for Heads {
-    fn heads(&self, _: &Repo) -> BTreeSet<Sha> {
-        self.0.iter().cloned().collect()
+    fn heads(&self, _: &Repo) -> Option<BTreeSet<Sha>> {
+        Some(self.0.iter().cloned().collect())
     }
 }
 
@@ -150,6 +153,20 @@ fn a_head_under_review_has_an_index_until_it_moves() {
     assert_eq!(desk.kept_in(branches), ["a"]);
     desk.pass_with("pull_request", "", &runs, &["b"]).expect("a pass");
     assert_eq!(desk.kept_in(branches), ["b"]);
+}
+
+/// Break: take requests that are not read yet for none, as at each start of the daemon.
+#[test]
+fn the_indexes_of_branches_stay_while_the_requests_are_not_known() {
+    let desk = Desk::new();
+    let runs = [(1, "a", Conclusion::Success, "a")];
+    desk.pass_with("pull_request", "", &runs, &["a"]).expect("a pass");
+    let mut starting = CallersIndex {
+        reviewed: Arc::new(OpenRequests::of(room(desk.state.path()))),
+        ..desk.duty(FakeGitHub::new(), &[])
+    };
+    assert_eq!(starting.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
 }
 
 /// Break: end the pass at the first index that does not come.
