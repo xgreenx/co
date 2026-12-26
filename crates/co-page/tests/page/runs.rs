@@ -144,6 +144,7 @@ fn run(
         public: false,
         part: None,
         in_turn: None,
+        whole: false,
     };
     let entry = Entry {
         v: 1,

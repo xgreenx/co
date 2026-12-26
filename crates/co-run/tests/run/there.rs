@@ -36,9 +36,11 @@ use super::{
     THERE,
     away::{
         Bench,
+        EVERY,
         Outcome,
         TEST,
         sandboxes,
+        shared,
     },
 };
 
@@ -401,6 +403,49 @@ fn a_test_that_starts_a_sandbox_runs_from_a_branch_that_ends_with_it() -> Outcom
         "everybody reads the name: {said}"
     );
     assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// The other machine is silent throughout. Breaks: ask it for the run; leave the branch at the end.
+#[test]
+fn a_whole_run_goes_by_a_branch_that_ends_with_it() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        whole: true,
+        ..bench.run(&EVERY)?
+    };
+    let id = queue.sent_by(&bench, what, "exit 255")?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains("refs/heads/linux/run-") && said.contains(" runs every test"),
+        "{said}"
+    );
+    assert_eq!(bench.branches()?, "refs/heads/main");
+    Ok(())
+}
+
+/// Breaks: end the run there; send it to this machine; or ask GitHub again.
+#[test]
+fn a_whole_run_that_github_does_not_take_goes_to_the_other_machine() -> Outcome {
+    let (queue, bench) = (Queue::new(), shared()?);
+    let what = What {
+        whole: true,
+        tree: Some(bench.edited("kept.txt", "not pushed yet\n")?),
+        ..bench.run(&EVERY)?
+    };
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
+    let ended = queue.ended(id);
+    let said = queue.output(id);
+    assert_eq!(ended, State::Ended(End::Passed), "{said}");
+    assert!(
+        said.contains(
+            "away: at the other machine, since GitHub does not show these files"
+        ) && said.contains("3 tests ran, on Linux"),
+        "{said}"
+    );
     Ok(())
 }
 

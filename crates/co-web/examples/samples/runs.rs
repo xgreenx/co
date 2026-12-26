@@ -141,6 +141,7 @@ impl Queue {
                 public: false,
                 part: None,
                 in_turn: None,
+                whole: false,
             },
             added: at(added)?,
             process: None,

@@ -328,6 +328,7 @@ impl Machine {
             public: false,
             part: None,
             in_turn: None,
+            whole: false,
         }
     }
 
@@ -1042,6 +1043,32 @@ fn on_another_machine_a_run_waits_for_those_that_go_next_too() {
     assert_eq!(behind(ada, 1), [front.id()]);
     assert_eq!(behind(ben, 2), [front.id(), ada.id()]);
     assert_eq!(behind(again, 3), [front.id(), ada.id(), ben.id()]);
+}
+
+/// Breaks: count a run that GitHub's machines have among those that take a place there; or have it wait for one.
+#[test]
+fn a_run_that_github_shares_takes_no_place_on_another_machine() {
+    let machine = Machine::new();
+    let add = |whole| {
+        let what = What {
+            lane: Lane::Away,
+            whole,
+            ..machine.what(&["true"])
+        };
+        let place = machine.runs.add(what, SystemClock.now().into());
+        place.expect("a place")
+    };
+    let standing = |place: &Place| {
+        let looks = &mut Over::default();
+        let standing = machine
+            .runs
+            .standing(place.entry(), NonZeroUsize::MIN, looks);
+        standing.expect("a look")
+    };
+    let [first, other, second] = [add(true), add(false), add(true)];
+    assert_eq!(standing(&other), Standing::First(1));
+    assert_eq!(standing(&first), Standing::Aside);
+    assert_eq!(standing(&second), Standing::Aside);
 }
 
 /// Breaks: end a run that the other machine did not take; or keep its lock, so that those behind it wait for its end.

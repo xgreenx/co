@@ -68,6 +68,10 @@ pub struct What {
     /// Whether whoever added it lets files that GitHub does not show yet stand on a public branch while it runs.
     #[serde(default, skip_serializing_if = "ops::Not::not")]
     pub public: bool,
+    /// Whether GitHub's Linux machines run it, each a part of its tests: it then takes no place of its lane. Where they don't
+    /// after all, it waits for one.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub whole: bool,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,
@@ -77,6 +81,11 @@ pub struct What {
 }
 
 impl What {
+    /// Whether it needs one of the places of the other machine.
+    pub fn takes_place_there(&self) -> bool {
+        self.lane == Lane::Away && !self.whole
+    }
+
     /// Whether it builds programs to be started.
     pub(crate) fn builds(&self) -> bool {
         self.command

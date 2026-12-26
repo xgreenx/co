@@ -419,3 +419,38 @@ fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
     jobs.expect("the jobs")[1].machine = false;
     assert!(matches!(case.pushed(NAMED), Said::Answered(_)));
 }
+
+/// Breaks: read the first part's log alone; answer while a part runs or before it is there; or let a part that ended
+/// without a pass count.
+#[test]
+fn tests_that_several_jobs_share_are_read_from_all_of_them() {
+    let (passed, failed) = (Some(Conclusion::Success), Some(Conclusion::Failure));
+    let shared = |ends: [Option<Conclusion>; 2]| {
+        let mut case = Case::new();
+        let [first, second] = ends;
+        let jobs = [("Tests, 1 of 2", 1, first), ("Tests, 2 of 2", 1, second)];
+        case.run(10, RunEvent::PullRequest, &jobs);
+        case.log(
+            10,
+            "    PASS [   0.003s] (1/1) engine::suite turns::first\n",
+        );
+        case.log(
+            11,
+            "    FAIL [   0.003s] (1/1) engine::suite turns::second\n",
+        );
+        case
+    };
+    let case = shared([passed.clone(), failed]);
+    let (first, second) = ("engine::suite turns::first", "engine::suite turns::second");
+    assert_eq!(case.said(NAMED), case.ended(10, &[first], &[second]));
+    let case = shared([passed.clone(), None]);
+    assert_eq!(case.said(NAMED), Said::Going(case.link(10)));
+    let case = shared([passed.clone(), Some(Conclusion::Cancelled)]);
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
+
+    let mut case = Case::new();
+    let jobs = [("Tests, 1 of 2", 1, passed.clone()), ("ci", 1, passed)];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    case.log(10, LOG);
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
+}
