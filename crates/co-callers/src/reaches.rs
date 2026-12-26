@@ -251,6 +251,24 @@ pub enum Kind {
     Public,
 }
 
+/// As a sentence names it, before the entry point's name.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Kind::Command => "command",
+            Kind::Hook => "hook",
+            Kind::Duty => "duty",
+            Kind::Route => "route",
+            Kind::Button => "button",
+            Kind::FileForm => "file read by",
+            Kind::Task => "task",
+            Kind::Handler => "handler",
+            Kind::Export => "exported function",
+            Kind::Public => "public function",
+        })
+    }
+}
+
 /// A caller on a way.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {

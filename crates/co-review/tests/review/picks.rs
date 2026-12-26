@@ -83,6 +83,29 @@ impl Case {
         Ok(case)
     }
 
+    /// Links each pull request but PR 9, and gives each its row.
+    fn of_rows(&mut self, prs: &[(&str, Option<&str>)]) -> Outcome {
+        for &(url, row) in prs {
+            let linked = PrLinked {
+                url: pull(url),
+                author: String::new(),
+            };
+            if url != URL {
+                self.desk.write_to(&self.desk.task, "developer", linked)?;
+                self.github.add(url, HEAD, &["src/net.rs"]);
+            }
+            if let Some(row) = row {
+                let of = PrRow {
+                    url: pull(url),
+                    row: row.to_owned(),
+                    beside: Vec::new(),
+                };
+                self.desk.write_to(&self.desk.task, "developer", of)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The names of the questions `key` is asked about `url` at the head of the change.
     fn names(&self, key: &str, url: &str) -> Outcome<Vec<String>> {
         let at = AskedAt {
@@ -235,34 +258,35 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
 fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome {
     let mut case = Case::picks()?;
     let [ten, eleven, twelve] = [10, 11, 12].map(|n| URL.replace("/pull/9", &format!("/pull/{n}")));
-    for (url, row) in [
+    case.of_rows(&[
         (URL, Some("A")),
         (&ten, Some("A")),
         (&eleven, Some("B")),
         (&twelve, None),
-    ] {
-        let linked = PrLinked {
-            url: pull(url),
-            author: String::new(),
-        };
-        if url != URL {
-            case.desk.write_to(&case.desk.task, "developer", linked)?;
-            case.github.add(url, HEAD, &["src/net.rs"]);
-        }
-        if let Some(row) = row {
-            let of = PrRow {
-                url: pull(url),
-                row: row.to_owned(),
-                beside: Vec::new(),
-            };
-            case.desk.write_to(&case.desk.task, "developer", of)?;
-        }
-    }
+    ])?;
     let first = ["caller", "same", "shape", "claim"];
     assert_eq!(case.names("peer", URL)?, first);
     assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack", "claim"]);
     assert_eq!(case.names("peer", &eleven)?, first, "another row");
     assert_eq!(case.names("peer", &twelve)?, first, "no row");
+    Ok(())
+}
+
+/// Break: go by the order of the pull requests in the task, and what the later one was asked first counts as the newest.
+#[test]
+fn the_question_that_waited_longest_comes_first_whichever_pull_request_asked_it() -> Outcome {
+    let mut case = Case::picks()?;
+    let ten = URL.replace("/pull/9", "/pull/10");
+    case.of_rows(&[(URL, Some("A")), (&ten, Some("A"))])?;
+    case.desk.go_to("2026-12-17T11:00:00Z".parse()?);
+    let first = case.names("peer", &ten)?;
+    case.desk.go_to("2026-12-17T12:00:00Z".parse()?);
+    assert_ne!(case.names("peer", URL)?, first);
+    case.approved("peer", &case.head)?;
+
+    case.push(&head(1), SHAPE);
+    case.desk.go_to("2026-12-17T13:00:00Z".parse()?);
+    assert_eq!(case.names("peer", URL)?, first);
     Ok(())
 }
 

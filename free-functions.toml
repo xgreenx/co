@@ -15,7 +15,6 @@
     "told",
     "traced",
 ]
-"crates/co-cli/src/cmd/callers.rs" = ["name"]
 "crates/co-cli/src/cmd/hook/closed.rs" = [
     "opens_named",
     "deletes",
