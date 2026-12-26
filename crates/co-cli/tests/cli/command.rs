@@ -1129,6 +1129,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "cargo --task T-0001 --row Docs test --workspace",
                 "forge test",
                 "playwright test",
+                "run hand ./vendor.sh",
                 "run list",
                 "run out 1 --because answered",
                 "run hold --front measurement --because quiet",
