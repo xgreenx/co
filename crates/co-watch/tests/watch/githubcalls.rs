@@ -16,7 +16,12 @@ const START: i64 = 1_798_246_800;
 
 /// GitHub's word on the limits, all of them anew an hour after [`START`]: what is used of 6000 of GraphQL.
 fn limits(graphql: u64) -> Answer {
-    let reset = START + 3600;
+    limits_until(graphql, 60)
+}
+
+/// The same, all of them anew at `minute`.
+fn limits_until(graphql: u64, minute: i64) -> Answer {
+    let reset = at(minute).as_second();
     Answer::ok(format!(
         r#"{{"resources": {{"core": {{"limit": 5000, "used": 7, "remaining": 4993, "reset": {reset}}},
             "graphql": {{"limit": 6000, "used": {graphql}, "remaining": 0, "reset": {reset}}}}}}}"#
@@ -101,25 +106,26 @@ fn the_hour_names_the_part_that_asked_most_first() {
     );
 }
 
-/// Break: sum the whole file for the hour, or read the present day's file alone.
+/// Break: sum the whole file for the hour; read the present day's file alone; or order the hours by their names.
 #[test]
 fn an_hour_ends_after_an_hour_and_a_day_reaches_into_the_day_before() {
     let mut lab = Lab::new(&[nothing(), limits(1), nothing(), limits(2)]);
     lab.heads("calls");
-    lab.pass(0);
+    // 00:30 of the new year, and an hour before it.
+    let night = (5 * 24 + 23) * 60 + 30;
+    lab.pass(night - 60);
     lab.heads("calls");
-    // 00:30 of the next day.
-    lab.pass(23 * 60 + 30);
-    let day = lab.report(true, 23 * 60 + 40);
+    lab.pass(night);
+    let day = lab.report(true, night + 10);
     assert!(day.contains("the last day: 2 calls"), "{day}");
     assert!(
-        day.contains("by the hour, UTC: 26 Dec 01:00 1, 27 Dec 00:00 1"),
+        day.contains("by the hour, UTC: 31 Dec 23:00 1, 01 Jan 00:00 1"),
         "{day}"
     );
-    let hour = lab.report(false, 23 * 60 + 40);
+    let hour = lab.report(false, night + 10);
     assert!(hour.contains("the last hour: 1 calls"), "{hour}");
     assert_eq!(
-        lab.report(false, 26 * 60),
+        lab.report(false, night + 150),
         "The daemon asked GitHub nothing in the last hour.\n"
     );
 }
@@ -161,6 +167,22 @@ fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     ] {
         assert!(tell.text.contains(said), "{}", tell.text);
     }
+}
+
+/// Break: count the calls of the minutes before the limit began anew.
+#[test]
+fn a_developer_hears_of_the_calls_since_the_limit_began_anew() {
+    let before = [nothing(), limits_until(10, 2)];
+    let after = (1..=5).flat_map(|minute| [nothing(), limits(minute * 300)]);
+    let mut lab = Lab::new(&before.into_iter().chain(after).collect::<Vec<_>>());
+    let mut tells = Vec::new();
+    for minute in [1, 3, 4, 5, 6, 7] {
+        lab.heads("calls");
+        tells.extend(lab.pass(minute));
+    }
+    assert_eq!(tells.len(), 1);
+    let said = "In the last 4 minutes 1200 went. Of the daemon's 5 calls the largest caller is duty calls: 5;";
+    assert!(tells[0].text.contains(said), "{}", tells[0].text);
 }
 
 /// Break: leave out the time at which the limit begins anew.

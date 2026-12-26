@@ -200,6 +200,7 @@ impl GitHubCalls {
             calls: Sums::of(
                 minutes
                     .iter()
+                    .filter(since)
                     .flat_map(|minute| &minute.calls)
                     .filter(|call| call.quota == quota),
             ),
@@ -366,6 +367,11 @@ impl Report {
             day,
         })
     }
+
+    /// The hour in which `minute` ended.
+    fn hour(minute: &Minute) -> String {
+        Timestamp::from(minute.at).strftime("%d %b %H:00").to_string()
+    }
 }
 
 impl fmt::Display for Report {
@@ -400,12 +406,14 @@ impl fmt::Display for Report {
                 writeln!(f, "  {part}: {routes}")?;
             }
             if self.day {
-                let mut hours: BTreeMap<String, u64> = BTreeMap::new();
-                for minute in minutes {
-                    let hour = Timestamp::from(minute.at).strftime("%d %b %H:00").to_string();
-                    *hours.entry(hour).or_default() += minute.calls.iter().map(|call| call.times.calls).sum::<u64>();
-                }
-                let hours: Vec<String> = hours.iter().map(|(hour, calls)| format!("{hour} {calls}")).collect();
+                // The minutes stand in their order, so those of one hour stand together.
+                let hours = minutes.chunk_by(|one, next| Report::hour(one) == Report::hour(next));
+                let hours: Vec<String> = hours
+                    .map(|hour| {
+                        let calls = Sums::of(hour.iter().flat_map(|minute| &minute.calls)).calls();
+                        format!("{} {calls}", Report::hour(hour[0]))
+                    })
+                    .collect();
                 writeln!(f, "  by the hour, UTC: {}", hours.join(", "))?;
             }
         }
