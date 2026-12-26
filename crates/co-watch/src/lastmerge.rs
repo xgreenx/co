@@ -663,13 +663,14 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         }
     }
 
-    /// Those of the merges `prs` that do not serve yet, as the programs that serve now hold them.
+    /// Those of the merges `prs` that do not serve yet, as the programs that serve now hold them. Where the history of one
+    /// does not read, the merges of its repository wait for the next pass, and those of the others are told.
     fn waiting(
         &mut self,
         prs: &BTreeSet<&PullRequestRef>,
     ) -> Result<BTreeSet<PullRequestRef>, PassError> {
         let programs = self.serving.now()?;
-        let mut waiting = BTreeSet::new();
+        let (mut waiting, mut unread) = (BTreeSet::new(), BTreeSet::new());
         let named: Vec<(&PullRequestRef, &Arc<dyn Program>)> = prs
             .iter()
             .filter_map(|pr| Some((*pr, programs.get(&pr.repo)?)))
@@ -678,11 +679,15 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         let unknown = unknown.filter(|pr| !self.merges.contains_key(*pr));
         self.look_up(&unknown.cloned().collect::<Vec<_>>())?;
         for (pr, program) in named {
-            let serves = match self.merges.get(pr) {
-                Some(commit) => program.holds(commit)?,
-                None => false,
-            };
-            if !serves {
+            let commit = self.merges.get(pr);
+            let commit = commit.filter(|_| !unread.contains(&pr.repo));
+            let serves = commit.map(|commit| program.holds(commit)).transpose();
+            let serves = serves.unwrap_or_else(|error| {
+                tracing::warn!(repo = %pr.repo, %error, "co_watch::lastmerge: what serves does not read, so its merges wait");
+                unread.insert(&pr.repo);
+                None
+            });
+            if serves != Some(true) {
                 waiting.insert(pr.clone());
             }
         }

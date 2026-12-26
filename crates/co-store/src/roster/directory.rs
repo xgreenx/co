@@ -108,11 +108,9 @@ impl Directory {
         tasks: impl IntoIterator<Item = &'t Task>,
         roster: &Roster,
     ) -> Directory {
-        let former = roster
-            .former()
-            .filter_map(|(session, _)| roster.left(session));
         let mut directory = Directory {
-            former: former
+            former: roster
+                .former()
                 .map(|left| (left.session.to_owned(), left.into()))
                 .collect(),
             ..Directory::default()

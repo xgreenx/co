@@ -672,6 +672,35 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
     );
 }
 
+/// Break: end the pass where the history of one program does not read, and no look of any other repository opens.
+#[test]
+fn a_program_whose_history_does_not_read_holds_up_its_own_looks_alone() {
+    let own = &program();
+    let mut case = Case::new();
+    case.plan(&[TAKEN, &TAKEN.replace("Menu", "Fee")].join("\n"));
+    case.takes_row("Fee", PEER, "dry-peer");
+    for (url, row) in [(URL, "Menu"), (own, "Fee")] {
+        case.links_row(url, row);
+        case.settles(url, PrState::Merged);
+    }
+    case.rest(&[("dev-2", "developer")]);
+    let mut github = Case::telling("bb", own, Some("cc"), true);
+    // Of the page nobody tells what its commit holds.
+    let page = github.settled[own].clone();
+    github.settled.insert(URL.to_owned(), page);
+    let (github, serving) = (Arc::new(github), Arc::new(Programs::default()));
+    serving.puts(&github, &pull(URL).repo, "aa");
+    serving.puts(&github, &pull(own).repo, "bb");
+    case.duty = Case::duty(&case.desk, &case.kept, github, serving);
+    case.told();
+    let told = case.told();
+    let free = |row: &str| {
+        told.iter()
+            .any(|(_, text)| text.contains(&format!("take T-0001 {row}`")))
+    };
+    assert_eq!(["Fee", "Menu"].map(free), [true, false], "{told:?}");
+}
+
 /// Break: keep the developers waiting for helpers that are not there.
 #[test]
 fn developers_hear_of_a_look_at_once_where_nobody_helps() {

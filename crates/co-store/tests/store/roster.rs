@@ -51,6 +51,7 @@ use co_store::{
         FOLDER,
         Hire,
         Hold,
+        Left,
         Member,
         Proof,
         Roster,
@@ -389,7 +390,11 @@ fn a_hire_over_a_name_takes_the_session_that_had_it_off_the_staff() {
     assert_eq!(standing, ["local_new"]);
     assert_eq!(
         roster.former().collect::<Vec<_>>(),
-        [("local_old", "dev-9")]
+        [Left {
+            session: "local_old",
+            name: "dev-9",
+            heir: Some("local_new"),
+        }]
     );
 }
 
@@ -417,7 +422,11 @@ fn a_session_that_lost_one_of_its_names_is_off_the_staff_only_with_the_other() {
     log.push(fired("lead-9"));
     assert_eq!(
         log.roster().former().collect::<Vec<_>>(),
-        [("local_two", "lead-9")]
+        [Left {
+            session: "local_two",
+            name: "lead-9",
+            heir: None,
+        }]
     );
 }
 
