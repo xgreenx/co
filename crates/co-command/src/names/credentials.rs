@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use co_core::{Approvals, Build, ConfigError, CredentialShapes};
+use co_core::{Build, ConfigError, CredentialShapes};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -27,7 +27,8 @@ impl Credentials {
     /// Where each credential starts in `text`.
     pub(crate) fn places(&self, text: &str) -> impl Iterator<Item = usize> {
         let kinds = self.0.iter().flat_map(|kinds| kinds.iter());
-        let found = kinds.flat_map(|kind| kind.captures_iter(text).filter(Approvals::counts));
-        found.filter_map(|found| Some(found.get(0)?.start()))
+        kinds
+            .flat_map(|kind| CredentialShapes::each(kind, text))
+            .map(|found| found.start())
     }
 }

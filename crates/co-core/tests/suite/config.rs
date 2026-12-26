@@ -750,7 +750,8 @@ fn a_review_glob_starting_with_a_bang_matches_as_written() {
 }
 
 /// A credential of either kind the list names is found: one by its shape, one by the text its `mixed` group holds, which
-/// counts only with a digit and a letter in it. Break: count a match whatever its group holds.
+/// counts only with a digit and a letter in it, and hides none that begins inside it. Breaks: count a match whatever its
+/// group holds; or go on behind one that does not count.
 #[test]
 fn a_note_s_credentials_are_found() {
     let approvals = Config::load(&Build::compiled())
@@ -759,11 +760,15 @@ fn a_note_s_credentials_are_found() {
     for text in [
         format!("npm_{}", "a1B2c3D4e5F6".repeat(3)),
         "made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=a-word-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=the-place-of-the-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
     ] {
         assert!(approvals.note_secret(&text).is_some(), "{text}");
+        assert!(approvals.note_shape(&text).is_some(), "{text}");
     }
     for text in ["npm_config_registry", "made-up-token=the-place-where-it-is-kept"] {
         assert_eq!(approvals.note_secret(text), None, "{text}");
+        assert_eq!(approvals.note_shape(text), None, "{text}");
     }
 }
 

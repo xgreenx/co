@@ -1261,6 +1261,7 @@ impl Daemon {
                     program: self.home.claude(),
                     env: Env::current(),
                     folder: PathBuf::from("/"),
+                    approvals: self.config.approvals.clone(),
                 },
             };
             running.start(&duties, days).map_err(started)?;

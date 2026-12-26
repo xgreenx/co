@@ -4,14 +4,15 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::System;
+use co_core::{Approvals, Build, Config, System};
 use co_reader::{Day, DayReader, DayText, Key, Read, Row, Voice};
 use regex::Regex;
 
 use crate::caught::Caught;
 
-/// A made-up key, in parts, so that no search takes it for one.
-const KEY: &str = concat!("sk-", "ant-made0up0for0the0test0only0aaaaaaaaaa");
+/// A key of the sample company's messages, and the shape its settings give it.
+const KEY: &str = "made-up-key-0123456789abcdefghijABCDEFGHIJ012345";
+const SHAPE: &str = "made-up-key-[A-Za-z0-9]{36,}";
 /// More than any text here costs.
 const DOLLARS: f64 = 1.0;
 
@@ -33,6 +34,10 @@ fn member(from: &str, to: &str) -> Voice {
 fn day(rows: Vec<Row>, left_out: &[&str]) -> Day {
     let left_out: Vec<Regex> = left_out.iter().map(|out| Regex::new(out).expect("a pattern")).collect();
     Day::of(rows, &left_out)
+}
+
+fn approvals() -> Approvals {
+    Config::load(&Build::compiled()).expect("the build files").approvals
 }
 
 fn text(rows: Vec<Row>, left_out: &[&str]) -> String {
@@ -158,10 +163,10 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
     }
 }
 
-/// Breaks: look at each line alone; leave a line's marks in it; or take every long word after `sk-` for a key.
+/// Breaks: look at each line alone; leave a line's marks in it; or look for a message's credentials alone.
 #[test]
-fn a_key_is_found_by_its_kind_and_line_however_it_is_broken() {
-    let kind = "Anthropic or OpenAI key";
+fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
+    let (approvals, shape) = (approvals(), SHAPE.to_owned());
     let (ten, twenty, thirty) = (&KEY[..10], &KEY[10..20], &KEY[20..30]);
     for text in [
         format!("one\ntwo {KEY}\nthree"),
@@ -169,62 +174,20 @@ fn a_key_is_found_by_its_kind_and_line_however_it_is_broken() {
         format!("one\n> {ten}\n>   {twenty}\r\n  {thirty} \n| {}\nthree", &KEY[30..]),
         format!("one\n{}\n{}", &KEY[..20], &KEY[20..]),
     ] {
-        assert_eq!(Key::find(&text), Some(Key { kind, line: 2 }), "{text}");
+        let key = Key {
+            shape: shape.clone(),
+            line: 2,
+        };
+        assert_eq!(Key::find(&text, &approvals), Some(key), "{text}");
     }
+    let of_a_note = Key::find("one\nmade-up-token=\nkTBGzvAmwufUxbvJDCTba1B2", &approvals);
+    assert_eq!(of_a_note.map(|key| key.line), Some(2));
     for text in [
         "one\ntwo\nthree",
         "Here is my seed phrase.",
-        "the sk-review-of-the-reader-and-its-own-settings-file branch",
+        "made-up-token=the-place-where-it-is-kept",
     ] {
-        assert_eq!(Key::find(text), None, "{text}");
-    }
-}
-
-/// Every kind once, by a value made up here. Break: drop a kind, or what one asks beside its shape.
-#[test]
-fn each_kind_of_key_is_found_and_what_only_looks_like_one_is_not() {
-    let (word, digits) = ("abcdefghij", "0123456789");
-    let mixed = format!("{word}{digits}");
-    for (kind, text) in [
-        ("GitHub token", format!("ghp_{mixed}{mixed}")),
-        ("AWS key id", format!("AKIA{}", "A1".repeat(8))),
-        ("Slack token", format!("xoxb-{digits}")),
-        ("Google key", format!("AIza{mixed}{word}{}", &digits[..5])),
-        ("npm, crates.io or GitLab token", format!("glpat-{mixed}")),
-        ("Telegram bot token", format!("{digits}:{mixed}{word}{}", &digits[..5])),
-        ("signed token", format!("eyJ{mixed}.eyJ{mixed}.{word}")),
-        ("private key", format!("private key: 0x{}", "a1".repeat(32))),
-        ("private key", ["-----BEGIN RSA PRIVATE", "KEY-----"].join(" ")),
-        (
-            "address with a password or key",
-            ["https://ada:engine-room", "host.test"].join("@"),
-        ),
-        ("address with a password or key", format!("https://{mixed}@host.test")),
-        (
-            "address with a password or key",
-            format!("https://host.test/v3/{mixed}{word}"),
-        ),
-        (
-            "address with a password or key",
-            format!("https://host.test/?api_key={mixed}"),
-        ),
-        ("value named as a secret", format!("password = \"{mixed}\"")),
-        (
-            "value named as a secret",
-            format!("secret={word}{word}-password: {mixed}"),
-        ),
-        ("SSH or PGP key", ["ssh-ed25519", "AAAAC3"].join(" ")),
-        ("login with its password", ["ada:engine-room", "host.test"].join("@")),
-    ] {
-        assert_eq!(Key::find(&text), Some(Key { kind, line: 1 }), "{text}");
-    }
-    for text in [
-        format!("password = \"{word}{word}\""),
-        format!("password = \"{digits}{digits}\""),
-        format!("https://{word}{word}@host.test"),
-        "the password: none".to_owned(),
-    ] {
-        assert_eq!(Key::find(&text), None, "{text}");
+        assert_eq!(Key::find(text, &approvals), None, "{text}");
     }
 }
 
@@ -234,6 +197,7 @@ fn read(claude: &Caught, said: &str) -> Read {
         program: claude.program(),
         env: claude.env(),
         folder: PathBuf::from("/"),
+        approvals: approvals(),
     };
     let text = day(vec![row("06:00", Voice::Owner, said)], &[]).text(DOLLARS);
     reader.read(&text, "a-model", 2.0).expect("claude runs")
@@ -255,8 +219,8 @@ fn a_session_without_a_tool_reads_a_day_and_none_starts_over_a_key() -> io::Resu
     assert!(given.starts_with(start), "{given}");
 
     let idle = Caught::printing("")?;
-    let kind = "Anthropic or OpenAI key";
-    assert_eq!(read(&idle, KEY), Read::Key(Key { kind, line: 2 }));
+    let shape = SHAPE.to_owned();
+    assert_eq!(read(&idle, KEY), Read::Key(Key { shape, line: 2 }));
     assert_eq!(idle.given(), None);
 
     for answer in ["no answer", r#"{"is_error":true,"result":"x"}"#] {
