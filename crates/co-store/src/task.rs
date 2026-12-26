@@ -300,6 +300,8 @@ pub struct Task {
     pub learned: BTreeMap<String, BTreeSet<NoteId>>,
     /// Each linked PR, with the member that linked it.
     pub prs: IndexMap<PullRequestRef, String>,
+    /// The members that wrote a part of a linked PR and let another go on with it.
+    pub wrote: BTreeMap<PullRequestRef, BTreeSet<String>>,
     /// Each linked PR someone outside the company opened, with its GitHub login: no member self-reviews it.
     pub outside: IndexMap<PullRequestRef, String>,
     /// The plan rows each linked PR is for, by their ids in the order named, where its link names one.
@@ -461,6 +463,10 @@ impl Task {
             Body::Left(left) => {
                 let row = Row::id_of(&left.row).to_owned();
                 self.row_takes.shift_remove(&row);
+                let member = self.member_id(&session).to_owned();
+                for pr in left.handed_on.keys() {
+                    self.wrote.entry(pr.clone()).or_default().insert(member.clone());
+                }
                 self.row_lefts.insert(row, (**left).clone());
             }
             Body::Unassigned(unassigned) => {
@@ -1018,6 +1024,11 @@ impl Task {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.
+    pub fn has_written(&self, pr: &PullRequestRef, member: &str) -> bool {
+        self.self_reviewer(pr) == Some(member) || self.wrote.get(pr).is_some_and(|wrote| wrote.contains(member))
     }
 
     /// Every verdict, in the order given.

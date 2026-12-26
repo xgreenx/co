@@ -178,6 +178,8 @@ struct Open {
     rows: Vec<String>,
     /// The session of the member that linked it.
     author: String,
+    /// The members that wrote a part of it before that one.
+    wrote: BTreeSet<String>,
     /// The session of its task's lead; none where the task has none or the lead wrote it.
     lead: Option<String>,
     /// Whether its author may stand for the reviews every request needs.
@@ -216,9 +218,10 @@ impl Open {
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
                     author: author.to_owned(),
+                    wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
                     lead: task
                         .standing_lead(roster)
-                        .filter(|lead| *lead != author)
+                        .filter(|lead| *lead != author && !task.has_written(pr, lead))
                         .map(str::to_owned),
                     own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
@@ -236,7 +239,7 @@ struct Round<'a> {
     sha: &'a Sha,
     members: &'a Members,
     rows: &'a [StaffRow],
-    /// The sessions that work on it beside its author.
+    /// The sessions that worked on it beside its author.
     helpers: BTreeSet<String>,
 }
 
@@ -584,20 +587,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         (vacant, unknown)
     }
 
-    /// The sessions of the members that the rows of `open` name beside its author.
+    /// The sessions of the members that wrote a part of `open`, or that its rows name, beside its author.
     fn helpers(&self, open: &Open, roster: &Roster) -> BTreeSet<String> {
+        let mut helpers = open.wrote.clone();
         if open.rows.is_empty() {
-            return BTreeSet::new();
+            return helpers;
         }
         let plan = match self.store.plan(&open.task) {
             Ok(plan) => plan,
             Err(error) => {
                 tracing::warn!(task = %open.task, %error, "co_watch::calls: a plan did not read");
-                return BTreeSet::new();
+                return helpers;
             }
         };
         let rows = open.rows.iter().filter_map(|id| plan.unfinished_row(id));
-        let mut helpers = BTreeSet::new();
         for row in rows {
             let names: Vec<&str> = match OwnerCell::try_from(row.owner.as_str()) {
                 Ok(OwnerCell::Only(names)) => names,

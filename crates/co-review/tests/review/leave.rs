@@ -11,10 +11,11 @@ use co_core::{
 };
 use co_fixtures::pr;
 use co_fixtures::store::git;
-use co_fixtures::tasks::{pull, verdict_of};
+use co_fixtures::tasks::{HEAD, commit_id, pull, verdict_of};
 use co_review::company::{CompanyError, Took};
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
+use co_review::verdict::Judgment;
 use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::raised::{Answer, Stands};
@@ -519,8 +520,8 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
 }
 
 /// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; hand on one
-/// that is for another row of the member too; take a name that is no other member's, or one for no request; or leave the request with
-/// the member that gave the row back once the named one took it.
+/// that is for another row of the member too; take a name that is no other member's, or one for no request; leave the request with
+/// the member that gave the row back once the named one took it; or take that member's review of it.
 #[test]
 fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let desk = desk()?;
@@ -601,6 +602,26 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     assert_eq!(task.self_reviewer(&url), Some("local_dev-12"));
     assert_eq!(task.rows_of(&url), ["A"]);
     assert!(!task.self_reviewed(&url), "the new author has not read it");
+    let head = commit_id(HEAD);
+    let subject = Subject::from(&url);
+    let judgment = Judgment {
+        task_id: &desk.task,
+        subject: &subject,
+        decision: Some(Decision::Approve),
+        sha: Some(&head),
+        checks: &[],
+        note: "It holds.",
+        on_behalf: None,
+        name: "",
+        text: None,
+        live: None,
+        typed: None,
+        words: &[],
+        judged: &[],
+        clone: None,
+    };
+    let part = desk.co("dev-9").verdict(&judgment).refused();
+    assert!(part.contains(&format!("you wrote a part of {url}")), "{part}");
     Ok(())
 }
 
