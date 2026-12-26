@@ -17,7 +17,7 @@ use co_store::{
 use co_watch::{
     conflicts::ConflictsTold,
     costs::{
-        Quarters,
+        Stretches,
         Table,
     },
     duty::Records,
@@ -72,7 +72,7 @@ pub enum WatchArgs {
     /// What waits on you: your moves on open tasks, the asks you owe an answer, and the PRs of your moves whose CI
     /// failed at their head.
     Next,
-    /// What co itself costs: its daemon by part and its commands by name, in the last full quarter of an hour, the dearest
+    /// What co itself costs: its daemon by part and its commands by name, in the last full eight minutes, the dearest
     /// first, and what costs clearly more than in each of the three versions before. Then what joining pull requests
     /// spared in the last seven days, a line for each repository: every piece that went into a request after its link
     /// counts as one that would have had the same reviews and one run of ci in a request of its own.
@@ -129,16 +129,16 @@ impl Company<'_> {
         )))
     }
 
-    /// Prints the newest version's last full quarter of an hour, or its first while that goes on, and what joining spared.
+    /// Prints the newest version's last full eight minutes, or its first while that goes on, and what joining spared.
     fn costs(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let quarters = Quarters::of(self.home()?);
-        let Some(quarter) = quarters.newest()? else {
+        let stretches = Stretches::of(self.home()?);
+        let Some(stretch) = stretches.newest()? else {
             return Err(Refusal::new(
-                "co costs: the daemon wrote no quarter of an hour down yet",
+                "co costs: the daemon wrote no eight minutes down yet",
             ));
         };
-        let compared = quarters.compared(&quarter.version)?;
-        let table = Table { quarter, compared };
+        let compared = stretches.compared(&stretch.version)?;
+        let table = Table { stretch, compared };
         out.print(table)?;
         let since = Timestamp::now() - JOINED;
         let joined = Joined::of(&self.reader()?.tasks()?.tasks, since.into());

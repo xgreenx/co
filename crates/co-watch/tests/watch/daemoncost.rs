@@ -32,7 +32,7 @@ use co_watch::{
     },
     costs::{
         Cost,
-        Quarter,
+        Stretch,
     },
     duty::{
         Duty as _,
@@ -319,7 +319,7 @@ fn the_work_is_that_of_the_hours_that_began_since() {
     let folder = home.state().join("costs");
     fs::create_dir_all(&folder).expect("the folder");
     let hour = |hours: u64, version: &str, own_us: u64, runs: usize| {
-        let hour = Quarter {
+        let hour = Stretch {
             version: version.to_owned(),
             began: at(hours),
             whole: Cost {
@@ -328,7 +328,7 @@ fn the_work_is_that_of_the_hours_that_began_since() {
                 ..Cost::default()
             },
             commands: [("msg send".to_owned(), vec![9; runs])].into(),
-            ..Quarter::default()
+            ..Stretch::default()
         };
         let file = folder.join(format!("{} {version}.json", at(hours).as_second()));
         fs::write(file, serde_json::to_string(&hour).expect("an hour"))

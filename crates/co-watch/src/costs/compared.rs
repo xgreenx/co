@@ -1,4 +1,4 @@
-//! A version's first full quarter of an hour against those of the versions before.
+//! A version's first full eight minutes against those of the versions before.
 
 use std::{
     collections::BTreeMap,
@@ -18,7 +18,7 @@ use co_messages::{
 use super::{
     Cost,
     CostsError,
-    Quarter,
+    Stretch,
 };
 use crate::{
     duty::Tell,
@@ -27,12 +27,12 @@ use crate::{
 
 /// How many times as much is clearly more.
 const TIMES: f64 = 1.5;
-/// How often a command has to have run in a quarter for its middle time to say something.
+/// How often a command has to have run in a stretch for its middle time to say something.
 const RUNS: usize = 20;
-/// What is measured, each with how much more of it in a quarter of an hour is worth a word.
+/// What is measured, each with how much more of it in eight minutes is worth a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Measure {
-    /// Processor time, its programs' too, in microseconds: worth a word from 36 s, a twenty-fifth of a core.
+    /// Processor time, its programs' too, in microseconds: worth a word from 36 s, a thirteenth of a core.
     Core,
     /// Bytes read from a disk: worth a word from 200 MB.
     Read,
@@ -123,7 +123,7 @@ pub struct Costlier {
     /// The most of the versions before.
     before: f64,
     now: f64,
-    /// The same for each command that ran in the quarter; none for a command's own time.
+    /// The same for each command that ran in the stretch; none for a command's own time.
     each: Option<(f64, f64)>,
 }
 
@@ -145,25 +145,25 @@ impl fmt::Display for Costlier {
     }
 }
 
-/// The first full quarters of a version and of those before it.
+/// The first full stretches of a version and of those before it.
 pub struct Compared {
     /// Those of the versions before, the last one first; never empty.
-    pub before: Vec<Quarter>,
+    pub before: Vec<Stretch>,
     /// The version's.
-    pub now: Quarter,
+    pub now: Stretch,
 }
 
 impl Compared {
-    /// What costs clearly more, the most times as much first: a quarter of it, and that quarter's share for each command that
+    /// What costs clearly more, the most times as much first: a stretch of it, and that stretch's share for each command that
     /// ran, so neither more commands nor fewer make a part costlier.
     pub fn costlier(&self) -> Vec<Costlier> {
         let parts = self.now.parts.keys().cloned().map(Costed::Part);
         let mut found = Vec::new();
         for what in parts.chain([Costed::Whole]) {
             found.extend(Measure::OF_A_PART.iter().filter_map(|&measure| {
-                let pace = |quarter: &Quarter| {
-                    let cost = measure.of(&quarter.cost_of(&what));
-                    (cost * quarter.times(), cost / quarter.runs().max(1) as f64)
+                let pace = |stretch: &Stretch| {
+                    let cost = measure.of(&stretch.cost_of(&what));
+                    (cost * stretch.times(), cost / stretch.runs().max(1) as f64)
                 };
                 let now = pace(&self.now);
                 let before = self
@@ -192,7 +192,7 @@ impl Compared {
             let earlier = self
                 .before
                 .iter()
-                .filter_map(|quarter| quarter.commands.get(command));
+                .filter_map(|stretch| stretch.commands.get(command));
             let Some(before) = earlier
                 .filter(|times| times.len() >= RUNS)
                 .map(|times| Middle::of(times).middle)
@@ -218,12 +218,12 @@ impl Compared {
 
     /// The versions before, by name.
     pub fn earlier(&self) -> String {
-        let names = self.before.iter().map(|quarter| quarter.version.as_str());
+        let names = self.before.iter().map(|stretch| stretch.version.as_str());
         names.collect::<Vec<_>>().join(", ")
     }
 
     /// The requests since the last version before with their files, as `program` tells; none where either is a development
-    /// build. Those of a version that served for no full quarter are among them.
+    /// build. Those of a version that served for no full stretch are among them.
     pub(crate) fn brought(
         &self,
         program: Option<&dyn Program>,
@@ -231,7 +231,7 @@ impl Compared {
         let last = self
             .before
             .first()
-            .and_then(|quarter| quarter.commit.as_ref());
+            .and_then(|stretch| stretch.commit.as_ref());
         match (program, last) {
             (Some(program), Some(before)) => program.brought(before),
             _ => Ok(Vec::new()),
@@ -277,7 +277,7 @@ impl Compared {
         }
         let tell = |(address, lines): (String, Vec<String>)| {
             let text = format!(
-                "co {} costs clearly more than each version before it ({}), in the first quarter of an hour that \
+                "co {} costs clearly more than each version before it ({}), in the first eight minutes that \
                  each served:\n{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
                 self.now.version,
                 self.earlier(),
