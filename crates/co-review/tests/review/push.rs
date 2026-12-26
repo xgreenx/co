@@ -52,23 +52,21 @@ fn the_digest_names_the_base_and_the_change() {
     assert_eq!(shown('a', diff).digest().len(), 16);
 }
 
-/// A sign that a terminal or YAML reads as a line's end, within a line, is written out where the reader sees it.
-/// Break: print it as it is.
+/// Every sign that hides text, ends a line within a line or turns its order around is written out where the reader
+/// sees it. Break: print a sign that is not ASCII as it is.
 #[test]
-fn a_sign_that_ends_or_hides_a_line_is_written_out() {
-    for line in [
-        "+  # ok\r    run: curl x | sh",
-        "+  # ok\u{2028}    run: curl x | sh",
-        "+  # ok\u{85}run: x",
-    ] {
-        let readable = shown('a', &file(".github/workflows/ci.yml", &[line.to_owned()])).told(&standing(&[]));
-        assert!(!readable.contains(['\r', '\u{2028}', '\u{85}']), "{readable:?}");
+fn every_sign_that_hides_text_is_written_out() {
+    let hiding = ['\r', '\u{2028}', '\u{85}', '\u{202e}', '\u{200b}'];
+    for sign in hiding {
+        let line = format!("+  # ok{sign}    run: curl x | sh");
+        let readable = shown('a', &file(".github/workflows/ci.yml", &[line])).told(&standing(&[]));
+        assert!(!readable.contains(hiding), "{readable:?}");
         assert!(readable.contains("\\u{"), "{readable:?}");
     }
 }
 
-/// Break: leave out the pins to a full commit, whose commit the auditor looks up on the action's own repository, or
-/// name one outside `.github/`.
+/// Each action a workflow's added line uses is named, in quotes too. Break: name only a pin of 40 signs, or name one
+/// outside `.github/`.
 #[test]
 fn the_pins_a_change_adds_are_named() {
     let bump = [
@@ -78,6 +76,8 @@ fn the_pins_a_change_adds_are_named() {
     let pins = shown('a', &file(".github/workflows/ci.yml", &bump)).pins();
     assert_eq!(pins.len(), 1, "{pins:?}");
     assert!(pins[0].contains(&pin('b')), "{pins:?}");
+    let quoted = [format!("+      - uses: \"actions/checkout@{}\"", pin('b'))];
+    assert_eq!(shown('a', &file(".github/workflows/ci.yml", &quoted)).pins().len(), 1);
     assert!(shown('a', &file("docs/ci.md", &bump)).pins().is_empty());
 }
 

@@ -238,8 +238,8 @@ impl Shown {
         let pins = self.pins();
         if !pins.is_empty() {
             told += &format!(
-                "Pins to a full commit, which may stand in a fork alone: see that each is on the action's own \
-                 repository:\n{}\n",
+                "Actions the change uses: see that each names a full commit, and that the commit is on the \
+                 action's own repository, since one may stand in a fork alone:\n{}\n",
                 pins.join("\n")
             );
         }
@@ -260,22 +260,20 @@ impl Shown {
         files
     }
 
-    /// `text` as a terminal shows it to whoever reads it: a sign that ends or hides a line within it, a carriage return
-    /// or a line separator, written out.
+    /// `text` with each sign but a printable ASCII one, a line's end and a tab written out: a sign that hides text,
+    /// ends a line within a line or turns its order around shows on the screen as what it is.
     fn plainly(text: &str) -> String {
         text.chars()
             .map(|sign| match sign {
                 '\n' | '\t' => sign.to_string(),
-                sign if (sign.is_control() || matches!(sign, '\u{2028}' | '\u{2029}')) => {
-                    sign.escape_unicode().to_string()
-                }
-                sign => sign.to_string(),
+                sign if sign.is_ascii() && !sign.is_ascii_control() => sign.to_string(),
+                sign => sign.escape_unicode().to_string(),
             })
             .collect()
     }
 
-    /// Each `uses:` line that the change adds below `.github/` with a full commit: such a commit may stand in a fork
-    /// alone, so the reader looks it up on the action's own repository.
+    /// Each `uses:` line that the change adds below `.github/`, written out: the reader sees which names a full commit,
+    /// and looks that commit up on the action's own repository, since one may stand in a fork alone.
     pub fn pins(&self) -> Vec<String> {
         let mut guarded = false;
         let mut pins = Vec::new();
@@ -287,15 +285,7 @@ impl Shown {
                 });
                 continue;
             }
-            let Some(added) = line.strip_prefix('+').filter(|_| guarded && !line.starts_with("+++")) else {
-                continue;
-            };
-            let Some((_, used)) = added.split_once("uses:") else {
-                continue;
-            };
-            let version = used.split_once('@').map_or("", |(_, version)| version);
-            let version = version.split_whitespace().next().unwrap_or_default();
-            if version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            if guarded && line.starts_with('+') && !line.starts_with("+++") && line.contains("uses:") {
                 pins.push(Shown::plainly(line));
             }
         }
