@@ -610,7 +610,7 @@ impl<'a> Running<'a> {
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
         let (name, words) = (&self.name, words.join("…"));
-        let last = lines.pop().unwrap_or_default();
+        let last = lines.into_iter().rfind(|line| Self::tells(line)).unwrap_or_default();
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))
@@ -629,7 +629,9 @@ impl<'a> Running<'a> {
             if takes(&line) {
                 said.insert(line.clone());
             }
-            last = line;
+            if Self::tells(&line) {
+                last = line;
+            }
             false
         }) {
             Waited::Heard | Waited::Passed => return Ok(said),
@@ -640,6 +642,11 @@ impl<'a> Running<'a> {
             "`{}` {why} before {time:?} were over; its last line: {last}",
             self.name
         )))
+    }
+
+    /// Whether a line can be the reason of an end: settings that don't parse are told with an empty line at the end.
+    fn tells(line: &str) -> bool {
+        !line.trim().is_empty()
     }
 
     /// Hands each line of its log to `heard` until that takes one, or `time` is over.
