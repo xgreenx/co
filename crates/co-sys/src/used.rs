@@ -1,5 +1,5 @@
 //! What a thread, and the whole process, ask of the system: the programs they start and what those cost, and the files
-//! they read and look at.
+//! they read and look at; and how often they count the verdicts on a request, which can ask for all of these.
 
 use std::cell::Cell;
 use std::ops::{Add, Sub};
@@ -23,12 +23,14 @@ pub struct Used {
     pub children: Duration,
     /// The bytes the programs read from a disk.
     pub children_read: u64,
-    /// The store's files that were read.
+    /// The files of the store and of the queue that were read.
     pub files: u64,
     /// The bytes of those files.
     pub bytes: u64,
     /// The files whose size and time were asked for to learn whether they changed.
     pub looks: u64,
+    /// How often the verdicts on a request were gone through for those that count.
+    pub tallies: u64,
 }
 
 impl Used {
@@ -39,6 +41,7 @@ impl Used {
         files: 0,
         bytes: 0,
         looks: 0,
+        tallies: 0,
     };
 
     /// What this thread has asked for since it began. A thread it starts counts for itself.
@@ -61,7 +64,7 @@ impl Used {
         });
     }
 
-    /// Counts a file of the store read whole, of `bytes`.
+    /// Counts a file of the store or of the queue read whole, of `bytes`.
     pub fn file(bytes: usize) {
         Used::add(|used| {
             used.files += 1;
@@ -72,6 +75,11 @@ impl Used {
     /// Counts `files` looked at.
     pub fn looks(files: usize) {
         Used::add(|used| used.looks += files as u64);
+    }
+
+    /// Counts one time that the verdicts on a request are gone through.
+    pub fn tally() {
+        Used::add(|used| used.tallies += 1);
     }
 
     fn add(more: impl Fn(&mut Used)) {
@@ -97,6 +105,7 @@ impl Sub for Used {
             files: self.files - before.files,
             bytes: self.bytes - before.bytes,
             looks: self.looks - before.looks,
+            tallies: self.tallies - before.tallies,
         }
     }
 }
@@ -112,6 +121,7 @@ impl Add for Used {
             files: self.files + other.files,
             bytes: self.bytes + other.bytes,
             looks: self.looks + other.looks,
+            tallies: self.tallies + other.tallies,
         }
     }
 }

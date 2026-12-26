@@ -301,14 +301,15 @@ fn used(counts: &str) -> Used {
         .split(' ')
         .map(|count| count.rsplit('=').next().unwrap_or(count).parse().expect("a count"))
         .collect();
-    let [programs, files, bytes, looks] = counts[..] else {
-        panic!("four counts: {counts:?}")
+    let [programs, files, bytes, looks, tallies] = counts[..] else {
+        panic!("five counts: {counts:?}")
     };
     Used {
         programs,
         files,
         bytes,
         looks,
+        tallies,
         ..Used::default()
     }
 }
