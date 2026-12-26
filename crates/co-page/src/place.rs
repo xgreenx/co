@@ -47,14 +47,15 @@ const ITEM: &str = "item-";
 /// What stands before a note's.
 const NOTE: &str = "note-";
 
-/// A part of a talk or history, cut by [`Place::part`].
-pub(crate) struct Part<E> {
-    /// What it shows, the newest first.
-    pub(crate) entries: Vec<E>,
-    /// The `before` of the part that goes on below it; none where nothing more is shown.
-    pub(crate) next: Option<Place>,
-    /// How many entries it passed over.
-    pub(crate) hidden: usize,
+/// A part of a talk or of a task's history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Part<E> {
+    /// Its entries, the newest first.
+    pub entries: Vec<E>,
+    /// The `before` of the ask that goes on where this part ends; none at the first entry.
+    pub next: Option<Place>,
+    /// How many more entries this part has that the page may not show.
+    pub hidden: usize,
 }
 
 /// A text that is no place.
