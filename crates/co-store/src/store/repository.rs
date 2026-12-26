@@ -37,6 +37,7 @@ use super::{
     SEEN,
     Store,
     StoreError,
+    git::DEADLINE,
     guard::HOOK,
     journal::JOURNAL,
     turn::{
@@ -70,7 +71,8 @@ const PASSED_OVER: &str = "^refs/heads/tasks";
 const FETCH: &str = "remote.origin.fetch";
 /// The setting with origin's address.
 const ADDRESS: &str = "remote.origin.url";
-/// How long the first fetch may take, which brings every commit.
+/// How long the first fetch may take, which brings every commit. The one under the store lock has [`DEADLINE`], since every
+/// write waits for it.
 const WHOLE: Duration = Duration::from_secs(1800);
 
 /// Where a move left the store, and how long its steps took; none took any where the store lay there already.
@@ -218,7 +220,7 @@ impl Store {
             let fetched = format!("+{HEADS}:{SEEN}");
             git.run(&["config", "--replace-all", FETCH, &fetched], None)?;
         }
-        self.bring(shared, &aside.tree)?;
+        self.bring(shared, &aside.tree, WHOLE)?;
         moved.fetched = since.elapsed();
         let since = Instant::now();
         git.run(GRAPH, None)?;
@@ -229,7 +231,7 @@ impl Store {
     /// Puts the repository aside in the place of the link to the checkout's.
     fn change_to_own(&self, shared: &Path) -> Result<(), StoreError> {
         let aside = Aside::in_folder(shared);
-        self.bring(shared, &aside.tree)?;
+        self.bring(shared, &aside.tree, DEADLINE)?;
         self.same(shared, &aside.tree)?;
         self.carry(&aside.git())?;
         let hooks = shared.join("hooks");
@@ -283,7 +285,7 @@ impl Store {
 
     /// Fetches the store's commits into the checkout's repository.
     fn fetch_shared(&self, shared: &Path) -> Result<(), StoreError> {
-        self.bring(&self.root.join(".git"), &self.checkout())?;
+        self.bring(&self.root.join(".git"), &self.checkout(), WHOLE)?;
         // An entry of a work tree is made at a path that stands nowhere yet.
         let aside = Aside::in_folder(shared);
         let tree = aside.tree.display().to_string();
@@ -306,7 +308,7 @@ impl Store {
     fn change_to_shared(&self, shared: &Path) -> Result<(), StoreError> {
         let aside = Aside::in_folder(shared);
         let (own, main) = (self.root.join(".git"), self.checkout());
-        self.bring(&own, &main)?;
+        self.bring(&own, &main, DEADLINE)?;
         self.same(&own, &main)?;
         let entry = aside.entry(shared)?.ok_or_else(|| {
             aside.io(io::Error::new(
@@ -355,8 +357,13 @@ impl Store {
         Ok(())
     }
 
-    /// Fetches the store's refs from the git folder `from` into the repository of the folder `to`.
-    fn bring(&self, from: &Path, to: &Path) -> Result<(), StoreError> {
+    /// Fetches the store's refs from the git folder `from` into the repository of the folder `to`, for `deadline` at most.
+    fn bring(
+        &self,
+        from: &Path,
+        to: &Path,
+        deadline: Duration,
+    ) -> Result<(), StoreError> {
         let there = self.refs_in(from)?;
         let source = from.display().to_string();
         let mut args = vec![
@@ -374,7 +381,7 @@ impl Store {
             .collect();
         args.extend(refs.iter().map(String::as_str));
         self.git_in(to)
-            .within(WHOLE)
+            .within(deadline)
             .holding(self.held()?)
             .run(&args, None)?;
         Ok(())

@@ -9,13 +9,16 @@ use std::{
         PathBuf,
     },
     sync::{
+        Arc,
         Barrier,
+        Mutex,
         atomic::{
             AtomicUsize,
             Ordering,
         },
     },
     thread,
+    time::Duration,
 };
 
 use co_core::{
@@ -281,6 +284,45 @@ impl CommandRunner for Dying {
                 source: io::Error::other("the program died"),
             }),
         }
+    }
+}
+
+/// Keeps how long each fetch may take.
+#[derive(Clone, Default)]
+struct Timed(Arc<Mutex<Vec<Duration>>>);
+
+impl CommandRunner for Timed {
+    fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
+        if command.argv().iter().any(|word| word == "fetch") {
+            self.0.lock().expect("the fetches").push(command.deadline());
+        }
+        System::default().run(command)
+    }
+}
+
+/// The fetch under the store lock ends within a minute, whatever hangs, since every write waits for it. Break: give it the
+/// half hour of the first.
+#[test]
+fn the_fetch_under_the_lock_has_a_minute() {
+    for own in [true, false] {
+        let office = Office::open();
+        if !own {
+            office.store.own_repository().expect("the store's own");
+        }
+        let timed = Timed::default();
+        let store = Store::branch(office.root(), Writers::Any, timed.clone());
+
+        let moved = if own {
+            store.own_repository()
+        } else {
+            store.shared_repository()
+        };
+
+        moved.expect("the move");
+        let fetches = timed.0.lock().expect("the fetches").clone();
+        assert_eq!(fetches.len(), 2, "{fetches:?}");
+        assert!(fetches[0] > Duration::from_secs(600), "{fetches:?}");
+        assert!(fetches[1] <= Duration::from_secs(60), "{fetches:?}");
     }
 }
 
