@@ -1,16 +1,20 @@
-//! `co leave`: a row let go, with the question it waits for and how far its member came.
+//! `co leave`: a row let go, with the question it waits for and how far its member came, or given back as it is.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::slice;
 
-use clap::Args;
-use co_core::{Refusal, System};
-use co_messages::question::Whom;
+use clap::{ArgMatches, Args, Command as Clap, FromArgMatches};
+use co_core::{Refusal, System, TaskId};
+use co_ledger::decisions::RowName;
+use co_messages::envelope::Kind;
+use co_messages::question::{About, Whom};
 use co_messages::queue::QueueCheck;
+use co_review::company::Company;
 use co_review::leave::{HowFar, Leaving};
 use co_store::raised::{RaisedId, Stands, TellsQuestions};
 use co_store::roster::Roster;
+use co_store::store::Store;
 
 use super::Post;
 use crate::cmd::msg::Print;
@@ -20,8 +24,11 @@ use crate::{Checked, Command, Context};
 /// Let go of a row you took, with how far you came and a question it waits for: the row's owner cell reads again
 /// what your take replaced, and once the question is answered the row is offered, first to you. Name the clone
 /// of the work, pushed, with --clone: the one who goes on reads its branch; or say --no-clone.
+///
+/// A row you can't get to goes back with one sentence and no question: co leave T-0001/Menu --back "<why>". It is
+/// offered at once, to others than you.
 #[derive(Debug, Args)]
-pub struct LeaveArgs {
+pub struct WaitArgs {
     /// The question the row waits for, about its row: `T-0001/Menu`.
     #[command(flatten)]
     ask: AskArgs,
@@ -31,6 +38,76 @@ pub struct LeaveArgs {
     /// Where the work stands.
     #[command(flatten)]
     work: WorkArgs,
+}
+
+/// The two ways to let a row go.
+#[derive(Debug)]
+pub enum LeaveArgs {
+    /// It waits for an answer.
+    Waits(Box<WaitArgs>),
+    /// It is given back as it is.
+    Back(BackArgs),
+}
+
+/// A row given back as it is.
+#[derive(Debug)]
+pub struct BackArgs {
+    /// The row.
+    about: About,
+    /// The clone whose pushed branch holds what was begun.
+    clone: Option<PathBuf>,
+    /// Why, and who goes on.
+    said: BackSaid,
+}
+
+/// What only a row that is given back takes.
+#[derive(Debug, Args)]
+struct BackSaid {
+    /// Give the row back as it is, with one sentence why: it is offered at once, and nothing else is asked.
+    #[arg(long, value_name = "WHY")]
+    back: Option<String>,
+    /// With --back: the member to go on with your open request for the row alone, who hears of it first. Whoever takes the
+    /// row gets the request with it.
+    #[arg(long, value_name = "MEMBER", requires = "back")]
+    request: Option<String>,
+}
+
+impl Args for LeaveArgs {
+    /// Those of [`WaitArgs`], none of them needed beside `--back`, which takes the row and the clone alone.
+    fn augment_args(command: Clap) -> Clap {
+        const BACK: &str = "back";
+        let command = WaitArgs::augment_args(command).mut_args(|arg| match arg.get_id().as_str() {
+            "about" => arg,
+            "clone" => arg.required_unless_present_any(["no_clone", BACK]),
+            _ if arg.is_required_set() => arg.required(false).required_unless_present(BACK).conflicts_with(BACK),
+            _ => arg.conflicts_with(BACK),
+        });
+        BackSaid::augment_args(command.mut_group("WorkArgs", |group| group.required(false)))
+    }
+
+    fn augment_args_for_update(command: Clap) -> Clap {
+        LeaveArgs::augment_args(command)
+    }
+}
+
+impl FromArgMatches for LeaveArgs {
+    fn from_arg_matches(matches: &ArgMatches) -> Result<LeaveArgs, clap::Error> {
+        let said = BackSaid::from_arg_matches(matches)?;
+        let about = matches.get_one::<About>("about").cloned();
+        Ok(match about.filter(|_| said.back.is_some()) {
+            Some(about) => LeaveArgs::Back(BackArgs {
+                about,
+                clone: matches.get_one("clone").cloned(),
+                said,
+            }),
+            None => LeaveArgs::Waits(Box::new(WaitArgs::from_arg_matches(matches)?)),
+        })
+    }
+
+    fn update_from_arg_matches(&mut self, matches: &ArgMatches) -> Result<(), clap::Error> {
+        *self = LeaveArgs::from_arg_matches(matches)?;
+        Ok(())
+    }
 }
 
 /// Where the work of a row let go stands: a clone, whose pushed branch the one who goes on reads, or nowhere.
@@ -90,18 +167,69 @@ impl Command for LeaveArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let LeaveArgs { mut ask, summary, work } = self;
         let place = &ctx.company;
         let store = place.store(&checked)?;
-        let mut co = place.acting(store)?;
+        let co = place.acting(store)?;
         let out = &mut *ctx.out;
-        let Some(row) = ask.about.row.clone() else {
-            return Err(Refusal::new(format!(
-                "name the row you let go with its task: co leave {}/<row> \"<question>\" ...",
-                ask.about.task
-            )));
+        match self {
+            LeaveArgs::Back(back) => back.run(co, Post { place, out }),
+            LeaveArgs::Waits(waits) => waits.run(co, store, Post { place, out }),
+        }
+    }
+}
+
+impl LeaveArgs {
+    /// The row that `about` names, refused for a task alone.
+    fn row(about: &About) -> Result<(TaskId, RowName), Refusal> {
+        let About { task, row } = about;
+        let row = row.clone().ok_or_else(|| {
+            Refusal::new(format!(
+                "name the row you let go with its task: co leave {task}/<row> \"<question>\" ..., or --back \"<why>\"."
+            ))
+        })?;
+        Ok((task.clone(), row))
+    }
+}
+
+impl BackArgs {
+    fn run(self, mut co: Company<'_>, mut post: Post<'_, '_>) -> Result<ExitCode, Refusal> {
+        let BackArgs { about, clone, said } = self;
+        let (id, row) = LeaveArgs::row(&about)?;
+        let BackSaid { back, request } = said;
+        let why = back.unwrap_or_default();
+        let leaving = Leaving::back(why.clone(), request.clone())?;
+        let leaving = match clone {
+            Some(folder) => leaving.from_clone(&folder, &System::default())?,
+            None => leaving,
         };
-        let id = ask.about.task.clone();
+        let (_, row) = co.leave(&id, &row.to_string(), leaving)?;
+        let next = match row.free_for() {
+            Some(_) => "it is offered now".to_owned(),
+            None => format!("its owner cell reads '{}' again", row.owner),
+        };
+        let row = row.id();
+        post.out
+            .print(format_args!("{id} row {row} is given back, and {next}.\n"))?;
+        if let Some(member) = request {
+            let text = format!(
+                "{id} row {row} was given back: {why}\nYou were named to go on with its open request: `co take {id} {row}` \
+                 makes the row and that request yours."
+            );
+            Post::landed(
+                post.tell(&member, text, Kind::Ask),
+                format!("the message to {member} that it goes on with {id} row {row}"),
+            );
+        }
+        post.next_piece()?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl WaitArgs {
+    fn run(self, mut co: Company<'_>, store: &Store, post: Post<'_, '_>) -> Result<ExitCode, Refusal> {
+        let WaitArgs { mut ask, summary, work } = self;
+        let Post { place, out } = post;
+        let (id, row) = LeaveArgs::row(&ask.about)?;
         let named = row.to_string();
         let leaving = Leaving::of(summary.into())?;
         let leaving = match work.clone {

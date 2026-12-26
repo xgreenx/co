@@ -9,6 +9,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::Moves;
 use co_review::at_work::SENT_BACK;
+use co_review::leave::Leaving;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::roster::{Change, Roster};
 use co_store::task::Tasks as _;
@@ -517,5 +518,22 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
     assert_eq!(since(&desk)?, (vec![first], 2), "a word is no offer");
     offer(&desk, &["dev-new", "dev-row", "dev-two"])?;
     assert_eq!(since(&desk)?, (vec![later], 3));
+    Ok(())
+}
+
+/// Breaks: name the row again to the member who just gave it back; or keep it from everybody else.
+#[test]
+fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[("F", "free (developer)", "any", "open")])?;
+    let mut co = desk.co("dev-row");
+    co.take(desk.id(), "F")?;
+    co.leave(
+        desk.id(),
+        "F",
+        Leaving::back("Another row comes first.".to_owned(), None)?,
+    )?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
     Ok(())
 }

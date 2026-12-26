@@ -1,14 +1,15 @@
 //! The reviewers' calls: who hears that a seat of a request is open, who gets it, how long they have it alone, and what
 //! an author is told who asks a reviewer by hand.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Fix, Group, PrMends, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits,
-    StaffRow, Tags, Trigger, Verdict, WATCHER,
+    Body, Build, Config, Decision, Fix, Group, Left, PrMends, PrRow, PrSettled, PrState, Presence, Refusal,
+    StaffLimits, StaffRow, Tags, Trigger, Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
 use co_fixtures::settings::{configured, settings};
@@ -794,6 +795,33 @@ fn who_works_on_the_requests_row_is_not_called_for_it() {
     let help = format!("Which test shows the menu of {URL}?");
     assert_eq!(seats.by_hand("dry-peer", &help, Kind::Ask), None);
     assert!(seats.by_hand("dry-second", &help, Kind::Ask).is_some());
+}
+
+/// Breaks: pass over the author of now alone, in the calls or in a take.
+#[test]
+fn who_wrote_a_part_of_a_request_holds_no_review_seat_of_it() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let left = Left {
+        name: "dry-developer".to_owned(),
+        row: "Menu".to_owned(),
+        waits: Vec::new(),
+        branch: None,
+        done: String::new(),
+        left: String::new(),
+        tried: String::new(),
+        known: String::new(),
+        changes: String::new(),
+        because: None,
+        back: Some("Another row comes first.".to_owned()),
+        handed_on: BTreeMap::from([(pull(URL), "dry-peer".to_owned())]),
+    };
+    seats.write(AUTHOR, left);
+    seats.write(FIRST, linked(URL));
+    seats.is(AUTHOR, "developer", Presence::Idle);
+    assert_eq!(seats.called(), [SECOND, LEAD]);
+    assert!(seats.take(AUTHOR, Some(URL)).is_err());
+    assert!(seats.take(SECOND, Some(URL)).is_ok());
 }
 
 /// Break: ask the lead about its own request; or leave its seat to nobody.

@@ -48,15 +48,17 @@ impl HeadFiles for HeadCheck<'_> {
         };
         let merged = self.found(&tree).map_err(unchecked)?;
         if merged.wrong().is_empty() {
-            return Ok(Files::Pass(None));
+            return Ok(Files::Clean(format!(
+                "`co settings check` passes at the merge with main {main}"
+            )));
         }
         let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
         let had = before.listed(before.wrong());
         let new = merged.beyond(&before);
         if new.is_empty() {
-            return Ok(Files::Pass(Some(format!(
+            return Ok(Files::Pass(format!(
                 "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
-            ))));
+            )));
         }
         let new = merged.listed(new);
         let had = match before.wrong().is_empty() {

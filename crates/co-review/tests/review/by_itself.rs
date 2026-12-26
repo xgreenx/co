@@ -24,6 +24,8 @@ use crate::fixture::{Checks, Desk, LATER, Outcome, RUN, Told};
 use crate::merge::github;
 
 /// When the head was made, and a moment on each side of it.
+/// The line a passed check of the merge's files tells.
+const PASSES: &str = "`co settings check` passes at the merge with main 0123abc";
 const MADE: &str = "2026-12-17T09:00:00+00:00";
 const BEFORE: &str = "2026-12-17T08:00:00+00:00";
 const SINCE: &str = "2026-12-17T09:30:00+00:00";
@@ -126,7 +128,7 @@ impl Complete {
             github,
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
             mains,
-            files: Checks::telling(Ok(Files::Pass(None))),
+            files: Checks::telling(Ok(Files::Clean(PASSES.to_owned()))),
             own: false,
         };
         for workflow in ["ci.yml", "macos.yml"] {
@@ -920,7 +922,7 @@ fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
         return Err("faulty files keep it".into());
     };
     assert!(why.concat().contains("unknown field `later`"), "{why:?}");
-    request.files = Checks::telling(Ok(Files::Pass(None)));
+    request.files = Checks::telling(Ok(Files::Clean(PASSES.to_owned())));
     assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
     assert_eq!(request.files.asked.get(), 1);
     request.changes("Cargo.lock");
@@ -930,12 +932,16 @@ fn faulty_files_keep_a_request_until_the_check_takes_them() -> Outcome {
 }
 
 /// Breaks: count a check that was not made as passed, whether it can't run or knows nothing of the repository; let it
-/// stand beside a check that GitHub requires; or pass over a job that runs all the same, or a branch whose jobs are named.
+/// stand beside a check that GitHub requires; pass over a job that runs all the same, or a branch whose jobs are named;
+/// or merge without the line that tells of the pass.
 #[test]
 fn the_settings_check_stands_where_github_requires_none() -> Outcome {
-    let passes = || Complete::unchecked(Ok(Files::Pass(None)));
+    let passes = || Complete::unchecked(Ok(Files::Clean(PASSES.to_owned())));
     let request = passes()?;
-    assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
+    let Standing::Merges(merges) = request.found()?.standing() else {
+        return Err("a passed check alone merges it".into());
+    };
+    assert_eq!(merges.checked.as_deref(), Some(PASSES));
     assert_eq!(request.files.asked.get(), 1);
     assert_eq!(
         Complete::unchecked(Ok(Files::Faulty("a stale command".to_owned())))?.leaves()?,
