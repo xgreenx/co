@@ -25,6 +25,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     ops::RangeInclusive,
     sync::LazyLock,
 };
@@ -69,10 +70,41 @@ const REGISTERS: &[&str] = &[
     "register_method",
     "register_subscription",
 ];
+/// The words by which an entry point is known, each once.
+pub(crate) struct Words<'w>(Vec<&'w str>);
+
+impl<'w> Words<'w> {
+    /// How many of them are told; the others are counted.
+    const TOLD: usize = 3;
+
+    pub(crate) fn of(all: impl IntoIterator<Item = &'w str>) -> Words<'w> {
+        let mut words = Vec::new();
+        for word in all {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        Words(words)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Display for Words<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (told, more) = self.0.split_at(self.0.len().min(Words::TOLD));
+        f.write_str(&told.join(", "))?;
+        match more.len() {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
 /// The packages that hold clap's builder.
 const CLAP: [&str; 2] = ["clap", "clap_builder"];
-/// How many options the name of the function that builds them tells.
-const TOLD: usize = 3;
 /// The traits by which a library hands on a message, an event or a request.
 const HANDLERS: [&str; 4] = ["EventHandler", "Handler", "MessageHandler", "Service"];
 /// Traits that nearly every type has. Whoever holds the type is told, and that says more than the library that calls them.
@@ -378,18 +410,14 @@ impl<'s> Doors<'_, '_, 's> {
                 .get(number as usize)
                 .filter(|item| !item.test)?;
             let program = program(&item.at.file, self.items.symbol(number)?.package);
-            let first = options.iter().take(TOLD).copied().collect::<Vec<_>>();
-            let more = match options.len().saturating_sub(TOLD) {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
+            let words = Words::of(options.iter().copied());
             Some(Door {
                 item: number,
                 kind: Kind::Command,
                 // A program may name each by a constant.
-                name: match first.is_empty() {
+                name: match words.is_empty() {
                     true => format!("{program} with options"),
-                    false => format!("{program} with {}{more}", first.join(", ")),
+                    false => format!("{program} with {words}"),
                 },
                 tested: self.items.is_tested(number)
                     || options
