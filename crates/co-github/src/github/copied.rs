@@ -118,7 +118,6 @@ impl FileDiff {
         Some(FileDiff {
             filename,
             status: match (status, is) {
-                ("changed", mode) => format!("changed to {mode}"),
                 (_, mode) if !same_mode => format!("changed to {mode}"),
                 ("added", mode) if mode != PLAIN => format!("added as {mode}"),
                 _ => status.to_owned(),
