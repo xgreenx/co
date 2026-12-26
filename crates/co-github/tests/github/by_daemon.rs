@@ -254,6 +254,7 @@ fn full() -> FakeGitHub {
             draft: true,
             opened: at(),
             branch: "b/c".to_owned(),
+            base: "main".to_owned(),
             fork: false,
             lines: 5,
             files: vec!["src/a.rs".to_owned()],
