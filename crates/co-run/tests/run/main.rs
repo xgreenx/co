@@ -1791,3 +1791,18 @@ fn a_lost_last_number_gives_no_number_twice() {
         assert_eq!(machine.ended(next), State::Ended(End::Passed));
     }
 }
+
+/// Break: end with the system's words alone, which name no program and no PATH.
+#[test]
+fn a_program_that_is_not_on_the_path_is_named_where_its_run_ends() {
+    let machine = Machine::new();
+    let id = machine.add(machine.what(&["a-program-nobody-has", "test"]));
+    let State::Ended(End::Unstarted(why)) = machine.ended(id) else {
+        panic!("not run");
+    };
+    assert!(
+        why.starts_with("`a-program-nobody-has` is not on the daemon's PATH, "),
+        "{why}"
+    );
+    assert!(why.contains("/usr/bin"), "{why}");
+}

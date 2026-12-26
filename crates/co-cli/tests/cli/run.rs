@@ -358,6 +358,7 @@ fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
             said.contains(&format!("does not start `{}`", command.join(" "))),
             "{said}"
         );
+        assert!(said.contains("`programs` of `build/lanes.toml`"), "{said}");
     }
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
 }

@@ -491,7 +491,8 @@ impl Lanes {
         let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
         let asked = command.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
         Err(Refusal::new(format!(
-            "the queue does not start `{asked}`; it starts: {}",
+            "the queue does not start `{asked}`; it starts: {}. A program of the company's own starts once `programs` of \
+             `build/{FILE}` names it",
             known.join(", ")
         )))
     }

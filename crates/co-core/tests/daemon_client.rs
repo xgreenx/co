@@ -694,3 +694,30 @@ fn a_socket_whose_folder_no_daemon_made_is_not_running_at_once() {
     let took = started.elapsed();
     assert!(took < LONG, "{took:?}");
 }
+
+/// A call that waits for a daemon to start says so after a few seconds, and once. Break: wait without a word, as a
+/// newcomer's first command did for a minute; or say it at each wake.
+#[test]
+fn a_call_that_waits_for_a_daemon_says_so_within_seconds() {
+    let fake = Fake::new();
+    fake.stopped();
+    if std::env::var_os("CO_DAEMON_TEST_WAIT").is_some() {
+        let socket = Socket::at(fake.path.clone())
+            .expect("a short path")
+            .restarting_within(Duration::from_secs(5));
+        let unanswered = ask::<Echo>(&socket, &said("hi"), LONG).expect_err("no daemon");
+        assert!(matches!(unanswered, Unanswered::NotRunning), "{unanswered:?}");
+        return;
+    }
+    let started = Instant::now();
+    let ran = Command::new(std::env::current_exe().expect("this test"))
+        .args(["--exact", "a_call_that_waits_for_a_daemon_says_so_within_seconds", "--quiet"])
+        .env("CO_DAEMON_TEST_WAIT", "1")
+        .output()
+        .expect("the child runs");
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+    assert!(started.elapsed() >= Duration::from_secs(5), "{:?}", started.elapsed());
+    let said = String::from_utf8(ran.stderr).expect("words");
+    assert_eq!(said.matches("co: no co daemon answers in ").count(), 1, "{said}");
+    assert!(said.contains(" s more for one to start. launchd starts the company"), "{said}");
+}

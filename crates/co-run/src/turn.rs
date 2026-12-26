@@ -1,6 +1,8 @@
 //! A run's own process: it waits for its turn, runs its command and records how that ended.
 
 use std::collections::BTreeSet;
+use std::env;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::mem;
@@ -491,11 +493,22 @@ impl Turn {
             command.stdout(Stdio::piped());
         }
         let started = command.stdin(build).spawn();
+        let program = command.get_program().to_string_lossy().into_owned();
+        // The PATH the program was looked for on: the one the command sets, or the daemon's own.
+        let path = command
+            .get_envs()
+            .find_map(|(key, value)| (key == "PATH").then_some(value).flatten().map(OsStr::to_os_string))
+            .or_else(|| env::var_os("PATH"))
+            .unwrap_or_default();
         // It holds the build lock as its standard input.
         drop(command);
         let mut child = match started {
             Ok(child) => child,
-            Err(error) => return End::Unstarted(error.to_string()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let path = path.to_string_lossy();
+                return End::Unstarted(format!("`{program}` is not on the daemon's PATH, {path}"));
+            }
+            Err(error) => return End::Unstarted(format!("`{program}` did not start: {error}")),
         };
         let said = child.stdout.take().map(|said| {
             let (runs, entry) = (self.runs.clone(), self.entry.clone());
