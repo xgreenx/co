@@ -727,12 +727,9 @@ impl Look {
 impl<O: Offering> Duty for Resolved<O> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "resolved";
+    const EVERY: Duration = PACE;
     type Told = ResolvedTold;
     type Error = ResolvedError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(PlanNews {

@@ -15,12 +15,17 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::StoreId;
-use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
+use co_core::{Clock, ConfigError, Home, MANAGER, Refusal, TEAM_LEAD};
+use co_github::GitHubError;
+use co_ledger::LogError;
 use co_messages::envelope::MessageId;
+use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_run::RunsError;
 use co_store::roster::RosterError;
-use co_store::store::ReadStore;
+use co_store::store::{ReadStore, StoreError};
+use co_store::task::LoadError;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
 use jiff::Timestamp;
@@ -124,14 +129,33 @@ pub trait Duty: Send + 'static {
     /// The duty's name: its key in the daemon's told record and in its log lines.
     const NAME: &'static str;
 
+    /// The longest the duty goes without a pass.
+    const EVERY: Duration;
+
+    /// The shortest wait for [`Duty::next`]: a moment that is past already, as after a pass that failed, brings no pass
+    /// upon pass.
+    const PAUSE: Duration = Duration::from_secs(1);
+
     /// What the duty keeps between passes; a duty with no record yet starts from its default.
     type Told: Serialize + DeserializeOwned + Default + Clone + PartialEq + Send;
 
     /// Why a pass failed.
     type Error: Error;
 
-    /// How long after a pass that ends at `now` the next one runs.
-    fn every(&self, now: Timestamp) -> Duration;
+    /// The moment the duty has something to look at again, after a pass that ends at `now`; none where only
+    /// [`Duty::EVERY`] says it.
+    fn next(&self, _now: Timestamp) -> Option<Timestamp> {
+        None
+    }
+
+    /// How long after a pass that ends at `now` the next one runs: until [`Duty::next`], within [`Duty::PAUSE`] and
+    /// [`Duty::EVERY`]. The same for each duty, which says those three alone.
+    fn every(&self, now: Timestamp) -> Duration {
+        self.next(now).map_or(Self::EVERY, |next| {
+            let left = Duration::try_from(next.duration_since(now)).unwrap_or_default();
+            left.max(Self::PAUSE).min(Self::EVERY)
+        })
+    }
 
     /// The files and folders a change of which brings the next pass at once; none for a duty its pace alone runs.
     fn follows(&self) -> Vec<PathBuf> {
@@ -151,6 +175,41 @@ pub trait Duty: Send + 'static {
     fn tried(&self) -> &[Tried] {
         &[]
     }
+}
+
+/// Why a pass stopped, for a duty that adds no words of its own to what its sources say.
+#[derive(Debug, thiserror::Error)]
+pub enum PassError {
+    /// The staff, a plan or the questions did not read, or a move was refused.
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    /// GitHub did not answer.
+    #[error(transparent)]
+    GitHub(#[from] GitHubError),
+    /// A message's move was not logged.
+    #[error(transparent)]
+    Notice(#[from] NoticeError),
+    /// The store did not read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The roster did not read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// A log of the ledger did not read.
+    #[error(transparent)]
+    Log(#[from] LogError),
+    /// A task did not read.
+    #[error(transparent)]
+    Task(#[from] LoadError),
+    /// The messages did not read.
+    #[error(transparent)]
+    Messages(#[from] MailroomError),
+    /// The queue of runs did not read.
+    #[error(transparent)]
+    Runs(#[from] RunsError),
+    /// A settings file did not read.
+    #[error(transparent)]
+    Settings(#[from] ConfigError),
 }
 
 /// A source that tells a duty of a change no file shows.

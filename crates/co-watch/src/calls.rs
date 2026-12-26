@@ -12,13 +12,13 @@ use std::time::Duration;
 use std::{fmt, io};
 
 use co_core::{
-    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Refusal, Sha,
+    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, Sha,
     ShortSha as _, StaffRow, TEAM_LEAD,
 };
 use co_github::{Carry, CarryError, FileDiff, GitHub, GitHubError, KeptCarry, Measured};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_messages::msg::notices::WatcherSends;
 use co_store::index::Index;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, Standing};
@@ -27,12 +27,11 @@ use co_store::task::{Cast, OwnChecks, Task, TaskFile, Tasks as _, Turn};
 use co_store::{OwnerCell, Plan};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 pub use board::{CallBoard, CallNews, CalledSends, CallsRoute, Followed, OpenSeat};
 
 use self::board::Moved;
-use crate::duty::{Duty, News, STORE_REST, Tell};
+use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 use crate::recalls::{Push, Pushes, Reader as PushReader};
 use crate::unbegun::Attendance;
 
@@ -133,20 +132,6 @@ impl Call {
     fn read_on(&self, now: Timestamp) -> bool {
         !self.nobody && self.closed.is_none_or(|closed| now < Call::until(closed))
     }
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum CallsError {
-    /// The tasks, the roster or who is at work did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-    /// An ask was not taken back.
-    #[error(transparent)]
-    Taking(#[from] NoticeError),
 }
 
 /// A seat that no verdict fills at the newest commit.
@@ -739,20 +724,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
 impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "calls";
+    const EVERY: Duration = EVERY;
+    const PAUSE: Duration = PAUSE;
     type Told = CallsTold;
-    type Error = CallsError;
+    type Error = PassError;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.looked.next.map_or(EVERY, |next| {
-            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.clamp(PAUSE, EVERY))
-        })
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.looked.next
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Moved::of(self.news.clone()))))
     }
 
-    fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, CallsError> {
+    fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));

@@ -725,12 +725,9 @@ impl OldRehearsals {
 
 impl Duty for OldRehearsals {
     const NAME: &'static str = "old-rehearsals";
+    const EVERY: Duration = Duration::from_secs(60 * 60);
     type Told = ();
     type Error = io::Error;
-
-    fn every(&self, _now: Timestamp) -> Duration {
-        Duration::from_secs(60 * 60)
-    }
 
     fn pass(&mut self, _told: &mut (), now: Timestamp) -> io::Result<Vec<Tell>> {
         let now = SystemTime::from(now);

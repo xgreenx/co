@@ -4,36 +4,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
 
-use co_core::{ConfigError, Refusal};
 use co_ledger::gripes::Minutes;
 use co_ledger::times::Times;
 use co_run::{Entry, Runs, RunsError};
-use co_store::roster::RosterError;
-use co_store::store::{ReadStore, StoreError};
+use co_store::store::ReadStore;
 use co_store::task::{Beside, Clock, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Points};
 use jiff::{SignedDuration, Timestamp};
-use thiserror::Error;
 
-/// Why the rows were not counted.
-#[derive(Debug, Error)]
-pub enum CountError {
-    /// The table of times did not read.
-    #[error(transparent)]
-    Times(#[from] ConfigError),
-    /// The tasks or a plan did not read.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
-    /// The open questions did not read.
-    #[error(transparent)]
-    Questions(#[from] Refusal),
-    /// The queue of runs did not read.
-    #[error(transparent)]
-    Runs(#[from] RunsError),
-}
+use crate::duty::PassError;
 
 /// The waits of a row's runs for their turns.
 pub(crate) trait RowTurns {
@@ -88,7 +67,7 @@ impl RowTimes {
         runs: &Runs,
         times: Option<Times>,
         week: &Range<Timestamp>,
-    ) -> Result<RowTimes, CountError> {
+    ) -> Result<RowTimes, PassError> {
         let mut rows: BTreeMap<Option<Points>, Vec<Took>> = BTreeMap::new();
         let roster = store.roster()?;
         let tasks = store.tasks()?.tasks;

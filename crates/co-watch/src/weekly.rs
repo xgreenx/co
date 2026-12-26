@@ -23,8 +23,8 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
-use crate::rowtimes::{CountError, RowTimes};
+use crate::duty::{Duty, PassError, Tell};
+use crate::rowtimes::RowTimes;
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
@@ -126,7 +126,7 @@ impl WeeklyRuns {
 
     /// The rows that ended from `since` until `due`, as a paragraph too.
     fn times(&self, since: Timestamp, due: Timestamp) -> String {
-        let times = || -> Result<RowTimes, CountError> {
+        let times = || -> Result<RowTimes, PassError> {
             RowTimes::of(&self.store, &self.runs, Times::of(&self.build)?, &(since..due))
         };
         match times() {
@@ -200,16 +200,14 @@ pub struct WeeklyTold {
 
 impl Duty for WeeklyRuns {
     const NAME: &'static str = "weekly";
+    const EVERY: Duration = WEEK;
     type Told = WeeklyTold;
     type Error = WeeklyError;
 
     /// Until the next due time of any role.
-    fn every(&self, now: Timestamp) -> Duration {
-        let left = |every: &Every| {
-            let since = Duration::try_from(now.duration_since(every.last(now).ok()?)).ok()?;
-            WEEK.checked_sub(since)
-        };
-        self.schedules.values().filter_map(left).min().unwrap_or(WEEK)
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let next = |every: &Every| Some(every.last(now).ok()? + WEEK);
+        self.schedules.values().filter_map(next).min()
     }
 
     fn pass(&mut self, told: &mut WeeklyTold, now: Timestamp) -> Result<Vec<Tell>, WeeklyError> {

@@ -65,12 +65,9 @@ pub struct ToollessTold(BTreeMap<String, BTreeMap<String, bool>>);
 
 impl<S: Staffed + Send + 'static, G: Given + Send + 'static> Duty for Toolless<S, G> {
     const NAME: &'static str = "toolless";
+    const EVERY: Duration = EVERY;
     type Told = ToollessTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     /// A transcript that does not read, and one that lists no tools yet, leave what the pass before knew.
     fn pass(&mut self, told: &mut ToollessTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
