@@ -191,6 +191,11 @@ impl Send {
         if self.notice { Kind::Notice } else { Kind::Ask }
     }
 
+    /// Whether it asks something new, no answer and no merge line.
+    pub(crate) fn asks_anew(&self) -> bool {
+        !self.notice && self.re.is_none() && self.merge.is_none()
+    }
+
     /// Runs it, to the exit code it ends with.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let text = self.body_file.read()?;

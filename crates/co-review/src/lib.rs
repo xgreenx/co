@@ -68,6 +68,7 @@ pub mod push;
 pub mod scope;
 pub mod sets;
 pub mod settled;
+pub mod shape;
 pub mod split;
 pub mod state;
 pub mod step;

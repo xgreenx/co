@@ -43,6 +43,7 @@ use crate::{
         Own,
         OwnAnswered,
         RowBody,
+        bonded::Sides,
     },
     company::{
         Company,
@@ -215,7 +216,9 @@ impl Company<'_, Store> {
             });
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
-        let put = uses.unwrap_or_default()
+        let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
+        let put = design
+            + &uses.unwrap_or_default()
             + &calls
             + &questions.listed(&asked)
             + &traces.unwrap_or_default();
@@ -450,7 +453,7 @@ impl Company<'_, Store> {
         if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
             return Ok(None);
         }
-        self.ask(texts, questions)?;
+        self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
         let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,

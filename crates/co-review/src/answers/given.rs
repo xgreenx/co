@@ -9,6 +9,8 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
+//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared.
+//!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
 //!
 //! A reviewer's own answers to the questions of its role stand beside them, with the number of the finding one led to:
@@ -268,6 +270,7 @@ struct Fields {
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
+    compared: Option<Line>,
     held: Option<bool>,
     finding: Option<usize>,
     mended: Option<Named>,
@@ -298,7 +301,14 @@ impl TryFrom<Fields> for Entry {
     type Error = String;
 
     fn try_from(fields: Fields) -> Result<Entry, String> {
-        let says = match (fields.shown, fields.cannot, fields.held, fields.finding) {
+        if (fields.set == SetName::bonds()) != fields.compared.is_some() {
+            return Err(
+                "an entry of `bonds` holds `compared`, what you compared in words, and no other does"
+                    .to_owned(),
+            );
+        }
+        let words = fields.cannot.or(fields.compared);
+        let says = match (fields.shown, words, fields.held, fields.finding) {
             (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
             (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
             (None, None, Some(true), None) => Says::Judgement(Judgement::Held),
