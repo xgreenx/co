@@ -61,7 +61,7 @@ impl Said {
         let from = from.timestamp();
         let to = match self.time {
             Some(_) => Some(from),
-            None => from.checked_add(SignedDuration::from_hours(24)).ok(),
+            None => self.end(),
         };
         from <= end && to.is_none_or(|to| to > start)
     }
