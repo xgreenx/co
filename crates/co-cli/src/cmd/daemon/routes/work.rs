@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
+use co_review::free::FreeRoute;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::crowded::CrowdRoute;
@@ -14,6 +15,7 @@ use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::copies::CopyUse;
+use crate::cmd::daemon::free::Free;
 use crate::cmd::daemon::fresh::Freshness;
 use crate::cmd::daemon::moving::Moving;
 use crate::cmd::daemon::news::News;
@@ -46,6 +48,7 @@ impl Common<'_> {
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
+        let free = Free { looks: looks() };
         let states = States {
             looks: looks(),
             standings: Arc::clone(&self.standings),
@@ -92,6 +95,7 @@ impl Common<'_> {
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),

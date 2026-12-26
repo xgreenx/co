@@ -145,11 +145,15 @@ impl Command for SettingsArgs {
                 if let Some(idle) = parts.idle(&lock).map_err(|e| refused(&e))? {
                     writeln!(io::stderr(), "co settings lay: {idle}").ok();
                 }
+                let gone = parts.gone(&lock).map_err(|e| refused(&e))?;
+                for gone in &gone {
+                    writeln!(io::stderr(), "co settings lay: {gone}").ok();
+                }
                 let gaps = Gaps::of(ctx, Some(&lock), &parts)?;
                 for line in gaps.lines() {
                     writeln!(io::stderr(), "co settings lay: {line}").ok();
                 }
-                return Ok(match gaps.is_empty() {
+                return Ok(match gaps.is_empty() && gone.is_empty() {
                     true => ExitCode::SUCCESS,
                     false => ExitCode::FAILURE,
                 });

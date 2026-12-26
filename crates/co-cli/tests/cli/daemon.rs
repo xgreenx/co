@@ -32,8 +32,8 @@ use co_cli::unwound::Unwound;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
-    At, Build, CLAUDE_CHILD, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, Presence, StaffList, StaffRow,
-    SystemClock, Way,
+    At, Body, Build, CLAUDE_CHILD, CompanySession, Config, Env, Finished, Home, HookRoom, Pid, PrLinked, PrSettled,
+    PrState, Presence, StaffList, StaffRow, SystemClock, Way,
 };
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
@@ -1848,6 +1848,64 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
     let list: StaffList = serde_json::from_str(&listed.out)?;
     let woken: Vec<_> = list.staff.iter().filter(|row| row.woke.is_some()).collect();
     assert_eq!(woken.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["dev-2"]);
+    Ok(())
+}
+
+/// `co take` without words through a real daemon, which reads the plan as `co plan` committed it. Breaks: no `rows.free`
+/// handler; answer for the daemon's own session, and nobody is a standing member; list by the task alone, and the manager
+/// reads the developer's row; print the free rows alone, and nobody hears of a merged pull request to read.
+#[test]
+fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_requests_to_read()
+-> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let (store, build) = (lab.store.store(), Build::compiled());
+    let routing = Config::load(&build)?.routing;
+    let author = session("local_dev");
+    let opens = Writer {
+        session: &author,
+        routing: &routing,
+        carry: &mut NoCarry,
+    };
+    let task = store
+        .write(|write| write.create("The oven", &[REPO.into()], opens, &build))?
+        .id;
+    let linked = PrLinked {
+        url: pull(URL),
+        author: String::new(),
+    };
+    let merged = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    for body in [Body::from(linked), Body::from(merged)] {
+        let writes = Writer {
+            session: &author,
+            routing: &routing,
+            carry: &mut NoCarry,
+        };
+        store.append(&task, |_| Ok::<_, LoadError>(body), writes, None)?;
+    }
+    let plan = "| row | owner | files | after | state | points |\n|---|---|---|---|---|---|\n\
+                | Oven. bake it | free (developer) | docs/flow.md | any | open | 1 |\n";
+    fs::write(lab.store.root().join(&task).join("plan.md"), plan)?;
+    lab.store.git(&["add", "-A"]);
+    lab.store.git(&["commit", "-q", "-m", &format!("{task}: plan.md")]);
+    // A committed plan is read through the checkout that the store is a work tree of.
+    fs::write(lab.store.outside().join(".git"), "gitdir: tasks/.git\n")?;
+    let serving = lab.serving_by_home();
+    let developer = lab.run(&["take"]);
+    let manager = lab.run_as("local_boss", &["take"]);
+    serving.crash();
+    let read = format!("\n- `co pr diff {URL}`, then `co verdict {task} {URL} --findings <file> --sha ");
+    let free =
+        format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it\nOr read one");
+    for (ran, free) in [
+        (developer, free.as_str()),
+        (manager, "No row is free for you now.\nOr read one"),
+    ] {
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+        assert!(ran.out.starts_with(free) && ran.out.contains(&read), "{}", ran.out);
+    }
     Ok(())
 }
 

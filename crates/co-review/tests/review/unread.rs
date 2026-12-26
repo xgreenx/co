@@ -72,10 +72,10 @@ fn a_merged_request_is_offered_to_those_who_had_no_part_in_it() -> Outcome {
     let roster = Roster::of(desk.store())?;
     let co = desk.co("dev-c");
     assert_eq!(
-        co.unread_merges(co.standing(&roster)?)?.to_string(),
+        co.can_take(co.standing(&roster)?)?.to_string(),
         format!(
-            "Or read one of these merged pull requests, which nobody has read since the merge:\n- `co pr diff {ONE}`, then \
-             `co verdict {} {ONE} --findings <file> --sha {HEAD}`",
+            "No row is free for you now.\nOr read one of these merged pull requests, which nobody has read since the merge:\n- `co pr diff {ONE}`, then \
+             `co verdict {} {ONE} --findings <file> --sha {HEAD}`\n",
             desk.task
         )
     );
