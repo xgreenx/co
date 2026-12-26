@@ -318,6 +318,13 @@ pub struct Left {
     /// Why `co` gave the row back, its member's name before it; none where the member let go of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,
+    /// Why its member gave the row back as it is; none for one that waits for an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
+    /// That member's open requests for the row, each with the name of the member asked first to go on with it; they go
+    /// with the row to whoever takes it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub handed_on: BTreeMap<PullRequestRef, String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.
@@ -614,6 +621,15 @@ pub struct PrRowLeft {
     pub url: PullRequestRef,
     /// The row's id.
     pub row: String,
+}
+
+/// A linked PR that repairs a merged one, for whose rows it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrMends {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The link of the merged one.
+    pub mends: PullRequestRef,
 }
 
 /// The GitHub login of someone outside the company who opened a linked PR, read from GitHub for a link that recorded
@@ -1045,6 +1061,7 @@ struct Head {
 struct Named {
     url: Option<String>,
     until: Option<String>,
+    mends: Option<String>,
     subject: Option<String>,
     sha: Option<String>,
     base_sha: Option<String>,
@@ -1070,6 +1087,7 @@ impl Named {
                 names_no::<PullRequestRef>(&named.url)
             }
             "held" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.until),
+            "pr-mends" => names_no::<PullRequestRef>(&named.url) || names_no::<PullRequestRef>(&named.mends),
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
             "merged" => names_no::<PullRequestRef>(&named.subject) || names_no::<Sha>(&named.sha),
@@ -1156,6 +1174,7 @@ bodies! {
     PrLinked => "pr",
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
+    PrMends => "pr-mends",
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",

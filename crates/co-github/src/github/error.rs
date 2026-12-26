@@ -175,6 +175,9 @@ pub enum GitHubError {
     /// The failure of an earlier read that this one would repeat.
     #[error(transparent)]
     Kept(Arc<GitHubError>),
+    /// co's daemon, which reads it for the commands, did not tell it.
+    #[error("co's daemon did not tell it: {0}")]
+    Untold(String),
 }
 
 impl GitHubError {
@@ -184,7 +187,11 @@ impl GitHubError {
         match self {
             Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
-            Self::Run { .. } | Self::Connection { .. } | Self::Limited { .. } | Self::Paused { .. } => false,
+            Self::Run { .. }
+            | Self::Connection { .. }
+            | Self::Limited { .. }
+            | Self::Paused { .. }
+            | Self::Untold(_) => false,
             _ => true,
         }
     }

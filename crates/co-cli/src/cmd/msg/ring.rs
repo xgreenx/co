@@ -18,10 +18,12 @@ use co_core::{
     Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, MANAGER, Pid, Presence, Refusal, SessionRecord,
     SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
 };
+use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::members::{KeptStaff, Members};
 use co_messages::question::RaisedRoute;
-use co_review::fresh::FreshStart;
+use co_review::fresh::{FreshStart, Tells};
 use co_review::fresh_reviews::FreshReviews;
+use co_review::holds::TellsStages;
 use co_session::conversation::Reads;
 use co_session::cuts;
 use co_session::session::SessionId;
@@ -99,6 +101,7 @@ impl Ring {
             allowance: routing.allowance,
             work: home.work(),
             questions: Box::new(Asked(daemon.clone())),
+            stages: Box::new(Asked(daemon.clone())),
         };
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -161,15 +164,26 @@ pub struct Company {
     pub work: PathBuf,
     /// The questions that rows wait for.
     pub questions: Box<dyn TellsQuestions + Send + Sync>,
+    /// How far the open rows are.
+    pub stages: Box<dyn TellsStages + Send + Sync>,
 }
 
-/// The questions as the daemon at the socket tells them.
+/// The questions and the stages as the daemon at the socket tells them.
 struct Asked(Arc<Socket>);
 
 impl TellsQuestions for Asked {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let asked = ask::<RaisedRoute>(&*self.0, &tasks.to_vec(), ANSWER);
         asked.map_err(|error| Refusal::new(format!("the open questions did not read: {error}")))
+    }
+}
+
+impl TellsStages for Asked {
+    fn stages(&self) -> Option<Stages> {
+        let asked = ask::<StagesRoute>(&*self.0, &stages::Ask { task: None }, ANSWER);
+        asked
+            .inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: how far the rows are did not read"))
+            .ok()
     }
 }
 
@@ -223,6 +237,7 @@ impl Read<'_> {
             store,
             work,
             questions,
+            stages,
             allowance,
             fresh_start: served,
             fresh_reviews: reviews,
@@ -233,7 +248,11 @@ impl Read<'_> {
             roster,
             reviews: reviews.as_ref(),
         };
-        let due = fresh.due(store, &**questions, *allowance, work);
+        let tells = Tells {
+            questions: &**questions,
+            stages: &**stages,
+        };
+        let due = fresh.due(store, tells, *allowance, work);
         due.inspect_err(|error| tracing::warn!(%error, "co_cli::cmd::msg::ring: who begins anew did not read"))
             .unwrap_or_default()
             .into_iter()

@@ -27,6 +27,8 @@ pub mod logs;
 #[cfg(feature = "test-helpers")]
 mod names;
 #[cfg(feature = "test-helpers")]
+pub mod orders;
+#[cfg(feature = "test-helpers")]
 mod prepared;
 #[cfg(feature = "test-helpers")]
 mod program;

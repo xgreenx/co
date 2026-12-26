@@ -95,15 +95,15 @@ use cmd::{
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, Pid, Proc, Refusal, RoleSettings, SessionRecords, SettingsReader, System,
-    SystemClock,
+    Build, Clock, Config, EachWay, Env, Home, MANAGER, Pid, Proc, Refusal, RoleSettings, SessionRecords,
+    SettingsReader, System, SystemClock, TEAM_LEAD,
 };
 use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
-use co_store::roster::{Directory, Member, Roster, Session};
+use co_store::roster::{Directory, Member, Roster, Session, SessionError};
 use co_store::store::{LiveStore, ReadStore, Store};
 use co_sys::Used;
 use co_watch::costs::Ran;
@@ -658,6 +658,23 @@ impl<'a> Company<'a> {
             .inspect_err(|error| tracing::warn!(%error, "co: the roster did not read"))
             .ok()?;
         roster.by_session(&session.id).cloned()
+    }
+
+    /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
+    /// `CO_STORE` folder a Claude Code session is neither.
+    pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
+        let session = match Session::of_process(&Company::user_home()?) {
+            Ok(_) if self.copy_folder().is_some() => return Ok(false),
+            Ok(session) => session,
+            Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {
+                Ok(session) => session,
+                Err(_) => return Ok(true),
+            },
+            Err(error) => return Err(Refusal::of(error)),
+        };
+        let roster = Roster::of(&**self.reader()?)?;
+        let member = roster.by_session(&session.id);
+        Ok(member.is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody

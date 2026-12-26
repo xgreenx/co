@@ -1124,6 +1124,43 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
+/// `co playwright` starts Playwright as npx finds it in the project: a test that the queue starts goes into it as `npx
+/// playwright test`, a report opens at once, and the rest is refused. Breaks: start `playwright` from PATH, where the
+/// project keeps none; queue it without npx, which the queue's list names; or start a browser's download at once.
+#[test]
+fn co_playwright_queues_its_tests_and_opens_its_report_at_once() {
+    let (company, case) = Case::scripted("");
+    let lanes = company.at("build/lanes.toml");
+    let settings = fs::read_to_string(&lanes).expect("the settings");
+    let programs = "programs = [\"cargo test\", \"cargo check\"]";
+    assert!(settings.contains(programs), "{settings}");
+    let listed = settings.replacen(programs, "programs = [\"cargo test\", \"npx playwright test\"]", 1);
+    fs::write(&lanes, listed).expect("the settings");
+    let npx = format!("#!/bin/sh\necho \"npx $*\" >> '{}'\n", case.path("journal").display());
+    case.path("bin/npx").script(&npx).expect("a program");
+    let playwright = |args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        command.arg("playwright").args(args).output().expect("co runs")
+    };
+    let queued = playwright(&["test", "--project", "chromium"]);
+    assert!(queued.status.success(), "{}", String::from_utf8_lossy(&queued.stderr));
+    case.ended(1);
+    assert_eq!(case.journal(), "npx playwright test --project chromium\n");
+    let report = playwright(&["show-report"]);
+    assert!(report.status.success(), "{}", String::from_utf8_lossy(&report.stderr));
+    assert_eq!(
+        case.journal(),
+        "npx playwright test --project chromium\nnpx playwright show-report\n"
+    );
+    let download = playwright(&["install", "chromium"]);
+    assert!(!download.status.success());
+    let said = String::from_utf8_lossy(&download.stderr);
+    assert!(
+        said.contains("`npx playwright install chromium` is neither started by the queue nor light"),
+        "{said}"
+    );
+}
+
 /// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
 /// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
 /// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at

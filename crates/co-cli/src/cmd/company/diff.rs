@@ -47,8 +47,8 @@ impl Command for DiffArgs {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-        let co = place.reviewing(&github)?;
-        let acting = || place.judging(place.store(&checked)?, &github);
+        let co = place.showing()?;
+        let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
         ctx.out.print(self.diff(&co, acting, (&github, &source), &cwd)?)?;
         Ok(ExitCode::SUCCESS)

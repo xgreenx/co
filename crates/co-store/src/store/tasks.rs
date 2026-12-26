@@ -186,10 +186,17 @@ impl Tasks for Write<'_> {
         }
     }
 
-    /// The tasks as the store's index keeps them, which looks whether a log changed: nobody else writes one now. Those
-    /// that this write changes are read through it.
+    /// The tasks as the store's index keeps them, looked up once for this write: nobody else writes while the lock
+    /// holds. Those that this write changes are read through it.
     fn tasks(&self) -> Result<Listing, StoreError> {
-        let mut listing = self.store.tasks()?;
+        let index = match self.index.get() {
+            Some(index) => index,
+            None => {
+                let read = self.store.index()?;
+                self.index.get_or_init(|| read)
+            }
+        };
+        let mut listing = index.listing();
         let changed = self.changed_paths().filter_map(|path| path.split('/').next());
         let own: BTreeSet<String> = changed.filter(|name| Task::is_id(name)).map(str::to_owned).collect();
         listing.tasks.retain(|task| !own.contains(&task.id));

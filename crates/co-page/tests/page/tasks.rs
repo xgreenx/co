@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_fixtures::orders::Orders as _;
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
 use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
@@ -56,16 +57,6 @@ impl Page {
 
     pub(crate) fn standing(&self) -> Vec<OpenTask> {
         self.tasks().serve(()).expect("an answer").tasks
-    }
-
-    /// The log of the orders, a line for each of `lines`, which leave out who wrote it and when.
-    pub(crate) fn orders(&self, lines: &[&str]) {
-        let folder = self.home.path().join("tasks/order");
-        fs::create_dir_all(&folder).expect("a folder");
-        let line =
-            |line: &&str| format!(r#"{{"v":1,"at":"2026-12-18T10:00:00+00:00","by":"local_manager",{line}}}"#) + "\n";
-        let lines: String = lines.iter().map(line).collect();
-        fs::write(folder.join("events.jsonl"), lines).expect("the orders");
     }
 
     /// The route over this company.
@@ -419,11 +410,10 @@ fn each_task_and_each_row_says_where_it_stands() {
             .all(|task| !task.new && task.rows.iter().all(|row| !row.new))
     );
 
-    page.orders(&[
-        r#""kind":"tasks","base":0,"keys":["T-0002","T-0001"]"#,
-        r#""kind":"subtasks","base":0,"of":"T-0001","keys":["T-0001/Till","T-0001/Menu","T-0001/Sign"]"#,
-        r#""kind":"set","base":0,"keys":[{"key":"T-0001/Sign","ahead":[]}]"#,
-    ]);
+    let store = page.store();
+    store.order_tasks(&["T-0002", "T-0001"]);
+    store.order_rows("T-0001", &["Till", "Menu", "Sign"]);
+    store.put_first("T-0001", "Sign");
     let standing = page.tasks().serve(()).expect("an answer");
 
     let one: Base = "1".parse().expect("a base");

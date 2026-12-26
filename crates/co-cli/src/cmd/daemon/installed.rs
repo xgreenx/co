@@ -23,7 +23,7 @@ impl Installed {
         let folder = |pid: i32| Process(pid).file()?.parent().map(Path::to_owned);
         let (theirs, own) = (folder(caller.pid), folder(process::id().cast_signed()));
         // Looked at after the program: a pid that another process took since the connect holds another version.
-        let same = !cfg!(target_os = "macos") || Process(caller.pid).version() == Some(caller.pid_version);
+        let same = Process(caller.pid).version() == Some(caller.pid_version);
         if !same || own.is_none() || theirs != own {
             return Err(Refusal::new("this goes to the installed co alone"));
         }

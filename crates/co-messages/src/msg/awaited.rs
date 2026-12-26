@@ -6,8 +6,8 @@ use std::iter;
 use std::sync::Arc;
 use std::time::Instant;
 
-use co_core::details::{Belongs, Details, Draft, DraftError};
-use co_core::{At, DecisionId, MANAGER, OneLine as _, PullRequestRef, Refusal, TooLong};
+use co_core::details::{Belongs, Details, Draft, DraftError, Hold};
+use co_core::{At, DecisionId, MANAGER, MemberName, OneLine as _, PullRequestRef, Refusal, TooLong};
 use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
@@ -22,6 +22,31 @@ use crate::messages::presses::PressedAct;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding, Wake};
 use crate::msg::question::QuestionError;
 use crate::send::Sending;
+
+/// What a draft says stands still until its item ends.
+pub(crate) trait StandsStill {
+    /// The number of each other item.
+    fn held_items(&self) -> impl Iterator<Item = u32>;
+
+    /// Each member.
+    fn held_members(&self) -> impl Iterator<Item = &MemberName>;
+}
+
+impl StandsStill for Draft {
+    fn held_items(&self) -> impl Iterator<Item = u32> {
+        self.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Wait(n) => Some(*n),
+            Hold::Member(_) | Hold::Row { .. } => None,
+        })
+    }
+
+    fn held_members(&self) -> impl Iterator<Item = &MemberName> {
+        self.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Member(name) => Some(name),
+            Hold::Row { .. } | Hold::Wait(_) => None,
+        })
+    }
+}
 
 /// A draft of an item that is no question.
 trait NoQuestion {

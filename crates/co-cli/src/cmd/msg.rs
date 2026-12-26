@@ -92,7 +92,7 @@ impl Command for MsgArgs {
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
                 let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
-                    let mut co = company.reviewing(&github)?;
+                    let mut co = company.reviewing()?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
                 let daemon = desk.daemon()?;
