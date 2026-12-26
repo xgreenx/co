@@ -8,6 +8,7 @@ use std::{
         mpsc::channel,
     },
     thread,
+    time::Duration,
 };
 
 use co_cli::cmd::daemon::{
@@ -193,4 +194,55 @@ fn jobs_that_arrive_during_a_round_are_done_together_in_the_next() {
         *rounds == [1, 2]
     });
     assert!(gathered);
+}
+
+/// Three jobs, all in rounds that began, and a fourth whose round goes on until each of the three has its answer. Mostly
+/// two of them share a round, so one has its answer from the other. Break: let whoever has an answer wait for its turn at a
+/// round.
+#[test]
+fn who_has_an_answer_waits_for_no_later_round() {
+    for _ in 0..20 {
+        let line = Together::<u8, u8>::default();
+        let answers = |jobs: Vec<u8>| jobs.iter().map(|job| job + 10).collect::<Vec<_>>();
+        let (began, begins) = channel();
+        let (left, leaves) = channel();
+        let (sent, comes) = channel();
+        thread::scope(|scope| {
+            let (line, answers) = (&line, &answers);
+            let (first, gone) = (began.clone(), left.clone());
+            scope.spawn(move || {
+                let answer = line.done(1, |jobs| {
+                    first.send(jobs.len()).expect("a listener");
+                    comes.iter().take(2).for_each(drop);
+                    answers(jobs)
+                });
+                assert_eq!(answer, Some(11));
+                gone.send(()).expect("a listener");
+            });
+            let mut begun = begins.recv().expect("the first round");
+            for job in [2, 3] {
+                let (began, left, sent) = (began.clone(), left.clone(), sent.clone());
+                scope.spawn(move || {
+                    sent.send(()).expect("a listener");
+                    let answer = line.done(job, |jobs| {
+                        began.send(jobs.len()).expect("a listener");
+                        answers(jobs)
+                    });
+                    assert_eq!(answer, Some(job + 10));
+                    left.send(()).expect("a listener");
+                });
+            }
+            while begun < 3 {
+                begun += begins.recv().expect("a round");
+            }
+            let last = line.done(4, |jobs| {
+                for _ in 0..3 {
+                    let left = leaves.recv_timeout(Duration::from_secs(20));
+                    left.expect("whoever has an answer leaves");
+                }
+                answers(jobs)
+            });
+            assert_eq!(last, Some(14));
+        });
+    }
 }
