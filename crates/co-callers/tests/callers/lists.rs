@@ -4,7 +4,7 @@ use std::error::Error;
 use std::fs;
 use std::process::{Command, Output};
 
-use co_callers::lists::{COMPILER, ENDING, FOLDER};
+use co_callers::lists::{COMPILER, ENDING, FOLDER, FORM};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -124,7 +124,7 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
     let checked = check(&folder, "0")?;
     assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
     let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
-    assert!(list.starts_with("1\tkinds\tabc\n"), "{list}");
+    assert!(list.starts_with(&format!("{FORM}\tkinds\tabc\n")), "{list}");
     assert!(list.contains("F\tplain\tkinds/src/lib.rs:4\n"), "{list}");
     assert!(
         list.contains("F\t<impl at kinds/src/lib.rs:3:1: 3:9>::sip\tkinds/src/lib.rs:3\n"),

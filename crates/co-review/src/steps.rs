@@ -3,7 +3,7 @@
 use co_core::{At, MANAGER, Refusal, TEAM_LEAD, TaskId};
 use co_store::called::called;
 use co_store::order::Subtask;
-use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, StepList, StepRow, Steps};
+use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, Sight, StepList, StepRow, Steps};
 use co_store::store::Write;
 use co_store::task::Tasks as _;
 use co_store::{Plan, Points, Row, RowState};
@@ -18,6 +18,8 @@ pub struct Stepped {
     pub steps: Steps,
     /// Those that were done and are no longer among them.
     pub lost: Vec<RowStep>,
+    /// Whether the row was done and is open again.
+    pub reopened: bool,
 }
 
 impl Company<'_> {
@@ -26,7 +28,7 @@ impl Company<'_> {
     pub fn write_steps(&mut self, row: &Subtask, given: &GivenSteps) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            let points = self.stepped_row(write, row)?;
+            let points = self.stepped_row(write, row)?.points;
             let lines = self.step_lines(write, row, points, given)?;
             let before = RowSteps::written(&*write, row.task.as_str())?;
             let before = before.of_row(&row.row).cloned().unwrap_or_default();
@@ -34,16 +36,17 @@ impl Company<'_> {
             Ok(Stepped {
                 lost: before.undone_by(&steps).cloned().collect(),
                 steps,
+                reopened: false,
             })
         })
     }
 
     /// Marks the step of `row` that a reader counts as `number` as done, or as open again where not `done`, for the same
-    /// writers.
+    /// writers. A row that is done is open again with the step that says it was seen live: it is done once that was.
     pub fn mark_step(&mut self, row: &Subtask, number: usize, done: bool) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
-            self.stepped_row(write, row)?;
+            let stands = self.stepped_row(write, row)?;
             let steps = RowSteps::of(&*write, row.task.as_str())?;
             let steps = steps.of_row(&row.row).ok_or_else(|| {
                 Refusal::new(format!(
@@ -57,9 +60,11 @@ impl Company<'_> {
                 return Ok(Stepped {
                     steps: steps.clone(),
                     lost: Vec::new(),
+                    reopened: false,
                 });
             }
-            if let Some(shown) = &step.shown {
+            let look = !done && step.text.sight() == Some(Sight::Live);
+            if let Some(shown) = step.shown.as_ref().filter(|_| !look) {
                 return Err(Refusal::new(format!("`co` saw `{shown}`, so `{}` is done", step.text)).into());
             }
             if done && step.text.sight().is_some() && !steps.takes_by_hand(step) {
@@ -76,9 +81,14 @@ impl Company<'_> {
                 true => StepRow::done(at, session, &row.row, &step.text),
                 false => StepRow::reopened(at, session, &row.row, &step.text),
             };
+            let reopened = look && RowState::ended(&stands) == Some(RowState::Done);
+            if reopened {
+                self.write_state(write, &row.task, &stands, "open")?;
+            }
             Ok(Stepped {
                 steps: self.add_steps(write, row, &[line])?,
                 lost: Vec::new(),
+                reopened,
             })
         })
     }
@@ -222,8 +232,8 @@ impl Company<'_> {
         Ok(before.lost_in(&after))
     }
 
-    /// How much work the row `named` is, for whoever may write its steps.
-    fn stepped_row(&self, write: &Write<'_>, named: &Subtask) -> Result<Option<Points>, CompanyError> {
+    /// The row `named`, for whoever may write its steps.
+    fn stepped_row(&self, write: &Write<'_>, named: &Subtask) -> Result<Row, CompanyError> {
         let task = write.load(named.task.as_str())?;
         if !task.open() {
             return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
@@ -240,7 +250,7 @@ impl Company<'_> {
             ))
             .into());
         }
-        Ok(row.points)
+        Ok(row)
     }
 
     fn add_steps(&self, write: &mut Write<'_>, row: &Subtask, lines: &[StepRow]) -> Result<Steps, CompanyError> {

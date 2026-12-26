@@ -2,7 +2,7 @@
 # A row does not bring its pull request, so list its link beside it.
 # `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as
 # `x.example` in `x.example/name` and `name.x.example`.
-# `versions`, which workflow's report tells the versions pinned for testnet and mainnet.
+# `versions`, which workflow's report tells the versions pinned for the two places that images run at.
 # `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`,
 # `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`,
 # `what happens` and `said`.
@@ -49,7 +49,8 @@ reviewer = "eye"
 [orbits]
 now = "This week"
 
-# The check whose runs on main report the versions pinned for testnet and mainnet.
+# The check whose runs on main report the versions pinned for the two places that images run at. `places` names them as
+# the report does, first the one that a new version reaches first; without it they are `testnet` and `mainnet`.
 [versions]
 repository = "acme/deployment"
 workflow = "versions.yml"

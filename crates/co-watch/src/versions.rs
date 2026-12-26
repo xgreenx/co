@@ -1,7 +1,8 @@
-//! `versions.read`: the image versions a repository pins for testnet and mainnet, and how far apart they are, from the
-//! report its own check keeps at each run on `main`. It says what is pinned, not what runs. The report is read at an
+//! `versions.read`: the image versions a repository pins for the two places they run at, and how far apart they are, from
+//! the report its own check keeps at each run on `main`. It says what is pinned, not what runs. The report is read at an
 //! ask, once the last look is [`PERIOD`] old; a look that fails leaves the last report standing, with the reason. Each text leaves as the owner's page may show it.
 
+use std::collections::BTreeMap;
 use std::slice;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,9 +10,10 @@ use std::time::Duration;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, PullRequestRef, Refusal, RunRef, Whole as _};
 use co_github::{GitHub, GitHubError, WorkflowRun};
-use co_shown::{Line, PageScreen, Screens, VersionsReport};
+use co_shown::{Line, PageScreen, Places, Screens, VersionsReport};
 use jiff::Timestamp;
 use jiff::civil::Date;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 /// How long a look at the runs stands.
@@ -23,7 +25,7 @@ const EVENTS: [&str; 2] = ["push", "schedule"];
 /// The report's shape this reads.
 const SCHEMA: u32 = 1;
 
-/// `versions.read`: the versions pinned for testnet and mainnet.
+/// `versions.read`: the versions pinned for the two places.
 pub struct VersionsRoute;
 
 impl Route for VersionsRoute {
@@ -46,14 +48,15 @@ impl Document {
     /// The report in words, a line for each image; none before the first.
     pub fn told(&self) -> Option<String> {
         let report = self.report.as_ref()?;
+        let [first, second] = &report.places;
         let version = |of: &Option<Line>| of.as_ref().map_or("none".to_owned(), Line::to_string);
         let image = |image: &Image| {
-            let (testnet, mainnet) = (version(&image.testnet), version(&image.mainnet));
-            format!("{}: testnet {testnet}, mainnet {mainnet}\n", image.name)
+            let (of_first, of_second) = (version(&image.first), version(&image.second));
+            format!("{}: {first} {of_first}, {second} {of_second}\n", image.name)
         };
         let images: String = report.images.iter().map(image).collect();
         Some(format!(
-            "The versions on testnet and mainnet, as of {}.\n{images}",
+            "The versions on {first} and {second}, as of {}.\n{images}",
             report.at
         ))
     }
@@ -73,45 +76,69 @@ pub struct Reported {
     pub run: RunRef,
     /// When its latest attempt started.
     pub at: At,
-    /// Each image and what the two networks pin of it, without one that names what the page never shows.
+    /// What the two places are called, the one that a new version reaches first before the other.
+    pub places: [Line; 2],
+    /// Each image and what the two places pin of it, without one that names what the page never shows.
     pub images: Vec<Image>,
 }
 
-/// An image on both networks.
+/// An image at both places. Its two versions keep the names on the wire that they have for every company.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Image {
     /// The last part of its repository.
     pub name: Line,
-    /// How the two networks' pins stand to each other.
+    /// How the two places' pins stand to each other.
     pub state: Gap,
-    /// The newest version testnet pins; none where no tag is one.
-    pub testnet: Option<Line>,
-    /// The newest version mainnet pins; none where no tag is one.
-    pub mainnet: Option<Line>,
+    /// The newest version the first place pins; none where no tag is one.
+    #[serde(rename = "testnet")]
+    pub first: Option<Line>,
+    /// The newest version the second place pins; none where no tag is one.
+    #[serde(rename = "mainnet")]
+    pub second: Option<Line>,
     /// The leave of a gap to stand.
     pub hold: Option<Hold>,
     /// The tag of each release between the two versions.
     pub releases: Vec<Line>,
 }
 
-/// How testnet's and mainnet's pins of an image stand to each other.
+/// How the two places' pins of an image stand to each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Gap {
     /// The same version.
     Same,
-    /// Testnet pins a newer one.
-    TestnetAhead,
-    /// Mainnet pins none.
-    TestnetOnly,
-    /// Mainnet pins a newer one.
-    MainnetAhead,
+    /// The first place pins a newer one.
+    #[serde(rename = "testnet_ahead")]
+    FirstAhead,
+    /// The second place pins none.
+    #[serde(rename = "testnet_only")]
+    FirstOnly,
+    /// The second place pins a newer one.
+    #[serde(rename = "mainnet_ahead")]
+    SecondAhead,
     /// One version under two digests.
     Digest,
     /// The same newest version, and other ones pinned beside it.
     Older,
     /// A tag that is no version.
     Unparsed,
+}
+
+impl Gap {
+    /// The gap that the check of a repository with `places` calls `state`: `staging_ahead` where the first is `staging`.
+    fn of(state: &str, places: &Places) -> Option<Gap> {
+        let Places { first, second } = places;
+        Some(match state {
+            "same" => Gap::Same,
+            "digest" => Gap::Digest,
+            "older" => Gap::Older,
+            "unparsed" => Gap::Unparsed,
+            _ if state.strip_suffix("_ahead") == Some(first) => Gap::FirstAhead,
+            _ if state.strip_suffix("_only") == Some(first) => Gap::FirstOnly,
+            _ if state.strip_suffix("_ahead") == Some(second) => Gap::SecondAhead,
+            _ => return None,
+        })
+    }
 }
 
 /// Leave for a gap to stand until a day.
@@ -138,14 +165,34 @@ struct Report {
 #[derive(Clone, Deserialize)]
 struct RawImage {
     name: String,
+    state: String,
+    hold: Option<RawHold>,
+    releases: Vec<RawRelease>,
+    /// What each place pins, by its name, beside fields that are not read.
+    #[serde(flatten)]
+    rest: BTreeMap<String, RawField>,
+}
+
+/// A field that only the names of the places tell from the others.
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum RawField {
+    Pins(RawPins),
+    Other(IgnoredAny),
+}
+
+/// An image as the check writes it, its fields told apart by the names of the places.
+#[derive(Clone)]
+struct Pinned {
+    name: String,
     state: Gap,
-    testnet: RawPins,
-    mainnet: RawPins,
+    first: Option<String>,
+    second: Option<String>,
     hold: Option<RawHold>,
     releases: Vec<RawRelease>,
 }
 
-/// What a network pins, as the check writes it.
+/// What a place pins, as the check writes it.
 #[derive(Clone, Deserialize)]
 struct RawPins {
     newest: Option<String>,
@@ -167,14 +214,37 @@ struct RawRelease {
 }
 
 impl RawImage {
+    /// The image at `places`; an error names what the report does not say of it.
+    fn at(self, places: &Places) -> Result<Pinned, String> {
+        let RawImage {
+            name,
+            state,
+            hold,
+            releases,
+            mut rest,
+        } = self;
+        let state = Gap::of(&state, places).ok_or_else(|| format!("{name} has the unknown state {state:?}"))?;
+        let mut newest = |place: &str| match rest.remove(place) {
+            Some(RawField::Pins(pins)) => Ok(pins.newest),
+            Some(RawField::Other(_)) | None => Err(format!("{name} says nothing of {place}")),
+        };
+        let (first, second) = (newest(&places.first)?, newest(&places.second)?);
+        Ok(Pinned {
+            name,
+            state,
+            first,
+            second,
+            hold,
+            releases,
+        })
+    }
+}
+
+impl Pinned {
     /// The image as `judge` lets the page show it; none where a field of it names what the page never shows.
     fn shown(&self, judge: &Judge<'_>) -> Option<Image> {
         let hold = self.hold.as_ref();
-        let texts = [
-            Some(&self.name),
-            self.testnet.newest.as_ref(),
-            self.mainnet.newest.as_ref(),
-        ];
+        let texts = [Some(&self.name), self.first.as_ref(), self.second.as_ref()];
         let held = hold
             .into_iter()
             .flat_map(|hold| [&hold.reason, &hold.owner, &hold.link]);
@@ -186,12 +256,12 @@ impl RawImage {
         {
             return None;
         }
-        let newest = |pins: &RawPins| judge.line(pins.newest.as_deref()?);
+        let newest = |version: &Option<String>| judge.line(version.as_deref()?);
         Some(Image {
             name: judge.line(&self.name)?,
             state: self.state,
-            testnet: newest(&self.testnet),
-            mainnet: newest(&self.mainnet),
+            first: newest(&self.first),
+            second: newest(&self.second),
             hold: hold.map(|hold| Hold {
                 reason: judge.line(&hold.reason),
                 owner: judge.line(&hold.owner),
@@ -225,7 +295,7 @@ impl Judge<'_> {
 struct Read {
     run: RunRef,
     at: At,
-    images: Vec<RawImage>,
+    images: Vec<Pinned>,
 }
 
 /// The last look at one source's runs.
@@ -297,10 +367,12 @@ impl<G: GitHub> Versions<G> {
         if report.schema != SCHEMA {
             return Err(shape(format!("schema {}", report.schema)));
         }
+        let images = report.images.into_iter().map(|image| image.at(&source.places));
+        let images = images.collect::<Result<Vec<Pinned>, String>>().map_err(shape)?;
         Ok(Some(Read {
             run,
             at: newest.started,
-            images: report.images,
+            images,
         }))
     }
 
@@ -355,10 +427,17 @@ impl<G: GitHub> Versions<G> {
             screen: &screen,
             source: &kept.source,
         };
+        let Places { first, second } = &kept.source.places;
+        let (Some(first), Some(second)) = (judge.line(first), judge.line(second)) else {
+            return Err(Refusal::new(
+                "versions.read: the page may not show a place that page.toml names",
+            ));
+        };
         Ok(Some(Document {
             report: kept.report.as_ref().map(|read| Reported {
                 run: read.run.clone(),
                 at: read.at,
+                places: [first, second],
                 images: read.images.iter().filter_map(|image| image.shown(&judge)).collect(),
             }),
             failed: kept.failed.as_ref().map(|why| Failed { why: judge.line(why) }),
