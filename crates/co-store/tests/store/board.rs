@@ -13,12 +13,12 @@ use co_core::{
     At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
     PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
 };
+use co_fixtures::orders::Orders as _;
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
-use co_store::order::{Base, Change as Order, Stamp};
 use co_store::page::{Page, RowStages};
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
@@ -513,18 +513,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
             step = loaded.step(),
         )
     );
-    let written = Stamp {
-        at: at("10:00"),
-        by: "local_manager".to_owned(),
-        base: Base::default(),
-        word: None,
-    };
-    let order = Order::Subtasks {
-        written,
-        of: task.parse()?,
-        keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
-    };
-    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    folder.store.order_rows(&task, &["C", "A"]);
     // As in the work tree of a branch.
     fs::write(folder.store.root().join(".git"), "")?;
     let committed = ReadStore::branch(folder.store.root(), Nothing);
@@ -732,17 +721,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
     assert_eq!(orbits, ["now  ", "later", "-    "]);
 
-    let written = Stamp {
-        at: at("10:00"),
-        by: "local_manager".to_owned(),
-        base: Base::default(),
-        word: None,
-    };
-    let order = Order::Tasks {
-        written,
-        keys: vec![ids[1].parse()?, ids[0].parse()?, ids[2].parse()?],
-    };
-    folder.store.write(|write| write.add_rows(&[order], "order"))?;
+    folder.store.order_tasks(&[&ids[1], &ids[0], &ids[2]]);
     let table = Table::of(&folder.store, Path::new(LOG), &BTreeMap::new())?.to_string();
     let lines = table.lines().take(3).map(|line| line.split_whitespace().take(2));
     let places: Vec<String> = lines.map(|words| words.collect::<Vec<_>>().join(" ")).collect();

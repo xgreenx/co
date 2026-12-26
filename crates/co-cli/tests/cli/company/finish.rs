@@ -1,6 +1,23 @@
 //! `co finish`: a row that ends, what it asks and what it frees.
 
 use super::*;
+use std::io;
+
+/// An output that lets nobody write `log` any more once something is printed.
+struct Shuts(PathBuf);
+
+impl Write for Shuts {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        fs::set_permissions(&self.0, Permissions::from_mode(0o444))?;
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Output for Shuts {}
 
 /// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
 /// sleeps on; send it to one with a row left, and a member at work is woken.
@@ -29,6 +46,33 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
     };
     assert_eq!(heard("A"), [(Kind::Notice, false)], "B is left");
     assert_eq!(heard("B"), [(Kind::Offer, true)], "none is left");
+}
+
+/// Break: end the messages with the failure, and the member whose row ended hears neither that nor what is free.
+#[test]
+fn a_word_to_the_leads_that_cannot_be_written_keeps_nothing_from_the_member() {
+    let desk = Desk::answering(None);
+    let case = &desk.case;
+    case.hire("dev-ring", "developer");
+    case.plan(
+        "| task | owner | points | state |\n|---|---|---|---|\n| C. ring | free (developer) | 1 | open |\n| A. lock | dev-ring \
+         | 1 | open |\n",
+    );
+    desk.sent.mail("dev-ring");
+    let log = case.folder.root().join(&case.task).join("events.jsonl");
+    let args = [&["finish", case.task.as_str(), "A"][..], &LEFT].concat();
+    desk.runs_into(&mut Shuts(log), "manager", &args)
+        .expect("the row ended");
+    assert!(
+        !case.file("events.jsonl").contains(r#""kind":"last-rows""#),
+        "the word is not written"
+    );
+    let heard = desk.sent.mail("dev-ring");
+    let free = format!("- `co take {} C`: Ring", case.task);
+    let [(Kind::Offer, text)] = heard.as_slice() else {
+        panic!("{heard:?}");
+    };
+    assert!(text.contains(" done. Did you learn") && text.ends_with(&free), "{text}");
 }
 
 /// Breaks: leave the learned question to a plan that somebody writes, and a member that ends its row is asked nothing; run

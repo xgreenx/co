@@ -412,22 +412,6 @@ impl Draft {
             }))
     }
 
-    /// The number of each other item it says stands still.
-    pub fn held_items(&self) -> impl Iterator<Item = u32> {
-        self.holds.iter().flatten().filter_map(|hold| match hold {
-            Hold::Wait(n) => Some(*n),
-            Hold::Member(_) | Hold::Row { .. } => None,
-        })
-    }
-
-    /// Each member it says stands still.
-    pub fn held_members(&self) -> impl Iterator<Item = &MemberName> {
-        self.holds.iter().flatten().filter_map(|hold| match hold {
-            Hold::Member(name) => Some(name),
-            Hold::Row { .. } | Hold::Wait(_) => None,
-        })
-    }
-
     /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
     /// missing, unless each text is one line and not too long, and unless `recommended` is one of the choices.
     pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {

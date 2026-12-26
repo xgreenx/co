@@ -365,7 +365,7 @@ impl Worker {
             }),
             mains: on.mains.clone(),
         };
-        let known = Known::home(&on.home);
+        let known = Known::new(on.home.path().join("known"));
         let carry = KeptCarry::new(on.github.clone(), known, Carry::monotonic());
         let config = Config {
             routing: routing.clone(),

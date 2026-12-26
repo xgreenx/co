@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use co_cli::cmd::self_merge::Hands;
 use co_cli::piped::{Output, Piped};
 use co_cli::{Area, Checked, Cli, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Build, CLAUDE_CHILD, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
@@ -1008,6 +1008,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker hold T-0001 --because tests --for 20m",
                 "docker extend T-0001",
                 "docker done T-0001",
+                "docker run --rm postgres:18",
                 "next",
                 "github",
                 "github --day",
@@ -1047,6 +1048,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "settings check folder",
                 "settings lay folder",
                 "settings web folder",
+                "lock check",
                 "lock off",
                 "lock on",
                 "staff card",
@@ -1092,6 +1094,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "cargo +nightly fmt --check",
                 "cargo --task T-0001 --row Docs test --workspace",
                 "forge test",
+                "playwright test",
                 "run list",
                 "run out 1 --because answered",
                 "run hold --front measurement --because quiet",
@@ -1196,6 +1199,22 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// Break: start it all the same, and a session writes what decides which approvals count.
+#[test]
+fn a_session_starts_no_daemon_of_the_company() {
+    let ran = process::Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("daemon")
+        .env(CLAUDE_CHILD, "1")
+        .env("HOME", short_home().path())
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        "{said}"
+    );
 }
 
 /// Break: time a command that waits, serves or starts another, and a longer build reads as a slower co.

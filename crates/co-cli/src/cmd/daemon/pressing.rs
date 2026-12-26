@@ -38,6 +38,7 @@ use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
 use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
+use co_watch::ownmerges::Reviewed;
 use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 use co_watch::stages::StageReads;
@@ -161,6 +162,13 @@ impl Judges for LiveLooks {
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
+    }
+}
+
+impl Reviewed for LiveLooks {
+    fn lacks(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<String>, Refusal> {
+        let set = self.settings.now();
+        Ok(self.company(&set).lacks_at(&*self.github, pr, head)?)
     }
 }
 
