@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom, Write as _};
+use std::iter;
 use std::os::unix::fs::{DirBuilderExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command as Process};
@@ -397,22 +398,18 @@ impl Copy {
 
     fn git(&self, folder: &Path, args: &[&str]) -> Result<(), Refusal> {
         let git = self.git.display().to_string();
-        let known = [
-            &git,
-            "-c",
-            "user.name=rehearsal",
-            "-c",
-            "user.email=rehearsal@localhost",
-        ];
-        let argv = known.iter().chain(args).map(|arg| (*arg).to_owned());
+        let argv = iter::once(git).chain(args.iter().map(|&arg| arg.to_owned()));
         let git = Command::new(argv, CALL).cwd(folder).env(self.env());
         System::default().run(&git).and_then(Done::checked)?;
         Ok(())
     }
 
-    /// Makes `folder` a repository on `branch` whose one commit holds `what` of it.
+    /// Makes `folder` a repository on `branch` whose one commit holds `what` of it. It names an author, for the daemon
+    /// commits to the store too: an offer it can't record goes out again and again.
     fn commits(&self, folder: &Path, branch: &str, what: &str) -> Result<(), Refusal> {
         self.git(folder, &["init", "--quiet", "--initial-branch", branch])?;
+        self.git(folder, &["config", "user.name", "rehearsal"])?;
+        self.git(folder, &["config", "user.email", "rehearsal@localhost"])?;
         self.git(folder, &["add", "--all", "--", what])?;
         self.git(folder, &["commit", "--quiet", "--message", "copy"])
     }

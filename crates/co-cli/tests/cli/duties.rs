@@ -139,8 +139,8 @@ mod sandboxed {
 
     use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed, TellLead};
     use co_core::{Home, Refusal};
-    use co_fixtures::Program as _;
     use co_fixtures::renamed::Renamed;
+    use co_fixtures::{Prepared as _, Program as _};
     use tempfile::TempDir;
 
     use crate::ran::short_home;
@@ -218,7 +218,8 @@ mod sandboxed {
 
     /// The daemon of this build serves the copy in the sandbox and takes the ask. Ten minutes are not over, so nobody was
     /// told of it, which the lead hears; the owner's hold stands in the store, and ends in the copy. Breaks: copy the
-    /// whole folder; copy links; leave the hold; tell nobody; call the lead once.
+    /// whole folder; copy links; leave the hold; tell nobody; call the lead once;
+    /// name the store's author for the copy's first commit alone.
     #[test]
     fn a_rehearsal_serves_a_copy_and_tells_a_lead_what_it_found() {
         let company = Renamed::open().expect("a company");
@@ -260,5 +261,6 @@ mod sandboxed {
         assert_eq!(there, [true, false, false, false]);
         let staff = fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
         assert!(staff.contains("\"lifted\""), "{staff}");
+        assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
     }
 }
