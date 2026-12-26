@@ -189,6 +189,20 @@ fn the_body_of_each_function_on_a_way_is_told() {
     assert_eq!(lines(&through[1].body), ["fn checked() {", "    size();", "}"]);
 }
 
+/// Its old body stays, under another name.
+#[test]
+fn a_function_that_moves_and_leaves_its_body_is_one_change() {
+    let post = Post::new();
+    let changed = post.changed(&[
+        ("fn checked() {", "fn other() {"),
+        ("fn listed() {", "fn checked() {\n    3;\n}\n\nfn listed() {"),
+    ]);
+    let checked: Vec<&Changed> = changed.iter().filter(|one| one.name == "checked").collect();
+    let line = post.text().lines().position(|line| line == "fn checked() {");
+    let line = u32::try_from(line.expect("it stands there") + 1).expect("a line");
+    assert_eq!(checked.iter().map(|one| one.at.line).collect::<Vec<_>>(), [line]);
+}
+
 #[test]
 fn a_function_that_moves_keeps_its_callers() {
     let body = "fn size() {\n    1;\n}\n\n";

@@ -197,6 +197,8 @@ impl<'i> Graph<'i> {
     /// another has moved.
     fn find_changed(&mut self, touched: &Touched<'i>) {
         let mut gone: HashMap<&str, u32> = HashMap::new();
+        // Those whose first line goes though the rest stays, as when another function takes over what they held.
+        let mut beheaded: Vec<(&str, u32)> = Vec::new();
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
         for (file, hunks) in &self.change.0 {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
@@ -212,6 +214,9 @@ impl<'i> Graph<'i> {
                         gone.insert(own, number);
                         continue;
                     }
+                    if hunk.old.contains(&item.at.line) && !stays() {
+                        beheaded.push((file, number));
+                    }
                     here.insert(own);
                     let line = hunks.moved(item.at.line);
                     let file = (*file).to_owned();
@@ -226,8 +231,15 @@ impl<'i> Graph<'i> {
             if let Some(number) = gone.get(name) {
                 let file = file.to_owned();
                 self.changed.entry(*number).or_insert(Place { file, line });
-            } else if let Some(lines) = self.lines.get(file) {
-                self.added.extend(Added::read(file, lines, line));
+            } else if let Some(added) = self.lines.get(file).and_then(|lines| Added::read(file, lines, line)) {
+                let same = |(old, number): &(&str, u32)| *old == file && self.name(*number) == added.name;
+                match beheaded.iter().position(same) {
+                    Some(at) => {
+                        let (_, number) = beheaded.swap_remove(at);
+                        self.changed.insert(number, added.at);
+                    }
+                    None => self.added.push(added),
+                }
             }
         }
     }

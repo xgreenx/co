@@ -5,7 +5,8 @@ use std::fs;
 use std::process::Command;
 
 use co_callers::{TraceShelf, Traces};
-use co_core::{Home, StoreId};
+use co_core::Home;
+use co_core::daemon::StoreId;
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
