@@ -133,6 +133,8 @@ jobs:
           versions=$(ask release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName,isPrerelease \
             --jq '.[] | "\(.tagName) \(.isPrerelease)"')
           while read -r version waits; do
+            # A repository without a release, as a fork, has one empty line.
+            [ -n "$version" ] || break
             ask api -H 'Accept: application/vnd.github.raw' \
               "repos/$GITHUB_REPOSITORY/contents/crates/co-cli/src/cmd/update/trial/gh.sh?ref=$version" \
               > "$RUNNER_TEMP/versions/$version"
@@ -204,7 +206,11 @@ jobs:
       - name: Try the program as the version before it will
         if: matrix.id == 'tests'
         run: |
-          if ! target/debug/examples/trial "$RUNNER_TEMP"/versions/*; then
+          shopt -s nullglob
+          versions=("$RUNNER_TEMP"/versions/*)
+          if [ "${#versions[@]}" = 0 ]; then
+            echo "No version is published here, so none would try this program."
+          elif ! target/debug/examples/trial "${versions[@]}"; then
             echo "::error::A version that may serve would refuse this program. Where it asks GitHub in a new way, let it ask the old way when the new one is refused, or first bring a version live whose trial/gh.sh answers the new way."
             exit 1
           fi
