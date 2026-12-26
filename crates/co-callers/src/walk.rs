@@ -23,7 +23,7 @@ impl Index {
     /// Every way between what `asked` changes and the entry points, by the same index.
     pub fn traces(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Traces, RunError> {
         self.over(asked, runner, |graph, behind| {
-            Traces::of(&Above::of(graph), asked.head.clone(), self.commit.clone(), behind)
+            Traces::of(&Above::of(graph), asked.head.clone(), self, behind)
         })
     }
 
@@ -81,6 +81,7 @@ impl Index {
         });
         Reaches {
             index: self.commit.clone(),
+            source: self.source,
             behind,
             changed: changed.collect(),
             gaps: above.gaps(),

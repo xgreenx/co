@@ -30,11 +30,30 @@ pub enum Answer {
     },
 }
 
+/// Who made an index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Source {
+    /// A run at GitHub that passed.
+    #[default]
+    Run,
+    /// A member, by hand.
+    Member,
+}
+
+impl Source {
+    pub(crate) fn is_run(&self) -> bool {
+        *self == Source::Run
+    }
+}
+
 /// The names a change changes and who calls them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaches {
     /// The commit whose index served: the change's head, its base, or one before that.
     pub index: Sha,
+    /// Who made that index.
+    pub source: Source,
     /// How many commits the base holds that the index does not know: calls that they added are missing.
     pub behind: u32,
     /// The changed names.

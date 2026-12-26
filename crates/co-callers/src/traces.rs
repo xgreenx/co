@@ -1,8 +1,9 @@
 //! Every way between a change and the entry points that reach it, kept as the graph they lie in: the ways can be more than
 //! anybody counts, the graph stays small, and each way is read from it again.
 
+use crate::index::Index;
 use crate::walk::Above;
-use crate::{Entry, Kind, Place, Step, Way};
+use crate::{Entry, Kind, Place, Source, Step, Way};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map};
@@ -25,6 +26,9 @@ pub struct Traces {
     pub head: Sha,
     /// The commit whose index served.
     pub index: Sha,
+    /// Who made that index.
+    #[serde(default, skip_serializing_if = "Source::is_run")]
+    pub source: Source,
     /// How many commits the change's base holds that the index does not know.
     pub behind: u32,
     /// What is missing from the index, a sentence each.
@@ -87,7 +91,7 @@ impl fmt::Display for Count {
 }
 
 impl Traces {
-    pub(crate) fn of(above: &Above<'_, '_>, head: Sha, index: Sha, behind: u32) -> Traces {
+    pub(crate) fn of(above: &Above<'_, '_>, head: Sha, index: &Index, behind: u32) -> Traces {
         let graph = above.graph;
         let starts: BTreeSet<u32> = graph.starts().collect();
         // What has an entry point above it, and each changed name.
@@ -119,7 +123,8 @@ impl Traces {
         Traces {
             form: FORM,
             head,
-            index,
+            index: index.commit.clone(),
+            source: index.source,
             behind,
             gaps: above.gaps(),
             calls: links.collect(),

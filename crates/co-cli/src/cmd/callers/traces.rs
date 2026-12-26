@@ -112,6 +112,7 @@ impl TracesArgs {
         }
         let by = By {
             index: &traces.index,
+            source: traces.source,
             behind: traces.behind,
             gaps: &traces.gaps,
         };

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Trace, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
 use co_core::{Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, ShortSha as _, System};
 use co_messages::queue::QueueCheck;
 
@@ -151,8 +151,11 @@ impl KeepArgs {
         let scip = fs::read(&self.scip)
             .map_err(|error| Refusal::new(format!("co callers: {}: {error}", self.scip.display())))?;
         let index = Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
-        here.shelf(ctx)?.keep(&index)?;
-        Ok(format!("The index of {} is kept.\n", self.commit.short_sha()))
+        here.shelf(ctx)?.keep_own(&index)?;
+        Ok(format!(
+            "The index of {} is kept as a member's own: one that a passed run made of it goes before.\n",
+            self.commit.short_sha()
+        ))
     }
 }
 
@@ -200,6 +203,7 @@ impl fmt::Display for Told<'_> {
         }
         By {
             index: &self.reaches.index,
+            source: self.reaches.source,
             behind: self.reaches.behind,
             gaps: &self.reaches.gaps,
         }
@@ -211,6 +215,7 @@ impl fmt::Display for Told<'_> {
 struct By<'i> {
     /// The commit whose index served.
     index: &'i Sha,
+    source: Source,
     /// How many commits before the change's base it is.
     behind: u32,
     /// What is missing from it, a sentence each.
@@ -219,7 +224,10 @@ struct By<'i> {
 
 impl fmt::Display for By<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let index = self.index.short_sha();
+        let index = match self.source {
+            Source::Run => self.index.short_sha().to_string(),
+            Source::Member => format!("{} that a member made by hand", self.index.short_sha()),
+        };
         match self.behind {
             0 => writeln!(f, "By the index of {index}."),
             1 => writeln!(
