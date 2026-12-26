@@ -94,13 +94,10 @@ pub struct DiskSpaceTold {
 
 impl<D: Disk> Duty for DiskSpace<D> {
     const NAME: &'static str = "disk-space";
+    const EVERY: Duration = EVERY;
 
     type Told = DiskSpaceTold;
     type Error = io::Error;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, told: &mut DiskSpaceTold, now: Timestamp) -> io::Result<Vec<Tell>> {
         let free = self.disk.free()?;

@@ -265,13 +265,13 @@ impl<S: Staffed> ReadDays<S> {
 
 impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
     const NAME: &'static str = "dayreader";
+    const EVERY: Duration = DAY;
     type Told = DaysTold;
     type Error = DayError;
 
-    /// Until the day ends.
-    fn every(&self, now: Timestamp) -> Duration {
-        let next = ended(now).map_or(LONG, |end| now.duration_until(end + LONG));
-        next.try_into().unwrap_or(DAY)
+    /// When the day ends.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        ended(now).map(|end| end + LONG)
     }
 
     /// Reads the day that is over, unless its list stands already. The list is begun before the session starts, so that a

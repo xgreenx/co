@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Body, Build, Config, Decision, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits, StaffRow, Verdict,
-    WATCHER,
+    Body, Build, Config, Decision, Fix, Group, PrRow, PrSettled, PrState, Presence, Refusal, StaffLimits, StaffRow,
+    Tags, Trigger, Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
 use co_fixtures::settings::{configured, settings};
-use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Head, RollupState};
 use co_messages::answer::Answer;
 use co_messages::doubles::{OpenPrs, Password, Unasked};
@@ -30,7 +30,19 @@ use co_watch::prs::Hears as _;
 use co_watch::recalls::{Push, Pushes};
 use co_watch::unbegun::Attendance;
 
+use crate::crowded::{Judge, open};
 use crate::duties::Desk;
+
+/// A finding of a review.
+fn found() -> Tags {
+    Tags {
+        place: "a.txt:3".into(),
+        trigger: Trigger::Realistic,
+        fix: Fix::Small,
+        rule: "none".into(),
+        text: "drops the row.".into(),
+    }
+}
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
 const TASK: &str = "T-0001";
@@ -219,10 +231,16 @@ impl Seats {
 
     /// `by`'s verdict at [`HEAD`] in `role`.
     fn verdict(&self, by: &str, role: &str, decision: Decision) {
+        self.found(by, role, decision, Vec::new());
+    }
+
+    /// The same, with `findings`.
+    fn found(&self, by: &str, role: &str, decision: Decision, findings: Vec<Tags>) {
         let required: Vec<Group> = ["developer", "team-lead"].map(|role| vec![role.to_owned()]).into();
         let verdict = Verdict {
             required: required.into(),
             name: name(by),
+            findings,
             ..verdict_of(role, decision)
         };
         self.write(by, verdict);
@@ -453,23 +471,25 @@ fn a_verdict_alone_asks_github_for_no_base_again() {
     assert_eq!(seats.duty.github.pulls(), read);
 }
 
-/// Breaks: wait for the checks before a seat is open again; pass over the free member who knows the request; wait for one
-/// who is at work; or open the seat of one whose changes wait, which no other verdict lifts.
+/// Breaks: wait for the checks before a seat is open again; pass over the free member who knows the request; or wait
+/// for one who is at work, also where they asked for changes; leave out that another can end those; or open
+/// the seat of one whose changes have no findings, which nobody else can end.
 #[test]
 fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
     use Decision::{Approve, Changes};
     let ran = [RollupState::Pending, RollupState::Failure, RollupState::Success].map(Some);
     for checks in ran.into_iter().chain([None]) {
-        for (decision, state, told) in [
-            (Approve, Presence::Idle, FIRST),
-            (Approve, Presence::Working, SECOND),
-            (Changes, Presence::Idle, FIRST),
-            (Changes, Presence::Working, FIRST),
+        for (decision, findings, state, told) in [
+            (Approve, 0, Presence::Idle, FIRST),
+            (Approve, 0, Presence::Working, SECOND),
+            (Changes, 1, Presence::Idle, FIRST),
+            (Changes, 1, Presence::Working, SECOND),
+            (Changes, 0, Presence::Working, FIRST),
         ] {
             let mut seats = Seats::of(READY);
             seats.called();
             seats.take(FIRST, None).unwrap();
-            seats.verdict(FIRST, "developer", decision);
+            seats.found(FIRST, "developer", decision, vec![found(); findings]);
             assert_eq!(seats.called(), Vec::<String>::new(), "{decision:?}");
             assert_eq!(seats.open(FIRST), 0, "its verdict ends the ask");
 
@@ -487,9 +507,32 @@ fn a_push_gives_the_seat_to_its_last_reader_while_free_and_else_to_the_role() {
             assert_eq!(to, told, "{decision:?} {state:?}");
             let again = text.contains("your review again") && text.contains("--since");
             assert_eq!(again, told == FIRST, "{text}");
+            if told == SECOND {
+                let ask = seats.take(SECOND, None).unwrap();
+                assert_eq!(ask.contains("`lifts`"), decision == Changes, "{ask}");
+            }
             assert_eq!(seats.called(), Vec::<String>::new());
         }
     }
+}
+
+/// Break: ask the last reader again without a word of another's changes, which hold the merge on.
+#[test]
+fn a_reader_asked_again_hears_whose_changes_stand_beside_its_own() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    for member in [FIRST, SECOND] {
+        seats.found(member, "developer", Decision::Changes, vec![found()]);
+    }
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.github(Told { sha: NEXT, ..READY });
+    let told = seats.turn();
+    let (_, ask) = told.iter().find(|(to, _)| to == SECOND).unwrap();
+    assert!(ask.contains("your review again") && !ask.contains("--since"), "{ask}");
+    assert!(
+        ask.contains(&format!("{} asked for changes that still stand", name(FIRST))),
+        "{ask}"
+    );
 }
 
 /// Breaks: leave a call with a member that went off; or leave its ask open beside the one that takes its place.
@@ -705,13 +748,12 @@ fn an_open_seat_is_only_taken() {
 #[test]
 fn who_alone_can_fill_a_seat_is_told_of_no_time() {
     let mut seats = Seats::of(READY);
-    seats.verdict(FIRST, "developer", Decision::Changes);
-    seats.github(Told { sha: NEXT, ..READY });
+    seats.is(LEAD, "team-lead", Presence::Off);
     let told = seats.turn();
-    let (_, ask) = told.iter().find(|(to, _)| to == FIRST).unwrap();
-    assert!(ask.contains("your review again") && !ask.contains("minutes"), "{ask}");
+    let (_, ask) = told.iter().find(|(to, _)| to == LEAD).unwrap();
+    assert!(ask.contains("your review") && !ask.contains("minutes"), "{ask}");
     for _ in 0..2 {
-        assert_eq!(seats.take(FIRST, Some(URL)), Ok(format!("{URL} stays yours.")));
+        assert_eq!(seats.take(LEAD, Some(URL)), Ok(format!("{URL} stays yours.")));
     }
 }
 
@@ -1009,4 +1051,20 @@ fn each_push_to_a_judged_request_is_written_once() {
     );
     assert_eq!(reader.given, Some(commit_id(HEAD)));
     assert_eq!(reader.called.as_deref(), Some("asked for a change"));
+}
+
+/// Break: read the verdicts alone, and a join sends back who has begun to read.
+#[test]
+fn a_request_whose_seat_somebody_took_takes_no_other_in() {
+    let mut seats = Seats::of(READY);
+    seats.requests(10..=10);
+    let mut github = FakeGitHub::default();
+    github
+        .open_in
+        .insert(REPO.to_owned(), vec![open(9, PLAIN), open(10, "elsewhere.rs")]);
+    let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
+    seats.turn();
+    assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
+    seats.take(FIRST, Some(URL)).expect("the seat");
+    assert_eq!(judge.nearest(&[PLAIN]), Some(10));
 }

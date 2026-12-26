@@ -289,7 +289,9 @@ impl Case {
             on_the_way: &OnTheWay::default(),
             now: Timestamp::now(),
         };
-        let piece = self.duty.offers.looks.company().next_piece(&looking);
+        let looks = &self.duty.offers.looks;
+        let set = looks.settings();
+        let piece = looks.company(&set).next_piece(&looking);
         Some(piece.expect("a look")?.row.id().to_owned())
     }
 

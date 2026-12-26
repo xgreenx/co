@@ -14,11 +14,13 @@ use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
+use co_core::daemon::ask;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_core::{Command as Run, CommandRunner as _, System};
-use co_github::crowd::{Change, Few};
-use co_github::{GitHub as _, MainRow, OpenPull};
+use co_github::crowd::Few;
+use co_github::{GitHub as _, MainRow};
 use co_messages::queue::QueueCheck;
+use co_watch::crowded::{CrowdAsk, CrowdRoute};
 
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};
@@ -223,11 +225,8 @@ impl CoCommand {
 /// How long git may take to name the files a branch changes.
 const CHANGED: Duration = Duration::from_secs(10);
 
-/// What a pull request changes, and its text.
-struct Changed {
-    files: Vec<String>,
-    text: String,
-}
+/// How long the daemon may take to judge a pull request: it may have to ask GitHub first.
+const JUDGED: Duration = Duration::from_secs(30);
 
 /// A call of the real gh.
 struct RealGh<'a> {
@@ -348,35 +347,27 @@ impl RealGh<'_> {
         if !watched && !co.works_in(repo)? {
             return Ok(None);
         }
-        let few = Few::of(&rows, repo);
-        let github = self.company.github()?;
-        let open = OpenPull::of(&github, &repo.parse()?)?;
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
         let own = match &opening.kind {
             OpeningKind::Ready(named) => {
                 let repo = named.as_ref().map(|_| repo.parse()).transpose()?;
-                let pr = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference;
-                open.iter().find(|one| one.pr == pr)
+                let github = self.company.github()?;
+                Some(github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference)
             }
             OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => None,
         };
-        let change = match own {
-            Some(own) => Changed {
-                files: own.files.clone(),
-                text: own.body.clone(),
-            },
-            None => Changed {
-                files: self.changed(&cwd, &few.base)?,
-                text: text.to_owned(),
-            },
+        let files = match own {
+            Some(_) => Vec::new(),
+            None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
         };
-        let change = Change {
+        let change = CrowdAsk {
+            repo: repo.parse()?,
             own,
-            files: &change.files,
-            text: &change.text,
+            files,
+            text: text.to_owned(),
         };
-        let crowded = co.crowded(&change, &open, few.most)?;
-        Ok(crowded.map(|crowded| format!("nothing is opened. {crowded}")))
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
+        Ok(crowded.map(|why| format!("nothing is opened. {why}")))
     }
 
     /// The paths that the commits of the folder `cwd` change since they left origin's `base`.

@@ -20,6 +20,7 @@ use co_store::roster::Callers;
 use co_usage::{Places, Tally};
 use co_watch::calls::{CallBoard, CallNews};
 use co_watch::conflicts::{ConflictNews, ConflictsHeard};
+use co_watch::crowded::{Crowd, OpenPulls};
 use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
 use co_watch::hook::GitHubSettlements;
@@ -95,6 +96,8 @@ pub struct Common<'d> {
     pub calls: CallNews,
     /// Their open seats, by which an ask by hand is refused.
     pub board: CallBoard,
+    /// The judge of how many requests are open, for who opens one more and for the duty.
+    pub crowd: Arc<Crowd<Gh>>,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
     /// What is heard of Docker; none without its keeper.
@@ -158,6 +161,14 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             judged: Mutex::default(),
         };
+        let board = CallBoard::default();
+        let crowd = Crowd {
+            build: Build::at(daemon.main.join(BUILD)),
+            staff: Arc::clone(&staff),
+            pulls: Arc::new(OpenPulls::of(github.clone())),
+            board: board.clone(),
+            clock: clock.clone(),
+        };
         let built = Provenance::here()
             .commit()
             .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
@@ -182,7 +193,8 @@ impl<'d> Common<'d> {
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             calls: CallNews::of(Arc::clone(&room)),
-            board: CallBoard::default(),
+            board,
+            crowd: Arc::new(crowd),
             docker: docker.map(DockerKeep::desk),
             docker_heard: docker.map(DockerKeep::heard),
             room,

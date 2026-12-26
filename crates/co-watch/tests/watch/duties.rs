@@ -33,10 +33,10 @@ use co_store::roster::{Change, FOLDER};
 use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
 use co_watch::checks::ChecksTold;
-use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
+use co_watch::duty::{CALM, Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
 use co_watch::tried::Tried;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
@@ -203,12 +203,9 @@ struct ScriptTold {
 
 impl Duty for Script {
     const NAME: &'static str = "script";
+    const EVERY: Duration = Duration::from_secs(60);
     type Told = ScriptTold;
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        Duration::from_secs(60)
-    }
 
     fn pass(&mut self, told: &mut ScriptTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         if told.told {
@@ -577,12 +574,9 @@ struct Trying(Vec<Tried>);
 
 impl Duty for Trying {
     const NAME: &'static str = "trying";
+    const EVERY: Duration = RETRY;
     type Told = ();
     type Error = Infallible;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        RETRY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         Ok(Vec::new())
@@ -730,12 +724,9 @@ struct Heard {
 
 impl Duty for Heard {
     const NAME: &'static str = "heard";
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = mpsc::SendError<()>;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        BOUND * 100
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         let news = self.news.lock().expect("the news").take();
@@ -769,12 +760,9 @@ struct Rests(Heard);
 impl Duty for Rests {
     const REST: Duration = Duration::from_millis(300);
     const NAME: &'static str = "rests";
+    const EVERY: Duration = Heard::EVERY;
     type Told = ();
     type Error = mpsc::SendError<()>;
-
-    fn every(&self, now: Timestamp) -> Duration {
-        self.0.every(now)
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         self.0.news()
@@ -811,12 +799,9 @@ struct Deaf;
 
 impl Duty for Deaf {
     const NAME: &'static str = "deaf";
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = io::Error;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        BOUND * 100
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![PathBuf::from("/no/such/folder/file")]
@@ -1019,4 +1004,57 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
         serde_json::to_string(&record.told.runs).expect("the record writes"),
         format!(r#"{{"{REPO}":{{"live.yml:schedule":[27,28]}}}}"#)
     );
+}
+
+/// A duty whose next look is at the moment it holds, and whose passes all fail.
+struct Due(Option<Timestamp>, Sender<()>);
+
+impl Duty for Due {
+    const NAME: &'static str = "due";
+    const EVERY: Duration = Duration::from_secs(60);
+    const PAUSE: Duration = Duration::from_millis(50);
+    type Told = ();
+    type Error = io::Error;
+
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.0
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, io::Error> {
+        self.1.send(()).map_err(io::Error::other)?;
+        Err(io::Error::other("the source does not read"))
+    }
+}
+
+/// Breaks: wait past [`Duty::EVERY`]; or run again without a pause where the moment is past already.
+#[test]
+fn the_next_look_is_at_its_moment_within_the_pause_and_the_pace() {
+    let now: Timestamp = MORNING.parse().unwrap();
+    let (passed, _) = mpsc::channel();
+    let wait = |next: Option<i64>| {
+        Due(
+            next.map(|seconds| now + SignedDuration::from_secs(seconds)),
+            passed.clone(),
+        )
+        .every(now)
+    };
+    assert_eq!(wait(None), Duration::from_secs(60));
+    assert_eq!(wait(Some(20)), Duration::from_secs(20));
+    assert_eq!(wait(Some(3_600)), Duration::from_secs(60));
+    assert_eq!(wait(Some(-3_600)), Duration::from_millis(50));
+}
+
+/// A duty whose moment passed while its source does not read runs again, though not before [`CALM`] is over.
+/// Break: wait [`Duty::PAUSE`] alone after a failed turn, and it runs each second for as long as the fault lasts.
+#[test]
+fn a_duty_that_fails_past_its_moment_is_looked_at_again_in_a_minute() {
+    let desk = Desk::new();
+    let (passed, passes) = mpsc::channel();
+    let mut due = Due(Some(Timestamp::UNIX_EPOCH), passed);
+    for _ in 0..2 {
+        let turn = desk.duties.turn(&mut due);
+        assert_eq!(turn, Passed::Failed);
+        assert_eq!(turn.wait(due.every(desk.duties.clock.now())), CALM);
+    }
+    assert_eq!(passes.try_iter().count(), 2);
 }

@@ -4,6 +4,7 @@ use std::fs;
 use std::process::{self, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use co_cli::cmd::daemon::installed::Installed;
 use co_cli::cmd::daemon::tokens::Tokens;
 use co_command::ghapp::handed::{ForgetRoute, Handed, Refused, Secret, TokenRoute, Wanted};
 use co_command::ghapp::{Age, AppError, Mint, Scope};
@@ -73,7 +74,9 @@ impl Desk {
             tokens: Tokens {
                 mint: Arc::new(app.clone()),
                 build: Build::at(build.path()),
-                identify: Arc::new(callers),
+                installed: Installed {
+                    identify: Arc::new(callers),
+                },
             },
             app,
             build,

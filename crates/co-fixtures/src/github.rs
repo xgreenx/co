@@ -15,9 +15,9 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
-    JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    OpenPull, Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
-    Seen, Settlement, TakenBack, Tips, Touched, WorkflowRun,
+    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, OpenPull,
+    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
+    Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -127,8 +127,6 @@ pub struct FakeGitHub {
     pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
-    /// Each PR's opener and whether it is a bot; a PR not here is the App's.
-    pub openers: BTreeMap<String, (Login, bool)>,
     /// The PRs GitHub marks drafts, by link.
     pub drafts: BTreeSet<String>,
     /// `gh search` results by kind and filter flags joined by a space.
@@ -186,6 +184,8 @@ pub struct FakeGitHub {
     pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
+    /// How often it told them.
+    pub open_told: AtomicUsize,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -809,30 +809,6 @@ impl GitHub for FakeGitHub {
         self.by_pr(Batch::PrStates, &self.states, prs)
     }
 
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
-        let states = self.pr_states(prs)?;
-        let link = |pr: &PullRequestRef, state: PrState| {
-            let names = |url: &String| url.parse().is_ok_and(|named: PullRequestRef| named == *pr);
-            let opener = self
-                .openers
-                .iter()
-                .find(|(url, _)| names(url))
-                .map(|(_, opener)| opener.clone());
-            let (author, bot) = opener.unwrap_or((app(), true));
-            let draft = self.drafts.iter().any(names);
-            LinkState {
-                state,
-                draft,
-                author,
-                bot,
-            }
-        };
-        Ok(states
-            .into_iter()
-            .map(|(pr, state)| (pr.clone(), link(&pr, state)))
-            .collect())
-    }
-
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
         let (asked, url) = (slice::from_ref(pr), pr.to_string());
@@ -1126,6 +1102,7 @@ impl GitHub for FakeGitHub {
         if self.hidden.contains(repo) {
             return Err(Self::none(format!("no repository {repo}")));
         }
+        self.open_told.fetch_add(1, Ordering::Relaxed);
         Ok(self.open_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 

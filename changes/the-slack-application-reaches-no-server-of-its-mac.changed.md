@@ -1,0 +1,1 @@
+- **The application in Slack reaches no server of its own Mac on port 443,** and others over IPv4 alone. `co settings lay` lays its new `build/slack/sandbox`.

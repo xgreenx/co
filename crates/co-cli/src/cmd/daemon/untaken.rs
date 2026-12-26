@@ -43,19 +43,17 @@ impl LeftFree {
 
 impl Duty for LeftFree {
     const NAME: &'static str = "left-free";
+    const EVERY: Duration = OFFERED.unsigned_abs();
     /// The rows whose leads heard, each behind its task and with when its offer began.
     type Told = BTreeSet<(String, String, Timestamp)>;
     type Error = Refusal;
 
     /// No offer comes up unseen: one made after a pass is due [`OFFERED`] later, when the next pass has run.
-    fn every(&self, now: Timestamp) -> Duration {
-        let next = self.next.map_or(OFFERED, |next| next.duration_since(now).min(OFFERED));
-        next.try_into().unwrap_or_default()
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.next
     }
 
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        // A pass that fails names no moment, or the next one would run at once.
-        self.next = None;
         let roster = self.offers.store.reading().roster()?;
         let all = self
             .offers

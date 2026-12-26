@@ -873,6 +873,27 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.builds(), 2);
 }
 
+/// The build of an update starts the real cargo, past the stand-in that sends a member's cargo to the queue. Break: build
+/// with the caller's PATH as it is.
+#[test]
+fn an_update_builds_past_the_stand_in_of_cargo() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    let stand_ins = checkout._folder.path().join("stand-ins");
+    fs::create_dir(&stand_ins).expect("a folder");
+    stand_ins
+        .join("cargo")
+        .script("#!/bin/sh\n# co shim\nexit 2\n")
+        .expect("a stand-in");
+    let path = checkout.env.0.get(&OsString::from("PATH")).cloned().unwrap_or_default();
+    let path = format!("{}:{}", stand_ins.display(), path.to_string_lossy());
+
+    let ran = checkout.update(&[("PATH", &path)]);
+
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.builds(), 1);
+}
+
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
 /// comes back. Break: lay them only where the link turns, or with the program that ran the update.
 #[test]

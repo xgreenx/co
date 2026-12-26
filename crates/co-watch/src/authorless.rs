@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Decision, MANAGER, PrState, PullRequestRef, Refusal, StaffLimits};
+use co_core::{Decision, MANAGER, PrState, PullRequestRef, StaffLimits};
 use co_github::github::GitHub;
-use co_github::{Carry, CarryError, Ci, GitHubError, Known, MergeState, MergeStatus, ReviewDecision};
+use co_github::{Carry, CarryError, Ci, Known, MergeState, MergeStatus, ReviewDecision};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
@@ -19,9 +19,8 @@ use co_store::settings::Settings;
 use co_store::task::{Task, Who};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -43,17 +42,6 @@ pub struct Authorless<G> {
 /// The requests told of and still without their author, by link, each with that author's session.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AuthorlessTold(BTreeMap<String, String>);
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum AuthorlessError {
-    /// The tasks or the roster did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
 
 /// An open request whose author is off or has left.
 struct Orphan {
@@ -140,14 +128,11 @@ impl Orphan {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Authorless<G> {
     const NAME: &'static str = "authorless";
+    const EVERY: Duration = PACE;
     type Told = AuthorlessTold;
-    type Error = AuthorlessError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
-
-    fn pass(&mut self, told: &mut AuthorlessTold, _: Timestamp) -> Result<Vec<Tell>, AuthorlessError> {
+    fn pass(&mut self, told: &mut AuthorlessTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
         let ids = self.staff.read(|index, _| index.ids())?;
         let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
         let mut orphans = self

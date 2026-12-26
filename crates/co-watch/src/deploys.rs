@@ -428,15 +428,13 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
 
 impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for Deploys<G, S> {
     const NAME: &'static str = "deploys";
+    const EVERY: Duration = EVERY;
 
     type Told = DeploysTold;
     type Error = Infallible;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        match self.underway.starts_unseen() {
-            true => STEPS,
-            false => EVERY,
-        }
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.underway.starts_unseen().then(|| now + STEPS)
     }
 
     /// The first call takes the bell.

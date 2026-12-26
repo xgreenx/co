@@ -174,11 +174,12 @@ impl fmt::Display for Named<'_> {
 
 impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     const NAME: &'static str = "stuck";
+    const EVERY: Duration = IDLE;
     type Told = StuckTold;
     type Error = Refusal;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        self.due.map_or(IDLE, |due| now.duration_until(due).unsigned_abs())
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.due
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {

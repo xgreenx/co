@@ -175,13 +175,10 @@ pub struct LostEntriesTold {
 
 impl Duty for LostEntries {
     const NAME: &'static str = "lost-page-entries";
+    const EVERY: Duration = EVERY;
 
     type Told = LostEntriesTold;
     type Error = Refusal;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     /// The list for an edit of it, and its folder for a list that comes later or is replaced.
     fn follows(&self) -> Vec<PathBuf> {

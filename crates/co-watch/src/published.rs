@@ -10,33 +10,17 @@ use co_github::{GitHub, GitHubError};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
-use co_store::roster::RosterError;
 use co_store::settings::Settings;
 use co_store::store::Store;
 use co_store::task::{LoadError, Tasks as _};
 use co_store::{Need, Needed, Stands, What};
 use jiff::Timestamp;
-use thiserror::Error;
 
 use crate::awaited::Awaited as _;
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 
 /// How long a release may be out before the rows that wait for it hear.
 const PACE: Duration = Duration::from_secs(60 * 60);
-
-/// Why a pass did not end.
-#[derive(Debug, Error)]
-pub enum PublishedError {
-    /// A task or its plan does not read.
-    #[error(transparent)]
-    Task(#[from] LoadError),
-    /// The staff's log does not read.
-    #[error(transparent)]
-    Staff(#[from] RosterError),
-    /// The return of a parked ask did not log.
-    #[error(transparent)]
-    Log(#[from] MailroomError),
-}
 
 /// The duty that asks GitHub for the releases that open plans name and that asks are parked until.
 pub struct Releases<G> {
@@ -90,18 +74,15 @@ impl<G: GitHub> Releases<G> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
     const NAME: &'static str = "published";
+    const EVERY: Duration = PACE;
 
     /// The releases whose repository GitHub did not show, each told to a lead.
     type Told = BTreeSet<ReleaseRef>;
-    type Error = PublishedError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
+    type Error = PassError;
 
     /// A release that does not read is asked for again at the next pass. Its lead hears once that GitHub does not show its
     /// repository, and once more where it was shown in between.
-    fn pass(&mut self, hidden: &mut BTreeSet<ReleaseRef>, now: Timestamp) -> Result<Vec<Tell>, PublishedError> {
+    fn pass(&mut self, hidden: &mut BTreeSet<ReleaseRef>, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         self.parked(now)?;
         let awaited = self.awaited()?;
         hidden.retain(|release| awaited.contains_key(release));
