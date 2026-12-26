@@ -1,0 +1,8 @@
+# How a change is tried as the versions that may serve would try it before they install it (`trial/trial.py`).
+
+# The file by which a version tries the next one, as each version's tag holds it.
+brings = "crates/co-cli/src/cmd/update/trial/gh.sh"
+# Run in this folder once the program is built; the file of each version follows, a word each.
+command = ["target/debug/examples/trial"]
+# What to do where one refuses.
+refused = "Where it asks GitHub in a new way, let it ask the old way when the new one is refused, or first bring a version live whose trial/gh.sh answers the new way."
