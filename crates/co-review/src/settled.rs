@@ -81,13 +81,17 @@ impl SettledStates {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Where `pr` stands once it merged: as `kept` has it, else as `github` tells, which is kept from an hour after the
-    /// merge on. None for one that did not merge: it may be opened again.
+    /// merge on. None for one that did not merge: it may be opened again. None too for one that no task links, of which
+    /// `github` is asked nothing.
     pub fn once_merged(
         &self,
         github: &impl GitHub,
         kept: &SettledStates,
         pr: &PullRequestRef,
     ) -> Result<Option<Remembered>, CompanyError> {
+        let Some(given) = self.reviews(pr)? else {
+            return Ok(None);
+        };
         let settled = match kept.read(pr) {
             Some(settled) => settled,
             None => {
@@ -110,9 +114,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             before,
             after,
         } = settled;
-        let given = self.reviews(pr)?;
         let reviews = Reviews {
-            given: given.as_ref(),
+            given: Some(&given),
             head: &head,
         };
         Ok(Some(Remembered {

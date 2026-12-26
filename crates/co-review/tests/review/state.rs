@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Decision, PrLinked, PrState, PullRequestRef, Sha, Verdict};
+use co_core::{At, Decision, PrLinked, PrState, PullRequestRef, Sha, Verdict, Whole as _};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
@@ -292,6 +292,23 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     Ok(())
 }
 
+/// GitHub's word that a request came to `state` so many `minutes` ago.
+fn settled(desk: &Desk, state: PrState, minutes: u64) -> Outcome<Settlement> {
+    Ok(Settlement {
+        state,
+        title: Title {
+            text: "One".to_owned(),
+            outside: false,
+        },
+        at: Some((desk.store().now() - Duration::from_secs(minutes * 60)).into()),
+        by: String::new(),
+        branch: "feature".to_owned(),
+        fork: false,
+        head: HEAD.parse()?,
+        commit: None,
+    })
+}
+
 /// A merged request prints as GitHub's own answer, and as the store has its verdicts now. Breaks: ask GitHub at the second
 /// look; keep one that merged just now, whose checks go on; keep a closed one, which may be opened again; or keep the
 /// verdicts with the rest.
@@ -306,20 +323,7 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
         answers.merge.state = state;
         answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
         let mut github = answers.github(URL)?;
-        let settlement = Settlement {
-            state,
-            title: Title {
-                text: "One".to_owned(),
-                outside: false,
-            },
-            at: Some((desk.store().now() - Duration::from_secs(minutes * 60)).into()),
-            by: String::new(),
-            branch: "feature".to_owned(),
-            fork: false,
-            head: HEAD.parse()?,
-            commit: None,
-        };
-        github.settled.insert(URL.to_owned(), settlement);
+        github.settled.insert(URL.to_owned(), settled(&desk, state, minutes)?);
         Ok(github)
     };
     let told = |github: &FakeGitHub| -> Outcome<Option<String>> {
@@ -341,6 +345,32 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
     let after = told(&silent)?;
     assert_eq!(after, own(&desk)?);
     assert!(after.is_some_and(|text| text.contains("- developer dry-peer: approve at this head")));
+    Ok(())
+}
+
+/// GitHub tells of the merged request, so an answer or a file shows that it was asked. Break: look for the task after
+/// GitHub answered.
+#[test]
+fn a_merged_request_that_no_task_links_is_neither_asked_about_nor_kept() -> Outcome {
+    let desk = Desk::open()?;
+    let folder = tempfile::tempdir()?;
+    let merged = folder.path().join("merged");
+    let kept = SettledStates(merged.clone());
+    for url in [STRAY, "https://github.com/stranger/closed/pull/1"] {
+        let mut answers = Answers::passing();
+        answers.merge.state = PrState::Merged;
+        let mut github = answers.github(url)?;
+        github
+            .settled
+            .insert(url.to_owned(), settled(&desk, PrState::Merged, 90)?);
+        assert_eq!(
+            desk.co("developer").once_merged(&github, &kept, &url.parse()?)?,
+            None,
+            "{url}"
+        );
+        assert!(!merged.exists(), "{url}");
+        assert!(github.batched.lock().whole().is_empty(), "{url}");
+    }
     Ok(())
 }
 
