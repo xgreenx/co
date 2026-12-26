@@ -12,7 +12,7 @@ use co_watch::duty::{Duty, Tell};
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::shelltoml::ShellToml;
 use crate::cmd::lock::Ways;
 
 /// How long after a look the next one is.

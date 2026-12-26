@@ -9,7 +9,7 @@ use co_command::lock::{Gap, Lock, LockFolder};
 use co_core::{Build, Refusal};
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::shelltoml::ShellToml;
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command, Context, NO};
 

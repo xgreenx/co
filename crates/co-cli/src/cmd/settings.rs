@@ -59,7 +59,7 @@ use thiserror::Error;
 use self::check::Found;
 use self::project::RustProject;
 use self::staff::StaffRoll;
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::shelltoml::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
 use crate::cmd::lock::Gaps;

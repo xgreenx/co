@@ -14,7 +14,7 @@ use co_store::task::Tasks as _;
 
 use super::LOOK;
 use crate::Company;
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::shelltoml::ShellToml;
 use crate::cmd::roles::CHECKOUT;
 
 /// How long docker may take to print its help, which asks no machine: only a docker that hangs takes so long, however busy
@@ -110,11 +110,11 @@ impl Started<'_, '_> {
 }
 
 /// A member, by the name its takes hold.
-pub(crate) struct Taker<'m>(pub(crate) &'m str);
+struct Taker<'m>(&'m str);
 
 impl Taker<'_> {
     /// The open task of the row it took last and has not ended; none where it has none.
-    pub(crate) fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
+    fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
         let unread = |error: &dyn std::error::Error| Refusal::new(format!("whose test a container is: {error}"));
         let tasks = store.tasks().map_err(|error| unread(&error))?;
         let mut last = None;

@@ -248,8 +248,8 @@ const SHOWN: usize = 1_000;
 /// The closed paths.
 pub struct Closed {
     rules: Vec<Rule>,
-    /// The daemon's folder, which has the list of [`Places`].
-    state: Option<PathBuf>,
+    /// The daemon's folder, which has the list of [`Places`], and the time that the list is young at.
+    state: Option<(PathBuf, Timestamp)>,
 }
 
 /// Why a line is refused.
@@ -330,9 +330,18 @@ impl Closed {
         })
     }
 
-    /// The same with the list of places that the daemon keeps in its folder `state`; none where that is not known.
-    pub fn listed_in(self, state: Option<PathBuf>) -> Closed {
-        Closed { state, ..self }
+    /// The same with the list of places that the daemon keeps in its folder `state`, as it serves at `now`; none where that
+    /// folder is not known.
+    pub fn listed_in(self, state: Option<PathBuf>, now: Timestamp) -> Closed {
+        Closed {
+            state: state.map(|state| (state, now)),
+            ..self
+        }
+    }
+
+    /// The daemon's folder; none where it is not known.
+    fn state(&self) -> Option<&Path> {
+        self.state.as_ref().map(|(state, _)| state.as_path())
     }
 
     /// Why `line`, run in `folder`, is refused: the first closed path that it reads or changes.
@@ -826,7 +835,7 @@ struct Disk {
     /// The folders closed with all that is in them, in small letters: no name in them is read.
     shut: Vec<String>,
     /// The daemon's folder, which has the list of [`Places`].
-    state: Option<PathBuf>,
+    state: Option<(PathBuf, Timestamp)>,
     /// The list, once it was asked for.
     places: OnceCell<Option<Places>>,
 }
@@ -852,7 +861,10 @@ impl Disk {
 
     /// The daemon's list; none where it has none that is young enough.
     fn places(&self) -> Option<&Places> {
-        let read = || Places::read(self.state.as_deref()?, Timestamp::now());
+        let read = || {
+            let (state, now) = self.state.as_ref()?;
+            Places::read(state, *now)
+        };
         self.places.get_or_init(read).as_ref()
     }
 

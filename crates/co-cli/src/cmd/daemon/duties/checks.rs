@@ -6,7 +6,7 @@ use co_watch::checks::{Checks, OwnChecks, OwnCosts, TestsOf};
 use super::Starting;
 use crate::cmd::daemon::BUILD;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::shelltoml::ShellToml;
 
 impl Starting<'_> {
     /// Starts [`Checks`], where the settings name one.

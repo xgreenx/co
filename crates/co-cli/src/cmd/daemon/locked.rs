@@ -12,7 +12,7 @@ use co_watch::duty::{Duty, Tell};
 use co_watch::ring::RingState;
 use jiff::Timestamp;
 
-use crate::cmd::hook::repaired::{FILE, ShellToml};
+use crate::cmd::hook::shelltoml::{FILE, ShellToml};
 
 /// How long after a look the next one is, where neither the table nor a session's record changed: a member hired
 /// into a session that runs already changes neither.

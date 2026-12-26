@@ -14,7 +14,7 @@ use co_review::merge::{Files, HeadFiles, MergeRequest};
 use super::check::Found;
 use super::expected::FILE;
 use super::staff::{RollCall, StaffRoll};
-use crate::cmd::hook::repaired::FILE as SHELL;
+use crate::cmd::hook::shelltoml::FILE as SHELL;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::pin::{PIN, Pin};
 use crate::cmd::update::proofs::{Proofs, Tried};

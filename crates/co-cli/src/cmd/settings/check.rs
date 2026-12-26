@@ -25,8 +25,8 @@ use super::staff::StaffRoll;
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::repaired::{FILE as SHELL, ShellToml};
 use crate::cmd::hook::settings::{Printed, Standings};
+use crate::cmd::hook::shelltoml::{FILE as SHELL, ShellToml};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
 

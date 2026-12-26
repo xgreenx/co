@@ -47,7 +47,7 @@ impl ClosedPlaces {
         let settings = || fs::read(main.join(SETTINGS)).map_err(Refusal::of);
         loop {
             let (began, read) = (Timestamp::now(), settings()?);
-            let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()));
+            let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()), Timestamp::now());
             let mut walk = closed.places(began)?;
             walk.save(state)?;
             let (folders, opened) = walk.counts();

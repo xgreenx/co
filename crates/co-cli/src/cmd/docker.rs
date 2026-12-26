@@ -17,7 +17,6 @@ use jiff::{SignedDuration, Timestamp};
 mod started;
 
 use self::started::Started;
-pub(crate) use self::started::Taker;
 use super::msg::Print as _;
 use crate::{Checked, Command, Context};
 
