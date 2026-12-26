@@ -5,10 +5,7 @@ use std::{
     sync::Arc,
 };
 
-use co_core::{
-    Clock,
-    daemon::Handler,
-};
+use co_core::Clock;
 use co_ledger::{
     Projects,
     notes::Showings,
@@ -110,8 +107,8 @@ impl Common<'_> {
         ]
     }
 
-    /// The handlers whose answers the page's stream tells too: the switches, the notes, the gripes, the wishes, the
-    /// roles and the day, each one handler for its route and its topic; and the messages between members.
+    /// What the page's stream tells of the switches, the notes, the gripes, the wishes, the roles, the messages between
+    /// members and the day, whose handler serves a route too.
     pub fn streamed(&self) -> Streamed {
         let Daemon { home, store, .. } = self.daemon;
         let mut streamed = Streamed::default();
@@ -157,19 +154,17 @@ impl Common<'_> {
     }
 }
 
-/// Handlers that serve a route of their own and tell a topic of the page's stream.
+/// Sources of the page's stream, and the handlers that serve what one of them tells by a route too.
 #[derive(Default)]
 pub struct Streamed {
-    /// Each as the handler of its route.
+    /// The handlers.
     pub handlers: Handlers,
-    /// Each as the source of its topic.
+    /// The sources, one for each topic.
     pub sources: Vec<Arc<dyn Source>>,
 }
 
 impl Streamed {
-    fn add<H: Handler + Source + 'static>(&mut self, handler: H) {
-        let handler = Arc::new(handler);
-        self.handlers.push(handler.clone());
-        self.sources.push(handler);
+    fn add(&mut self, source: impl Source + 'static) {
+        self.sources.push(Arc::new(source));
     }
 }

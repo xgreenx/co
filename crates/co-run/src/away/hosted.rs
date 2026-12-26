@@ -63,11 +63,10 @@ pub struct Hosted {
 
 /// What GitHub says of a commit that was pushed for a run.
 pub trait Tests {
-    /// Has `push` push once GitHub's word on the commit of `run`, a number and its job, would be heard. Then it waits until
-    /// `hosted` lists how the tests ended that the job's command picks, writes that to `log` and gives the exit code.
+    /// Has `push` push once word of the end of `run`, a number and its job, would be heard. Then it waits for that word on
+    /// the tests that the job's command picks, writes it to `log` and gives the exit code.
     fn ended(
         &self,
-        hosted: &Hosted,
         run: (u64, &Job),
         log: &mut dyn Write,
         push: &dyn Fn() -> Result<(), Stays>,

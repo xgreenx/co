@@ -1,6 +1,9 @@
 //! The files of a commit on the disk, in a folder that is kept from one commit to the next.
 
-use crate::Files;
+use crate::{
+    Files,
+    Whose,
+};
 use co_core::{
     Command,
     Env,
@@ -42,8 +45,8 @@ impl Refuses for CheckoutError {}
 impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
-    pub(crate) fn lay(&self, folder: &Path) -> Result<(), CheckoutError> {
-        if self.fill(folder).is_ok() {
+    pub(crate) fn lay(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
+        if self.fill(folder, whose).is_ok() {
             return Ok(());
         }
         // A git that was killed leaves its lock there, which stops each later one. What fails in a new folder too is told.
@@ -53,10 +56,10 @@ impl Files<'_> {
                 path: folder.to_owned(),
                 source,
             })?;
-        self.fill(folder)
+        self.fill(folder, whose)
     }
 
-    fn fill(&self, folder: &Path) -> Result<(), CheckoutError> {
+    fn fill(&self, folder: &Path, whose: Whose) -> Result<(), CheckoutError> {
         let failed = |path: &Path| {
             let path = path.to_owned();
             move |source| CheckoutError::Io { path, source }
@@ -64,6 +67,11 @@ impl Files<'_> {
         fs::create_dir_all(folder).map_err(failed(folder))?;
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
+        let env = match whose.is_others() {
+            false => env,
+            // The files of others name filters, of which only this user's settings could make programs.
+            true => env.own_git(),
+        };
         let git = |args: &[&str], at: &Path| {
             self.runner
                 .run(&Command::git(args, GIT).cwd(at).env(env.clone()))

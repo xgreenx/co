@@ -5,6 +5,7 @@ use crate::{
     Files,
     Index,
     Reader,
+    Whose,
     script::is_script,
 };
 use co_core::{
@@ -35,6 +36,8 @@ const OURS: &str = "co-callers.tsconfig.json";
 pub(crate) struct TypeScript<'t> {
     /// The folder.
     pub folder: &'t Path,
+    /// Whose code it is.
+    pub whose: Whose,
 }
 
 /// The settings that have the program read every script of a commit, where a project's own may leave some out.
@@ -141,6 +144,12 @@ impl Reader for TypeScript<'_> {
     }
 
     fn index(&self, at: &Files<'_>) -> Result<Index, Refusal> {
+        if self.whose.is_others() {
+            // The fence holds the toolchain of Rust alone.
+            return Err(Refusal::new(
+                "no fence is there for the scripts of other people",
+            ));
+        }
         let paths = at.paths()?;
         let files: Vec<&str> = paths
             .iter()

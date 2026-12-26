@@ -70,6 +70,8 @@ const TRACES: &str = ".json.gz";
 const ENDING: &str = ".gz";
 /// The file that says why no newer index is there.
 const MISSING: &str = "missing.json";
+/// The folder where a program before this one kept an index of each branch.
+const BRANCHES: &str = "branches";
 
 /// Why a repository's newest commit has no index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,6 +180,10 @@ impl Shelf {
             .if_there()
             .map_err(failed(&missing))?;
         self.drop_other_forms()?;
+        let branches = self.folder.join(BRANCHES);
+        fs::remove_dir_all(&branches)
+            .if_there()
+            .map_err(failed(&branches))?;
         let mut kept: Vec<Kept> = self.kept()?.into_values().collect();
         kept.sort_unstable();
         let since = SystemTime::now().checked_sub(KEPT);

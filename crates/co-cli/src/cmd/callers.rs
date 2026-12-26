@@ -26,6 +26,7 @@ use clap::{
 use co_callers::{
     Answer,
     Asked,
+    Bounds,
     Caller,
     Changed,
     Files,
@@ -38,6 +39,7 @@ use co_callers::{
     Step,
     Trace,
     Way,
+    Whose,
 };
 use co_core::{
     Build,
@@ -138,6 +140,9 @@ pub struct MakeArgs {
     commit: Sha,
     /// The file the index goes into.
     index: PathBuf,
+    /// Compile in a sandbox of macOS, where nothing of this user's is in reach.
+    #[arg(long)]
+    fenced: bool,
 }
 
 /// Follows the change of a pull request in the clone that the caller stands in, by the daemon's indexes alone: what a
@@ -377,7 +382,11 @@ impl MakeArgs {
             commit: &self.commit,
             runner: &System::default(),
         };
-        let index = Readers::all(&folder, &program).index(&at)?;
+        let whose = match self.fenced {
+            true => Whose::Fenced(Bounds::default()),
+            false => Whose::Ours,
+        };
+        let index = Readers::all(&folder, &program, whose).index(&at)?;
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;

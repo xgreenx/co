@@ -1,13 +1,17 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
 //!
-//! `co-callers compile <folder> <commit> <index>`: makes it out of what the reader of each language finds. The folder keeps the
-//! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
+//! `co-callers compile <folder> <commit> <index>`: makes it out of what the reader of each language finds. The folder keeps
+//! the build for the next commit. `--fenced` before the folder does it in a sandbox of macOS, `--others` too, with code of
+//! other people.
+//! As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::{
+    Bounds,
     Files,
     Index,
     Readers,
+    Whose,
     lists::Compile,
 };
 use co_core::{
@@ -33,10 +37,20 @@ fn main() -> ExitCode {
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
         [word, folder, commit, index] if word == "compile" => {
-            compiled(folder, commit, index)
+            compiled(Whose::Ours, folder, commit, index)
+        }
+        [word, fenced, folder, commit, index]
+            if word == "compile" && fenced == "--fenced" =>
+        {
+            compiled(Whose::Fenced(Bounds::default()), folder, commit, index)
+        }
+        [word, others, folder, commit, index]
+            if word == "compile" && others == "--others" =>
+        {
+            compiled(Whose::Others(Bounds::default()), folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, or co-callers compile [--fenced|--others] <folder> <commit> <index>",
         )),
     };
     match made {
@@ -60,7 +74,12 @@ fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
 }
 
 /// Writes the index of `commit`, compiled in `folder`, to `index`.
-fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
+fn compiled(
+    whose: Whose,
+    folder: &str,
+    commit: &str,
+    index: &str,
+) -> Result<(), Refusal> {
     let refused = |error| Refusal::new(format!("{folder}: {error}"));
     fs::create_dir_all(folder).map_err(refused)?;
     let commit: Sha = commit
@@ -73,7 +92,9 @@ fn compiled(folder: &str, commit: &str, index: &str) -> Result<(), Refusal> {
         commit: &commit,
         runner: &System::default(),
     };
-    Readers::all(&folder, &program).index(&at)?.write_to(index)
+    Readers::all(&folder, &program, whose)
+        .index(&at)?
+        .write_to(index)
 }
 
 /// An index that goes into a file.

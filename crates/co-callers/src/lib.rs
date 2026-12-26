@@ -20,6 +20,8 @@ mod checkout;
 mod commands;
 mod compiled;
 mod doors;
+mod fence;
+mod fenced;
 mod graph;
 mod index;
 mod join;
@@ -42,6 +44,8 @@ mod uses;
 mod walk;
 
 pub use build::BuildError;
+pub use compiled::Whose;
+pub use fence::Bounds;
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{

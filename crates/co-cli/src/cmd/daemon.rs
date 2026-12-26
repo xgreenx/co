@@ -38,6 +38,7 @@ pub mod spent;
 pub mod staffed;
 pub mod states;
 pub mod taking;
+pub mod together;
 pub mod tokens;
 pub mod train;
 pub mod untaken;
@@ -688,6 +689,7 @@ impl Daemon {
                 Store::company(&main, &settings.now().config.approvals, System::default())
             }
         };
+        let store = store.applying();
         let id = StoreId::of(store.root())
             .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let socket = Socket::of(&id, kind)

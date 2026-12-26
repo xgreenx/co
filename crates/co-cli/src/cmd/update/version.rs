@@ -84,6 +84,7 @@ use super::{
     },
     live::{
         CompanyRequests,
+        GOES_LIVE,
         Offer,
         Offered,
         Requests,
@@ -883,6 +884,7 @@ impl Way<'_> {
             branch: &next.branch,
             title: &next.title(),
             body: &body,
+            alone: GOES_LIVE,
         };
         // One that is open got its new commit by the push.
         let request = again.map_or_else(|| self.requests.open(&offer), Ok);

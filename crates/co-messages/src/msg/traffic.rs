@@ -237,29 +237,20 @@ impl Serves for Carried {
     type Route = TrafficRoute;
     type Error = Refusal;
 
-    /// Any caller of the socket gets the same: what must not show, the judge leaves out for each of them. Refused while
-    /// the judge is not known.
+    /// What must not show, the judge leaves out. Refused while the judge is not known.
     fn serve(&self, start: Start) -> Result<Moves, Refusal> {
         let screen = self.screens.screen()?;
         let directory = self.staff.reach()?.directory;
         let repos = self.works.repos()?;
         let window = At::from(self.clock.now()) - TrafficRoute::WINDOW;
-        let (open, all, mut ids) = self.room.read(|mailroom| {
-            let since = match start {
-                Start::Since(at) | Start::MessagesSince(at) => at.max(window),
-                Start::After(_) | Start::MessagesAfter(_) => window,
-            };
+        let (open, all, ids) = self.room.read(|mailroom| {
+            let (Start::Since(since) | Start::MessagesSince(since)) = start;
             (
                 Open::all(mailroom),
                 mailroom.lately(window),
-                mailroom.lately(since),
+                mailroom.lately(since.max(window)),
             )
         });
-        if let Some(last) = start.last()
-            && let Some(at) = ids.iter().position(|id| *id == last)
-        {
-            ids.drain(..=at);
-        }
 
         let mut judged = self.judged.lock().whole();
         let same = judged
@@ -298,7 +289,7 @@ impl Serves for Carried {
         let unread = |error: MailroomError| {
             Refusal::new(format!("a message does not read: {error}"))
         };
-        let (mut asks, mut old) = (Vec::new(), 0);
+        let mut asks = Vec::new();
         for ask in open.into_iter().filter(|_| start.asks()) {
             let Some(to) = judge.member(&ask.to) else {
                 continue;
@@ -306,10 +297,6 @@ impl Serves for Carried {
             let Some(Seen::Shown(moved)) = judge.seen(ask.id).map_err(unread)? else {
                 continue;
             };
-            if matches!((start, ask.state), (Start::After(_), Waits::Old)) {
-                old += 1;
-                continue;
-            }
             asks.push(OpenAsk {
                 id: ask.id,
                 since: moved.at,
@@ -335,7 +322,6 @@ impl Serves for Carried {
         }
         Ok(Moves {
             asks,
-            older: matches!(start, Start::After(_)).then_some(old),
             messages,
             more,
         })

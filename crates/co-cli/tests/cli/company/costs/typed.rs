@@ -361,8 +361,8 @@ pub(super) const ASKS: &[Asks] = &[
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
 /// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
-/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it. `cargo`, `forge`,
-/// `playwright` and `run hand` start a program whose asks are its own.
+/// others of `self-merge` refuse a copy of the store, `pr design` pushes a branch to GitHub, and `run add` starts a run that
+/// outlives it. `cargo`, `forge`, `playwright` and `run hand` start a program whose asks are its own.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
@@ -406,6 +406,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page live",
     "page secret",
     "playwright",
+    "pr design",
     "pr join",
     "pr merge",
     "pr push",
