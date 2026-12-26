@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::daemon::Route;
-use co_core::{At, Group, PullRequestRef, StaffLimits};
+use co_core::{At, Group, PullRequestRef, Refuses, StaffLimits};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -63,6 +63,8 @@ pub enum QueueError {
     #[error(transparent)]
     Store(#[from] StoreError),
 }
+
+impl Refuses for QueueError {}
 
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads

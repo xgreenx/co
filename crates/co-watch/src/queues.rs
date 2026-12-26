@@ -28,6 +28,6 @@ impl Serves for Queues {
         if told.at().is_none() {
             return Err(Refusal::new("GitHub is still being read"));
         }
-        Queue::read(&self.store, &self.limits, &mut told.carried()).map_err(|error| Refusal::new(error.to_string()))
+        Ok(Queue::read(&self.store, &self.limits, &mut told.carried())?)
     }
 }
