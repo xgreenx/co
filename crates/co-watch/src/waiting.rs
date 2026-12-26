@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{io, mem, thread};
 
-use co_core::{PrState, PullRequestRef, Repo, Ruling, Whole as _};
+use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Whole as _};
 use co_github::{Activity, ByPr, GitHub, GitHubError, MergeState};
 use co_ledger::needs::{Needs, NeedsError, Reads, Searches, Tells};
 use co_messages::messages::room::{Part, Room};
@@ -83,6 +83,19 @@ pub struct WaitingSources {
     pub accounts: &'static [&'static str],
 }
 
+/// What a look reads.
+#[derive(Clone, Copy)]
+pub struct Outside<'r> {
+    /// The company's store.
+    pub store: &'r ReadStore,
+    /// Whose merge a request is.
+    pub merge: &'r MergeTable,
+    /// GitHub.
+    pub github: &'r (dyn GitHub + Sync),
+    /// The accounts searched.
+    pub accounts: &'r [&'r str],
+}
+
 impl Waiting {
     /// Nothing told yet; `room` tells of the store's changes, `requests` what is known of the open tasks' requests.
     pub fn of(room: Arc<Room>, requests: Arc<OpenRequests>) -> Waiting {
@@ -110,7 +123,14 @@ impl Waiting {
         thread::Builder::new().name("co needs".to_owned()).spawn(move || {
             loop {
                 let (began, seen) = (Instant::now(), self.changes());
-                match panic::catch_unwind(AssertUnwindSafe(|| self.look(&sources))) {
+                let set = sources.settings.now();
+                let outside = Outside {
+                    store: &sources.store,
+                    merge: &set.config.approvals.merge,
+                    github: &*sources.github,
+                    accounts: sources.accounts,
+                };
+                match panic::catch_unwind(AssertUnwindSafe(|| self.look(outside))) {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::waiting: the look failed"),
                     Err(_) => tracing::error!("co_watch::waiting: the look panicked"),
@@ -126,16 +146,16 @@ impl Waiting {
     }
 
     /// One look: forgets what moved or is old, and reads what `co needs` then lacks.
-    pub fn look(&self, sources: &WaitingSources) -> Result<(), NeedsError> {
-        let now = sources.store.now();
+    pub fn look(&self, outside: Outside<'_>) -> Result<(), NeedsError> {
+        let now = outside.store.now();
         self.forget(now);
         let look = Look {
             kept: self,
-            asks: Some(sources),
+            asks: Some(outside),
             now,
         };
         let reads = Reads {
-            store: &sources.store,
+            store: outside.store,
             github: &look,
         };
         Needs::of(&reads, now.into()).map(drop)
@@ -195,7 +215,7 @@ impl Hears for Waiting {
 /// One reading of what is kept. With `asks` it reads from GitHub what is missing, and keeps it.
 struct Look<'w> {
     kept: &'w Waiting,
-    asks: Option<&'w WaitingSources>,
+    asks: Option<Outside<'w>>,
     now: Timestamp,
 }
 
@@ -219,8 +239,8 @@ impl Look<'_> {
                 }
             }
         }
-        if let Some(sources) = self.asks.filter(|_| !missing.is_empty()) {
-            let news = read(&*sources.github, &missing)?;
+        if let Some(outside) = self.asks.filter(|_| !missing.is_empty()) {
+            let news = read(outside.github, &missing)?;
             for pr in missing {
                 if let Some(one) = news.get(&pr) {
                     self.keep(&pr, |known| keep(known, one.clone()));
@@ -244,14 +264,14 @@ impl Look<'_> {
 impl Tells for Look<'_> {
     fn searches(&self) -> Result<Searches, NeedsError> {
         let held = self.kept.memory().searches.clone();
-        let Some(sources) = self.asks else {
+        let Some(outside) = self.asks else {
             return held.map(|(searches, _)| searches).ok_or(NeedsError::Untold);
         };
         let young = |read: &Timestamp| self.now.duration_since(*read).unsigned_abs() < PERIOD;
         if let Some((searches, _)) = held.filter(|(_, read)| young(read)) {
             return Ok(searches);
         }
-        let searches = Searches::of(&*sources.github, sources.accounts)?;
+        let searches = Searches::of(outside.github, outside.accounts)?;
         self.kept.memory().searches = Some((searches.clone(), self.now));
         Ok(searches)
     }
@@ -302,13 +322,12 @@ impl Tells for Look<'_> {
             let of = known.owners.iter().find(|(by, _)| by == said);
             of.map(|(_, owners)| *owners)
         });
-        let (Some(sources), None) = (self.asks, held) else {
+        let (Some(outside), None) = (self.asks, held) else {
             return Ok(held.unwrap_or_default());
         };
-        let set = sources.settings.now();
         let judge = Judge {
-            table: &set.config.approvals.merge,
-            github: &*sources.github,
+            table: outside.merge,
+            github: outside.github,
         };
         let owners = judge.ruling(pr, said, &NoReviews)? != Ruling::Company;
         self.keep(pr, |known| known.owners.push((said.clone(), owners)));

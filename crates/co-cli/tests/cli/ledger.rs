@@ -7,6 +7,7 @@ use std::error::Error;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_cli::cmd::hook::heard::Transcripts;
@@ -15,12 +16,12 @@ use co_cli::cmd::ledger::decision::{
     DecisionWork, ReachFlags, Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::gripes::{GripeArgs, GripesArgs, GripesEnd};
-use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use co_cli::cmd::ledger::{KeptNeeds, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteMomentArgs, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{
     At, Blocker, Body, Build, CompanySession, Config, Decision, Home, MergesWithoutOwner, PrLinked, Refusal, TaskId,
@@ -34,14 +35,17 @@ use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
 use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, On, Shown, Source, Topic, Without};
 use co_ledger::{Day, Signature};
-use co_messages::awaited::{Item, Link, ListRoute};
+use co_messages::awaited::{Item, Link};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
+use co_messages::messages::room::Room;
 use co_messages::word::{self, ShowRoute, Word};
 use co_reader::Screen;
 use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Writer};
 use co_store::task::{LoadError, NoCarry, TaskFile, Tasks as _};
+use co_watch::standings::OpenRequests;
+use co_watch::waiting::{Outside, Waiting};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -95,10 +99,6 @@ struct Mailbox {
 
 impl Daemon for Mailbox {
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == ListRoute::NAME {
-            let listed = self.listed.as_ref().ok_or(Unanswered::NotRunning)?;
-            return Ok(to_raw_value(&Reply::Answer(listed))?);
-        }
         assert_eq!(route, InboxRoute::NAME);
         self.asked.borrow_mut().push(serde_json::from_str(ask.get())?);
         Ok(to_raw_value(&Reply::Answer(&self.held))?)
@@ -221,9 +221,26 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
-        self.by("developer", |office| {
-            NeedsArgs { json }.run(office, &self.config.approvals.merge, &self.github, &self.mail)
-        })
+        self.needs_of("developer", json)
+    }
+
+    /// What `co needs` tells the member `key` once the daemon looked at GitHub.
+    fn needs_of(&self, key: &str, json: bool) -> Result<String, Refusal> {
+        let room = Arc::new(Room::opening());
+        let waiting = Waiting::of(Arc::clone(&room), Arc::new(OpenRequests::of(room)));
+        let store = self.folder.store();
+        waiting.look(Outside {
+            store: store.reading(),
+            merge: &self.config.approvals.merge,
+            github: &self.github,
+            accounts: &BOARD_ACCOUNTS,
+        })?;
+        let kept = KeptNeeds {
+            waiting: Arc::new(waiting),
+            store: Arc::clone(store.reading()),
+            build: self.folder.build().clone(),
+        };
+        kept.told(Some(&format!("local_{key}")), self.mail.listed.clone(), json)
     }
 
     /// A log of the store, `""` when none.
@@ -1402,11 +1419,7 @@ fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Out
         details: None,
     };
     desk.folder.append("T-0008", &manager, blocker.into(), None)?;
-    let read = |key: &str| {
-        desk.by(key, |office| {
-            NeedsArgs { json: true }.run(office, &desk.config.approvals.merge, &desk.github, &desk.mail)
-        })
-    };
+    let read = |key: &str| desk.needs_of(key, true);
     let told = read("manager")?;
     assert!(told.contains("B1: the cellar key"), "{told}");
     let other = read("developer")?;

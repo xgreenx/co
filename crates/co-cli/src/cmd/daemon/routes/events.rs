@@ -30,7 +30,7 @@ use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
-use crate::cmd::ledger::TellsNeeds;
+use crate::cmd::ledger::{KeptNeeds, TellsNeeds};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
@@ -167,9 +167,11 @@ impl Common<'_> {
             Arc::new(TellsPages(Arc::clone(&pages))),
             Arc::new(TellsOrders(pages)),
             Arc::new(TellsNeeds {
-                waiting: self.waiting.clone(),
-                store: Arc::clone(store.reading()),
-                build: self.daemon.build.clone(),
+                kept: KeptNeeds {
+                    waiting: self.waiting.clone(),
+                    store: Arc::clone(store.reading()),
+                    build: self.daemon.build.clone(),
+                },
                 room: self.room.clone(),
                 identify: self.identify.clone(),
             }),

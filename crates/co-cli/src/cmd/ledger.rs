@@ -22,7 +22,7 @@ use co_core::{
 };
 use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
 use co_ledger::{Day, Guide, Projects};
-use co_messages::answer::{Asking, Identify};
+use co_messages::answer::Identify;
 use co_messages::awaited::Item;
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::messages::room::Room;
@@ -578,26 +578,23 @@ impl Route for NeedsRoute {
     const WRITES: bool = false;
 }
 
-/// Answers [`NeedsRoute`] from what the daemon keeps: it asks GitHub nothing.
-pub struct TellsNeeds {
+/// What `co needs` prints, from what the daemon keeps: it asks GitHub nothing.
+pub struct KeptNeeds {
     /// What GitHub last told.
     pub waiting: Arc<Waiting>,
     /// The company's store.
     pub store: Arc<ReadStore>,
     /// The build, which names the tasks that stay with their members.
     pub build: Build,
-    /// The messages, which hold the owner's list.
-    pub room: Arc<Room>,
-    /// Names the member who asks.
-    pub identify: Arc<dyn Identify>,
 }
 
-impl TellsNeeds {
-    /// It for `reader`; one who is no member gets no list of the owner's and no text of a task that stays with its members.
-    fn told(&self, reader: Option<&Asking>, json: bool) -> Result<String, Refusal> {
+impl KeptNeeds {
+    /// It for the member with the id `reader`, `waits` being the owner's list, as JSON for the pane or as text. Without a
+    /// member no task that stays with its members shows a text.
+    pub fn told(&self, reader: Option<&str>, waits: Option<Vec<Item>>, json: bool) -> Result<String, Refusal> {
         let staffed = Staffed::of(&self.store, &self.build)?;
-        let session = reader.map(|reader| Session {
-            id: reader.member.as_str().to_owned(),
+        let session = reader.map(|id| Session {
+            id: id.to_owned(),
             claude: None,
         });
         let shows = |task: &str| match &session {
@@ -605,7 +602,6 @@ impl TellsNeeds {
             None => staffed.closed.named(task).is_none(),
         };
         let needs = self.waiting.needs(&self.store)?.shown(shows);
-        let waits: Option<Vec<Item>> = reader.map(|_| self.room.read(|mailroom| mailroom.items().collect()));
         if !json {
             return Ok(format!("{}{}", Listed(waits.as_deref()), needs.text()));
         }
@@ -619,13 +615,30 @@ impl TellsNeeds {
     }
 }
 
+/// Answers [`NeedsRoute`]; one who is no member gets no list of the owner's.
+pub struct TellsNeeds {
+    /// What is told.
+    pub kept: KeptNeeds,
+    /// The messages, which hold the owner's list.
+    pub room: Arc<Room>,
+    /// Names the member who asks.
+    pub identify: Arc<dyn Identify>,
+}
+
 impl Handler for TellsNeeds {
     fn routes(&self) -> &'static [&'static str] {
         &[NeedsRoute::NAME]
     }
 
     fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        NeedsRoute::reply(ask, |json| self.told(self.identify.asking(caller).ok().as_ref(), json))
+        NeedsRoute::reply(ask, |json| {
+            let reader = self.identify.asking(caller).ok();
+            let waits = reader
+                .as_ref()
+                .map(|_| self.room.read(|mailroom| mailroom.items().collect()));
+            let member = reader.as_ref().map(|reader| reader.member.as_str());
+            self.kept.told(member, waits, json)
+        })
     }
 }
 

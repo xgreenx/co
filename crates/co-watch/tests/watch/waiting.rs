@@ -1,0 +1,148 @@
+//! What the daemon keeps of GitHub for `co needs`: what a look reads, and when it reads it again.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use co_core::company::APP_LOGIN;
+use co_core::{Build, Config};
+use co_fixtures::github::FakeGitHub;
+use co_fixtures::pr;
+use co_fixtures::tasks::{AT, TaskFolder, commit_id, pull};
+use co_github::github::pull_request::Account;
+use co_github::{Association, Login, SearchHit, SearchKind};
+use co_ledger::needs::NeedsError;
+use co_messages::messages::room::Room;
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind;
+use co_watch::prs::Hears as _;
+use co_watch::standings::OpenRequests;
+use co_watch::waiting::{Outside, Waiting};
+use jiff::SignedDuration;
+
+/// A request of ours that GitHub reports approved and no task links.
+const APPROVED: &str = pr!(40);
+
+struct Case {
+    folder: TaskFolder,
+    config: Config,
+    github: FakeGitHub,
+    waiting: Waiting,
+}
+
+impl Case {
+    fn new() -> Case {
+        let folder = TaskFolder::open();
+        folder.staffed();
+        let mut github = FakeGitHub::new();
+        for flag in [format!("--author={APP_LOGIN}"), "--review=approved".to_owned()] {
+            let at = AT.parse().expect("a time");
+            let hit = SearchHit {
+                url: APPROVED.to_owned(),
+                title: "The menu".to_owned(),
+                author: Account {
+                    login: Login::from(&*APP_LOGIN),
+                },
+                author_association: Association::Member,
+                created_at: at,
+                updated_at: at,
+                labels: Vec::new(),
+                assignees: Vec::new(),
+                is_draft: false,
+            };
+            github.found.insert((SearchKind::Prs, flag), vec![hit]);
+        }
+        let room = Arc::new(Room::opening());
+        Case {
+            folder,
+            config: Config::load(&Build::compiled()).expect("the build's tables"),
+            github,
+            waiting: Waiting::of(Arc::clone(&room), Arc::new(OpenRequests::of(room))),
+        }
+    }
+
+    /// The calls of one look, by the read's name.
+    fn look(&self) -> BTreeMap<&'static str, usize> {
+        let outside = Outside {
+            store: self.folder.store().reading(),
+            merge: &self.config.approvals.merge,
+            github: &self.github,
+            accounts: &["acme-labs"],
+        };
+        self.waiting.look(outside).expect("a look");
+        self.calls()
+    }
+
+    fn calls(&self) -> BTreeMap<&'static str, usize> {
+        let calls = self.github.take_calls().into_iter();
+        calls.map(|(read, called)| (read, called.calls)).collect()
+    }
+
+    /// The links under Merge.
+    fn to_merge(&self) -> Result<Vec<String>, NeedsError> {
+        let needs = self.waiting.needs(self.folder.store().reading())?;
+        Ok(needs.merge.into_iter().map(|item| item.url).collect())
+    }
+
+    fn hears(&self, kind: Kind, going: bool) {
+        self.waiting.hear(&GitHubEvent {
+            going,
+            kind,
+            ..GitHubEvent::merged(&pull(APPROVED), &commit_id("aa"))
+        });
+    }
+
+    fn passes(&self, seconds: i64) {
+        self.folder.clock().pass(SignedDuration::from_secs(seconds));
+    }
+}
+
+/// Breaks: answer an empty board before GitHub told anything; or ask GitHub for an answer, or again at a look when nothing
+/// moved.
+#[test]
+fn an_answer_comes_from_what_the_last_look_read() {
+    let case = Case::new();
+    assert!(matches!(case.to_merge(), Err(NeedsError::Untold)));
+    assert_eq!(
+        case.look(),
+        BTreeMap::from([("activity", 1), ("merge_states", 1), ("search", 5)])
+    );
+    assert_eq!(case.to_merge().expect("the board"), [APPROVED]);
+    assert_eq!(case.calls(), BTreeMap::new());
+    assert_eq!(case.look(), BTreeMap::new());
+}
+
+/// Breaks: keep the merge state of a request once a check of its repository ended; read more than that for it; look for a
+/// run that goes on; keep what was written on a request that an event names; or search at each event, or not a minute later.
+#[test]
+fn an_event_has_what_it_moved_read_again() {
+    let case = Case::new();
+    case.look();
+
+    case.hears(Kind::CheckSuite, true);
+    assert_eq!(case.look(), BTreeMap::new());
+
+    let mut elsewhere = GitHubEvent::merged(&pull(pr!(41)), &commit_id("aa"));
+    elsewhere.kind = Kind::CheckSuite;
+    case.waiting.hear(&elsewhere);
+    assert_eq!(case.look(), BTreeMap::from([("merge_states", 1)]));
+
+    case.passes(30);
+    case.hears(Kind::PullRequestReview, false);
+    let named = BTreeMap::from([("activity", 1), ("merge_states", 1)]);
+    assert_eq!(case.look(), named);
+    case.passes(29);
+    assert_eq!(case.look(), BTreeMap::new());
+    case.passes(1);
+    assert_eq!(case.look(), BTreeMap::from([("search", 5)]));
+}
+
+/// Break: keep what no event ever named, as in a repository that tells of none.
+#[test]
+fn all_is_read_again_after_five_minutes() {
+    let case = Case::new();
+    let first = case.look();
+    case.passes(299);
+    assert_eq!(case.look(), BTreeMap::new());
+    case.passes(1);
+    assert_eq!(case.look(), first);
+}
