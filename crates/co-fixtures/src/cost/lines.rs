@@ -19,6 +19,12 @@ const STAMP: Grows = Grows {
     why: "a look at the store asks for the time of each task's log",
 };
 
+const TALLY: Grows = Grows {
+    what: What::Tallies,
+    each: 1,
+    why: "the verdicts on each request are gone through once",
+};
+
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
@@ -60,6 +66,7 @@ const LINES: &[Line] = &[
                 each: 1,
                 why: "the ends of each request, all in one call",
             },
+            TALLY,
         ],
         again: &[],
     },
@@ -73,6 +80,7 @@ const LINES: &[Line] = &[
                 each: 3,
                 why: "the merge state, the checks and the ends of each request, each kind in one call",
             },
+            TALLY,
         ],
         again: &[],
     },
@@ -108,6 +116,11 @@ const LINES: &[Line] = &[
                 each: 3,
                 why: "the checks, the merge state and the activity of each open request, each kind in one call",
             },
+            Grows {
+                what: What::Tallies,
+                each: 2,
+                why: "whose turn each request is, and what counts at the head that GitHub names",
+            },
         ],
         again: &[
             STAMP,
@@ -133,6 +146,7 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "the head and the ends of each approved request, each kind in one call",
             },
+            TALLY,
         ],
         again: &[
             Grows {
@@ -145,6 +159,7 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "the head and the base of each approved request",
             },
+            TALLY,
         ],
     },
     Line {
@@ -168,6 +183,11 @@ const LINES: &[Line] = &[
                 what: What::Asked,
                 each: 3,
                 why: "the head, the ends and the files of each request, each kind in one call",
+            },
+            Grows {
+                what: What::Tallies,
+                each: 2,
+                why: "the verdicts at each head, and what each reviewer has still to read",
             },
         ],
         again: &[],
@@ -342,6 +362,7 @@ const LINES: &[Line] = &[
                 each: 4,
                 why: "breach: each judgement asks four times for the time of each task's log",
             },
+            TALLY,
         ],
         again: &[],
     },

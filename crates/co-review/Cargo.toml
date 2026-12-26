@@ -33,7 +33,7 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 # sha2: the half of a lot that a branch's name draws, and that mark.
 sha2.workspace = true
-# co-sys: the folder of a draft's words, for this user alone.
+# co-sys: the folders of a draft's words and of merged requests, for this user alone.
 co-sys.workspace = true
 # shlex: the call `co finish` asks to send again, quoted for the shell.
 shlex.workspace = true

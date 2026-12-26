@@ -79,6 +79,16 @@ impl Tasks for ReadStore {
         Ok(self.index()?.listing())
     }
 
+    /// The task as the store's index has it, which reads its log again once that changed, and no other. One that the index
+    /// does not have is loaded, and that says why.
+    fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
+        let kept = match Task::is_id(task_id) {
+            true => Index::follow_one(&mut self.index.lock().whole(), self, task_id)?,
+            false => None,
+        };
+        kept.map_or_else(|| self.load(task_id).map(Arc::new), Ok)
+    }
+
     /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
     /// at once read it once.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
@@ -144,6 +154,10 @@ impl Tasks for Store {
         self.reading().tasks()
     }
 
+    fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
+        self.reading().shared(task_id)
+    }
+
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         self.reading().plan(task_id)
     }
@@ -183,6 +197,15 @@ impl Tasks for Write<'_> {
         match self.changed_paths().any(|changed| changed == path) {
             true => Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()))),
             false => self.store.plan(task_id),
+        }
+    }
+
+    /// The task as the store keeps it; read through this write where it changed it.
+    fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
+        let mut changed = self.changed_paths().filter_map(|path| path.split('/').next());
+        match changed.any(|task| task == task_id) {
+            true => self.load(task_id).map(Arc::new),
+            false => self.store.shared(task_id),
         }
     }
 
@@ -250,20 +273,33 @@ impl ReadStore {
         }
         let mut stamps = BTreeMap::new();
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
-            let path = self.root.join(&id).join(CURRENT);
-            let read = match fs::metadata(&path) {
-                Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
-                Ok(_) => Ok(None),
-                // A name that is no folder holds no log.
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
-                Err(e) => Err(e),
-            };
-            if let Some(stamp) = read.map_err(|source| StoreError::Io { path, source })? {
+            if let Some(stamp) = self.stamp_at(&id)? {
                 stamps.insert(id, stamp);
             }
         }
         Used::looks(stamps.len());
         Ok(stamps)
+    }
+
+    /// How the log of the task `id` stands; none where it has none.
+    pub(crate) fn stamp(&self, id: &str) -> Result<Option<FileStamp>, StoreError> {
+        if self.git {
+            self.check_out()?;
+        }
+        Used::looks(1);
+        self.stamp_at(id)
+    }
+
+    fn stamp_at(&self, id: &str) -> Result<Option<FileStamp>, StoreError> {
+        let path = self.root.join(id).join(CURRENT);
+        let read = match fs::metadata(&path) {
+            Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
+            Ok(_) => Ok(None),
+            // A name that is no folder holds no log.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+            Err(e) => Err(e),
+        };
+        read.map_err(|source| StoreError::Io { path, source })
     }
 
     /// The task `task_id` as the index keeps it, and what of its log is closed: a last line without its end counts once it

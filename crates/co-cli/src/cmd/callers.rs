@@ -515,5 +515,9 @@ fn name(kind: Kind) -> &'static str {
         Kind::Route => "route",
         Kind::Button => "button",
         Kind::FileForm => "file read by",
+        Kind::Task => "task",
+        Kind::Handler => "handler",
+        Kind::Export => "exported function",
+        Kind::Public => "public function",
     }
 }

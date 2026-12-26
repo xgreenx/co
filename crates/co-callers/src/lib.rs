@@ -12,17 +12,21 @@
 )]
 
 mod added;
+mod arguments;
 mod build;
 mod change;
 mod commands;
 mod compiled;
+mod doors;
 mod graph;
 mod index;
 mod join;
 pub mod lists;
+mod page;
 mod reaches;
 mod rules;
 mod scip;
+mod script;
 mod shelf;
 mod source;
 mod symbol;

@@ -222,6 +222,38 @@ fn a_step_that_names_its_request_waits_for_that_one() {
     assert_eq!(seen.stand(), "x..");
 }
 
+/// Breaks: count the look from before the live step was opened again; open a member's own steps with it; pass over the look
+/// that came after; or forget the opening with a new list, or with the row's new name.
+#[test]
+fn a_live_step_that_was_opened_again_waits_for_a_later_look() {
+    let seen = Seen::new();
+    assert_eq!(seen.ends(Some("the page: it opens")), "xxxxxxx");
+    let written = r#""kind":"written","steps":["draw it","live: a guest reads it"]"#;
+    let opened = line("Menu", r#""kind":"reopened","step":"live: a guest reads it""#);
+    let opened = opened.replace(AT, "2026-12-17T12:00:00+00:00");
+    let list = [line("Menu", written), opened, line("Menu", written)];
+    seen.write(&list);
+    assert_eq!(seen.stand(), "x.");
+
+    let from = format!("{}/Menu", seen.task).parse().expect("a row");
+    let store = seen.folder.store();
+    let held = RowSteps::of(store.reading().as_ref(), &seen.task).expect("they read");
+    let menu = held.of_row("Menu").expect("steps");
+    let moved = StepRow::moved(AT.parse().expect("a time"), "local_b", "Card", &from, menu);
+    store
+        .write(|write| write.add_task_rows(&seen.task, &moved, "steps"))
+        .expect("a write");
+    let card = || {
+        let rows = RowSteps::of(store.reading().as_ref(), &seen.task).expect("they read");
+        rows.of_row("Card").map(ToString::to_string)
+    };
+    assert_eq!(card().as_deref(), Some("1 of 2"));
+
+    seen.folder.clock().pass(SignedDuration::from_hours(6));
+    assert_eq!(seen.ends(Some("the page: a guest read it")), "xx");
+    assert_eq!(card().as_deref(), Some("2 of 2"));
+}
+
 /// Breaks: lose a mark with the move, or who set it; forget the requests of the row's old name; count one that both
 /// names have twice; or let a later list forget where the row came from.
 #[test]

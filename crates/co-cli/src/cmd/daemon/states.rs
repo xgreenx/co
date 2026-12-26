@@ -1,22 +1,27 @@
-//! `pr.state` and `pr.settings`, answered from what the daemon keeps of the open requests: they ask GitHub nothing.
+//! `pr.state` and `pr.settings`, answered from what the daemon keeps: of an open request they ask GitHub nothing;
+//! the state of a merged one is asked once.
 
 use std::sync::Arc;
 
-use co_core::{PullRequestRef, Refusal};
+use co_core::{PrState, PullRequestRef, Refusal};
+use co_github::MergeState;
 use co_messages::answer::{Answer, Asking};
 use co_review::merge::FilesRoute;
+use co_review::settled::SettledStates;
 use co_review::state::{Head, Kept, Remembered, StateRoute};
-use co_watch::standings::OpenRequests;
+use co_watch::standings::{OpenRequests, Standing};
 
 use super::pressing::LiveLooks;
 use crate::cmd::settings::kept::KeptChecks;
 
-/// Tells where an open request stands.
+/// Tells where an open or a merged request stands.
 pub struct States {
     /// The company over the daemon's mailroom, which holds the members' holds.
     pub looks: LiveLooks,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// What it told of the merged ones.
+    pub settled: SettledStates,
 }
 
 impl Answer<StateRoute> for States {
@@ -24,6 +29,11 @@ impl Answer<StateRoute> for States {
         let set = self.looks.settings();
         let (told, company) = (self.standings.told(), self.looks.company(&set));
         let now = company.store.now();
+        // One that is told as open is no merged one, however old that is.
+        let open = |(merge, _): (&MergeState, _)| merge.state == PrState::Open;
+        if !told.of(&pr).and_then(Standing::told).is_some_and(open) {
+            return Ok(company.once_merged(self.looks.github(), &self.settled, &pr)?);
+        }
         let kept = told.fresh(&pr, now).filter(|_| self.standings.hears());
         let Some((standing, since)) = kept else {
             return Ok(None);
@@ -59,7 +69,7 @@ pub struct FilesAtMerge {
 impl Answer<FilesRoute> for FilesAtMerge {
     fn answer(&self, _: &Asking, pr: PullRequestRef) -> Result<Option<String>, Refusal> {
         let told = self.standings.told();
-        let standing = told.of(&pr);
+        let standing = told.of(&pr).filter(|standing| standing.open());
         let Some((ci, paths)) = standing.and_then(|standing| Some((standing.ci.as_ref()?, standing.files()?))) else {
             return Ok(None);
         };

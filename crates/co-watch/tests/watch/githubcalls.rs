@@ -28,6 +28,21 @@ fn limits_until(graphql: u64, minute: i64) -> Answer {
     ))
 }
 
+/// An empty answer whose head says that `graphql` of 6000 are used, all of them anew at `minute`.
+fn spent_until(graphql: u64, minute: i64) -> Answer {
+    let reset = at(minute).as_second();
+    Answer::ok(format!(
+        "HTTP/2.0 200 OK\nX-Ratelimit-Limit: 6000\r\nX-Ratelimit-Remaining: {}\r\nX-Ratelimit-Reset: {reset}\r\n\
+         X-Ratelimit-Resource: graphql\r\nX-Ratelimit-Used: {graphql}\r\n\r\n{{\"data\": {{}}}}",
+        6000 - graphql
+    ))
+}
+
+/// The same, an hour after [`START`].
+fn spent(graphql: u64) -> Answer {
+    spent_until(graphql, 60)
+}
+
 fn log(folder: &Path) -> CallLog {
     CallLog::of(&Records {
         folder: folder.to_owned(),
@@ -41,7 +56,7 @@ fn at(minute: i64) -> Timestamp {
 /// The duty over a `gh`, and what it told so far.
 struct Lab {
     folder: tempfile::TempDir,
-    _script: ScriptedGh,
+    script: ScriptedGh,
     github: Arc<Gh>,
     duty: GitHubCalls,
     told: RanOut,
@@ -53,11 +68,11 @@ impl Lab {
         let folder = tempfile::tempdir().expect("a folder");
         let script = ScriptedGh::new(answers);
         let counts = Counts::default();
-        let github = Arc::new(script.gh().counted_in(counts.clone()));
+        let github = Arc::new(script.gh().counted_in(counts.clone()).hearing_limits());
         let duty = GitHubCalls::new(counts, Arc::clone(&github), log(folder.path()));
         Lab {
             folder,
-            _script: script,
+            script,
             github,
             duty,
             told: RanOut::default(),
@@ -163,8 +178,8 @@ fn a_day_older_than_a_week_goes() {
 #[test]
 fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
     // 300 a minute: 6000 are used up at the 20th minute, long before the 60th.
-    let answers = (1..=6).flat_map(|minute| [nothing(), limits(minute * 300)]);
-    let mut lab = Lab::new(&answers.collect::<Vec<_>>());
+    let answers = (2..=6).map(|minute| spent(minute * 300));
+    let mut lab = Lab::new(&[spent(300), limits(300)].into_iter().chain(answers).collect::<Vec<_>>());
     let tells: Vec<Vec<Tell>> = (1..=6)
         .map(|minute| {
             lab.heads("calls");
@@ -187,8 +202,8 @@ fn a_developer_hears_once_of_a_limit_that_runs_out_before_it_begins_anew() {
 /// Break: count the calls of the minutes before the limit began anew.
 #[test]
 fn a_developer_hears_of_the_calls_since_the_limit_began_anew() {
-    let before = [nothing(), limits_until(10, 2)];
-    let after = (1..=5).flat_map(|minute| [nothing(), limits(minute * 300)]);
+    let before = [spent_until(10, 2), limits_until(10, 2), spent(300), limits(300)];
+    let after = (2..=5).map(|minute| spent(minute * 300));
     let mut lab = Lab::new(&before.into_iter().chain(after).collect::<Vec<_>>());
     let mut tells = Vec::new();
     for minute in [1, 3, 4, 5, 6, 7] {
@@ -200,21 +215,49 @@ fn a_developer_hears_of_the_calls_since_the_limit_began_anew() {
     assert!(tells[0].text.contains(said), "{}", tells[0].text);
 }
 
+/// Breaks: ask for the limits each minute; or never again of one that no answer tells of.
+#[test]
+fn github_is_asked_for_a_limit_only_where_no_answer_told_it_for_ten_minutes() {
+    let mut answers = vec![spent(1), limits(1)];
+    answers.extend((2..=10).map(spent));
+    answers.extend([spent(11), limits(11), spent(12)]);
+    let mut lab = Lab::new(&answers);
+    let asked = |lab: &Lab| {
+        let calls = lab.script.calls();
+        calls
+            .iter()
+            .filter(|call| call.iter().any(|word| word == "rate_limit"))
+            .count()
+    };
+    let counts: Vec<usize> = (1..=12)
+        .map(|minute| {
+            lab.heads("calls");
+            lab.pass(minute);
+            asked(&lab)
+        })
+        .collect();
+    // REST is told by no answer here.
+    assert_eq!(counts, [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2]);
+    assert!(lab.report(false, 13).contains("GitHub counts 12 of 6000 of GraphQL"));
+}
+
 /// Break: send the developer to look in the daemon for calls that others on its login made.
 #[test]
 fn a_developer_hears_that_others_used_a_limit_the_daemon_asked_nothing_of() {
     let compared = || Answer::ok(r#"{"status": "ahead"}"#);
-    let answers = (1..=5).flat_map(|minute| [compared(), limits(minute * 300)]);
-    let mut lab = Lab::new(&answers.collect::<Vec<_>>());
+    let mut answers = vec![compared(), limits(300)];
+    answers.extend((2..=11).map(|_| compared()));
+    answers.push(limits(3300));
+    let mut lab = Lab::new(&answers);
     let mut tells = Vec::new();
-    for minute in 1..=5 {
+    for minute in 1..=11 {
         lab.contains("calls");
         tells.extend(lab.pass(minute));
     }
     assert_eq!(tells.len(), 1);
     let text = &tells[0].text;
     assert!(
-        text.contains("1200 went. The daemon asked nothing of it: others on this login did"),
+        text.contains("3000 went. The daemon asked nothing of it: others on this login did"),
         "{text}"
     );
     assert!(!text.contains("the largest"), "{text}");
@@ -223,8 +266,13 @@ fn a_developer_hears_that_others_used_a_limit_the_daemon_asked_nothing_of() {
 /// Break: leave out the time at which the limit begins anew.
 #[test]
 fn nobody_hears_of_a_limit_that_begins_anew_in_time() {
-    let answers = (0..6).flat_map(|minute| [nothing(), limits(3000 + minute * 100)]);
-    let mut lab = Lab::new(&answers.collect::<Vec<_>>());
+    let answers = (1..6).map(|minute| spent(3000 + minute * 100));
+    let mut lab = Lab::new(
+        &[spent(3000), limits(3000)]
+            .into_iter()
+            .chain(answers)
+            .collect::<Vec<_>>(),
+    );
     for minute in 50..56 {
         lab.heads("calls");
         assert_eq!(lab.pass(minute), [], "at {minute}, with 25 minutes left and 5 to go");

@@ -234,6 +234,7 @@ impl Firm {
                 files: count("files"),
                 bytes: count("bytes"),
                 looks: count("looks"),
+                tallies: count("tallies"),
                 ..Used::default()
             },
         };

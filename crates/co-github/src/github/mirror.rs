@@ -240,6 +240,21 @@ pub struct Brought {
     pub files: Vec<String>,
 }
 
+/// Where the bases and the heads of a copy stood at one moment.
+pub struct Refs(BTreeMap<String, Sha>);
+
+impl Refs {
+    /// The commit `base` stood at; none where the copy holds no such base.
+    pub fn base(&self, base: &str) -> Option<&Sha> {
+        self.0.get(&format!("{BASES}{base}"))
+    }
+
+    /// The head of the pull request `n`; none where the copy holds none.
+    pub fn head(&self, n: u64) -> Option<&Sha> {
+        self.0.get(&format!("{HEADS}{n}"))
+    }
+}
+
 /// The copy of one repository.
 pub struct Mirror<'m> {
     source: &'m Source,
@@ -409,6 +424,14 @@ impl Mirror<'_> {
         &self.path
     }
 
+    /// Where each base and each head it holds stood when it was fetched last.
+    pub fn refs(&self) -> Result<Refs> {
+        let held = self.git(&["for-each-ref", "--format=%(objectname) %(refname)"])?;
+        let refs = held.lines().filter_map(|line| line.split_once(' '));
+        let refs = refs.map(|(commit, name)| Ok((name.to_owned(), self.sha(commit)?)));
+        Ok(Refs(refs.collect::<Result<_>>()?))
+    }
+
     /// The commit `base` stood at when it was fetched last.
     pub fn base(&self, base: &str) -> Result<Sha> {
         self.commit(&format!("{BASES}{base}"))
@@ -422,6 +445,11 @@ impl Mirror<'_> {
     /// What merging `head` into `base` gives.
     pub fn merge(&self, base: &Sha, head: &Sha) -> Result<Merging> {
         Merging::of(&self.path, base.as_str(), head.as_str())
+    }
+
+    /// What merging the second into the first of each of `pairs` gives, an answer for each in their order.
+    pub fn merges(&self, pairs: &[(&Sha, &Sha)]) -> Result<Vec<Result<Merging>>> {
+        Merging::all(&self.path, pairs)
     }
 
     /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.

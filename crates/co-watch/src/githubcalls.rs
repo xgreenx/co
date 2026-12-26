@@ -28,6 +28,8 @@ const PACE: SignedDuration = SignedDuration::from_mins(10);
 const LEAST: SignedDuration = SignedDuration::from_mins(4);
 /// A limit that is used up sooner than this is told.
 const SOON: SignedDuration = SignedDuration::from_mins(30);
+/// How long GitHub's last word on a limit stands before GitHub is asked for it.
+const SILENT: SignedDuration = SignedDuration::from_mins(10);
 /// How many days of the log stay beside the present one.
 const DAYS: i32 = 7;
 
@@ -128,6 +130,8 @@ pub struct GitHubCalls {
     log: CallLog,
     /// The minutes within [`PACE`].
     recent: VecDeque<Minute>,
+    /// GitHub's last word on each limit, and when it was heard.
+    heard: BTreeMap<Payer, BTreeMap<Quota, (Limit, Timestamp)>>,
 }
 
 impl GitHubCalls {
@@ -138,11 +142,12 @@ impl GitHubCalls {
             github,
             log,
             recent: VecDeque::new(),
+            heard: BTreeMap::new(),
         }
     }
 
     /// The minute that ends at `now`, for each login that was asked for something in it.
-    fn minutes(&self, now: Timestamp) -> Vec<Minute> {
+    fn minutes(&mut self, now: Timestamp) -> Vec<Minute> {
         let mut payers: BTreeMap<Payer, Vec<Call>> = BTreeMap::new();
         for (
             Counted {
@@ -161,19 +166,34 @@ impl GitHubCalls {
                 times,
             });
         }
-        let minutes = payers.into_iter().map(|(payer, calls)| {
-            let limits = self.github.limits(&payer).unwrap_or_else(|error| {
-                tracing::warn!(%payer, %error, "GitHub's limits did not read");
-                None
-            });
-            Minute {
-                at: now.into(),
-                payer,
-                limits,
-                calls,
-            }
+        let minutes = payers.into_iter().map(|(payer, calls)| Minute {
+            at: now.into(),
+            limits: self.limits(&payer, now),
+            payer,
+            calls,
         });
         minutes.collect()
+    }
+
+    /// The limits of `payer` as the answers last told them. GitHub is asked where they told nothing of one for [`SILENT`],
+    /// or since it began anew.
+    fn limits(&mut self, payer: &Payer, now: Timestamp) -> Option<Limits> {
+        let heard = self.heard.entry(payer.clone()).or_default();
+        let told = self.github.told(payer).into_iter();
+        heard.extend(told.map(|(quota, limit)| (quota, (limit, now))));
+        let stands = |quota| {
+            let (limit, at) = heard.get(&quota)?;
+            (now.duration_since(*at) < SILENT && now.as_second() < limit.reset).then_some(*limit)
+        };
+        if let (Some(rest), Some(graphql)) = (stands(Quota::Rest), stands(Quota::GraphQl)) {
+            return Some(Limits { rest, graphql });
+        }
+        let asked = self.github.limits(payer).unwrap_or_else(|error| {
+            tracing::warn!(%payer, %error, "GitHub's limits did not read");
+            None
+        })?;
+        heard.extend([(Quota::Rest, (asked.rest, now)), (Quota::GraphQl, (asked.graphql, now))]);
+        Some(asked)
     }
 
     /// How fast `quota` of `payer` is used, by the recent minutes; none where it lasts.

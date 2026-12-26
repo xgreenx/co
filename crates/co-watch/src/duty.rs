@@ -411,6 +411,7 @@ impl Duties {
             files = used.files,
             bytes = used.bytes,
             looks = used.looks,
+            tallies = used.tallies,
             "duties: what a turn asked of the system"
         );
         let whole = |failed| Tried {

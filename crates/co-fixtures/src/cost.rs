@@ -35,14 +35,23 @@ pub enum What {
     Asked,
     /// Programs started.
     Programs,
-    /// Files of the store read.
+    /// Files of the store and of the queue read.
     Files,
     /// Files of the store looked at for a change.
     Looks,
+    /// Times the verdicts on a request are gone through.
+    Tallies,
 }
 
 impl What {
-    const ALL: [What; 5] = [What::Calls, What::Asked, What::Programs, What::Files, What::Looks];
+    const ALL: [What; 6] = [
+        What::Calls,
+        What::Asked,
+        What::Programs,
+        What::Files,
+        What::Looks,
+        What::Tallies,
+    ];
 }
 
 /// What one run asked for on its thread.
@@ -74,6 +83,7 @@ impl Cost {
             What::Programs => self.used.programs,
             What::Files => self.used.files,
             What::Looks => self.used.looks,
+            What::Tallies => self.used.tallies,
         }
     }
 }

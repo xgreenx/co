@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{self, ExitStatus};
 
 /// The number of the form above, raised with each change of it.
-pub const FORM: u32 = 1;
+pub const FORM: u32 = 2;
 /// The commit of the compiler whose way of writing functions the tests here have read.
 pub const TRIED: &str = "20ddd01716a87c0fcf06ae4752d85a4abc15bcdf";
 /// The folder that the lists go into.
@@ -26,8 +26,10 @@ pub const COMPILER: &str = "CO_CALLERS_COMPILER";
 /// The end of a list's name, after its crate's name and cargo's mark for it.
 pub const ENDING: &str = ".calls";
 
-/// The crates of the standard library, whose own functions no list names.
+/// The crates of the standard library, of whose own functions a list names [`STARTS`] alone.
 pub(crate) const STANDARD: [&str; 3] = ["std", "core", "alloc"];
+/// Starts a thread, at which a part of a program begins.
+const STARTS: &str = "std::thread::spawn";
 /// Has the compiler write each function as it first lowers it, with the place of each name and names in full.
 const DUMP: [&str; 4] = [
     "-Zdump-mir=built",
@@ -241,8 +243,8 @@ impl<'t> Lowered<'t> {
         rest.get(..end?.0)
     }
 
-    /// The function or static that a constant's note tells of; none for one of the standard library. A trait's function
-    /// stays, whatever type it is called on: the trait can be the repository's own.
+    /// The function or static that a constant's note tells of; none for one of the standard library but [`STARTS`]. A
+    /// trait's function stays, whatever type it is called on: the trait can be the repository's own.
     fn called(note: &'t str, statics: &BTreeMap<&str, &'t str>) -> Option<Cow<'t, str>> {
         let (of, value) = note.strip_prefix("Const { ty: ")?.rsplit_once(", val: Value(")?;
         let value = value.strip_suffix(") }")?;
@@ -263,7 +265,8 @@ impl<'t> Lowered<'t> {
             };
             return (!is_standard(&name)).then_some(name);
         }
-        (of.contains("fn(") && !is_standard(value)).then_some(value.into())
+        let starts = value.split("::<").next() == Some(STARTS);
+        (of.contains("fn(") && (starts || !is_standard(value))).then_some(value.into())
     }
 }
 

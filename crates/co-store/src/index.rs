@@ -55,27 +55,48 @@ impl Index {
         index.stamps.retain(|id, _| stamps.contains_key(id));
         index.closed.retain(|id, _| stamps.contains_key(id));
         for (id, stamp) in stamps {
-            if index.stamps.get(&id) == Some(&stamp) {
-                continue;
+            if index.stamps.get(&id) != Some(&stamp) {
+                index.renew(id, stamp, store)?;
             }
-            let before = index.tasks.get(&id).map(|task| &**task).zip(index.closed.get(&id));
-            let read = store.kept(&id, before);
-            index.tasks.remove(&id);
-            index.broken.remove(&id);
-            index.stamps.remove(&id);
-            index.closed.remove(&id);
-            match read {
-                Ok((task, closed)) => {
-                    index.tasks.insert(id.clone(), Arc::new(task));
-                    index.closed.insert(id.clone(), closed);
-                }
-                Err(LoadError::Store(error)) => return Err(error),
-                Err(error) => {
-                    index.broken.insert(id.clone(), error.to_string());
-                }
-            }
-            index.stamps.insert(id, stamp);
         }
+        Ok(())
+    }
+
+    /// The task `id` as `store` holds it now, by a look at the stamp of its log alone; none where there is no log, or one
+    /// that does not load.
+    pub(crate) fn follow_one(
+        index: &mut Arc<Index>,
+        store: &ReadStore,
+        id: &str,
+    ) -> Result<Option<Arc<Task>>, StoreError> {
+        let Some(stamp) = store.stamp(id)? else {
+            return Ok(None);
+        };
+        if index.stamps.get(id) != Some(&stamp) {
+            Arc::make_mut(index).renew(id.to_owned(), stamp, store)?;
+        }
+        Ok(index.tasks.get(id).map(Arc::clone))
+    }
+
+    /// Reads the task `id`, whose log stood as `stamp` says just before.
+    fn renew(&mut self, id: String, stamp: FileStamp, store: &ReadStore) -> Result<(), StoreError> {
+        let before = self.tasks.get(&id).map(|task| &**task).zip(self.closed.get(&id));
+        let read = store.kept(&id, before);
+        self.tasks.remove(&id);
+        self.broken.remove(&id);
+        self.stamps.remove(&id);
+        self.closed.remove(&id);
+        match read {
+            Ok((task, closed)) => {
+                self.tasks.insert(id.clone(), Arc::new(task));
+                self.closed.insert(id.clone(), closed);
+            }
+            Err(LoadError::Store(error)) => return Err(error),
+            Err(error) => {
+                self.broken.insert(id.clone(), error.to_string());
+            }
+        }
+        self.stamps.insert(id, stamp);
         Ok(())
     }
 

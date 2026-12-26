@@ -8,6 +8,7 @@ use co_messages::answer::Served;
 use co_review::early::{EarlyRoute, EarlyWords};
 use co_review::free::FreeRoute;
 use co_review::merge::FilesRoute;
+use co_review::settled::SettledStates;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::crowded::CrowdRoute;
@@ -58,6 +59,7 @@ impl Common<'_> {
         let states = States {
             looks: looks(),
             standings: Arc::clone(&self.standings),
+            settled: SettledStates(home.state_dir(id).join("merged")),
         };
         let files = FilesAtMerge {
             checks: KeptChecks {

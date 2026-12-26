@@ -86,13 +86,15 @@ impl ConflictsTold {
         let Some(after) = mirror.merged(&mirror.base(base)?, head, *how)? else {
             return Ok(given);
         };
-        for (other, request) in others {
-            match mirror.merge(&after, &request.head) {
+        let others: Vec<_> = others.collect();
+        let pairs: Vec<(&Sha, &Sha)> = others.iter().map(|(_, request)| (&after, &request.head)).collect();
+        for ((other, _), merging) in others.iter().zip(mirror.merges(&pairs)?) {
+            match merging {
                 Ok(Merging::Clean(_)) => {}
-                Ok(Merging::Conflicts { .. }) => given.conflicts.push(other.clone()),
+                Ok(Merging::Conflicts { .. }) => given.conflicts.push((*other).clone()),
                 Err(error) => {
                     tracing::warn!(%error, pr = %other, "co daemon: a request's merge after another was not tried");
-                    given.untried.push(other.clone());
+                    given.untried.push((*other).clone());
                 }
             }
         }
