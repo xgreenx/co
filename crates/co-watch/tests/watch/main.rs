@@ -43,6 +43,7 @@ mod pace;
 mod passedkeys;
 mod places;
 mod power;
+mod program;
 mod prs;
 mod published;
 mod quiet;

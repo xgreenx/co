@@ -1,7 +1,7 @@
 //! Bare copies of repositories, in which git alone says what a merge would give. Each holds the bases and the pull
 //! requests' heads it was last asked for, and reads no setting but its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -423,6 +423,12 @@ impl Mirror<'_> {
                 answer: "it lacks one of them".to_owned(),
             }),
         }
+    }
+
+    /// Every commit that the one named `commit` holds, itself too.
+    pub fn history(&self, commit: &str) -> Result<HashSet<Sha>> {
+        let printed = self.git(&["rev-list", "--end-of-options", commit])?;
+        printed.lines().map(|held| self.sha(held)).collect()
     }
 
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.

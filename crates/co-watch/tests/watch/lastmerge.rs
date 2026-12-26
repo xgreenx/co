@@ -16,8 +16,10 @@ use co_messages::messages::taken::Taken as Answered;
 use co_store::steps::{StepRow, StepText};
 use co_watch::duty::Passed;
 use co_watch::lastmerge::LastMerge;
+use co_watch::program::Program;
 
 use crate::duties::Desk;
+use crate::program::Holding;
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`).
 const TASK: &str = "T-0001";
@@ -57,12 +59,13 @@ impl Case {
         let store = desk.store.reading();
         let staff = Arc::new(KeptStaff::of(Arc::clone(store)));
         let sends = desk.duties.sends.clone();
+        let github = Arc::new(github);
         LastMerge::new(
             staff,
             Arc::clone(store),
             sends,
-            Arc::new(github),
-            program.map(str::to_owned),
+            Arc::clone(&github),
+            program.map(|commit| Arc::new(Holding::of(&github, commit)) as Arc<dyn Program>),
         )
     }
 
