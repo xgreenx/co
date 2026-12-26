@@ -2,7 +2,9 @@ name: CI
 
 on:
   # `macos.yml` tests main on macOS.
+  # A draft is not tested; it is once it is made ready.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   # `release.yml` builds nothing before this passed.
@@ -38,6 +40,7 @@ env:
 jobs:
   check:
     name: ${{ matrix.name }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
@@ -187,16 +190,17 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
-  # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
+  # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed. So
+  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested.
   ci:
-    name: ci
+    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || 'ci' }}
     if: always()
     needs: check
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Lints and tests passed every step
-        if: always()
+        if: ${{ always() && !github.event.pull_request.draft }}
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
         run: |
