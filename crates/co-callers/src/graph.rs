@@ -25,6 +25,7 @@ use crate::{
 };
 use co_core::Sha;
 use std::{
+    cell::RefCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -73,6 +74,8 @@ pub(crate) struct Graph<'i> {
     tests: TestCode<'i>,
     /// Who names an item on a new line.
     calls: HashMap<u32, Vec<Names>>,
+    /// The lines of each item that was asked for: a wide change goes through the same few thousands of times.
+    bodies: RefCell<HashMap<u32, Range<u32>>>,
 }
 
 /// Who names an item, with the line at the head.
@@ -140,6 +143,7 @@ impl<'i> Graph<'i> {
             implements: Vec::new(),
             starts: BTreeSet::new(),
             calls: HashMap::new(),
+            bodies: RefCell::default(),
         };
         let own = beside.as_ref().unwrap_or(change);
         graph.stand(&touched, own);
@@ -270,6 +274,14 @@ impl<'i> Graph<'i> {
     /// The item's lines at the head: as its text there has them where its file changes, since a new item beside it may
     /// share its closing line in git's eyes.
     pub(crate) fn body(&self, number: u32) -> Range<u32> {
+        let mut bodies = self.bodies.borrow_mut();
+        let body = bodies
+            .entry(number)
+            .or_insert_with(|| self.read_body(number));
+        body.clone()
+    }
+
+    fn read_body(&self, number: u32) -> Range<u32> {
         match (self.item(number), self.added(number)) {
             (Some(item), _) => {
                 let at = self.place(number);
@@ -293,6 +305,11 @@ impl<'i> Graph<'i> {
             .files
             .get(file)
             .map_or(line, |hunks| hunks.moved(line))
+    }
+
+    /// How many items there are; their numbers lie below it.
+    pub(crate) fn count(&self) -> usize {
+        self.index.items.len() + self.added.len()
     }
 
     /// What the item is to a person or a program, and whether a test starts there.

@@ -1469,6 +1469,34 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     assert_eq!(daemon.asked::<RunOrderRoute>(1).0.does, OnRun::Stop);
 }
 
+/// Breaks: leave out the run that the settings put beside this one; put it beside each run; or refuse the one that was
+/// asked for where the other may not start.
+#[test]
+fn a_run_brings_the_one_that_the_settings_put_beside_it() {
+    let beside =
+        |run: &str| format!("beside = [{{ with = \"cargo check\", run = \"{run}\" }}]");
+    let (_company, case) = Case::scripted(&beside("cargo test layers"));
+    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
+    assert!(said.contains("run 1 waits"), "{said}");
+    let (_, other) = said
+        .split_once("beside it `cargo test layers`: ")
+        .expect("the other one is named");
+    assert!(other.contains("run 2 waits"), "{said}");
+    let said = case.passes("ada", &["add", "--", "cargo", "test", "a_name"]);
+    assert!(
+        said.contains("run 3 waits") && !said.contains("beside it"),
+        "{said}"
+    );
+
+    let (_company, case) = Case::scripted(&beside("make layers"));
+    let said = case.passes("ada", &["add", "--", "cargo", "check", "--workspace"]);
+    assert!(
+        said.contains("run 1 waits")
+            && said.contains("beside it `make layers` does not run: "),
+        "{said}"
+    );
+}
+
 /// `co cargo fmt` starts the toolchain that the repository's settings name for the format, a stand-in's call too; one that
 /// names a toolchain keeps it, and so does each other command. Breaks: leave the setting out; put it before a named
 /// toolchain; or put it before a command that does not format.

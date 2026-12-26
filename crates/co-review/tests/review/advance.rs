@@ -13,6 +13,7 @@ use co_core::{
     Decision,
     Learned,
     LearnedOwed,
+    PrJoined,
     PrLinked,
     PrState,
     PullRequestRef,
@@ -317,6 +318,27 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
             Step::Done
         );
     }
+    Ok(())
+}
+
+/// Breaks: look at the linked PRs alone, and the task closes while its row's change waits in another's request; or record
+/// the merge of that one nowhere.
+#[test]
+fn a_task_stays_open_until_the_request_its_row_joined_merged_too() -> Outcome {
+    let desk = Desk::open()?;
+    let joined = PrJoined {
+        url: pull(OTHER),
+        rows: vec!["A".to_owned()],
+    };
+    desk.write_as("developer", joined)?;
+    let own = states(&[(URL, PrState::Merged)]);
+    let task = desk.co("manager").advance(&desk.task, &own)?;
+    assert_eq!(task.step(), Step::Execution);
+    let task = desk.store().load(&desk.task)?;
+    let seen = Seen::reported(&task, [(&pull(OTHER), PrState::Merged)]);
+    let task = desk.co("manager").advance(&desk.task, &seen)?;
+    assert_eq!(task.step(), Step::Done);
+    assert!(task.merged(&pull(OTHER)));
     Ok(())
 }
 

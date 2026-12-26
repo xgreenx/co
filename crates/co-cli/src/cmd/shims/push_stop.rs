@@ -31,7 +31,10 @@ use co_github::{
 };
 use co_store::{
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Named as _,
+        Tasks as _,
+    },
 };
 
 use crate::{
@@ -165,10 +168,11 @@ impl InReach {
             .filter(|(task, row)| stopped.holds_row(task, row));
         let row = row.map(|(task, row)| format!("your one open row, {row} of {task},"));
         let (mut any, mut own) = (row.is_some(), None);
-        for task in store.tasks()?.tasks.iter().filter(|task| task.open()) {
+        let listing = store.tasks()?;
+        for task in listing.iter().filter(|task| task.open()) {
             for (pr, by) in task.unsettled_links().filter(|(pr, _)| pr.repo == *repo) {
-                let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
-                if !stopped.holds_request(&task.id, rows) {
+                let mut named = listing.iter().rows_for(pr);
+                if !named.any(|(task, rows)| stopped.holds_request(&task.id, rows)) {
                     continue;
                 }
                 any = true;
@@ -308,7 +312,7 @@ impl Held {
         (repo, push): (&Repo, &Push),
     ) -> Result<Option<Held>, Unasked> {
         let github = company.github()?;
-        let tasks = store.tasks().map_err(Refusal::from)?.tasks;
+        let listing = store.tasks().map_err(Refusal::from)?;
         let mut unplaced = None;
         for branch in &push.branches {
             let branch = match branch {
@@ -319,18 +323,15 @@ impl Held {
                 unplaced = Some(Held::Unplaced("the folder is on no branch".to_owned()));
                 continue;
             }
-            let linked = github.open_pr(repo, &branch)?.and_then(|pr| {
-                let task = tasks
-                    .iter()
-                    .find(|task| task.open() && task.prs.contains_key(&pr))?;
-                Some((pr, task))
-            });
+            let linked = github
+                .open_pr(repo, &branch)?
+                .filter(|pr| listing.iter().rows_for(pr).next().is_some());
             let refused = match linked {
-                Some((pr, task)) => {
-                    let rows = task.pr_rows.get(&pr).map_or(&[][..], Vec::as_slice);
-                    stopped
-                        .holds_request(&task.id, rows)
-                        .then(|| Held::request(&pr, &task.id, rows, stopped))
+                Some(pr) => {
+                    let mut named = listing.iter().rows_for(&pr);
+                    named
+                        .find(|(task, rows)| stopped.holds_request(&task.id, rows))
+                        .map(|(task, rows)| Held::request(&pr, &task.id, rows, stopped))
                 }
                 None => match stopped.only_row() {
                     Some((task, row)) if stopped.holds_row(task, row) => {

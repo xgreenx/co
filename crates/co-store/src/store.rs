@@ -447,6 +447,8 @@ pub struct ReadStore {
     read_plans: Mutex<HashMap<String, Kept<Plan>>>,
     /// What each thread that decides a write to hand over read so far.
     seen: Mutex<HashMap<ThreadId, Seen>>,
+    /// When the first commit of a line was made, by its file and the line: a later commit changes nothing of it.
+    lines_added: Mutex<HashMap<(String, String), Timestamp>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -481,6 +483,7 @@ impl ReadStore {
             roster: Mutex::default(),
             read_plans: Mutex::default(),
             seen: Mutex::default(),
+            lines_added: Mutex::default(),
         }
     }
 

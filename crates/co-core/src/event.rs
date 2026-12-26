@@ -748,6 +748,15 @@ pub struct PrRowLeft {
     pub row: String,
 }
 
+/// Rows of this task whose change went into a PR that another task links: that one keeps its thread and its reviews.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrJoined {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The ids of the rows, in place of those named before.
+    pub rows: Vec<String>,
+}
+
 /// A linked PR that repairs a merged one, for whose rows it is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrMends {
@@ -781,8 +790,8 @@ pub struct PrOutside {
     pub author: String,
 }
 
-/// A linked PR's state on GitHub once it settles or reopens: merged or closed is no one's turn after it; open is a
-/// closed PR reopened, whose turns start again.
+/// The state on GitHub of a PR, linked or joined, once it settles or reopens: merged or closed is no one's turn after
+/// it; open is a closed PR reopened, whose turns start again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
@@ -1339,6 +1348,7 @@ bodies! {
     PrLinked => "pr",
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
+    PrJoined => "pr-joined",
     PrMends => "pr-mends",
     PushLetGo => "push-let-go",
     PushCounts => "push-counts",

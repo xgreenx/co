@@ -1,6 +1,7 @@
 //! The daemon's `watch.github` route: which events reach a member as a notice, to whom, in what words, and once.
 
 use std::{
+    cell::OnceCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -43,6 +44,7 @@ use co_core::{
     MANAGER,
     MergesWithoutOwner,
     Never,
+    PrJoined,
     PrLinked,
     PrRow,
     PrSettled,
@@ -2390,6 +2392,39 @@ fn a_pr_merged_while_no_daemon_ran_is_told_and_recorded_at_the_next_start_once()
         again.recorded.try_recv().is_err(),
         "the next start records nothing"
     );
+}
+
+/// Breaks: record a merge in the task that links the request alone, at its event or after a start, and a row of another
+/// task that went into it waits for good; or tell of the merge for each task.
+#[test]
+fn a_merge_is_recorded_in_each_task_whose_row_went_into_the_pr_and_told_once() {
+    for lost in [false, true] {
+        let github = match lost {
+            true => merged().answering_at_start(),
+            false => merged(),
+        };
+        let joiner = OnceCell::new();
+        let watched = Watched::with(github, false, |folder, _| {
+            let other = folder.create("Another", &session("local_manager")).id;
+            let joined = PrJoined {
+                url: pull(URL),
+                rows: vec!["Crumb".to_owned()],
+            };
+            folder
+                .append(&other, &session("local_architect"), joined.into(), None)
+                .expect("a join");
+            joiner.set(other).expect("one task");
+        });
+        if !lost {
+            watched.event(Kind::PullRequest, Some(9));
+        }
+        assert_eq!(watched.next(), watched.merged());
+        let recorded = BTreeSet::from([watched.recorded().0, watched.recorded().0]);
+        let joiner = joiner.into_inner().expect("the other task");
+        assert_eq!(recorded, BTreeSet::from([watched.task.clone(), joiner]));
+        watched.event(Kind::PullRequestReview, Some(9));
+        assert_eq!(watched.next(), watched.reviewed(), "it is told once");
+    }
 }
 
 /// Break: record only merges and closes, and PR 9, open again on GitHub, stays settled in its task.

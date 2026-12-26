@@ -17,11 +17,14 @@ use co_core::{
     At,
     Build,
     CompanyRoles,
+    Created,
     Env,
+    Event,
     HOST_SESSION,
     Home,
     PANEL,
     Pid,
+    PrRow,
     Proc,
     Refusal,
     SessionRecord,
@@ -38,6 +41,9 @@ use co_fixtures::{
     store::GitStore,
     tasks::{
         TaskFolder,
+        URL,
+        linked,
+        pull,
         session,
     },
 };
@@ -62,6 +68,7 @@ use co_store::{
         Stops,
     },
     store::StoreError,
+    task::Task,
 };
 use jiff::Timestamp;
 
@@ -1372,6 +1379,39 @@ fn a_request_merges_through_a_hold_only_for_excepted_rows() {
     assert!(!hold.holds_request("T-0001", &["Row".to_owned()]));
     assert!(hold.holds_request("T-0001", &["Row".to_owned(), "Other".to_owned()]));
     assert!(hold.holds_request("T-0001", &[]));
+}
+
+/// Breaks: ask the first task of a request alone, and a held row of another one merges with it; or let a request that no
+/// open task has through.
+#[test]
+fn a_request_of_two_tasks_waits_for_a_held_row_of_either() {
+    let mine = |id: &str, row: &str| {
+        let named = PrRow {
+            url: pull(URL),
+            row: row.to_owned(),
+            beside: Vec::new(),
+        };
+        let created = Created {
+            title: id.to_owned(),
+            repos: Vec::new(),
+        };
+        let bodies = [created.into(), linked(URL), named.into()];
+        let events = bodies.into_iter().map(|body| Event {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: "local_developer".to_owned(),
+            body,
+        });
+        Task::fold(id, events.collect()).expect("a task")
+    };
+    let tasks = [mine("T-0001", "Row"), mine("T-0002", "Other")];
+    let stopped = |except: &[&str], tasks: &[Task]| {
+        let roster = [held_but("2026-12-17T14:24:00+00:00", "u-1", except)].roster();
+        roster.hold_of_merge(tasks, &pull(URL)).is_some()
+    };
+    assert!(stopped(&["T-0001/Row"], &tasks));
+    assert!(stopped(&["T-0002/Other"], &tasks));
+    assert!(!stopped(&["T-0001/Row", "T-0002/Other"], &tasks));
+    assert!(stopped(&["T-0001"], &[]));
 }
 
 /// Break: read a staff log that does not read as no hold, and every row is offered while nobody knows.
