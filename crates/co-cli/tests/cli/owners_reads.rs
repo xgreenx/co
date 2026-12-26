@@ -106,10 +106,15 @@ fn the_installed_co_alone_gets_a_read() {
     assert!(why.contains("the installed co alone"), "{why}");
 }
 
-/// Its own gh then reads. Break: answer [`Answered::Not`], which is the last word.
+/// Its own gh then reads, where the login is open to it. Break: answer [`Answered::Spent`], which is the last word.
 #[test]
 fn a_daemon_that_reads_nothing_leaves_it_to_the_caller() {
     let mut desk = Desk::new();
+    let outside = desk.ask(process::id(), &["repo", "list", "someone"]);
+    assert!(
+        outside.as_ref().is_err_and(|why| why.contains("someone")),
+        "{outside:?}"
+    );
     fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
     assert!(desk.ask(process::id(), &VIEW).is_err());
     fs::write(desk.build.path().join("app.toml"), APP).expect("the App's settings");
@@ -126,7 +131,7 @@ fn callers_without_a_session_share_their_reads() {
     }
     let spent = desk.ask(process::id(), &VIEW).expect("an answer");
     assert!(
-        matches!(&spent, Answered::Not(why) if why.contains("used up")),
+        matches!(&spent, Answered::Spent(why) if why.contains("used up")),
         "{spent:?}"
     );
 }

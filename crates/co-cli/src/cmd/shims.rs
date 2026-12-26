@@ -365,7 +365,7 @@ impl RealGh<'_> {
         let answered = daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
         match answered {
             Ok(Answered::Shown(shown)) => ByDaemon::Shown(shown),
-            Ok(Answered::Not(why)) => ByDaemon::Not(why),
+            Ok(Answered::Spent(why)) => ByDaemon::Not(why),
             Err(why) if shim.env.login_closed() => ByDaemon::Not(why),
             Err(why) => {
                 tracing::debug!(%why, "gh-app: gh reads in this process");

@@ -22,7 +22,8 @@ pub struct OwnersReads<R, C> {
 }
 
 impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
-    /// What gh prints for `read`. A refusal leaves the caller to its own gh; [`Answered::Not`] is the last word.
+    /// What gh prints for `read`. A refusal leaves the caller to its own gh, as long as the login is open to that;
+    /// [`Answered::Spent`] does not.
     fn read(&self, caller: &Caller, read: &Read) -> Result<Answered, Refusal> {
         let asker = self.installed.asker(caller)?;
         let Some(gh) = &self.gh else {
@@ -38,16 +39,19 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
             Of::Nobody => String::new(),
         };
         let words = read.args().join(" ");
-        Ok(match answered {
+        match answered {
             Ok(shown) => {
                 tracing::info!(%asker, %whose, %words, code = shown.code, "co daemon: a read on the owner's login");
-                Answered::Shown(shown)
+                Ok(Answered::Shown(shown))
             }
             Err(error) => {
                 tracing::warn!(%asker, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
-                Answered::Not(error.to_string())
+                match error.spent() {
+                    true => Ok(Answered::Spent(error.to_string())),
+                    false => Err(Refusal::new(error.to_string())),
+                }
             }
-        })
+        }
     }
 }
 

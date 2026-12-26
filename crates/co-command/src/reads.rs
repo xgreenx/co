@@ -67,8 +67,8 @@ impl Route for ReadRoute {
 pub enum Answered {
     /// gh ran.
     Shown(Shown),
-    /// It did not run or its answer is not given, and why.
-    Not(String),
+    /// The member has no read left for now, and why; nor does its own gh run one.
+    Spent(String),
 }
 
 /// What gh printed, and how it ended.
@@ -666,6 +666,13 @@ pub enum ReadError {
     /// gh printed something else than text, or too much.
     #[error("the answer is no text of at most {LONGEST} bytes, and the daemon gives nothing else")]
     NoText,
+}
+
+impl ReadError {
+    /// Whether the member has no read left for now, whatever it reads.
+    pub fn spent(&self) -> bool {
+        matches!(self, ReadError::Spent(_) | ReadError::AtOnce)
+    }
 }
 
 /// The reads of a member.
