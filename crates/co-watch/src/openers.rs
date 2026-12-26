@@ -58,7 +58,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Openers<G> {
             let request = match self.github.pull_request(Some(&pr.to_string()), None, self.store.root()) {
                 Ok(request) => request,
                 Err(error) => {
-                    tracing::warn!(%error, %pr, "co_watch::openers::Openers::pass: who opened a request that a row reviews is not known");
+                    tracing::warn!(%error, %pr, "co_watch::openers::Openers::pass: the opener of a reviewed request is not known");
                     continue;
                 }
             };
