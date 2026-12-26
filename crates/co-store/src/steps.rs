@@ -5,6 +5,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::slice;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use co_core::{At, Body, Event, PrSettled, PrState, PullRequestRef, checked_text};
 use serde::{Deserialize, Serialize};
@@ -629,32 +630,41 @@ pub struct RowSteps(BTreeMap<String, Steps>);
 impl RowSteps {
     /// Those of the task `task_id`, with the marks of their members and those that `co` sees by itself.
     pub fn of(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<RowSteps, StepsError> {
-        let mut rows = RowSteps::written(tasks, task_id)?;
+        let rows = RowSteps::written(tasks, task_id)?;
         if rows.0.is_empty() {
             return Ok(rows);
         }
-        let mut held = BTreeMap::from([(task_id.to_owned(), tasks.load(task_id)?)]);
+        let mut held = vec![Arc::new(tasks.load(task_id)?)];
         for was in rows.0.values().flat_map(|steps| &steps.was) {
-            if held.contains_key(was.task.as_str()) {
+            if held.iter().any(|task| task.id == was.task.as_str()) {
                 continue;
             }
             match tasks.load(was.task.as_str()) {
-                Ok(task) => {
-                    held.insert(was.task.to_string(), task);
-                }
+                Ok(task) => held.push(Arc::new(task)),
                 // Only what `co` saw of the row there is then missing.
                 Err(error) => tracing::warn!(%was, %error, "a row's steps are read without the task it came from"),
             }
         }
-        for (row, steps) in &mut rows.0 {
+        Ok(rows.seen(&held[0], &held))
+    }
+
+    /// The same of `task`, whose log and those of the tasks its rows came from are read already: they are of `held`.
+    pub fn among(tasks: &(impl Tasks + ?Sized), task: &Task, held: &[Arc<Task>]) -> Result<RowSteps, StepsError> {
+        Ok(RowSteps::written(tasks, &task.id)?.seen(task, held))
+    }
+
+    /// These of `task` with what `co` sees by itself, in it and in the tasks of `held` that its rows came from.
+    fn seen(mut self, task: &Task, held: &[Arc<Task>]) -> RowSteps {
+        for (row, steps) in &mut self.0 {
             let was = steps.was.clone();
-            let before = was
-                .iter()
-                .filter_map(|was| Some((held.get(was.task.as_str())?, was.row.as_str())));
-            let names: Vec<(&Task, &str)> = [(&held[task_id], row.as_str())].into_iter().chain(before).collect();
+            let before = was.iter().filter_map(|was| {
+                let from = held.iter().find(|task| task.id == was.task.as_str())?;
+                Some((&**from, was.row.as_str()))
+            });
+            let names: Vec<(&Task, &str)> = [(task, row.as_str())].into_iter().chain(before).collect();
             steps.see(&names);
         }
-        Ok(rows)
+        self
     }
 
     /// Those of the task `task_id` with the marks of its members alone, without a last line cut short.

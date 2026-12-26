@@ -119,6 +119,21 @@ fn a_message_names_the_five_folders_written_most_in_the_last_day() {
     assert_eq!(named(&tells), ["dev-1/run", "dev-2", "dev-3/c", "dev-3/d", "dev-3/e"]);
 }
 
+/// Break: look at each file of a folder that nothing entered or left for a day, and `dev-1/still` comes first; or leave
+/// such a folder unopened, and `dev-2/deep` is not named.
+#[test]
+fn files_are_looked_at_only_in_folders_that_changed_in_the_last_day() {
+    let work = Work::new();
+    work.file("dev-1/still/log", 900, Duration::ZERO);
+    work.file("dev-2/deep/still/new/x", 300, Duration::ZERO);
+    for still in ["dev-1/still", "dev-2/deep/still", "dev-2/deep", "dev-2"] {
+        let folder = File::open(work.0.path().join(still)).expect("the folder opens");
+        folder.set_modified(SystemTime::now() - DAY * 2).expect("its time");
+    }
+    let tells = work.pass(&mut DiskSpaceTold::default(), 53 * GB);
+    assert_eq!(named(&tells), ["dev-2/deep"]);
+}
+
 /// Break: count each name of a file, and `dev-1/links` comes first.
 #[test]
 fn a_file_with_several_names_counts_once() {
