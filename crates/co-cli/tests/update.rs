@@ -4333,27 +4333,29 @@ fn the_daemon_goes_on_where_a_call_by_hand_ended() {
     assert_eq!(versions.told(), Some(End::Live));
 }
 
-/// A company whose 0.3.0 has its request and its approvals, and serves for `after` before its log is read; 0.4.0 is out.
-/// Each look runs `look` in the work folder first.
-fn watched(after: &str, look: &str) -> Versions {
-    let mut versions = Versions::open(&format!(
-        "look = [[\"/bin/sh\", \"-c\", \"cd .. && {look}\"]]\n\
+impl Versions {
+    /// A company whose 0.3.0 has its request and its approvals, and serves for `after` before its log is read; 0.4.0 is out.
+    /// Each look runs `look` in the work folder first.
+    fn watched(after: &str, look: &str) -> Versions {
+        let mut versions = Versions::open(&format!(
+            "look = [[\"/bin/sh\", \"-c\", \"cd .. && {look}\"]]\n\
          log = {{ file = \"daemon.log\", after = \"{after}\", before = \"1h\" }}\n{BY_DAEMON}"
-    ));
-    let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
-    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
-    fs::write(versions.checkout._folder.path().join("daemon.log"), "").expect("the log");
-    versions.draft = "";
-    versions.approved = true;
-    versions.go("0.3.0").expect("a request");
-    versions
+        ));
+        let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+        versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+        fs::write(versions.checkout._folder.path().join("daemon.log"), "").expect("the log");
+        versions.draft = "";
+        versions.approved = true;
+        versions.go("0.3.0").expect("a request");
+        versions
+    }
 }
 
 /// The next version has its request before the look at the one that serves ends, and merges only once that passed. Breaks:
 /// sleep until the log is read; merge beside a look that failed; go to the open request before the look.
 #[test]
 fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
-    let versions = watched(
+    let versions = Versions::watched(
         "2s",
         "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
     );
@@ -4383,7 +4385,7 @@ fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
 /// A trial of the next version that fails is told by the call after the look. Break: end the look with it.
 #[test]
 fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
-    let mut versions = watched("2s", "true");
+    let mut versions = Versions::watched("2s", "true");
     versions.faulty = true;
 
     let live = versions.go("0.3.0").expect("live");
@@ -4401,7 +4403,7 @@ fn a_look_passes_beside_a_next_version_that_fails_its_trial() {
 /// Break: look for the next version once alone, as the look begins.
 #[test]
 fn a_version_that_comes_out_during_the_look_is_tried_then() {
-    let mut versions = watched("6s", "true");
+    let mut versions = Versions::watched("6s", "true");
     versions.by_itself = true;
     versions.merged(1);
     let answers = [&[RELEASED][..], &[WRONG; 4]].concat();
