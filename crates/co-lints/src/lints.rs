@@ -8,7 +8,9 @@ use std::collections::{
 use co_core::{
     Build,
     ConfigError,
+    Globs,
     Refuses,
+    Repo,
 };
 use serde::Deserialize;
 use thiserror::Error;
@@ -20,6 +22,7 @@ use crate::{
         Found,
         LintName,
     },
+    script::Script,
     tree::Tree,
     words::Tongue,
 };
@@ -28,6 +31,8 @@ use crate::{
 const LINTS: &str = "lints.toml";
 /// The lint for a function that belongs on the type of its first parameter.
 pub(crate) const FREE_FUNCTION: &str = "free-function";
+/// The lint for code that nobody uses: it has to know where a repository's programs start.
+const UNUSED_CODE: &str = "unused-code";
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -81,6 +86,37 @@ impl Lint {
             finds: Finds::InChange,
         },
         Lint {
+            name: "branches-on-one-value",
+            question: "Would a table or a `switch` say it once, with all its cases at one look?",
+            starts: LintMode::Told,
+            reads: Script::READS,
+            finds: Finds::InFile(Script::chains_added),
+        },
+        Lint {
+            name: "value-written-twice",
+            question: "Which one goes, or why may they differ?",
+            starts: LintMode::Told,
+            reads: Script::READS,
+            finds: Finds::InTree(|tree| {
+                let project = tree.project();
+                project.new_doubles(&project.before(tree.changed))
+            }),
+        },
+        Lint {
+            name: UNUSED_CODE,
+            question: "Who uses it? Else take it out.",
+            starts: LintMode::Told,
+            reads: Script::READS,
+            finds: Finds::InTree(|tree| {
+                let project = tree.project();
+                let before = project.before(tree.changed);
+                let unused = tree
+                    .entries
+                    .map(|entries| project.newly_unused(&before, entries));
+                unused.unwrap_or_default()
+            }),
+        },
+        Lint {
             name: "copied-block",
             question: "Which one goes?",
             starts: LintMode::Told,
@@ -91,7 +127,7 @@ impl Lint {
             name: "growing-function",
             question: "Which part of it can stand alone?",
             starts: LintMode::Told,
-            reads: &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
+            reads: Script::READS,
             finds: Finds::InFile(|file| file.growth().map_err(|why| why.to_string())),
         },
         Lint {
@@ -216,6 +252,20 @@ struct OfLint {
     mode: Option<LintMode>,
     /// The words of its question; none for its own.
     question: Option<String>,
+    /// For the lint of unused code: by repository, the files where its programs start, its tests and settings among them.
+    #[serde(default)]
+    entries: BTreeMap<Repo, Globs>,
+}
+
+/// What runs over a repository.
+#[derive(Clone, Debug, Default)]
+pub struct OverTree {
+    /// The lints.
+    pub lints: BTreeSet<LintName>,
+    /// The files where its programs start; none where the settings name none.
+    pub entries: Option<Globs>,
+    /// Each lint that the settings give nothing to look with, and what they lack.
+    pub lacks: BTreeMap<LintName, String>,
 }
 
 /// Settings that can't be followed.
@@ -224,6 +274,9 @@ pub enum LintsError {
     /// The file does not parse.
     #[error(transparent)]
     Config(#[from] ConfigError),
+    /// Only the lint of unused code asks where programs start.
+    #[error("{LINTS}: `entries` stands at {0}, and {UNUSED_CODE} alone reads it")]
+    Entries(LintName),
     /// No lint has this name.
     #[error("{LINTS}: there is no lint {0}")]
     NoLint(LintName),
@@ -240,6 +293,12 @@ impl LintRules {
     /// Those of the build folder.
     pub fn of(build: &Build) -> Result<LintRules, LintsError> {
         let settings = build.read_if_there::<Settings>(LINTS)?;
+        let mut lints = settings.iter().flat_map(|settings| &settings.lint);
+        let odd = lints
+            .find(|(name, of)| !of.entries.is_empty() && name.as_str() != UNUSED_CODE);
+        if let Some((name, _)) = odd {
+            return Err(LintsError::Entries(name.clone()));
+        }
         let mut named = settings.iter().flat_map(|settings| settings.lint.keys());
         match named.find(|name| Lint::called(name.as_str()).is_none()) {
             Some(name) => Err(LintsError::NoLint(name.clone())),
@@ -279,15 +338,38 @@ impl LintRules {
         Lint::ALL.iter().any(|lint| does(self.of_lint(lint)))
     }
 
-    /// The lints over a whole repository that are not off and read one of the files at `paths`.
-    pub fn over_tree(&self, paths: &[&str]) -> BTreeSet<LintName> {
-        let runs = |lint: &&Lint| {
-            matches!(lint.finds, Finds::InTree(_))
-                && self.of_lint(lint) != LintMode::Off
-                && paths.iter().any(|path| lint.reads(path))
+    /// What runs over the repository `repo` where a change touches the files at `paths`: the lints that are not off and
+    /// read one of them. That of unused code runs only where the settings name the files that its programs start in.
+    pub fn over_tree(&self, repo: &Repo, paths: &[&str]) -> OverTree {
+        let settings = self.0.as_ref();
+        let unused = settings.and_then(|settings| settings.lint.get(UNUSED_CODE));
+        let entries = unused.and_then(|of| of.entries.get(repo)).cloned();
+        let mut over = OverTree {
+            entries,
+            ..OverTree::default()
         };
-        let runs = Lint::ALL.iter().filter(runs);
-        runs.map(|lint| LintName::fixed(lint.name)).collect()
+        for lint in Lint::ALL {
+            if !matches!(lint.finds, Finds::InTree(_))
+                || self.of_lint(lint) == LintMode::Off
+                || !paths.iter().any(|path| lint.reads(path))
+            {
+                continue;
+            }
+            let name = LintName::fixed(lint.name);
+            match lint.name == UNUSED_CODE && over.entries.is_none() {
+                true => {
+                    let why = format!(
+                        "code that nobody uses was not looked for: `[lint.{UNUSED_CODE}.entries]` of {LINTS} names no \
+                         file where a program of {repo} starts"
+                    );
+                    over.lacks.insert(name, why);
+                }
+                false => {
+                    over.lints.insert(name);
+                }
+            }
+        }
+        over
     }
 
     /// The lints that an approve waits for and that are not among those that `looked`.

@@ -13,6 +13,7 @@
 mod apart;
 mod asks;
 mod attributes;
+mod branches;
 mod change;
 mod copies;
 mod find;
@@ -21,6 +22,7 @@ mod free;
 mod growth;
 mod lints;
 mod nested;
+mod project;
 mod script;
 mod since;
 mod standing;
@@ -58,7 +60,9 @@ pub use lints::{
     LintMode,
     LintRules,
     LintsError,
+    OverTree,
 };
+pub use project::Project;
 pub use script::{
     Script,
     Unparsed,

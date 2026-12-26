@@ -5,6 +5,7 @@ use std::collections::{
     BTreeSet,
 };
 
+use co_core::Globs;
 use similar::{
     DiffTag,
     TextDiff,
@@ -12,6 +13,7 @@ use similar::{
 
 use crate::{
     change::Edited,
+    project::Project,
     words::Tongue,
 };
 
@@ -22,12 +24,20 @@ pub struct Tree<'c> {
     pub changed: &'c [Edited<'c>],
     /// Each file at the head that [`Tree::reads`], by its path.
     pub files: &'c BTreeMap<String, String>,
+    /// The files where its programs start; none where nobody named them.
+    pub entries: Option<&'c Globs>,
 }
 
 impl Tree<'_> {
     /// Whether the lints over a whole repository read the file at `path`.
     pub fn reads(path: &str) -> bool {
         Tongue::of(path).is_some()
+    }
+
+    /// What its scripts say of each other.
+    pub(crate) fn project(&self) -> Project {
+        let texts = self.files.iter();
+        Project::of(texts.map(|(path, text)| (path.as_str(), text.as_str())))
     }
 }
 

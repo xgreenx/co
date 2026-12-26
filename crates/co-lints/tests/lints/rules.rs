@@ -16,6 +16,7 @@ use co_lints::{
     LintName,
     LintRules,
     Linted,
+    OverTree,
 };
 
 fn rules(text: &str) -> Result<LintRules, String> {
@@ -111,11 +112,37 @@ fn a_lint_reads_its_own_files_and_keeps_no_other_back() {
     assert_eq!(unread.as_deref(), Some("line 1: no code"));
 }
 
+/// Breaks: look for unused code where nobody said what starts there, and all of it is called unused; say nothing of that; or
+/// take the word of another repository, or at another lint.
+#[test]
+fn unused_code_is_looked_for_where_the_settings_name_what_starts() {
+    let entries = "[lint.unused-code.entries]\n\"acme/site\" = [\"src/main.ts\"]\n";
+    let named = rules(entries).expect("they read");
+    let over =
+        |repo: &str| named.over_tree(&repo.parse().expect("a repository"), &["src/a.ts"]);
+    let runs =
+        |over: &OverTree| over.lints.iter().any(|lint| lint.as_str() == "unused-code");
+    let site = over("acme/site");
+    assert!(runs(&site) && site.lacks.is_empty());
+    assert!(
+        site.entries
+            .is_some_and(|entries| entries.holds("src/main.ts"))
+    );
+    let other = over("acme/other");
+    assert!(!runs(&other) && !other.lints.is_empty());
+    let lacks = other.lacks.values().next().expect("it says so");
+    assert!(lacks.contains("acme/other"), "{lacks}");
+
+    let odd = rules(&entries.replace("unused-code", "copied-block"));
+    assert!(odd.expect_err("another lint").contains("copied-block"));
+}
+
 /// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.
 #[test]
 fn a_repository_is_read_for_the_lints_that_run_over_it() {
+    let repo = "acme/r".parse().expect("a repository");
     let names = |rules: &LintRules, path: &str| {
-        let lints = rules.over_tree(&[path]).into_iter();
+        let lints = rules.over_tree(&repo, &[path]).lints.into_iter();
         lints
             .map(|lint| lint.as_str().to_owned())
             .collect::<Vec<_>>()

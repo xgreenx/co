@@ -71,6 +71,7 @@ impl Answers for Scripted {
             lints,
             files,
             tree: None,
+            entries: None,
         };
         if end == Some(LONG) {
             return Err(RunError::Timeout {

@@ -142,7 +142,9 @@ impl DiffArgs {
         // The daemon parses no stranger's text, so the lint of a request from outside the company is read here.
         if pull.outside() {
             change.push_str(&match LintRules::of(co.build) {
-                Ok(rules) => whole.linted_here(clone.checkout().path(), &rules),
+                Ok(rules) => {
+                    whole.linted_here((&pr.repo, clone.checkout().path()), &rules)
+                }
                 Err(why) => format!("the lints did not read this request: {why}\n"),
             });
         }

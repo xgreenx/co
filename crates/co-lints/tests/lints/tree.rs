@@ -7,11 +7,13 @@ use std::{
 
 use co_core::{
     Done,
+    Globs,
     RunError,
 };
 use co_lints::{
     Answers,
     Edited,
+    OverTree,
     Reader,
     Sides,
 };
@@ -53,11 +55,13 @@ fn found(named: &str, changed: &[File<'_>], rest: &[(&str, &str)]) -> Vec<String
         .chain(rest.iter().copied())
         .map(|(path, text)| (path.to_owned(), text.to_owned()))
         .collect();
-    let lint = named.to_owned().try_into().expect("a lint's name");
+    let over = OverTree {
+        lints: [named.to_owned().try_into().expect("a lint's name")].into(),
+        entries: Globs::new(vec!["main.ts".to_owned()]).ok(),
+        lacks: BTreeMap::new(),
+    };
     let reader = Reader(Arc::new(Here));
-    let finds = reader
-        .over_tree([lint].into(), &edited, files)
-        .expect("it is read");
+    let finds = reader.over_tree(&over, &edited, files).expect("it is read");
     finds.iter().map(ToString::to_string).collect()
 }
 
@@ -261,5 +265,27 @@ fn a_test_in_another_language_names_a_contract_and_a_script_does_not() {
     assert_eq!(
         found(UNTESTED, &gated, &[("src/calls.test.ts", names)]),
         [""; 0]
+    );
+}
+
+/// Breaks: hand the lints of a project's scripts no word of where its programs start, or not what stood before the change.
+#[test]
+fn a_change_is_asked_what_it_leaves_unused_and_what_it_writes_twice() {
+    let main = ("import { a } from './a';", "import './a';");
+    let changed = [
+        ("main.ts", Some(main.0), Some(main.1)),
+        ("b.ts", None, Some("const ink = '#123ABC';")),
+    ];
+    let rest = [("a.ts", "export const a = '#123ABC';")];
+    assert_eq!(
+        found("unused-code", &changed, &rest),
+        [
+            "a.ts:1: nobody uses `a`",
+            "b.ts:1: no entry file leads to this file"
+        ]
+    );
+    assert_eq!(
+        found("value-written-twice", &changed, &rest),
+        ["b.ts:1: `ink` is '#123ABC', and so is `a` at a.ts:1"]
     );
 }

@@ -43,15 +43,14 @@ pub struct Script<'t> {
 }
 
 impl<'t> Script<'t> {
-    /// The endings of the files that are read.
-    pub(crate) const ENDINGS: [&'static str; 8] =
-        ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
+    /// How the names of the files end that may be one.
+    pub(crate) const READS: &'static [&'static str] =
+        &[".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
     /// Whether the file at `path` is one, by its name. One that holds declarations alone says what stands elsewhere.
     pub fn is_at(path: &str) -> bool {
         let declares = [".d.ts", ".d.mts", ".d.cts"];
-        path.rsplit_once('.')
-            .is_some_and(|(_, ending)| Script::ENDINGS.contains(&ending))
+        Script::READS.iter().any(|ending| path.ends_with(ending))
             && !declares.iter().any(|ending| path.ends_with(ending))
     }
 

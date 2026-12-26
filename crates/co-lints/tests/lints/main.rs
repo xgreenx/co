@@ -6,6 +6,7 @@ mod finds;
 mod growth;
 mod layers;
 mod rules;
+mod scripts;
 mod standing;
 mod tree;
 
