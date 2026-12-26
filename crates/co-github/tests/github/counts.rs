@@ -134,12 +134,15 @@ fn the_head_of_an_answer_that_gh_carries_tells_the_limit() {
         used: 9,
         reset: 1_798_250_400,
     };
-    assert_eq!(gh.told(&Payer::Holder), [(Quota::Rest, limit)].into());
+    assert_eq!(
+        counts.told(&Payer::Holder),
+        [(Quota::Rest, vec![limit])].into()
+    );
     assert_eq!(
         gh.repo_default_branch(&repo("acme/r")).expect("an answer"),
         "main"
     );
-    assert_eq!(gh.told(&Payer::Holder), [].into());
+    assert_eq!(counts.told(&Payer::Holder), [].into());
 
     assert_eq!(script.calls()[0], ["api", "repos/acme/r", "--include"]);
     assert_eq!(taken(&counts), ["the login gh holds: repository 2 0"]);

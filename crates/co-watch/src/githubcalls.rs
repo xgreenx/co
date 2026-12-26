@@ -1,5 +1,5 @@
-//! What the daemon asked of GitHub, minute by minute: a log on the disk, its sums for `co github`, and a word to a
-//! developer when a limit runs out.
+//! What the daemon asked of GitHub, minute by minute: a log on the disk, its sums for `co github` beside what GitHub
+//! counted, and a word to a developer when a limit runs out.
 
 use std::{
     cmp::Reverse,
@@ -76,10 +76,42 @@ pub struct Minute {
     pub at: At,
     /// Whose limits it took from.
     pub payer: Payer,
-    /// What GitHub said of them then; none where it did not say.
+    /// What GitHub said of them then, of each the count that is fullest; none where it did not say.
     pub limits: Option<Limits>,
+    /// Each count of GitHub's that its answers told of: it counts some routes of one login apart from the others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counters: Vec<Counter>,
     /// The calls.
     pub calls: Vec<Call>,
+}
+
+/// One count of GitHub's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counter {
+    /// Which limit it is of.
+    pub quota: Quota,
+    /// How it stands.
+    #[serde(flatten)]
+    pub limit: Limit,
+}
+
+impl Counter {
+    /// GitHub begins each count anew after this.
+    const LASTS: SignedDuration = SignedDuration::from_hours(1);
+
+    fn counts_with(&self, other: &Counter) -> bool {
+        self.quota == other.quota && self.limit.counts_with(&other.limit)
+    }
+
+    /// What it counted from `from` on, at which it stood at `first`: all of it where it began after that.
+    fn since(&self, first: &Counter, from: Timestamp) -> u64 {
+        let began =
+            Timestamp::from_second(self.limit.reset).map(|reset| reset - Counter::LASTS);
+        match began.is_ok_and(|began| began >= from) {
+            true => self.limit.used,
+            false => self.limit.used.saturating_sub(first.limit.used),
+        }
+    }
 }
 
 /// The calls of one part of the daemon at one route.
@@ -155,6 +187,37 @@ impl CallLog {
     }
 }
 
+/// GitHub's last word on each count of one login, and when it was heard.
+#[derive(Debug, Default)]
+struct Heard(Vec<(Counter, Timestamp)>);
+
+impl Heard {
+    /// Takes in what GitHub said of a count. Its answers overtake each other, so the higher number stands.
+    fn hears(&mut self, counter: Counter, now: Timestamp) {
+        let same = |(held, _): &&mut (Counter, Timestamp)| held.counts_with(&counter);
+        match self.0.iter_mut().find(same) {
+            Some((held, at)) => {
+                held.limit.used = held.limit.used.max(counter.limit.used);
+                *at = now;
+            }
+            None => self.0.push((counter, now)),
+        }
+    }
+
+    /// The count of `quota` with the least left, of those heard within [`SILENT`] that did not begin anew.
+    fn fullest(&self, quota: Quota, now: Timestamp) -> Option<Limit> {
+        let stands = |(counter, at): &&(Counter, Timestamp)| {
+            counter.quota == quota
+                && now.duration_since(*at) < SILENT
+                && now.as_second() < counter.limit.reset
+        };
+        let standing = self.0.iter().filter(stands);
+        standing
+            .map(|(counter, _)| counter.limit)
+            .min_by_key(|limit| limit.limit.saturating_sub(limit.used))
+    }
+}
+
 /// The duty over `counts`.
 pub struct GitHubCalls {
     /// The calls of the daemon's readers.
@@ -164,8 +227,8 @@ pub struct GitHubCalls {
     log: CallLog,
     /// The minutes within [`PACE`].
     recent: VecDeque<Minute>,
-    /// GitHub's last word on each limit, and when it was heard.
-    heard: BTreeMap<Payer, BTreeMap<Quota, (Limit, Timestamp)>>,
+    /// GitHub's last word on each of its counts, and when it was heard.
+    heard: BTreeMap<Payer, Heard>,
 }
 
 impl GitHubCalls {
@@ -200,39 +263,51 @@ impl GitHubCalls {
                 times,
             });
         }
-        let minutes = payers.into_iter().map(|(payer, calls)| Minute {
-            at: now.into(),
-            limits: self.limits(&payer, now),
-            payer,
-            calls,
+        let minutes = payers.into_iter().map(|(payer, calls)| {
+            let limits = self.limits(&payer, now);
+            let heard = self.heard.get(&payer);
+            let counters = heard.into_iter().flat_map(|heard| &heard.0);
+            Minute {
+                at: now.into(),
+                limits,
+                counters: counters.map(|(counter, _)| *counter).collect(),
+                payer,
+                calls,
+            }
         });
         minutes.collect()
     }
 
-    /// The limits of `payer` as the answers last told them. GitHub is asked where they told nothing of one for [`SILENT`],
-    /// or since it began anew.
+    /// The limits of `payer` as the answers last told them, of each the fullest count. GitHub is asked where they told
+    /// nothing of one for [`SILENT`], or since it began anew.
     fn limits(&mut self, payer: &Payer, now: Timestamp) -> Option<Limits> {
         let heard = self.heard.entry(payer.clone()).or_default();
-        let told = self.github.told(payer).into_iter();
-        heard.extend(told.map(|(quota, limit)| (quota, (limit, now))));
-        let stands = |quota| {
-            let (limit, at) = heard.get(&quota)?;
-            (now.duration_since(*at) < SILENT && now.as_second() < limit.reset)
-                .then_some(*limit)
-        };
-        if let (Some(rest), Some(graphql)) = (stands(Quota::Rest), stands(Quota::GraphQl))
-        {
+        heard
+            .0
+            .retain(|(counter, _)| now.as_second() < counter.limit.reset);
+        for (quota, limits) in self.counts.told(payer) {
+            for limit in limits {
+                heard.hears(Counter { quota, limit }, now);
+            }
+        }
+        if let (Some(rest), Some(graphql)) = (
+            heard.fullest(Quota::Rest, now),
+            heard.fullest(Quota::GraphQl, now),
+        ) {
             return Some(Limits { rest, graphql });
         }
         let asked = self.github.limits(payer).unwrap_or_else(|error| {
             tracing::warn!(%payer, %error, "GitHub's limits did not read");
             None
         })?;
-        heard.extend([
-            (Quota::Rest, (asked.rest, now)),
-            (Quota::GraphQl, (asked.graphql, now)),
-        ]);
-        Some(asked)
+        for (quota, limit) in [(Quota::Rest, asked.rest), (Quota::GraphQl, asked.graphql)]
+        {
+            heard.hears(Counter { quota, limit }, now);
+        }
+        Some(Limits {
+            rest: heard.fullest(Quota::Rest, now).unwrap_or(asked.rest),
+            graphql: heard.fullest(Quota::GraphQl, now).unwrap_or(asked.graphql),
+        })
     }
 
     /// How fast `quota` of `payer` is used, by the recent minutes; none where it lasts.
@@ -461,6 +536,31 @@ impl Report {
         })
     }
 
+    /// What GitHub counted of `quota` in `minutes`, those of one login, beyond the calls that they name; none where all but
+    /// a tenth has a name, or GitHub's answers told nothing.
+    fn unnamed(minutes: &[&Minute], quota: Quota) -> Option<u64> {
+        let from = Timestamp::from(minutes.first()?.at) - EVERY;
+        let mut counts: Vec<(Counter, Counter)> = Vec::new();
+        for counter in minutes.iter().flat_map(|minute| &minute.counters) {
+            match counts
+                .iter_mut()
+                .find(|(first, _)| first.counts_with(counter))
+            {
+                Some((_, last)) => *last = *counter,
+                None => counts.push((*counter, *counter)),
+            }
+        }
+        let counted: u64 = counts
+            .iter()
+            .filter(|(first, _)| first.quota == quota)
+            .map(|(first, last)| last.since(first, from))
+            .sum();
+        let named = minutes.iter().flat_map(|minute| &minute.calls);
+        let named = Sums::of(named.filter(|call| call.quota == quota)).calls();
+        let unnamed = counted.saturating_sub(named);
+        (unnamed > counted / 10).then_some(unnamed)
+    }
+
     /// The hour in which `minute` ended.
     fn hour(minute: &Minute) -> String {
         Timestamp::from(minute.at)
@@ -497,6 +597,21 @@ impl fmt::Display for Report {
                 )?;
             }
             writeln!(f)?;
+            let unnamed: Vec<String> =
+                [(Quota::GraphQl, "GraphQL"), (Quota::Rest, "REST")]
+                    .into_iter()
+                    .filter_map(|(quota, name)| {
+                        let calls = Report::unnamed(&minutes, quota)?;
+                        Some(format!("{calls} of {name}"))
+                    })
+                    .collect();
+            if !unnamed.is_empty() {
+                writeln!(
+                    f,
+                    "  not in the daemon's calls: {}; members' own commands, and queries that cost more than one",
+                    unnamed.join(", ")
+                )?;
+            }
             for (part, routes) in sums.parts() {
                 writeln!(f, "  {part}: {routes}")?;
             }
