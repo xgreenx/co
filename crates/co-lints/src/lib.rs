@@ -16,6 +16,7 @@ mod find;
 mod foreign;
 mod free;
 mod lints;
+mod solidity;
 mod standing;
 mod taken;
 
@@ -46,6 +47,10 @@ pub use lints::{
     LintMode,
     LintRules,
     LintsError,
+};
+pub use solidity::{
+    Solidity,
+    Texts,
 };
 pub use standing::{
     Judged,

@@ -14,6 +14,7 @@ use clap::Args;
 use co_core::{
     Refusal,
     Sha,
+    System,
     daemon::ask,
 };
 use co_github::github::pull_request::PullRequest;
@@ -27,6 +28,7 @@ use co_lints::{
 };
 use co_review::diff::Whole;
 use co_watch::lints::{
+    Contracts,
     LintAsk,
     LintRoute,
     Linter,
@@ -46,9 +48,22 @@ const JUDGED: Duration = Duration::from_secs(60);
 impl Company<'_> {
     /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
-        LintAsk::of(pr)
-            .map(|change| self.linted_at(&change))
-            .transpose()
+        let Some(change) = LintAsk::of(pr) else {
+            return Ok(None);
+        };
+        let linted = self.linted_at(&change)?;
+        let folder = env::current_dir()
+            .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
+        let contracts = Contracts {
+            folder: &folder,
+            home: self.home()?.path(),
+            runner: &System::default(),
+        };
+        let contracts = contracts.linted(&change, &self.lint_rules()?);
+        Ok(Some(match contracts {
+            Some(contracts) => linted.join(contracts),
+            None => linted,
+        }))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.

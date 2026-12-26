@@ -3,6 +3,7 @@
 mod apart;
 mod change;
 mod rules;
+mod solidity;
 mod standing;
 
 use co_lints::{

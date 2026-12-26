@@ -23,6 +23,10 @@ use crate::{
 const LINTS: &str = "lints.toml";
 /// The lint for a function that belongs on the type of its first parameter.
 pub(crate) const FREE_FUNCTION: &str = "free-function";
+/// The lint for a setter that changes what a check read before something was stored under it.
+pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
+/// The lint for the classic holes of a contract.
+pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -65,13 +69,29 @@ pub enum LintMode {
 
 impl Lint {
     /// Every lint.
-    pub const ALL: &[Lint] = &[Lint {
-        name: FREE_FUNCTION,
-        question: "Why is this no method of its first parameter's type?",
-        starts: LintMode::Refuse,
-        reads: &[".rs"],
-        finds: Finds::InChange,
-    }];
+    pub const ALL: &[Lint] = &[
+        Lint {
+            name: FREE_FUNCTION,
+            question: "Why is this no method of its first parameter's type?",
+            starts: LintMode::Refuse,
+            reads: &[".rs"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: LOOSENED_CHECK,
+            question: "This setter changes what that check read. Does the check still hold, and where?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: CONTRACT_HOLE,
+            question: "What keeps somebody from using this against the contract or its users?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+    ];
 
     /// The lint called `name`; none where there is none, as of a later version.
     fn called(name: &str) -> Option<&'static Lint> {
@@ -80,18 +100,18 @@ impl Lint {
 
     /// The names of those that need nothing but the texts of the changed files.
     pub(crate) fn by_text() -> impl Iterator<Item = LintName> {
-        let by_text = |lint: &&Lint| {
-            lint.name == FREE_FUNCTION || matches!(lint.finds, Finds::InFile(_))
-        };
-        Lint::ALL
-            .iter()
-            .filter(by_text)
-            .map(|lint| LintName::fixed(lint.name))
+        let by_text = Lint::ALL.iter().filter(|lint| lint.needs_text_alone());
+        by_text.map(|lint| LintName::fixed(lint.name))
     }
 
-    /// Whether a lint reads the file at `path`.
+    fn needs_text_alone(&self) -> bool {
+        self.name == FREE_FUNCTION || matches!(self.finds, Finds::InFile(_))
+    }
+
+    /// Whether a lint that needs nothing but texts reads the file at `path`.
     pub fn any_reads(path: &str) -> bool {
-        Lint::ALL.iter().any(|lint| lint.reads(path))
+        let mut by_text = Lint::ALL.iter().filter(|lint| lint.needs_text_alone());
+        by_text.any(|lint| lint.reads(path))
     }
 
     pub(crate) fn reads(&self, path: &str) -> bool {
