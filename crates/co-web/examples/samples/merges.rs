@@ -1,4 +1,4 @@
-//! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
+//! The topic `merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
 //! `page.merge_titles`: what one of each is called.
 
 use std::{

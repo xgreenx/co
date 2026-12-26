@@ -1,4 +1,4 @@
-//! `page.merges`: whether complete requests merge by themselves, and the requests a member keeps from merging; and
+//! The topic `merges` of `page.stream`: whether complete requests merge by themselves, and the requests a member keeps from merging; and
 //! `page.merge_titles`: what those requests are called.
 
 use std::{
@@ -55,7 +55,7 @@ use crate::{
     reader::Reader,
 };
 
-/// `page.merges`: how merging by itself stands, and every hold.
+/// What the topic `merges` of `page.stream` is made of: how merging by itself stands, and every hold.
 pub struct MergesRoute;
 
 impl Route for MergesRoute {
@@ -164,7 +164,7 @@ pub trait MergesAlone: Send + Sync {
     fn repos(&self) -> Result<Vec<Repo>, Refusal>;
 }
 
-/// The daemon's answer to `page.merges`.
+/// The daemon's answer to [`MergesRoute`].
 pub struct RequestMerges {
     /// The log that holds the switch and the holds.
     pub room: Arc<Room>,
@@ -222,7 +222,7 @@ impl Serves for RequestMerges {
             !is_done || done <= MergedRequest::LISTED
         });
         let repos = self.alone.repos().inspect_err(|error| {
-            tracing::warn!(%error, "page.merges: which repositories merge by themselves does not read");
+            tracing::warn!(%error, "page.stream: which repositories merge by themselves does not read");
         });
         let named = |repo: Repo| reader.line(repo.name(), slice::from_ref(&repo));
         Ok(Merges {
@@ -240,7 +240,7 @@ impl Serves for RequestMerges {
     }
 }
 
-/// `page.merge_titles`: the titles of the requests that `page.merges` lists. The ask names none, so nobody who opens the
+/// `page.merge_titles`: the titles of the requests that the topic `merges` lists. The ask names none, so nobody who opens the
 /// page has GitHub asked about another.
 pub struct MergeTitlesRoute;
 

@@ -1,4 +1,4 @@
-//! `page.runs`: which tests go now, which wait and for how long, and how the last ones ended: GitHub's checks at the
+//! The topic `runs` of `page.stream`: which tests go now, which wait and for how long, and how the last ones ended: GitHub's checks at the
 //! head of each open request, and the runs in this machine's queue.
 
 use std::{
@@ -62,7 +62,7 @@ use crate::{
     reader::Reader,
 };
 
-/// `page.runs`: the tests of the last [`TestRuns::HOURS`] hours, on GitHub and here.
+/// What the topic `runs` of `page.stream` is made of: the tests of the last [`TestRuns::HOURS`] hours, on GitHub and here.
 pub struct RunsRoute;
 
 impl Route for RunsRoute {
@@ -265,7 +265,7 @@ struct Linked {
     by: String,
 }
 
-/// The daemon's answer to `page.runs`.
+/// The daemon's answer to [`RunsRoute`].
 pub struct RecentRuns {
     /// The checks on GitHub.
     checks: Arc<dyn KnownChecks>,
@@ -366,7 +366,7 @@ impl Serves for RecentRuns {
         let queued = self.queue.as_deref().and_then(|queue| {
             self.queued(queue, since)
                 .inspect_err(
-                    |error| tracing::warn!(%error, "page.runs: the queue does not read"),
+                    |error| tracing::warn!(%error, "page.stream: the queue does not read"),
                 )
                 .ok()
         });
