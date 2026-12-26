@@ -196,7 +196,7 @@ fn a_round_costs_by_the_steps_of_its_answers_and_waits_above_either_limit() {
     assert_eq!((first.round, first.before), (9.0, 0.0));
     let told = |steps: usize, dollars: f64| {
         price(&Past {
-            steps,
+            steps: (steps, dollars),
             dollars,
             ..Past::default()
         })
