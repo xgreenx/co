@@ -2,28 +2,76 @@
 //! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
 //! ticks. It starts no claude and reaches neither GitHub nor the company's store.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::fs::{self, File};
-use std::io::{self, BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command as Process, Stdio};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Write as _,
+    },
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command as Process,
+        Stdio,
+    },
+    sync::mpsc::{
+        self,
+        Receiver,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::Settings;
-use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System};
-use co_store::log::LogRow as _;
-use co_store::roster::{self, Change};
+use co_core::{
+    At,
+    Command,
+    CommandRunner as _,
+    Done,
+    Env,
+    HOST_SESSION,
+    Home,
+    IfThere as _,
+    Refusal,
+    System,
+    company::Settings,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        self,
+        Change,
+    },
+};
 use co_sys::FileLock;
 use jiff::Timestamp;
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{
+    Pid,
+    Signal,
+    kill_process,
+};
 
-use super::CURRENT;
-use super::duties::{Handover, Left};
-use super::version::Tail;
+use super::{
+    CURRENT,
+    duties::{
+        Handover,
+        Left,
+    },
+    version::Tail,
+};
 use crate::unwound::Unwound;
 
 /// Its folder under the home folder: short, for the address of the daemon's socket lies below it.
@@ -73,9 +121,15 @@ pub enum Passed {
 impl fmt::Display for Passed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Passed::Read(records) => write!(f, "read the {records} records that the version before left"),
-            Passed::NoneServes => f.write_str("read no record, for no version serves here"),
-            Passed::NoSandbox => f.write_str("read no record, for no sandbox for the duties starts here"),
+            Passed::Read(records) => {
+                write!(f, "read the {records} records that the version before left")
+            }
+            Passed::NoneServes => {
+                f.write_str("read no record, for no version serves here")
+            }
+            Passed::NoSandbox => {
+                f.write_str("read no record, for no sandbox for the duties starts here")
+            }
         }
     }
 }
@@ -108,7 +162,9 @@ impl Trial {
         if !self.before.exists() {
             return Ok(Passed::NoneServes);
         }
-        if !Handover::has_sandbox().map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))? {
+        if !Handover::has_sandbox()
+            .map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))?
+        {
             return Ok(Passed::NoSandbox);
         }
         let handover = Handover {
@@ -116,7 +172,8 @@ impl Trial {
             store: &place.store(),
             turns: TURNS,
         };
-        let left = handover.left_by(&self.before, &place.program, &place.folder.join("r"));
+        let left =
+            handover.left_by(&self.before, &place.program, &place.folder.join("r"));
         left.and_then(Left::read)
             .map(Passed::Read)
             .map_err(|why| Refusal::new(format!("records: {why}")))
@@ -128,7 +185,9 @@ impl Tries for Trial {
         let folder = self.home.path().join(FOLDER);
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
-        let Some(_held) = FileLock::try_open(&folder.with_extension("lock")).map_err(at)? else {
+        let Some(_held) =
+            FileLock::try_open(&folder.with_extension("lock")).map_err(at)?
+        else {
             return Err(Refusal::new(format!(
                 "another trial is under way in {}: try again once it has ended",
                 folder.display()
@@ -144,7 +203,13 @@ impl Tries for Trial {
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
-        let stays = |why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display()));
+        let stays = |why| {
+            Refusal::new(format!(
+                "{why}\n{}its folder stays: {}",
+                place.logs(),
+                folder.display()
+            ))
+        };
         let passed = self.reads(&place).map_err(stays)?;
         place.steps().map_err(stays)?;
         fs::remove_dir_all(&folder).map_err(at)?;
@@ -164,7 +229,9 @@ impl Beside {
             (program.to_owned(), claude.to_owned()),
             (Settings::beside(program), Settings::beside(claude)),
         ] {
-            let at = |path: &Path, e: &io::Error| Refusal::new(format!("{}: {e}", path.display()));
+            let at = |path: &Path, e: &io::Error| {
+                Refusal::new(format!("{}: {e}", path.display()))
+            };
             let bytes = fs::read(&from).map_err(|e| at(&from, &e))?;
             match File::create_new(&to) {
                 Ok(_) => {
@@ -268,7 +335,8 @@ impl Place<'_> {
         ] {
             fs::write(self.folder.join(name), text)?;
         }
-        let mut staff = File::create(self.store().join(roster::FOLDER).join("events.jsonl"))?;
+        let mut staff =
+            File::create(self.store().join(roster::FOLDER).join("events.jsonl"))?;
         for who in Who::ALL {
             let hired = Change::Hired {
                 at: At::from(Timestamp::now()),
@@ -288,7 +356,9 @@ impl Place<'_> {
             let name = Place::log(args);
             let text = fs::read(self.folder.join(&name)).unwrap_or_default();
             let text = Tail(&String::from_utf8_lossy(&text)).to_string();
-            text.lines().map(|line| format!("{name}: {line}\n")).collect::<String>()
+            text.lines()
+                .map(|line| format!("{name}: {line}\n"))
+                .collect::<String>()
         };
         [of(&DAEMON), of(&RINGER)].concat()
     }
@@ -356,7 +426,9 @@ impl Place<'_> {
             "api".to_owned(),
             "repos/trial/trial".to_owned(),
         ];
-        let first = Command::new(first, CALL).cwd(&self.folder).env(self.env().real());
+        let first = Command::new(first, CALL)
+            .cwd(&self.folder)
+            .env(self.env().real());
         System::default().run(&first).and_then(Done::checked)?;
         Ok(base)
     }
@@ -378,18 +450,44 @@ impl Place<'_> {
             .env_clear()
             .envs(self.env().0);
         let name = format!("co {}", args.join(" "));
-        Running::start(name, command, &self.folder.join(Place::log(args)), &self.unwound)
+        Running::start(
+            name,
+            command,
+            &self.folder.join(Place::log(args)),
+            &self.unwound,
+        )
     }
 
     /// The manager opens a task with one free row, and turns the gate on.
     fn plan(&self, base: &str) -> Result<(), Refusal> {
-        let new = ["task", "new", "Trial", "--repo", "trial/trial", "--pin", base];
+        let new = [
+            "task",
+            "new",
+            "Trial",
+            "--repo",
+            "trial/trial",
+            "--pin",
+            base,
+        ];
         self.passes(Who::Manager, &new, "")?;
-        let plan = self.store().join(TASK).join("plan.md").display().to_string();
+        let plan = self
+            .store()
+            .join(TASK)
+            .join("plan.md")
+            .display()
+            .to_string();
         let before = self.file("plan.before");
         fs::copy(&plan, &before).map_err(|e| Refusal::new(format!("{plan}: {e}")))?;
         let split = self.file("split.toml");
-        let written = ["plan", TASK, "plan.md", "--base-file", &before, "--split-file", &split];
+        let written = [
+            "plan",
+            TASK,
+            "plan.md",
+            "--base-file",
+            &before,
+            "--split-file",
+            &split,
+        ];
         let written = [&written[..], &["--body-file", "-"]].concat();
         self.passes(Who::Manager, &written, include_str!("trial/plan.md"))?;
         self.passes(Who::Manager, &["msg", "gate", "on"], "")?;
@@ -400,7 +498,9 @@ impl Place<'_> {
     fn wait(&self) -> Result<(), Refusal> {
         self.passes(Who::First, &["msg", "inbox"], "")?;
         let (waited, asked) = thread::scope(|scope| {
-            let wait = scope.spawn(|| self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], ""));
+            let wait = scope.spawn(|| {
+                self.passes(Who::First, &["msg", "wait", "--timeout", "1m"], "")
+            });
             let asked = self.asked(Who::First);
             (wait.join(), asked)
         });
@@ -424,11 +524,19 @@ impl Place<'_> {
         // The refusal showed the message, which counts as read with it or with the inbox.
         self.passes(Who::Second, &["msg", "inbox"], "")?;
         self.passes(Who::Second, &take, "")?;
-        let link = ["pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial"];
+        let link = [
+            "pr", "link", TASK, LINK, "--head", HEAD, "--branch", "trial",
+        ];
         self.passes(Who::Second, &link, "")?;
-        let held = self.passes(Who::Second, &["hook", "stop"], include_str!("trial/turn.json"))?;
+        let held = self.passes(
+            Who::Second,
+            &["hook", "stop"],
+            include_str!("trial/turn.json"),
+        )?;
         if !(held.contains("\"block\"") && held.contains(&asked)) {
-            return Err(Refusal::new(format!("a turn ends with {asked} unanswered: {held}")));
+            return Err(Refusal::new(format!(
+                "a turn ends with {asked} unanswered: {held}"
+            )));
         }
         self.answers(Who::Second, &asked)
     }
@@ -450,7 +558,10 @@ impl Place<'_> {
         {
             return Ok(());
         }
-        Err(Refusal::new(format!("{} holds no approve {given}", thread.display())))
+        Err(Refusal::new(format!(
+            "{} holds no approve {given}",
+            thread.display()
+        )))
     }
 
     /// The ringer sees the message of a member that no wake reaches.
@@ -484,7 +595,15 @@ impl Place<'_> {
     }
 
     fn answers(&self, who: Who, message: &str) -> Result<(), Refusal> {
-        let answer = ["msg", "send", Who::Manager.name(), "--re", message, "--body-file", "-"];
+        let answer = [
+            "msg",
+            "send",
+            Who::Manager.name(),
+            "--re",
+            message,
+            "--body-file",
+            "-",
+        ];
         self.passes(who, &answer, "Answered.\n").map(drop)
     }
 
@@ -508,12 +627,21 @@ impl Place<'_> {
             return Err(Refusal::new(format!("ended by signal {signal}")));
         }
         let claude = self.claude.display().to_string();
-        let session = ["/bin/sh", "-c", include_str!("trial/member.sh"), "sh", &claude];
+        let session = [
+            "/bin/sh",
+            "-c",
+            include_str!("trial/member.sh"),
+            "sh",
+            &claude,
+        ];
         let argv = session.iter().chain(args).map(|arg| (*arg).to_owned());
         let mut env = self.env();
         env.0.insert("CO_STORE".into(), self.store().into());
         env.0.insert(HOST_SESSION.into(), who.session().into());
-        let call = Command::new(argv, CALL).cwd(&self.folder).env(env).input(input);
+        let call = Command::new(argv, CALL)
+            .cwd(&self.folder)
+            .env(env)
+            .input(input);
         Ok(System::default().run(&call)?)
     }
 }
@@ -618,7 +746,10 @@ impl<'a> Running<'a> {
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
         let (name, words) = (&self.name, words.join("…"));
-        let last = lines.into_iter().rfind(|line| Self::tells(line)).unwrap_or_default();
+        let last = lines
+            .into_iter()
+            .rfind(|line| Self::tells(line))
+            .unwrap_or_default();
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))
@@ -630,7 +761,11 @@ impl<'a> Running<'a> {
     }
 
     /// Lets it run for `time`: the lines of its log that `takes` wants, each once.
-    pub(crate) fn says(&mut self, time: Duration, takes: impl Fn(&str) -> bool) -> Result<BTreeSet<String>, Refusal> {
+    pub(crate) fn says(
+        &mut self,
+        time: Duration,
+        takes: impl Fn(&str) -> bool,
+    ) -> Result<BTreeSet<String>, Refusal> {
         let mut said = BTreeSet::new();
         let mut last = String::new();
         let why = match self.hears(time, |line| {
@@ -665,7 +800,10 @@ impl<'a> Running<'a> {
         });
         let began = Instant::now();
         let waited = loop {
-            match self.heard.recv_timeout(time.saturating_sub(began.elapsed())) {
+            match self
+                .heard
+                .recv_timeout(time.saturating_sub(began.elapsed()))
+            {
                 Ok(Heard::Line(line)) => {
                     if heard(line) {
                         break Waited::Heard;

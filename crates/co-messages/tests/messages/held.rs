@@ -1,29 +1,77 @@
 //! `msg.held` through its served route: the watcher's word of the owner's hold, and of its lift, told once each to the
 //! members that run, and asked by a manager alone.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::{
+        Arc,
+        Condvar,
+        LazyLock,
+        Mutex,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Refusal, Whole as _};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::member_name;
-use co_fixtures::staff::{held, hired, lifted};
-use co_messages::answer::{Asking, Identify, Served};
-use co_messages::envelope::{HeldRoute, MessageId, Told};
-use co_messages::members::{Reach, Staff};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::Room;
-use co_messages::messages::{HELD, LIFTED, WATCHER, held_but as held_but_word};
-use co_messages::msg::held::{HoldNotices, Present};
-use co_store::called::called;
-use co_store::roster::Directory;
-use co_store::store::ReadStore;
+use co_core::{
+    At,
+    Refusal,
+    Whole as _,
+    company::OWNER,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    member_name,
+    staff::{
+        held,
+        hired,
+        lifted,
+    },
+};
+use co_messages::{
+    answer::{
+        Asking,
+        Identify,
+        Served,
+    },
+    envelope::{
+        HeldRoute,
+        MessageId,
+        Told,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        HELD,
+        LIFTED,
+        WATCHER,
+        held_but as held_but_word,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::Wake,
+        room::Room,
+    },
+    msg::held::{
+        HoldNotices,
+        Present,
+    },
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+    store::ReadStore,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -36,20 +84,36 @@ const CALLER: Caller = Caller {
     pid: 4242,
     pid_version: 7,
 };
-static HIRED: LazyLock<String> =
-    LazyLock::new(|| hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"));
-static HOLD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
-static LIFT: LazyLock<String> = LazyLock::new(|| lifted("2026-12-17T11:10:00.000001+00:00", "u-2", "go on"));
-static HOLD_AGAIN: LazyLock<String> = LazyLock::new(|| held("2026-12-17T12:00:00.500000+00:00", "u-3", "stop again"));
+static HIRED: LazyLock<String> = LazyLock::new(|| {
+    hired(
+        "2026-12-17T10:00:00+00:00",
+        "local_dev",
+        "dev-1",
+        "developer",
+    )
+});
+static HOLD: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
+static LIFT: LazyLock<String> =
+    LazyLock::new(|| lifted("2026-12-17T11:10:00.000001+00:00", "u-2", "go on"));
+static HOLD_AGAIN: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T12:00:00.500000+00:00", "u-3", "stop again"));
 
 /// The daemon's now, past the hold and the lift.
 fn now() -> At {
-    "2026-12-17T12:30:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+    "2026-12-17T12:30:00+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// A manager, a team lead and two developers.
 fn directory() -> Directory {
-    let names = [(MANAGER, "manager"), (LEAD, "lead-1"), (DEV, "dev-1"), (AWAY, "dev-2")];
+    let names = [
+        (MANAGER, "manager"),
+        (LEAD, "lead-1"),
+        (DEV, "dev-1"),
+        (AWAY, "dev-2"),
+    ];
     Directory {
         names: names
             .iter()
@@ -61,7 +125,12 @@ fn directory() -> Directory {
             ("developer", vec![DEV, AWAY]),
         ]
         .into_iter()
-        .map(|(role, members)| (role.to_owned(), members.into_iter().map(str::to_owned).collect()))
+        .map(|(role, members)| {
+            (
+                role.to_owned(),
+                members.into_iter().map(str::to_owned).collect(),
+            )
+        })
         .collect(),
         aliases: Default::default(),
         former: Default::default(),
@@ -166,8 +235,8 @@ impl Desk {
             log: Vec::new(),
         };
         let start = now() - Duration::from_secs(6 * 3600);
-        let mailroom =
-            Mailroom::start(&folder.path().join("messages"), &history, start).unwrap_or_else(|e| panic!("{e}"));
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start)
+            .unwrap_or_else(|e| panic!("{e}"));
         Desk {
             folder,
             room: Arc::new(Room::of(mailroom)),
@@ -183,17 +252,31 @@ impl Desk {
     }
 
     /// `msg.held` asked by `member` at [`now`] while `running` runs.
-    fn ask(&self, member: &'static str, running: Running) -> Result<Option<Told>, String> {
+    fn ask(
+        &self,
+        member: &'static str,
+        running: Running,
+    ) -> Result<Option<Told>, String> {
         self.ask_at(member, running, now())
     }
 
     /// `msg.held` asked by `member` at `at` while `running` runs.
-    fn ask_at(&self, member: &'static str, running: Running, at: At) -> Result<Option<Told>, String> {
+    fn ask_at(
+        &self,
+        member: &'static str,
+        running: Running,
+        at: At,
+    ) -> Result<Option<Told>, String> {
         Desk::answer(&self.route(member, Arc::new(running), at))
     }
 
     /// The daemon's `msg.held` over this desk, asked by `member` at `at` while `present` runs.
-    fn route(&self, member: &'static str, present: Arc<dyn Present>, at: At) -> Served<HeldRoute, HoldNotices> {
+    fn route(
+        &self,
+        member: &'static str,
+        present: Arc<dyn Present>,
+        at: At,
+    ) -> Served<HeldRoute, HoldNotices> {
         Served::<HeldRoute, _>::of(self.told_by(present, at), Arc::new(As(member)))
     }
 
@@ -212,7 +295,9 @@ impl Desk {
     /// One ask of `route`.
     fn answer(route: &Served<HeldRoute, HoldNotices>) -> Result<Option<Told>, String> {
         match route.handle(&CALLER, HeldRoute::NAME, RawValue::NULL) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")))
+            }
             Reply::Refused(reason) => Err(reason),
         }
     }
@@ -222,10 +307,11 @@ impl Desk {
         let folder = self.folder.path().join("store").join(id);
         fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
         let opened = r#"{"v": 1, "at": "2026-12-17T09:00:00+00:00", "kind": "created", "session": "local_mgr", "title": "A task", "repos": ["ada/company"]}"#;
-        fs::write(folder.join("events.jsonl"), format!("{opened}\n")).unwrap_or_else(|e| panic!("{e}"));
-        let rows = rows
-            .iter()
-            .map(|(name, owner)| format!("| {name}: its part | {owner} |  | 1 | open |\n"));
+        fs::write(folder.join("events.jsonl"), format!("{opened}\n"))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let rows = rows.iter().map(|(name, owner)| {
+            format!("| {name}: its part | {owner} |  | 1 | open |\n")
+        });
         let plan = format!(
             "| task | owner | after | points | state |\n|---|---|---|---|---|\n{}",
             rows.collect::<String>()
@@ -273,7 +359,10 @@ fn a_hold_posts_held_once_to_each_live_member_and_each_woken_one() {
     let names: Vec<&str> = told.sent.to.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["dev-1", "lead-1"]);
     let sent = desk.room.logged(told.sent.id);
-    assert_eq!((sent.text.as_str(), sent.notice, sent.at), (HELD.as_str(), true, now()));
+    assert_eq!(
+        (sent.text.as_str(), sent.notice, sent.at),
+        (HELD.as_str(), true, now())
+    );
     assert_eq!(sent.address, "every live member");
 }
 
@@ -310,7 +399,9 @@ fn asks_at_once_post_one_notice() {
     desk.roster(&[&HIRED, &HOLD]);
     let route = desk.route(MANAGER, Arc::new(Together::of(ASKS)), now());
     let posted = thread::scope(|scope| {
-        let asks: Vec<_> = (0..ASKS).map(|_| scope.spawn(|| Desk::answer(&route))).collect();
+        let asks: Vec<_> = (0..ASKS)
+            .map(|_| scope.spawn(|| Desk::answer(&route)))
+            .collect();
         asks.into_iter()
             .map(|ask| ask.join().unwrap_or_else(|_| panic!("an ask panicked")))
             .filter(|told| matches!(told, Ok(Some(_))))
@@ -319,7 +410,10 @@ fn asks_at_once_post_one_notice() {
     assert_eq!(posted, 1);
     assert_eq!(
         desk.notices(),
-        [(HELD.to_owned(), vec![AWAY.to_owned(), DEV.to_owned(), LEAD.to_owned()])]
+        [(
+            HELD.to_owned(),
+            vec![AWAY.to_owned(), DEV.to_owned(), LEAD.to_owned()]
+        )]
     );
 }
 
@@ -421,7 +515,9 @@ fn a_lift_posts_lifted_to_those_told() {
 fn the_next_hold_is_told_again() {
     let desk = Desk::new();
     desk.roster(&[&HIRED, &HOLD]);
-    let during = "2026-12-17T10:45:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
+    let during = "2026-12-17T10:45:00+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"));
     let first = desk.ask_at(
         MANAGER,
         Running {
@@ -455,7 +551,9 @@ fn the_next_hold_is_told_again() {
 fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
     let desk = Desk::new();
     desk.roster(&[&HIRED, &HOLD]);
-    let same = "2026-12-17T10:40:01+00:00".parse().unwrap_or_else(|e| panic!("{e}"));
+    let same = "2026-12-17T10:40:01+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"));
     let first = desk.ask_at(
         MANAGER,
         Running {
@@ -477,8 +575,22 @@ fn a_word_told_in_the_hold_s_own_second_counts_as_told() {
         Ok(None)
     );
     desk.roster(&[&HIRED, &HOLD, &LIFT]);
-    let lifted = desk.ask(MANAGER, Running { live: &[], waking: &[] });
-    let to = lifted.map(|told| told.map(|told| told.sent.to.into_iter().map(|r| r.session.to_string()).collect()));
+    let lifted = desk.ask(
+        MANAGER,
+        Running {
+            live: &[],
+            waking: &[],
+        },
+    );
+    let to = lifted.map(|told| {
+        told.map(|told| {
+            told.sent
+                .to
+                .into_iter()
+                .map(|r| r.session.to_string())
+                .collect()
+        })
+    });
     assert_eq!(
         to,
         Ok(Some(vec![DEV.to_owned()])),
@@ -540,7 +652,11 @@ fn held_but(when: &str, entry: &str) -> String {
 
 /// A hold line that lets `named`, a row or a task, go on.
 fn held_but_for(when: &str, entry: &str, named: &str) -> String {
-    held(when, entry, "stop all but one").replacen('}', &format!(r#", "except": ["{named}"]}}"#), 1)
+    held(when, entry, "stop all but one").replacen(
+        '}',
+        &format!(r#", "except": ["{named}"]}}"#),
+        1,
+    )
 }
 
 /// Breaks: tell every member of a changed list; or read the owner of a row that starts alone, and the one whose row stops
@@ -556,7 +672,8 @@ fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
     };
     let first = held_but_for("2026-12-17T10:40:01.482113+00:00", "u-1", "T-0001/Free");
     desk.roster(&[&HIRED, &first]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     let all = [DEV, LEAD, AWAY].map(|member| desk.wakes(member));
     assert_eq!(
         all,
@@ -566,14 +683,24 @@ fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
 
     let whole = held_but_for("2026-12-17T11:00:00.500000+00:00", "u-2", "T-0001");
     desk.roster(&[&HIRED, &first, &whole]);
-    let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    let told = desk
+        .ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     let told = told.unwrap_or_else(|| panic!("nobody was told"));
     assert_eq!(told.address, DEV);
     assert_eq!(desk.wakes(DEV), [Some(Wake::Now), Some(Wake::Now)]);
     assert_eq!([AWAY, LEAD].map(|member| desk.wakes(member).len()), [1, 1]);
-    assert_eq!(desk.ask(MANAGER, everyone()), Ok(None), "each list is told once");
+    assert_eq!(
+        desk.ask(MANAGER, everyone()),
+        Ok(None),
+        "each list is told once"
+    );
 
-    let unheard = held_but_for("2026-12-17T11:30:00.500000+00:00", "u-n", r#"T-0001/Row", "T-0002"#);
+    let unheard = held_but_for(
+        "2026-12-17T11:30:00.500000+00:00",
+        "u-n",
+        r#"T-0001/Row", "T-0002"#,
+    );
     desk.roster(&[&HIRED, &first, &whole, &unheard]);
     let without_away = Running {
         live: &[MANAGER, DEV, LEAD],
@@ -587,7 +714,9 @@ fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
 
     let other = held_but_for("2026-12-17T12:00:00.500000+00:00", "u-3", "T-0002");
     desk.roster(&[&HIRED, &first, &whole, &unheard, &other]);
-    let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    let told = desk
+        .ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     let told = told.unwrap_or_else(|| panic!("nobody was told"));
     let prompted: Vec<&str> = told.sent.to.iter().map(|to| to.session.as_str()).collect();
     assert_eq!(
@@ -612,20 +741,26 @@ fn a_row_let_go_is_told_by_its_name_alone() {
         ],
     );
     let let_go = |when: &str, row: &str| {
-        format!(r#"{{"kind": "letgo", "at": "{when}", "entry": "u-2", "words": "go on", "rows": ["T-0001/{row}"]}}"#)
+        format!(
+            r#"{{"kind": "letgo", "at": "{when}", "entry": "u-2", "words": "go on", "rows": ["T-0001/{row}"]}}"#
+        )
     };
     let first = held_but_for("2026-12-17T10:40:01.482113+00:00", "u-1", "T-0001/Row");
     let lamp = let_go("2026-12-17T11:00:00.500000+00:00", "Lamp");
     let till = let_go("2026-12-17T11:10:00.500000+00:00", "Till");
     let word = |row: &str| {
-        format!("{OWNER} lets go on too: T-0001/{row}. What was stopped beside stays stopped until the lift.")
+        format!(
+            "{OWNER} lets go on too: T-0001/{row}. What was stopped beside stays stopped until the lift."
+        )
     };
     let told = || desk.notices().pop().map(|(text, _)| text);
 
     desk.roster(&[&HIRED, &first]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     desk.roster(&[&HIRED, &first, &lamp]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told(), Some(word("Lamp")));
     assert_eq!(desk.wakes(DEV), [Some(Wake::Now), Some(Wake::Now)]);
     assert_eq!(desk.wakes(LEAD), [Some(Wake::Now)]);
@@ -635,7 +770,8 @@ fn a_row_let_go_is_told_by_its_name_alone() {
     desk.roster(&[&HIRED, &first, &lamp, &free]);
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
     desk.roster(&[&HIRED, &first, &lamp, &free, &till]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(told(), Some(word("Till")));
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
 }
@@ -653,7 +789,8 @@ fn everyone() -> Running {
 fn a_hold_with_exceptions_is_told_with_its_rows() {
     let desk = Desk::new();
     desk.roster(&[&HIRED, &held_but("2026-12-17T10:40:01.482113+00:00", "u-1")]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     let texts: Vec<String> = desk.notices().into_iter().map(|(text, _)| text).collect();
     assert_eq!(texts, [held_but_word(&["T-0001/Row".to_owned()].into())]);
 }
@@ -665,17 +802,25 @@ fn a_full_hold_after_one_with_exceptions_is_told() {
     let desk = Desk::new();
     let but = held_but("2026-12-17T11:00:00.500000+00:00", "u-2");
     desk.roster(&[&HIRED, &HOLD]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     desk.roster(&[&HIRED, &HOLD, &but]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     desk.roster(&[&HIRED, &HOLD, &but, &HOLD_AGAIN]);
-    let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    let told = desk
+        .ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(
         told.is_some(),
         "the second full stop reached nobody: {:?}",
         desk.notices()
     );
-    assert_eq!(desk.wakes(DEV).last(), Some(&Some(Wake::Now)), "it ends every turn");
+    assert_eq!(
+        desk.wakes(DEV).last(),
+        Some(&Some(Wake::Now)),
+        "it ends every turn"
+    );
 }
 
 /// Break: take a list after a stop of every turn for a changed one, and those without a row never hear that turns run
@@ -685,10 +830,12 @@ fn a_list_after_a_stop_of_every_turn_prompts_everybody() {
     let desk = Desk::new();
     desk.plans("T-0001", &[("Row", "dev-1")]);
     desk.roster(&[&HIRED, &HOLD]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     let but = held_but("2026-12-17T11:00:00.500000+00:00", "u-2");
     desk.roster(&[&HIRED, &HOLD, &but]);
-    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask(MANAGER, everyone())
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         [DEV, LEAD].map(|member| desk.wakes(member)),
         [const { [Some(Wake::Now), Some(Wake::Now)] }; 2]
@@ -708,7 +855,14 @@ fn the_lift_of_a_hold_with_exceptions_reaches_those_told_of_it() {
     };
     desk.ask(MANAGER, away).unwrap_or_else(|e| panic!("{e}"));
     desk.roster(&[&HIRED, &but, &LIFT]);
-    let none = Running { live: &[], waking: &[] };
+    let none = Running {
+        live: &[],
+        waking: &[],
+    };
     let lifted = desk.ask(MANAGER, none).unwrap_or_else(|e| panic!("{e}"));
-    assert!(lifted.is_some_and(|told| told.address == AWAY), "{:?}", desk.notices());
+    assert!(
+        lifted.is_some_and(|told| told.address == AWAY),
+        "{:?}",
+        desk.notices()
+    );
 }

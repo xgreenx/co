@@ -9,12 +9,28 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Body, MANAGER, PullRequestRef, Refusal, RoleKey, Scope, Sha};
-use co_store::Plan;
-use co_store::called::called;
-use co_store::task::{Asking, Task};
+use co_core::{
+    Body,
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    RoleKey,
+    Scope,
+    Sha,
+};
+use co_store::{
+    Plan,
+    called::called,
+    task::{
+        Asking,
+        Task,
+    },
+};
 
-use crate::findings::{Findings, Lift};
+use crate::findings::{
+    Findings,
+    Lift,
+};
 
 /// A review by `member` in `role` of the request `pr`, as it lifts others' `changes`.
 pub(crate) struct Lifter<'a> {
@@ -36,7 +52,10 @@ pub(crate) struct Lifter<'a> {
 
 impl<'a> Lifter<'a> {
     /// Each `changes` that `typed` ends, with its judgement of it.
-    pub(crate) fn lifts<'f>(&self, typed: &'f Findings) -> Result<Vec<(&'f Lift, Asking<'a>)>, Refusal> {
+    pub(crate) fn lifts<'f>(
+        &self,
+        typed: &'f Findings,
+    ) -> Result<Vec<(&'f Lift, Asking<'a>)>, Refusal> {
         let mut lifts = Vec::new();
         let mut seen = BTreeSet::new();
         if typed.lifts().is_empty() {
@@ -54,7 +73,10 @@ impl<'a> Lifter<'a> {
                 return Err(why);
             }
             if !seen.insert(ended.member) {
-                return Err(Refusal::new(format!("lifts names {} more than once", lift.by())));
+                return Err(Refusal::new(format!(
+                    "lifts names {} more than once",
+                    lift.by()
+                )));
             }
             lifts.push((lift, ended));
         }
@@ -75,15 +97,20 @@ impl<'a> Lifter<'a> {
         if self.has_a_part() {
             return Some("you have a part in the change".to_owned());
         }
-        (typed.read() == Scope::Since)
-            .then(|| "it reads the change since your last verdict alone: read the whole".to_owned())
+        (typed.read() == Scope::Since).then(|| {
+            "it reads the change since your last verdict alone: read the whole".to_owned()
+        })
     }
 
     /// Whether the member linked the request once, or owns a plan row that it is for. Who linked an outside person's
     /// request is not its author.
     fn has_a_part(&self) -> bool {
         let Lifter {
-            task, pr, member, name, ..
+            task,
+            pr,
+            member,
+            name,
+            ..
         } = *self;
         let linked = task.self_reviewer(pr).is_some()
             && task.events.iter().any(|event| {
@@ -92,7 +119,8 @@ impl<'a> Lifter<'a> {
             });
         let its = task.rows_of(pr);
         let mut rows = self.plan.rows().into_iter();
-        linked || rows.any(|row| its.iter().any(|id| id == row.id()) && row.owned_by(name))
+        linked
+            || rows.any(|row| its.iter().any(|id| id == row.id()) && row.owned_by(name))
     }
 
     /// The standing `changes` that `lift` names.
@@ -144,7 +172,12 @@ impl<'a> Lifter<'a> {
     }
 
     /// Each standing `changes` in `role` on `pr` of a member other than `member`.
-    pub(crate) fn others(task: &'a Task, pr: &PullRequestRef, member: &str, role: &RoleKey) -> Vec<Asking<'a>> {
+    pub(crate) fn others(
+        task: &'a Task,
+        pr: &PullRequestRef,
+        member: &str,
+        role: &RoleKey,
+    ) -> Vec<Asking<'a>> {
         let mut asking = task.asking(pr, role);
         asking.retain(|one| one.member != member);
         asking

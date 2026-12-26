@@ -1,11 +1,21 @@
 //! The compiler's own list of a crate's calls. Each test compiles a small workspace of two crates with this toolchain.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::PermissionsExt as _;
-use std::process::{Command, Output};
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::PermissionsExt as _,
+    process::{
+        Command,
+        Output,
+    },
+};
 
-use co_callers::lists::{COMPILER, ENDING, FOLDER, FORM};
+use co_callers::lists::{
+    COMPILER,
+    ENDING,
+    FOLDER,
+    FORM,
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -60,11 +70,15 @@ pub fn writes(one: &Derived) -> String { format!(\"{one:?} {}\", one.text) }
 fn workspace(code: &str) -> Outcome<TempDir> {
     let folder = tempfile::tempdir()?;
     let at = |path: &str| folder.path().join(path);
-    for (name, code, needs) in [("lend", LEND, ""), ("kinds", code, "lend = { path = \"../lend\" }\n")] {
+    for (name, code, needs) in [
+        ("lend", LEND, ""),
+        ("kinds", code, "lend = { path = \"../lend\" }\n"),
+    ] {
         fs::create_dir_all(at(name).join("src"))?;
         fs::write(at(name).join("src/lib.rs"), code)?;
-        let manifest =
-            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{needs}");
+        let manifest = format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\n{needs}"
+        );
         fs::write(at(name).join("Cargo.toml"), manifest)?;
     }
     fs::write(
@@ -121,7 +135,8 @@ fn below<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
                 .is_none_or(|line| !line.starts_with(&format!("\t{name}\t")))
         })
         .skip(1);
-    let own = lines.take_while(|line| !line.starts_with("F\t") && !line.starts_with("V\t"));
+    let own =
+        lines.take_while(|line| !line.starts_with("F\t") && !line.starts_with("V\t"));
     own.filter(|line| !line.starts_with("C\t<std::") || line.contains("lend::"))
         .collect()
 }
@@ -131,12 +146,18 @@ fn below<'l>(list: &'l str, name: &str) -> Vec<&'l str> {
 fn a_call_of_each_kind_is_listed() -> Outcome {
     let folder = workspace(KINDS)?;
     let checked = check(&folder, "0")?;
-    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
     let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
     assert!(list.starts_with(&format!("{FORM}\tkinds\tabc\n")), "{list}");
     assert!(list.contains("F\tplain\tkinds/src/lib.rs:4\n"), "{list}");
     assert!(
-        list.contains("F\t<impl at kinds/src/lib.rs:3:1: 3:9>::sip\tkinds/src/lib.rs:3\n"),
+        list.contains(
+            "F\t<impl at kinds/src/lib.rs:3:1: 3:9>::sip\tkinds/src/lib.rs:3\n"
+        ),
         "{list}"
     );
     for (by, expected) in [
@@ -160,7 +181,9 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
     }
     let handed = below(&list, "by_macro");
     assert!(
-        handed.iter().any(|call| call.starts_with("C\tplain\tlend/src/lib.rs:")),
+        handed
+            .iter()
+            .any(|call| call.starts_with("C\tplain\tlend/src/lib.rs:")),
         "{list}"
     );
     let placed = |line: &str| {
@@ -168,7 +191,8 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
         line.is_some_and(|line| line.is_ok())
     };
     assert!(list.lines().skip(1).all(placed), "{list}");
-    let standard = |line: &str| line.starts_with("C\tstd::") || line.starts_with("C\tcore::");
+    let standard =
+        |line: &str| line.starts_with("C\tstd::") || line.starts_with("C\tcore::");
     assert!(!list.lines().any(standard), "{list}");
     Ok(())
 }
@@ -178,13 +202,20 @@ fn a_call_of_each_kind_is_listed() -> Outcome {
 fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
     let folder = workspace(KINDS)?;
     let checked = check(&folder, "0")?;
-    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
     let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
     for (by, expected) in [
         ("reads_constant", vec!["C\tSIZE\tkinds/src/lib.rs:15"]),
         ("reads_lent", vec!["C\tlend::LENT\tkinds/src/lib.rs:17"]),
         ("reads_static", vec!["C\tTABLE\tkinds/src/lib.rs:16"]),
-        ("reads_own_constant", vec!["C\tCup::MOST\tkinds/src/lib.rs:18"]),
+        (
+            "reads_own_constant",
+            vec!["C\tCup::MOST\tkinds/src/lib.rs:18"],
+        ),
         ("quotes", vec!["C\tSIZE\tkinds/src/lib.rs:19"]),
         ("long::{constant#0}", vec!["C\tSIZE\tkinds/src/lib.rs:20"]),
     ] {
@@ -200,22 +231,35 @@ fn a_constant_and_a_static_are_listed_where_they_are_read() -> Outcome {
 fn a_type_is_listed_where_a_function_holds_it() -> Outcome {
     let folder = workspace(KINDS)?;
     let checked = check(&folder, "0")?;
-    assert!(checked.status.success(), "{}", String::from_utf8_lossy(&checked.stderr));
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
     let list = list(&folder, "kinds")?.ok_or("no list of kinds")?;
     for (by, expected) in [
         ("make", vec!["T\tCup\tkinds/src/lib.rs:21"]),
         (
             "names_no_type",
-            vec!["T\tCup\tkinds/src/lib.rs:22", "C\tmake\tkinds/src/lib.rs:22"],
+            vec![
+                "T\tCup\tkinds/src/lib.rs:22",
+                "C\tmake\tkinds/src/lib.rs:22",
+            ],
         ),
         (
             "over_lines",
-            vec!["T\tCup\tkinds/src/lib.rs:25", "C\tCup::sip\tkinds/src/lib.rs:26"],
+            vec![
+                "T\tCup\tkinds/src/lib.rs:25",
+                "C\tCup::sip\tkinds/src/lib.rs:26",
+            ],
         ),
         ("made", vec!["C\tplain\tkinds/src/lib.rs:28"]),
         (
             "waits::{closure#0}",
-            vec!["T\tCup\tkinds/src/lib.rs:30", "C\tCup::sip\tkinds/src/lib.rs:30"],
+            vec![
+                "T\tCup\tkinds/src/lib.rs:30",
+                "C\tCup::sip\tkinds/src/lib.rs:30",
+            ],
         ),
     ] {
         assert_eq!(below(&list, by), expected, "{by}: {list}");
@@ -241,7 +285,10 @@ fn a_crate_that_does_not_compile_leaves_its_list_as_it_was() -> Outcome {
     let folder = workspace(KINDS)?;
     assert!(check(&folder, "0")?.status.success());
     let before = list(&folder, "kinds")?.ok_or("no list of kinds")?;
-    fs::write(folder.path().join("kinds/src/lib.rs"), "pub fn plain() -> u8 {}\n")?;
+    fs::write(
+        folder.path().join("kinds/src/lib.rs"),
+        "pub fn plain() -> u8 {}\n",
+    )?;
     let failed = check(&folder, "0")?;
     let said = String::from_utf8_lossy(&failed.stderr);
     assert!(said.contains("mismatched types"), "{said}");

@@ -1,20 +1,48 @@
 //! What the owner's page never shows over a store on disk: when the judge is made anew, when it refuses, and what the
 //! manager is told of an entry the store holds nothing for.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{Build, MANAGER, PrLinked, StaffLimits};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{REPO, TaskFolder, pull, session};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::{Part, Room};
+use co_core::{
+    Build,
+    MANAGER,
+    PrLinked,
+    StaffLimits,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        REPO,
+        TaskFolder,
+        pull,
+        session,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::room::{
+        Part,
+        Room,
+    },
+};
 use co_shown::Screens;
 use co_store::task::Task;
-use co_watch::duty::Duty;
-use co_watch::unnamed::{LostEntries, LostEntriesTold, StoreScreens};
+use co_watch::{
+    duty::Duty,
+    unnamed::{
+        LostEntries,
+        LostEntriesTold,
+        StoreScreens,
+    },
+};
 use jiff::Timestamp;
 
 use crate::moves::room;
@@ -61,8 +89,11 @@ impl Page {
     }
 
     fn plan(&self, row: &str) {
-        let text = format!("| row | owner |\n|---|---|\n| **{row}. the page** | dry-developer |\n");
-        fs::write(self.folder.root().join(&self.task.id).join("plan.md"), text).expect("the plan");
+        let text = format!(
+            "| row | owner |\n|---|---|\n| **{row}. the page** | dry-developer |\n"
+        );
+        fs::write(self.folder.root().join(&self.task.id).join("plan.md"), text)
+            .expect("the plan");
     }
 
     /// Whether a record of `texts` stays out.
@@ -77,7 +108,12 @@ impl Page {
             author: String::new(),
         };
         self.folder
-            .append(&self.task.id, &session("local_developer"), linked.into(), None)
+            .append(
+                &self.task.id,
+                &session("local_developer"),
+                linked.into(),
+                None,
+            )
             .expect("the link");
     }
 }
@@ -87,7 +123,10 @@ impl Page {
 fn a_pull_request_a_listed_task_links_later_is_hidden_from_then_on() {
     let page = Page::hiding("");
     let first = page.screens.screen().expect("a judge");
-    assert!(Arc::ptr_eq(&first, &page.screens.screen().expect("a judge")));
+    assert!(Arc::ptr_eq(
+        &first,
+        &page.screens.screen().expect("a judge")
+    ));
     let later = format!("https://github.com/{REPO}/pull/77");
     assert!(!page.hides(&[&later]));
 
@@ -191,7 +230,11 @@ fn the_manager_hears_of_a_list_that_comes_later() {
     };
     assert_eq!(duty.follows(), [page.list.parent().expect("a folder")]);
     let mut told = LostEntriesTold::default();
-    let mut pass = || duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass").len();
+    let mut pass = || {
+        duty.pass(&mut told, Timestamp::UNIX_EPOCH)
+            .expect("a pass")
+            .len()
+    };
     assert_eq!(pass(), 0);
 
     page.list("/D1");

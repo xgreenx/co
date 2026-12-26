@@ -3,43 +3,131 @@
 //! session's tool result, once per session, and that the mod leaves it to that turn. A delivery the conversation's
 //! transcript holds is read, with no command; one the model answered without goes again.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, mpsc};
-use std::thread;
-use std::time::Duration;
-
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, CompanySession, HookRoom, MemberName, Refusal, RunRef};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::member_name;
-use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::envelope::{
-    Delivery, EndedRoute, MessageId, PostAsk, PostRoute, Posted, PromptRoute, ReadRoute, WaitAsk,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Barrier,
+        atomic::{
+            AtomicU32,
+            AtomicUsize,
+            Ordering,
+        },
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
-use co_messages::members::Reach;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Record, Sent, Switch};
-use co_messages::messages::room::Room;
-use co_messages::msg::begun::Begun;
-use co_messages::msg::decisions::{Decisions, LogEnd};
-use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
-use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
-use co_messages::msg::reads::Reading;
-use co_messages::msg::wait::{GRACE, Heard, Hearing, LOOK, Wait};
-use co_messages::queue::{Item, OpenRoute};
+
+use co_core::{
+    At,
+    CompanySession,
+    HookRoom,
+    MemberName,
+    Refusal,
+    RunRef,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    member_name,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+        Identify,
+        Served,
+    },
+    envelope::{
+        Delivery,
+        EndedRoute,
+        MessageId,
+        PostAsk,
+        PostRoute,
+        Posted,
+        PromptRoute,
+        ReadRoute,
+        WaitAsk,
+    },
+    members::Reach,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+            Switch,
+        },
+        room::Room,
+    },
+    msg::{
+        begun::Begun,
+        decisions::{
+            Decisions,
+            LogEnd,
+        },
+        delivered::{
+            Delivered,
+            Deliveries,
+            Underway,
+        },
+        prompt::{
+            DELIVERED,
+            Prompting,
+            Starts,
+            WAKE_HOLD,
+        },
+        reads::Reading,
+        wait::{
+            GRACE,
+            Heard,
+            Hearing,
+            LOOK,
+            Wait,
+        },
+    },
+    queue::{
+        Item,
+        OpenRoute,
+    },
+};
 use co_session::session::SessionId;
 use co_store::roster::Directory;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Serialize;
-use serde_json::value::{RawValue, to_raw_value};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use tempfile::TempDir;
 
-use crate::messages::numbered as id;
-use crate::resolve::{Fixed, OwesNone};
+use crate::{
+    messages::numbered as id,
+    resolve::{
+        Fixed,
+        OwesNone,
+    },
+};
 
 const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
@@ -65,7 +153,9 @@ const QUIET: Duration = Duration::from_secs(300);
 
 /// The moment every answer is asked at.
 fn now() -> Timestamp {
-    "2026-12-18T08:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"))
+    "2026-12-18T08:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Message `n` to the developer from `sender`, sent `ago` before [`now`].
@@ -108,9 +198,13 @@ fn directory() -> Directory {
         .into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [(DEV, "developer"), (LEAD, "team-lead"), (MANAGER, "manager")]
-            .map(|(member, role)| (member.to_owned(), role.to_owned()))
-            .into(),
+        staff: [
+            (DEV, "developer"),
+            (LEAD, "team-lead"),
+            (MANAGER, "manager"),
+        ]
+        .map(|(member, role)| (member.to_owned(), role.to_owned()))
+        .into(),
         ..Directory::default()
     }
 }
@@ -133,7 +227,11 @@ impl Decisions for Looks {
         Ok(None)
     }
 
-    fn in_force(&self, _: &CompanySession, _: HookRoom) -> Result<Option<String>, Refusal> {
+    fn in_force(
+        &self,
+        _: &CompanySession,
+        _: HookRoom,
+    ) -> Result<Option<String>, Refusal> {
         Err(Refusal::new("a post asks for the new ones alone"))
     }
 }
@@ -270,14 +368,17 @@ impl Desk {
         let log: String = messages
             .iter()
             .cloned()
-            .map(|sent| Record::Sent(sent).line().unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .map(|sent| {
+                Record::Sent(sent).line().unwrap_or_else(|e| panic!("{e}")) + "\n"
+            })
             .collect();
         let history = History {
             tasks: "9a8b7c".into(),
             log: log.into_bytes(),
         };
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, At::exact(now()))
-            .unwrap_or_else(|e| panic!("{e}"));
+        let mailroom =
+            Mailroom::start(&folder.path().join("messages"), &history, At::exact(now()))
+                .unwrap_or_else(|e| panic!("{e}"));
         let deliveries = Arc::new(Desk::deliveries(&folder));
         Desk {
             room: Arc::new(Room::of(mailroom)),
@@ -345,9 +446,14 @@ impl Desk {
 
     /// What prompts the joined session at `at`, each message heard as `hearing` hears it.
     fn prompt_heard(&self, at: Timestamp, hearing: Arc<dyn Hearing>) -> Delivery {
-        let served = Served::<PromptRoute, _>::of(self.prompting_heard(at, hearing), Arc::new(As(JOINED)));
+        let served = Served::<PromptRoute, _>::of(
+            self.prompting_heard(at, hearing),
+            Arc::new(As(JOINED)),
+        );
         match served.handle(&CALLER, PromptRoute::NAME, RawValue::NULL) {
-            Reply::Answer(answer) => serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")),
+            Reply::Answer(answer) => {
+                serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))
+            }
             Reply::Refused(reason) => panic!("refused: {reason}"),
         }
     }
@@ -363,7 +469,12 @@ impl Desk {
     }
 
     /// The ids the hook posts to `session` at `at`, each message heard as `hearing` hears it.
-    fn post_heard(&self, session: As, at: Timestamp, hearing: Arc<dyn Hearing>) -> Vec<MessageId> {
+    fn post_heard(
+        &self,
+        session: As,
+        at: Timestamp,
+        hearing: Arc<dyn Hearing>,
+    ) -> Vec<MessageId> {
         self.posting(session, at, hearing, HookRoom::hook())
             .shown
             .ids()
@@ -371,16 +482,33 @@ impl Desk {
     }
 
     /// What the hook posts to `session` at `at` within `room`, each message heard as `hearing` hears it.
-    fn posting(&self, session: As, at: Timestamp, hearing: Arc<dyn Hearing>, room: HookRoom) -> Posted {
+    fn posting(
+        &self,
+        session: As,
+        at: Timestamp,
+        hearing: Arc<dyn Hearing>,
+        room: HookRoom,
+    ) -> Posted {
         self.posting_ask(session, at, hearing, post_ask(CONVERSATION, room))
     }
 
     /// What the hook posts to `session` at `at` for `ask`, each message heard as `hearing` hears it.
-    fn posting_ask(&self, session: As, at: Timestamp, hearing: Arc<dyn Hearing>, ask: PostAsk) -> Posted {
-        let served = Served::<PostRoute, _>::of(self.prompting_heard(at, hearing), Arc::new(session));
+    fn posting_ask(
+        &self,
+        session: As,
+        at: Timestamp,
+        hearing: Arc<dyn Hearing>,
+        ask: PostAsk,
+    ) -> Posted {
+        let served = Served::<PostRoute, _>::of(
+            self.prompting_heard(at, hearing),
+            Arc::new(session),
+        );
         let ask = to_raw_value(&ask).unwrap_or_else(|e| panic!("{e}"));
         match served.handle(&CALLER, PostRoute::NAME, &ask) {
-            Reply::Answer(answer) => serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")),
+            Reply::Answer(answer) => {
+                serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))
+            }
             Reply::Refused(reason) => panic!("refused: {reason}"),
         }
     }
@@ -425,19 +553,22 @@ impl Desk {
     /// Marks `ids` read, as the session does once it acted on them.
     fn mark(&self, ids: &[MessageId]) {
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
-        Answer::<ReadRoute>::answer(&self.reading(), &asking, ids.to_vec()).unwrap_or_else(|e| panic!("{e}"));
+        Answer::<ReadRoute>::answer(&self.reading(), &asking, ids.to_vec())
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// The developer's open items, as the check before a forward command and the Stop hook read them.
     fn open(&self) -> Vec<Item> {
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
-        Answer::<OpenRoute>::answer(&self.reading(), &asking, ()).unwrap_or_else(|e| panic!("{e}"))
+        Answer::<OpenRoute>::answer(&self.reading(), &asking, ())
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The developer's turn ends, as its Stop hook says.
     fn end(&self) {
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
-        Answer::<EndedRoute>::answer(&self.reading(), &asking, ()).unwrap_or_else(|e| panic!("{e}"));
+        Answer::<EndedRoute>::answer(&self.reading(), &asking, ())
+            .unwrap_or_else(|e| panic!("{e}"));
     }
 
     /// The conversation's transcript file.
@@ -449,7 +580,8 @@ impl Desk {
     /// The conversation's transcript, with `lines` added to what it holds.
     fn transcribe(&self, lines: &[Line]) {
         let path = self.transcript();
-        fs::create_dir_all(path.parent().unwrap_or(&path)).unwrap_or_else(|e| panic!("{e}"));
+        fs::create_dir_all(path.parent().unwrap_or(&path))
+            .unwrap_or_else(|e| panic!("{e}"));
         let mut text = fs::read_to_string(&path).unwrap_or_default();
         for line in lines {
             text.push_str(&serde_json::to_string(line).unwrap_or_else(|e| panic!("{e}")));
@@ -480,7 +612,8 @@ impl Desk {
 
     /// What `session`'s record holds.
     fn underway(&self, session: &str) -> Underway {
-        self.deliveries.of(&session.parse().unwrap_or_else(|e| panic!("{e}")))
+        self.deliveries
+            .of(&session.parse().unwrap_or_else(|e| panic!("{e}")))
     }
 }
 
@@ -564,7 +697,10 @@ trait Carried {
 impl Carried for Delivery {
     fn carried(&self) -> Vec<MessageId> {
         match self {
-            Delivery::Carries(messages) => messages.iter().map(|received| received.message.envelope.id).collect(),
+            Delivery::Carries(messages) => messages
+                .iter()
+                .map(|received| received.message.envelope.id)
+                .collect(),
             other => panic!("carries nothing: {other:?}"),
         }
     }
@@ -586,7 +722,11 @@ fn a_delivery_carries_every_unread_message_notices_included_and_marks_none_read(
     };
     assert_eq!(messages[0].message.text, "PR 9 is ready for you.");
     assert_eq!(messages[0].labels, ["dev-1"]);
-    assert_eq!(desk.unread(), [id(1), id(2)], "a delivery marks nothing read");
+    assert_eq!(
+        desk.unread(),
+        [id(1), id(2)],
+        "a delivery marks nothing read"
+    );
     assert!(!desk.record().exists(), "only a post records");
 }
 
@@ -618,12 +758,20 @@ fn a_prompt_and_a_post_each_read_the_company_once_however_many_lines() {
         desk.prompt_heard(now(), counting.clone()).carried(),
         [id(1), id(2), id(3)]
     );
-    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the prompt");
+    assert_eq!(
+        counting.looks.load(Ordering::SeqCst),
+        1,
+        "one look for the prompt"
+    );
     assert_eq!(
         desk.post_heard(As(SECOND), now(), counting.clone()),
         [id(1), id(2), id(3)]
     );
-    assert_eq!(counting.looks.load(Ordering::SeqCst), 2, "one look for the post");
+    assert_eq!(
+        counting.looks.load(Ordering::SeqCst),
+        2,
+        "one look for the post"
+    );
 }
 
 /// Break: ask for the view of the company before the unread messages, and every call of a member with nothing to read
@@ -635,10 +783,24 @@ fn a_post_with_nothing_unread_never_looks_at_the_company() {
         ear: desk.ear,
         looks: AtomicU32::new(0),
     });
-    assert_eq!(desk.post_heard(As(SECOND), now(), counting.clone()), [id(1)]);
-    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the message");
-    assert!(desk.post_heard(As(SECOND), now(), counting.clone()).is_empty());
-    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "none once it is on its way");
+    assert_eq!(
+        desk.post_heard(As(SECOND), now(), counting.clone()),
+        [id(1)]
+    );
+    assert_eq!(
+        counting.looks.load(Ordering::SeqCst),
+        1,
+        "one look for the message"
+    );
+    assert!(
+        desk.post_heard(As(SECOND), now(), counting.clone())
+            .is_empty()
+    );
+    assert_eq!(
+        counting.looks.load(Ordering::SeqCst),
+        1,
+        "none once it is on its way"
+    );
 }
 
 /// Python: `math.ceil(first prompting's sent_at + quiet - now)`; the mod sleeps it and asks again.
@@ -652,10 +814,14 @@ fn a_quiet_window_still_running_is_waited_out_from_the_first_message_that_prompt
         sent(2, LEAD, Duration::from_millis(41_200), "ready: PR 9"),
         sent(3, LEAD, Duration::from_secs(1), "blocked on a key"),
     ]);
-    assert_eq!(desk.prompt(), Delivery::Wait(QUIET - Duration::from_millis(41_200)));
+    assert_eq!(
+        desk.prompt(),
+        Delivery::Wait(QUIET - Duration::from_millis(41_200))
+    );
     assert!(!desk.record().exists());
-    let opened =
-        now() + SignedDuration::try_from(QUIET - Duration::from_millis(41_200)).unwrap_or_else(|e| panic!("{e}"));
+    let opened = now()
+        + SignedDuration::try_from(QUIET - Duration::from_millis(41_200))
+            .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         desk.prompt_at(opened).carried(),
         [id(1), id(2), id(3)],
@@ -698,7 +864,8 @@ fn an_answer_to_the_members_own_ask_delivers_at_once() {
             ..sent(2, LEAD, Duration::ZERO, "slot free: go")
         },
     ]);
-    let graced = now() + SignedDuration::try_from(GRACE).unwrap_or_else(|e| panic!("{e}"));
+    let graced =
+        now() + SignedDuration::try_from(GRACE).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         desk.waits(graced),
         Some(vec![id(1), id(2)]),
@@ -709,7 +876,10 @@ fn an_answer_to_the_members_own_ask_delivers_at_once() {
 
 #[test]
 fn a_wake_of_the_session_holds_the_delivery() {
-    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]).with(|ear| Ear { waking: true, ..ear });
+    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]).with(|ear| Ear {
+        waking: true,
+        ..ear
+    });
     assert_eq!(desk.prompt(), Delivery::Wait(WAKE_HOLD));
     assert!(!desk.record().exists());
 }
@@ -717,7 +887,10 @@ fn a_wake_of_the_session_holds_the_delivery() {
 /// A stop, or one that cannot be told, delivers nothing. Break: drop the `stopped` check in `due`.
 #[test]
 fn a_stop_delivers_nothing() {
-    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]).with(|ear| Ear { stopped: true, ..ear });
+    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]).with(|ear| Ear {
+        stopped: true,
+        ..ear
+    });
     assert_eq!(desk.prompt(), Delivery::Nothing);
     assert!(!desk.record().exists());
 }
@@ -725,7 +898,8 @@ fn a_stop_delivers_nothing() {
 /// Under the owner's hold only the manager is heard; a hold over a member's whole inbox delivers nothing.
 #[test]
 fn a_hold_carries_only_what_it_lets_through() {
-    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")]).with(|ear| Ear { held: true, ..ear });
+    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "ready")])
+        .with(|ear| Ear { held: true, ..ear });
     assert_eq!(desk.prompt(), Delivery::Nothing);
     let desk = Desk::new(&[
         sent(1, LEAD, QUIET * 2, "ready"),
@@ -806,13 +980,21 @@ fn a_delivered_message_is_not_delivered_again_across_a_daemon_restart() {
 /// Break: key the record by the member, and the second session's record holds the first's delivery.
 #[test]
 fn two_sessions_of_one_member_keep_separate_records() {
-    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "first"), sent(2, LEAD, QUIET * 2, "second")]);
+    let desk = Desk::new(&[
+        sent(1, LEAD, QUIET * 2, "first"),
+        sent(2, LEAD, QUIET * 2, "second"),
+    ]);
     desk.post();
     assert_eq!(desk.recorded_as(SECOND), BTreeSet::new());
 
     let later = now() + SignedDuration::from_secs(600);
     desk.post_as(As(SECOND), later);
-    let marks = |session: &str| desk.underway(session).marks.into_values().collect::<BTreeSet<At>>();
+    let marks = |session: &str| {
+        desk.underway(session)
+            .marks
+            .into_values()
+            .collect::<BTreeSet<At>>()
+    };
     assert_eq!(marks(JOINED), BTreeSet::from([At::exact(now())]));
     assert_eq!(marks(SECOND), BTreeSet::from([At::exact(later)]));
 
@@ -830,7 +1012,10 @@ fn two_sessions_of_one_member_keep_separate_records() {
         BTreeSet::from([id(2)]),
         "the read id left the other session's record"
     );
-    assert_eq!(desk.recorded_as(SECOND), BTreeSet::from([id(2), MessageId::DAEMON]));
+    assert_eq!(
+        desk.recorded_as(SECOND),
+        BTreeSet::from([id(2), MessageId::DAEMON])
+    );
 }
 
 /// A session whose member the roster holds in no role leaves the record at the next delivery, so the record does not
@@ -844,7 +1029,9 @@ fn a_session_of_a_member_the_roster_no_longer_holds_leaves_the_record() {
         member: GONE.parse().unwrap_or_else(|e| panic!("{e}")),
         session: GONE.parse().unwrap_or_else(|e| panic!("{e}")),
     };
-    let gone_took = Desk::new(&[sent(7, LEAD, QUIET * 2, "ready")]).posted_now().shown;
+    let gone_took = Desk::new(&[sent(7, LEAD, QUIET * 2, "ready")])
+        .posted_now()
+        .shown;
     let delivered = Delivered {
         to: &gone,
         conversation: None,
@@ -925,7 +1112,11 @@ fn the_record_saves_whole_in_a_private_folder() {
 #[test]
 fn a_record_that_does_not_save_still_delivers_and_the_daemon_keeps_it() {
     let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, "Ready when you are.")]);
-    fs::write(desk.folder.path().join("state"), "a file where the folder goes").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(
+        desk.folder.path().join("state"),
+        "a file where the folder goes",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post(), [id(1)]);
     assert_eq!(desk.unread(), [id(1)]);
     assert_eq!(desk.recorded(), BTreeSet::from([id(1)]));
@@ -953,7 +1144,10 @@ fn an_ask_naming_a_session_is_refused() {
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };
-    let served = Served::<PostRoute, _>::of(desk.prompting_heard(now(), Arc::new(desk.ear)), Arc::new(As(JOINED)));
+    let served = Served::<PostRoute, _>::of(
+        desk.prompting_heard(now(), Arc::new(desk.ear)),
+        Arc::new(As(JOINED)),
+    );
     let named = to_raw_value(&named).unwrap_or_else(|e| panic!("{e}"));
     let Reply::Refused(refused) = served.handle(&CALLER, PostRoute::NAME, &named) else {
         panic!("an unknown field refuses")
@@ -994,12 +1188,23 @@ fn a_post_carries_each_unread_line_once_at_once() {
 /// the window's end.
 #[test]
 fn the_mod_leaves_a_posted_line_to_the_turn_that_took_it() {
-    let desk = Desk::new(&[sent(1, LEAD, Duration::from_secs(10), "PR 9 is ready for you.")]);
+    let desk = Desk::new(&[sent(
+        1,
+        LEAD,
+        Duration::from_secs(10),
+        "PR 9 is ready for you.",
+    )]);
     assert_eq!(desk.post(), [id(1)]);
-    let after_window = now() + SignedDuration::try_from(QUIET + GRACE).unwrap_or_else(|e| panic!("{e}"));
+    let after_window =
+        now() + SignedDuration::try_from(QUIET + GRACE).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.prompt_at(after_window), Delivery::Nothing);
-    let past = now() + SignedDuration::try_from(DELIVERED).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(desk.prompt_at(past).carried(), [id(1)], "the mod's fallback");
+    let past =
+        now() + SignedDuration::try_from(DELIVERED).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        desk.prompt_at(past).carried(),
+        [id(1)],
+        "the mod's fallback"
+    );
 }
 
 /// A new line that prompts is due for the mod at its window's end, carrying the posted one beside it. Break: count
@@ -1034,8 +1239,14 @@ fn a_post_carries_nothing_under_a_stop_a_wake_or_a_hold() {
     let lines = [sent(1, LEAD, Duration::from_secs(10), "Ready.")];
     let free = Desk::new(&lines).ear;
     let keeping = [
-        Ear { stopped: true, ..free },
-        Ear { waking: true, ..free },
+        Ear {
+            stopped: true,
+            ..free
+        },
+        Ear {
+            waking: true,
+            ..free
+        },
         Ear { held: true, ..free },
     ];
     for ear in keeping {
@@ -1047,7 +1258,10 @@ fn a_post_carries_nothing_under_a_stop_a_wake_or_a_hold() {
         assert_eq!(after.shown.ids().collect::<Vec<_>>(), [id(1)]);
         assert_eq!(after.end, kept.end, "the end of it is no record of the log");
     }
-    let quiet = Desk::new(&[]).with(|ear| Ear { stopped: true, ..ear });
+    let quiet = Desk::new(&[]).with(|ear| Ear {
+        stopped: true,
+        ..ear
+    });
     assert!(!quiet.posted_now().pending, "no line is kept back");
 }
 
@@ -1058,7 +1272,8 @@ fn a_post_is_kept_across_a_daemon_restart() {
     assert_eq!(desk.post(), [id(1)]);
     let desk = desk.restarted();
     assert_eq!(desk.recorded(), BTreeSet::from([id(1)]));
-    let after_window = now() + SignedDuration::try_from(QUIET + GRACE).unwrap_or_else(|e| panic!("{e}"));
+    let after_window =
+        now() + SignedDuration::try_from(QUIET + GRACE).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.prompt_at(after_window), Delivery::Nothing);
     assert_eq!(desk.post(), []);
 }
@@ -1089,7 +1304,9 @@ fn a_post_stalled_on_its_hearing_holds_no_other_sessions_post() {
         Ok(vec![id(1)]),
         "the second session's post waits on no other post's hearing"
     );
-    let joined = joined.join().unwrap_or_else(|_| panic!("the stalled post panicked"));
+    let joined = joined
+        .join()
+        .unwrap_or_else(|_| panic!("the stalled post panicked"));
     assert_eq!(joined, [id(1)], "the stalled post carries it once let go");
     second
         .join()
@@ -1115,7 +1332,8 @@ fn a_call_that_names_a_request_begins_each_ask_that_links_it() {
         at: At::exact(now() - SignedDuration::from_mins(2)),
         by: MANAGER.to_owned(),
     };
-    let asks = asks.map(|(n, text)| Record::Sent(sent(n, LEAD, Duration::from_secs(60), &text)));
+    let asks =
+        asks.map(|(n, text)| Record::Sent(sent(n, LEAD, Duration::from_secs(60), &text)));
     let desk = Desk::new(&[]);
     desk.room
         .add([vec![Record::Gated(gate)], asks.to_vec()].concat())
@@ -1127,7 +1345,10 @@ fn a_call_that_names_a_request_begins_each_ask_that_links_it() {
     desk.posting_ask(As(JOINED), now(), Arc::new(desk.ear), ask);
     let begun = [200_001, 200_002, 200_003].map(|n| desk.begun.holds(DEV, id(n)));
     assert_eq!(begun, [true, false, false]);
-    assert!(!desk.begun.holds(LEAD, id(200_001)), "it is the member's own");
+    assert!(
+        !desk.begun.holds(LEAD, id(200_001)),
+        "it is the member's own"
+    );
 }
 
 /// A message counts as read once its text stands in the conversation's transcript, with no command,
@@ -1273,8 +1494,13 @@ fn a_name_that_never_landed_prompts_once_its_time_has_passed() {
     let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, &"x".repeat(12_000))]);
     desk.transcribe(&[Line::user("go")]);
     assert_eq!(desk.posted_now().shown.named.len(), 1);
-    assert_eq!(desk.prompt(), Delivery::Nothing, "the turn that took it still has it");
-    let past = now() + SignedDuration::try_from(DELIVERED).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        desk.prompt(),
+        Delivery::Nothing,
+        "the turn that took it still has it"
+    );
+    let past =
+        now() + SignedDuration::try_from(DELIVERED).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.prompt_at(past).carried(), [id(1)]);
 }
 
@@ -1294,7 +1520,12 @@ fn a_message_that_fits_only_without_the_heading_waits_for_the_next_delivery() {
 #[test]
 fn a_post_fits_the_room_the_hook_has_left() {
     let desk = Desk::new(&[sent(1, LEAD, Duration::from_secs(20), &"x".repeat(6_000))]);
-    let posted = desk.posting(As(JOINED), now(), Arc::new(desk.ear), HookRoom::hook().half());
+    let posted = desk.posting(
+        As(JOINED),
+        now(),
+        Arc::new(desk.ear),
+        HookRoom::hook().half(),
+    );
     assert!(posted.shown.is_empty() && posted.pending, "{posted:?}");
     assert_eq!(desk.post(), [id(1)]);
 }
@@ -1306,8 +1537,15 @@ fn a_message_the_transcript_holds_ends_no_wait() {
     let desk = Desk::new(&[sent(1, LEAD, QUIET + GRACE, "Ready when you are.")]);
     desk.transcribe(&[Line::user("go"), Line::answer("msg_1")]);
     let posted = desk.posted_now();
-    desk.transcribe(&[Line::user("1 company messages for you"), Line::added(said(&posted))]);
-    assert_eq!(desk.waits(now()), None, "the model has it, and is not done with it");
+    desk.transcribe(&[
+        Line::user("1 company messages for you"),
+        Line::added(said(&posted)),
+    ]);
+    assert_eq!(
+        desk.waits(now()),
+        None,
+        "the model has it, and is not done with it"
+    );
     assert_eq!(desk.unread(), [id(1)]);
     desk.transcribe(&[Line::answer("msg_2")]);
     assert_eq!(desk.waits(now()), None);
@@ -1373,7 +1611,8 @@ fn deliveries_before_the_transcript_was_written_are_read_once_it_is() {
         Line::added(said(&second)),
         Line::answer("msg_1"),
     ]);
-    let past = now() + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
+    let past = now()
+        + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post_as(As(JOINED), past), []);
     assert_eq!(desk.unread(), []);
 }
@@ -1407,7 +1646,8 @@ fn a_saved_delivery_that_names_no_conversation_goes_once_more() {
         },
     )]);
     let saved = serde_json::to_vec(&saved).unwrap_or_else(|e| panic!("{e}"));
-    fs::create_dir_all(desk.record().with_file_name("")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(desk.record().with_file_name(""))
+        .unwrap_or_else(|e| panic!("{e}"));
     fs::write(desk.record(), saved).unwrap_or_else(|e| panic!("{e}"));
     let desk = desk.restarted();
     assert_eq!(desk.post(), [id(1)]);
@@ -1421,7 +1661,8 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     let desk = Desk::new(&[sent(1, LEAD, Duration::from_secs(10), "Which base?")]);
     assert_eq!(desk.post(), [id(1)]);
     assert_eq!(desk.post(), []);
-    let past = now() + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
+    let past = now()
+        + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
 }
 

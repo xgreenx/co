@@ -1,21 +1,36 @@
 //! A repository's playbook: what it is, the commands that check a change, its recurring tasks and its style, each
 //! item citing the lines, rules or records it rests on.
 
-use std::env;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    env,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use indexmap::IndexMap;
-use regex::{Captures, Regex};
+use regex::{
+    Captures,
+    Regex,
+};
 use thiserror::Error;
 
-use super::checkout::Checkout;
-use super::citation::Quote;
-use super::finding::{Check, Finding, Level};
-use super::words::Words;
-use super::{Gate, KnowledgeError};
+use super::{
+    Gate,
+    KnowledgeError,
+    checkout::Checkout,
+    citation::Quote,
+    finding::{
+        Check,
+        Finding,
+        Level,
+    },
+    words::Words,
+};
 
 /// The playbook's file name in its repository's folder.
 pub const PLAYBOOK: &str = "playbook.md";
@@ -38,7 +53,8 @@ static HEADING: LazyLock<Regex> = pattern!(r"^(##|###) (\S.*)$");
 static BULLET: LazyLock<Regex> = pattern!(r"^- \*\*[^*`\[\]]+\*\*.*$");
 static STEP: LazyLock<Regex> = pattern!(r"^(\d+)\. \S.*$");
 /// A code span with the citation that follows it, or a citation on its own.
-static SPAN: LazyLock<Regex> = pattern!(r"`([^`]*)`(?: \[([^\[\]`]*)\])?|\[([^\[\]`]*)\]");
+static SPAN: LazyLock<Regex> =
+    pattern!(r"`([^`]*)`(?: \[([^\[\]`]*)\])?|\[([^\[\]`]*)\]");
 /// A shorter quote stands in so many lines that it cites none.
 static WORD: LazyLock<Regex> = pattern!(r"\w{3}");
 static ANCHOR: LazyLock<Regex> = pattern!(r"^([^:]+):([0-9]+)$");
@@ -119,14 +135,18 @@ impl Playbooks {
         for (rel, text) in source.files(".md")? {
             let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
             match parts.as_slice() {
-                ["repos", owner, repo, name] if *name == PLAYBOOK && rel == rel.to_lowercase() => {
+                ["repos", owner, repo, name]
+                    if *name == PLAYBOOK && rel == rel.to_lowercase() =>
+                {
                     let repo = format!("{owner}/{repo}");
                     found.books.insert(repo.clone(), Playbook::of(&repo, &text));
                 }
                 ["repos" | "projects", ..] => found.findings.push(Finding::error(
                     Check::Playbook,
                     &rel,
-                    format!("a page lives at repos/<owner>/<repo>/{PLAYBOOK}, in lowercase"),
+                    format!(
+                        "a page lives at repos/<owner>/<repo>/{PLAYBOOK}, in lowercase"
+                    ),
                 )),
                 _ => {}
             }
@@ -137,7 +157,11 @@ impl Playbooks {
     /// The loader's printout of the playbook of `repo`, else of the repository whose clone `cwd` is (the current
     /// folder without), its quotes checked in that clone; or why there is none to print: no GitHub origin, no
     /// playbook, or one that fails its shape.
-    pub fn printout(&self, repo: Option<&str>, cwd: Option<&Path>) -> Result<String, KnowledgeError> {
+    pub fn printout(
+        &self,
+        repo: Option<&str>,
+        cwd: Option<&Path>,
+    ) -> Result<String, KnowledgeError> {
         let here = match cwd {
             Some(cwd) => cwd.to_path_buf(),
             None => env::current_dir().map_err(PlaybookError::NoFolder)?,
@@ -204,7 +228,10 @@ impl Playbook {
         }
         for (number, line) in (1..).zip(&lines) {
             if let Some(odd) = line.chars().find(|c| !(' '..='~').contains(c)) {
-                book.refuse(number, format!("holds U+{:04X}, not printable ASCII", u32::from(odd)));
+                book.refuse(
+                    number,
+                    format!("holds U+{:04X}, not printable ASCII", u32::from(odd)),
+                );
             }
             if line.contains("://") {
                 book.refuse(number, "holds a URL".to_owned());
@@ -244,7 +271,13 @@ impl Playbook {
         let mut findings: Vec<Finding> = self
             .problems
             .iter()
-            .map(|p| Finding::error(Check::Playbook, &format!("{page}:{}", p.line), p.why.clone()))
+            .map(|p| {
+                Finding::error(
+                    Check::Playbook,
+                    &format!("{page}:{}", p.line),
+                    p.why.clone(),
+                )
+            })
             .collect();
         if let Some(found) = gate.approvals.secret(&self.text) {
             findings.push(Finding::error(
@@ -253,14 +286,20 @@ impl Playbook {
                 format!("holds a credential ({found})"),
             ));
         }
-        if !gate.checkouts.contains_key(&self.repo) && self.items.iter().any(|item| !item.quotes.is_empty()) {
+        if !gate.checkouts.contains_key(&self.repo)
+            && self.items.iter().any(|item| !item.quotes.is_empty())
+        {
             let private = gate.private.contains(&self.repo);
             let level = if gate.require_checkouts && !private {
                 Level::Error
             } else {
                 Level::Warning
             };
-            let check = if private { Check::PrivateRepo } else { Check::Playbook };
+            let check = if private {
+                Check::PrivateRepo
+            } else {
+                Check::Playbook
+            };
             findings.push(Finding::at(
                 level,
                 check,
@@ -297,7 +336,10 @@ impl Playbook {
                 if at.section == "Recipes" {
                     let given = &item[1];
                     if given.parse::<usize>().ok() != Some(at.step) {
-                        self.refuse(number, format!("step {given} is step {} of its task", at.step));
+                        self.refuse(
+                            number,
+                            format!("step {given} is step {} of its task", at.step),
+                        );
                     }
                 }
                 self.item(number, line);
@@ -311,7 +353,10 @@ impl Playbook {
                 if at.intro > INTRO_WORDS {
                     self.refuse(
                         number,
-                        format!("the introduction is {} words, over {INTRO_WORDS}", at.intro),
+                        format!(
+                            "the introduction is {} words, over {INTRO_WORDS}",
+                            at.intro
+                        ),
                     );
                 }
             } else if !line.is_empty() {
@@ -330,7 +375,12 @@ impl Playbook {
     }
 
     /// Reads the heading `heading` of line `number`: a section in its order, or a task's heading under Recipes.
-    fn heading<'t>(&mut self, at: &mut Reading<'t>, number: usize, heading: &Captures<'t>) {
+    fn heading<'t>(
+        &mut self,
+        at: &mut Reading<'t>,
+        number: usize,
+        heading: &Captures<'t>,
+    ) {
         let (new, title) = (heading.get(1).map_or("", |m| m.as_str()), &heading[2]);
         if let Some((line, above)) = at.bare
             && (above, new) != ("##", "###")
@@ -340,11 +390,17 @@ impl Playbook {
         at.level = new;
         (at.bare, at.step) = (Some((number, new)), 0);
         if at.level == "##" {
-            let after = SECTIONS.iter().position(|s| *s == at.section).map_or(0, |n| n + 1);
+            let after = SECTIONS
+                .iter()
+                .position(|s| *s == at.section)
+                .map_or(0, |n| n + 1);
             if !SECTIONS[after..].contains(&title) {
                 self.refuse(
                     number,
-                    format!("the sections are {}, each once, in this order", SECTIONS.join(", ")),
+                    format!(
+                        "the sections are {}, each once, in this order",
+                        SECTIONS.join(", ")
+                    ),
                 );
             }
             if let Some(known) = SECTIONS.iter().find(|s| **s == title) {
@@ -375,12 +431,17 @@ impl Playbook {
                 continue;
             };
             let anchor = span.get(2).and_then(|m| ANCHOR.captures(m.as_str()));
-            let Some((path, at)) = anchor.and_then(|a| Some((a[1].to_owned(), a[2].parse::<i64>().ok()?))) else {
+            let Some((path, at)) =
+                anchor.and_then(|a| Some((a[1].to_owned(), a[2].parse::<i64>().ok()?)))
+            else {
                 self.refuse(number, format!("no [path:line] follows `{quoted}`"));
                 continue;
             };
             if !WORD.is_match(quoted) {
-                self.refuse(number, format!("`{quoted}` holds no word to find its line by"));
+                self.refuse(
+                    number,
+                    format!("`{quoted}` holds no word to find its line by"),
+                );
                 continue;
             }
             match Quote::new(Some(&self.repo), path, at, quoted.to_owned()) {
@@ -408,7 +469,9 @@ impl Playbook {
         let gone: Vec<usize> = self
             .items
             .iter()
-            .filter(|item| clone.is_some_and(|c| item.quotes.iter().any(|q| c.find(q).blocks())))
+            .filter(|item| {
+                clone.is_some_and(|c| item.quotes.iter().any(|q| c.find(q).blocks()))
+            })
             .map(|item| item.line)
             .collect();
         let checked = match clone {
@@ -421,7 +484,10 @@ impl Playbook {
             }
             None => "quotes not checked: no clone".to_owned(),
         };
-        let mut lines = vec![format!("# Playbook of {}, {checked}", self.repo), PREAMBLE.to_owned()];
+        let mut lines = vec![
+            format!("# Playbook of {}, {checked}", self.repo),
+            PREAMBLE.to_owned(),
+        ];
         for (number, line) in (2..).zip(self.text.split('\n').skip(1)) {
             lines.push(if gone.contains(&number) {
                 format!("{line}{CHANGED}")

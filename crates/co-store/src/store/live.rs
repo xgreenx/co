@@ -1,9 +1,15 @@
 //! The company's own store folder, told by its device and inode whatever path names it, so a copy of the store can
 //! keep its writes out of it.
 
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{self, Component, Path};
+use std::{
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{
+        self,
+        Component,
+        Path,
+    },
+};
 
 /// The company's live store, the main checkout's `.tasks`, as the disk knows its folder: a link, another spelling or
 /// a different letter case names the same one.
@@ -33,9 +39,13 @@ impl LiveStore {
         let Ok(absolute) = path::absolute(path) else {
             return true;
         };
-        let Some(real) = absolute.ancestors().find_map(|folder| fs::canonicalize(folder).ok()) else {
+        let Some(real) = absolute
+            .ancestors()
+            .find_map(|folder| fs::canonicalize(folder).ok())
+        else {
             return true;
         };
-        real.ancestors().any(|folder| LiveStore::at(folder) == Some(*self))
+        real.ancestors()
+            .any(|folder| LiveStore::at(folder) == Some(*self))
     }
 }

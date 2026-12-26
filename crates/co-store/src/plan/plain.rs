@@ -36,6 +36,8 @@ impl Plain {
         let others = others
             .into_iter()
             .filter_map(|(heading, cell)| Some((heading, cell.as_deref()?)));
-        iter::once((WHAT, self.what.as_str())).chain(others).collect()
+        iter::once((WHAT, self.what.as_str()))
+            .chain(others)
+            .collect()
     }
 }

@@ -1,12 +1,23 @@
 //! How long each command ran: a line that the command itself adds as it ends, which the daemon takes up.
 
-use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{Home, IfThere as _};
+use co_core::{
+    Home,
+    IfThere as _,
+};
 
 use super::FOLDER;
 
@@ -37,9 +48,12 @@ impl Ran {
             .create(true)
             .open(self.folder.join(LINES))
             .if_there()?;
-        let Some(mut lines) = lines else { return Ok(()) };
+        let Some(mut lines) = lines else {
+            return Ok(())
+        };
         // One write, so that two commands that end at once leave two lines.
-        lines.write_all(format!("{version}\t{command}\t{}\n", time.as_millis()).as_bytes())
+        lines
+            .write_all(format!("{version}\t{command}\t{}\n", time.as_millis()).as_bytes())
     }
 
     /// The times in milliseconds of the commands of `version` that ended before the last look, by command.
@@ -49,7 +63,8 @@ impl Ran {
         let mut times: BTreeMap<String, Vec<u32>> = BTreeMap::new();
         for line in text.lines() {
             let mut parts = line.split('\t');
-            if let (Some(of), Some(command), Some(time)) = (parts.next(), parts.next(), parts.next())
+            if let (Some(of), Some(command), Some(time)) =
+                (parts.next(), parts.next(), parts.next())
                 && of == version
                 && let Ok(time) = time.parse()
             {

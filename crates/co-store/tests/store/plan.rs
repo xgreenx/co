@@ -1,19 +1,37 @@
 //! The days a plan's row says it is due on, the rows new to a member, and a row's owner written in place.
 
-use std::collections::HashMap;
-use std::convert::Infallible;
-use std::fs;
-use std::sync::{Arc, Barrier};
-use std::thread;
+use std::{
+    collections::HashMap,
+    convert::Infallible,
+    fs,
+    sync::{
+        Arc,
+        Barrier,
+    },
+    thread,
+};
 
 use co_fixtures::tasks::TaskFolder;
-use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Label, Outside, OwnerCell, Plain, Plan, Row, Untyped};
+use co_store::{
+    Label,
+    Outside,
+    OwnerCell,
+    Plain,
+    Plan,
+    Row,
+    Untyped,
+    store::ReadStore,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
 
 /// The one row of a plan whose label is `label` and state `state`.
 fn row(label: &str, state: &str) -> Row {
-    let text = format!("| task | owner | state |\n|---|---|---|\n| {label} | dev-1 | {state} |\n");
+    let text = format!(
+        "| task | owner | state |\n|---|---|---|\n| {label} | dev-1 | {state} |\n"
+    );
     Plan::from(text.as_str()).rows().remove(0)
 }
 
@@ -42,7 +60,9 @@ fn a_row_s_text_falls_into_its_sentences() {
 fn a_new_row_is_new_to_the_member_it_names_alone() {
     let text = |rows: &str| format!("| task | owner | state |\n|---|---|---|\n{rows}");
     let before = Plan::from(text("| A. One | dev-1 | open |\n").as_str());
-    let after = Plan::from(text("| A. One | dev-1 | open |\n| B. Two | dev-2 | open |\n").as_str());
+    let after = Plan::from(
+        text("| A. One | dev-1 | open |\n| B. Two | dev-2 | open |\n").as_str(),
+    );
     let added = &after.rows()[1..];
     assert!(after.new_to(&before, added, "dev-2"));
     assert!(!after.new_to(&before, added, "dev-1"));
@@ -98,7 +118,10 @@ fn a_new_row_stands_under_its_headings_in_the_last_table_that_has_them() {
     let plain = text.replace("| with |", "| what |");
     assert_eq!(
         Plan::from(plain.as_str()).with_new_row("New", &cells, &more),
-        plain.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ | It is fast. | 3 |\n")
+        plain.replace(
+            "| 1 |\n",
+            "| 1 |\n| New | free \\| mine | src/ | It is fast. | 3 |\n"
+        )
     );
 }
 
@@ -117,7 +140,9 @@ fn a_cell_is_written_only_where_it_stands() {
 
 /// The one row of a plan whose owner cell is `owner` and files cell `files`.
 fn owned(owner: &str, files: &str) -> Row {
-    let text = format!("| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n");
+    let text = format!(
+        "| task | owner | files | state |\n|---|---|---|---|\n| A | {owner} | {files} | open |\n"
+    );
     Plan::from(text.as_str()).rows().remove(0)
 }
 
@@ -183,7 +208,10 @@ fn each_path_stands_in_the_repository_named_before_it() {
         paths(&two, cell),
         " a.rs, ai-site b.rs, ai-site docs/c.md, bakery d.rs, shop src/**"
     );
-    assert_eq!(paths(&two[..1], "`a.rs`; bakery: `b.rs`"), "ai-site a.rs, ai-site b.rs");
+    assert_eq!(
+        paths(&two[..1], "`a.rs`; bakery: `b.rs`"),
+        "ai-site a.rs, ai-site b.rs"
+    );
 }
 
 /// Break: match a branch inside a longer one.
@@ -212,7 +240,12 @@ fn a_row_waits_for_what_its_after_cell_names_alone() {
         waits
     };
     assert!(first("files", "| Api | dev-1 | a.rs | Core | open |"));
-    for column in ["runs in parallel with", "parallel with", "waits for", "starts after"] {
+    for column in [
+        "runs in parallel with",
+        "parallel with",
+        "waits for",
+        "starts after",
+    ] {
         for cell in ["Core", "after Core", "waits on **Core**"] {
             assert!(
                 !first(column, &format!("| Api | dev-1 | {cell} | any | open |")),
@@ -233,8 +266,10 @@ fn a_row_waits_for_what_its_after_cell_names_alone() {
 /// name, one that closed, or a row for another of its id.
 #[test]
 fn a_row_is_split_anew_when_it_opens_or_its_owner_files_after_or_points_change() {
-    let header = "| task | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
-    let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
+    let header =
+        "| task | owner | files | after | points | state |\n|---|---|---|---|---|---|\n";
+    let plan =
+        |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
     let before = plan(&[
         "| Core: the types | dev-1 | `a.rs` | any | 2 | open |",
         "| Held | dev-1 | `a.rs` | Core | 2 | open |",
@@ -263,7 +298,15 @@ fn a_row_is_split_anew_when_it_opens_or_its_owner_files_after_or_points_change()
     let anew: Vec<&str> = anew.iter().map(|row| row.label.as_str()).collect();
     assert_eq!(
         anew,
-        ["Again", "Owner", "Files", "After", "Points", "Twin: the second", "New"]
+        [
+            "Again",
+            "Owner",
+            "Files",
+            "After",
+            "Points",
+            "Twin: the second",
+            "New"
+        ]
     );
     assert!(after.split_since(&after).is_empty());
 }
@@ -273,7 +316,8 @@ fn a_row_is_split_anew_when_it_opens_or_its_owner_files_after_or_points_change()
 #[test]
 fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
     let header = "| task | owner | after | state |\n|---|---|---|---|\n";
-    let plan = |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
+    let plan =
+        |rows: &[&str]| Plan::from((header.to_owned() + &rows.join("\n")).as_str());
     let before = plan(&[
         "| Core: the types | dev-1 | any | open |",
         "| Held | dev-1 | Core | open |",
@@ -298,7 +342,16 @@ fn a_new_or_reopened_row_waits_for_the_open_rows_its_after_cell_names() {
     let waiting = after.waiting_since(&before);
     let waiting: Vec<_> = waiting
         .iter()
-        .map(|(row, first)| (row.id(), first.iter().map(String::as_str).collect::<Vec<_>>().join(" ")))
+        .map(|(row, first)| {
+            (
+                row.id(),
+                first
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
+        })
         .collect();
     assert_eq!(
         waiting,
@@ -336,14 +389,18 @@ fn a_label_gives_its_name_and_a_whole_sentence() {
     let long = format!("S6 **The shop has a sign** Its {}.", "long ".repeat(40));
 
     assert_eq!(
-        parts("D8 **Orders are of three kinds: now, next (on Monday), later.** Each order says its kind. More."),
+        parts(
+            "D8 **Orders are of three kinds: now, next (on Monday), later.** Each order says its kind. More."
+        ),
         told(
             "Orders are of three kinds: now, next, later",
             "Each order says its kind."
         )
     );
     assert_eq!(
-        parts("**Till: `count` tells the day** `[build]` (Ada, 1 May). Its sum is whole. It is loud."),
+        parts(
+            "**Till: `count` tells the day** `[build]` (Ada, 1 May). Its sum is whole. It is loud."
+        ),
         told("count tells the day", "Its sum is whole.")
     );
     assert_eq!(
@@ -382,14 +439,20 @@ fn an_owner_cell_says_whose_the_row_is() {
     for (cell, whose) in [
         ("free (developer)", Ok(OwnerCell::Free("developer"))),
         ("dev-1", Ok(OwnerCell::Wish("dev-1"))),
-        ("dev-1 (from dev-2); dev-3 reads", Ok(OwnerCell::Only(vec!["dev-1"]))),
+        (
+            "dev-1 (from dev-2); dev-3 reads",
+            Ok(OwnerCell::Only(vec!["dev-1"])),
+        ),
         ("dev-1; dev-2 the test", Ok(OwnerCell::Only(vec!["dev-1"]))),
         ("only dev-1", Ok(OwnerCell::Only(vec!["dev-1"]))),
         (
             "dev-1, dev-2 and dev-3",
             Ok(OwnerCell::Only(vec!["dev-1", "dev-2", "dev-3"])),
         ),
-        ("dev-1 (took; was free (developer))", took("dev-1", "free (developer)")),
+        (
+            "dev-1 (took; was free (developer))",
+            took("dev-1", "free (developer)"),
+        ),
         (
             "dev-1 (took; was dev-1 (from dev-2))",
             took("dev-1", "dev-1 (from dev-2)"),
@@ -397,7 +460,11 @@ fn an_owner_cell_says_whose_the_row_is() {
     ] {
         assert_eq!(OwnerCell::try_from(cell), whose, "{cell}");
     }
-    for cell in ["", "free (developer), after the gate", "whoever is there first"] {
+    for cell in [
+        "",
+        "free (developer), after the gate",
+        "whoever is there first",
+    ] {
         assert!(OwnerCell::try_from(cell).is_err(), "{cell}");
     }
     for cell in [
@@ -409,7 +476,10 @@ fn an_owner_cell_says_whose_the_row_is() {
         let whose = OwnerCell::try_from(cell).expect("an owner");
         assert_eq!(whose.to_string(), cell);
     }
-    let plan = |owner: &str| Plan::from(format!("| row | owner |\n|---|---|\n| A | {owner} |\n").as_str()).open_rows();
+    let plan = |owner: &str| {
+        Plan::from(format!("| row | owner |\n|---|---|\n| A | {owner} |\n").as_str())
+            .open_rows()
+    };
     let named = &plan("dev-1; dev-2 the test")[0];
     let taken = &plan(&named.taken_by("dev-1"))[0];
     assert_eq!(
@@ -421,12 +491,21 @@ fn an_owner_cell_says_whose_the_row_is() {
 /// A plan of the rows `rows`, each `label | owner | after | state`.
 fn planned(rows: &[&str]) -> Plan {
     let rows: String = rows.iter().map(|row| format!("| {row} | 3 |\n")).collect();
-    Plan::from(format!("| task | owner | after | state | points |\n|---|---|---|---|---|\n{rows}").as_str())
+    Plan::from(
+        format!(
+            "| task | owner | after | state | points |\n|---|---|---|---|---|\n{rows}"
+        )
+        .as_str(),
+    )
 }
 
 /// What `after`, written over `before` as the plan of T-0001, says that only `co` may, by row id, with the line as it
 /// should read; `T-0002` has the rows `others`.
-fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<Untyped>, Option<String>)> {
+fn typed(
+    before: &[&str],
+    after: &[&str],
+    others: &[&str],
+) -> Vec<(String, Vec<Untyped>, Option<String>)> {
     let other = Arc::new(planned(others));
     let plans = |task: &str| {
         Ok::<_, Infallible>(if task == "T-0002" {
@@ -436,7 +515,10 @@ fn typed(before: &[&str], after: &[&str], others: &[&str]) -> Vec<(String, Vec<U
         })
     };
     let Ok(typed) = planned(after).typed(&planned(before), "T-0001", plans);
-    typed.into_iter().map(|one| (one.id, one.why, one.line)).collect()
+    typed
+        .into_iter()
+        .map(|one| (one.id, one.why, one.line))
+        .collect()
 }
 
 /// Breaks: let a hand write end a row, or take a finished row that moves or gains a note for one that ends now.
@@ -521,7 +603,8 @@ fn a_hand_write_types_no_state_and_no_take_of_co_s() {
         format!("Oven anew | {took} | any | open"),
         "Mill anew | dev-2 (took; was free (developer)) | any | open".to_owned(),
     ];
-    let [before, after] = [&before[..], &after[..]].map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let [before, after] = [&before[..], &after[..]]
+        .map(|rows| rows.iter().map(String::as_str).collect::<Vec<_>>());
     let line = |text: &str| Some(format!("| {text} | 3 |"));
 
     assert_eq!(
@@ -630,7 +713,13 @@ fn an_after_cell_names_only_what_co_can_watch() {
 fn a_hold_names_something_that_co_can_see_end() {
     let old = "Mark | dev-1 | any | held (the paint dries)";
     let before = ["Lamp | dev-1 | any | open", old];
-    let hold = |state: &str| typed(&before, &[&format!("Lamp | dev-1 | any | {state}"), old], &[]);
+    let hold = |state: &str| {
+        typed(
+            &before,
+            &[&format!("Lamp | dev-1 | any | {state}"), old],
+            &[],
+        )
+    };
     let endless = |owner| [("Lamp".to_owned(), vec![Untyped::Endless { owner }], None)];
     for state in [
         "held (the trials end first)",
@@ -683,8 +772,16 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
                 ])],
                 None
             ),
-            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
-            ("Lamp".to_owned(), vec![Untyped::Twice("Lamp".to_owned())], None),
+            (
+                "Lamp".to_owned(),
+                vec![Untyped::Twice("Lamp".to_owned())],
+                None
+            ),
+            (
+                "Lamp".to_owned(),
+                vec![Untyped::Twice("Lamp".to_owned())],
+                None
+            ),
         ]
     );
 }
@@ -693,17 +790,22 @@ fn a_circle_of_waits_and_a_second_row_of_one_word_are_refused() {
 /// table beside the first table under its heading; refuse a finished row moved to a table without `after`.
 #[test]
 fn a_table_without_after_keeps_its_states_and_keeps_after_once_it_has_it() {
-    let old = Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n");
-    let waits =
-        Plan::from("## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n");
+    let old = Plan::from(
+        "## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | open |\n",
+    );
+    let waits = Plan::from(
+        "## Rows\n\n| task | owner | state |\n|---|---|---|\n| Cart | dev-1 | waiting on the paint |\n",
+    );
     let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let Ok(typed) = waits.typed(&old, "T-0001", none);
     assert_eq!(typed, []);
 
-    let with =
-        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Cart | dev-1 | any | open |\n");
+    let with = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Cart | dev-1 | any | open |\n",
+    );
     let Ok(typed) = old.typed(&with, "T-0001", none);
-    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    let told: Vec<(String, Vec<Untyped>)> =
+        typed.into_iter().map(|one| (one.id, one.why)).collect();
     assert_eq!(told, [("Rows".to_owned(), vec![Untyped::Lost("after")])]);
 
     let two = |state: &str| {
@@ -753,7 +855,8 @@ fn taken_rows_of_one_word_are_compared_by_their_whole_first_cell() {
     assert_eq!(typed, []);
 
     let Ok(typed) = with_state(&[shelf]).typed(&was, "T-0001", none);
-    let told: Vec<(String, Vec<Untyped>)> = typed.into_iter().map(|one| (one.id, one.why)).collect();
+    let told: Vec<(String, Vec<Untyped>)> =
+        typed.into_iter().map(|one| (one.id, one.why)).collect();
     assert_eq!(told, [("Done".to_owned(), vec![Untyped::Left])]);
 }
 
@@ -769,17 +872,25 @@ fn a_table_of_open_rows_has_a_column_for_their_state() {
     let none = |_: &str| Ok::<_, Infallible>(Arc::<Plan>::default());
     let told = |after: Plan, before: &Plan| {
         let Ok(typed) = after.typed(before, "T-0001", none);
-        typed.into_iter().map(|one| (one.id, one.why)).collect::<Vec<_>>()
+        typed
+            .into_iter()
+            .map(|one| (one.id, one.why))
+            .collect::<Vec<_>>()
     };
     let before = plan("of oak", "");
     let stateless = [("Rows".to_owned(), vec![Untyped::Stateless])];
 
     assert_eq!(
-        told(plan("of oak", "| Lamp | dev-1 |\n| Vase | dev-1 |"), &before),
+        told(
+            plan("of oak", "| Lamp | dev-1 |\n| Vase | dev-1 |"),
+            &before
+        ),
         stateless
     );
     assert_eq!(told(plan("of pine", ""), &before), stateless);
-    let noted = Plan::from("## Rows\n\n| task | owner |\n|---|---|\n| Shelf of oak | dev-1 |\n\n## Notes\n\nOne.\n");
+    let noted = Plan::from(
+        "## Rows\n\n| task | owner |\n|---|---|\n| Shelf of oak | dev-1 |\n\n## Notes\n\nOne.\n",
+    );
     assert_eq!(told(noted, &before), []);
 
     let bare = Plan::from("| Task | Owner |\n|---|---|\n| Shelf | dev-1 |\n");
@@ -792,7 +903,10 @@ fn a_table_of_open_rows_has_a_column_for_their_state() {
 fn a_plan_that_does_not_read_ends_the_check_with_its_fault() {
     let after = planned(&["Cart | dev-1 | T-0002 Ink | open"]);
     let fault = "the plan of T-0002 does not read";
-    assert_eq!(after.typed(&planned(&[]), "T-0001", |_| Err(fault)), Err(fault));
+    assert_eq!(
+        after.typed(&planned(&[]), "T-0001", |_| Err(fault)),
+        Err(fault)
+    );
 }
 /// A row a hand write adds or changes says how much work it is, in a number of the scale; one from before the column was
 /// there stays without it until it changes, and none gives its number up, nor a table its column. Breaks: ask an
@@ -807,9 +921,14 @@ fn a_new_row_says_how_much_work_it_is() {
         )
     };
     let told = |after: &Plan, before: &Plan| -> Vec<(String, Vec<String>)> {
-        let Ok(typed) = after.typed(before, "T-0001", |_| Ok::<_, Infallible>(Arc::<Plan>::default()));
+        let Ok(typed) = after.typed(before, "T-0001", |_| {
+            Ok::<_, Infallible>(Arc::<Plan>::default())
+        });
         let texts = |why: Vec<Untyped>| why.iter().map(ToString::to_string).collect();
-        typed.into_iter().map(|one| (one.id, texts(one.why))).collect()
+        typed
+            .into_iter()
+            .map(|one| (one.id, texts(one.why)))
+            .collect()
     };
     let before = table(&[
         "Core | dev-1 | any |  | open",
@@ -830,7 +949,11 @@ fn a_new_row_says_how_much_work_it_is() {
         "Vane | dev-1 | any |  | dropped",
     ]);
     let scale = "0, 1, 2, 3, 5, 8, 13, 21, 34";
-    let missing = || vec![format!("its cell `points` says not how much work it is: {scale}.")];
+    let missing = || {
+        vec![format!(
+            "its cell `points` says not how much work it is: {scale}."
+        )]
+    };
     assert_eq!(
         told(&after, &before),
         [
@@ -844,14 +967,25 @@ fn a_new_row_says_how_much_work_it_is() {
             ),
         ]
     );
-    let points: Vec<Option<u8>> = after.rows().iter().map(|row| row.points.map(u8::from)).collect();
-    assert_eq!(points, [None, None, None, Some(34), None, None, None, Some(0), None]);
+    let points: Vec<Option<u8>> = after
+        .rows()
+        .iter()
+        .map(|row| row.points.map(u8::from))
+        .collect();
+    assert_eq!(
+        points,
+        [None, None, None, Some(34), None, None, None, Some(0), None]
+    );
 
-    let without =
-        Plan::from("## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n");
+    let without = Plan::from(
+        "## Rows\n\n| task | owner | after | state |\n|---|---|---|---|\n| Core | dev-1 | any | open |\n",
+    );
     let lost = "the table loses its column `points`.".to_owned();
     assert_eq!(told(&without, &before), [("Rows".to_owned(), vec![lost])]);
-    assert_eq!(told(&without, &Plan::from("")), [("Core".to_owned(), missing())]);
+    assert_eq!(
+        told(&without, &Plan::from("")),
+        [("Core".to_owned(), missing())]
+    );
 }
 
 /// Breaks: read the cells by their place; or take empty cells for words.
@@ -882,16 +1016,40 @@ fn a_store_reads_a_plan_again_only_once_its_file_changed() {
     let folder = TaskFolder::open();
     let store = ReadStore::folder(folder.root());
     let plan = |rows: &str| format!("| task | owner | state |\n|---|---|---|\n{rows}");
-    let ids = |plan: &Plan| plan.rows().iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
-    assert!(store.plan("T-0001").expect("no file, no rows").every().is_empty());
-    let file = folder.root().join("T-0001").join(TaskFile::Plan.to_string());
+    let ids = |plan: &Plan| {
+        plan.rows()
+            .iter()
+            .map(|row| row.id().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        store
+            .plan("T-0001")
+            .expect("no file, no rows")
+            .every()
+            .is_empty()
+    );
+    let file = folder
+        .root()
+        .join("T-0001")
+        .join(TaskFile::Plan.to_string());
     fs::create_dir_all(folder.root().join("T-0001")).expect("the task's folder");
     fs::write(&file, plan("| Till | dev-1 | open |\n")).expect("the plan");
     let first = store.plan("T-0001").expect("the plan");
     assert_eq!(ids(&first), ["Till"]);
-    assert!(Arc::ptr_eq(&first, &store.plan("T-0001").expect("the same plan")));
-    fs::write(&file, plan("| Till | dev-1 | open |\n| Menu | dev-2 | open |\n")).expect("the plan");
-    assert_eq!(ids(&store.plan("T-0001").expect("the plan")), ["Till", "Menu"]);
+    assert!(Arc::ptr_eq(
+        &first,
+        &store.plan("T-0001").expect("the same plan")
+    ));
+    fs::write(
+        &file,
+        plan("| Till | dev-1 | open |\n| Menu | dev-2 | open |\n"),
+    )
+    .expect("the plan");
+    assert_eq!(
+        ids(&store.plan("T-0001").expect("the plan")),
+        ["Till", "Menu"]
+    );
 }
 
 /// Break: let go of the kept plans between the look and the read, and two threads each read a plan of their own.
@@ -906,7 +1064,11 @@ fn threads_that_ask_for_a_plan_at_once_share_one_read() {
     let ids: Vec<String> = (1..=50).map(|number| format!("T-{number:04}")).collect();
     for id in &ids {
         fs::create_dir_all(folder.root().join(id)).expect("the task's folder");
-        fs::write(folder.root().join(id).join(TaskFile::Plan.to_string()), &text).expect("the plan");
+        fs::write(
+            folder.root().join(id).join(TaskFile::Plan.to_string()),
+            &text,
+        )
+        .expect("the plan");
     }
     let store = ReadStore::folder(folder.root());
     let together = Barrier::new(ASKERS);
@@ -925,6 +1087,11 @@ fn threads_that_ask_for_a_plan_at_once_share_one_read() {
             .collect()
     });
     for plans in &asked[1..] {
-        assert!(plans.iter().zip(&asked[0]).all(|(one, other)| Arc::ptr_eq(one, other)));
+        assert!(
+            plans
+                .iter()
+                .zip(&asked[0])
+                .all(|(one, other)| Arc::ptr_eq(one, other))
+        );
     }
 }

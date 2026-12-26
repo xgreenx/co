@@ -1,17 +1,30 @@
 //! What a word of the owner's may name, as the company stands now.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::{Build, MANAGER, MemberName, Refusal, TEAM_LEAD, TaskId};
-use co_messages::awaited::Item;
-use co_messages::files::Sum;
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::Room;
-use co_messages::word::Company;
+use co_core::{
+    Build,
+    MANAGER,
+    MemberName,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+};
+use co_messages::{
+    awaited::Item,
+    files::Sum,
+    members::KeptStaff,
+    messages::room::Room,
+    word::Company,
+};
 use co_roles::roles::Catalog;
-use co_store::settings::Settings;
-use co_store::task::Task;
+use co_store::{
+    settings::Settings,
+    task::Task,
+};
 
 /// The owner's list, the members, the tasks and the roles, each read as it is asked for.
 pub struct Now {
@@ -35,8 +48,12 @@ impl Company for Now {
     fn member(&self, name: &MemberName) -> Result<bool, Refusal> {
         let name = name.to_string();
         let directory = self.staff.members()?.directory;
-        let role = name != MANAGER && directory.roles.contains_key(directory.address(&name));
-        Ok(!role && directory.resolve(&name).is_ok_and(|members| members.len() == 1))
+        let role =
+            name != MANAGER && directory.roles.contains_key(directory.address(&name));
+        Ok(!role
+            && directory
+                .resolve(&name)
+                .is_ok_and(|members| members.len() == 1))
     }
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
@@ -68,9 +85,14 @@ impl Company for Now {
     fn files(&self) -> Result<BTreeSet<Sum>, Refusal> {
         let notes = self.staff.read(|index, _| {
             if let Some((task, why)) = index.broken().iter().next() {
-                return Err(Refusal::new(format!("the log of {task} does not load: {why}")));
+                return Err(Refusal::new(format!(
+                    "the log of {task} does not load: {why}"
+                )));
             }
-            let files = index.tasks().flat_map(Task::notes).flat_map(|note| &note.told.files);
+            let files = index
+                .tasks()
+                .flat_map(Task::notes)
+                .flat_map(|note| &note.told.files);
             Ok(files.map(|file| file.sum.clone()).collect::<BTreeSet<_>>())
         })??;
         Ok(self

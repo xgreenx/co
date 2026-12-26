@@ -1,37 +1,125 @@
 //! `msg.send` through its served route: who a message reaches, what it logs, what it refuses, and whose waiting
 //! session it rings.
 
-use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
-use std::slice;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
-
-use co_core::company::{OWNER, PANEL};
-use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{
-    At, Build, Clock, CompanyRoles, CompanySession, Config, Limit, Never, PullRequestRef, Refusal, StaffLimits,
+use std::{
+    collections::BTreeSet,
+    io::{
+        BufRead,
+        BufReader,
+        Write,
+    },
+    os::unix::net::UnixStream,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
 };
-use co_fixtures::clock::Hands;
-use co_fixtures::member_name;
-use co_fixtures::settings::configured;
-use co_messages::answer::{Asking, Served};
-use co_messages::doubles::OpenPrs;
-use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
-use co_messages::members::{Reach, Staff};
-use co_messages::messages::WatcherNotice;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Settling, Wake, What};
-use co_messages::messages::room::Room;
-use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending};
-use co_messages::server::{Limits, Server};
-use co_store::roster::{Directory, Session};
-use jiff::{SignedDuration, Timestamp};
-use serde_json::value::{RawValue, to_raw_value};
+
+use co_core::{
+    At,
+    Build,
+    Clock,
+    CompanyRoles,
+    CompanySession,
+    Config,
+    Limit,
+    Never,
+    PullRequestRef,
+    Refusal,
+    StaffLimits,
+    company::{
+        OWNER,
+        PANEL,
+    },
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Request,
+        Route,
+    },
+};
+use co_fixtures::{
+    clock::Hands,
+    member_name,
+    settings::configured,
+};
+use co_messages::{
+    answer::{
+        Asking,
+        Served,
+    },
+    doubles::OpenPrs,
+    envelope::{
+        Kind,
+        MergeAsk,
+        Outgoing,
+        SendRoute,
+        SentTo,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        WatcherNotice,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            ByItself,
+            Merge,
+            MergeLine,
+            MessageId,
+            Record,
+            Sent,
+            Settling,
+            Wake,
+            What,
+        },
+        room::Room,
+    },
+    msg::wait::{
+        Heard,
+        Hearing,
+    },
+    send::{
+        Secrets,
+        Sending,
+    },
+    server::{
+        Limits,
+        Server,
+    },
+};
+use co_store::roster::{
+    Directory,
+    Session,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use tempfile::TempDir;
 
 use crate::reads::Me;
@@ -75,7 +163,12 @@ fn directory() -> Directory {
             .collect(),
         roles: roles
             .into_iter()
-            .map(|(role, members)| (role.to_owned(), members.into_iter().map(str::to_owned).collect()))
+            .map(|(role, members)| {
+                (
+                    role.to_owned(),
+                    members.into_iter().map(str::to_owned).collect(),
+                )
+            })
             .collect(),
         aliases: Default::default(),
         former: Default::default(),
@@ -193,13 +286,16 @@ impl Desk {
 
     fn of(limits: StaffLimits, roles: CompanyRoles) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-        let at: Timestamp = "2026-12-17T20:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"));
+        let at: Timestamp = "2026-12-17T20:00:00Z"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}"));
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
         let mailroom =
-            Mailroom::start(&folder.path().join("messages"), &history, at.into()).unwrap_or_else(|e| panic!("{e}"));
+            Mailroom::start(&folder.path().join("messages"), &history, at.into())
+                .unwrap_or_else(|e| panic!("{e}"));
         let room = Arc::new(Room::of(mailroom));
         let staff = Arc::new(Fixed(Mutex::new(Reach {
             directory: Arc::new(directory()),
@@ -236,20 +332,33 @@ impl Desk {
         self.parks_for(move |id| id > last)
     }
 
-    fn parks_for(&self, ends: impl Fn(MessageId) -> bool + Send + 'static) -> JoinHandle<Option<MessageId>> {
+    fn parks_for(
+        &self,
+        ends: impl Fn(MessageId) -> bool + Send + 'static,
+    ) -> JoinHandle<Option<MessageId>> {
         let parked = Arc::clone(&self.room);
         let (waiting, looked) = mpsc::channel();
         let waiter = thread::spawn(move || {
             parked.wait_as(DEV_A, Instant::now() + BOUND, |mailroom| {
                 let _ = waiting.send(());
-                mailroom.inbox(DEV_A).unread().map(|m| m.id).find(|id| ends(*id))
+                mailroom
+                    .inbox(DEV_A)
+                    .unread()
+                    .map(|m| m.id)
+                    .find(|id| ends(*id))
             })
         });
         looked.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
         waiter
     }
 
-    fn send(&self, address: &str, text: &str, kind: Kind, no_deadline: bool) -> Result<SentTo, String> {
+    fn send(
+        &self,
+        address: &str,
+        text: &str,
+        kind: Kind,
+        no_deadline: bool,
+    ) -> Result<SentTo, String> {
         let ask = Outgoing {
             address: address.to_owned(),
             text: text.to_owned(),
@@ -264,7 +373,9 @@ impl Desk {
     fn send_as(&self, ask: &impl serde::Serialize) -> Result<SentTo, String> {
         let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
         match self.served.handle(&CALLER, SendRoute::NAME, &ask) {
-            Reply::Answer(sent) => Ok(serde_json::from_str(sent.get()).unwrap_or_else(|e| panic!("{e}"))),
+            Reply::Answer(sent) => {
+                Ok(serde_json::from_str(sent.get()).unwrap_or_else(|e| panic!("{e}")))
+            }
             Reply::Refused(reason) => Err(reason),
         }
     }
@@ -323,7 +434,10 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
     assert_eq!(sent.to[0].name, member_name("dev-a"));
     let logged = desk.unread(DEV_A);
     assert_eq!(logged.len(), 1);
-    assert_eq!((logged[0].sender.as_str(), logged[0].name.as_str()), (ME, "me"));
+    assert_eq!(
+        (logged[0].sender.as_str(), logged[0].name.as_str()),
+        (ME, "me")
+    );
     assert_eq!(
         (logged[0].address.as_str(), logged[0].text.as_str()),
         ("dev-a", "review 616, please")
@@ -335,8 +449,12 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
 #[test]
 fn a_message_names_the_cited_ids_its_recipient_cannot_open() {
     let desk = Desk::new();
-    let to_a = desk.ask("dev-a", "review 616").unwrap_or_else(|e| panic!("{e}"));
-    let never = "M-299999".parse::<MessageId>().unwrap_or_else(|e| panic!("{e}"));
+    let to_a = desk
+        .ask("dev-a", "review 616")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let never = "M-299999"
+        .parse::<MessageId>()
+        .unwrap_or_else(|e| panic!("{e}"));
 
     let text = format!("as {} says, and {never}.", to_a.id);
     let to_b = desk.ask("dev-b", &text).unwrap_or_else(|e| panic!("{e}"));
@@ -354,7 +472,9 @@ fn a_message_names_the_cited_ids_its_recipient_cannot_open() {
 #[test]
 fn a_cited_message_the_sender_cannot_open_counts_whoever_got_it() {
     let desk = Desk::new();
-    let at: Timestamp = "2026-12-17T20:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"));
+    let at: Timestamp = "2026-12-17T20:00:00Z"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"));
     let notice = WatcherNotice {
         address: DEV_A.to_owned(),
         to: vec![DEV_A.to_owned()],
@@ -387,7 +507,8 @@ fn each_kind_logs_its_own_flags() {
         (Kind::Offer, false, true),
     ] {
         let text = format!("{kind:?}");
-        desk.send("dev-a", &text, kind, false).unwrap_or_else(|e| panic!("{e}"));
+        desk.send("dev-a", &text, kind, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         let logged = desk.unread(DEV_A).into_iter().find(|m| m.text == text);
         let flags = logged.map(|m| (m.notice, m.offer, m.answer, m.reply, m.meeting));
         assert_eq!(flags, Some((notice, offer, false, None, None)), "{text}");
@@ -397,7 +518,9 @@ fn each_kind_logs_its_own_flags() {
 #[test]
 fn a_role_with_standing_members_reaches_one_free_member() {
     let desk = Desk::new();
-    let first = desk.ask("dev-a", "busy now").unwrap_or_else(|e| panic!("{e}"));
+    let first = desk
+        .ask("dev-a", "busy now")
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(first.sessions(), [DEV_A]);
     let sent = desk
         .ask("developer", "who takes this?")
@@ -408,7 +531,9 @@ fn a_role_with_standing_members_reaches_one_free_member() {
 #[test]
 fn a_role_with_no_standing_member_reaches_every_holder() {
     let desk = Desk::new();
-    let sent = desk.ask("tester", "run it").unwrap_or_else(|e| panic!("{e}"));
+    let sent = desk
+        .ask("tester", "run it")
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sent.sessions(), [HOLDER]);
 }
 
@@ -417,13 +542,17 @@ fn a_recipient_with_no_session_id_is_refused_and_nothing_is_logged() {
     let desk = Desk::new();
     desk.holds("aud-1", "auditor");
     let refused = desk.ask("auditor", "hello").err().unwrap_or_default();
-    assert!(refused.starts_with("recipient aud-1 has no session id"), "{refused}");
+    assert!(
+        refused.starts_with("recipient aud-1 has no session id"),
+        "{refused}"
+    );
     assert_eq!(desk.next_id(), MessageId::DAEMON);
 }
 
 /// Break: count a standing developer whom one task made a performance engineer among them, and it gets the review.
 #[test]
-fn a_review_with_no_deadline_goes_to_a_free_performance_engineer_while_the_reviewer_is_busy() {
+fn a_review_with_no_deadline_goes_to_a_free_performance_engineer_while_the_reviewer_is_busy()
+ {
     let desk = Desk::new();
     desk.holds(DEV_A, "performance-engineer");
     desk.ask("rev-1", "busy").unwrap_or_else(|e| panic!("{e}"));
@@ -456,7 +585,9 @@ fn an_empty_text_a_credential_and_an_unknown_address_are_refused() {
     let refused = |address, text| desk.ask(address, text).err().unwrap_or_default();
     assert_eq!(refused("dev-a", " \n"), "the message is empty.");
     assert!(refused("dev-a", "token ghp_abc").contains("holds a credential (ghp_…)"));
-    assert!(refused("nobody", "hi").starts_with("no member, session name or role \"nobody\""));
+    assert!(
+        refused("nobody", "hi").starts_with("no member, session name or role \"nobody\"")
+    );
     assert_eq!(desk.next_id(), MessageId::DAEMON);
 }
 
@@ -493,7 +624,8 @@ fn a_prompt_wakes_its_recipient_and_asks_no_answer() {
     let desk = Desk::new();
     for (kind, prompts) in [(Kind::Notice, false), (Kind::Prompt, true)] {
         let text = format!("{kind:?}");
-        desk.send("dev-a", &text, kind, false).unwrap_or_else(|e| panic!("{e}"));
+        desk.send("dev-a", &text, kind, false)
+            .unwrap_or_else(|e| panic!("{e}"));
         let logged = desk.unread(DEV_A).into_iter().find(|m| m.text == text);
         let wakes = logged.map(|m| (m.prompts(), m.asks_answer()));
         assert_eq!(wakes, Some((prompts, false)), "{text}");
@@ -507,13 +639,17 @@ fn a_message_that_prompts_rings_only_a_session_whose_wait_is_parked() {
     let sent = desk.ask("dev-a", "wake").unwrap_or_else(|e| panic!("{e}"));
     assert!(sent.to[0].rang);
     assert_eq!(
-        waiter.join().unwrap_or_else(|_| panic!("the waiter panicked")),
+        waiter
+            .join()
+            .unwrap_or_else(|_| panic!("the waiter panicked")),
         Some(sent.id)
     );
     let notice = desk
         .send("dev-b", "fyi", Kind::Notice, false)
         .unwrap_or_else(|e| panic!("{e}"));
-    let unparked = desk.ask("dev-b", "nobody waits").unwrap_or_else(|e| panic!("{e}"));
+    let unparked = desk
+        .ask("dev-b", "nobody waits")
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(!notice.to[0].rang && !unparked.to[0].rang);
 }
 
@@ -526,7 +662,9 @@ fn a_message_the_owners_hold_keeps_back_rings_no_one() {
     let sent = desk.ask("dev-a", "wake").unwrap_or_else(|e| panic!("{e}"));
     assert!(!sent.to[0].rang);
     assert_eq!(
-        waiter.join().unwrap_or_else(|_| panic!("the waiter panicked")),
+        waiter
+            .join()
+            .unwrap_or_else(|_| panic!("the waiter panicked")),
         Some(sent.id),
         "its wait was parked"
     );
@@ -543,18 +681,26 @@ fn a_message_in_its_recipients_quiet_window_says_when_it_wakes_instead_of_ringin
     let opens = At::from(desk.clock.now()) + quiet;
     let sent = desk.ask("dev-a", "wake").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((sent.to[0].rang, sent.to[0].due), (false, Some(opens)));
-    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+    waiter
+        .join()
+        .unwrap_or_else(|_| panic!("the waiter panicked"));
 
     let waiter = desk.parks_past(sent.id);
     desk.later(20);
-    let next = desk.ask("dev-a", "and this").unwrap_or_else(|e| panic!("{e}"));
+    let next = desk
+        .ask("dev-a", "and this")
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((next.to[0].rang, next.to[0].due), (false, Some(opens)));
-    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+    waiter
+        .join()
+        .unwrap_or_else(|_| panic!("the waiter panicked"));
 
     let waiter = desk.parks_past(next.id);
     let rushed = desk.ask("dev-a", RUSHES).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((rushed.to[0].rang, rushed.to[0].due), (true, None));
-    waiter.join().unwrap_or_else(|_| panic!("the waiter panicked"));
+    waiter
+        .join()
+        .unwrap_or_else(|_| panic!("the waiter panicked"));
 }
 
 /// Break: ask only whether the message is heard; a stopped member counts as rung.
@@ -566,7 +712,9 @@ fn a_member_a_stop_or_a_wake_keeps_from_its_mail_is_not_rung() {
     let sent = desk.ask("dev-a", "wake").unwrap_or_else(|e| panic!("{e}"));
     assert!(!sent.to[0].rang);
     assert_eq!(
-        waiter.join().unwrap_or_else(|_| panic!("the waiter panicked")),
+        waiter
+            .join()
+            .unwrap_or_else(|_| panic!("the waiter panicked")),
         Some(sent.id),
         "its wait was parked"
     );
@@ -600,7 +748,11 @@ impl Handler for Holder {
     }
 
     fn handle(&self, _: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        let started = self.started.lock().unwrap_or_else(|e| panic!("{e}")).send(());
+        let started = self
+            .started
+            .lock()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .send(());
         started.unwrap_or_else(|e| panic!("{e}"));
         let released = self
             .released
@@ -623,7 +775,9 @@ trait Connect {
 impl Connect for Arc<Server> {
     fn connect(&self) -> (BufReader<UnixStream>, UnixStream) {
         let (client, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
-        client.set_read_timeout(Some(BOUND)).unwrap_or_else(|e| panic!("{e}"));
+        client
+            .set_read_timeout(Some(BOUND))
+            .unwrap_or_else(|e| panic!("{e}"));
         let server = Arc::clone(self);
         thread::spawn(move || server.answer(end, &CALLER));
         (
@@ -649,13 +803,16 @@ fn a_send_answers_while_another_connections_handler_is_held() {
     let send: Arc<dyn Handler> = desk.served;
     let (holder, started, release) = Holder::of();
     let server = Arc::new(
-        Server::of([send, Arc::new(holder) as Arc<dyn Handler>], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")),
+        Server::of([send, Arc::new(holder) as Arc<dyn Handler>], Limits::DAEMON)
+            .unwrap_or_else(|e| panic!("{e}")),
     );
     let (mut slept, mut sleeping) = server.connect();
     sleeping
         .write_all(&line(Holder::ROUTE, "held"))
         .unwrap_or_else(|e| panic!("{e}"));
-    started.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
+    started
+        .recv_timeout(BOUND)
+        .unwrap_or_else(|e| panic!("{e}"));
     let (mut answered, mut sending) = server.connect();
     let outgoing = Outgoing {
         address: "dev-a".to_owned(),
@@ -668,8 +825,11 @@ fn a_send_answers_while_another_connections_handler_is_held() {
         .write_all(&line(SendRoute::NAME, outgoing))
         .unwrap_or_else(|e| panic!("{e}"));
     let mut reply = String::new();
-    answered.read_line(&mut reply).unwrap_or_else(|e| panic!("{e}"));
-    let sent: Reply<SentTo> = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
+    answered
+        .read_line(&mut reply)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let sent: Reply<SentTo> =
+        serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
     assert!(
         matches!(sent, Reply::Answer(SentTo { id, .. }) if id == MessageId::DAEMON),
         "{reply}"
@@ -683,7 +843,9 @@ fn a_send_answers_while_another_connections_handler_is_held() {
 #[test]
 fn a_claude_session_that_joined_as_a_member_asks_as_that_member_from_its_own_session() {
     let mut directory = directory();
-    directory.aliases.insert("claude-joined".to_owned(), ME.to_owned());
+    directory
+        .aliases
+        .insert("claude-joined".to_owned(), ME.to_owned());
     let reach = Reach {
         directory: Arc::new(directory),
     };
@@ -704,10 +866,16 @@ fn a_claude_session_that_joined_as_a_member_asks_as_that_member_from_its_own_ses
         id: "local_stranger".to_owned(),
         claude: None,
     };
-    let refused = reach.asking(&stranger).map(|_| ()).map_err(|e| e.to_string());
+    let refused = reach
+        .asking(&stranger)
+        .map(|_| ())
+        .map_err(|e| e.to_string());
     assert_eq!(
         refused,
-        Err("session local_stranger is no member of any task, so it has no inbox.".to_owned())
+        Err(
+            "session local_stranger is no member of any task, so it has no inbox."
+                .to_owned()
+        )
     );
 }
 
@@ -715,7 +883,9 @@ fn a_claude_session_that_joined_as_a_member_asks_as_that_member_from_its_own_ses
 #[test]
 fn a_session_that_left_the_staff_asks_as_no_member_and_is_told_who_has_its_name() {
     let mut directory = directory();
-    directory.former.insert("local_old".to_owned(), "me".to_owned());
+    directory
+        .former
+        .insert("local_old".to_owned(), "me".to_owned());
     let reach = Reach {
         directory: Arc::new(directory),
     };
@@ -743,9 +913,14 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
         .parse()
         .unwrap_or_else(|e| panic!("{e}"));
     let by_itself = ByItself {
-        after: vec!["https://github.com/o/r/pull/6".parse().expect("a pull request")],
+        after: vec![
+            "https://github.com/o/r/pull/6"
+                .parse()
+                .expect("a pull request"),
+        ],
     };
-    let merge = |kind| Outgoing {
+    let merge = |kind| {
+        Outgoing {
         address: "dev-a".to_owned(),
         text: "merge https://github.com/o/r/pull/7 at abc\n- **What:** parcels arrive on Sundays. Reviewed.".to_owned(),
         kind,
@@ -758,13 +933,24 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
             unnamed: Some(vec!["cargo test".to_owned()]),
             by_itself: Some(by_itself.clone()),
         }),
+    }
     };
     let refused = desk.send_as(&merge(Kind::Notice));
-    assert!(refused.is_err(), "a merge line sent as a notice: {refused:?}");
+    assert!(
+        refused.is_err(),
+        "a merge line sent as a notice: {refused:?}"
+    );
 
-    let sent = desk.send_as(&merge(Kind::Ask)).unwrap_or_else(|e| panic!("{e}"));
-    let line = || desk.room.read(|mailroom| mailroom.merge_line(sent.id).cloned());
-    let lines: Vec<MergeLine> = desk.room.read(|mailroom| mailroom.merge_lines(&pr).cloned().collect());
+    let sent = desk
+        .send_as(&merge(Kind::Ask))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let line = || {
+        desk.room
+            .read(|mailroom| mailroom.merge_line(sent.id).cloned())
+    };
+    let lines: Vec<MergeLine> = desk
+        .room
+        .read(|mailroom| mailroom.merge_lines(&pr).cloned().collect());
     let logged = MergeLine {
         id: sent.id,
         by: ME.to_owned(),
@@ -779,7 +965,10 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     assert_eq!(lines, slice::from_ref(&logged));
     assert_eq!(line(), Some(logged));
     assert!(desk.room.read(|mailroom| mailroom.waits_on(&pr)));
-    assert_eq!(desk.room.read(|mailroom| mailroom.waited()), vec![pr.clone()]);
+    assert_eq!(
+        desk.room.read(|mailroom| mailroom.waited()),
+        vec![pr.clone()]
+    );
 
     let at = desk.clock.now().into();
     let merged = Merge {
@@ -809,11 +998,19 @@ fn a_merge_line_says_what_the_merge_is_good_for_in_its_first_sentence() {
         "What: parcels arrive\non Sundays. Two\nreviews.",
         "What: parcels arrive on Sundays.\n\nTwo reviews: https://a.test/9",
     ] {
-        assert_eq!(says(text).as_deref(), Some("parcels arrive on Sundays."), "{text}");
+        assert_eq!(
+            says(text).as_deref(),
+            Some("parcels arrive on Sundays."),
+            "{text}"
+        );
     }
     for rest in ["", "\n\nReviewed", "\n- Reviewed", "\n* Reviewed"] {
         let text = format!("What: version 0.2.0 is out{rest}");
-        assert_eq!(says(&text).as_deref(), Some("version 0.2.0 is out"), "{text}");
+        assert_eq!(
+            says(&text).as_deref(),
+            Some("version 0.2.0 is out"),
+            "{text}"
+        );
     }
     let linked = "What: https://a.test/9 brings parcels on Sundays.";
     let endless = format!("What: parcels arrive{}", " on Sundays".repeat(40));
@@ -861,7 +1058,8 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
         limits: vec![limit("dev-a", Never::Reviews), limit("me", Never::Anything)],
         ..StaffLimits::default()
     });
-    desk.ask("dev-b", "first, this one").unwrap_or_else(|e| panic!("{e}"));
+    desk.ask("dev-b", "first, this one")
+        .unwrap_or_else(|e| panic!("{e}"));
     let over = vec!["dev-a takes no reviews (a test)".to_owned()];
     assert_eq!(
         dispatched(desk.send("developer", review, Kind::Ask, false)),
@@ -884,12 +1082,17 @@ fn a_review_ask_passes_over_a_member_that_takes_no_reviews() {
 /// Break: match the repository's name anywhere, and the ask on `o/deployment-notes` passes the member over.
 #[test]
 fn a_message_on_a_fenced_repository_passes_over_its_member() {
-    let fenced = || Never::Repos(vec!["o/deployment".parse().unwrap_or_else(|e| panic!("{e}"))]);
+    let fenced = || {
+        Never::Repos(vec![
+            "o/deployment".parse().unwrap_or_else(|e| panic!("{e}")),
+        ])
+    };
     let desk = Desk::limited(StaffLimits {
         limits: vec![limit("dev-a", fenced()), limit("me", Never::Anything)],
         ..StaffLimits::default()
     });
-    desk.ask("dev-b", "first, this one").unwrap_or_else(|e| panic!("{e}"));
+    desk.ask("dev-b", "first, this one")
+        .unwrap_or_else(|e| panic!("{e}"));
     for text in [
         "look at https://github.com/O/Deployment/pull/7",
         "clone o/deployment.git",
@@ -897,7 +1100,11 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
     ] {
         let (to, over) = dispatched(desk.ask("developer", text));
         assert_eq!(to, ["dev-b"], "{text}");
-        assert_eq!(over, ["dev-a takes nothing on o/deployment (a test)"], "{text}");
+        assert_eq!(
+            over,
+            ["dev-a takes nothing on o/deployment (a test)"],
+            "{text}"
+        );
     }
     assert_eq!(
         dispatched(desk.ask("developer", "look at o/deployment-notes")),
@@ -923,7 +1130,9 @@ fn a_message_on_a_fenced_repository_passes_over_its_member() {
 #[test]
 fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
     let desk = Desk::limited(StaffLimits {
-        limits: ["dev-a", "rev-1", "me"].map(|name| limit(name, Never::Anything)).into(),
+        limits: ["dev-a", "rev-1", "me"]
+            .map(|name| limit(name, Never::Anything))
+            .into(),
         ..StaffLimits::default()
     });
     let before = desk.room.read(Mailroom::next_id);
@@ -933,7 +1142,11 @@ fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
             Err(format!("{name} is off (a test): no message goes to it."))
         );
     }
-    assert_eq!(desk.room.read(Mailroom::next_id), before, "nothing is logged");
+    assert_eq!(
+        desk.room.read(Mailroom::next_id),
+        before,
+        "nothing is logged"
+    );
     let (to, _) = dispatched(desk.ask("developer", "please look"));
     assert_eq!(to, ["dev-b"]);
 }
@@ -967,8 +1180,16 @@ fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
 #[test]
 fn a_message_to_a_missing_reviewer_goes_to_who_reviews_instead() {
     for (roles, developers, hears) in [
-        (&["manager", "developer"][..], &["local_dev"][..], "local_dev"),
-        (&["manager", "developer"][..], &[ME, "local_dev"][..], "local_dev"),
+        (
+            &["manager", "developer"][..],
+            &["local_dev"][..],
+            "local_dev",
+        ),
+        (
+            &["manager", "developer"][..],
+            &[ME, "local_dev"][..],
+            "local_dev",
+        ),
         (&["manager", "developer"][..], &[ME][..], "local_boss"),
         (&["manager"][..], &[][..], "local_boss"),
     ] {

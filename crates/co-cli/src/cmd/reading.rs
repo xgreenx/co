@@ -1,13 +1,26 @@
 //! The App's reading tokens for `co`'s own reads of GitHub.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_command::ghapp::{Age, AppConfig, Elsewhere, Mint};
+use co_command::ghapp::{
+    Age,
+    AppConfig,
+    Elsewhere,
+    Mint,
+};
 use co_core::Build;
-use co_github::{Gh, MainRow, ReadTokens};
-use co_watch::ownlogin::Refused;
-use co_watch::watched::LiveRows;
+use co_github::{
+    Gh,
+    MainRow,
+    ReadTokens,
+};
+use co_watch::{
+    ownlogin::Refused,
+    watched::LiveRows,
+};
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
 pub struct AppReads {
@@ -26,7 +39,9 @@ impl AppReads {
         let mains = MainRow::all(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co: GitHub's rules alone say which checks test a change"))
             .unwrap_or_default();
-        Gh::new(gh).testing_by(move || mains.clone()).reading_with(self)
+        Gh::new(gh)
+            .testing_by(move || mains.clone())
+            .reading_with(self)
     }
 
     /// The same for a daemon, whose heads count as tested by the jobs that `watched` names at each look.

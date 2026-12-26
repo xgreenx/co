@@ -1,13 +1,40 @@
 //! The App's tokens as the daemon hands them out, and what a program does where it hands out none.
 
-use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_command::ghapp::handed::{ByDaemon, ForgetRoute, Handed, Refused, Secret, TokenRoute, Wanted};
-use co_command::ghapp::{Age, AppError, Elsewhere, Mint, Scope};
-use co_core::daemon::{Daemon, Reply, Route as _, Unanswered};
-use serde_json::value::{RawValue, to_raw_value};
+use co_command::ghapp::{
+    Age,
+    AppError,
+    Elsewhere,
+    Mint,
+    Scope,
+    handed::{
+        ByDaemon,
+        ForgetRoute,
+        Handed,
+        Refused,
+        Secret,
+        TokenRoute,
+        Wanted,
+    },
+};
+use co_core::daemon::{
+    Daemon,
+    Reply,
+    Route as _,
+    Unanswered,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
 /// A daemon that answers each ask of a token alike; none for one that refuses the caller.
 struct Hands {
@@ -27,17 +54,28 @@ impl Hands {
 }
 
 impl Daemon for &Hands {
-    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         let Some(answer) = &self.answer else {
-            return Ok(to_raw_value(&Reply::<()>::Refused("another program".to_owned()))?);
+            return Ok(to_raw_value(&Reply::<()>::Refused(
+                "another program".to_owned(),
+            ))?);
         };
         match route {
             TokenRoute::NAME => {
-                self.wanted.borrow_mut().push(serde_json::from_str(ask.get())?);
+                self.wanted
+                    .borrow_mut()
+                    .push(serde_json::from_str(ask.get())?);
                 Ok(to_raw_value(&Reply::Answer(answer))?)
             }
             ForgetRoute::NAME => {
-                self.forgot.borrow_mut().push(serde_json::from_str(ask.get())?);
+                self.forgot
+                    .borrow_mut()
+                    .push(serde_json::from_str(ask.get())?);
                 Ok(to_raw_value(&Reply::Answer(()))?)
             }
             other => panic!("no route {other}"),
@@ -88,9 +126,13 @@ fn the_daemon_hands_the_token_and_the_key_is_not_touched() {
         daemon: Some(&daemon),
         own: &own,
     };
-    assert_eq!(app.token("ada/company", Scope::Push).expect("a token"), "handed");
+    assert_eq!(
+        app.token("ada/company", Scope::Push).expect("a token"),
+        "handed"
+    );
     assert_eq!(app.reading("ada", Age::New).expect("a token"), "handed");
-    app.forget("ada/company", "handed").expect("it is forgotten");
+    app.forget("ada/company", "handed")
+        .expect("it is forgotten");
     assert_eq!(
         daemon.wanted.take(),
         [
@@ -137,7 +179,10 @@ fn the_daemon_s_no_stands_and_keeps_its_kind() {
     assert!(reads.expect("no error").is_none(), "gh's own login reads");
     assert!(matches!(error, AppError::NotInstalled { .. }), "{error}");
     let (reads, error) = no(AppError::NoKey(PathBuf::from("app.pem")));
-    assert!(matches!(reads, Err(AppError::NoKey(_))), "a missing key is told");
+    assert!(
+        matches!(reads, Err(AppError::NoKey(_))),
+        "a missing key is told"
+    );
     assert!(matches!(error, AppError::NoKey(_)), "{error}");
     let (_, error) = no(AppError::Unreached {
         method: "POST".to_owned(),
@@ -163,7 +208,10 @@ fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
     let own = Own::default();
     for daemon in [Some(&refuses), None] {
         let app = ByDaemon { daemon, own: &own };
-        assert_eq!(app.token("ada/company", Scope::Push).expect("a token"), "own");
+        assert_eq!(
+            app.token("ada/company", Scope::Push).expect("a token"),
+            "own"
+        );
         assert_eq!(app.reading("ada", Age::Kept).expect("a token"), "own");
         app.forget("ada/company", "own").expect("it is forgotten");
     }
@@ -175,7 +223,10 @@ fn where_the_daemon_answers_no_token_the_key_s_reader_mints() {
         daemon: Some(&refuses),
         own: &closed,
     };
-    let error = app.token("ada/company", Scope::Push).expect_err("no token").to_string();
+    let error = app
+        .token("ada/company", Scope::Push)
+        .expect_err("no token")
+        .to_string();
     assert_eq!(error, "the co daemon hands out no token: another program");
 }
 
@@ -188,5 +239,8 @@ fn no_log_of_an_answer_holds_the_token() {
         token: Secret("ghs_1".to_owned()),
     };
     let told = format!("{handed:?} {refused:?}");
-    assert!(!told.contains("ghs_1") && told.contains("ada/company"), "{told}");
+    assert!(
+        !told.contains("ghs_1") && told.contains("ada/company"),
+        "{told}"
+    );
 }

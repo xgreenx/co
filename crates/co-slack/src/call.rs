@@ -1,19 +1,38 @@
 //! Slack's calls, each one run of curl with its token on curl's standard input: no list of processes shows it.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
 use co_command::ghapp::CurlQuoted;
 use co_core::{
-    Command, CommandRunner as _, Env, Replace as _, RunError, SlackIdError, SlackPerson, SlackWorkspace, System,
+    Command,
+    CommandRunner as _,
+    Env,
+    Replace as _,
+    RunError,
+    SlackIdError,
+    SlackPerson,
+    SlackWorkspace,
+    System,
 };
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use percent_encoding::{
+    NON_ALPHANUMERIC,
+    utf8_percent_encode,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
 
 /// The file of the token that opens the connection, in the application's folder.
 pub const APP_TOKEN: &str = "app-token";
@@ -64,15 +83,25 @@ impl fmt::Debug for Token {
 
 impl Token {
     /// The token in the file `name` of `folder`, which starts with `kind`.
-    fn read(folder: &Path, name: &'static str, kind: &'static str) -> Result<Token, SlackCallError> {
-        let text = fs::read_to_string(folder.join(name)).map_err(|source| SlackCallError::Token { name, source })?;
+    fn read(
+        folder: &Path,
+        name: &'static str,
+        kind: &'static str,
+    ) -> Result<Token, SlackCallError> {
+        let text = fs::read_to_string(folder.join(name))
+            .map_err(|source| SlackCallError::Token { name, source })?;
         Token::of(&text, name, kind)
     }
 
     /// The token `text` is, for the file `name`, without the space around it.
-    fn of(text: &str, name: &'static str, kind: &'static str) -> Result<Token, SlackCallError> {
+    fn of(
+        text: &str,
+        name: &'static str,
+        kind: &'static str,
+    ) -> Result<Token, SlackCallError> {
         let token = text.trim();
-        match token.starts_with(kind) && token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        match token.starts_with(kind) && token.bytes().all(|byte| byte.is_ascii_graphic())
+        {
             true => Ok(Token(token.to_owned())),
             false => Err(SlackCallError::NoToken { name, kind }),
         }
@@ -239,14 +268,17 @@ const GENERAL: [&str; 23] = [
 ];
 
 /// Those of them that may hold for one place alone: `mpim:history` is the right to read group chats and nothing else.
-const PLACES_OWN: [&str; 3] = ["access_denied", "missing_scope", "team_access_not_granted"];
+const PLACES_OWN: [&str; 3] =
+    ["access_denied", "missing_scope", "team_access_not_granted"];
 
 impl SlackCallError {
     /// Whether every call meets it, so that a later try of the same one may go through.
     pub(crate) fn is_general(&self) -> bool {
         match self {
             SlackCallError::Refused { error, .. } => GENERAL.contains(&error.as_str()),
-            SlackCallError::Endless { .. } | SlackCallError::Answer { .. } | SlackCallError::Id { .. } => false,
+            SlackCallError::Endless { .. }
+            | SlackCallError::Answer { .. }
+            | SlackCallError::Id { .. } => false,
             _ => true,
         }
     }
@@ -259,7 +291,10 @@ impl SlackCallError {
 
     /// Whether Slack refuses this one call, or its list has no end: no further try helps.
     pub(crate) fn is_final(&self) -> bool {
-        let is_its_own = matches!(self, SlackCallError::Refused { .. } | SlackCallError::Endless { .. });
+        let is_its_own = matches!(
+            self,
+            SlackCallError::Refused { .. } | SlackCallError::Endless { .. }
+        );
         is_its_own && !self.is_general()
     }
 }
@@ -299,7 +334,11 @@ struct Verdict {
 
 impl Slack {
     /// The calls to `host`, with the tokens in `folder`, by the program `curl`, which runs in `folder`.
-    pub fn open(host: SlackHost, folder: &Path, curl: &Path) -> Result<Slack, SlackCallError> {
+    pub fn open(
+        host: SlackHost,
+        folder: &Path,
+        curl: &Path,
+    ) -> Result<Slack, SlackCallError> {
         Ok(Slack {
             host,
             folder: folder.to_owned(),
@@ -334,7 +373,8 @@ impl Slack {
         struct Opened {
             url: String,
         }
-        let opened: Opened = self.call(&self.tokens.app, "apps.connections.open", &Sent::Nothing)?;
+        let opened: Opened =
+            self.call(&self.tokens.app, "apps.connections.open", &Sent::Nothing)?;
         Ok(opened.url)
     }
 
@@ -353,7 +393,8 @@ impl Slack {
         method: &'static str,
         told: &impl Serialize,
     ) -> Result<T, SlackCallError> {
-        let json = serde_json::to_string(told).map_err(|source| SlackCallError::Answer { method, source })?;
+        let json = serde_json::to_string(told)
+            .map_err(|source| SlackCallError::Answer { method, source })?;
         self.call(&self.tokens.bot, method, &Sent::Json(json))
     }
 
@@ -379,7 +420,10 @@ impl Slack {
         let mut lines = vec![
             format!("request = {}", CurlQuoted(request)),
             format!("url = {}", CurlQuoted(&url)),
-            format!("header = {}", CurlQuoted(&format!("Authorization: Bearer {}", token.0))),
+            format!(
+                "header = {}",
+                CurlQuoted(&format!("Authorization: Bearer {}", token.0))
+            ),
             "silent".to_owned(),
             "show-error".to_owned(),
             format!("max-time = {}", TIMEOUT.as_secs()),
@@ -392,7 +436,8 @@ impl Slack {
             lines.push(format!("data-raw = {}", CurlQuoted(json)));
         }
         // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the token out.
-        let argv = [&*self.curl.to_string_lossy(), "-q", "--config", "-"].map(str::to_owned);
+        let argv =
+            [&*self.curl.to_string_lossy(), "-q", "--config", "-"].map(str::to_owned);
         let command = Command::new(argv, TIMEOUT + Duration::from_secs(5))
             .cwd(&self.folder)
             .env(Env(BTreeMap::new()))

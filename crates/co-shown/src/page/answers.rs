@@ -1,10 +1,18 @@
 //! What a judge has said of the texts it met: a page asks for the same ones again and again.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+};
 
-use co_core::{Repo, Whole as _};
-use sha2::{Digest as _, Sha256};
+use co_core::{
+    Repo,
+    Whole as _,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 /// The most answers kept, an entry of about 40 bytes each. It has to pass twice what a page asks for with every task
 /// opened: fewer would go in the middle of an answer, and the next ask would find none.

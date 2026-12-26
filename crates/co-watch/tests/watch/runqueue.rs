@@ -1,11 +1,27 @@
 //! What GitHub's jobs say of a command that the machine's queue was asked for.
 
-use co_core::{Repo, RunRef, Sha};
+use co_core::{
+    Repo,
+    RunRef,
+    Sha,
+};
 use co_fixtures::github::FakeGitHub;
-use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_github::{
+    ActionsRun,
+    Conclusion,
+    JobAttempt,
+    RunEvent,
+    RunStatus,
+};
 use co_run::Ci;
-use co_watch::runqueue::{Answer, Asked, Said};
-use co_watch::runwatch::Results;
+use co_watch::{
+    runqueue::{
+        Answer,
+        Asked,
+        Said,
+    },
+    runwatch::Results,
+};
 
 const REPO: &str = "ada/engine";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -36,7 +52,12 @@ impl Case {
 
     /// One more workflow run of the commit, with each job's name, attempt and conclusion; the jobs' ids are the run's
     /// own and those after it.
-    fn run(&mut self, id: u64, event: RunEvent, jobs: &[(&str, u64, Option<Conclusion>)]) {
+    fn run(
+        &mut self,
+        id: u64,
+        event: RunEvent,
+        jobs: &[(&str, u64, Option<Conclusion>)],
+    ) {
         let runs = self
             .github
             .head_runs_at
@@ -69,16 +90,24 @@ impl Case {
                 started: None,
                 ended: None,
             });
-        self.github.attempts.insert((REPO.to_owned(), id), jobs.collect());
+        self.github
+            .attempts
+            .insert((REPO.to_owned(), id), jobs.collect());
     }
 
     fn log(&mut self, job: u64, text: &str) {
-        self.github.logs.insert((REPO.to_owned(), job), text.to_owned());
+        self.github
+            .logs
+            .insert((REPO.to_owned(), job), text.to_owned());
     }
 
     fn said(&self, command: &str) -> Said {
-        let ci: Ci = toml::from_str("check = \"ci\"\ntests = \"Tests\"\ncovers = [\"cargo test\"]").expect("settings");
-        let command: Vec<String> = command.split_whitespace().map(str::to_owned).collect();
+        let ci: Ci = toml::from_str(
+            "check = \"ci\"\ntests = \"Tests\"\ncovers = [\"cargo test\"]",
+        )
+        .expect("settings");
+        let command: Vec<String> =
+            command.split_whitespace().map(str::to_owned).collect();
         let asked = Asked {
             ci: &ci,
             repo: &self.repo,
@@ -123,7 +152,11 @@ fn a_commit_that_no_pull_request_has_is_unseen() {
     // A push tests the commit's own files, not its merge into the base.
     case.run(10, RunEvent::Other, &[("ci", 1, Some(Conclusion::Success))]);
     // Another workflow says nothing of the tests.
-    case.run(20, RunEvent::PullRequest, &[("labels", 1, Some(Conclusion::Success))]);
+    case.run(
+        20,
+        RunEvent::PullRequest,
+        &[("labels", 1, Some(Conclusion::Success))],
+    );
     assert_eq!(case.said(WHOLE), Said::Unseen);
 }
 
@@ -131,7 +164,11 @@ fn a_commit_that_no_pull_request_has_is_unseen() {
 #[test]
 fn the_check_answers_a_run_that_names_no_test() {
     let mut case = Case::new();
-    case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
+    case.run(
+        10,
+        RunEvent::PullRequest,
+        &[("ci", 1, Some(Conclusion::Success))],
+    );
     assert_eq!(case.said(WHOLE), case.passed(10));
     assert!(matches!(case.said(WHOLE), Said::Answered(answer) if answer.passed()));
     assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
@@ -149,17 +186,26 @@ fn a_named_test_has_its_answer_before_the_other_jobs_end() {
     case.log(10, LOG);
     assert_eq!(
         case.said(NAMED),
-        case.ended(10, &["engine::suite turns::first"], &["engine::suite turns::second"])
+        case.ended(
+            10,
+            &["engine::suite turns::first"],
+            &["engine::suite turns::second"]
+        )
     );
     assert_eq!(
         case.said("cargo test -p engine brakes"),
         case.ended(10, &["engine::suite brakes::first"], &[])
     );
-    assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
+    assert_eq!(
+        case.said("cargo test -p engine wheels"),
+        Said::Silent(case.link(10))
+    );
     assert_eq!(case.said(WHOLE), Said::Going(case.link(10)));
     // Break: let an answer pass with a failed test in it, and a stand-in ends a red named run with success.
     assert!(matches!(case.said(NAMED), Said::Answered(answer) if !answer.passed()));
-    assert!(matches!(case.said("cargo test -p engine brakes"), Said::Answered(answer) if answer.passed()));
+    assert!(
+        matches!(case.said("cargo test -p engine brakes"), Said::Answered(answer) if answer.passed())
+    );
 }
 
 /// Break: take the passed check for the answer before the log is read, and a mistyped name has passed.
@@ -174,7 +220,10 @@ fn a_name_that_no_test_has_never_passed() {
         case.said("cargo test -p engine brakes"),
         case.ended(10, &["engine::suite brakes::first"], &[])
     );
-    assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
+    assert_eq!(
+        case.said("cargo test -p engine wheels"),
+        Said::Silent(case.link(10))
+    );
     assert_eq!(case.said(WHOLE), case.passed(10));
 }
 
@@ -196,7 +245,10 @@ fn a_crate_s_tests_are_answered_by_the_log_that_lists_them() {
         case.said("cargo test -p engine"),
         case.ended(10, &["engine::suite turns::first"], &[])
     );
-    assert_eq!(case.said("cargo test -p wheel"), Said::Silent(case.link(10)));
+    assert_eq!(
+        case.said("cargo test -p wheel"),
+        Said::Silent(case.link(10))
+    );
 
     case.run(
         20,
@@ -244,7 +296,11 @@ fn a_cancelled_run_gives_no_answer() {
 #[test]
 fn the_newest_run_and_the_last_attempt_count() {
     let mut case = Case::new();
-    case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
+    case.run(
+        10,
+        RunEvent::PullRequest,
+        &[("ci", 1, Some(Conclusion::Success))],
+    );
     let jobs = [("ci", 1, Some(Conclusion::Failure)), ("ci", 2, None)];
     case.run(20, RunEvent::PullRequest, &jobs);
     assert_eq!(case.said(WHOLE), Said::Going(case.link(20)));

@@ -2,12 +2,19 @@
 
 use std::fs;
 
-use co_usage::lines::Reader;
-use co_usage::log::PIECE;
+use co_usage::{
+    lines::Reader,
+    log::PIECE,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use crate::fixture::{Company, Counts, Line, co};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    co,
+};
 
 #[test]
 fn a_read_reserves_only_the_bytes_it_can_take() {

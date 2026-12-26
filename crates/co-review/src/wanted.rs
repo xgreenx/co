@@ -2,8 +2,15 @@
 
 use std::fmt;
 
-use co_core::{Refusal, TakeSaid, TaskId};
-use co_store::{Label, Row};
+use co_core::{
+    Refusal,
+    TakeSaid,
+    TaskId,
+};
+use co_store::{
+    Label,
+    Row,
+};
 
 use crate::allowance::InWork;
 
@@ -86,7 +93,9 @@ impl Filled<'_> {
             asked(TakeAsk::OneArea);
         }
         let left = self.in_work.left();
-        let fits = |row: &&Row| row.points.is_some() && (1..=left).contains(&InWork::weight(row));
+        let fits = |row: &&Row| {
+            row.points.is_some() && (1..=left).contains(&InWork::weight(row))
+        };
         let more: Vec<Row> = self.others.iter().filter(fits).cloned().collect();
         if self.in_work.short() && !more.is_empty() {
             asked(TakeAsk::More(more));
@@ -100,7 +109,10 @@ impl Filled<'_> {
         }
         match missing.is_empty() {
             true => Ok(kept),
-            false => Err(Refusal::of(TakeAsks { filled: self, missing })),
+            false => Err(Refusal::of(TakeAsks {
+                filled: self,
+                missing,
+            })),
         }
     }
 }
@@ -114,12 +126,19 @@ impl TakeAsks<'_> {
     /// The command that takes the same rows and `more`, with what was said and a place for each answer that is missing,
     /// but for the one that `more` answers.
     fn command(&self, more: Option<&Row>) -> String {
-        let Filled { task, named, said, .. } = &self.filled;
+        let Filled {
+            task, named, said, ..
+        } = &self.filled;
         let mut command = format!("co take {task}");
-        let rows = named.iter().map(|(words, _)| *words).chain(more.map(Row::id));
+        let rows = named
+            .iter()
+            .map(|(words, _)| *words)
+            .chain(more.map(Row::id));
         for (at, words) in rows.enumerate() {
             command += if at == 0 { " " } else { " --with " };
-            let plain = words.chars().all(|c| c.is_alphanumeric() || "-_.".contains(c));
+            let plain = words
+                .chars()
+                .all(|c| c.is_alphanumeric() || "-_.".contains(c));
             command += &if plain {
                 words.to_owned()
             } else {
@@ -150,7 +169,11 @@ impl TakeAsks<'_> {
 /// The sum, everything that is asked, and the command that answers it.
 impl fmt::Display for TakeAsks<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "nothing is taken yet. With this you have {}.", self.filled.in_work)?;
+        write!(
+            f,
+            "nothing is taken yet. With this you have {}.",
+            self.filled.in_work
+        )?;
         for gone in self.filled.gone {
             write!(f, "\nLeft out: {}", gone.reason())?;
         }

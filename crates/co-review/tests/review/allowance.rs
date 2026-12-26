@@ -1,21 +1,43 @@
 //! How many points of work a member holds at once, and which free rows still fit.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
-use co_core::{Body, PrLinked, PrRow, PullRequestRef, TakeSaid};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
-use co_ledger::stages::{Stages, Standing};
-use co_review::company::Took;
-use co_review::untaken::OfferedRow;
-use co_review::wanted::Wanted;
-use co_store::order::Subtask;
-use co_store::roster::Roster;
-use co_store::task::Tasks as _;
-use co_store::{Next, Stood};
+use co_core::{
+    Body,
+    PrLinked,
+    PrRow,
+    PullRequestRef,
+    TakeSaid,
+};
+use co_fixtures::{
+    pr,
+    tasks::pull,
+};
+use co_ledger::stages::{
+    Stages,
+    Standing,
+};
+use co_review::{
+    company::Took,
+    untaken::OfferedRow,
+    wanted::Wanted,
+};
+use co_store::{
+    Next,
+    Stood,
+    order::Subtask,
+    roster::Roster,
+    task::Tasks as _,
+};
 
-use crate::fixture::{Desk, Outcome, also};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    also,
+};
 
 /// A row of a plan: its id, its owner, its points and its state.
 type Line<'a> = (&'a str, &'a str, &'a str, &'a str);
@@ -31,7 +53,8 @@ const OWN: &str = "dev-a (took; was free (developer))";
 fn desk(allowance: u8, rows: &[Line<'_>]) -> Outcome<Desk> {
     let desk = Desk::open()?.allowing(allowance);
     desk.hire("dev-a", "developer", "claude")?;
-    let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
+    let mut plan =
+        "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
     for (id, owner, points, state) in rows {
         plan += &format!("| {id}. bake | {owner} | {id}.rs | {points} | {state} |\n");
     }
@@ -66,7 +89,12 @@ fn a_row_is_free_for_a_member_with_nothing_in_work() -> Outcome {
             &[("A", OWN, "3", "open"), ("B", FREE, "3", "open")],
             &[],
         ),
-        ("a big one with nothing in work", 5, &[("B", FREE, "8", "open")], &["B"]),
+        (
+            "a big one with nothing in work",
+            5,
+            &[("B", FREE, "8", "open")],
+            &["B"],
+        ),
         (
             "a big one beside one point",
             5,
@@ -131,7 +159,8 @@ fn a_row_with_an_open_request_takes_nothing_off() -> Outcome {
 /// The task's rows with the files that decide which are near.
 fn spread(rows: &[Placed<'_>]) -> Outcome<Desk> {
     let desk = desk(5, &[])?.asking_split();
-    let mut plan = "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
+    let mut plan =
+        "| row | owner | files | points | state |\n|---|---|---|---|---|\n".to_owned();
     for (id, owner, files, points) in rows {
         plan += &format!("| {id}. bake | {owner} | {files} | {points} | open |\n");
     }
@@ -188,7 +217,11 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
             &[("B", FREE, "b.rs", "3"), ("C", FREE, APART, "0")],
             &[],
         ),
-        ("six from two", &[own("3"), ("B", FREE, "b.rs", "3")], &["because"]),
+        (
+            "six from two",
+            &[own("3"), ("B", FREE, "b.rs", "3")],
+            &["because"],
+        ),
         (
             "a big one alone",
             &[("B", FREE, "b.rs", "5"), ("C", FREE, APART, "1")],
@@ -214,7 +247,10 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
         }
         let said = took.err().ok_or(what)?.to_string();
         let command = said.lines().last().unwrap_or_default();
-        let flags: String = asked.iter().map(|flag| format!(" --{flag} \"<why>\"")).collect();
+        let flags: String = asked
+            .iter()
+            .map(|flag| format!(" --{flag} \"<why>\""))
+            .collect();
         assert_eq!(
             command,
             format!("Run: `co take {} B{flags} --mend 'the bell'`", desk.task),
@@ -237,7 +273,9 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
         .err()
         .ok_or("B was given")?
         .to_string();
-    let sum = format!("nothing is taken yet. With this you have 11 of 5 points in work: {task} A (3), {task} B (8).\n");
+    let sum = format!(
+        "nothing is taken yet. With this you have 11 of 5 points in work: {task} A (3), {task} B (8).\n"
+    );
     assert!(refused.starts_with(&sum), "{refused}");
     assert_eq!(fs::read_to_string(desk.path("plan.md"))?, plan);
 
@@ -245,11 +283,21 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
         .co("dev-a")
         .take(desk.id(), also(wanted(&["B"], None, Some("it's the oven"))));
     let half = half.err().ok_or("B was given")?.to_string();
-    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\" --mend 'the bell'`");
+    let command = format!(
+        "Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\" --mend 'the bell'`"
+    );
     assert_eq!(half.lines().last(), Some(command.as_str()));
 
-    let empty = desk.co("dev-a").take(desk.id(), also(wanted(&["B"], None, Some(" "))));
-    assert!(empty.err().ok_or("an empty reason")?.to_string().contains("say why"));
+    let empty = desk
+        .co("dev-a")
+        .take(desk.id(), also(wanted(&["B"], None, Some(" "))));
+    assert!(
+        empty
+            .err()
+            .ok_or("an empty reason")?
+            .to_string()
+            .contains("say why")
+    );
 
     let mut answered = also(wanted(&["B"], Some("not asked"), Some("both are the oven")));
     answered.said.whole = Some("one mould".to_owned());
@@ -279,7 +327,11 @@ fn a_take_under_the_aim_names_the_nearest_rows_first() -> Outcome {
         ("D", FREE, ".github/workflows/ci.yml, crates/oven/a.rs", "3"),
         ("E", FREE, ".github/workflows/ci.yml, crates/oven/a.rs", "5"),
     ])?;
-    let refused = desk.co("dev-a").take(desk.id(), "A").err().ok_or("A was given")?;
+    let refused = desk
+        .co("dev-a")
+        .take(desk.id(), "A")
+        .err()
+        .ok_or("A was given")?;
     let refused = refused.to_string();
     let named: Vec<&str> = refused
         .lines()
@@ -302,10 +354,17 @@ fn a_take_under_the_aim_names_the_nearest_rows_first() -> Outcome {
 fn a_question_names_five_rows_and_keeps_the_members_words() -> Outcome {
     const APART: &str = ".github/workflows/ci.yml";
     let free = ["B", "C", "D", "E", "F", "G", "H"].map(|id| (id, FREE, APART, "1"));
-    let rows = [&[("A", FREE, "a.rs", "1"), ("A", OWN, "b.rs", "0")], &free[..]].concat();
+    let rows = [
+        &[("A", FREE, "a.rs", "1"), ("A", OWN, "b.rs", "0")],
+        &free[..],
+    ]
+    .concat();
     let desk = spread(&rows)?;
     let plan = fs::read_to_string(desk.path("plan.md"))?;
-    fs::write(desk.path("plan.md"), plan.replacen("A. bake", "A. knead", 1))?;
+    fs::write(
+        desk.path("plan.md"),
+        plan.replacen("A. bake", "A. knead", 1),
+    )?;
     let asked = desk
         .co("dev-a")
         .take(desk.id(), "A knead")
@@ -314,13 +373,20 @@ fn a_question_names_five_rows_and_keeps_the_members_words() -> Outcome {
         .to_string();
     let task = &desk.task;
     assert_eq!(
-        asked.matches(&format!("`co take {task} 'A knead' --with ")).count(),
+        asked
+            .matches(&format!("`co take {task} 'A knead' --with "))
+            .count(),
         5,
         "{asked}"
     );
-    assert!(asked.contains("\n- 2 more: `co take` lists them"), "{asked}");
     assert!(
-        asked.ends_with(&format!("Run: `co take {task} 'A knead' --alone \"<why>\"`")),
+        asked.contains("\n- 2 more: `co take` lists them"),
+        "{asked}"
+    );
+    assert!(
+        asked.ends_with(&format!(
+            "Run: `co take {task} 'A knead' --alone \"<why>\"`"
+        )),
         "{asked}"
     );
     Ok(())
@@ -330,7 +396,9 @@ fn a_question_names_five_rows_and_keeps_the_members_words() -> Outcome {
 #[test]
 fn a_row_taken_alone_brings_no_other() -> Outcome {
     let desk = spread(&[("A", FREE, "a.rs", "1"), ("B", FREE, "a.rs", "1")])?;
-    let Took { task, row, joined, .. } = desk
+    let Took {
+        task, row, joined, ..
+    } = desk
         .co("dev-a")
         .take(desk.id(), wanted(&["A"], Some("B waits"), None))?;
     assert_eq!((row.id(), joined.len()), ("A", 0));
@@ -385,7 +453,11 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
         ("D", FREE, "d.rs", "3"),
         ("C", FREE, ".github/workflows/ci.yml, c.rs", "2"),
     ])?;
-    let Took { row, joined, gone, .. } = desk.co("dev-a").take(desk.id(), wanted(&["A", "B", "C"], None, None))?;
+    let Took {
+        row, joined, gone, ..
+    } = desk
+        .co("dev-a")
+        .take(desk.id(), wanted(&["A", "B", "C"], None, None))?;
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
     assert_eq!((row.id(), joined), ("B", vec!["C"]));
     let [gone] = &gone[..] else {
@@ -393,7 +465,9 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
     };
     assert!(gone.reason().starts_with("row A of"), "{gone}");
 
-    let asked = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "D"], None, None)));
+    let asked = desk
+        .co("dev-a")
+        .take(desk.id(), also(wanted(&["A", "D"], None, None)));
     let asked = asked.err().ok_or("D was given")?.to_string();
     assert!(asked.contains("\nLeft out: row A of"), "{asked}");
     assert!(
@@ -404,8 +478,16 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
         "{asked}"
     );
 
-    let again = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "Z"], None, None)));
-    assert!(again.err().ok_or("no row Z")?.to_string().contains("0 rows named 'Z'"));
+    let again = desk
+        .co("dev-a")
+        .take(desk.id(), also(wanted(&["A", "Z"], None, None)));
+    assert!(
+        again
+            .err()
+            .ok_or("no row Z")?
+            .to_string()
+            .contains("0 rows named 'Z'")
+    );
     Ok(())
 }
 
@@ -462,11 +544,21 @@ fn one_take_gives_the_small_rows_that_fit_and_leaves_the_rest_free() -> Outcome 
             ("C", FREE, "3", "open"),
         ],
     )?;
-    let Took { task, row, joined, .. } = desk.co("dev-a").take(desk.id(), "A")?;
-    assert!(joined.iter().all(|row| task.row_takes.contains_key(row.id())));
+    let Took {
+        task, row, joined, ..
+    } = desk.co("dev-a").take(desk.id(), "A")?;
+    assert!(
+        joined
+            .iter()
+            .all(|row| task.row_takes.contains_key(row.id()))
+    );
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
     assert_eq!((row.id(), joined), ("A", vec!["B"]));
-    assert_eq!(desk.fitting()?, Vec::<String>::new(), "C stays free for somebody else");
+    assert_eq!(
+        desk.fitting()?,
+        Vec::<String>::new(),
+        "C stays free for somebody else"
+    );
     Ok(())
 }
 
@@ -498,14 +590,18 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
     desk.hire("dev-b", "developer", "claude")?;
     let roster = Roster::of(desk.store())?;
     let mut co = desk.co("dev-a");
-    let [a, b] = ["dev-a", "dev-b"].map(|name| roster.by_session(&format!("local_{name}")).expect("on the staff"));
+    let [a, b] = ["dev-a", "dev-b"].map(|name| {
+        roster
+            .by_session(&format!("local_{name}"))
+            .expect("on the staff")
+    });
     let free = co.free_rows(a)?.0;
     let beside = |member| -> Outcome<String> {
-        let rows = desk
-            .co("dev-a")
-            .members_now(&roster)?
-            .small
-            .with(member, &free[0], &[])?;
+        let rows =
+            desk.co("dev-a")
+                .members_now(&roster)?
+                .small
+                .with(member, &free[0], &[])?;
         Ok(rows.iter().map(|row| row.id()).collect())
     };
     let told = |at: usize| OfferedRow {
@@ -513,11 +609,11 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
         row: free[at].row.id().to_owned(),
         member: b.session.clone(),
     };
-    let unwritten = desk
-        .co("dev-a")
-        .members_now(&roster)?
-        .small
-        .with(a, &free[0], &[told(1)])?;
+    let unwritten =
+        desk.co("dev-a")
+            .members_now(&roster)?
+            .small
+            .with(a, &free[0], &[told(1)])?;
     let unwritten: Vec<&str> = unwritten.iter().map(|row| row.id()).collect();
     assert_eq!(
         unwritten,
@@ -585,7 +681,10 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
             refused.contains("nothing to write") && refused.contains("--mend"),
             "{refused}"
         );
-        assert!(refused.contains("`co pr join <its link> --row <row>`"), "{refused}");
+        assert!(
+            refused.contains("`co pr join <its link> --row <row>`"),
+            "{refused}"
+        );
     }
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 

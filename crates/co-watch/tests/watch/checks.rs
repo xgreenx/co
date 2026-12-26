@@ -1,22 +1,56 @@
 //! The checks duty: when each check runs, what is told of it, and which rows `checks.toml` may hold.
 
-use std::collections::BTreeMap;
-use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-use std::{fs, slice};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::symlink,
+    path::Path,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner, Done, Env, Home, MANAGER, RunError, System};
-use co_fixtures::Program as _;
-use co_fixtures::github::FakeGitHub;
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Home,
+    MANAGER,
+    RunError,
+    System,
+};
+use co_fixtures::{
+    Program as _,
+    github::FakeGitHub,
+};
 use co_messages::messages::record::Wake;
 use co_store::store::ReadStore;
-use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
-use co_watch::dockerkeep::DockerNews;
-use co_watch::duty::{Duty, RETRY, Tell};
-use co_watch::tried::Tried;
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+    },
+    dockerkeep::DockerNews,
+    duty::{
+        Duty,
+        RETRY,
+        Tell,
+    },
+    tried::Tried,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -48,7 +82,8 @@ impl Checkout {
 
     pub(crate) fn program(&self, name: &str, text: &str) {
         let path = self.root().join("build/checks").join(name);
-        path.script(&format!("#!/bin/sh\n{text}\n")).expect("a program");
+        path.script(&format!("#!/bin/sh\n{text}\n"))
+            .expect("a program");
     }
 
     fn build(&self) -> Build {
@@ -107,14 +142,19 @@ fn each_check_runs_at_its_pace_across_a_restart_and_what_it_prints_is_told() {
     let mut duty = checkout.duty();
 
     let first = duty.pass(&mut told, at(NOON)).expect("a pass");
-    assert_eq!(first, [Tell::notice(MANAGER, "The disk is full.", Wake::Now)]);
+    assert_eq!(
+        first,
+        [Tell::notice(MANAGER, "The disk is full.", Wake::Now)]
+    );
     assert_eq!(duty.every(at(NOON)), Duration::from_secs(600));
 
     let mut restarted = checkout.duty();
     let later = at("2026-12-08T12:04:00Z");
     assert!(restarted.pass(&mut told, later).expect("a pass").is_empty());
     assert_eq!(restarted.every(later), Duration::from_secs(360));
-    restarted.pass(&mut told, at("2026-12-08T12:10:00Z")).expect("a pass");
+    restarted
+        .pass(&mut told, at("2026-12-08T12:10:00Z"))
+        .expect("a pass");
     let runs = |log: &str| {
         fs::read_to_string(checkout.root().join(log))
             .expect("a log")
@@ -124,7 +164,9 @@ fn each_check_runs_at_its_pace_across_a_restart_and_what_it_prints_is_told() {
     assert_eq!((runs("disk.log"), runs("queue.log")), (1, 2));
 
     assert_eq!(
-        restarted.pass(&mut told, at("2026-12-09T12:00:00Z")).expect("a pass"),
+        restarted
+            .pass(&mut told, at("2026-12-09T12:00:00Z"))
+            .expect("a pass"),
         first
     );
 }
@@ -159,16 +201,32 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     docker.answered();
     news.wait().expect("its ring");
     let later = at("2026-12-08T12:05:00Z");
-    assert_eq!(duty.pass(&mut told, later).expect("a pass"), slice::from_ref(&cleaned));
-    assert!(duty.pass(&mut told, later).expect("a pass").is_empty(), "a day apart");
+    assert_eq!(
+        duty.pass(&mut told, later).expect("a pass"),
+        slice::from_ref(&cleaned)
+    );
+    assert!(
+        duty.pass(&mut told, later).expect("a pass").is_empty(),
+        "a day apart"
+    );
 
     docker.off();
     let next_day = at("2026-12-09T12:05:00Z");
-    assert!(!duty.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+    assert!(
+        !duty
+            .pass(&mut told, next_day)
+            .expect("a pass")
+            .contains(&cleaned)
+    );
 
     // No keeper of the machine, so nobody would tell of it.
     let mut alone = checks(&rows);
-    assert!(alone.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+    assert!(
+        alone
+            .pass(&mut told, next_day)
+            .expect("a pass")
+            .contains(&cleaned)
+    );
 }
 
 /// Docker's machine, which goes off while the first program runs.
@@ -201,8 +259,14 @@ fn a_check_that_docker_left_while_it_ran_stays_due() {
         gone: Arc::default(),
     };
     let checks = checkout.load(row).expect("the check");
-    let mut duty =
-        Checks::new(checks, checkout.root().to_owned(), mac.clone(), Env::current(), own()).hearing(Some(heard));
+    let mut duty = Checks::new(
+        checks,
+        checkout.root().to_owned(),
+        mac.clone(),
+        Env::current(),
+        own(),
+    )
+    .hearing(Some(heard));
     let mut told = ChecksTold::default();
     let mut runs_after = |now| {
         duty.pass(&mut told, at(now)).expect("a pass");
@@ -227,18 +291,27 @@ fn a_failed_check_is_known_as_failed_stays_due_and_holds_up_no_other() {
     let mut duty = checkout.duty();
 
     let told_first = duty.pass(&mut told, at(NOON)).expect("a pass");
-    assert_eq!(told_first, [Tell::notice("team-lead", "Four wait.", Wake::Now)]);
+    assert_eq!(
+        told_first,
+        [Tell::notice("team-lead", "Four wait.", Wake::Now)]
+    );
     assert_eq!(duty.every(at(NOON)), RETRY);
     let failed = |tried: &[Tried]| -> Vec<(String, String, bool)> {
         let one = |one: &Tried| (one.what.clone(), one.to.clone(), one.failed.is_some());
         tried.iter().map(one).collect()
     };
     let disk = |failed| ("the check `disk`".to_owned(), MANAGER.to_owned(), failed);
-    let queue = ("the check `queue`".to_owned(), "team-lead".to_owned(), false);
+    let queue = (
+        "the check `queue`".to_owned(),
+        "team-lead".to_owned(),
+        false,
+    );
     assert_eq!(failed(duty.tried()), [disk(true), queue]);
 
     checkout.program("disk", "echo whole");
-    let told_next = duty.pass(&mut told, at("2026-12-08T12:05:00Z")).expect("a pass");
+    let told_next = duty
+        .pass(&mut told, at("2026-12-08T12:05:00Z"))
+        .expect("a pass");
     assert_eq!(told_next, [Tell::notice(MANAGER, "whole", Wake::Now)]);
     assert_eq!(failed(duty.tried()), [disk(false)], "the other wasn't due");
 }
@@ -251,8 +324,12 @@ fn a_check_gets_a_small_environment_and_is_a_file_of_the_folder_and_its_text_is_
         "disk",
         "/usr/bin/env | /usr/bin/cut -d= -f1 | /usr/bin/sort | /usr/bin/tr '\\n' ' '",
     );
-    checkout.program("queue", "/usr/bin/head -c 5000 /dev/zero | /usr/bin/tr '\\0' x");
-    let given = ["HOME", "PATH", "LANG", "GH_TOKEN", "HTTPS_PROXY"].map(|name| (name.into(), "/x".into()));
+    checkout.program(
+        "queue",
+        "/usr/bin/head -c 5000 /dev/zero | /usr/bin/tr '\\0' x",
+    );
+    let given = ["HOME", "PATH", "LANG", "GH_TOKEN", "HTTPS_PROXY"]
+        .map(|name| (name.into(), "/x".into()));
     let mut duty = Checks::new(
         checkout.load(ROWS).expect("the checks"),
         checkout.root().to_owned(),
@@ -260,7 +337,9 @@ fn a_check_gets_a_small_environment_and_is_a_file_of_the_folder_and_its_text_is_
         Env(BTreeMap::from(given)),
         own(),
     );
-    let tells = duty.pass(&mut ChecksTold::default(), at(NOON)).expect("a pass");
+    let tells = duty
+        .pass(&mut ChecksTold::default(), at(NOON))
+        .expect("a pass");
     let names: Vec<&str> = tells[0].text.split(' ').collect();
     assert!(
         names.contains(&"HOME") && names.contains(&"LANG") && names.contains(&"PATH"),
@@ -288,11 +367,15 @@ fn a_check_gets_a_small_environment_and_is_a_file_of_the_folder_and_its_text_is_
 fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     let checkout = Checkout::new();
     let row = |run: &str, every: &str| {
-        let row = format!("[[check]]\nname = \"a\"\nrun = \"{run}\"\nevery = \"{every}\"\nto = \"manager\"\n");
+        let row = format!(
+            "[[check]]\nname = \"a\"\nrun = \"{run}\"\nevery = \"{every}\"\nto = \"manager\"\n"
+        );
         checkout.load(&row).map(|checks| checks.len())
     };
     assert_eq!(row("a", "1d"), Ok(1));
-    for outside in ["/bin/sh", "../a", "..", ".", "a/b", "a/", "./a", "", ".a", "-a"] {
+    for outside in [
+        "/bin/sh", "../a", "..", ".", "a/b", "a/", "./a", "", ".a", "-a",
+    ] {
         let refused = row(outside, "1d").expect_err(outside);
         assert!(
             refused.contains(&format!("{outside:?} is no name of a program's file")),
@@ -301,13 +384,18 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     }
     for short in ["59s", "0s", "-1h"] {
         let refused = row("a", short).expect_err(short);
-        assert!(refused.contains("a check runs once a minute at most"), "{refused}");
+        assert!(
+            refused.contains("a check runs once a minute at most"),
+            "{refused}"
+        );
     }
     assert!(row("a", "daily").is_err());
 
     let missing = Check::all(&Checkout::new().build()).expect("no file is no check");
     assert_eq!(missing.len(), 0);
-    let twice = checkout.load(&format!("{ROWS}{ROWS}")).expect_err("two of a name");
+    let twice = checkout
+        .load(&format!("{ROWS}{ROWS}"))
+        .expect_err("two of a name");
     assert_eq!(twice, "checks.toml: two checks are named disk");
     assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));
 }
@@ -331,8 +419,14 @@ impl Docker {
 
     /// It keeps `images`, such as `40GB`, and 1.5 GB of containers.
     fn keeps(&self, images: &str) {
-        let lines = [("Images", images), ("Containers", "1500MB"), ("Local Volumes", "0B")]
-            .map(|(kind, size)| format!("{{\"Active\":\"1\",\"Size\":\"{size}\",\"Type\":\"{kind}\"}}\n"));
+        let lines = [
+            ("Images", images),
+            ("Containers", "1500MB"),
+            ("Local Volumes", "0B"),
+        ]
+        .map(|(kind, size)| {
+            format!("{{\"Active\":\"1\",\"Size\":\"{size}\",\"Type\":\"{kind}\"}}\n")
+        });
         *self.kept.lock().expect("what it keeps") = Some(lines.concat());
     }
 }
@@ -415,7 +509,10 @@ fn docker_s_disk_over_its_bar_is_told_once_until_it_was_under_it() {
         ),
         "{first}"
     );
-    assert!(told[6][0].contains("By this count 0.0 GB are left"), "{told:?}");
+    assert!(
+        told[6][0].contains("By this count 0.0 GB are left"),
+        "{told:?}"
+    );
 }
 
 /// Break: write a run without a bar passed as anything else than its time, and an older record no longer reads.
@@ -426,7 +523,13 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
     let docker = Docker::keeping("45GB");
     let checkout = Checkout::new();
     let checks = checkout.load(DISK).expect("the check");
-    let mut duty = Checks::new(checks, checkout.root().to_owned(), docker, Env::current(), own());
+    let mut duty = Checks::new(
+        checks,
+        checkout.root().to_owned(),
+        docker,
+        Env::current(),
+        own(),
+    );
     assert!(
         duty.pass(&mut told, at("2026-12-08T12:09:00Z"))
             .expect("a pass")
@@ -434,7 +537,9 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
     );
     assert_eq!(serde_json::to_string(&told).expect("a record"), record);
     assert_eq!(
-        duty.pass(&mut told, at("2026-12-08T12:10:00Z")).expect("a pass").len(),
+        duty.pass(&mut told, at("2026-12-08T12:10:00Z"))
+            .expect("a pass")
+            .len(),
         1
     );
 }
@@ -444,7 +549,11 @@ fn a_record_of_times_alone_reads_and_writes_back_as_it_was() {
 fn a_docker_that_answers_but_not_what_it_keeps_is_a_failed_check() {
     let docker = Docker::keeping("20GB");
     let checkout = Checkout::new();
-    for said in [None, Some("no table"), Some(r#"{"Type":"Images","Size":"20 parsecs"}"#)] {
+    for said in [
+        None,
+        Some("no table"),
+        Some(r#"{"Type":"Images","Size":"20 parsecs"}"#),
+    ] {
         *docker.kept.lock().expect("what it keeps") = said.map(str::to_owned);
         let checks = checkout.load(DISK).expect("the check");
         let mut duty = Checks::new(
@@ -493,7 +602,9 @@ same_copy = { folder = "menus", run = ["/bin/sh", "compare", "--look"], same = "
         ),
         (
             "echo 'Nothing changed: it matches.'; echo 'gone: tea.md' >&2",
-            Some(format!("{differs}Nothing changed: it matches.\ngone: tea.md")),
+            Some(format!(
+                "{differs}Nothing changed: it matches.\ngone: tea.md"
+            )),
         ),
         ("echo 'the key of the safe'; exit 1", Some(failed)),
     ] {
@@ -505,7 +616,9 @@ same_copy = { folder = "menus", run = ["/bin/sh", "compare", "--look"], same = "
             Env::current(),
             own_at(&home),
         );
-        let tells = duty.pass(&mut ChecksTold::default(), at(NOON)).expect("a pass");
+        let tells = duty
+            .pass(&mut ChecksTold::default(), at(NOON))
+            .expect("a pass");
         let said: Vec<Tell> = said
             .into_iter()
             .map(|said| Tell::notice(MANAGER, said, Wake::Now))
@@ -549,7 +662,10 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("daemon_cost = { mb = 250 }", "thousand_commands"),
         ("daemon_cost = { percent = 3 }", "mb"),
         ("daemon_cost = { mb = 0, percent = 3 }", "0 MB"),
-        ("daemon_cost = { mb = 250, thousand_commands = \"0s\" }", "over 0"),
+        (
+            "daemon_cost = { mb = 250, thousand_commands = \"0s\" }",
+            "over 0",
+        ),
         ("daemon_cost = { mb = 250, percent = 3, gb = 1 }", "gb"),
         (
             &format!("role_pin = {{ branch = \"main\", mend = \"m\" }}\n{disk}"),

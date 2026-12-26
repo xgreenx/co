@@ -1,18 +1,38 @@
 //! The board's sections the company's store answers: questions and blockers addressed to the owner, and our PRs with
 //! their approvals in.
 
-use co_core::company::BOARD_ACCOUNTS;
-use co_core::{At, PullRequestRef, pattern};
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
+use co_core::{
+    At,
+    PullRequestRef,
+    company::BOARD_ACCOUNTS,
+    pattern,
+};
+use co_store::{
+    roster::Roster,
+    store::ReadStore,
+    task::{
+        NoCarry,
+        Task,
+        TaskFile,
+        Tasks,
+        Who,
+    },
+};
 use jiff::Timestamp;
-use regex::{Captures, Regex};
+use regex::{
+    Captures,
+    Regex,
+};
 use serde::Serialize;
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    sync::LazyLock,
+};
 
-use super::{ANSWERED, NeedsError};
+use super::{
+    ANSWERED,
+    NeedsError,
+};
 use crate::gripes::Minutes;
 
 /// A question's heading, which starts its section.
@@ -124,7 +144,11 @@ impl Question {
                 project,
                 task: task.id.clone(),
                 task_title: task.title.clone(),
-                what: section.lines().next().map_or("", |line| line.trim()).to_owned(),
+                what: section
+                    .lines()
+                    .next()
+                    .map_or("", |line| line.trim())
+                    .to_owned(),
                 situation: situation[1].trim().to_owned(),
                 choice: field(CHOICE.captures(section)),
                 example: field(EXAMPLE.captures(section)),
@@ -142,7 +166,8 @@ impl Question {
                 task: task.id.clone(),
                 task_title: task.title.clone(),
                 what: format!("{}: {}", blocker.body.id, blocker.body.what),
-                situation: details.map_or_else(String::new, |details| details.why.clone()),
+                situation: details
+                    .map_or_else(String::new, |details| details.why.clone()),
                 choice: choice.trim_matches([';', ' ']).to_owned(),
                 example: String::new(),
                 since: blocker.at,
@@ -206,7 +231,9 @@ impl Approved {
 
     /// How long it has waited at `now`.
     pub fn waited(&self, now: At) -> Minutes {
-        Timestamp::from(now).duration_since(Timestamp::from(self.since)).into()
+        Timestamp::from(now)
+            .duration_since(Timestamp::from(self.since))
+            .into()
     }
 }
 

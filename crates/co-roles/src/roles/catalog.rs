@@ -1,9 +1,21 @@
 //! `build/roles.toml` and the positions table of `docs/org.md`, checked against each other at load.
 
-use std::path::Path;
-use std::sync::LazyLock;
+use std::{
+    path::Path,
+    sync::LazyLock,
+};
 
-use co_core::{Build, CompanyRoles, ConfigError, Effort, REVIEWER, Refuses, Sha, ShortSha as _, pattern};
+use co_core::{
+    Build,
+    CompanyRoles,
+    ConfigError,
+    Effort,
+    REVIEWER,
+    Refuses,
+    Sha,
+    ShortSha as _,
+    pattern,
+};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -84,7 +96,10 @@ impl Position {
     pub fn table(org: &str) -> IndexMap<String, Position> {
         let mut found = IndexMap::new();
         for row in org.lines().filter_map(|line| ROW.captures(line)) {
-            let cards: Vec<String> = CARD.captures_iter(&row["cards"]).map(|c| c[1].to_owned()).collect();
+            let cards: Vec<String> = CARD
+                .captures_iter(&row["cards"])
+                .map(|c| c[1].to_owned())
+                .collect();
             if cards.is_empty() {
                 continue;
             }
@@ -117,9 +132,13 @@ impl Read {
     fn rows(rows: Vec<Vec<String>>) -> Result<Vec<Read>, CatalogError> {
         let bad: Vec<&Vec<String>> = rows.iter().filter(|row| row.len() != 2).collect();
         if !bad.is_empty() {
-            return Err(CatalogError::Invalid(format!("each read row is [when, what]: {bad:?}")));
+            return Err(CatalogError::Invalid(format!(
+                "each read row is [when, what]: {bad:?}"
+            )));
         }
-        let pairs = rows.into_iter().filter_map(|row| <[String; 2]>::try_from(row).ok());
+        let pairs = rows
+            .into_iter()
+            .filter_map(|row| <[String; 2]>::try_from(row).ok());
         Ok(pairs.map(|[when, what]| Read { when, what }).collect())
     }
 }
@@ -157,7 +176,8 @@ impl Role {
     /// position with two cards reviews with the second: "`developer`, and `reviewer` when reviewing a peer".
     fn reviews(&self) -> bool {
         let cards = &self.position.cards;
-        REVIEW_STEP.is_match(&self.position.steps) && (cards.len() == 1 || cards.first() != Some(&self.card))
+        REVIEW_STEP.is_match(&self.position.steps)
+            && (cards.len() == 1 || cards.first() != Some(&self.card))
     }
 }
 
@@ -206,7 +226,11 @@ struct RawRole {
 
 impl RawRole {
     /// The role `key` as written, at the one row of `positions` that holds its card; or why it is none.
-    fn role(self, key: String, positions: &IndexMap<String, Position>) -> Result<Role, CatalogError> {
+    fn role(
+        self,
+        key: String,
+        positions: &IndexMap<String, Position>,
+    ) -> Result<Role, CatalogError> {
         let card = match (&self.card, &self.brief) {
             (Some(card), None) => card.clone(),
             (None, Some(brief)) => Path::new(brief)
@@ -219,7 +243,10 @@ impl RawRole {
                 )));
             }
         };
-        let rows: Vec<&Position> = positions.values().filter(|p| p.cards.contains(&card)).collect();
+        let rows: Vec<&Position> = positions
+            .values()
+            .filter(|p| p.cards.contains(&card))
+            .collect();
         let [position] = rows.as_slice() else {
             return Err(CatalogError::Invalid(format!(
                 "role {key}: card {card:?} is in {} rows of docs/org.md, not one",
@@ -320,7 +347,8 @@ impl Catalog {
 
     /// The role whose card says how a review runs: the reviewer, or who has its duties here.
     pub fn peer(&self) -> &'static str {
-        CompanyRoles::of(self.roles.keys().map(|role| (role.as_str(), false))).holder(REVIEWER)
+        CompanyRoles::of(self.roles.keys().map(|role| (role.as_str(), false)))
+            .holder(REVIEWER)
     }
 
     /// The role `key` when it may review a PR: the one a review runs by, or one whose position works in flow step 8, with

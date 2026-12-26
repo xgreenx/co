@@ -1,17 +1,34 @@
 //! Reads of GitHub on the login `gh` holds, where the App has the account and gave no token for it. They use up the
 //! owner's own limit, so the leads hear of it, once a day at most for an account.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::fmt;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    fmt,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{At, Whole as _};
+use co_core::{
+    At,
+    Whole as _,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How often the refusals are looked at.
 const EVERY: Duration = Duration::from_secs(60);
@@ -53,7 +70,9 @@ impl Refused {
     /// Those that `told` does not hold; the others are forgotten, since their message is out.
     fn untold(&self, told: &OwnLoginTold) -> BTreeMap<String, String> {
         let mut accounts = self.0.lock().whole();
-        accounts.untold.retain(|account, _| !told.0.contains_key(account));
+        accounts
+            .untold
+            .retain(|account, _| !told.0.contains_key(account));
         accounts.untold.clone()
     }
 }
@@ -74,7 +93,11 @@ impl Duty for OwnLogin {
     type Told = OwnLoginTold;
     type Error = Infallible;
 
-    fn pass(&mut self, told: &mut OwnLoginTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut OwnLoginTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         let untold = self.refused.untold(told);
         told.0
             .retain(|_, at| now.duration_since((*at).into()).unsigned_abs() < QUIET);

@@ -3,16 +3,36 @@
 
 use std::fmt;
 
-use co_core::daemon::Route;
-use co_core::{At, PullRequestRef, WATCHER};
-use co_store::called::called;
-use co_store::roster::Directory;
+use co_core::{
+    At,
+    PullRequestRef,
+    WATCHER,
+    daemon::Route,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+};
 
-use crate::messages::WatcherNotice;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{MessageId, Record, Sent, Wake};
-use crate::msg::begun::Begun;
-use crate::msg::notices::{NoticeError, WatcherSends};
+use crate::{
+    messages::{
+        WatcherNotice,
+        mailroom::Mailroom,
+        record::{
+            MessageId,
+            Record,
+            Sent,
+            Wake,
+        },
+    },
+    msg::{
+        begun::Begun,
+        notices::{
+            NoticeError,
+            WatcherSends,
+        },
+    },
+};
 
 /// `msg.move`: an ask of the caller's that its reader has not begun goes to a free member of the same role, whose name it
 /// answers.
@@ -53,15 +73,25 @@ impl Move<'_> {
     /// member it leaves and to its asker; with the member it goes to. None once the ask left its member's queue or
     /// was begun, and while no such member is free. A member is free with nothing unread that prompts, nothing in its
     /// queue and no other ask about that pull request.
-    fn records(&self, mailroom: &Mailroom, begun: &Begun, at: At) -> Option<(Vec<Record>, String)> {
+    fn records(
+        &self,
+        mailroom: &Mailroom,
+        begun: &Begun,
+        at: At,
+    ) -> Option<(Vec<Record>, String)> {
         let directory = self.directory;
-        let ask = mailroom.inbox(self.from).queue().find(|ask| ask.id == self.ask)?;
+        let ask = mailroom
+            .inbox(self.from)
+            .queue()
+            .find(|ask| ask.id == self.ask)?;
         if begun.holds(self.from, ask.id) {
             return None;
         }
         let free = |member: &&str| {
             let inbox = mailroom.inbox(member);
-            inbox.load() == 0 && inbox.queue().next().is_none() && !self.pr.is_some_and(|pr| inbox.asked_about(pr))
+            inbox.load() == 0
+                && inbox.queue().next().is_none()
+                && !self.pr.is_some_and(|pr| inbox.asked_about(pr))
         };
         let able: Vec<&str> = self.able.iter().copied().filter(free).collect();
         let to = mailroom.dispatch(&able, &[])?;
@@ -78,7 +108,10 @@ impl Move<'_> {
             wake: Some(Wake::Now),
             ..ask.clone()
         };
-        let (first, second) = (called(directory.label(self.from)), called(directory.label(to)));
+        let (first, second) = (
+            called(directory.label(self.from)),
+            called(directory.label(to)),
+        );
         let word = |member: &str, text: String, id: MessageId| {
             let notice = WatcherNotice::to_member(member, text, at, Wake::Ride);
             Record::Sent(notice.sent(id))
@@ -107,7 +140,9 @@ impl WatcherSends {
     /// Who would get `moving` now; none where it stays.
     pub fn next_for(&self, moving: &Move<'_>, begun: &Begun) -> Option<String> {
         let at: At = self.clock.now().into();
-        let moved = self.room.read(|mailroom| moving.records(mailroom, begun, at));
+        let moved = self
+            .room
+            .read(|mailroom| moving.records(mailroom, begun, at));
         moved.map(|(_, to)| to)
     }
 
@@ -115,7 +150,11 @@ impl WatcherSends {
     /// holds it now; none where it stays. The ask and who is free are looked at inside the write, so neither an answer
     /// nor a first call just before it leaves two readers, and two moves never pick one member. A look before keeps an
     /// ask that stays from the write.
-    pub fn move_on(&self, moving: &Move<'_>, begun: &Begun) -> Result<Option<String>, NoticeError> {
+    pub fn move_on(
+        &self,
+        moving: &Move<'_>,
+        begun: &Begun,
+    ) -> Result<Option<String>, NoticeError> {
         let at: At = self.clock.now().into();
         if self.next_for(moving, begun).is_none() {
             return Ok(None);

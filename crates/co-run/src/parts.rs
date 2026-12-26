@@ -3,10 +3,18 @@
 use std::collections::BTreeMap;
 
 use co_core::At;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::entry::{Entry, State};
-use crate::runs::Seen;
+use crate::{
+    entry::{
+        Entry,
+        State,
+    },
+    runs::Seen,
+};
 
 /// So long after a run that went alone its owner's next one is still a part of the same work.
 const GAP: SignedDuration = SignedDuration::from_mins(10);
@@ -32,7 +40,10 @@ impl Parts {
             let over = match state {
                 State::Ended(_) => entry.ended,
                 State::Out { out, .. } if entry.started.is_some() => Some(out.at),
-                State::Waiting | State::AtLock | State::Running | State::Died { building: true } => None,
+                State::Waiting
+                | State::AtLock
+                | State::Running
+                | State::Died { building: true } => None,
                 // It never had its turn, or nobody knows how long it had it.
                 State::Out { .. } | State::Died { building: false } => continue,
             };
@@ -42,7 +53,10 @@ impl Parts {
     }
 
     /// Those among `seen`, and `waiting`.
-    pub(crate) fn beside<'s>(waiting: &Entry, seen: impl IntoIterator<Item = &'s Seen>) -> Parts {
+    pub(crate) fn beside<'s>(
+        waiting: &Entry,
+        seen: impl IntoIterator<Item = &'s Seen>,
+    ) -> Parts {
         let mut parts = Parts::of(seen);
         parts.push(waiting, None);
         parts
@@ -75,7 +89,10 @@ impl Parts {
         for entry in going {
             *has.entry(&entry.what.owner).or_default() += 1;
         }
-        let mut turns: Vec<_> = waiting.into_iter().map(|entry| (self.place(entry), entry)).collect();
+        let mut turns: Vec<_> = waiting
+            .into_iter()
+            .map(|entry| (self.place(entry), entry))
+            .collect();
         turns.sort_unstable_by_key(|(place, _)| *place);
         // Each of a member's runs counts for its next one, as if it went already.
         let mut turns: Vec<_> = turns
@@ -93,7 +110,9 @@ impl Parts {
     /// Whether an earlier run of its owner that goes alone was not over [`GAP`] before `entry` was added. That moment is
     /// fixed, so two runs that wait never each find the other ahead.
     pub(crate) fn further(&self, entry: &Entry) -> bool {
-        let earlier = |run: &Alone| run.owner == entry.what.owner && run.id < entry.id && run.reaches(entry.added);
+        let earlier = |run: &Alone| {
+            run.owner == entry.what.owner && run.id < entry.id && run.reaches(entry.added)
+        };
         entry.what.alone && self.0.iter().any(earlier)
     }
 
@@ -106,7 +125,9 @@ impl Parts {
 impl Alone {
     /// Whether it was not over [`GAP`] before `added`.
     fn reaches(&self, added: At) -> bool {
-        let since = Timestamp::from(added).checked_sub(GAP).unwrap_or(Timestamp::MIN);
+        let since = Timestamp::from(added)
+            .checked_sub(GAP)
+            .unwrap_or(Timestamp::MIN);
         self.over.is_none_or(|over| over > since)
     }
 }

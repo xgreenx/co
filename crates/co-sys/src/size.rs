@@ -1,10 +1,21 @@
 //! How many bytes of the disk files take.
 
-use std::collections::HashSet;
-use std::fs::{self, Metadata};
-use std::io::{self, ErrorKind};
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    fs::{
+        self,
+        Metadata,
+    },
+    io::{
+        self,
+        ErrorKind,
+    },
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// The bytes of the files counted so far, each file once however many names it has.
 #[derive(Debug, Default)]
@@ -31,7 +42,10 @@ impl Size {
             return Ok(());
         };
         if *self.disk.get_or_insert(held.dev()) != held.dev() {
-            return Err(io::Error::other(format!("{} stands on another disk", path.display())));
+            return Err(io::Error::other(format!(
+                "{} stands on another disk",
+                path.display()
+            )));
         }
         self.count(&held);
         if !held.is_dir() {
@@ -56,7 +70,8 @@ impl Size {
     fn count(&mut self, held: &Metadata) {
         /// The unit of [`MetadataExt::blocks`].
         const BLOCK: u64 = 512;
-        if held.nlink() < 2 || held.is_dir() || self.seen.insert((held.dev(), held.ino())) {
+        if held.nlink() < 2 || held.is_dir() || self.seen.insert((held.dev(), held.ino()))
+        {
             self.bytes += held.blocks() * BLOCK;
         }
     }

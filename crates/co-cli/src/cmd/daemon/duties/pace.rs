@@ -1,15 +1,23 @@
 use co_core::Refusal;
-use co_watch::pace::{Budget, Pace};
+use co_watch::pace::{
+    Budget,
+    Pace,
+};
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::spent::TallySpending;
+use crate::cmd::daemon::{
+    common::Common,
+    spent::TallySpending,
+};
 
 impl Starting<'_> {
     /// Starts [`Pace`], where the settings name the file of the accounts.
     pub(crate) fn pace(&mut self) -> Result<(), Refusal> {
         let Common {
-            daemon, room, tally, ..
+            daemon,
+            room,
+            tally,
+            ..
         } = self.common;
         if let Budget {
             accounts: Some(file),

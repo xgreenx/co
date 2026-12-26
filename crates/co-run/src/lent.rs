@@ -1,12 +1,24 @@
 //! A repository of `co`'s own that borrows a clone's objects.
 
-use std::ffi::OsString;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::Duration;
+use std::{
+    ffi::OsString,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    rc::Rc,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, Env, RunError, Sha};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+    Sha,
+};
 use tempfile::TempDir;
 
 /// An empty bare repository that borrows the objects of a clone. Git reads none of the clone's settings, attributes and
@@ -36,7 +48,10 @@ pub enum LentError {
 
 impl<'a> LentRepo<'a> {
     /// One that borrows nothing yet; git has `deadline` for each question.
-    pub fn empty(runner: &'a dyn CommandRunner, deadline: Duration) -> Result<LentRepo<'a>, LentError> {
+    pub fn empty(
+        runner: &'a dyn CommandRunner,
+        deadline: Duration,
+    ) -> Result<LentRepo<'a>, LentError> {
         let repo = LentRepo {
             runner,
             deadline,
@@ -59,10 +74,24 @@ impl<'a> LentRepo<'a> {
 
     /// The same one, borrowing from the clone whose top folder is `top`, and the clone's commit; none before its first.
     /// It lists the files of the clone's index, which git only reads.
-    pub fn borrows_of(&self, top: &Path) -> Result<(LentRepo<'a>, Option<Sha>), LentError> {
+    pub fn borrows_of(
+        &self,
+        top: &Path,
+    ) -> Result<(LentRepo<'a>, Option<Sha>), LentError> {
         let git = format!("--git-dir={}", top.join(".git").display());
-        let paths = ["--path-format=absolute", "--git-path", "index", "--git-path", "objects"];
-        let asked = [&[git.as_str(), "rev-parse"], &paths[..], &["--default", "HEAD"]].concat();
+        let paths = [
+            "--path-format=absolute",
+            "--git-path",
+            "index",
+            "--git-path",
+            "objects",
+        ];
+        let asked = [
+            &[git.as_str(), "rev-parse"],
+            &paths[..],
+            &["--default", "HEAD"],
+        ]
+        .concat();
         let done = self.asks(&asked, top, &[]);
         let done = self.runner.run(&done)?.checked()?;
         let told = String::from_utf8_lossy(&done.stdout).into_owned();
@@ -73,7 +102,8 @@ impl<'a> LentRepo<'a> {
         let head = told.next().map(str::parse).transpose();
         let head = head.map_err(|_| LentError::Untold)?;
         let mut repo = self.borrows(Path::new(objects));
-        repo.lent.push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
+        repo.lent
+            .push(("GIT_INDEX_FILE".into(), PathBuf::from(index).into()));
         Ok((repo, head))
     }
 
@@ -91,7 +121,12 @@ impl<'a> LentRepo<'a> {
 
     /// A question to git in `folder`, with the same switches wherever it is asked: it takes no variable of the caller's
     /// that git reads but `more`, fetches nothing, runs no hook and takes no replacement of an object.
-    fn asks(&self, words: &[&str], folder: &Path, more: &[(OsString, OsString)]) -> Command<'static> {
+    fn asks(
+        &self,
+        words: &[&str],
+        folder: &Path,
+        more: &[(OsString, OsString)],
+    ) -> Command<'static> {
         let mut env = Env::current().real().own_git();
         for (name, value) in [
             ("GIT_NO_LAZY_FETCH", "1"),

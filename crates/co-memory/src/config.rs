@@ -1,6 +1,9 @@
 //! `build/memory.toml`: where a member's note goes.
 
-use co_core::{Build, ConfigError};
+use co_core::{
+    Build,
+    ConfigError,
+};
 use serde::Deserialize;
 
 /// The table in the build folder.

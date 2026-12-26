@@ -1,17 +1,55 @@
 //! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
-use crate::index::FORM;
-use crate::{Answer, Asked, Index, Source, Traces};
-use co_core::{Command, CommandRunner, Env, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
+use crate::{
+    Answer,
+    Asked,
+    Index,
+    Source,
+    Traces,
+    index::FORM,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    IfThere as _,
+    PullRequestRef,
+    Refuses,
+    Replace as _,
+    Repo,
+    RunError,
+    Sha,
+};
 use co_sys::OwnFolder as _;
-use flate2::Compression;
-use flate2::read::GzDecoder;
-use flate2::write::GzEncoder;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
-use std::io::{self, BufReader, Read as _, Write as _};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use flate2::{
+    Compression,
+    read::GzDecoder,
+    write::GzEncoder,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
 /// How long an index of main stays: a branch may be as old.
 const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
@@ -116,8 +154,11 @@ impl Shelf {
         for one in kept.iter().rev() {
             bytes += one.bytes;
             let newest = bytes == one.bytes;
-            if !newest && (bytes > MOST || since.is_some_and(|since| one.written < since)) {
-                fs::remove_file(&one.path).if_there().map_err(failed(&one.path))?;
+            if !newest && (bytes > MOST || since.is_some_and(|since| one.written < since))
+            {
+                fs::remove_file(&one.path)
+                    .if_there()
+                    .map_err(failed(&one.path))?;
             }
         }
         Ok(())
@@ -145,7 +186,11 @@ impl Shelf {
     }
 
     /// What `asked` reaches, by the index of its head, else of its base or of the nearest commit before that has one.
-    pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, ShelfError> {
+    pub fn reaches(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Answer, ShelfError> {
         Ok(match self.nearest(asked, runner)? {
             Some(index) => Answer::Reaches(index.reaches(asked, runner)?),
             None => Answer::NoIndex {
@@ -155,12 +200,20 @@ impl Shelf {
     }
 
     /// Every way between what `asked` changes and the entry points, by the same index; none without one.
-    pub fn traces(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Traces>, ShelfError> {
+    pub fn traces(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Traces>, ShelfError> {
         let index = self.nearest(asked, runner)?;
         Ok(index.map(|index| index.traces(asked, runner)).transpose()?)
     }
 
-    fn nearest(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
+    fn nearest(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Index>, ShelfError> {
         for commit in [&asked.head, &asked.base] {
             if let Some(index) = self.read(commit)? {
                 return Ok(Some(index));
@@ -170,7 +223,11 @@ impl Shelf {
     }
 
     /// The index of the nearest commit before the base that has one.
-    fn before(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
+    fn before(
+        &self,
+        asked: &Asked<'_>,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Index>, ShelfError> {
         let kept = self.kept()?;
         if kept.is_empty() {
             return Ok(None);
@@ -229,7 +286,8 @@ impl Shelf {
                 .strip_suffix(&Shelf::ending())
                 .and_then(|commit| commit.parse::<Sha>().ok());
             if let Some(commit) = commit
-                && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
+                && let Some(about) =
+                    fs::metadata(&path).if_there().map_err(failed(&path))?
             {
                 let kept_one = Kept {
                     written: about.modified().map_err(failed(&path))?,
@@ -281,13 +339,17 @@ impl TraceShelf {
         let mut newest: Option<(SystemTime, PathBuf)> = None;
         for (name, path) in self.0.files()? {
             if name.ends_with(TRACES)
-                && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
+                && let Some(about) =
+                    fs::metadata(&path).if_there().map_err(failed(&path))?
             {
                 let written = about.modified().map_err(failed(&path))?;
                 newest = newest.max(Some((written, path)));
             }
         }
-        Ok(newest.map(|(_, path)| path.unpack(Traces::read)).transpose()?.flatten())
+        Ok(newest
+            .map(|(_, path)| path.unpack(Traces::read))
+            .transpose()?
+            .flatten())
     }
 
     fn path(&self, head: &Sha) -> PathBuf {
@@ -304,7 +366,10 @@ trait Packed {
     fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError>;
 
     /// What `read` reads there; none where there is no file.
-    fn unpack<T>(&self, read: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<Option<T>, ShelfError>;
+    fn unpack<T>(
+        &self,
+        read: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    ) -> Result<Option<T>, ShelfError>;
 }
 
 impl Packed for PathBuf {
@@ -327,10 +392,14 @@ impl Packed for PathBuf {
         })?;
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         let packed = packed.write_all(&bytes).and_then(|()| packed.finish());
-        self.replace_with(&packed.map_err(failed(self))?).map_err(failed(self))
+        self.replace_with(&packed.map_err(failed(self))?)
+            .map_err(failed(self))
     }
 
-    fn unpack<T>(&self, read: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<Option<T>, ShelfError> {
+    fn unpack<T>(
+        &self,
+        read: impl FnOnce(&[u8]) -> serde_json::Result<T>,
+    ) -> Result<Option<T>, ShelfError> {
         let Some(file) = File::open(self).if_there().map_err(failed(self))? else {
             return Ok(None);
         };
@@ -338,10 +407,12 @@ impl Packed for PathBuf {
         GzDecoder::new(BufReader::new(file))
             .read_to_end(&mut bytes)
             .map_err(failed(self))?;
-        read(&bytes).map(Some).map_err(|source| ShelfError::Garbled {
-            path: self.clone(),
-            source,
-        })
+        read(&bytes)
+            .map(Some)
+            .map_err(|source| ShelfError::Garbled {
+                path: self.clone(),
+                source,
+            })
     }
 }
 

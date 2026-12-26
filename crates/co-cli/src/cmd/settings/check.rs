@@ -1,34 +1,87 @@
 //! `co settings check`: all that is wrong in a checkout's settings and texts, as a list.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
 use clap::CommandFactory as _;
-use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
-use co_command::lock::LockFolder;
-use co_command::lock::rules::ToolRules;
-use co_core::company::Settings;
-use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
+use co_command::{
+    laid::{
+        Installed,
+        InstalledUnlike,
+        Laid,
+        Places,
+        Unlike,
+    },
+    lock::{
+        LockFolder,
+        rules::ToolRules,
+    },
+};
+use co_core::{
+    Build,
+    Config,
+    Env,
+    Home,
+    IfThere as _,
+    Refusal,
+    company::Settings,
+    pattern,
+};
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
-use co_web::{WebPage, sample};
+use co_web::{
+    WebPage,
+    sample,
+};
 use regex::Regex;
 
-use super::checkout::{Checkout, Tables as _, Within as _};
-use super::commands::Texts;
-use super::expected::{Expected, FILE};
-use super::staff::StaffRoll;
-use super::{SecretValue, Setting};
-use crate::Cli;
-use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::repaired::{FILE as SHELL, ShellToml};
-use crate::cmd::hook::settings::{Printed, Standings};
-use crate::cmd::update::beside::Folder;
-use crate::cmd::update::web::{WEB, Web};
+use super::{
+    SecretValue,
+    Setting,
+    checkout::{
+        Checkout,
+        Tables as _,
+        Within as _,
+    },
+    commands::Texts,
+    expected::{
+        Expected,
+        FILE,
+    },
+    staff::StaffRoll,
+};
+use crate::{
+    Cli,
+    cmd::{
+        hook::{
+            closed::SETTINGS,
+            repaired::{
+                FILE as SHELL,
+                ShellToml,
+            },
+            settings::{
+                Printed,
+                Standings,
+            },
+        },
+        update::{
+            beside::Folder,
+            web::{
+                WEB,
+                Web,
+            },
+        },
+    },
+};
 
 /// The company's own table, and the ones beside the settings that a program of co reads.
 const COMPANY: &str = "company.toml";
@@ -41,8 +94,9 @@ const DOCUMENTS: usize = 19_000;
 const RULE: usize = 420;
 
 /// A blank of a brief that nothing filled in; other words with a `$` are shell.
-static UNFILLED: LazyLock<Regex> =
-    pattern!(r"\$\{?(?:key|title|card|task|name|manager|reports|runs|pin|about|part|position|pr|lens)\b");
+static UNFILLED: LazyLock<Regex> = pattern!(
+    r"\$\{?(?:key|title|card|task|name|manager|reports|runs|pin|about|part|position|pr|lens)\b"
+);
 /// A document that a template names.
 static DOCUMENT: LazyLock<Regex> = pattern!(r"`(docs/[\w.-]+\.md)`");
 /// A step of the flow's table, and one of the short flow.
@@ -69,7 +123,12 @@ pub struct Found {
 impl Found {
     /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`,
     /// and the members it names are those of `staff`.
-    pub fn at(root: &Path, home: &Home, env: &Env, staff: &StaffRoll) -> Result<Found, Refusal> {
+    pub fn at(
+        root: &Path,
+        home: &Home,
+        env: &Env,
+        staff: &StaffRoll,
+    ) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -95,7 +154,9 @@ impl Found {
         match Checkout::of(&root, home, env) {
             Ok(checkout) => {
                 found.briefs(&checkout);
-                let unmet = expected.map(|expected| expected.unmet(&checkout)).unwrap_or_default();
+                let unmet = expected
+                    .map(|expected| expected.unmet(&checkout))
+                    .unwrap_or_default();
                 found.wrong.extend(unmet.iter().map(ToString::to_string));
             }
             Err(why) => found.wrong.push(why.to_string()),
@@ -107,11 +168,19 @@ impl Found {
     pub fn reads(build: &Build, paths: &[String]) -> bool {
         let texts = build.read::<Expected>(FILE).map(|expected| expected.texts);
         let texts = texts.unwrap_or_default();
-        let places = FOLDERS.into_iter().chain([SETTINGS]).chain(Laid::ALL.map(Laid::path));
-        let places: Vec<&Path> = places.chain(texts.iter().map(String::as_str)).map(Path::new).collect();
-        paths
-            .iter()
-            .any(|path| places.iter().any(|place| Path::new(path).starts_with(place)))
+        let places = FOLDERS
+            .into_iter()
+            .chain([SETTINGS])
+            .chain(Laid::ALL.map(Laid::path));
+        let places: Vec<&Path> = places
+            .chain(texts.iter().map(String::as_str))
+            .map(Path::new)
+            .collect();
+        paths.iter().any(|path| {
+            places
+                .iter()
+                .any(|place| Path::new(path).starts_with(place))
+        })
     }
 
     /// Each thing that is wrong.
@@ -132,8 +201,15 @@ impl Found {
 
     /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
     pub fn beyond(&self, before: &Found) -> Vec<&str> {
-        let had: BTreeSet<String> = before.wrong.iter().map(|fault| before.said(fault)).collect();
-        let new = self.wrong.iter().filter(|fault| !had.contains(&self.said(fault)));
+        let had: BTreeSet<String> = before
+            .wrong
+            .iter()
+            .map(|fault| before.said(fault))
+            .collect();
+        let new = self
+            .wrong
+            .iter()
+            .filter(|fault| !had.contains(&self.said(fault)));
         new.map(String::as_str).collect()
     }
 
@@ -154,24 +230,40 @@ impl Found {
     }
 
     /// Notes what `checked` says is wrong with `what`.
-    fn hold<T>(&mut self, what: &str, checked: Result<T, impl fmt::Display>) -> Option<T> {
-        checked.map_err(|e| self.wrong.push(format!("{what}: {e}"))).ok()
+    fn hold<T>(
+        &mut self,
+        what: &str,
+        checked: Result<T, impl fmt::Display>,
+    ) -> Option<T> {
+        checked
+            .map_err(|e| self.wrong.push(format!("{what}: {e}")))
+            .ok()
     }
 
     /// Each table reads, and none is there that nobody reads.
-    fn tables(&mut self, build: &Build, expected: Option<&Expected>) -> Result<(), Refusal> {
+    fn tables(
+        &mut self,
+        build: &Build,
+        expected: Option<&Expected>,
+    ) -> Result<(), Refusal> {
         for setting in Setting::ALL {
             self.hold(&format!("build/{setting}"), setting.read(build));
         }
         self.hold("build/roles.toml", build.seats());
-        let mut read: BTreeSet<&str> = Setting::ALL.map(Setting::file).into_iter().chain(TABLES).collect();
+        let mut read: BTreeSet<&str> = Setting::ALL
+            .map(Setting::file)
+            .into_iter()
+            .chain(TABLES)
+            .collect();
         for (table, reader) in expected.iter().flat_map(|expected| &expected.read_by) {
             match build.checkout().read_within(reader) {
                 Ok(text) if text.contains(table.as_str()) => {}
-                Ok(_) => self
+                Ok(_) => self.wrong.push(format!(
+                    "build/{FILE}: read-by: {reader} does not name {table}"
+                )),
+                Err(e) => self
                     .wrong
-                    .push(format!("build/{FILE}: read-by: {reader} does not name {table}")),
-                Err(e) => self.wrong.push(format!("build/{FILE}: read-by: {reader}: {e}")),
+                    .push(format!("build/{FILE}: read-by: {reader}: {e}")),
             }
             read.insert(table);
         }
@@ -197,13 +289,17 @@ impl Found {
             ));
             return;
         };
-        let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
+        let limits = build
+            .limits()
+            .map(|limits| limits.limits)
+            .unwrap_or_default();
         let gone = limits
             .iter()
             .map(|limit| limit.member.as_str())
             .filter(|name| !now.contains(*name) && left.contains(*name));
-        self.told
-            .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
+        self.told.extend(
+            gone.map(|name| format!("build/limits.toml: {name} has left the staff")),
+        );
         self.strangers = staff.strangers(build, expected).unwrap_or_default();
         self.told.extend(self.strangers.iter().cloned());
         // A table that does not read is told where the tables are.
@@ -227,30 +323,46 @@ impl Found {
     fn company(&mut self, root: &Path, build: &Build, env: &Env) {
         let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
         let text = self.hold(&what, fs::read_to_string(&file));
-        let Some(company) = text.and_then(|text| self.hold(&what, Settings::read(&file, &text))) else {
+        let Some(company) =
+            text.and_then(|text| self.hold(&what, Settings::read(&file, &text)))
+        else {
             return;
         };
         // Settings that do not load are told where the lines are asked.
         if let Ok(config) = Config::load(build) {
-            self.hold(&what, SecretValue::none_in(&company.claude_env, &config.approvals));
+            self.hold(
+                &what,
+                SecretValue::none_in(&company.claude_env, &config.approvals),
+            );
         }
         if let Some(places) = self.hold(&what, Places::of(&company)) {
             self.laid(root, &places, env);
         }
         let text = self.hold(SETTINGS, fs::read_to_string(root.join(SETTINGS)));
-        let hooks = text.and_then(|text| self.hold(SETTINGS, serde_json::from_str::<Standings>(&text)));
+        let hooks = text.and_then(|text| {
+            self.hold(SETTINGS, serde_json::from_str::<Standings>(&text))
+        });
         let Some(hooks) = hooks else { return };
         if hooks.off {
             self.wrong
                 .push(format!("{SETTINGS}: `disableAllHooks` turns each hook off"));
         }
         let (printed, stand) = (Printed::of(&company.checkout), hooks.all());
-        let missing = printed.iter().filter(|own| !stand.iter().any(|hook| own.is(hook)));
-        self.wrong
-            .extend(missing.map(|own| format!("{SETTINGS}: no hook as `co hook settings` prints it: {}", own.hook)));
-        let own = stand.iter().filter(|hook| !printed.iter().any(|own| own.is(hook)));
-        self.told
-            .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
+        let missing = printed
+            .iter()
+            .filter(|own| !stand.iter().any(|hook| own.is(hook)));
+        self.wrong.extend(missing.map(|own| {
+            format!(
+                "{SETTINGS}: no hook as `co hook settings` prints it: {}",
+                own.hook
+            )
+        }));
+        let own = stand
+            .iter()
+            .filter(|hook| !printed.iter().any(|own| own.is(hook)));
+        self.told.extend(
+            own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")),
+        );
     }
 
     /// The fault of `laid`, a file that co lays, where another text stands there.
@@ -271,7 +383,9 @@ impl Found {
             match laid.unlike(root, places) {
                 Ok(None) => {}
                 Ok(Some(Unlike::Differs)) => self.wrong.push(Found::differs(laid.path())),
-                Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
+                Ok(Some(unlike)) => self
+                    .wrong
+                    .push(format!("{laid}: {unlike}; `co settings lay` lays it")),
                 Err(e) => self.wrong.push(format!("{laid}: {e}")),
             }
         }
@@ -293,10 +407,12 @@ impl Found {
             let path = hooks.path(hook.name());
             match hook.unlike(&hooks, places) {
                 Ok(None) => {}
-                Ok(Some(InstalledUnlike::Laid(Unlike::Differs))) => self.told.push(format!(
-                    "{}: an older text of co's; `co update` lays the new one",
-                    path.display()
-                )),
+                Ok(Some(InstalledUnlike::Laid(Unlike::Differs))) => {
+                    self.told.push(format!(
+                        "{}: an older text of co's; `co update` lays the new one",
+                        path.display()
+                    ))
+                }
                 Ok(Some(unlike)) => self.wrong.push(format!(
                     "{}: {unlike}; `co settings lay --hooks` lays co's",
                     path.display()
@@ -332,7 +448,8 @@ impl Found {
         });
         match compared {
             Ok((unlike, said, idle, gone)) => {
-                self.wrong.extend(gone.iter().map(|gone| format!("the lock: {gone}")));
+                self.wrong
+                    .extend(gone.iter().map(|gone| format!("the lock: {gone}")));
                 self.told.extend(idle.map(|idle| idle.to_string()));
                 self.told.extend(unlike.iter().map(|part| {
                     format!(
@@ -359,9 +476,9 @@ impl Found {
         }
         let missing = Texts::missing(root, places);
         self.wrong.extend(
-            missing
-                .iter()
-                .map(|place| format!("build/{FILE}: texts: {place} is not in the checkout")),
+            missing.iter().map(|place| {
+                format!("build/{FILE}: texts: {place} is not in the checkout")
+            }),
         );
         let unknown = Texts::of(root, places).unknown(&cli);
         self.wrong.extend(unknown.iter().map(ToString::to_string));
@@ -382,8 +499,13 @@ impl Found {
 
         let mut documents = BTreeSet::new();
         for template in ["agent.md", "contractor.md"] {
-            let text = fs::read_to_string(build.path().join("templates").join(template)).unwrap_or_default();
-            documents.extend(DOCUMENT.captures_iter(&text).map(|found| found[1].to_owned()));
+            let text = fs::read_to_string(build.path().join("templates").join(template))
+                .unwrap_or_default();
+            documents.extend(
+                DOCUMENT
+                    .captures_iter(&text)
+                    .map(|found| found[1].to_owned()),
+            );
         }
         let mut size = 0;
         for document in documents {
@@ -392,24 +514,46 @@ impl Found {
                 .map_or(0, |text| text.len());
         }
         if size >= DOCUMENTS {
-            let why = format!("the documents it points at have {size} bytes together, and {DOCUMENTS} are too many");
+            let why = format!(
+                "the documents it points at have {size} bytes together, and {DOCUMENTS} are too many"
+            );
             self.wrong.push(format!("build/templates/agent.md: {why}"));
         }
-        self.same(root, ["docs/flow.md", "docs/flow-steps.md"], [&STEP, &SHORT_STEP]);
-        self.same(root, ["docs/decisions.md", "docs/rules.md"], [&DECISION, &DECISION]);
+        self.same(
+            root,
+            ["docs/flow.md", "docs/flow-steps.md"],
+            [&STEP, &SHORT_STEP],
+        );
+        self.same(
+            root,
+            ["docs/decisions.md", "docs/rules.md"],
+            [&DECISION, &DECISION],
+        );
         let rules = fs::read_to_string(root.join("docs/rules.md")).unwrap_or_default();
-        let long = DECISION.captures_iter(&rules).filter(|rule| rule[0].len() >= RULE);
-        self.wrong
-            .extend(long.map(|rule| format!("docs/rules.md: {} has {RULE} bytes or more", &rule[1])));
+        let long = DECISION
+            .captures_iter(&rules)
+            .filter(|rule| rule[0].len() >= RULE);
+        self.wrong.extend(
+            long.map(|rule| {
+                format!("docs/rules.md: {} has {RULE} bytes or more", &rule[1])
+            }),
+        );
     }
 
     /// The `short` text has what the `long` one has, in its order. A company with neither has nothing to hold.
-    fn same(&mut self, root: &Path, [long, short]: [&str; 2], [in_long, in_short]: [&Regex; 2]) {
+    fn same(
+        &mut self,
+        root: &Path,
+        [long, short]: [&str; 2],
+        [in_long, in_short]: [&Regex; 2],
+    ) {
         if !root.join(long).is_file() && !root.join(short).is_file() {
             return;
         }
         let mut each = |file: &str, pattern: &Regex| -> Vec<String> {
-            let text = self.hold(file, fs::read_to_string(root.join(file))).unwrap_or_default();
+            let text = self
+                .hold(file, fs::read_to_string(root.join(file)))
+                .unwrap_or_default();
             let found = pattern.captures_iter(&text);
             found
                 .map(|found| {
@@ -438,7 +582,8 @@ impl Found {
             } else {
                 odd.join(", ")
             };
-            self.wrong.push(format!("{short}: it differs from {long} in {what}"));
+            self.wrong
+                .push(format!("{short}: it differs from {long} in {what}"));
         }
     }
 
@@ -452,13 +597,24 @@ impl Found {
                 briefs.push((format!("the brief of {}", role.key), checkout.brief(role)));
             }
             if catalog.reviewer(&role.key).is_ok() {
-                briefs.push((format!("the review brief of {}", role.key), checkout.review(role)));
+                briefs.push((
+                    format!("the review brief of {}", role.key),
+                    checkout.review(role),
+                ));
             }
             for (name, brief) in briefs {
-                let Some(text) = self.hold(&name, brief) else { continue };
-                let blanks: BTreeSet<&str> = UNFILLED.find_iter(&text).map(|blank| blank.as_str()).collect();
-                self.wrong
-                    .extend(blanks.iter().map(|blank| format!("{name}: nothing fills {blank}")));
+                let Some(text) = self.hold(&name, brief) else {
+                    continue
+                };
+                let blanks: BTreeSet<&str> = UNFILLED
+                    .find_iter(&text)
+                    .map(|blank| blank.as_str())
+                    .collect();
+                self.wrong.extend(
+                    blanks
+                        .iter()
+                        .map(|blank| format!("{name}: nothing fills {blank}")),
+                );
             }
         }
     }
@@ -483,7 +639,8 @@ impl Found {
     /// How many answers of the page's samples this program gives.
     fn compared(web: Web, env: &Env) -> Result<usize, String> {
         let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let (fetched, page) = (folder.path().join("page.git"), folder.path().join("page"));
+        let (fetched, page) =
+            (folder.path().join("page.git"), folder.path().join("page"));
         fs::create_dir(&fetched).map_err(|e| e.to_string())?;
         let files = Folder::of_page(&web.into(), &fetched, env)?;
         files.stage(&page).map_err(|e| e.to_string())?;

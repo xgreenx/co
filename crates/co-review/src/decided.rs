@@ -1,24 +1,66 @@
 //! The owner's decisions where a member meets them: the counts in its brief, the task's page, and the board's count.
 
-use std::collections::BTreeMap;
-use std::fmt;
-
-use co_core::company::OWNER;
-use co_core::{
-    ARCHITECT, At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
+use std::{
+    collections::BTreeMap,
+    fmt,
 };
-use co_ledger::Projects;
-use co_ledger::decisions::{Decision, Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
-use co_store::called::called;
-use co_store::log::LogRow as _;
-use co_store::store::{ReadStore, Write};
-use co_store::task::{Task, Tasks};
-use jiff::Timestamp;
-use jiff::civil::Date;
-use jiff::tz::TimeZone;
 
-use crate::company::{Company, CompanyError};
-use crate::state::LastVerdict;
+use co_core::{
+    ARCHITECT,
+    At,
+    DecisionId,
+    PullRequestRef,
+    PushRef,
+    Refusal,
+    Repo,
+    SECURITY_AUDITOR,
+    Sha,
+    ShortSha as _,
+    Verdict,
+    company::OWNER,
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Decision,
+        Held,
+        Hold,
+        Holding,
+        Ledger,
+        Level,
+        Line,
+        Moment,
+        Over,
+        PAGE,
+        Reach,
+        RowName,
+    },
+};
+use co_store::{
+    called::called,
+    log::LogRow as _,
+    store::{
+        ReadStore,
+        Write,
+    },
+    task::{
+        Task,
+        Tasks,
+    },
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+    tz::TimeZone,
+};
+
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    state::LastVerdict,
+};
 
 /// The day of `now`, as every end of a decision is held against it.
 fn day(now: Timestamp) -> Date {
@@ -95,7 +137,11 @@ impl Act<'_> {
     }
 
     /// The decision `id` of `ledger`; refused where nobody recorded it.
-    fn recorded<'l>(&self, ledger: &'l Ledger, id: DecisionId) -> Result<&'l Decision, Refusal> {
+    fn recorded<'l>(
+        &self,
+        ledger: &'l Ledger,
+        id: DecisionId,
+    ) -> Result<&'l Decision, Refusal> {
         ledger
             .recorded(id)
             .ok_or_else(|| self.refused(id, "nobody recorded it"))
@@ -105,14 +151,24 @@ impl Act<'_> {
 /// The owner's decisions as a store holds them.
 pub trait Holdings {
     /// How many decisions of its own hold in each open task that has one.
-    fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError>;
+    fn holding_counts(
+        &self,
+        projects: &Projects,
+    ) -> Result<BTreeMap<String, usize>, CompanyError>;
 
     /// What holds for the whole of `task`.
-    fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError>;
+    fn whole_task(
+        &self,
+        task: &Task,
+        projects: &Projects,
+    ) -> Result<WholeTask, CompanyError>;
 }
 
 impl Holdings for ReadStore {
-    fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
+    fn holding_counts(
+        &self,
+        projects: &Projects,
+    ) -> Result<BTreeMap<String, usize>, CompanyError> {
         let ledger = Ledger::of(self)?;
         let moment = Moment::at(self, day(self.now()));
         let listing = self.tasks()?;
@@ -126,10 +182,18 @@ impl Holdings for ReadStore {
         Ok(counts)
     }
 
-    fn whole_task(&self, task: &Task, projects: &Projects) -> Result<WholeTask, CompanyError> {
+    fn whole_task(
+        &self,
+        task: &Task,
+        projects: &Projects,
+    ) -> Result<WholeTask, CompanyError> {
         let ledger = Ledger::of(self)?;
-        let moment = Moment::at(self, day(self.now())).knowing([(task.id.clone(), task.open())]);
-        Ok(WholeTask::of(task, &ledger.holding(task, projects, &moment)))
+        let moment =
+            Moment::at(self, day(self.now())).knowing([(task.id.clone(), task.open())]);
+        Ok(WholeTask::of(
+            task,
+            &ledger.holding(task, projects, &moment),
+        ))
     }
 }
 
@@ -138,7 +202,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// task no decision touches gets none, and a decision log that does not read leaves
     /// the page as it stands: the write
     /// matters more.
-    pub fn print_decisions(&self, write: &mut Write<'_>, task_id: &str) -> Result<(), CompanyError> {
+    pub fn print_decisions(
+        &self,
+        write: &mut Write<'_>,
+        task_id: &str,
+    ) -> Result<(), CompanyError> {
         let ledger: Ledger = match Line::log_text(write)?.parse() {
             Ok(ledger) => ledger,
             Err(error) => {
@@ -194,8 +262,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let store = self.store.as_ref();
         let projects = Projects::of(self.build)?;
-        let holding = ledger.holding(task, &projects, &Moment::at(store, day(store.now())));
-        let line = |held: &Held<'_>| format!("- {}: {}\n", held.decision.id, held.decision.settles);
+        let holding =
+            ledger.holding(task, &projects, &Moment::at(store, day(store.now())));
+        let line = |held: &Held<'_>| {
+            format!("- {}: {}\n", held.decision.id, held.decision.settles)
+        };
         let mut lines: String = holding.for_rows(rows).map(line).collect();
         for (level, count) in holding.wider_counts() {
             let here = match level {
@@ -210,7 +281,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     lines += &format!("- {}\n", Counted { level, count });
                 }
                 true => {
-                    let own = holding.wider.iter().filter(|held| held.reach.level() == level);
+                    let own = holding
+                        .wider
+                        .iter()
+                        .filter(|held| held.reach.level() == level);
                     lines.extend(own.map(line));
                 }
             }
@@ -291,16 +365,24 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         .map_err(|why| act.refused(decision.id, why))?;
         let reached = match (decision.reach.as_ref().map(Reach::level), act) {
-            (Some(Level::Task { task, .. }), Act::Merge(pr)) => store.load(task.as_str())?.prs.contains_key(*pr),
-            (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => of.as_str() == *task,
+            (Some(Level::Task { task, .. }), Act::Merge(pr)) => {
+                store.load(task.as_str())?.prs.contains_key(*pr)
+            }
+            (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => {
+                of.as_str() == *task
+            }
             (Some(Level::Repository(repo)), _) => repo == act.repo(),
-            (Some(Level::Project(name)), _) => Projects::of(self.build)?.of_repo(act.repo()).any(|of| of == name),
+            (Some(Level::Project(name)), _) => Projects::of(self.build)?
+                .of_repo(act.repo())
+                .any(|of| of == name),
             (Some(Level::Company), _) => true,
             (None, _) => false,
         };
         match reached {
             true => Ok(()),
-            false => Err(act.refused(decision.id, "it holds for something else").into()),
+            false => Err(act
+                .refused(decision.id, "it holds for something else")
+                .into()),
         }
     }
 
@@ -308,10 +390,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// change, lets `sha` of it through: an approve by an architect and one by a security auditor, neither its author, each
     /// there and naming `id`. Both say that its words cover what the change does. A company without one of the two roles
     /// asks the other alone. None where nothing is lacking.
-    pub(crate) fn uncovered(&self, reviews: &[LastVerdict], sha: &Sha, id: DecisionId) -> Option<String> {
+    pub(crate) fn uncovered(
+        &self,
+        reviews: &[LastVerdict],
+        sha: &Sha,
+        id: DecisionId,
+    ) -> Option<String> {
         let unnamed = |role: &str| {
-            let given = reviews.iter().filter(|given| !given.beside && given.role == role);
-            let lacks: Option<Vec<String>> = given.map(|given| given.lacks_name(sha, id)).collect();
+            let given = reviews
+                .iter()
+                .filter(|given| !given.beside && given.role == role);
+            let lacks: Option<Vec<String>> =
+                given.map(|given| given.lacks_name(sha, id)).collect();
             let says = match lacks?.join(", ") {
                 nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
                 says => says,
@@ -392,7 +482,9 @@ impl WholeTask {
         let whole = holding.for_rows(&[]).map(|held| held.decision);
         WholeTask {
             task: task.id.clone(),
-            decided: whole.map(|decision| (decision.id, decision.settles.clone())).collect(),
+            decided: whole
+                .map(|decision| (decision.id, decision.settles.clone()))
+                .collect(),
         }
     }
 
@@ -405,7 +497,10 @@ impl WholeTask {
     }
 
     fn lines(&self) -> String {
-        let lines = self.decided.iter().map(|(id, settles)| format!("  {id}: {settles}\n"));
+        let lines = self
+            .decided
+            .iter()
+            .map(|(id, settles)| format!("  {id}: {settles}\n"));
         lines.collect()
     }
 }
@@ -416,7 +511,9 @@ impl fmt::Display for WholeTask {
         let WholeTask { task, decided } = self;
         match decided.len() {
             0 => Ok(()),
-            1..=WholeTask::LISTED => write!(f, "{OWNER} decided for all of {task}:\n{}", self.lines()),
+            1..=WholeTask::LISTED => {
+                write!(f, "{OWNER} decided for all of {task}:\n{}", self.lines())
+            }
             many => writeln!(
                 f,
                 "{OWNER} decided {many} things for all of {task}: `co decision list {task}` prints them."
@@ -455,7 +552,10 @@ impl fmt::Display for Wider<'_, '_> {
         let wider = self.0.wider_counts().into_iter();
         parts.extend(wider.map(|(level, count)| Counted { level, count }.to_string()));
         if self.0.unsorted > 0 {
-            parts.push(format!("{} not sorted yet (`co recall` finds them)", self.0.unsorted));
+            parts.push(format!(
+                "{} not sorted yet (`co recall` finds them)",
+                self.0.unsorted
+            ));
         }
         if parts.is_empty() {
             return Ok(());

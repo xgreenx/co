@@ -1,8 +1,16 @@
 //! Lines of the orders' log, as the program writes them.
 
 use co_core::At;
-use co_store::order::{Base, Change, SetRow, Stamp, Subtask};
-use co_store::store::Store;
+use co_store::{
+    order::{
+        Base,
+        Change,
+        SetRow,
+        Stamp,
+        Subtask,
+    },
+    store::Store,
+};
 
 /// The orders by which work is offered, each written by the manager's session at the store's time.
 pub trait Orders {
@@ -34,7 +42,10 @@ impl Orders for Store {
     }
 
     fn order_tasks(&self, tasks: &[&str]) {
-        let keys = tasks.iter().map(|task| task.parse().expect("a task's id")).collect();
+        let keys = tasks
+            .iter()
+            .map(|task| task.parse().expect("a task's id"))
+            .collect();
         self.order(|written| Change::Tasks { written, keys });
     }
 

@@ -1,14 +1,26 @@
 //! `build/harness.toml`: each harness member's work folder, the skills a member gets, each vendor's CLI, and the fact
 //! store a summon's memories come from.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, ConfigError as BuildError, MemberName};
+use co_core::{
+    Build,
+    ConfigError as BuildError,
+    MemberName,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::{Install, Vendor};
+use crate::{
+    Install,
+    Vendor,
+};
 
 /// The harness config's file in the build folder.
 pub const FILE: &str = "harness.toml";
@@ -86,11 +98,18 @@ impl HarnessToml {
 
     /// The member's row.
     pub fn member(&self, name: &MemberName) -> Result<&MemberRow, ConfigError> {
-        self.member.get(name).ok_or_else(|| ConfigError::NoMember(name.clone()))
+        self.member
+            .get(name)
+            .ok_or_else(|| ConfigError::NoMember(name.clone()))
     }
 
     /// The vendor's CLI under `home`, with the launcher's `folder`.
-    pub fn install(&self, vendor: Vendor, home: &Path, folder: PathBuf) -> Result<Install, ConfigError> {
+    pub fn install(
+        &self,
+        vendor: Vendor,
+        home: &Path,
+        folder: PathBuf,
+    ) -> Result<Install, ConfigError> {
         let row = self
             .launcher
             .adapter

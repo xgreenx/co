@@ -1,17 +1,59 @@
 //! The daemon's `update.failed` route, which tells the managers what stopped an update.
 
-use crate::cmd::update::{BUILDS, Failed, FailedRoute, Told};
-use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER, Whole as _};
-use co_messages::members::Staff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::send::{Secrets, Sending};
-use std::fs::{self, File};
-use std::io::{self, Read as _, Seek as _, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use crate::cmd::update::{
+    BUILDS,
+    Failed,
+    FailedRoute,
+    Told,
+};
+use co_core::{
+    At,
+    Clock,
+    Home,
+    IfThere as _,
+    MANAGER,
+    Refusal,
+    Replace as _,
+    WATCHER,
+    Whole as _,
+    daemon::Serves,
+};
+use co_messages::{
+    members::Staff,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    send::{
+        Secrets,
+        Sending,
+    },
+};
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read as _,
+        Seek as _,
+        SeekFrom,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
 /// How many of the update log's last lines the managers' message carries.
 const TAIL: usize = 10;
@@ -59,7 +101,11 @@ impl Managers {
         }
         let at: At = self.clock.now().into();
         let to = self.staff.reach()?.directory.resolve(MANAGER)?;
-        let text = format!("{failed}\n\nThe last lines of {}:\n{}", self.log.display(), self.tail());
+        let text = format!(
+            "{failed}\n\nThe last lines of {}:\n{}",
+            self.log.display(),
+            self.tail()
+        );
         let staged = |mailroom: &Mailroom| {
             let sent = Sent {
                 id: mailroom.next_id(),
@@ -83,9 +129,9 @@ impl Managers {
             };
             Ok::<_, Refusal>((vec![Record::Sent(sent)], ()))
         };
-        self.room
-            .append(staged, |_, ()| ())
-            .map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
+        self.room.append(staged, |_, ()| ()).map_err(|e| {
+            e.or(|e| Refusal::new(format!("the message did not log: {e}")))
+        })?;
         *last = Some(failed.clone());
         if let Err(e) = self.keep(failed) {
             tracing::warn!(

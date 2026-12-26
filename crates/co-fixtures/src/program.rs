@@ -1,10 +1,23 @@
 //! `Program`: a program a test puts at a path and runs.
 
-use std::fs::{self, File, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::{
+    fs::{
+        self,
+        File,
+        Permissions,
+    },
+    io::{
+        self,
+        Write,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::Path,
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+};
 
 /// Puts an executable program at this path, a new file a process of its own writes. A file the test itself opens for
 /// writing, even earlier at this path, goes to every child another of its threads forks meanwhile, and Linux runs no
@@ -66,7 +79,9 @@ impl Writer {
     fn end(mut self) -> io::Result<()> {
         let ended = self.0.wait()?;
         if !ended.success() {
-            return Err(io::Error::other(format!("a test's program was not written: {ended}")));
+            return Err(io::Error::other(format!(
+                "a test's program was not written: {ended}"
+            )));
         }
         Ok(())
     }

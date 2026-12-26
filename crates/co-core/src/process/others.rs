@@ -1,9 +1,17 @@
 //! Git over a clone that others write: it reads their files, and nothing that their settings name starts.
 
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    path::Path,
+    time::Duration,
+};
 
-use super::{Command, CommandRunner, Done, Env, RunError};
+use super::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+};
 
 /// The program that starts another in a sandbox; macOS alone has it.
 pub const SANDBOX: &str = "/usr/bin/sandbox-exec";
@@ -36,8 +44,16 @@ pub struct OthersClone<'a> {
 
 impl<'a> OthersClone<'a> {
     /// The one whose top folder is `top`. `deadline` is how long git has for each question about it.
-    pub fn at(top: &'a Path, runner: &'a dyn CommandRunner, deadline: Duration) -> OthersClone<'a> {
-        OthersClone { top, runner, deadline }
+    pub fn at(
+        top: &'a Path,
+        runner: &'a dyn CommandRunner,
+        deadline: Duration,
+    ) -> OthersClone<'a> {
+        OthersClone {
+            top,
+            runner,
+            deadline,
+        }
     }
 
     /// What git answers to `args`, which only read. It asks the clone at this very folder, never one around it, takes
@@ -59,7 +75,11 @@ impl<'a> OthersClone<'a> {
         }
         let git = env.real_tool("git", self.top);
         // The sandbox knows a program by its path without links.
-        let git = git.canonicalize().unwrap_or(git).to_string_lossy().into_owned();
+        let git = git
+            .canonicalize()
+            .unwrap_or(git)
+            .to_string_lossy()
+            .into_owned();
         let param = format!("GIT={git}");
         let lead = [SANDBOX, "-D", &param, "-p", PROFILE, &git];
         let argv = [&lead[..], &UNLED, args].concat();

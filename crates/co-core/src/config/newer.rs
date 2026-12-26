@@ -1,13 +1,25 @@
 //! Keys that a settings file has ready for a later version of co: an older one leaves them out and tells of each.
 
-use std::fmt::{self, Display, Formatter};
-use std::sync::OnceLock;
+use std::{
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    sync::OnceLock,
+};
 
 use jiff::Timestamp;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use toml::de::Error as TomlError;
-use toml::{Table, Value};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
+use toml::{
+    Table,
+    Value,
+    de::Error as TomlError,
+};
 
 use super::ConfigError;
 
@@ -33,8 +45,9 @@ impl Leaves {
     /// What the file `name` allows. One that isn't named here allows nothing.
     fn of(name: &str) -> Leaves {
         match name {
-            "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml" | "fresh.toml" | "issues.toml"
-            | "outside.toml" | "questions.toml" | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml"
+            "alerts.toml" | "asks.toml" | "budget.toml" | "deploys.toml"
+            | "fresh.toml" | "issues.toml" | "outside.toml" | "questions.toml"
+            | "reader.toml" | "recall.toml" | "reviews.toml" | "scopes.toml"
             | "times.toml" | "triggers.toml" => Leaves::Any,
             super::ROUTING | "shell.toml" => Leaves::Switches,
             _ => Leaves::Nothing,
@@ -46,10 +59,14 @@ impl Leaves {
 #[derive(Debug, thiserror::Error)]
 pub enum NewerError {
     /// A file in which a missing key could open something.
-    #[error("no key of this file waits for a later version, for without it something could stand open")]
+    #[error(
+        "no key of this file waits for a later version, for without it something could stand open"
+    )]
     Closed,
     /// A key inside a file of which only switches may wait.
-    #[error("{0:?} is no switch at the top of the file, and nothing else of this file waits for a later version")]
+    #[error(
+        "{0:?} is no switch at the top of the file, and nothing else of this file waits for a later version"
+    )]
     NoSwitch(String),
     /// A path that leads to no key.
     #[error("{0:?} names no key of this file")]
@@ -99,7 +116,9 @@ pub struct SettingsReader {
 impl SettingsReader {
     /// This program: the newest, unless [`SettingsReader::serve`] named it.
     pub fn here() -> SettingsReader {
-        HERE.get().copied().unwrap_or(SettingsReader { built_from: None })
+        HERE.get()
+            .copied()
+            .unwrap_or(SettingsReader { built_from: None })
     }
 
     /// Names this as the version of the program that runs; one named before stays.
@@ -108,7 +127,11 @@ impl SettingsReader {
     }
 
     /// `text`, the build file `name`, as a `T`, and its keys for a later version.
-    pub fn read<T: DeserializeOwned>(self, name: &str, text: &str) -> Result<(T, Waiting), ConfigError> {
+    pub fn read<T: DeserializeOwned>(
+        self,
+        name: &str,
+        text: &str,
+    ) -> Result<(T, Waiting), ConfigError> {
         let toml = |source: TomlError| ConfigError::Toml {
             name: name.to_owned(),
             source: Box::new(source),
@@ -151,7 +174,12 @@ impl SettingsReader {
     }
 
     /// Takes the keys out of `file` that this version is too old for.
-    fn pass(self, name: &str, file: &mut Table, newer: Table) -> Result<Waiting, NewerError> {
+    fn pass(
+        self,
+        name: &str,
+        file: &mut Table,
+        newer: Table,
+    ) -> Result<Waiting, NewerError> {
         let leaves = Leaves::of(name);
         if leaves == Leaves::Nothing {
             return Err(NewerError::Closed);
@@ -161,7 +189,9 @@ impl SettingsReader {
             if leaves == Leaves::Switches && !file.get(&key).is_some_and(Value::is_bool) {
                 return Err(NewerError::NoSwitch(key));
             }
-            let since = time.as_datetime().and_then(|time| time.to_string().parse().ok());
+            let since = time
+                .as_datetime()
+                .and_then(|time| time.to_string().parse().ok());
             let Some(since) = since else {
                 return Err(NewerError::NoTime(key, time.to_string()));
             };

@@ -1,19 +1,34 @@
 //! What two commits differ by, told from the daemon's own copies of the repositories. GitHub's compare lists at most 300
 //! files, leaves out long patches and takes from an hourly limit.
 
-use std::collections::HashMap;
-use std::fmt::Debug;
-use std::path::Path;
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    fmt::Debug,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+        RwLock,
+    },
+    time::Duration,
+};
 
-use co_core::{Repo, Sha, Whole as _};
+use co_core::{
+    Repo,
+    Sha,
+    Whole as _,
+};
 
 use super::Entered as _;
-use crate::github::Result;
-use crate::github::error::GitHubError;
-use crate::github::mirror::{Mirror, Mirrors};
-use crate::github::pull_request::Compare;
+use crate::github::{
+    Result,
+    error::GitHubError,
+    mirror::{
+        Mirror,
+        Mirrors,
+    },
+    pull_request::Compare,
+};
 
 /// How long a fetch may take: whoever compares in that repository waits for it.
 const FETCH: Duration = Duration::from_secs(60);
@@ -72,7 +87,12 @@ impl Copies {
 
     /// What `tell` says of the commits `of` in the copy of `repo`, which fetches them once where `tell` finds one
     /// lacking.
-    fn told<T>(&self, repo: &Repo, of: [&Sha; 2], tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>) -> Result<T> {
+    fn told<T>(
+        &self,
+        repo: &Repo,
+        of: [&Sha; 2],
+        tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
+    ) -> Result<T> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
         let copy = self.mirrors.of(repo).within(FETCH);
         let reading = turn.read().whole();

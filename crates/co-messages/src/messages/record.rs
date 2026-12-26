@@ -3,26 +3,66 @@
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::iter;
-use std::ops::Not;
-use std::str::FromStr;
+use std::{
+    collections::BTreeSet,
+    fmt,
+    iter,
+    ops::Not,
+    str::FromStr,
+};
 
-use co_core::details::{Details, Say};
-use co_core::{At, Lenient, OneLine as _, PullRequestRef, Refuses, RunRef, Sha, StoreJson, TooLong, WordId};
-use co_github::{Act, Before, RunStand, Seen};
-use co_store::{Need, Stands};
-use jiff::Timestamp;
-use jiff::civil::Date;
-use serde::{Deserialize, Deserializer, Serialize};
+use co_core::{
+    At,
+    Lenient,
+    OneLine as _,
+    PullRequestRef,
+    Refuses,
+    RunRef,
+    Sha,
+    StoreJson,
+    TooLong,
+    WordId,
+    details::{
+        Details,
+        Say,
+    },
+};
+use co_github::{
+    Act,
+    Before,
+    RunStand,
+    Seen,
+};
+use co_store::{
+    Need,
+    Stands,
+};
+use jiff::{
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::files::Attached;
-use crate::messages::lists::ListLine;
-use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
-use crate::messages::shown::DecisionsShown;
-use crate::messages::taken::Taken;
+use crate::{
+    files::Attached,
+    messages::{
+        lists::ListLine,
+        questions::{
+            self,
+            Asked,
+            Ended,
+            Passed,
+            PutToOwner,
+        },
+        shown::DecisionsShown,
+        taken::Taken,
+    },
+};
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -338,7 +378,9 @@ impl From<Parked> for Record {
     fn from(parked: Parked) -> Record {
         match parked.until {
             Until::Need(_) => Record::ParkedNeed(parked),
-            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => Record::Parked(parked),
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => {
+                Record::Parked(parked)
+            }
         }
     }
 }
@@ -424,7 +466,8 @@ impl What {
     pub const OPENS: &str = "What:";
 
     /// A line that says it, for an author who left it out.
-    pub const EXAMPLE: &str = "What: People with a long name can use the links, which refused them until now.";
+    pub const EXAMPLE: &str =
+        "What: People with a long name can use the links, which refused them until now.";
 
     /// The first sentence behind [`What::OPENS`], read on to the next empty line or list mark; none where no line opens
     /// with it or nothing follows it there. None either for a sentence with a link, which the owner reads below it, and for
@@ -432,17 +475,28 @@ impl What {
     pub fn said(text: &str) -> Option<What> {
         let mut lines = text.lines().map(|line| line.replace("**", ""));
         let first = lines.find_map(|line| {
-            let line = line.trim_start_matches(['-', '*', ' ']).strip_prefix(What::OPENS)?;
+            let line = line
+                .trim_start_matches(['-', '*', ' '])
+                .strip_prefix(What::OPENS)?;
             Some(line.trim().to_owned())
         })?;
         let more = lines.map(|line| line.trim().to_owned());
-        let more = more.take_while(|line| !line.is_empty() && !line.starts_with("- ") && !line.starts_with("* "));
-        let whole = iter::once(first).chain(more).collect::<Vec<String>>().join(" ");
+        let more = more.take_while(|line| {
+            !line.is_empty() && !line.starts_with("- ") && !line.starts_with("* ")
+        });
+        let whole = iter::once(first)
+            .chain(more)
+            .collect::<Vec<String>>()
+            .join(" ");
         let whole = whole.trim();
-        let ends = [". ", "! ", "? "].iter().filter_map(|end| whole.find(end)).min();
+        let ends = [". ", "! ", "? "]
+            .iter()
+            .filter_map(|end| whole.find(end))
+            .min();
         let sentence = ends.map_or(whole, |end| &whole[..=end]);
         let taken = sentence.is_one_line() && TooLong::check(sentence).is_ok();
-        (taken && !sentence.is_empty() && !sentence.contains("://")).then(|| What(sentence.to_owned()))
+        (taken && !sentence.is_empty() && !sentence.contains("://"))
+            .then(|| What(sentence.to_owned()))
     }
 }
 
@@ -574,7 +628,11 @@ pub struct Awaited {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
     /// What its button does; none without a button.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
 }
 
@@ -594,7 +652,11 @@ pub struct AwaitedEdited {
     /// What the owner needs to decide on it.
     pub details: Details,
     /// What its button does; none without a button, as an edit by a `co` older than buttons leaves it.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
 }
 
@@ -659,8 +721,11 @@ impl AwaitedRun {
         if now.waits {
             return None;
         }
-        let since = |by: &[String], before: usize| by.get(before..).and_then(<[String]>::last).cloned();
-        let rejected = since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
+        let since = |by: &[String], before: usize| {
+            by.get(before..).and_then(<[String]>::last).cloned()
+        };
+        let rejected =
+            since(&now.rejected, self.before.rejected).map(RunEnding::Rejected);
         // One that waited and goes on was let go, though GitHub may list no new approval of a run started again.
         let approved = match now.ended {
             None if self.waited => now.approved.last().cloned(),
@@ -668,7 +733,11 @@ impl AwaitedRun {
         };
         rejected
             .or_else(|| approved.map(RunEnding::Approved))
-            .or_else(|| now.ended.as_ref().map(|how| RunEnding::Ended(how.to_string())))
+            .or_else(|| {
+                now.ended
+                    .as_ref()
+                    .map(|how| RunEnding::Ended(how.to_string()))
+            })
     }
 }
 
@@ -788,7 +857,11 @@ pub struct Pressed {
     /// The browser that sent the press, by the name it gave itself.
     pub browser: String,
     /// What the button does; none for an act this co does not know, which a later one wrote.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub button: Option<Act>,
     /// Which of its steps this is, from 0.
     pub step: usize,
@@ -830,7 +903,11 @@ pub struct OrderStarted {
     /// The manager who ordered it.
     pub by: String,
     /// The act; none for one this co does not know, which a later one wrote.
-    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "Act::known",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub act: Option<Act>,
     /// What stood on GitHub then.
     pub before: Before,

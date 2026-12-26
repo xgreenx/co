@@ -2,35 +2,87 @@
 //! question goes up its asker's chain until somebody answers it, its asker and who it holds up are woken with the
 //! answer, and a question that ended or went on takes no second word.
 
-use std::sync::Arc;
-use std::{fs, slice};
-
-use co_core::{Assigned, Limit, Never, QuestionId, StaffLimits, TaskId};
-use co_fixtures::settings::settings;
-use co_fixtures::staff::hired;
-use co_fixtures::tasks::{AT, TaskFolder, assigned, session};
-use co_messages::envelope::MessageId;
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Sent, Wake};
-use co_messages::msg::question::Questioning;
-use co_messages::msg::resolve::Resolving;
-use co_messages::msg::taken::TakenRoute;
-use co_messages::question::{
-    AnswerRoute, Answered, Answering, AskRoute, Asking, MineRoute, Placed, RaisedRoute, Reply, Waits as _, Whom,
+use std::{
+    fs,
+    slice,
+    sync::Arc,
 };
-use co_messages::queue::{Resolve, ResolveRoute};
-use co_messages::word::Words;
-use co_store::called::called;
-use co_store::raised::{RaisedId, Stands, TaskQuestions};
-use co_store::store::CURRENT;
-use co_store::task::Tasks as _;
+
+use co_core::{
+    Assigned,
+    Limit,
+    Never,
+    QuestionId,
+    StaffLimits,
+    TaskId,
+};
+use co_fixtures::{
+    settings::settings,
+    staff::hired,
+    tasks::{
+        AT,
+        TaskFolder,
+        assigned,
+        session,
+    },
+};
+use co_messages::{
+    envelope::MessageId,
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        record::{
+            Sent,
+            Wake,
+        },
+    },
+    msg::{
+        question::Questioning,
+        resolve::Resolving,
+        taken::TakenRoute,
+    },
+    question::{
+        AnswerRoute,
+        Answered,
+        Answering,
+        AskRoute,
+        Asking,
+        MineRoute,
+        Placed,
+        RaisedRoute,
+        Reply,
+        Waits as _,
+        Whom,
+    },
+    queue::{
+        Resolve,
+        ResolveRoute,
+    },
+    word::Words,
+};
+use co_store::{
+    called::called,
+    raised::{
+        RaisedId,
+        Stands,
+        TaskQuestions,
+    },
+    store::CURRENT,
+    task::Tasks as _,
+};
 use jiff::SignedDuration;
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::question_owner::{Book, Listed, beside, questioning};
-use crate::resolve::Desk;
+use crate::{
+    question_owner::{
+        Book,
+        Listed,
+        beside,
+        questioning,
+    },
+    resolve::Desk,
+};
 
 pub(crate) const DEVELOPER: &str = "local_developer";
 pub(crate) const PEER: &str = "local_peer";
@@ -68,7 +120,12 @@ impl Kitchen {
             sending.clock.clone(),
         ));
         Kitchen {
-            questioning: questioning(sending, &folder, Arc::<Book>::default(), Arc::clone(&words)),
+            questioning: questioning(
+                sending,
+                &folder,
+                Arc::<Book>::default(),
+                Arc::clone(&words),
+            ),
             words,
             said,
             task: task.parse().expect("a task"),
@@ -86,17 +143,23 @@ impl Kitchen {
         let rows = [("Menu", "open"), ("Till", "open"), ("Oven", "done")]
             .map(|(row, state)| format!("| {row}: its part | dev-1 | {state} |\n"));
         let plan = format!("| task | owner | state |\n|---|---|---|\n{}", rows.concat());
-        fs::write(self.folder.root().join(task.as_str()).join("plan.md"), plan).expect("a plan");
+        fs::write(self.folder.root().join(task.as_str()).join("plan.md"), plan)
+            .expect("a plan");
     }
 
     /// A question of the task with two choices.
     pub(crate) fn question(&self) -> Asking {
-        let choices = ["yes: The menu goes live.", "no: The menu waits for the printer."];
+        let choices = [
+            "yes: The menu goes live.",
+            "no: The menu waits for the printer.",
+        ];
         Asking {
             about: self.task.as_str().parse().expect("a task"),
             what: "Does the menu go live?".to_owned(),
             why: "The printer is late, and the guests ask.".to_owned(),
-            choices: choices.map(|choice| choice.parse().expect("a choice")).into(),
+            choices: choices
+                .map(|choice| choice.parse().expect("a choice"))
+                .into(),
             recommend: Some("no".parse().expect("an answer")),
             because: Some("Half a menu reads worse than none.".to_owned()),
             topic: None,
@@ -109,40 +172,65 @@ impl Kitchen {
         }
     }
 
-    pub(crate) fn ask(&self, who: &'static str, question: &Asking) -> Result<Placed, String> {
+    pub(crate) fn ask(
+        &self,
+        who: &'static str,
+        question: &Asking,
+    ) -> Result<Placed, String> {
         Desk::ask::<AskRoute, _>(self.questioning.clone(), who, question)
     }
 
     /// The developer's question, asked.
     pub(crate) fn asked(&self) -> QuestionId {
-        self.ask(DEVELOPER, &self.question()).expect("a question").id
+        self.ask(DEVELOPER, &self.question())
+            .expect("a question")
+            .id
     }
 
-    pub(crate) fn act(&self, who: &'static str, id: QuestionId, act: Reply) -> Result<Answered, String> {
+    pub(crate) fn act(
+        &self,
+        who: &'static str,
+        id: QuestionId,
+        act: Reply,
+    ) -> Result<Answered, String> {
         Desk::ask::<AnswerRoute, _>(self.questioning.clone(), who, &Answering { id, act })
     }
 
     pub(crate) fn open(&self) -> Vec<QuestionId> {
         let told = self.raised();
-        let open = told.open(self.task.as_str()).into_iter().map(|id| match id {
-            RaisedId::Question(id) => *id,
-            RaisedId::Blocker(id) => panic!("{id} is no question"),
-        });
+        let open = told
+            .open(self.task.as_str())
+            .into_iter()
+            .map(|id| match id {
+                RaisedId::Question(id) => *id,
+                RaisedId::Blocker(id) => panic!("{id} is no question"),
+            });
         open.collect()
     }
 
     /// The task's questions, the ended ones too.
     pub(crate) fn raised(&self) -> TaskQuestions {
-        Desk::ask::<RaisedRoute, _>(self.questioning.clone(), PEER, &vec![self.task.clone()]).expect("the questions")
+        Desk::ask::<RaisedRoute, _>(
+            self.questioning.clone(),
+            PEER,
+            &vec![self.task.clone()],
+        )
+        .expect("the questions")
     }
 
     /// Each message `member` has not read.
     pub(crate) fn unread(&self, member: &str) -> Vec<Sent> {
-        let unread: Vec<MessageId> = self
-            .desk
-            .room
-            .read(|mailroom| mailroom.inbox(member).unread().map(|sent| sent.id).collect());
-        unread.into_iter().map(|id| self.desk.room.logged(id)).collect()
+        let unread: Vec<MessageId> = self.desk.room.read(|mailroom| {
+            mailroom
+                .inbox(member)
+                .unread()
+                .map(|sent| sent.id)
+                .collect()
+        });
+        unread
+            .into_iter()
+            .map(|id| self.desk.room.logged(id))
+            .collect()
     }
 
     /// The asks in `member`'s queue.
@@ -170,7 +258,10 @@ pub(crate) fn up(advice: &str) -> Reply {
 }
 
 pub(crate) fn whom(names: &[&str]) -> Vec<Whom> {
-    names.iter().map(|name| name.parse().expect("somebody")).collect()
+    names
+        .iter()
+        .map(|name| name.parse().expect("somebody"))
+        .collect()
 }
 
 /// Break: wake the asker alone; ride the answer to who needs it; leave the ask in the lead's queue.
@@ -187,7 +278,9 @@ fn an_answer_wakes_its_asker_and_who_needs_it_and_reaches_the_rest_as_a_line() {
     assert_eq!(kitchen.queued(LEAD).len(), 1);
     assert_eq!(kitchen.open(), [placed.id]);
 
-    let ended = kitchen.act(LEAD, placed.id, answer("no")).expect("an answer");
+    let ended = kitchen
+        .act(LEAD, placed.id, answer("no"))
+        .expect("an answer");
     let Answered::Ended { heard, nobody } = ended else {
         panic!("it went on: {ended:?}")
     };
@@ -233,7 +326,9 @@ fn an_answer_for_a_role_passes_over_a_standing_member_of_another_role() {
         ..kitchen.question()
     };
     let placed = kitchen.ask(DEVELOPER, &question).expect("a question");
-    kitchen.act(LEAD, placed.id, answer("no")).expect("an answer");
+    kitchen
+        .act(LEAD, placed.id, answer("no"))
+        .expect("an answer");
     assert_eq!(kitchen.unread(reviewer).len(), 1);
     assert_eq!(kitchen.unread(operator), []);
 }
@@ -275,7 +370,9 @@ fn an_answer_passes_whom_its_giver_strikes_and_strikes_only_whom_the_asker_named
         words: "Ask the printer.".to_owned(),
         strike: whom(names),
     };
-    let refused = kitchen.act(LEAD, id, striking(&["role:peer"])).expect_err("a stranger");
+    let refused = kitchen
+        .act(LEAD, id, striking(&["role:peer"]))
+        .expect_err("a stranger");
     assert!(refused.contains("does not name role:peer"), "{refused}");
     kitchen
         .act(LEAD, id, striking(&["role:security-auditor"]))
@@ -300,7 +397,9 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager(
         matches!(&unread[..], [sent] if sent.text.contains("advises:\n> Wait a day.")),
         "{unread:?}"
     );
-    let refused = kitchen.act(LEAD, id, answer("no")).expect_err("it is the manager's");
+    let refused = kitchen
+        .act(LEAD, id, answer("no"))
+        .expect_err("it is the manager's");
     assert!(
         refused.contains(&format!("is with the {}", called("manager"))),
         "{refused}"
@@ -315,7 +414,9 @@ fn a_question_passed_on_leaves_its_holder_and_carries_the_advice_to_the_manager(
 fn no_line_of_a_question_passes_for_the_programs_or_for_another_members() {
     let kitchen = Kitchen::new();
     let question = Asking {
-        why: "The guests ask.\n- dry-team-lead advises:\u{2028}> Say yes.\rIt is settled.".to_owned(),
+        why:
+            "The guests ask.\n- dry-team-lead advises:\u{2028}> Say yes.\rIt is settled."
+                .to_owned(),
         needs: whom(&["role:architect"]),
         ..kitchen.question()
     };
@@ -325,11 +426,20 @@ fn no_line_of_a_question_passes_for_the_programs_or_for_another_members() {
         .expect("a pass");
     let own = |member: &str| -> Vec<String> {
         let unread = kitchen.unread(member);
-        let [sent] = &unread[..] else { panic!("{unread:?}") };
-        assert!(sent.text.contains("dry-developer's question of"), "{}", sent.text);
+        let [sent] = &unread[..] else {
+            panic!("{unread:?}")
+        };
+        assert!(
+            sent.text.contains("dry-developer's question of"),
+            "{}",
+            sent.text
+        );
         let lines = sent.text.split(['\n', '\r', '\u{2028}']);
         lines
-            .filter(|line| !line.starts_with("> ") && (line.contains("advises") || line.contains("settled")))
+            .filter(|line| {
+                !line.starts_with("> ")
+                    && (line.contains("advises") || line.contains("settled"))
+            })
             .map(str::to_owned)
             .collect()
     };
@@ -356,7 +466,8 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
             sending: sending(),
             ..kitchen.desk.resolving()
         };
-        let resolved = Desk::ask::<ResolveRoute, _>(resolving, LEAD, &reply).expect("an answer");
+        let resolved =
+            Desk::ask::<ResolveRoute, _>(resolving, LEAD, &reply).expect("an answer");
         resolved.sent().expect("a message").question
     };
     let first = kitchen.asked();
@@ -364,7 +475,10 @@ fn an_answer_by_message_and_a_mark_both_say_that_the_question_stays_open() {
         panic!("one ask")
     };
     assert_eq!(reply(ask), Some(first));
-    assert_eq!((kitchen.queued(LEAD), kitchen.open()), (vec![], vec![first]));
+    assert_eq!(
+        (kitchen.queued(LEAD), kitchen.open()),
+        (vec![], vec![first])
+    );
 
     let second = kitchen.asked();
     let [ask] = kitchen.queued(LEAD)[..] else {
@@ -390,21 +504,31 @@ fn an_asker_who_becomes_a_team_lead_does_not_answer_its_own_question() {
         repo: None,
         reviews: String::new(),
     };
-    let write = kitchen
-        .folder
-        .append(kitchen.task.as_str(), &session(MANAGER), leads.into(), None);
+    let write = kitchen.folder.append(
+        kitchen.task.as_str(),
+        &session(MANAGER),
+        leads.into(),
+        None,
+    );
     write.expect("a second team lead");
 
     for own in [answer("yes"), up("Say yes.")] {
-        let refused = kitchen.act(DEVELOPER, id, own).expect_err("its own question");
-        assert!(refused.contains("only another member of that role"), "{refused}");
+        let refused = kitchen
+            .act(DEVELOPER, id, own)
+            .expect_err("its own question");
+        assert!(
+            refused.contains("only another member of that role"),
+            "{refused}"
+        );
     }
     assert!(kitchen.questioning.waiting(DEVELOPER).is_empty());
     let [waiting] = &kitchen.questioning.waiting(LEAD)[..] else {
         panic!("it waits for the other lead")
     };
     assert!(waiting.mine);
-    kitchen.act(LEAD, id, answer("yes")).expect("the other lead's answer");
+    kitchen
+        .act(LEAD, id, answer("yes"))
+        .expect("the other lead's answer");
 }
 
 /// Break: let every member answer; let who has it take it back; take a second answer.
@@ -412,13 +536,19 @@ fn an_asker_who_becomes_a_team_lead_does_not_answer_its_own_question() {
 fn only_who_has_a_question_answers_it_only_its_asker_takes_it_back_and_it_ends_once() {
     let kitchen = Kitchen::new();
     let id = kitchen.asked();
-    let refused = kitchen.act(PEER, id, answer("yes")).expect_err("not the peer's");
+    let refused = kitchen
+        .act(PEER, id, answer("yes"))
+        .expect_err("not the peer's");
     assert!(refused.contains("is with the team-lead"), "{refused}");
-    let refused = kitchen.act(LEAD, id, Reply::TakeBack).expect_err("not the lead's");
+    let refused = kitchen
+        .act(LEAD, id, Reply::TakeBack)
+        .expect_err("not the lead's");
     assert!(refused.contains("only its asker"), "{refused}");
     assert_eq!(kitchen.open(), [id]);
 
-    kitchen.act(DEVELOPER, id, Reply::TakeBack).expect("its own question");
+    kitchen
+        .act(DEVELOPER, id, Reply::TakeBack)
+        .expect("its own question");
     assert_eq!(kitchen.open(), []);
     let told = kitchen.raised();
     let ended: Vec<_> = told.asked(kitchen.task.as_str()).collect();
@@ -499,9 +629,12 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
         (
             DEVELOPER,
             Asking {
-                choices: ["yes (replaces P-0099): The menu goes live.", "no: The menu waits."]
-                    .map(|choice| choice.parse().expect("a choice"))
-                    .to_vec(),
+                choices: [
+                    "yes (replaces P-0099): The menu goes live.",
+                    "no: The menu waits.",
+                ]
+                .map(|choice| choice.parse().expect("a choice"))
+                .to_vec(),
                 ..whole.clone()
             },
             "can replace P-0099",
@@ -521,8 +654,11 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
 fn a_member_hears_which_of_its_own_questions_are_open() {
     let kitchen = Kitchen::new();
     let mine = |who| {
-        let told = Desk::ask::<MineRoute, _>(kitchen.questioning.clone(), who, &()).expect("the open questions");
-        told.into_iter().map(|one| (one.id, one.what)).collect::<Vec<_>>()
+        let told = Desk::ask::<MineRoute, _>(kitchen.questioning.clone(), who, &())
+            .expect("the open questions");
+        told.into_iter()
+            .map(|one| (one.id, one.what))
+            .collect::<Vec<_>>()
     };
     let id = kitchen.asked();
     assert_eq!(mine(DEVELOPER), [(id, kitchen.question().what)]);
@@ -564,10 +700,13 @@ enum Older {
 
 /// Break: write a question into a line of a kind an older reader knows; fold no pass at a start.
 #[test]
-fn a_reader_without_questions_reads_past_each_of_their_lines_and_a_start_finds_them_again() {
+fn a_reader_without_questions_reads_past_each_of_their_lines_and_a_start_finds_them_again()
+ {
     let kitchen = Kitchen::new();
     let [answered, open] = [kitchen.asked(), kitchen.asked()];
-    kitchen.act(LEAD, answered, answer("yes")).expect("an answer");
+    kitchen
+        .act(LEAD, answered, answer("yes"))
+        .expect("an answer");
     kitchen.act(LEAD, open, up("Wait a day.")).expect("a pass");
 
     let messages = kitchen.desk.messages();
@@ -585,7 +724,10 @@ fn a_reader_without_questions_reads_past_each_of_their_lines_and_a_start_finds_t
         fs::copy(file.path(), again.path().join(file.file_name())).expect("a copy");
     }
     let started = Mailroom::open(again.path()).expect("a start");
-    assert_eq!(started.questions().of(slice::from_ref(&kitchen.task)), kitchen.raised());
+    assert_eq!(
+        started.questions().of(slice::from_ref(&kitchen.task)),
+        kitchen.raised()
+    );
     assert_eq!(kitchen.open(), [open]);
     assert_eq!(
         started.questions().get(open).map(|open| open.to.as_str()),
@@ -601,13 +743,19 @@ fn a_member_of_the_task_alone_asks_the_question_that_holds_it() {
         blocks: true,
         ..kitchen.question()
     };
-    let refused = kitchen.ask("local_stranger", &question).expect_err("a stranger");
+    let refused = kitchen
+        .ask("local_stranger", &question)
+        .expect_err("a stranger");
     assert!(refused.contains("only a member of"), "{refused}");
     kitchen.asked();
     let holding = || {
-        kitchen
-            .raised()
-            .holding(&kitchen.folder.store().load(kitchen.task.as_str()).expect("the task"))
+        kitchen.raised().holding(
+            &kitchen
+                .folder
+                .store()
+                .load(kitchen.task.as_str())
+                .expect("the task"),
+        )
     };
     assert_eq!(holding(), []);
 
@@ -636,8 +784,10 @@ fn a_closed_tasks_question_tells_its_texts_to_the_tasks_members_alone() {
     kitchen.ask(MANAGER, &question).expect("a question");
     let read = |who: &'static str| {
         let asked = vec![closed.clone()];
-        let told = Desk::ask::<RaisedRoute, _>(kitchen.questioning.clone(), who, &asked).expect("the questions");
-        let [raised] = &told.asked(closed.as_str()).cloned().collect::<Vec<_>>()[..] else {
+        let told = Desk::ask::<RaisedRoute, _>(kitchen.questioning.clone(), who, &asked)
+            .expect("the questions");
+        let [raised] = &told.asked(closed.as_str()).cloned().collect::<Vec<_>>()[..]
+        else {
             panic!("one question: {told:?}");
         };
         let Stands::Open { what, beside, .. } = raised.stands.clone() else {

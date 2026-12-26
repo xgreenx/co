@@ -2,15 +2,38 @@
 //! process's exit reaches the loop as it happens, with no poll, and so does a time of the wall clock. kqueue tells it on
 //! macOS; inotify, a pidfd per process and a timerfd on Linux.
 
-use std::io::{self, PipeReader, PipeWriter, Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::{self, JoinHandle};
+use std::{
+    io::{
+        self,
+        PipeReader,
+        PipeWriter,
+        Read,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::mpsc::{
+        self,
+        Receiver,
+        Sender,
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+};
 
 use jiff::Timestamp;
 
-use crate::plain::Refused;
-use crate::watcher::{Input, StopNotice};
+use crate::{
+    plain::Refused,
+    watcher::{
+        Input,
+        StopNotice,
+    },
+};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -54,7 +77,9 @@ impl FollowError {
                 path: path.to_owned(),
                 source,
             },
-            Refused::Kind => FollowError::Kind { path: path.to_owned() },
+            Refused::Kind => FollowError::Kind {
+                path: path.to_owned(),
+            },
         }
     }
 }
@@ -176,8 +201,12 @@ impl Requests {
         self.woken.read_exact(&mut drained)?;
         while let Ok(request) = self.asked.try_recv() {
             let answered = match request {
-                Request::Follow(path, answer) => answer.send(kernel.follow(&path)).is_ok(),
-                Request::AwaitExit(pid, answer) => answer.send(kernel.await_exit(pid)).is_ok(),
+                Request::Follow(path, answer) => {
+                    answer.send(kernel.follow(&path)).is_ok()
+                }
+                Request::AwaitExit(pid, answer) => {
+                    answer.send(kernel.await_exit(pid)).is_ok()
+                }
                 Request::WakeAt(at, answer) => answer.send(kernel.wake_at(at)).is_ok(),
                 Request::Stop => return Ok(Asked::Stop),
             };

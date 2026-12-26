@@ -5,35 +5,100 @@ mod decisions;
 pub(crate) mod lineup;
 mod prs;
 
-use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, MemberName, Orbit, Refusal, Repo, TaskId};
-use co_ledger::Projects;
-use co_ledger::decisions::{KeptLedger, Moment};
+use co_core::{
+    At,
+    Build,
+    MemberName,
+    Orbit,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        KeptLedger,
+        Moment,
+    },
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, Screens};
-use co_store::goal::Goal;
-use co_store::order::{Base, Orders, Subtask};
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
-use co_store::{Plan, Points, Row, RowState, unmarked};
+use co_shown::{
+    Line,
+    Screens,
+};
+use co_store::{
+    Plan,
+    Points,
+    Row,
+    RowState,
+    goal::Goal,
+    order::{
+        Base,
+        Orders,
+        Subtask,
+    },
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Place,
+        Step,
+        Take,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+    unmarked,
+};
 use indexmap::IndexMap;
-use jiff::Timestamp;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 pub use blockers::OpenBlocker;
 pub use decisions::Decided;
-pub use prs::{Next, OpenPr};
+pub use prs::{
+    Next,
+    OpenPr,
+};
 
-use crate::decisions::Places;
-use crate::features::{FeatureCounts, Specs, Told, Unread};
-use crate::plans::ids;
-use crate::reader::{Links as _, Reader};
-use crate::written::Written;
+use crate::{
+    decisions::Places,
+    features::{
+        FeatureCounts,
+        Specs,
+        Told,
+        Unread,
+    },
+    plans::ids,
+    reader::{
+        Links as _,
+        Reader,
+    },
+    written::Written,
+};
 
 use self::lineup::Lineup;
 
@@ -266,7 +331,9 @@ impl Serves for OpenTasks {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         // Without the projects no decision can be judged; the tasks still can.
         let projects = Projects::of(&self.build)
-            .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co-page: the page shows no decision"),
+            )
             .ok();
         // The questions have a lock of their own, so they are read before the staff is taken again.
         let ids = self.staff.read(|index, _| index.ids())?;
@@ -281,7 +348,10 @@ impl Serves for OpenTasks {
                 .collect();
             (
                 heads,
-                reader.unread(index).filter_map(|id| id.parse().ok()).collect(),
+                reader
+                    .unread(index)
+                    .filter_map(|id| id.parse().ok())
+                    .collect(),
                 projects.map(|projects| Places::of(index, projects)),
                 index
                     .tasks()
@@ -290,18 +360,28 @@ impl Serves for OpenTasks {
             )
         })?;
         // The files are read once the staff is free again.
-        let shown = heads
-            .into_iter()
-            .filter(|head| !reader.screen.names([head.id.as_str(), &head.title], &head.repos));
+        let shown = heads.into_iter().filter(|head| {
+            !reader
+                .screen
+                .names([head.id.as_str(), &head.title], &head.repos)
+        });
         let shown: Vec<Head> = shown.collect();
-        self.written
-            .begin(&self.store, &shown.iter().map(|head| &head.id).collect::<Vec<_>>());
+        self.written.begin(
+            &self.store,
+            &shown.iter().map(|head| &head.id).collect::<Vec<_>>(),
+        );
         let ledger = self
             .ledger
             .read()
-            .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co-page: the page shows no decision"),
+            )
             .ok();
-        let moment = Moment::at(&*self.store, self.store.now().to_zoned(TimeZone::UTC).date()).knowing(stand);
+        let moment = Moment::at(
+            &*self.store,
+            self.store.now().to_zoned(TimeZone::UTC).date(),
+        )
+        .knowing(stand);
         let standing = ledger
             .as_ref()
             .map(|read| read.ledger.standing_by_task(&moment))
@@ -318,14 +398,20 @@ impl Serves for OpenTasks {
         };
         let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
-                let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
+                let own = standing
+                    .get(head.id.as_str())
+                    .map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
             });
             self.open_task(head, decided, &around)
         });
         let read: Vec<(OpenTask, bool)> = read.collect();
         let mut unread_in: Vec<TaskId> = missing;
-        unread_in.extend(read.iter().filter(|(_, whole)| !whole).map(|(task, _)| task.id.clone()));
+        unread_in.extend(
+            read.iter()
+                .filter(|(_, whole)| !whole)
+                .map(|(task, _)| task.id.clone()),
+        );
         Ok(Standing {
             bases: Bases {
                 board: lineup.orders.tasks.base,
@@ -340,10 +426,18 @@ impl Serves for OpenTasks {
 
 impl OpenTasks {
     /// The task of `head` with what its files say and what was `decided` in it, and whether each of them could be read.
-    fn open_task(&self, head: Head, decided: Option<Vec<Decided>>, around: &Around<'_>) -> (OpenTask, bool) {
-        let Around { specs, lineup, reader } = *around;
-        let unread =
-            |error: &StoreError| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read");
+    fn open_task(
+        &self,
+        head: Head,
+        decided: Option<Vec<Decided>>,
+        around: &Around<'_>,
+    ) -> (OpenTask, bool) {
+        let Around {
+            specs,
+            lineup,
+            reader,
+        } = *around;
+        let unread = |error: &StoreError| tracing::warn!(task = %head.id, %error, "co-page: a file of the task is not read");
         let plan = self.store.plan(head.id.as_str()).inspect_err(unread).ok();
         let intake = self
             .store
@@ -352,7 +446,8 @@ impl OpenTasks {
             .ok();
         let whole = plan.is_some() && intake.is_some() && decided.is_some();
         let written = self.written.lines(&self.store, &head.id);
-        let (rows, filled, points) = reader.rows(&head, &plan.unwrap_or_default(), &written, lineup);
+        let (rows, filled, points) =
+            reader.rows(&head, &plan.unwrap_or_default(), &written, lineup);
         let spot = lineup.task(&head.id);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
@@ -364,7 +459,9 @@ impl OpenTasks {
             rows,
             points,
             more: TaskMore {
-                goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
+                goal: intake
+                    .as_deref()
+                    .and_then(|intake| reader.goal(&head, intake)),
                 orbit: head.place.map(|place| place.orbit),
                 placed: head.place.map(|place| place.since),
                 merges_without_owner: head.merges_without_owner,
@@ -444,7 +541,10 @@ impl Reader {
     /// or where any line of it names what the page never shows.
     fn goal(&self, head: &Head, intake: &str) -> Option<Line> {
         let goal = Goal::of(intake)?;
-        if self.screen.names([head.id.as_str(), &goal.whole], &head.repos) {
+        if self
+            .screen
+            .names([head.id.as_str(), &goal.whole], &head.repos)
+        {
             return None;
         }
         self.line(&goal.sentence, &head.repos)
@@ -465,8 +565,11 @@ impl Reader {
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
         for (row, id) in rows.iter().zip(ids(&rows)) {
-            let first = row.unfinished() && !row.id().is_empty() && named.insert(row.id());
-            let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
+            let first =
+                row.unfinished() && !row.id().is_empty() && named.insert(row.id());
+            let names = self
+                .screen
+                .names([head.id.as_str(), &row.line], &head.repos);
             if names {
                 continue;
             }
@@ -503,7 +606,12 @@ impl Reader {
     }
 
     fn row(&self, numbered: &Numbered<'_>, head: &Head, lineup: &Lineup) -> OpenRow {
-        let Numbered { row, id, written, key } = numbered;
+        let Numbered {
+            row,
+            id,
+            written,
+            key,
+        } = numbered;
         let id = self.line(id, &head.repos);
         // What the page may not name has no key either.
         let key = key.as_ref().filter(|_| id.is_some());
@@ -512,7 +620,9 @@ impl Reader {
         let label = self.label(row, repos);
         OpenRow {
             id,
-            label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
+            label: label
+                .as_ref()
+                .and_then(|label| self.line(&label.name, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             place: spot.map(|spot| spot.place),
@@ -524,7 +634,9 @@ impl Reader {
                 says: label.and_then(|label| self.line(&label.says?, repos)),
                 taken: row.taken_in(&head.takes).map(|take| take.at),
                 written: *written,
-                on_hold: row.on_hold().and_then(|state| self.line(&unmarked(state), repos)),
+                on_hold: row
+                    .on_hold()
+                    .and_then(|state| self.line(&unmarked(state), repos)),
                 state: lineup.now.stand(&head.id, row),
             },
             key: key.cloned(),

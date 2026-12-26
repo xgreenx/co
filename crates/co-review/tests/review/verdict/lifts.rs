@@ -2,14 +2,45 @@
 
 use std::fs;
 
-use co_core::{At, Decision, PrRow};
-use co_fixtures::tasks::{HEAD, commit_id};
-use co_review::live::Live;
-use co_review::verdict::Judgment;
+use co_core::{
+    At,
+    Decision,
+    PrRow,
+};
+use co_fixtures::tasks::{
+    HEAD,
+    commit_id,
+};
+use co_review::{
+    live::Live,
+    verdict::Judgment,
+};
 
-use super::{Bench, CLAUDE, Clone, FOUND, OLD, Typed, URL, live_at, pr};
-use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
-use crate::fixture::{Outcome, Refused as _, member};
+use super::{
+    Bench,
+    CLAUDE,
+    Clone,
+    FOUND,
+    OLD,
+    Typed,
+    URL,
+    live_at,
+    pr,
+};
+use crate::{
+    findings::{
+        Doc,
+        FIXED,
+        Found,
+        Judged,
+        KEPT,
+    },
+    fixture::{
+        Outcome,
+        Refused as _,
+        member,
+    },
+};
 
 /// A moment after the first `changes`.
 const NEWER: &str = "2026-12-17T10:40:00+00:00";
@@ -21,7 +52,10 @@ const TWICE: [Found; 2] = [
         ..KEPT
     },
 ];
-const SECOND_FIXED: Judged = Judged { finding: 2, ..FIXED };
+const SECOND_FIXED: Judged = Judged {
+    finding: 2,
+    ..FIXED
+};
 
 impl Bench {
     /// The member `peer` asked for two changes of PR 9 at [`OLD`], and `dev-8` and `dev-9` are developers beside it.
@@ -112,7 +146,8 @@ fn a_changes_ends_with_another_s_review_that_judges_each_finding() -> Outcome {
 
 /// Breaks: drop the open finding with the verdict that raised it; or lift a changes at its own commit.
 #[test]
-fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() -> Outcome {
+fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() -> Outcome
+{
     let bench = Bench::asked()?;
     let open = Judged {
         finding: 2,
@@ -126,12 +161,17 @@ fn a_review_that_still_asks_for_changes_stands_in_the_place_of_the_lifted_one() 
         (bench.stands("peer")?, bench.stands("dev-8")?),
         (None, Some(Decision::Changes))
     );
-    let refused = bench.refused("dev-9", &Doc::of("approve", &[]).lifting("dry-peer", &[FIXED]))?;
+    let refused = bench.refused(
+        "dev-9",
+        &Doc::of("approve", &[]).lifting("dry-peer", &[FIXED]),
+    )?;
     assert!(
-        refused.contains("dry-peer asks for no change") && refused.contains("those who do: dev-8"),
+        refused.contains("dry-peer asks for no change")
+            && refused.contains("those who do: dev-8"),
         "{refused}"
     );
-    let refused = bench.refused("dev-9", &Doc::of("approve", &[]).lifting("dev-8", &[FIXED]))?;
+    let refused =
+        bench.refused("dev-9", &Doc::of("approve", &[]).lifting("dev-8", &[FIXED]))?;
     assert!(
         refused.contains("at this very commit, where nothing is mended yet"),
         "{refused}"
@@ -155,7 +195,9 @@ fn a_finding_that_the_review_does_not_judge_keeps_the_changes_standing() -> Outc
         ),
         (
             "dev-8",
-            approve().lifting("dry-peer", &whole).lifting("dry-peer", &whole),
+            approve()
+                .lifting("dry-peer", &whole)
+                .lifting("dry-peer", &whole),
             "lifts names dry-peer more than once",
         ),
         (
@@ -183,13 +225,19 @@ fn a_changes_that_came_while_another_read_the_one_before_stands() -> Outcome {
     let whole = [FIXED, SECOND_FIXED];
     bench.folder.clock().set(NEWER.parse::<At>()?.into());
     bench.gave("peer", &Doc::of("changes", &TWICE).after(&whole))?;
-    let refused = bench.refused("dev-8", &Doc::of("approve", &[]).lifting("dry-peer", &whole))?;
+    let refused = bench.refused(
+        "dev-8",
+        &Doc::of("approve", &[]).lifting("dry-peer", &whole),
+    )?;
     assert!(
         refused.contains(&format!("that stands was given at {NEWER}")),
         "{refused}"
     );
     assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
-    bench.gives("dev-8", &Doc::of("approve", &[]).lifting_of(NEWER, "dry-peer", &whole))?;
+    bench.gives(
+        "dev-8",
+        &Doc::of("approve", &[]).lifting_of(NEWER, "dry-peer", &whole),
+    )?;
     assert_eq!(bench.stands("peer")?, None);
     Ok(())
 }
@@ -200,7 +248,10 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
     let bench = Bench::asked()?;
     let lifting = Doc::of("approve", &[]).lifting("dry-peer", &[FIXED, SECOND_FIXED]);
     let refused = bench.refused("developer", &lifting)?;
-    assert!(refused.contains("you have a part in the change"), "{refused}");
+    assert!(
+        refused.contains("you have a part in the change"),
+        "{refused}"
+    );
     let refused = bench.refused("security-auditor", &lifting)?;
     assert!(refused.contains("dry-peer asks for no change"), "{refused}");
     let folder = bench.folder.root().join(&bench.task);
@@ -217,10 +268,18 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
         .folder
         .append(&bench.task, &member("developer"), row.into(), None)?;
     let refused = bench.refused("dev-8", &lifting)?;
-    assert!(refused.contains("you have a part in the change"), "{refused}");
-    bench.limits("[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"a word\"\n")?;
+    assert!(
+        refused.contains("you have a part in the change"),
+        "{refused}"
+    );
+    bench.limits(
+        "[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"a word\"\n",
+    )?;
     let refused = bench.refused("dev-9", &lifting)?;
-    assert!(refused.contains("it is given beside the seats"), "{refused}");
+    assert!(
+        refused.contains("it is given beside the seats"),
+        "{refused}"
+    );
     assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
     Ok(())
 }
@@ -230,7 +289,9 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
 #[test]
 fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     let clone = Clone::open(100)?;
-    clone.bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    clone
+        .bench
+        .hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
     let asked = Typed {
         doc: Doc::of("changes", &[FOUND]),
         ..Typed::whole()
@@ -242,7 +303,9 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
     assert!(shown.contains(listed), "{shown}");
     for other in ["peer", "developer", "security-auditor"] {
         assert!(
-            !clone.diff(other, false, None)?.contains("asks for changes as"),
+            !clone
+                .diff(other, false, None)?
+                .contains("asks for changes as"),
             "{other}"
         );
     }
@@ -257,7 +320,11 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("dev-8", &clone.heads[5], lifting)?;
-    assert!(!clone.diff("dev-8", false, None)?.contains("asks for changes as"));
+    assert!(
+        !clone
+            .diff("dev-8", false, None)?
+            .contains("asks for changes as")
+    );
     Ok(())
 }
 
@@ -265,7 +332,9 @@ fn whoever_reads_the_change_sees_the_findings_it_may_judge() -> Outcome {
 #[test]
 fn the_findings_of_this_very_commit_lead_nobody_s_look() -> Outcome {
     let clone = Clone::open(100)?;
-    clone.bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
+    clone
+        .bench
+        .hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
     let asked = Typed {
         doc: Doc::of("changes", &[FOUND]),
         ..Typed::whole()

@@ -2,41 +2,96 @@
 //! before, and names the messages to send. Each runs on a thread of its own, so a slow or failing one holds up no
 //! other.
 
-use std::collections::BTreeSet;
-use std::error::Error;
-use std::fs;
-use std::io;
-use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    error::Error,
+    fs,
+    io,
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+            Sender,
+        },
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::StoreId;
-use co_core::{Clock, ConfigError, Home, MANAGER, Refusal, TEAM_LEAD};
-use co_github::{GitHubError, Part};
+use co_core::{
+    Clock,
+    ConfigError,
+    Home,
+    MANAGER,
+    Refusal,
+    TEAM_LEAD,
+    daemon::StoreId,
+};
+use co_github::{
+    GitHubError,
+    Part,
+};
 use co_ledger::LogError;
-use co_messages::envelope::MessageId;
-use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_messages::{
+    envelope::MessageId,
+    messages::{
+        mailroom::MailroomError,
+        record::Wake,
+    },
+    msg::notices::{
+        NoticeError,
+        WatcherSends,
+    },
+};
 use co_run::RunsError;
-use co_store::roster::RosterError;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::LoadError;
+use co_store::{
+    roster::RosterError,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::LoadError,
+};
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
 use co_sys::Used;
 use jiff::Timestamp;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+    de::DeserializeOwned,
+};
 
-use crate::kernel::Kernel;
-use crate::state::{StateError, StateFile};
-use crate::tried::{Failing, Tried};
-use crate::watcher::Input;
+use crate::{
+    kernel::Kernel,
+    state::{
+        StateError,
+        StateFile,
+    },
+    tried::{
+        Failing,
+        Tried,
+    },
+    watcher::Input,
+};
 
 pub mod news;
 
@@ -73,7 +128,11 @@ pub struct Tell {
 
 impl Tell {
     /// A notice to `address`, which asks no answer, reaching it as `wake` says.
-    pub fn notice(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    pub fn notice(
+        address: impl Into<String>,
+        text: impl Into<String>,
+        wake: Wake,
+    ) -> Tell {
         Tell {
             address: address.into(),
             text: text.into(),
@@ -100,7 +159,11 @@ impl Tell {
     }
 
     /// [`Tell::ask`], held in its reader's queue until they answer it or the duty takes it back.
-    pub(crate) fn owed(address: impl Into<String>, text: impl Into<String>, wake: Wake) -> Tell {
+    pub(crate) fn owed(
+        address: impl Into<String>,
+        text: impl Into<String>,
+        wake: Wake,
+    ) -> Tell {
         Tell {
             owed: true,
             ..Tell::ask(address, text, wake)
@@ -108,7 +171,12 @@ impl Tell {
     }
 
     /// Logs it by `sends`, to `address` with `text`.
-    fn log(&self, sends: &WatcherSends, address: &str, text: &str) -> Result<MessageId, NoticeError> {
+    fn log(
+        &self,
+        sends: &WatcherSends,
+        address: &str,
+        text: &str,
+    ) -> Result<MessageId, NoticeError> {
         match self.owed {
             true => sends.ask(address, text, self.wake),
             false => sends.send(address, text, self.notice, self.wake),
@@ -172,7 +240,11 @@ pub trait Duty: Send + 'static {
     }
 
     /// One pass at `now`: the messages to send, with `told` moved on past them.
-    fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Self::Error>;
+    fn pass(
+        &mut self,
+        told: &mut Self::Told,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Self::Error>;
 
     /// What the last pass tried of its own, each with whether it failed though the pass went on; nothing for a duty
     /// that works or fails as a whole.
@@ -274,7 +346,11 @@ struct Record<T> {
 impl<T: Serialize + PartialEq + Clone> Record<T> {
     /// Saves that `posted`, this pass's messages so far, and `earlier`, an unfinished pass's this one has not named
     /// yet, are out, beside what the pass started from.
-    fn posted(&mut self, posted: &[Posted], earlier: &[Posted]) -> Result<bool, StateError> {
+    fn posted(
+        &mut self,
+        posted: &[Posted],
+        earlier: &[Posted],
+    ) -> Result<bool, StateError> {
         let kept = Kept {
             told: self.kept.told.clone(),
             posted: posted.iter().chain(earlier).cloned().collect(),
@@ -309,7 +385,11 @@ impl Records {
     /// What duty `D` keeps, as its last whole pass saved it, for a command that only reads it; its default before one.
     pub fn told<D: Duty>(&self) -> Result<D::Told, StateError> {
         let file = self.file::<D>()?;
-        Ok(file.state().as_ref().map(|kept| kept.told.clone()).unwrap_or_default())
+        Ok(file
+            .state()
+            .as_ref()
+            .map(|kept| kept.told.clone())
+            .unwrap_or_default())
     }
 
     /// Duty `D`'s file.
@@ -405,7 +485,8 @@ impl Duties {
     /// the pass tried of its own to that thing's address.
     pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
         let before = Used::so_far();
-        let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or(Err(TurnError::Panicked));
+        let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty)))
+            .unwrap_or(Err(TurnError::Panicked));
         let used = Used::so_far() - before;
         tracing::debug!(
             duty = D::NAME,
@@ -496,7 +577,9 @@ impl Duties {
             }
             sent.push(tell.log(&self.sends, &tell.address, &tell.text)?);
             posted.push(out);
-            record.posted(&posted, &earlier).map_err(TurnError::Posted)?;
+            record
+                .posted(&posted, &earlier)
+                .map_err(TurnError::Posted)?;
         }
         record.save(told).map_err(TurnError::Saved)?;
         Ok(Passed::Told(sent))
@@ -526,7 +609,11 @@ impl Running {
     /// Starts `duty`'s thread over `duties`: its first turn at once, each next one as the last turn's [`Passed::wait`]
     /// says of the duty's next pass from the time the turn ended, at a change of what it follows, or at its news. A
     /// path that is not followed and news that is not heard are logged, and the duty keeps to its pace.
-    pub fn start<D: Duty>(&mut self, duties: &Arc<Duties>, mut duty: D) -> io::Result<()> {
+    pub fn start<D: Duty>(
+        &mut self,
+        duties: &Arc<Duties>,
+        mut duty: D,
+    ) -> io::Result<()> {
         let duties = Arc::clone(duties);
         let (bell, heard) = mpsc::channel();
         let paths = duty.follows();
@@ -543,7 +630,9 @@ impl Running {
         match duty.news() {
             Ok(Some(news)) => self.hear(news, bell.clone(), D::NAME)?,
             Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME),
+            Err(error) => {
+                tracing::warn!(%error, "duties: no news there brings {} a pass", D::NAME)
+            }
         }
         self.bells.push(bell);
         tracing::debug!(duty = D::NAME, "duties: one starts");
@@ -565,7 +654,12 @@ impl Running {
 
     /// Rings `bell` at each of `news`, on a thread of its own, which ends at the first news after the duty stopped, or
     /// with the news: a warning unless the duties were told to stop.
-    fn hear(&self, mut news: Box<dyn News>, bell: Sender<Input>, duty: &'static str) -> io::Result<()> {
+    fn hear(
+        &self,
+        mut news: Box<dyn News>,
+        bell: Sender<Input>,
+        duty: &'static str,
+    ) -> io::Result<()> {
         let stopped = Arc::clone(&self.stopped);
         let hearing = move || {
             loop {

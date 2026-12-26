@@ -1,6 +1,10 @@
 //! What `git cat-file --batch` prints, read object by object.
 
-use co_github::{GitObject, GitObjectError, GitObjects};
+use co_github::{
+    GitObject,
+    GitObjectError,
+    GitObjects,
+};
 
 /// The blob `data` with the id `id`.
 fn blob(id: &str, data: &str) -> GitObject {
@@ -26,7 +30,12 @@ fn each_name_gets_its_own_object_or_none() {
 /// for the whole object.
 #[test]
 fn a_cut_answer_is_no_object() {
-    assert_eq!(GitObjects::of(b"aa blob 9\nhalf").read(), Err(GitObjectError::Short));
-    let odd = Err(GitObjectError::Header("fatal: not a git repository".to_owned()));
+    assert_eq!(
+        GitObjects::of(b"aa blob 9\nhalf").read(),
+        Err(GitObjectError::Short)
+    );
+    let odd = Err(GitObjectError::Header(
+        "fatal: not a git repository".to_owned(),
+    ));
     assert_eq!(GitObjects::of(b"fatal: not a git repository\n").read(), odd);
 }

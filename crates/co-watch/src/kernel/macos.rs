@@ -1,21 +1,55 @@
 //! The listener on macOS: one kqueue holds the wake pipe, each followed file or folder (EVFILT_VNODE), each awaited
 //! process (EVFILT_PROC) and the alarm, a kqueue of its own that holds one timer.
 
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io;
-use std::os::fd::{AsFd as _, AsRawFd, RawFd};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::Sender;
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io,
+    os::fd::{
+        AsFd as _,
+        AsRawFd,
+        RawFd,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::mpsc::Sender,
+};
 
 use jiff::Timestamp;
-use kqueue::{EventData, EventFilter, FilterFlag, Ident, Proc, Vnode, Watcher};
-use nix::errno::Errno;
-use nix::sys::event::{self, EvFlags, KEvent, Kqueue};
+use kqueue::{
+    EventData,
+    EventFilter,
+    FilterFlag,
+    Ident,
+    Proc,
+    Vnode,
+    Watcher,
+};
+use nix::{
+    errno::Errno,
+    sys::event::{
+        self,
+        EvFlags,
+        KEvent,
+        Kqueue,
+    },
+};
 
-use super::{Asked, Follow, FollowError, Requests};
-use crate::plain::{FileId, Plain};
-use crate::watcher::Input;
+use super::{
+    Asked,
+    Follow,
+    FollowError,
+    Requests,
+};
+use crate::{
+    plain::{
+        FileId,
+        Plain,
+    },
+    watcher::Input,
+};
 
 /// What a file or folder change the loop hears of: a write, growth, a cut, a rename, a removal or a revoke.
 const CHANGES: FilterFlag = FilterFlag::NOTE_WRITE
@@ -55,10 +89,15 @@ const TIMER: usize = 0;
 impl Alarm {
     /// Set to `at`, or to no time. By `NOTE_MACH_CONTINUOUS_TIME` it runs on while the machine sleeps.
     fn set(&self, at: Option<Timestamp>) -> io::Result<()> {
-        let timer = |flags, notes, at| KEvent::new(TIMER, event::EventFilter::EVFILT_TIMER, flags, notes, at, 0);
+        let timer = |flags, notes, at| {
+            KEvent::new(TIMER, event::EventFilter::EVFILT_TIMER, flags, notes, at, 0)
+        };
         let none = event::FilterFlag::empty();
         // The timer before goes first: one that has fired and was not read yet would be heard as the new one.
-        match self.0.kevent(&[timer(EvFlags::EV_DELETE, none, 0)], &mut [], None) {
+        match self
+            .0
+            .kevent(&[timer(EvFlags::EV_DELETE, none, 0)], &mut [], None)
+        {
             Ok(_) | Err(Errno::ENOENT) => {}
             Err(error) => return Err(error.into()),
         }
@@ -84,7 +123,10 @@ impl Alarm {
             0,
             0,
         );
-        let at_once = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        let at_once = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
         Ok(self.0.kevent(&[], &mut [empty], Some(at_once))? > 0)
     }
 }
@@ -120,23 +162,33 @@ impl Listener {
     /// or the request pipe ends it. A wait a signal cut short is waited again.
     pub(crate) fn run(mut self) -> io::Result<()> {
         loop {
-            let event = self
-                .queue
-                .watcher
-                .poll_forever(None)
-                .ok_or_else(|| io::Error::other("kqueue returned no event to a wait with no deadline"))?;
+            let event = self.queue.watcher.poll_forever(None).ok_or_else(|| {
+                io::Error::other("kqueue returned no event to a wait with no deadline")
+            })?;
             let heard = match (event.ident, event.data) {
-                (Ident::Fd(fd), EventData::ReadReady(_)) if fd == self.queue.alarm.0.as_fd().as_raw_fd() => {
+                (Ident::Fd(fd), EventData::ReadReady(_))
+                    if fd == self.queue.alarm.0.as_fd().as_raw_fd() =>
+                {
                     let rang = self.queue.alarm.rang()?;
                     rang.then_some(Input::Due).into_iter().collect()
                 }
-                (Ident::Fd(_), EventData::ReadReady(bytes)) => match self.requests.answer(bytes, &mut self.queue)? {
-                    Asked::More => continue,
-                    Asked::Stop => return Ok(()),
-                },
-                (Ident::Fd(fd), EventData::Vnode(change)) => self.queue.changed(fd, &change),
-                (Ident::Pid(pid), EventData::Proc(Proc::Exit(_))) => vec![self.queue.exited(pid)],
-                (_, EventData::Error(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
+                (Ident::Fd(_), EventData::ReadReady(bytes)) => {
+                    match self.requests.answer(bytes, &mut self.queue)? {
+                        Asked::More => continue,
+                        Asked::Stop => return Ok(()),
+                    }
+                }
+                (Ident::Fd(fd), EventData::Vnode(change)) => {
+                    self.queue.changed(fd, &change)
+                }
+                (Ident::Pid(pid), EventData::Proc(Proc::Exit(_))) => {
+                    vec![self.queue.exited(pid)]
+                }
+                (_, EventData::Error(error))
+                    if error.kind() == io::ErrorKind::Interrupted =>
+                {
+                    continue
+                }
                 (_, EventData::Error(error)) => return Err(error),
                 _ => continue,
             };
@@ -161,7 +213,11 @@ impl Follow for Queue {
             source,
         };
         let id = FileId::from(&file.metadata().map_err(refused)?);
-        match self.followed.iter().find(|(_, followed)| followed.path == path) {
+        match self
+            .followed
+            .iter()
+            .find(|(_, followed)| followed.path == path)
+        {
             Some((_, followed)) if followed.id == id => return Ok(()),
             Some((&old, _)) => self.unfollow(old),
             None => {}
@@ -191,7 +247,8 @@ impl Follow for Queue {
     /// kqueue refuses a process that is gone with ESRCH; its exit is then posted at once. Any other refusal leaves the
     /// process unwatched.
     fn await_exit(&mut self, pid: u32) -> io::Result<()> {
-        let id = libc::pid_t::try_from(pid).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let id = libc::pid_t::try_from(pid)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         self.watcher
             .add_pid(id, EventFilter::EVFILT_PROC, FilterFlag::NOTE_EXIT)?;
         match self.watcher.watch() {
@@ -203,7 +260,9 @@ impl Follow for Queue {
                     .map_err(|_| io::Error::other("the watcher's loop stopped"))
             }
             Err(error) => {
-                if let Err(removed) = self.watcher.remove_pid(id, EventFilter::EVFILT_PROC) {
+                if let Err(removed) =
+                    self.watcher.remove_pid(id, EventFilter::EVFILT_PROC)
+                {
                     tracing::debug!(error = %removed, pid, "a refused process's watch was not on the record");
                 }
                 Err(error)
@@ -221,7 +280,8 @@ impl Queue {
     /// descriptor closes and the path is followed again: a file renamed over it is followed from now on, a path left
     /// empty waits for its folder's change, and a path that is now a link or does not open is dropped.
     fn changed(&mut self, fd: RawFd, change: &Vnode) -> Vec<Input> {
-        let Some(path) = self.followed.get(&fd).map(|followed| followed.path.clone()) else {
+        let Some(path) = self.followed.get(&fd).map(|followed| followed.path.clone())
+        else {
             return Vec::new();
         };
         let mut heard = vec![Input::Changed(path.clone())];
@@ -231,7 +291,8 @@ impl Queue {
         self.unfollow(fd);
         match self.follow(&path) {
             Ok(()) => {}
-            Err(FollowError::Open { source, .. }) if source.kind() == io::ErrorKind::NotFound => {}
+            Err(FollowError::Open { source, .. })
+                if source.kind() == io::ErrorKind::NotFound => {}
             Err(error) => {
                 tracing::warn!(%error, "a replaced file the watcher followed is dropped");
                 heard.push(Input::Dropped(path));

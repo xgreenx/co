@@ -1,14 +1,29 @@
 //! The sentences of a row's text and those that ended rows gave it, each of which is done or has another row when the
 //! row ends.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{Body, Finished, PartEnd, Refusal, Refuses, TaskId};
+use co_core::{
+    Body,
+    Finished,
+    PartEnd,
+    Refusal,
+    Refuses,
+    TaskId,
+};
 use thiserror::Error;
 
-use super::{Done, Ending};
+use super::{
+    Done,
+    Ending,
+};
 
 /// What stands for a sentence that is done.
 const DONE: &str = "done";
@@ -23,7 +38,9 @@ pub struct Part {
 
 /// A text that says nothing of a row's sentences.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0:?} says of no sentence how it stands: `1,3-5=done`, or `2=<the row that has it now>`")]
+#[error(
+    "{0:?} says of no sentence how it stands: `1,3-5=done`, or `2=<the row that has it now>`"
+)]
 pub struct PartError(String);
 
 impl Refuses for PartError {}
@@ -38,7 +55,8 @@ impl FromStr for Part {
         for range in numbers.split(',') {
             let (first, last) = range.split_once('-').unwrap_or((range, range));
             let [first, last] = [first, last].map(|number| number.trim().parse::<u8>());
-            let (first, last) = (first.map_err(|_| refused())?, last.map_err(|_| refused())?);
+            let (first, last) =
+                (first.map_err(|_| refused())?, last.map_err(|_| refused())?);
             if first == 0 || first > last {
                 return Err(refused());
             }
@@ -57,7 +75,12 @@ impl FromStr for Part {
 
 impl fmt::Display for Part {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}={}", Numbers(&self.numbers), self.row.as_deref().unwrap_or(DONE))
+        write!(
+            f,
+            "{}={}",
+            Numbers(&self.numbers),
+            self.row.as_deref().unwrap_or(DONE)
+        )
     }
 }
 
@@ -105,7 +128,10 @@ impl Whole {
 /// The sentences by number, the open ones alone.
 impl fmt::Display for Whole {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (number, part) in (1..).zip(&self.parts).filter(|(number, _)| self.open.contains(number)) {
+        for (number, part) in (1..)
+            .zip(&self.parts)
+            .filter(|(number, _)| self.open.contains(number))
+        {
             write!(f, "\n{number}. {}", part.says)?;
         }
         Ok(())
@@ -136,7 +162,9 @@ impl Ending<'_> {
                     )));
                 }
                 if told.insert(number, part.row.as_deref()).is_some() {
-                    return Err(Refusal::new(format!("--part answers twice for sentence {number}.")));
+                    return Err(Refusal::new(format!(
+                        "--part answers twice for sentence {number}."
+                    )));
                 }
             }
         }
@@ -163,7 +191,11 @@ impl Ending<'_> {
                 }
             }
             let parts = ends.into_values().flat_map(|end| &end.parts);
-            let own = parts.filter(|part| part.row.as_ref().is_some_and(|row| self.is_named(row, &task.id)));
+            let own = parts.filter(|part| {
+                part.row
+                    .as_ref()
+                    .is_some_and(|row| self.is_named(row, &task.id))
+            });
             own.map(|part| &part.says)
         })
     }

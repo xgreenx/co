@@ -1,21 +1,66 @@
 //! `page.runs`: which tests go now, which wait and for how long, and how the last ones ended: GitHub's checks at the
 //! head of each open request, and the runs in this machine's queue.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::slice;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{CheckStands, Ci, HeadCheck, Outcome};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_github::{
+    CheckStands,
+    Ci,
+    HeadCheck,
+    Outcome,
+};
 use co_messages::members::KeptStaff;
-use co_run::{End, Entry, Runs, Seen, State};
-use co_shown::{Line, Screens};
-use jiff::{Span, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_run::{
+    End,
+    Entry,
+    Runs,
+    Seen,
+    State,
+};
+use co_shown::{
+    Line,
+    Screens,
+};
+use jiff::{
+    Span,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
 /// `page.runs`: the tests of the last [`TestRuns::HOURS`] hours, on GitHub and here.
 pub struct RunsRoute;
@@ -55,7 +100,9 @@ impl TestRuns {
 
     /// The moment it goes back to at `now`.
     fn since(now: Timestamp) -> At {
-        now.checked_sub(Span::new().hours(Self::HOURS)).unwrap_or(now).into()
+        now.checked_sub(Span::new().hours(Self::HOURS))
+            .unwrap_or(now)
+            .into()
     }
 }
 
@@ -187,11 +234,19 @@ pub trait KnownChecks: Send + Sync {
 /// The queue of this machine's runs.
 pub trait RunQueue: Send + Sync {
     /// Its runs from number `from` on whose number `asked` names, each with where it stands.
-    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal>;
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal>;
 }
 
 impl RunQueue for Runs {
-    fn runs(&self, from: u64, asked: &dyn Fn(u64) -> bool) -> Result<Vec<(Entry, State)>, Refusal> {
+    fn runs(
+        &self,
+        from: u64,
+        asked: &dyn Fn(u64) -> bool,
+    ) -> Result<Vec<(Entry, State)>, Refusal> {
         let seen = self.only(from, asked).map_err(Refusal::of)?;
         Ok(seen
             .into_iter()
@@ -256,7 +311,11 @@ impl RecentRuns {
     }
 
     /// Each run that waits, runs or ended after `since`, by number, with its end.
-    fn queued(&self, queue: &dyn RunQueue, since: At) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
+    fn queued(
+        &self,
+        queue: &dyn RunQueue,
+        since: At,
+    ) -> Result<Vec<(Entry, Option<RunEnd>)>, Refusal> {
         let mut over = self.over.lock().whole();
         let seen = queue.runs(over.from, &|id| !over.ids.contains(&id))?;
         let next = seen.iter().map(|(entry, _)| entry.id + 1).max();
@@ -277,7 +336,11 @@ impl RecentRuns {
         over.ids = over.ids.split_off(&from);
         over.recent.retain(|_, (_, end)| end.at >= since);
         // A long run may end after many that were asked for later.
-        let mut ends: Vec<(At, u64)> = over.recent.iter().map(|(id, (_, end))| (end.at, *id)).collect();
+        let mut ends: Vec<(At, u64)> = over
+            .recent
+            .iter()
+            .map(|(id, (_, end))| (end.at, *id))
+            .collect();
         ends.sort_unstable();
         for (_, id) in ends.iter().rev().skip(TestRuns::ENDED) {
             over.recent.remove(id);
@@ -302,7 +365,9 @@ impl Serves for RecentRuns {
         let since = TestRuns::since(self.clock.now());
         let queued = self.queue.as_deref().and_then(|queue| {
             self.queued(queue, since)
-                .inspect_err(|error| tracing::warn!(%error, "page.runs: the queue does not read"))
+                .inspect_err(
+                    |error| tracing::warn!(%error, "page.runs: the queue does not read"),
+                )
                 .ok()
         });
         let asked: BTreeSet<&TaskId> = queued
@@ -319,7 +384,9 @@ impl Serves for RecentRuns {
                 .map(|(pr, _)| pr.clone())
                 .collect();
             let titled = asked.iter().filter_map(|id| index.task(id));
-            let titles: BTreeMap<String, String> = titled.map(|task| (task.id.clone(), task.title.clone())).collect();
+            let titles: BTreeMap<String, String> = titled
+                .map(|task| (task.id.clone(), task.title.clone()))
+                .collect();
             // The open task of a request counts before a closed one.
             let closed = index.tasks().filter(|task| !task.open());
             let mut links: HashMap<PullRequestRef, Linked> = HashMap::new();
@@ -353,12 +420,20 @@ impl Serves for RecentRuns {
         requests.sort_unstable_by(|a, b| a.tested.pr.cmp(&b.tested.pr));
         let here = queued.map(|queued| {
             let shown = queued.into_iter().map(|(entry, end)| {
-                let title = entry.what.task.as_ref().and_then(|task| titles.get(task.as_str()));
+                let title = entry
+                    .what
+                    .task
+                    .as_ref()
+                    .and_then(|task| titles.get(task.as_str()));
                 reader.queued(entry, end, title.map(String::as_str))
             });
             shown.collect()
         });
-        Ok(TestRuns { since, requests, here })
+        Ok(TestRuns {
+            since,
+            requests,
+            here,
+        })
     }
 }
 
@@ -370,8 +445,11 @@ impl RunEnd {
             State::Ended(End::Passed | End::Released) => How::Passed,
             State::Ended(End::Failed(_) | End::Over(_) | End::Silent(_)) => How::Failed,
             State::Ended(End::Answered(_)) => How::Answered,
-            State::Ended(End::Moved | End::Unstarted(_) | End::Refused) | State::Out { .. } => How::NotRun,
-            State::Waiting | State::AtLock | State::Running | State::Died { .. } => return None,
+            State::Ended(End::Moved | End::Unstarted(_) | End::Refused)
+            | State::Out { .. } => How::NotRun,
+            State::Waiting | State::AtLock | State::Running | State::Died { .. } => {
+                return None
+            }
         };
         let at = match state {
             State::Out { out, .. } => out.at,
@@ -383,15 +461,26 @@ impl RunEnd {
 
 impl Reader {
     /// `told` as the page shows it, a request of the task `linked`; none where it never shows the request or that task.
-    fn tested(&self, ToldChecks { pr, ci, read }: ToldChecks, linked: Option<Linked>) -> Option<TestedRequest> {
-        let texts = linked.iter().flat_map(|linked| [linked.task.as_str(), &linked.title]);
+    fn tested(
+        &self,
+        ToldChecks { pr, ci, read }: ToldChecks,
+        linked: Option<Linked>,
+    ) -> Option<TestedRequest> {
+        let texts = linked
+            .iter()
+            .flat_map(|linked| [linked.task.as_str(), &linked.title]);
         if !self.may_link(&pr) || self.screen.names(texts, slice::from_ref(&pr.repo)) {
             return None;
         }
         let repos = slice::from_ref(&pr.repo);
         let title = ci.ours().then(|| self.line(&ci.title, repos)).flatten();
-        let through = !ci.required.is_empty() && ci.required.iter().all(|name| ci.passed.contains(name));
-        let checks = ci.checks.iter().filter_map(|check| self.check(check, repos)).collect();
+        let through = !ci.required.is_empty()
+            && ci.required.iter().all(|name| ci.passed.contains(name));
+        let checks = ci
+            .checks
+            .iter()
+            .filter_map(|check| self.check(check, repos))
+            .collect();
         let tested = Tested {
             title,
             owner: linked.as_ref().and_then(|linked| self.named(&linked.by)),
@@ -404,7 +493,11 @@ impl Reader {
     }
 
     /// `check` of a request of `repos`; none for one that ended and said nothing of the commit.
-    fn check(&self, HeadCheck { name, stands }: &HeadCheck, repos: &[Repo]) -> Option<ShownCheck> {
+    fn check(
+        &self,
+        HeadCheck { name, stands }: &HeadCheck,
+        repos: &[Repo],
+    ) -> Option<ShownCheck> {
         let (stands, since, ended) = match *stands {
             CheckStands::Waits(since) => (Stands::Waits, since, None),
             CheckStands::Runs(since) => (Stands::Runs, since, None),
@@ -430,7 +523,12 @@ impl Reader {
 
     /// The run of `entry` as the page shows it, for the task called `title`: only that it goes, where the page never
     /// shows that task or what the run says of itself.
-    fn queued(&self, entry: Entry, ended: Option<RunEnd>, title: Option<&str>) -> QueuedRun {
+    fn queued(
+        &self,
+        entry: Entry,
+        ended: Option<RunEnd>,
+        title: Option<&str>,
+    ) -> QueuedRun {
         let Entry {
             id,
             what,
@@ -448,7 +546,10 @@ impl Reader {
         ];
         let shown = !self.screen.names(texts.into_iter().flatten(), repos);
         let work = shown.then(|| RunWork {
-            repo: what.repo.as_ref().and_then(|repo| self.line(repo.name(), repos)),
+            repo: what
+                .repo
+                .as_ref()
+                .and_then(|repo| self.line(repo.name(), repos)),
             holds: what.command.is_empty(),
             command: self.line(&command, repos),
             front: what.front.as_deref().and_then(|why| self.line(why, repos)),

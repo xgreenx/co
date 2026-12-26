@@ -1,32 +1,81 @@
 //! The App's reads over connections of co's own, against a server on this machine whose certificate the test makes.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::ffi::OsString;
-use std::fs;
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
-use std::process::Command as Process;
-use std::sync::{Arc, LazyLock, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
-
-use co_core::{Env, PrState, PullRequestRef};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{
-    Answers, ConnectionError, Connections, Gh, GitHub as _, GitHubError, Limit, Payer, Quota, Reach, ReadTokens,
+use std::{
+    collections::{
+        BTreeMap,
+        VecDeque,
+    },
+    ffi::OsString,
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+        Read as _,
+        Write as _,
+    },
+    net::{
+        TcpListener,
+        TcpStream,
+    },
+    process::Command as Process,
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
 };
-use jiff::{SignedDuration, Timestamp};
-use rustls::crypto::ring;
-use rustls::pki_types::pem::PemObject as _;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{RootCertStore, ServerConfig, ServerConnection, StreamOwned};
+
+use co_core::{
+    Env,
+    PrState,
+    PullRequestRef,
+};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    Answers,
+    ConnectionError,
+    Connections,
+    Gh,
+    GitHub as _,
+    GitHubError,
+    Limit,
+    Payer,
+    Quota,
+    Reach,
+    ReadTokens,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use rustls::{
+    RootCertStore,
+    ServerConfig,
+    ServerConnection,
+    StreamOwned,
+    crypto::ring,
+    pki_types::{
+        CertificateDer,
+        PrivateKeyDer,
+        pem::PemObject as _,
+    },
+};
 
 use crate::repo;
 
 const APP: &str = "reads-acme";
 const MAIN: &str = r#"{"default_branch": "main"}"#;
 const PULL: &str = "https://github.com/acme/r/pull/7";
-const OPEN: &str = r#"{"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": false}}}}"#;
+const OPEN: &str =
+    r#"{"data": {"p0": {"pullRequest": {"state": "OPEN", "isDraft": false}}}}"#;
 
 /// An App that is installed on `acme` alone.
 struct Installed;
@@ -51,7 +100,9 @@ impl Certificate {
                       [own]\nsubjectAltName = DNS:localhost\nbasicConstraints = critical, CA:FALSE\n";
         fs::write(at("config"), config).expect("a writable temporary folder");
         let made = Process::new("openssl")
-            .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config"])
+            .args([
+                "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config",
+            ])
             .arg(at("config"))
             .arg("-keyout")
             .arg(at("key"))
@@ -59,7 +110,11 @@ impl Certificate {
             .arg(at("own"))
             .output()
             .expect("openssl runs");
-        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        assert!(
+            made.status.success(),
+            "{}",
+            String::from_utf8_lossy(&made.stderr)
+        );
         Certificate {
             own: CertificateDer::from_pem_file(at("own")).expect("a certificate"),
             key: PrivateKeyDer::from_pem_file(at("key")).expect("a key"),
@@ -124,10 +179,15 @@ impl Server {
             does: Arc::new(Mutex::new(does.into_iter().collect())),
             asked: Arc::default(),
         };
-        let (config, does, asked) = (Arc::new(config), Arc::clone(&server.does), Arc::clone(&server.asked));
+        let (config, does, asked) = (
+            Arc::new(config),
+            Arc::clone(&server.does),
+            Arc::clone(&server.asked),
+        );
         thread::spawn(move || {
             for (on, stream) in listener.incoming().enumerate() {
-                let (config, does, asked) = (Arc::clone(&config), Arc::clone(&does), Arc::clone(&asked));
+                let (config, does, asked) =
+                    (Arc::clone(&config), Arc::clone(&does), Arc::clone(&asked));
                 let stream = stream.expect("a connection");
                 thread::spawn(move || Server::serves(on, stream, config, &does, &asked));
             }
@@ -240,22 +300,35 @@ fn why(read: Result<String, GitHubError>) -> ConnectionError {
 /// Break: drop the connection after each answer.
 #[test]
 fn the_app_s_reads_share_one_connection() {
-    let server = Server::new([says(200, "", MAIN), says(200, "", OPEN), says(200, "", MAIN)]);
+    let server = Server::new([
+        says(200, "", MAIN),
+        says(200, "", OPEN),
+        says(200, "", MAIN),
+    ]);
     let script = unasked();
     let gh = server.gh(&script);
     assert_eq!(main_of(&gh).expect("an answer"), "main");
-    let states = gh.pr_states(&[pull()]).and_then(Answers::whole).expect("an answer");
+    let states = gh
+        .pr_states(&[pull()])
+        .and_then(Answers::whole)
+        .expect("an answer");
     assert_eq!(states[&pull()], PrState::Open);
     assert_eq!(main_of(&gh).expect("an answer"), "main");
     assert_eq!(server.on(), [0, 0, 0]);
     let asked = server.asked();
-    assert!(asked[0].text.starts_with("GET /repos/acme/r HTTP/1.1\r\n"), "{asked:?}");
-    assert!(asked[1].text.starts_with("POST /graphql HTTP/1.1\r\n"), "{asked:?}");
     assert!(
-        asked
-            .iter()
-            .all(|asked| asked.text.contains("\r\nAuthorization: Bearer reads-acme\r\n"))
+        asked[0].text.starts_with("GET /repos/acme/r HTTP/1.1\r\n"),
+        "{asked:?}"
     );
+    assert!(
+        asked[1].text.starts_with("POST /graphql HTTP/1.1\r\n"),
+        "{asked:?}"
+    );
+    assert!(asked.iter().all(|asked| {
+        asked
+            .text
+            .contains("\r\nAuthorization: Bearer reads-acme\r\n")
+    }));
     assert!(script.calls().is_empty());
 }
 
@@ -286,7 +359,10 @@ fn a_read_on_the_other_login_stays_with_gh() {
     let server = Server::new([says(404, "", r#"{"message": "Not Found"}"#)]);
     let script = ScriptedGh::new(&[Answer::ok(MAIN)]);
     let gh = server.gh(&script);
-    assert_eq!(gh.repo_default_branch(&repo("else/r")).expect("an answer"), "main");
+    assert_eq!(
+        gh.repo_default_branch(&repo("else/r")).expect("an answer"),
+        "main"
+    );
     // What GitHub does not show the App, the other login is asked for.
     assert_eq!(main_of(&gh).expect("an answer"), "main");
     assert_eq!(script.tokens(), ["", ""]);
@@ -343,7 +419,11 @@ fn a_read_ends_at_its_deadline() {
         let began = Instant::now();
         let error = why(main_of(&gh));
         assert!(error.to_string().contains("timed out"), "{error}");
-        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
         // Break: keep the connection, and the next read takes the rest of this answer for its own.
         assert_eq!(main_of(&gh).expect("an answer"), "main");
         assert_eq!(server.on(), [0, 1]);
@@ -363,14 +443,21 @@ fn an_answer_that_does_not_read_is_an_error_and_ends_its_connection() {
             "Content-Length: 2\r\nContent-Length: 4\r\n\r\n{}{}".to_owned(),
             "length does not read",
         ),
-        ("Content-Length: +2\r\n\r\n{}".to_owned(), "length does not read"),
-        ("Transfer-Encoding: gzip\r\n\r\n{}".to_owned(), "length does not read"),
+        (
+            "Content-Length: +2\r\n\r\n{}".to_owned(),
+            "length does not read",
+        ),
+        (
+            "Transfer-Encoding: gzip\r\n\r\n{}".to_owned(),
+            "length does not read",
+        ),
         (
             "Transfer-Encoding: chunked\r\n\r\n-2\r\n{}\r\n0\r\n\r\n".to_owned(),
             "length does not read",
         ),
         (
-            "Transfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\n{}\r\n0\r\n\r\n".to_owned(),
+            "Transfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\n{}\r\n0\r\n\r\n"
+                .to_owned(),
             "length does not read",
         ),
         (
@@ -378,11 +465,20 @@ fn an_answer_that_does_not_read_is_an_error_and_ends_its_connection() {
             "length does not read",
         ),
         (format!("Content-Length: {long}\r\n\r\n"), "longer than"),
-        (format!("Transfer-Encoding: chunked\r\n\r\n{long:x}\r\n"), "longer than"),
-        (format!("Long: {}\r\n\r\n", "a".repeat(64 * 1024)), "breaks off"),
+        (
+            format!("Transfer-Encoding: chunked\r\n\r\n{long:x}\r\n"),
+            "longer than",
+        ),
+        (
+            format!("Long: {}\r\n\r\n", "a".repeat(64 * 1024)),
+            "breaks off",
+        ),
     ];
     for (rest, said) in cases {
-        let server = Server::new([Does::Says(format!("HTTP/1.1 200 OK\r\n{rest}")), says(200, "", MAIN)]);
+        let server = Server::new([
+            Does::Says(format!("HTTP/1.1 200 OK\r\n{rest}")),
+            says(200, "", MAIN),
+        ]);
         let gh = server.gh(&unasked());
         let error = why(main_of(&gh)).to_string();
         let shown: String = rest.chars().take(80).collect();
@@ -395,7 +491,13 @@ fn an_answer_that_does_not_read_is_an_error_and_ends_its_connection() {
 /// Break: follow any address, and another machine gets the App's token.
 #[test]
 fn a_redirect_is_followed_on_the_same_machine_alone() {
-    let to = |port: u16, host: &str| says(301, &format!("Location: https://{host}:{port}/repositories/5\r\n"), "");
+    let to = |port: u16, host: &str| {
+        says(
+            301,
+            &format!("Location: https://{host}:{port}/repositories/5\r\n"),
+            "",
+        )
+    };
     let server = Server::new([]);
     let port = server.port;
     server
@@ -405,15 +507,30 @@ fn a_redirect_is_followed_on_the_same_machine_alone() {
         .extend([to(port, "localhost"), says(200, "", MAIN)]);
     let gh = server.gh(&unasked());
     assert_eq!(main_of(&gh).expect("an answer"), "main");
-    assert!(server.asked()[1].text.starts_with("GET /repositories/5 HTTP/1.1\r\n"));
-    for elsewhere in ["example.org", "localhost.example.org", "localhost@example.org"] {
+    assert!(
+        server.asked()[1]
+            .text
+            .starts_with("GET /repositories/5 HTTP/1.1\r\n")
+    );
+    for elsewhere in [
+        "example.org",
+        "localhost.example.org",
+        "localhost@example.org",
+    ] {
         let server = Server::new([to(port, elsewhere)]);
         let error = why(main_of(&server.gh(&unasked())));
-        assert!(matches!(error, ConnectionError::Elsewhere), "{elsewhere}: {error}");
+        assert!(
+            matches!(error, ConnectionError::Elsewhere),
+            "{elsewhere}: {error}"
+        );
     }
     let server = Server::new([]);
     let round = to(server.port, "localhost");
-    server.does.lock().expect("the answers").extend(vec![round; 4]);
+    server
+        .does
+        .lock()
+        .expect("the answers")
+        .extend(vec![round; 4]);
     let error = why(main_of(&server.gh(&unasked())));
     assert!(matches!(error, ConnectionError::Elsewhere), "{error}");
 }
@@ -438,15 +555,26 @@ fn a_list_is_read_through_all_its_pages() {
             two.len()
         ))
     };
-    let does = [next("localhost"), says(200, "", &file("b")), next("example.org")];
+    let does = [
+        next("localhost"),
+        says(200, "", &file("b")),
+        next("example.org"),
+    ];
     server.does.lock().expect("the answers").extend(does);
     let gh = server.gh(&unasked());
     let files = gh.pr_files(&pull()).expect("both pages");
     assert_eq!(
-        files.iter().map(|file| file.filename.as_str()).collect::<Vec<_>>(),
+        files
+            .iter()
+            .map(|file| file.filename.as_str())
+            .collect::<Vec<_>>(),
         ["a", "b"]
     );
-    assert!(server.asked()[0].text.contains("per_page=100"), "{:?}", server.asked());
+    assert!(
+        server.asked()[0].text.contains("per_page=100"),
+        "{:?}",
+        server.asked()
+    );
     assert!(
         server.asked()[1]
             .text
@@ -496,7 +624,14 @@ fn a_refusal_means_the_same_on_both_ways() {
         };
         let program = ScriptedGh::new(&[refused, other]);
         let by_gh = outcome(&program.gh().reading_with(Installed));
-        let server = Server::new(vec![says(status, "", &format!(r#"{{"message": "{message}"}}"#)); 2]);
+        let server = Server::new(vec![
+            says(
+                status,
+                "",
+                &format!(r#"{{"message": "{message}"}}"#)
+            );
+            2
+        ]);
         let over = outcome(&server.gh(&ScriptedGh::new(&[Answer::ok(MAIN)])));
         assert_eq!(over, by_gh, "{status} {message}");
     }
@@ -514,17 +649,28 @@ fn held(gh: &Gh) -> u64 {
 /// GraphQL says it with 200. Break: read the status alone; or wait a minute whatever GitHub says; or wait for ever.
 #[test]
 fn a_used_up_limit_holds_as_long_as_github_says() {
-    let limited =
-        |kind: &str| format!(r#"{{"errors": [{{"type": "{kind}", "message": "API rate limit already exceeded"}}]}}"#);
+    let limited = |kind: &str| {
+        format!(
+            r#"{{"errors": [{{"type": "{kind}", "message": "API rate limit already exceeded"}}]}}"#
+        )
+    };
     let reset = |seconds: i64| Timestamp::now().as_second() + seconds;
-    let spent = |seconds| format!("X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n", reset(seconds));
+    let spent = |seconds| {
+        format!(
+            "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n",
+            reset(seconds)
+        )
+    };
     let cases = [
         (String::new(), 50..=60),
         (spent(600), 590..=600),
         (format!("Retry-After: 120\r\n{}", spent(600)), 110..=120),
         (spent(1_000_000), 3590..=3600),
         (
-            format!("X-RateLimit-Remaining: 9\r\nX-RateLimit-Reset: {}\r\n", reset(600)),
+            format!(
+                "X-RateLimit-Remaining: 9\r\nX-RateLimit-Reset: {}\r\n",
+                reset(600)
+            ),
             50..=60,
         ),
     ];
@@ -560,15 +706,24 @@ fn the_answers_tell_the_limits() {
     ]);
     let gh = server.gh(&unasked());
     main_of(&gh).expect("an answer");
-    gh.pr_states(&[pull()]).and_then(Answers::whole).expect("an answer");
+    gh.pr_states(&[pull()])
+        .and_then(Answers::whole)
+        .expect("an answer");
     let payer = Payer::App("acme".to_owned());
     let told = gh.told(&payer);
-    assert_eq!(told, [(Quota::GraphQl, limit(4)), (Quota::Rest, limit(3))].into());
+    assert_eq!(
+        told,
+        [(Quota::GraphQl, limit(4)), (Quota::Rest, limit(3))].into()
+    );
     assert_eq!(gh.told(&payer), BTreeMap::new());
     assert_eq!(server.on().len(), 2);
     let told = gh.limits(&payer).expect("the limits").expect("the App's");
     assert_eq!((told.rest, told.graphql), (limit(7), limit(8)));
-    assert!(server.asked()[2].text.starts_with("GET /rate_limit HTTP/1.1\r\n"));
+    assert!(
+        server.asked()[2]
+            .text
+            .starts_with("GET /rate_limit HTTP/1.1\r\n")
+    );
 }
 
 /// Break: trust any certificate.
@@ -594,7 +749,8 @@ fn a_machine_nobody_vouches_for_gets_no_request() {
 #[test]
 fn an_environment_with_a_proxy_leaves_the_reads_to_gh() {
     for name in ["HTTPS_PROXY", "https_proxy"] {
-        let env = Env([(OsString::from(name), OsString::from("http://127.0.0.1:1"))].into());
+        let env =
+            Env([(OsString::from(name), OsString::from("http://127.0.0.1:1"))].into());
         let error = Reach::github(&env).expect_err("a proxy");
         assert!(matches!(error, ConnectionError::Proxy), "{error}");
     }
@@ -604,13 +760,18 @@ fn an_environment_with_a_proxy_leaves_the_reads_to_gh() {
 #[test]
 fn a_route_stays_in_the_request_s_first_line() {
     let server = Server::new([]);
-    let to = format!("Location: https://localhost:{}/a HTTP/1.0 ü\r\n", server.port);
+    let to = format!(
+        "Location: https://localhost:{}/a HTTP/1.0 ü\r\n",
+        server.port
+    );
     let does = [says(301, &to, ""), says(200, "", MAIN)];
     server.does.lock().expect("the answers").extend(does);
     assert_eq!(main_of(&server.gh(&unasked())).expect("an answer"), "main");
     let asked = server.asked();
     assert!(
-        asked[1].text.starts_with("GET /a%20HTTP/1.0%20%C3%BC HTTP/1.1\r\n"),
+        asked[1]
+            .text
+            .starts_with("GET /a%20HTTP/1.0%20%C3%BC HTTP/1.1\r\n"),
         "{asked:?}"
     );
 }

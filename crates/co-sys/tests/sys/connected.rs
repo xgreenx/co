@@ -1,13 +1,28 @@
 //! The process that connected a socket, by the kernel's handle on it.
 
-use std::env;
-use std::io;
-use std::os::fd::AsFd as _;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::process::{self, Command};
+use std::{
+    env,
+    io,
+    os::{
+        fd::AsFd as _,
+        unix::net::{
+            UnixListener,
+            UnixStream,
+        },
+    },
+    process::{
+        self,
+        Command,
+    },
+};
 
 use co_sys::Process;
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use rustix::process::{
+    Pid,
+    WaitId,
+    WaitIdOptions,
+    waitid,
+};
 
 /// Set in the child: the socket it connects to before it exits.
 const SOCKET: &str = "CO_CONNECTED_TEST_SOCKET";
@@ -19,7 +34,10 @@ fn a_running_peer_is_its_process_with_its_version_now() {
     let (one, _other) = UnixStream::pair().expect("a socket");
     let own = Process(process::id().cast_signed());
     let version = own.version().expect("its version");
-    assert_eq!(Process::connected(one.as_fd()).expect("the peer"), (own, version));
+    assert_eq!(
+        Process::connected(one.as_fd()).expect("the peer"),
+        (own, version)
+    );
 }
 
 /// The child is not waited for before the look, so `/proc` still tells its start and the handle alone that it exited. Break:

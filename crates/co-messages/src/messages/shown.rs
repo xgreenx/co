@@ -1,8 +1,14 @@
 //! How far each member was shown the owner's decisions.
 
 use co_core::At;
-use co_ledger::decisions::{OwnRows, Since};
-use serde::{Deserialize, Serialize};
+use co_ledger::decisions::{
+    OwnRows,
+    Since,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// A member was shown the decisions that hold for its open rows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

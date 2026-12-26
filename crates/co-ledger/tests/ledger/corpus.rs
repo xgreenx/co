@@ -4,28 +4,51 @@
 //! Run it on a store by path, which it only reads:
 //! `CO_TASKS=<the company's store> cargo test -p co-ledger --test ledger corpus -- --ignored`
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{Approvals, At, DecisionId, ReminderId, json_lines};
-use co_ledger::decisions::{Draft, Ledger, Reach, Said, Sorting};
-use co_ledger::{Day, Reminders, Signature};
-use co_store::log::LogRow as _;
-use co_store::store::Store;
+use co_core::{
+    Approvals,
+    At,
+    DecisionId,
+    ReminderId,
+    json_lines,
+};
+use co_ledger::{
+    Day,
+    Reminders,
+    Signature,
+    decisions::{
+        Draft,
+        Ledger,
+        Reach,
+        Said,
+        Sorting,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    store::Store,
+};
 use serde::Deserialize;
 
 use crate::decisions::approvals;
 
 /// The store `CO_TASKS` names.
 fn tasks() -> PathBuf {
-    PathBuf::from(std::env::var("CO_TASKS").expect("CO_TASKS names the .tasks folder to read"))
+    PathBuf::from(
+        std::env::var("CO_TASKS").expect("CO_TASKS names the .tasks folder to read"),
+    )
 }
 
 /// The log `folder` of the store `CO_TASKS` names.
 fn live(folder: &str) -> String {
-    fs::read_to_string(tasks().join(folder).join("events.jsonl")).expect("a readable UTF-8 log")
+    fs::read_to_string(tasks().join(folder).join("events.jsonl"))
+        .expect("a readable UTF-8 log")
 }
 
 /// A line the replay does not write, with the difference the review accepted.
@@ -62,7 +85,9 @@ impl Replay {
                 Ok(written) if written == line => replay.equal += 1,
                 Ok(written) => match name(line, &written) {
                     Some(name) => *replay.named.entry(name).or_default() += 1,
-                    None => replay.failed.push(format!("line {}: wrote {written}", n + 1)),
+                    None => replay
+                        .failed
+                        .push(format!("line {}: wrote {written}", n + 1)),
                 },
                 Err(e) => match e.downcast_ref::<Named>() {
                     Some(Named(name)) => *replay.named.entry(name).or_default() += 1,
@@ -117,11 +142,18 @@ enum Written {
 /// The line `co decision` writes for the row `line` records, on the ledger `before` holds,
 /// at the moment the line records. A row whose source line was edited since no longer stands, and `add` would refuse
 /// it now.
-fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> Result<String, Box<dyn Error>> {
+fn decision(
+    before: &str,
+    line: &str,
+    approvals: &Approvals,
+    store: &Store,
+) -> Result<String, Box<dyn Error>> {
     let ledger = before.parse::<Ledger>()?;
     match serde_json::from_str(line)? {
         Written::Added {} => {}
-        Written::Corrected { at, id, said } => return Ok(ledger.correct(id, said, at)?.1.line()?),
+        Written::Corrected { at, id, said } => {
+            return Ok(ledger.correct(id, said, at)?.1.line()?)
+        }
         Written::Sorted {
             id,
             reach,
@@ -130,15 +162,26 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
             at,
         } => {
             return Ok(ledger
-                .sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?
+                .sort(
+                    id,
+                    Sorting { reach, settles },
+                    Signature { by: &by, at },
+                    approvals,
+                )?
                 .line()?);
         }
         Written::Ended { id, why, by, at } => {
-            return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?.line()?);
+            return Ok(ledger
+                .end(id, &why, Signature { by: &by, at }, approvals)?
+                .line()?);
         }
     }
     let read: Ledger = line.parse()?;
-    let decision = (*read.newest().first().ok_or("the line records no decision")?).clone();
+    let decision = (*read
+        .newest()
+        .first()
+        .ok_or("the line records no decision")?)
+    .clone();
     if decision.source.check(store, &decision.words).is_err() {
         return Err(Named("cites a line edited since: no longer stands").into());
     }
@@ -184,7 +227,12 @@ enum Change {
 fn reminder(before: &str, line: &str) -> Result<String, Box<dyn Error>> {
     let reminders: Reminders = before.parse()?;
     let (_, written) = match serde_json::from_str(line)? {
-        Change::Added { at, due, text, link } => reminders.add(due, &text, Some(link.as_str()), at)?,
+        Change::Added {
+            at,
+            due,
+            text,
+            link,
+        } => reminders.add(due, &text, Some(link.as_str()), at)?,
         Change::Moved { at, id, due } => reminders.postpone(id, due, at)?,
         Change::Done { at, id } => reminders.close(id, None, at)?,
     };
@@ -193,9 +241,12 @@ fn reminder(before: &str, line: &str) -> Result<String, Box<dyn Error>> {
 
 /// An `added` line written before reminders kept a link apart, which `co remind` now writes with an empty one.
 fn linkless(line: &str, written: &str) -> Option<&'static str> {
-    let with = line.strip_suffix('}').map(|open| format!("{open}, \"link\": \"\"}}"));
-    (with.as_deref() == Some(written))
-        .then_some("added before reminders kept a link apart: written with \"link\": \"\"")
+    let with = line
+        .strip_suffix('}')
+        .map(|open| format!("{open}, \"link\": \"\"}}"));
+    (with.as_deref() == Some(written)).then_some(
+        "added before reminders kept a link apart: written with \"link\": \"\"",
+    )
 }
 
 /// The ported co writes each live decision as the Python co wrote it.

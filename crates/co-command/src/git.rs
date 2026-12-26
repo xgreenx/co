@@ -5,16 +5,30 @@
 mod call;
 mod shim;
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::fmt;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    fmt,
+};
 
-use co_core::Env;
-use co_core::company::{CHECKOUT, PUBLIC_REPOSITORIES};
-use co_store::publish::{CONFIG_COUNT, CONFIG_KEY, CONFIG_VALUE};
+use co_core::{
+    Env,
+    company::{
+        CHECKOUT,
+        PUBLIC_REPOSITORIES,
+    },
+};
+use co_store::publish::{
+    CONFIG_COUNT,
+    CONFIG_KEY,
+    CONFIG_VALUE,
+};
 
 pub use call::GitCall;
-pub use shim::{GitShim, GitShimError};
+pub use shim::{
+    GitShim,
+    GitShimError,
+};
 
 /// The variable that stops git asking at a terminal.
 const TERMINAL_PROMPT: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");
@@ -43,8 +57,12 @@ impl fmt::Display for GitValue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             GitValue::Text(text) => f.write_str(text),
-            GitValue::AppHelper => write!(f, "!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential"),
-            GitValue::PublicClones => write!(f, "~/{CHECKOUT}/build/git-hooks/public.config"),
+            GitValue::AppHelper => {
+                write!(f, "!\"$HOME/{CHECKOUT}/bin/gh-app\" git-credential")
+            }
+            GitValue::PublicClones => {
+                write!(f, "~/{CHECKOUT}/build/git-hooks/public.config")
+            }
         }
     }
 }
@@ -68,7 +86,8 @@ impl PublicClones {
 
     /// The file of a company whose checkout and public repositories these are.
     pub fn of(checkout: &str, public: &[&str]) -> String {
-        let mut text = "# Written by `co hook clones` from `public` in company.toml.\n".to_owned();
+        let mut text =
+            "# Written by `co hook clones` from `public` in company.toml.\n".to_owned();
         for repo in public {
             text += &format!("# {repo}\n");
             let slashes = repo.replace('/', "/**/");
@@ -108,8 +127,14 @@ impl GitSettings {
         config: &[
             ("credential.helper", GitValue::Text("")),
             ("credential.https://github.com.helper", GitValue::AppHelper),
-            ("credential.https://github.com.useHttpPath", GitValue::Text("true")),
-            ("url.https://github.com/.insteadOf", GitValue::Text("git@github.com:")),
+            (
+                "credential.https://github.com.useHttpPath",
+                GitValue::Text("true"),
+            ),
+            (
+                "url.https://github.com/.insteadOf",
+                GitValue::Text("git@github.com:"),
+            ),
             (
                 "url.https://github.com/.insteadOf",
                 GitValue::Text("ssh://git@github.com/"),
@@ -137,7 +162,11 @@ impl GitSettings {
     /// gives another value, or a `GIT_CONFIG_` variable they do not set.
     pub fn first_difference(&self, env: &Env) -> Option<Difference> {
         let wanted = self.env();
-        let given = |name: &str| env.0.get(OsStr::new(name)).map(|v| v.to_string_lossy().into_owned());
+        let given = |name: &str| {
+            env.0
+                .get(OsStr::new(name))
+                .map(|v| v.to_string_lossy().into_owned())
+        };
         let extra = env
             .0
             .keys()
@@ -162,8 +191,16 @@ impl GitSettings {
 impl fmt::Display for Difference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.wanted {
-            Some(value) => write!(f, "{}: set .claude/settings.json's env entry to {value:?}", self.name),
-            None => write!(f, "{}: remove it from .claude/settings.json's env", self.name),
+            Some(value) => write!(
+                f,
+                "{}: set .claude/settings.json's env entry to {value:?}",
+                self.name
+            ),
+            None => write!(
+                f,
+                "{}: remove it from .claude/settings.json's env",
+                self.name
+            ),
         }
     }
 }

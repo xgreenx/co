@@ -2,24 +2,49 @@
 
 use std::error::Error;
 
-use co_core::{CompanySession, HookRoom};
-use co_fixtures::logs::Warnings;
-use co_fixtures::member_name;
-use co_messages::envelope::{Envelope, Kind, Message, Received, Sender};
-use co_messages::messages::record::{MeetingId, Sent};
-use co_messages::msg::shown::{Footer, Header, Shown};
-use co_messages::question::Whom;
-use co_store::called::called;
-use co_store::roster::Directory;
+use co_core::{
+    CompanySession,
+    HookRoom,
+};
+use co_fixtures::{
+    logs::Warnings,
+    member_name,
+};
+use co_messages::{
+    envelope::{
+        Envelope,
+        Kind,
+        Message,
+        Received,
+        Sender,
+    },
+    messages::record::{
+        MeetingId,
+        Sent,
+    },
+    msg::shown::{
+        Footer,
+        Header,
+        Shown,
+    },
+    question::Whom,
+};
+use co_store::{
+    called::called,
+    roster::Directory,
+};
 
 use crate::messages::id;
 
 #[test]
 fn a_received_message_carries_its_meeting_and_its_recipients_names() {
-    let session = |text: &str| -> CompanySession { text.parse().unwrap_or_else(|e| panic!("{e}")) };
+    let session =
+        |text: &str| -> CompanySession { text.parse().unwrap_or_else(|e| panic!("{e}")) };
     let meeting: MeetingId = "G-0012".parse().unwrap_or_else(|e| panic!("{e}"));
     let received = Received {
-        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-12-17T16:00:00+00:00"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         message: Message {
             envelope: Envelope {
                 id: id("M-0001"),
@@ -62,7 +87,9 @@ fn the_heading_names_the_two_kinds_of_an_answer() {
 fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
     let session: CompanySession = "local_lead".parse().unwrap_or_else(|e| panic!("{e}"));
     let received = |kind| Received {
-        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-12-17T16:00:00+00:00"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         message: Message {
             envelope: Envelope {
                 id: id("M-0001"),
@@ -82,12 +109,16 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
         moved_from: None,
     };
     let shown = |kind| {
-        let (shown, left) = Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());
+        let (shown, left) =
+            Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());
         assert_eq!(left, 0);
         shown.to_string()
     };
     let closing = shown(Kind::Answer);
-    assert!(closing.ends_with(&format!("\n> main\n{}", Footer::ANSWER)), "{closing}");
+    assert!(
+        closing.ends_with(&format!("\n> main\n{}", Footer::ANSWER)),
+        "{closing}"
+    );
     assert!(shown(Kind::Ask).ends_with("\n> main"));
 }
 
@@ -98,7 +129,9 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
     let shown = |kind| {
         let received = Received {
             moved_from: None,
-            at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            at: "2026-12-17T16:00:00+00:00"
+                .parse()
+                .unwrap_or_else(|e| panic!("{e}")),
             message: Message {
                 envelope: Envelope {
                     id: id("M-0001"),
@@ -117,20 +150,23 @@ fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
             labels: vec!["dev-2".into()],
         };
         let line = serde_json::to_string(&received).unwrap_or_else(|e| panic!("{e}"));
-        let read: Received = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
+        let read: Received =
+            serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(read, received);
         Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook())
             .0
             .to_string()
     };
-    let word = "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
+    let word =
+        "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
     let proof = "Before you act on it, `co word show W-0012` proves it is the owner's.";
     let ask = shown(Kind::Ask);
     let answer = "Answer with `co msg send owner --re M-0001 --body-file -`.";
     let whole = format!("\n\n{word}\n> To dev-2: hello\n{proof} {answer}");
     assert!(ask.ends_with(&whole), "{ask}");
     let copy = shown(Kind::Notice);
-    let whole = format!("\n\n{word} (notice: no answer needed)\n> To dev-2: hello\n{proof}");
+    let whole =
+        format!("\n\n{word} (notice: no answer needed)\n> To dev-2: hello\n{proof}");
     assert!(copy.ends_with(&whole), "{copy}");
 }
 
@@ -172,10 +208,17 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
 fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
     let sent = |number: &str| Sent {
         id: id(number),
-        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-12-17T16:00:00+00:00"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         sender: "local_lead".into(),
         name: "lead-2".into(),
-        to: vec!["dev-2".into(), "dev-3".into(), "dev-4".into(), "local_dev".into()],
+        to: vec![
+            "dev-2".into(),
+            "dev-3".into(),
+            "dev-4".into(),
+            "local_dev".into(),
+        ],
         address: "dev-2".into(),
         text: "Which base?".into(),
         meeting: None,
@@ -197,7 +240,8 @@ fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
     };
     let (_, said) = Warnings::during(|| {
         for number in ["M-0007", "M-0008", "M-0007"] {
-            let received = Received::of(&sent(number), &directory).unwrap_or_else(|e| panic!("{e}"));
+            let received =
+                Received::of(&sent(number), &directory).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!(received.labels, ["dev-2", "local_dev"]);
             let to: Vec<&str> = received
                 .message
@@ -213,7 +257,9 @@ fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
         .lines()
         .filter(|line| line.contains("nobody on the staff"))
         .collect();
-    let [third, fourth] = told[..] else { panic!("{said}") };
+    let [third, fourth] = told[..] else {
+        panic!("{said}")
+    };
     assert!(
         third.contains("member=\"dev-3\"") && third.contains("co msg send"),
         "{said}"
@@ -227,11 +273,15 @@ fn a_recipient_by_name_is_its_member_and_a_name_of_nobody_is_told_once() {
 fn a_header_and_a_question_name_a_role_as_the_company_does() {
     let lead = called("team-lead").to_string();
     let received = Received {
-        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-12-17T16:00:00+00:00"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         message: Message {
             envelope: Envelope {
                 id: id("M-0001"),
-                sender: Sender::Member("local_lead".parse().unwrap_or_else(|e| panic!("{e}"))),
+                sender: Sender::Member(
+                    "local_lead".parse().unwrap_or_else(|e| panic!("{e}")),
+                ),
                 name: member_name("manager"),
                 to: Vec::new(),
                 address: "team-lead".into(),

@@ -23,59 +23,170 @@ mod versions;
 mod waits;
 mod wishes;
 
-use co_fixtures::tasks::{commit_id, pull, subject};
-use std::collections::{BTreeMap, BTreeSet};
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::sync::{Arc, Mutex};
+use co_fixtures::tasks::{
+    commit_id,
+    pull,
+    subject,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::{Route, Serves};
 use co_core::{
-    Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TakeSaid, Taken, TaskId, Verdict,
+    Assigned,
+    At,
+    AtError,
+    Blocker,
+    Body,
+    Build,
+    Clock,
+    Config,
+    Created,
+    Decision,
+    Event,
+    Moved,
+    NoteId,
+    Orbit,
+    PrLinked,
+    Presence,
+    Refusal,
+    StaffList,
+    StaffRoute,
+    StaffRow,
+    StepTaken,
+    TakeSaid,
+    Taken,
+    TaskId,
+    Verdict,
     Whole as _,
+    daemon::{
+        Route,
+        Serves,
+    },
 };
-use co_ledger::Signature;
-use co_ledger::decisions::{Draft, Ends, KeptLedger, Ledger, Level, Line, Reach};
-use co_ledger::notes::{
-    AnyOf, Event as Trigger, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
-    Topic, Without,
+use co_ledger::{
+    Signature,
+    decisions::{
+        Draft,
+        Ends,
+        KeptLedger,
+        Ledger,
+        Level,
+        Line,
+        Reach,
+    },
+    notes::{
+        AnyOf,
+        Event as Trigger,
+        Form,
+        Line as NoteLine,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        On,
+        Program,
+        Showing,
+        Shown,
+        Source,
+        Topic,
+        Without,
+    },
 };
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_messages::messages::room::Room;
-use co_messages::traffic::TrafficRoute;
-use co_page::OneTask;
-use co_page::day::DayRoute;
-use co_page::decisions::DecisionsRoute;
-use co_page::deploys::DeploysRoute;
-use co_page::disk::DiskRoute;
-use co_page::follow::FollowRoute;
-use co_page::gripes::GripesRoute;
-use co_page::history::HistoryRoute;
-use co_page::look::LookRoute;
-use co_page::mail::MailRoute;
-use co_page::members::{AtLimit, Crew, Crews, MembersRoute};
-use co_page::merges::{MergeTitlesRoute, MergesRoute};
-use co_page::notes::{Learned, LiveNotes, NotesRoute};
-use co_page::roles::RolesRoute;
-use co_page::rows::{Rows, RowsRoute, TaskPlan};
-use co_page::runs::RunsRoute;
-use co_page::steps::StepsRoute;
-use co_page::stream::StreamRoute;
-use co_page::switches::{Switched, Switches, SwitchesRoute};
-use co_page::table::TableRoute;
-use co_page::talk::TalkRoute;
-use co_page::tasks::{OpenTasks, Standing, TasksRoute};
-use co_page::waits::WaitsRoute;
-use co_page::wishes::WishesRoute;
-use co_shown::{PageList, PageScreen, Screens, Stored};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER as STAFF};
-use co_store::store::{CURRENT, Store};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            MessageId,
+            Record,
+            Sent,
+        },
+        room::Room,
+    },
+    traffic::TrafficRoute,
+};
+use co_page::{
+    OneTask,
+    day::DayRoute,
+    decisions::DecisionsRoute,
+    deploys::DeploysRoute,
+    disk::DiskRoute,
+    follow::FollowRoute,
+    gripes::GripesRoute,
+    history::HistoryRoute,
+    look::LookRoute,
+    mail::MailRoute,
+    members::{
+        AtLimit,
+        Crew,
+        Crews,
+        MembersRoute,
+    },
+    merges::{
+        MergeTitlesRoute,
+        MergesRoute,
+    },
+    notes::{
+        Learned,
+        LiveNotes,
+        NotesRoute,
+    },
+    roles::RolesRoute,
+    rows::{
+        Rows,
+        RowsRoute,
+        TaskPlan,
+    },
+    runs::RunsRoute,
+    steps::StepsRoute,
+    stream::StreamRoute,
+    switches::{
+        Switched,
+        Switches,
+        SwitchesRoute,
+    },
+    table::TableRoute,
+    talk::TalkRoute,
+    tasks::{
+        OpenTasks,
+        Standing,
+        TasksRoute,
+    },
+    waits::WaitsRoute,
+    wishes::WishesRoute,
+};
+use co_shown::{
+    PageList,
+    PageScreen,
+    Screens,
+    Stored,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER as STAFF,
+    },
+    store::{
+        CURRENT,
+        Store,
+    },
+};
 use co_watch::versions::VersionsRoute;
 use co_web::sample::samples;
 use jiff::Timestamp;
@@ -106,7 +217,8 @@ fn main() -> Outcome<ExitCode> {
         [flag] if flag == "--check" => true,
         other => return Err(format!("the one flag is --check, not {other:?}").into()),
     };
-    let here = std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| "crates/co-web".into(), PathBuf::from);
+    let here = std::env::var_os("CARGO_MANIFEST_DIR")
+        .map_or_else(|| "crates/co-web".into(), PathBuf::from);
     let folder = here.join("answers");
     let company = Company::sample()?;
     let room = company.room(Vec::new())?;
@@ -153,13 +265,17 @@ fn main() -> Outcome<ExitCode> {
     let answered: BTreeSet<&str> = answers.iter().map(|(route, _)| *route).collect();
     for route in asked.symmetric_difference(&answered) {
         stale = true;
-        eprintln!("`{route}` stands in one list alone: that of co-web's questions, or that of the samples");
+        eprintln!(
+            "`{route}` stands in one list alone: that of co-web's questions, or that of the samples"
+        );
     }
     for (route, text) in answers {
         // A run without `--check` was built with the files as they stood before it.
         if check && carried.get(route).is_some_and(|carried| *carried != text) {
             stale = true;
-            eprintln!("co-web's question `{route}` carries another file than `answers/{route}.json`, or an old one");
+            eprintln!(
+                "co-web's question `{route}` carries another file than `answers/{route}.json`, or an old one"
+            );
         }
         let file = folder.join(format!("{route}.json"));
         if !check {
@@ -172,7 +288,11 @@ fn main() -> Outcome<ExitCode> {
             );
         }
     }
-    Ok(if stale { ExitCode::FAILURE } else { ExitCode::SUCCESS })
+    Ok(if stale {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// `answer` as its file holds it.
@@ -221,7 +341,12 @@ struct Present;
 
 impl Present {
     /// The member `name` in `role`, in `state` since then.
-    fn row(name: &str, role: &str, state: Presence, since: Option<&str>) -> Result<StaffRow, Refusal> {
+    fn row(
+        name: &str,
+        role: &str,
+        state: Presence,
+        since: Option<&str>,
+    ) -> Result<StaffRow, Refusal> {
         Ok(StaffRow {
             session: format!("local_{name}"),
             name: name.into(),
@@ -253,7 +378,12 @@ impl Serves for Present {
                     Presence::Working,
                     Some("2026-05-04T10:00:00+00:00"),
                 )?,
-                Present::row("dev-2", "developer", Presence::Idle, Some("2026-05-02T09:00:00+00:00"))?,
+                Present::row(
+                    "dev-2",
+                    "developer",
+                    Presence::Idle,
+                    Some("2026-05-02T09:00:00+00:00"),
+                )?,
                 Present::row("dev-3", "", Presence::Off, None)?,
                 Present::row("rev-1", "reviewer", Presence::Headless, None)?,
             ],
@@ -305,12 +435,17 @@ const TASKS: [Sample; 5] = [
     Sample {
         id: "T-0001",
         title: "Garden shop",
-        goal: Some("Customers can order seeds for a day they choose. They pay at the door."),
+        goal: Some(
+            "Customers can order seeds for a day they choose. They pay at the door.",
+        ),
         orbit: Some(Orbit::Now),
         step: "execution",
         done: 18,
         open: &[
-            ("Calendar: days without delivery", "dev-1 (took; was free (developer))"),
+            (
+                "Calendar: days without delivery",
+                "dev-1 (took; was free (developer))",
+            ),
             ("Basket: seeds by weight", "dev-2, rev-1"),
             ("Receipt", "free (developer)"),
             ("Search", "free (developer)"),
@@ -393,8 +528,18 @@ impl Company {
         for (n, task) in TASKS.iter().enumerate() {
             company.open(task, n)?;
         }
-        company.pull_request("T-0001", "https://github.com/acme/site/pull/12", "local_dev", true)?;
-        company.pull_request("T-0002", "https://github.com/acme/app/pull/7", "local_dev", false)?;
+        company.pull_request(
+            "T-0001",
+            "https://github.com/acme/site/pull/12",
+            "local_dev",
+            true,
+        )?;
+        company.pull_request(
+            "T-0002",
+            "https://github.com/acme/app/pull/7",
+            "local_dev",
+            false,
+        )?;
         company.decide("2026-05-02", "The shop opens in one country first.")?;
         company.decide("2026-05-04", "Seeds are sold by weight.")?;
         let blocker = Blocker {
@@ -406,7 +551,12 @@ impl Company {
             recommend: String::new(),
             details: None,
         };
-        company.log("T-0002", "2026-05-04T10:30:00+00:00", "local_dev2", blocker.into())?;
+        company.log(
+            "T-0002",
+            "2026-05-04T10:30:00+00:00",
+            "local_dev2",
+            blocker.into(),
+        )?;
         let unreadable = company.tasks().join("T-0006");
         fs::create_dir(&unreadable)?;
         fs::write(unreadable.join(CURRENT), "{\n")?;
@@ -511,7 +661,11 @@ impl Company {
             note: String::new(),
         };
         self.log(task.id, at, LEAD, step.into())?;
-        for (row, _) in task.open.iter().filter(|(_, owner)| owner.contains("(took")) {
+        for (row, _) in task
+            .open
+            .iter()
+            .filter(|(_, owner)| owner.contains("(took"))
+        {
             let taken = Taken {
                 role: "developer".into(),
                 member: "local_dev".into(),
@@ -520,7 +674,12 @@ impl Company {
                 repos: Vec::new(),
                 said: TakeSaid::default(),
             };
-            self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
+            self.log(
+                task.id,
+                "2026-05-04T09:35:00+00:00",
+                "local_dev",
+                taken.into(),
+            )?;
         }
         if let Some(to) = task.orbit {
             let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
@@ -537,7 +696,13 @@ impl Company {
     }
 
     /// Links `url` in `task` as `author` with its own review, and the reviews it needs when it is `approved`.
-    fn pull_request(&self, task: &str, url: &str, author: &str, approved: bool) -> Outcome {
+    fn pull_request(
+        &self,
+        task: &str,
+        url: &str,
+        author: &str,
+        approved: bool,
+    ) -> Outcome {
         let link = PrLinked {
             url: pull(url),
             author: String::new(),
@@ -563,9 +728,19 @@ impl Company {
             lifts: BTreeMap::new(),
             back: Vec::new(),
         };
-        self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
+        self.log(
+            task,
+            "2026-05-04T09:30:00+00:00",
+            author,
+            verdict("developer").into(),
+        )?;
         if approved {
-            self.log(task, "2026-05-04T09:40:00+00:00", LEAD, verdict("team-lead").into())?;
+            self.log(
+                task,
+                "2026-05-04T09:40:00+00:00",
+                LEAD,
+                verdict("team-lead").into(),
+            )?;
         }
         Ok(())
     }
@@ -628,7 +803,13 @@ impl Company {
     }
 
     /// Adds the note `form`, written at `at`; its reader lets it in when `live`, found by `found` too.
-    fn learn(&self, at: &str, form: Form, live: bool, found: Option<Topic>) -> Outcome<NoteId> {
+    fn learn(
+        &self,
+        at: &str,
+        form: Form,
+        live: bool,
+        found: Option<Topic>,
+    ) -> Outcome<NoteId> {
         let folder = self.tasks().join(NoteLine::FOLDER);
         fs::create_dir_all(&folder)?;
         let log = folder.join(CURRENT);
@@ -639,9 +820,12 @@ impl Company {
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let written = format!("{at}T09:00:00+00:00").parse()?;
-        let (standing, line) = text
-            .parse::<Notes>()?
-            .add(form.checked(&approvals)?, "dev-1", None, written)?;
+        let (standing, line) = text.parse::<Notes>()?.add(
+            form.checked(&approvals)?,
+            "dev-1",
+            None,
+            written,
+        )?;
         text = format!("{text}{}\n", line.line()?);
         if live {
             let moving = Moving {
@@ -657,7 +841,8 @@ impl Company {
                 at: format!("{at}T15:00:00+00:00").parse()?,
             };
             let notes = text.parse::<Notes>()?;
-            let (_, line) = notes.move_to(standing.note.id, moving, signature, &approvals)?;
+            let (_, line) =
+                notes.move_to(standing.note.id, moving, signature, &approvals)?;
             text = format!("{text}{}\n", line.line()?);
         }
         fs::write(log, text)?;
@@ -684,7 +869,9 @@ impl Company {
                 quote: "its own key".into(),
             },
             learned_in: Some("acme/site".into()),
-            ..note("Unlock the label printer with its own key: https://github.com/acme/site/pull/12 has the steps.")?
+            ..note(
+                "Unlock the label printer with its own key: https://github.com/acme/site/pull/12 has the steps.",
+            )?
         };
         let found = Topic {
             topic: "Label printer".into(),
@@ -723,7 +910,12 @@ impl Company {
             ..note("The app rounds a weight up to ten grams.")?
         };
         self.learn("2026-05-03", app, true, None)?;
-        self.learn("2026-05-04", note("Bulbs are sold by the piece.")?, false, None)?;
+        self.learn(
+            "2026-05-04",
+            note("Bulbs are sold by the piece.")?,
+            false,
+            None,
+        )?;
         Ok(())
     }
 
@@ -840,7 +1032,9 @@ fn note(text: &str) -> Outcome<Form> {
             question: "How are seeds kept and sold?".into(),
         }),
         program: None,
-        without: Without::Unshown { why: "a sample".into() },
+        without: Without::Unshown {
+            why: "a sample".into(),
+        },
         source: Source::Ruling { id: "D-001".into() },
         touches: Vec::new(),
         roles: Vec::new(),
@@ -851,12 +1045,27 @@ fn note(text: &str) -> Outcome<Form> {
 
 /// The event `event` that holds one form of each of `words`; `command` are the answered command's own.
 fn on(event: On, words: &[&[&str]], command: &[&str]) -> Outcome<Needed> {
-    let word = |forms: &[&str]| AnyOf::try_from(forms.iter().map(|&form| form.to_owned()).collect::<Vec<_>>());
+    let word = |forms: &[&str]| {
+        AnyOf::try_from(
+            forms
+                .iter()
+                .map(|&form| form.to_owned())
+                .collect::<Vec<_>>(),
+        )
+    };
     Ok(Needed::Event(Trigger {
         on: event,
-        has: words.iter().map(|forms| word(forms)).collect::<Result<_, _>>()?,
+        has: words
+            .iter()
+            .map(|forms| word(forms))
+            .collect::<Result<_, _>>()?,
         lacks: Vec::new(),
-        command: command.iter().map(|&form| word(&[form])).collect::<Result<_, _>>()?,
-        seen: Shown::Unshown { why: "a sample".into() },
+        command: command
+            .iter()
+            .map(|&form| word(&[form]))
+            .collect::<Result<_, _>>()?,
+        seen: Shown::Unshown {
+            why: "a sample".into(),
+        },
     }))
 }

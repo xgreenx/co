@@ -2,18 +2,41 @@
 //! end, a release's publication. It is started once, by the account or the program the company names, and what became of it is
 //! read from GitHub, whatever the doer said.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    path::PathBuf,
+};
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
+use co_core::{
+    At,
+    Doer,
+    Kind,
+    Lenient,
+    PullRequestRef,
+    Repo,
+    RunRef,
+    Sha,
+    company::OWNER_LOGIN,
+};
 use co_sys::FileLock;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
-use crate::act::form::WorkflowRef;
-use crate::github::gh::Sign;
-use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod, RequiredChecks, ReviewDecision};
+use crate::{
+    AskAgain,
+    Gh,
+    GitHubError,
+    Login,
+    MergeMethod,
+    RequiredChecks,
+    ReviewDecision,
+    act::form::WorkflowRef,
+    github::gh::Sign,
+};
 
 pub(crate) mod doers;
 pub(crate) mod form;
@@ -117,15 +140,22 @@ pub struct WorkflowFile(String);
 
 /// A text that is no workflow's file name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not a workflow's file: letters, digits, `-`, `_` and `.`, ending in `.yml` or `.yaml`")]
+#[error(
+    "not a workflow's file: letters, digits, `-`, `_` and `.`, ending in `.yml` or `.yaml`"
+)]
 pub struct NotAWorkflowFile;
 
 co_core::checked_text!(
     WorkflowFile,
     |name| {
-        let stem = name.strip_suffix(".yml").or_else(|| name.strip_suffix(".yaml"));
+        let stem = name
+            .strip_suffix(".yml")
+            .or_else(|| name.strip_suffix(".yaml"));
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-        stem.is_some_and(|stem| stem.starts_with(|c: char| c.is_ascii_alphanumeric()) && stem.chars().all(plain))
+        stem.is_some_and(|stem| {
+            stem.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && stem.chars().all(plain)
+        })
     },
     NotAWorkflowFile,
     |_| NotAWorkflowFile
@@ -134,7 +164,9 @@ co_core::checked_text!(
 impl Act {
     /// The act a stored field holds; none for one of another shape, as a newer `co` may write, so that its item still
     /// reads and has no button. It is for `deserialize_with`.
-    pub fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Act>, D::Error> {
+    pub fn known<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Act>, D::Error> {
         Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
 
@@ -143,7 +175,9 @@ impl Act {
         match self {
             Act::Merge { .. } => Kind::Merge,
             Act::Approve { .. } | Act::ApproveRun { .. } => Kind::Approve,
-            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::Cancel { .. } => Kind::Apply,
+            Act::StartWorkflow { .. } | Act::Rerun { .. } | Act::Cancel { .. } => {
+                Kind::Apply
+            }
             Act::PublishRelease { .. } => Kind::Release,
         }
     }
@@ -153,7 +187,9 @@ impl Act {
         match self {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => &pr.repo,
             Act::StartWorkflow { repo, .. } | Act::PublishRelease { repo, .. } => repo,
-            Act::Rerun { run, .. } | Act::Cancel { run, .. } | Act::ApproveRun { run, .. } => &run.repo,
+            Act::Rerun { run, .. }
+            | Act::Cancel { run, .. }
+            | Act::ApproveRun { run, .. } => &run.repo,
         }
     }
 
@@ -202,12 +238,16 @@ impl Act {
     pub fn page(&self) -> String {
         match self {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
-            Act::Rerun { run, .. } | Act::Cancel { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
+            Act::Rerun { run, .. }
+            | Act::Cancel { run, .. }
+            | Act::ApproveRun { run, .. } => run.to_string(),
             Act::StartWorkflow { repo, workflow, .. } => {
                 let (repo, file) = (repo.clone(), workflow.clone());
                 WorkflowRef { repo, file }.to_string()
             }
-            Act::PublishRelease { repo, .. } => format!("https://github.com/{repo}/releases"),
+            Act::PublishRelease { repo, .. } => {
+                format!("https://github.com/{repo}/releases")
+            }
         }
     }
 
@@ -392,16 +432,32 @@ impl HeldBack {
 pub(crate) trait OnGitHub {
     /// Fills into `before` what stands there; an error where the act can't be done on it. What GitHub still works out
     /// is asked for `again`.
-    fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
+    fn before(
+        &self,
+        github: &Gh,
+        again: AskAgain,
+        before: Before,
+    ) -> Result<Before, ActError>;
 
     /// Brings what the act is done on from what stood there `before` to where GitHub takes it, on the account of `sign`,
     /// right before [`OnGitHub::send`].
-    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Prepared, GitHubError> {
+    fn prepare(
+        &self,
+        _: &Gh,
+        _: AskAgain,
+        _: Sign<'_>,
+        _: &Before,
+    ) -> Result<Prepared, GitHubError> {
         Ok(Prepared::Goes { text: None })
     }
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
-    fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
+    fn stood(
+        &self,
+        github: &Gh,
+        before: &Before,
+        link: Option<&str>,
+    ) -> Result<Stood, GitHubError>;
 
     /// Whether it waits, after the look `before` its start, for what can pass.
     fn may_wait(&self, _: &Before) -> bool {
@@ -546,7 +602,10 @@ pub trait Acting {
 
     /// Refuses `act` where it merges anything but `back`, as far as git tells here.
     fn takes_back(&self, _: &Act, back: &TakenBack<'_>) -> Result<(), ActError> {
-        let why = format!("whether it only takes back {} is not known here", back.undone);
+        let why = format!(
+            "whether it only takes back {} is not known here",
+            back.undone
+        );
         Err(ActError::Stands(why))
     }
 

@@ -1,27 +1,74 @@
 //! What the page's state is about: each topic with what it comes from and the entries it is made of.
 
-use std::str::FromStr;
-use std::sync::Arc;
-use std::thread;
+use std::{
+    str::FromStr,
+    sync::Arc,
+    thread,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, ScopedAnswer as _};
+use co_core::{
+    At,
+    Refusal,
+    ScopedAnswer as _,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_github::Beside as _;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::{Part, Room};
-use serde::de::IntoDeserializer as _;
-use serde::de::value::Error;
-use serde::{Deserialize, Serialize};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    room::{
+        Part,
+        Room,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::{
+        IntoDeserializer as _,
+        value::Error,
+    },
+};
 
-use crate::disk::{DiskRoute, DiskStands};
-use crate::mail::{Mail, MailRoute};
-use crate::members::{Crew, MembersRoute};
-use crate::merges::{Merges, MergesRoute};
-use crate::runs::{RunsRoute, TestRuns, TestedRequest};
-use crate::stream::{Entry, MergesHead, OffUntil, RunsHead, TestsRead, WaitsHead};
-use crate::table::TableRoute;
-use crate::tasks::TasksRoute;
-use crate::waits::{OnOwner, WaitsRoute};
+use crate::{
+    disk::{
+        DiskRoute,
+        DiskStands,
+    },
+    mail::{
+        Mail,
+        MailRoute,
+    },
+    members::{
+        Crew,
+        MembersRoute,
+    },
+    merges::{
+        Merges,
+        MergesRoute,
+    },
+    runs::{
+        RunsRoute,
+        TestRuns,
+        TestedRequest,
+    },
+    stream::{
+        Entry,
+        MergesHead,
+        OffUntil,
+        RunsHead,
+        TestsRead,
+        WaitsHead,
+    },
+    table::TableRoute,
+    tasks::TasksRoute,
+    waits::{
+        OnOwner,
+        WaitsRoute,
+    },
+};
 
 /// What some entries are about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -48,7 +95,9 @@ impl Topic {
     pub fn grants(self) -> bool {
         match self {
             Topic::Waits | Topic::Disk => true,
-            Topic::Table | Topic::Staff | Topic::Runs | Topic::Merges | Topic::Mail => false,
+            Topic::Table | Topic::Staff | Topic::Runs | Topic::Merges | Topic::Mail => {
+                false
+            }
         }
     }
 }
@@ -103,17 +152,23 @@ impl Topical for RunsRoute {
             hours: TestRuns::HOURS,
             queue: here.is_some(),
         };
-        let read = requests.iter().map(|TestedRequest { tested, read }| TestsRead {
-            pr: tested.pr.clone(),
-            read: *read,
-        });
+        let read = requests
+            .iter()
+            .map(|TestedRequest { tested, read }| TestsRead {
+                pr: tested.pr.clone(),
+                read: *read,
+            });
         let mut entries = vec![Entry::Runs(head), Entry::TestsRead(read.collect())];
         entries.extend(
             requests
                 .into_iter()
                 .map(|request| Entry::Tested(Box::new(request.tested))),
         );
-        entries.extend(here.into_iter().flatten().map(|run| Entry::Run(Box::new(run))));
+        entries.extend(
+            here.into_iter()
+                .flatten()
+                .map(|run| Entry::Run(Box::new(run))),
+        );
         entries
     }
 }
@@ -135,7 +190,11 @@ impl Topical for MergesRoute {
         };
         let holds = merges.holds.into_iter().map(Entry::Hold);
         let merged = merges.merged.into_iter().map(Entry::Merged);
-        [Entry::Merges(head)].into_iter().chain(holds).chain(merged).collect()
+        [Entry::Merges(head)]
+            .into_iter()
+            .chain(holds)
+            .chain(merged)
+            .collect()
     }
 }
 
@@ -156,8 +215,11 @@ impl Topical for MembersRoute {
     const MAIL: FromMail = FromMail::Nothing;
 
     fn entries(Crew { members }: Crew) -> Vec<Entry> {
-        let staff = Entry::Staff(members.iter().map(|member| member.name.clone()).collect());
-        let each = members.into_iter().map(|member| Entry::Member(Box::new(member)));
+        let staff =
+            Entry::Staff(members.iter().map(|member| member.name.clone()).collect());
+        let each = members
+            .into_iter()
+            .map(|member| Entry::Member(Box::new(member)));
         [staff].into_iter().chain(each).collect()
     }
 }
@@ -165,13 +227,18 @@ impl Topical for MembersRoute {
 impl Topical for WaitsRoute {
     const TOPIC: Topic = Topic::Waits;
     /// A blocker and a decision stand in the store.
-    const PARTS: &'static [Part] = &[Part::Store, Part::Buttons, Part::Conflicts, Part::Answers];
+    const PARTS: &'static [Part] =
+        &[Part::Store, Part::Buttons, Part::Conflicts, Part::Answers];
     const MAIL: FromMail = FromMail::List;
 
     fn entries(waits: OnOwner) -> Vec<Entry> {
         let head = WaitsHead {
             items: waits.items.iter().map(|item| item.n).collect(),
-            blockers: waits.blockers.iter().map(|waiting| waiting.blocker.clone()).collect(),
+            blockers: waits
+                .blockers
+                .iter()
+                .map(|waiting| waiting.blocker.clone())
+                .collect(),
             lists: waits.lists.iter().map(|pressed| pressed.list).collect(),
             hidden: waits.hidden,
             later: waits
@@ -208,8 +275,13 @@ impl Topical for DiskRoute {
     const MAIL: FromMail = FromMail::Nothing;
 
     fn entries(DiskStands { facts, kinds }: DiskStands) -> Vec<Entry> {
-        let kinds = kinds.into_iter().map(|kind| Entry::DiskKind(Box::new(kind)));
-        [Entry::Disk(Box::new(facts))].into_iter().chain(kinds).collect()
+        let kinds = kinds
+            .into_iter()
+            .map(|kind| Entry::DiskKind(Box::new(kind)));
+        [Entry::Disk(Box::new(facts))]
+            .into_iter()
+            .chain(kinds)
+            .collect()
     }
 }
 
@@ -223,10 +295,18 @@ impl Moved {
         let mail = match mail {
             FromMail::Nothing => vec![],
             FromMail::List => vec![mailroom.list_changes()],
-            FromMail::Rows => vec![mailroom.questions().changes(), mailroom.word_changes()],
+            FromMail::Rows => {
+                vec![mailroom.questions().changes(), mailroom.word_changes()]
+            }
             FromMail::All => vec![mailroom.seq().0],
         };
-        Moved(parts.iter().map(|part| room.moves(*part)).chain(mail).collect())
+        Moved(
+            parts
+                .iter()
+                .map(|part| room.moves(*part))
+                .chain(mail)
+                .collect(),
+        )
     }
 }
 

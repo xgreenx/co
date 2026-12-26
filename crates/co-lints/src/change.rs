@@ -1,8 +1,10 @@
 //! The free functions that a change adds, told by its own two sides: a repository needs no list for it.
 
-use crate::apart::Sides;
-use crate::free::Free;
-use crate::standing::MEND;
+use crate::{
+    apart::Sides,
+    free::Free,
+    standing::MEND,
+};
 use std::fmt;
 
 /// A file that a change touches, as it was before and is after.
@@ -44,7 +46,9 @@ impl Added {
             let mut before: Vec<Option<Free>> = before.into_iter().map(Some).collect();
             match after {
                 Ok(after) => new.extend(after.into_iter().filter_map(|free| {
-                    let same = |one: &&mut Option<Free>| one.as_ref().is_some_and(|one| one.name == free.name);
+                    let same = |one: &&mut Option<Free>| {
+                        one.as_ref().is_some_and(|one| one.name == free.name)
+                    };
                     match before.iter_mut().find(same) {
                         Some(one) => {
                             *one = None;
@@ -58,7 +62,9 @@ impl Added {
             stood.extend(before.into_iter().flatten());
         }
         for (path, free) in new {
-            let moved = stood.iter().position(|one| one.name == free.name && one.on == free.on);
+            let moved = stood
+                .iter()
+                .position(|one| one.name == free.name && one.on == free.on);
             match moved {
                 Some(at) => drop(stood.swap_remove(at)),
                 None => added.new.push((path, free)),
@@ -77,8 +83,8 @@ impl fmt::Display for Added {
                 free.line, free.name, free.on
             )?;
         }
-        self.unread
-            .iter()
-            .try_for_each(|(path, why)| writeln!(f, "- {path} does not read, so nothing is said of it: {why}"))
+        self.unread.iter().try_for_each(|(path, why)| {
+            writeln!(f, "- {path} does not read, so nothing is said of it: {why}")
+        })
     }
 }

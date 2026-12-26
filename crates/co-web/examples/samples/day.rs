@@ -1,11 +1,30 @@
 //! `page.day`: what happened in one morning.
 
-use co_core::daemon::Serves as _;
-use co_core::{Blocker, Created, Moved, Orbit, PrLinked, PrSettled, PrState, TakeSaid, Taken};
+use co_core::{
+    Blocker,
+    Created,
+    Moved,
+    Orbit,
+    PrLinked,
+    PrSettled,
+    PrState,
+    TakeSaid,
+    Taken,
+    daemon::Serves as _,
+};
 use co_fixtures::tasks::pull;
-use co_page::day::{Ask, Day, Days};
+use co_page::day::{
+    Ask,
+    Day,
+    Days,
+};
 
-use crate::{Company, LEAD, MEMBERS, Outcome};
+use crate::{
+    Company,
+    LEAD,
+    MEMBERS,
+    Outcome,
+};
 
 /// A session the staff no longer knows.
 const GONE: &str = "local_gone";
@@ -24,7 +43,12 @@ pub(crate) fn sample() -> Outcome<Day> {
         ("T-0003", "Recipe book for cook@example.com"),
         ("T-0009", "Town map"),
     ] {
-        company.log(task, "2026-05-01T07:00:00+00:00", LEAD, created(title).into())?;
+        company.log(
+            task,
+            "2026-05-01T07:00:00+00:00",
+            LEAD,
+            created(title).into(),
+        )?;
     }
     let link = PrLinked {
         url: pull(PULL),
@@ -63,7 +87,12 @@ pub(crate) fn sample() -> Outcome<Day> {
         ("T-0003", "30", DEV, question.into()),
         ("T-0009", "40", DEV, map.into()),
     ] {
-        company.log(task, &format!("2026-05-04T07:{minute}:00+00:00"), session, body)?;
+        company.log(
+            task,
+            &format!("2026-05-04T07:{minute}:00+00:00"),
+            session,
+            body,
+        )?;
     }
     let route = Days {
         staff: company.staff(),

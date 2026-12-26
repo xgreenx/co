@@ -12,8 +12,9 @@ static LINKED: LazyLock<Regex> = pattern!(r"/(?:pull|issues)/(\d+)");
 /// A link, with its text when it is Markdown's.
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|https?://\S+");
 /// A pull request or issue named by its number alone: `#123`, or `PR 45`.
-static NUMBER: LazyLock<Regex> =
-    pattern!(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b");
+static NUMBER: LazyLock<Regex> = pattern!(
+    r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b"
+);
 
 /// The first pull request or issue a reply names by its number alone, as the reply writes it. A number the reply links
 /// somewhere, and one in code, is not bare.
@@ -30,8 +31,12 @@ impl BareNumber {
             .collect();
         let plain = LINK.replace_all(&words, " ");
         NUMBER.captures_iter(&plain).find_map(|found| {
-            let (named, number) = found.get(1).zip(found.get(2)).or(found.get(3).zip(found.get(4)))?;
-            (!linked.contains(&number.as_str())).then(|| BareNumber(named.as_str().to_owned()))
+            let (named, number) = found
+                .get(1)
+                .zip(found.get(2))
+                .or(found.get(3).zip(found.get(4)))?;
+            (!linked.contains(&number.as_str()))
+                .then(|| BareNumber(named.as_str().to_owned()))
         })
     }
 }

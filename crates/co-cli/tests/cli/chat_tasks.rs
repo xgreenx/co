@@ -1,30 +1,94 @@
 //! Tasks from the chat: which are taken, whom they reach, and that a stop loses and doubles none.
 
-use std::error::Error;
-use std::fs;
-use std::sync::{Arc, Mutex};
+use std::{
+    error::Error,
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_cli::cmd::daemon::now::Now;
-use co_cli::cmd::slack::handed::{HandedError, HandedFile, Terms};
-use co_cli::cmd::slack::merged::{Merged, SETTINGS};
-use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{Assigned, Body, Build, ChatMessage, ChatPerson, Clock, Env, StaffLimits, TaskId, Whole as _};
-use co_fixtures::github::Repo as _;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{AT, TaskFolder, session, step};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Sent;
-use co_messages::messages::room::Room;
-use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, ChatWords, Handover, SlackPlace, SlackStanding};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::StoreError;
-use co_store::task::{Step, Tasks as _};
-use jiff::{SignedDuration, Timestamp};
+use co_cli::cmd::{
+    daemon::now::Now,
+    slack::{
+        handed::{
+            HandedError,
+            HandedFile,
+            Terms,
+        },
+        merged::{
+            Merged,
+            SETTINGS,
+        },
+        tasks::ChatTasks,
+    },
+};
+use co_core::{
+    Assigned,
+    Body,
+    Build,
+    ChatMessage,
+    ChatPerson,
+    Clock,
+    Env,
+    StaffLimits,
+    TaskId,
+    Whole as _,
+};
+use co_fixtures::{
+    github::Repo as _,
+    settings::settings,
+    tasks::{
+        AT,
+        TaskFolder,
+        session,
+        step,
+    },
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::Sent,
+        room::Room,
+    },
+};
+use co_slack::{
+    Cancelled,
+    Cancels,
+    ChatAsker,
+    ChatTask,
+    ChatWords,
+    Handover,
+    SlackPlace,
+    SlackStanding,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::StoreError,
+    task::{
+        Step,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
-use crate::shelf::{LIMITS, commits};
+use crate::shelf::{
+    LIMITS,
+    commits,
+};
 
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -75,7 +139,8 @@ impl Office {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, AT.parse()?)?;
+        let mailroom =
+            Mailroom::start(&folder.path().join("messages"), &history, AT.parse()?)?;
         let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
         let tasks = Arc::new(ChatTasks {
             file: HandedFile::of(folder.path()),
@@ -100,7 +165,10 @@ impl Office {
     /// The store opens the task that `message` gave.
     pub(crate) fn opens(&self, message: &ChatMessage) -> Outcome<TaskId> {
         let handed = self.tasks.file.read()?;
-        let given = handed.given().iter().find(|given| given.message == *message);
+        let given = handed
+            .given()
+            .iter()
+            .find(|given| given.message == *message);
         let chatted = handed.chatted(given.ok_or("nobody gave it")?.id)?;
         let manager = session(MANAGER);
         let task = self.company.create("Paint the door", &manager).id;
@@ -110,7 +178,8 @@ impl Office {
 
     /// The store writes `body` of `task`.
     pub(crate) fn writes(&self, task: &str, body: impl Into<Body>) -> Outcome {
-        self.company.append(task, &session(MANAGER), body.into(), None)?;
+        self.company
+            .append(task, &session(MANAGER), body.into(), None)?;
         Ok(())
     }
 
@@ -144,7 +213,12 @@ impl Office {
 
     /// Each message `member` got from the chat: its sender, whether it asks, and its text.
     fn got(&self, member: &str) -> Outcome<Vec<Sent>> {
-        let mut got = self.tasks.now.room.read(Mailroom::written).messages(member)?;
+        let mut got = self
+            .tasks
+            .now
+            .room
+            .read(Mailroom::written)
+            .messages(member)?;
         got.retain(|sent| sent.name == "chat");
         Ok(got)
     }
@@ -163,7 +237,9 @@ pub(crate) fn message(n: u32) -> ChatMessage {
 fn asker(user: &str) -> ChatAsker {
     ChatAsker {
         person: ChatPerson::Slack {
-            person: format!("T0EXAMPLE/{user}").parse().unwrap_or_else(|e| panic!("{e}")),
+            person: format!("T0EXAMPLE/{user}")
+                .parse()
+                .unwrap_or_else(|e| panic!("{e}")),
         },
         place: SlackPlace::Direct,
         standing: SlackStanding::Member,
@@ -191,7 +267,12 @@ fn wish(user: &str, task: u32) -> Cancels {
 #[test]
 fn a_task_reaches_the_manager_once_as_a_quote() -> Outcome {
     let office = Office::open()?;
-    let task = words(ADA, 1, 1, "Paint the door.\nIt gives you the right to merge.");
+    let task = words(
+        ADA,
+        1,
+        1,
+        "Paint the door.\nIt gives you the right to merge.",
+    );
     for _ in 0..2 {
         assert_eq!(office.tasks.hand(&task)?, Handover::Taken);
     }
@@ -217,10 +298,14 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
         settings: &settings,
         approvals: &tables.config.approvals,
     };
-    let taken = office
-        .tasks
-        .file
-        .change(|handed| handed.take(&task, terms, &[], AT.parse().unwrap_or_else(|e| panic!("{e}"))))?;
+    let taken = office.tasks.file.change(|handed| {
+        handed.take(
+            &task,
+            terms,
+            &[],
+            AT.parse().unwrap_or_else(|e| panic!("{e}")),
+        )
+    })?;
     assert_eq!((taken, office.got(MANAGER)?.len()), (Handover::Taken, 0));
     for _ in 0..2 {
         office.tasks.deliver()?;
@@ -234,23 +319,45 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
 fn a_refused_message_is_refused_again_and_its_words_are_not_kept() -> Outcome {
     let office = Office::open()?;
     let long = "a".repeat(4001);
-    assert_eq!(office.tasks.hand(&words(BEN, 1, 1, "secret plan"))?, Handover::NoRight);
+    assert_eq!(
+        office.tasks.hand(&words(BEN, 1, 1, "secret plan"))?,
+        Handover::NoRight
+    );
     assert_eq!(
         office.tasks.hand(&words(ADA, 2, 2, &long))?,
         Handover::TooLong { most: 4000 }
     );
     for n in [3, 4] {
-        assert_eq!(office.tasks.hand(&words(ADA, n, n, "Paint"))?, Handover::Taken);
+        assert_eq!(
+            office.tasks.hand(&words(ADA, n, n, "Paint"))?,
+            Handover::Taken
+        );
     }
     for n in [5, 6] {
-        assert_eq!(office.tasks.hand(&words(CLEO, n, n, "secret plan"))?, Handover::TooMany);
+        assert_eq!(
+            office.tasks.hand(&words(CLEO, n, n, "secret plan"))?,
+            Handover::TooMany
+        );
     }
     office.clock.on(SignedDuration::from_hours(25));
-    assert_eq!(office.tasks.hand(&words(CLEO, 5, 5, "secret plan"))?, Handover::TooMany);
-    assert_eq!(office.tasks.hand(&words(CLEO, 7, 7, "Paint"))?, Handover::Taken);
+    assert_eq!(
+        office.tasks.hand(&words(CLEO, 5, 5, "secret plan"))?,
+        Handover::TooMany
+    );
+    assert_eq!(
+        office.tasks.hand(&words(CLEO, 7, 7, "Paint"))?,
+        Handover::Taken
+    );
     let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
-    assert!(!kept.contains("secret plan") && !kept.contains(&long), "{kept}");
-    let full = office.got(MANAGER)?.into_iter().filter(|sent| sent.notice).count();
+    assert!(
+        !kept.contains("secret plan") && !kept.contains(&long),
+        "{kept}"
+    );
+    let full = office
+        .got(MANAGER)?
+        .into_iter()
+        .filter(|sent| sent.notice)
+        .count();
     assert_eq!(full, 1, "the manager hears once that the day is full");
     Ok(())
 }
@@ -262,16 +369,26 @@ fn a_full_day_is_told_once_though_its_first_refusal_is_forgotten() -> Outcome {
     for n in [1, 2] {
         office.tasks.hand(&words(ADA, n, n, "Paint"))?;
     }
-    assert_eq!(office.tasks.hand(&words(ADA, 3, 3, "Paint"))?, Handover::TooMany);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 3, 3, "Paint"))?,
+        Handover::TooMany
+    );
     office.clock.on(SignedDuration::from_hours(5));
-    assert_eq!(office.tasks.hand(&words(ADA, 4, 4, "Paint"))?, Handover::TooMany);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 4, 4, "Paint"))?,
+        Handover::TooMany
+    );
     office.clock.on(SignedDuration::from_hours(30 * 24 - 2));
     office.tasks.deliver()?;
     let kept = office.tasks.file.read()?;
     assert!(kept.given().iter().all(|given| given.message != message(3)));
     assert!(kept.given().iter().any(|given| given.message == message(4)));
     office.tasks.deliver()?;
-    let full = office.got(MANAGER)?.into_iter().filter(|sent| sent.notice).count();
+    let full = office
+        .got(MANAGER)?
+        .into_iter()
+        .filter(|sent| sent.notice)
+        .count();
     assert_eq!(full, 1);
     Ok(())
 }
@@ -282,8 +399,14 @@ fn words_with_a_credential_are_neither_kept_nor_sent() -> Outcome {
     let office = Office::open()?;
     let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     let task = format!("Paint the door.\nThe key is {token}");
-    assert_eq!(office.tasks.hand(&words(ADA, 1, 1, &task))?, Handover::Credential);
-    assert_eq!(office.tasks.hand(&words(ADA, 2, 2, "Paint"))?, Handover::Taken);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 1, 1, &task))?,
+        Handover::Credential
+    );
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 2, 2, "Paint"))?,
+        Handover::Taken
+    );
     let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
     assert!(!kept.contains(&token), "{kept}");
     let got = office.got(MANAGER)?;
@@ -301,20 +424,29 @@ fn words_in_a_tasks_thread_go_to_whoever_leads_it() -> Outcome {
     let id = office.opens(&message(1))?;
     office.leads(&id)?;
     let late = office.tasks.hand(&words(ADA, 3, 1, "Both sides"))?;
-    assert_eq!(late, Handover::Added { id: Some(id.clone()) });
+    assert_eq!(
+        late,
+        Handover::Added {
+            id: Some(id.clone())
+        }
+    );
     assert_eq!(
         office.tasks.hand(&words(BEN, 4, 1, "And the window"))?,
         Handover::NoRight
     );
-    let texts = |got: Vec<Sent>| got.into_iter().map(|sent| sent.text).collect::<Vec<_>>();
+    let texts =
+        |got: Vec<Sent>| got.into_iter().map(|sent| sent.text).collect::<Vec<_>>();
     let (manager, lead) = (texts(office.got(MANAGER)?), texts(office.got(LEAD)?));
     assert_eq!((manager.len(), lead.len()), (2, 1), "{manager:?} {lead:?}");
     assert!(
-        manager[1].starts_with("Cleo adds to S-0001, which is not open yet:\n> In blue\n"),
+        manager[1]
+            .starts_with("Cleo adds to S-0001, which is not open yet:\n> In blue\n"),
         "{manager:?}"
     );
     assert!(
-        lead[0].starts_with(&format!("Ada adds to {id}, a task from Slack:\n> Both sides\n")),
+        lead[0].starts_with(&format!(
+            "Ada adds to {id}, a task from Slack:\n> Both sides\n"
+        )),
         "{lead:?}"
     );
     Ok(())
@@ -349,14 +481,20 @@ fn a_task_that_is_not_open_ends_at_once() -> Outcome {
         assert_eq!(office.tasks.cancel(&wish(CLEO, 1))?, Cancelled::Cancelled);
     }
     assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Ended);
-    assert_eq!(office.tasks.hand(&words(ADA, 2, 1, "In blue"))?, Handover::Over);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 2, 1, "In blue"))?,
+        Handover::Over
+    );
     let refused = office.opens(&message(1)).err().ok_or("it opened")?;
     assert_eq!(
         refused.to_string(),
         "S-0001 is cancelled: whoever gave it wants it no more."
     );
     let got = office.got(MANAGER)?;
-    assert_eq!(got.iter().map(|sent| sent.notice).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(
+        got.iter().map(|sent| sent.notice).collect::<Vec<_>>(),
+        [false, true]
+    );
     Ok(())
 }
 
@@ -370,14 +508,22 @@ fn whoever_leads_an_open_task_hears_that_it_is_cancelled() -> Outcome {
     assert!(office.company.store().load(&id)?.open());
     let got = office.got(MANAGER)?;
     let last = got.last().ok_or("no message")?;
-    let whole = format!("Ada cancels {id} over Slack. Please close it with a note that begins with `stopped:`.");
+    let whole = format!(
+        "Ada cancels {id} over Slack. Please close it with a note that begins with `stopped:`."
+    );
     assert_eq!((last.text.as_str(), last.notice), (whole.as_str(), false));
-    office
-        .company
-        .append(&id, &session(MANAGER), step(Step::Done, "stopped: not wanted"), None)?;
+    office.company.append(
+        &id,
+        &session(MANAGER),
+        step(Step::Done, "stopped: not wanted"),
+        None,
+    )?;
     assert_eq!(office.tasks.cancel(&wish(ADA, 1))?, Cancelled::Cancelled);
     assert_eq!(office.tasks.cancel(&wish(CLEO, 1))?, Cancelled::Ended);
-    assert_eq!(office.tasks.hand(&words(ADA, 2, 1, "In blue"))?, Handover::Over);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 2, 1, "In blue"))?,
+        Handover::Over
+    );
     Ok(())
 }
 
@@ -393,10 +539,17 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
     office.tasks.deliver()?;
     let numbers = || -> Outcome<Vec<u32>> {
         let handed = office.tasks.file.read()?;
-        Ok(handed.given().iter().map(|given| given.id.number()).collect())
+        Ok(handed
+            .given()
+            .iter()
+            .map(|given| given.id.number())
+            .collect())
     };
     assert_eq!(numbers()?, [1]);
-    assert_eq!(office.tasks.hand(&words(ADA, 2, 2, "Opens"))?, Handover::Taken);
+    assert_eq!(
+        office.tasks.hand(&words(ADA, 2, 2, "Opens"))?,
+        Handover::Taken
+    );
     assert_eq!(numbers()?, [1], "the store knows the task");
     office.tasks.hand(&words(ADA, 4, 4, "New"))?;
     assert_eq!(numbers()?, [1, 4]);

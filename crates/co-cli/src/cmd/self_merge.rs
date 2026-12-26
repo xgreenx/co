@@ -1,30 +1,72 @@
 //! `co self-merge`: which merge lines merge by themselves, and which a person merges.
 
-use std::fmt;
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    fmt,
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Subcommand;
-use co_core::company::REPOSITORY;
-use co_core::daemon::ask;
-use co_core::{PullRequestRef, Refusal};
-use co_github::{Lent, MainRow};
-use co_messages::messages::record::MergeLine;
-use co_messages::messages::self_merges::StartedMerge;
-use co_messages::queue::{
-    LastMergeLinesRoute, MergeLook, MergeLookRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch,
-    SelfMergeSwitchRoute, SelfMergesRoute, StandingLinesRoute, Stop,
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    company::REPOSITORY,
+    daemon::ask,
 };
-use co_review::by_itself::{Found, Hand, Judging, MergeLines};
-use co_review::company::{Company, CompanyError};
+use co_github::{
+    Lent,
+    MainRow,
+};
+use co_messages::{
+    messages::{
+        record::MergeLine,
+        self_merges::StartedMerge,
+    },
+    queue::{
+        LastMergeLinesRoute,
+        MergeLook,
+        MergeLookRoute,
+        QueueCheck,
+        SelfMerge,
+        SelfMergeRoute,
+        SelfMergeSwitch,
+        SelfMergeSwitchRoute,
+        SelfMergesRoute,
+        StandingLinesRoute,
+        Stop,
+    },
+};
+use co_review::{
+    by_itself::{
+        Found,
+        Hand,
+        Judging,
+        MergeLines,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+};
 use co_store::task::Tasks as _;
 use jiff::civil::Date;
 
-use crate::cmd::msg::{ANSWER, Print};
-use crate::cmd::settings::head::HeadCheck;
-use crate::cmd::settings::staff::OfPlace;
-use crate::main_head::MainHead;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::{
+        msg::{
+            ANSWER,
+            Print,
+        },
+        settings::{
+            head::HeadCheck,
+            staff::OfPlace,
+        },
+    },
+    main_head::MainHead,
+};
 
 /// How long a first judgement of a request may take.
 const JUDGED: Duration = Duration::from_secs(60);
@@ -58,7 +100,9 @@ impl Command for SelfMergeCommand {
         match self {
             SelfMergeCommand::On => QueueCheck::Forward,
             SelfMergeCommand::Off => QueueCheck::Stop(Stop::Hold),
-            SelfMergeCommand::Try { .. } | SelfMergeCommand::Hand | SelfMergeCommand::List { .. } => QueueCheck::Read,
+            SelfMergeCommand::Try { .. }
+            | SelfMergeCommand::Hand
+            | SelfMergeCommand::List { .. } => QueueCheck::Read,
         }
     }
 
@@ -178,7 +222,10 @@ impl Judged {
                 mains: &mains,
                 files: &files,
                 ahead: &ahead,
-                own: main.brings(&head, task.and_then(|task| task.prs.get(pr)).map(String::as_str))?,
+                own: main.brings(
+                    &head,
+                    task.and_then(|task| task.prs.get(pr)).map(String::as_str),
+                )?,
             };
             found.push(co.tried(&github, &by, pr));
         }
@@ -211,7 +258,11 @@ impl fmt::Display for Hands {
         if !self.ready.is_empty() {
             writeln!(f, "Only a person's merge is missing:")?;
             each(f, &self.ready)?;
-            let ids: Vec<String> = self.ready.iter().map(|(line, _)| line.id.to_string()).collect();
+            let ids: Vec<String> = self
+                .ready
+                .iter()
+                .map(|(line, _)| line.id.to_string())
+                .collect();
             writeln!(f, "co pr merge --re {}", ids.join(" "))?;
         }
         if !self.read.is_empty() {
@@ -238,7 +289,9 @@ struct Told<'c, 'a>(&'c crate::Company<'a>);
 impl MergeLines for Told<'_, '_> {
     fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
         let asked = ask::<LastMergeLinesRoute>(self.0.daemon()?, pr, ANSWER);
-        asked.map_err(|e| Refusal::new(format!("cannot tell the merge lines on {pr}: {e}")))
+        asked.map_err(|e| {
+            Refusal::new(format!("cannot tell the merge lines on {pr}: {e}"))
+        })
     }
 }
 
@@ -274,7 +327,12 @@ struct Looked(MergeLook);
 
 impl fmt::Display for Looked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Looked(MergeLook { text, at, old, failed }) = self;
+        let Looked(MergeLook {
+            text,
+            at,
+            old,
+            failed,
+        }) = self;
         write!(f, "{}\njudged at {at}", text.trim_end())?;
         if *old {
             f.write_str(

@@ -1,26 +1,59 @@
 //! Bare copies of repositories, in which git alone says what a merge would give. Each holds the bases and the pull
 //! requests' heads it was last asked for, and reads no setting but its own.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashSet,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner as _, Done, IfThere as _, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Done,
+    IfThere as _,
+    PrState,
+    PullRequestRef,
+    Repo,
+    RunError,
+    Sha,
+};
 use co_sys::OwnFolder as _;
 
-use crate::act::TakenBack;
-use crate::github::Result;
-use crate::github::actions::Landed;
-use crate::github::ancestry::{Ancestry, Fork, Holds};
-use crate::github::copied::DIFF;
-use crate::github::error::GitHubError;
-use crate::github::gh::Gh;
-use crate::github::merging::Merging;
-use crate::github::process::{Run, Tool};
-use crate::github::pull_request::{Compare, MergeMethod};
-use crate::github::stamp::Stamp;
+use crate::{
+    act::TakenBack,
+    github::{
+        Result,
+        actions::Landed,
+        ancestry::{
+            Ancestry,
+            Fork,
+            Holds,
+        },
+        copied::DIFF,
+        error::GitHubError,
+        gh::Gh,
+        merging::Merging,
+        process::{
+            Run,
+            Tool,
+        },
+        pull_request::{
+            Compare,
+            MergeMethod,
+        },
+        stamp::Stamp,
+    },
+};
 
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
@@ -94,8 +127,13 @@ impl Source {
 
     /// Brings `commits` of `repo`, with what they stand on, into the bare repository at `path`, where no ref holds them.
     pub fn bring(&self, repo: &Repo, commits: &[&Sha], path: &Path) -> Result<()> {
-        let commits: Vec<String> = commits.iter().map(|commit| commit.as_str().to_owned()).collect();
-        self.at(repo, path.to_owned()).asks(&FETCH, &commits).map(drop)
+        let commits: Vec<String> = commits
+            .iter()
+            .map(|commit| commit.as_str().to_owned())
+            .collect();
+        self.at(repo, path.to_owned())
+            .asks(&FETCH, &commits)
+            .map(drop)
     }
 
     /// The settings of a fetch: this protocol alone and no other address than the one named, every object checked, and
@@ -148,14 +186,23 @@ impl Mirrors {
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
     /// but merges of `base` and the conflicts they mend. None where it still ends at `covered`, and where it isn't open
     /// or brings more. Nor of a fork's: a stranger pushes there, and what mends a conflict is theirs to write.
-    pub fn mended(&self, github: &Gh, pr: &PullRequestRef, covered: &Sha, base: &str) -> Result<Option<Sha>> {
+    pub fn mended(
+        &self,
+        github: &Gh,
+        pr: &PullRequestRef,
+        covered: &Sha,
+        base: &str,
+    ) -> Result<Option<Sha>> {
         let pull = github.pulled(pr)?;
         let ours = pull.head.repo.is_some_and(|repo| repo.full_name == pr.repo);
         if pull.state != PrState::Open || pull.head.sha == *covered || !ours {
             return Ok(None);
         }
         let mirror = self.of(&pr.repo);
-        mirror.fetch(&BTreeSet::from([base.to_owned()]), &BTreeSet::from([pr.number]))?;
+        mirror.fetch(
+            &BTreeSet::from([base.to_owned()]),
+            &BTreeSet::from([pr.number]),
+        )?;
         let head = mirror.head(pr.number)?;
         let mends = mirror.only_takes_the_base(covered, &head, &mirror.base(base)?)?;
         Ok(mends.then_some(head))
@@ -173,9 +220,14 @@ impl Mirrors {
         let pull = github.pulled(undone)?;
         let here = pull.merged && undone.repo == pr.repo && pull.base.name == base;
         let Some(landed) = pull.merge_commit_sha.filter(|_| here) else {
-            return Ok(Some(format!("{undone} is not merged into {base} of {}", pr.repo)));
+            return Ok(Some(format!(
+                "{undone} is not merged into {base} of {}",
+                pr.repo
+            )));
         };
-        if said.is_some_and(|said| pull.merged_at.is_none_or(|merged| Stamp(said) < merged)) {
+        if said
+            .is_some_and(|said| pull.merged_at.is_none_or(|merged| Stamp(said) < merged))
+        {
             return Ok(Some(format!(
                 "the word for it is older than the merge of {undone}, and links that request alone"
             )));
@@ -195,7 +247,9 @@ impl Mirrors {
             return Ok(Some(format!("its newest commit is {newest} now")));
         }
         if mirror.fork(&tip, &landed)?.as_ref() != Some(&landed) {
-            return Ok(Some(format!("{landed}, which merged {undone}, is not on {base}")));
+            return Ok(Some(format!(
+                "{landed}, which merged {undone}, is not on {base}"
+            )));
         }
         let Some(start) = mirror.start(&landed, &mirror.head(undone.number)?)? else {
             return Ok(Some(format!(
@@ -203,14 +257,17 @@ impl Mirrors {
             )));
         };
         let way = (start.as_str(), landed.as_str());
-        let Merging::Clean(without) = Merging::without(&mirror.path, tip.as_str(), way)? else {
+        let Merging::Clean(without) = Merging::without(&mirror.path, tip.as_str(), way)?
+        else {
             return Ok(Some(format!(
                 "later commits changed the lines of {undone}, so git alone can't take it back"
             )));
         };
         Ok(match mirror.merge(&tip, head)? {
             Merging::Clean(gives) if gives == without => None,
-            _ => Some(format!("it does not leave what git's own revert of {undone} does")),
+            _ => Some(format!(
+                "it does not leave what git's own revert of {undone} does"
+            )),
         })
     }
 }
@@ -280,7 +337,11 @@ impl Mirror<'_> {
 
     /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go. Answers those of `bases`
     /// that the repository has no longer, of which nothing stays either.
-    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<BTreeSet<String>> {
+    pub fn fetch(
+        &self,
+        bases: &BTreeSet<String>,
+        requests: &BTreeSet<u64>,
+    ) -> Result<BTreeSet<String>> {
         self.open()?;
         let branches = bases
             .iter()
@@ -288,7 +349,8 @@ impl Mirror<'_> {
         let heads = requests
             .iter()
             .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
-        let mut wanted: BTreeMap<String, String> = branches.chain(heads).map(|(from, to)| (to, from)).collect();
+        let mut wanted: BTreeMap<String, String> =
+            branches.chain(heads).map(|(from, to)| (to, from)).collect();
         self.keep(&wanted)?;
         let mut gone = BTreeSet::new();
         if let Err(error) = self.bring(&wanted) {
@@ -297,7 +359,10 @@ impl Mirror<'_> {
             if gone.is_empty() {
                 return Err(error);
             }
-            wanted.retain(|to, _| !to.strip_prefix(BASES).is_some_and(|base| gone.contains(base)));
+            wanted.retain(|to, _| {
+                !to.strip_prefix(BASES)
+                    .is_some_and(|base| gone.contains(base))
+            });
             self.keep(&wanted)?;
             self.bring(&wanted)?;
         }
@@ -320,8 +385,11 @@ impl Mirror<'_> {
     pub fn has_newest(git_dir: &Path) -> bool {
         let folder = format!("--git-dir={}", git_dir.display());
         let git = Tool::own_git();
-        let asked = git.command(&[&folder, "rev-parse", "--verify", "--quiet", Mirror::NEWEST]);
-        git.process.run(&asked).is_ok_and(|done| done.code == Some(0))
+        let asked =
+            git.command(&[&folder, "rev-parse", "--verify", "--quiet", Mirror::NEWEST]);
+        git.process
+            .run(&asked)
+            .is_ok_and(|done| done.code == Some(0))
     }
 
     /// Keeps what it weighs after its first fetch.
@@ -329,7 +397,8 @@ impl Mirror<'_> {
         let first = self.path.join(FIRST);
         match first.exists() {
             true => Ok(()),
-            false => fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error)),
+            false => fs::write(&first, self.size()?.to_string())
+                .map_err(|error| self.unmade(&error)),
         }
     }
 
@@ -344,12 +413,17 @@ impl Mirror<'_> {
     /// Fetches `commits` by their ids and holds them beside what it holds.
     pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
         self.open()?;
-        let refs: Vec<String> = commits.iter().map(|one| format!("+{one}:{COMMITS}{one}")).collect();
+        let refs: Vec<String> = commits
+            .iter()
+            .map(|one| format!("+{one}:{COMMITS}{one}"))
+            .collect();
         match self.asks(&FETCH, &refs) {
-            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => Err(GitHubError::Shape {
-                what: format!("a fetch from {}", self.repo),
-                answer: stderr,
-            }),
+            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => {
+                Err(GitHubError::Shape {
+                    what: format!("a fetch from {}", self.repo),
+                    answer: stderr,
+                })
+            }
             fetched => fetched.map(drop),
         }?;
         self.weighed()
@@ -358,7 +432,9 @@ impl Mirror<'_> {
     /// Whether it is made, and holds all its objects itself.
     fn whole(&self) -> Result<bool> {
         if self.made() && self.path.join("objects/info/alternates").exists() {
-            return Err(self.unmade(&io::Error::other("it borrows from another repository")));
+            return Err(
+                self.unmade(&io::Error::other("it borrows from another repository"))
+            );
         }
         Ok(self.made())
     }
@@ -368,10 +444,13 @@ impl Mirror<'_> {
         if !self.whole()? {
             return Ok(None);
         }
-        let held = Ancestry::holds(self, newer.as_str(), older.as_str()).map_err(|source| GitHubError::Run {
-            command: format!("git merge-base --is-ancestor {older} {newer}"),
-            source,
-        })?;
+        let held =
+            Ancestry::holds(self, newer.as_str(), older.as_str()).map_err(|source| {
+                GitHubError::Run {
+                    command: format!("git merge-base --is-ancestor {older} {newer}"),
+                    source,
+                }
+            })?;
         Ok(match held {
             Holds::Yes => Some(true),
             Holds::No => Some(false),
@@ -399,7 +478,8 @@ impl Mirror<'_> {
         let done = done
             .and_then(Done::checked)
             .map_err(failed(format!("git diff-tree {start} {head}")))?;
-        let compare = Compare::printed(&start, &done.stdout).ok_or_else(|| odd("git's diff does not read"))?;
+        let compare = Compare::printed(&start, &done.stdout)
+            .ok_or_else(|| odd("git's diff does not read"))?;
         Ok(Some(compare))
     }
 
@@ -417,13 +497,17 @@ impl Mirror<'_> {
         if wanted.is_empty() {
             return Ok(());
         }
-        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
+        let refs: Vec<String> = wanted
+            .iter()
+            .map(|(to, from)| format!("+{from}:{to}"))
+            .collect();
         self.asks(&FETCH, &refs).map(drop)
     }
 
     /// Those of `bases` that the repository has not.
     fn gone(&self, bases: &BTreeSet<String>) -> Result<BTreeSet<String>> {
-        let refs: Vec<String> = bases.iter().map(|base| format!("{BASES}{base}")).collect();
+        let refs: Vec<String> =
+            bases.iter().map(|base| format!("{BASES}{base}")).collect();
         let stand = self.asks(&["ls-remote", "--quiet"], &refs)?;
         let stand: BTreeSet<&str> = stand
             .lines()
@@ -436,7 +520,10 @@ impl Mirror<'_> {
     /// Runs git's `call` against the repository for `refs`.
     fn asks(&self, call: &[&str], refs: &[String]) -> Result<String> {
         let settings = self.source.settings();
-        let mut args: Vec<&str> = settings.iter().flat_map(|one| ["-c", one.as_str()]).collect();
+        let mut args: Vec<&str> = settings
+            .iter()
+            .flat_map(|one| ["-c", one.as_str()])
+            .collect();
         args.extend(call);
         let address = format!("{}{}.git", self.source.address, self.repo);
         args.push(&address);
@@ -478,7 +565,12 @@ impl Mirror<'_> {
     }
 
     /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
-    pub fn merged(&self, base: &Sha, head: &Sha, method: MergeMethod) -> Result<Option<Sha>> {
+    pub fn merged(
+        &self,
+        base: &Sha,
+        head: &Sha,
+        method: MergeMethod,
+    ) -> Result<Option<Sha>> {
         let Merging::Clean(tree) = self.merge(base, head)? else {
             return Ok(None);
         };
@@ -512,13 +604,21 @@ impl Mirror<'_> {
         };
         let since = format!("^{met}");
         let own = self.git(&["log", WRITTEN, head.as_str(), &since])?;
-        let own: BTreeSet<&str> = own.lines().filter_map(Step::of).map(|step| step.written).collect();
-        let printed = self.git(&["log", "--first-parent", WRITTEN, landed.as_str(), &since])?;
+        let own: BTreeSet<&str> = own
+            .lines()
+            .filter_map(Step::of)
+            .map(|step| step.written)
+            .collect();
+        let printed =
+            self.git(&["log", "--first-parent", WRITTEN, landed.as_str(), &since])?;
         let steps: Vec<Step<'_>> = printed.lines().filter_map(Step::of).collect();
         let Some((last, below)) = steps.split_first() else {
             return Ok(None);
         };
-        let copies = below.iter().take_while(|step| own.contains(step.written)).count();
+        let copies = below
+            .iter()
+            .take_while(|step| own.contains(step.written))
+            .count();
         let (copies, below) = below.split_at(copies);
         if copies.iter().any(|step| step.moment != last.moment) {
             return Ok(None);
@@ -536,12 +636,24 @@ impl Mirror<'_> {
     /// stands at `tip`, and differs from git's own merge in no file but those that conflict.
     fn only_takes_the_base(&self, covered: &Sha, head: &Sha, tip: &Sha) -> Result<bool> {
         let most = format!("--max-count={}", STEPS + 1);
-        let printed = self.git(&["log", "--first-parent", "--format=%H %T %P", &most, head.as_str()])?;
+        let printed = self.git(&[
+            "log",
+            "--first-parent",
+            "--format=%H %T %P",
+            &most,
+            head.as_str(),
+        ])?;
         for step in printed.lines() {
             let parts: Vec<&str> = step.split(' ').collect();
             match parts[..] {
                 [commit, ..] if commit == covered.as_str() => return Ok(true),
-                [_, tree, ours, theirs] if self.is_mended(tree, &self.sha(ours)?, &self.sha(theirs)?, tip)? => {}
+                [_, tree, ours, theirs]
+                    if self.is_mended(
+                        tree,
+                        &self.sha(ours)?,
+                        &self.sha(theirs)?,
+                        tip,
+                    )? => {}
                 _ => return Ok(false),
             }
         }
@@ -557,7 +669,8 @@ impl Mirror<'_> {
         Ok(match self.merge(ours, theirs)? {
             Merging::Clean(merged) => merged == tree,
             Merging::Conflicts { tree: left, files } => {
-                let other = self.git(&["diff-tree", "-r", "-z", "--name-only", &left, tree])?;
+                let other =
+                    self.git(&["diff-tree", "-r", "-z", "--name-only", &left, tree])?;
                 let mut other = other.split('\0').filter(|file| !file.is_empty());
                 other.all(|file| files.iter().any(|conflicts| conflicts == file))
             }
@@ -582,7 +695,12 @@ impl Mirror<'_> {
 
     /// What `git grep` with `how` prints of the files that `paths` name at `commit`, which [`Mirror::hold`] holds, a
     /// line each without the commit's name; none where nothing matches.
-    pub fn grep(&self, commit: &Sha, paths: &[&str], how: &[&str]) -> Result<Vec<String>> {
+    pub fn grep(
+        &self,
+        commit: &Sha,
+        paths: &[&str],
+        how: &[&str],
+    ) -> Result<Vec<String>> {
         let mut args = vec!["grep", "--no-color", "-I"];
         args.extend(how);
         args.extend(["--end-of-options", commit.as_str(), "--"]);
@@ -611,7 +729,13 @@ impl Mirror<'_> {
     /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.
     pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landed>> {
         let range = format!("{since}..{tip}");
-        let printed = self.git(&["log", "--first-parent", "--reverse", "--format=%H %s", &range])?;
+        let printed = self.git(&[
+            "log",
+            "--first-parent",
+            "--reverse",
+            "--format=%H %s",
+            &range,
+        ])?;
         let landing = |line: &str| {
             let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
             Ok(Landed {
@@ -625,12 +749,22 @@ impl Mirror<'_> {
     /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
     pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
         let range = format!("{since}..{tip}");
-        let shape = ["--first-parent", "-m", "--reverse", "--name-only", "--format=%x00%s"];
-        let printed = self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
+        let shape = [
+            "--first-parent",
+            "-m",
+            "--reverse",
+            "--name-only",
+            "--format=%x00%s",
+        ];
+        let printed =
+            self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
         let requests = printed.split('\0').filter_map(|landed| {
             let mut lines = landed.lines();
             let pr = self.named(lines.next()?)?;
-            let files = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
+            let files = lines
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect();
             Some(Brought { pr, files })
         });
         Ok(requests.collect())
@@ -683,7 +817,8 @@ impl Mirror<'_> {
     fn size(&self) -> Result<u64> {
         let counted = self.git(&["count-objects", "-v"])?;
         let sizes = counted.lines().filter_map(|line| line.split_once(": "));
-        let sizes = sizes.filter(|(name, _)| ["size", "size-pack", "size-garbage"].contains(name));
+        let sizes = sizes
+            .filter(|(name, _)| ["size", "size-pack", "size-garbage"].contains(name));
         Ok(sizes.filter_map(|(_, size)| size.parse::<u64>().ok()).sum())
     }
 
@@ -695,7 +830,8 @@ impl Mirror<'_> {
     }
 
     fn commit(&self, name: &str) -> Result<Sha> {
-        let printed = self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
+        let printed =
+            self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
         self.sha(printed.trim())
     }
 

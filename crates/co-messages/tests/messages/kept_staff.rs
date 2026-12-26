@@ -2,27 +2,62 @@
 //! members as a read of the whole store, reading again only the logs the write landed; and the closed tasks each member
 //! still owes its answer on.
 
-use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::PathBuf;
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
-
-use co_core::company::OWNER_WORD;
-use co_core::{
-    Assigned, Blocker, Body, Build, CompanySession, Created, Event, Learned, LearnedOwed, Resolved, StepTaken,
-    Unassigned,
+use std::{
+    collections::BTreeSet,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
-use co_fixtures::staff::{fired, hired};
-use co_messages::envelope::Asking;
-use co_messages::members::{KeptBlockers, KeptStaff, Staff};
-use co_messages::msg::awaited::Blockers as _;
-use co_messages::queue::Owing;
-use co_store::roster::{Roster, Session};
-use co_store::store::{Store, StoreError};
-use co_store::task::Task;
+
+use co_core::{
+    Assigned,
+    Blocker,
+    Body,
+    Build,
+    CompanySession,
+    Created,
+    Event,
+    Learned,
+    LearnedOwed,
+    Resolved,
+    StepTaken,
+    Unassigned,
+    company::OWNER_WORD,
+};
+use co_fixtures::staff::{
+    fired,
+    hired,
+};
+use co_messages::{
+    envelope::Asking,
+    members::{
+        KeptBlockers,
+        KeptStaff,
+        Staff,
+    },
+    msg::awaited::Blockers as _,
+    queue::Owing,
+};
+use co_store::{
+    roster::{
+        Roster,
+        Session,
+    },
+    store::{
+        Store,
+        StoreError,
+    },
+    task::Task,
+};
 use tempfile::TempDir;
 
 const AT: &str = "2026-12-18T06:00:00+00:00";
@@ -51,7 +86,9 @@ impl Logs {
     /// `line` appended to `folder`'s log by a write of the store.
     fn append(&self, folder: &str, line: &str) {
         self.store
-            .log(folder, "test", |_| Ok::<_, StoreError>(vec![line.to_owned()]))
+            .log(folder, "test", |_| {
+                Ok::<_, StoreError>(vec![line.to_owned()])
+            })
             .unwrap_or_else(|e| panic!("{e}"));
     }
 
@@ -74,7 +111,9 @@ impl Logs {
 
     /// `body` as the lead's line of a task log.
     fn line(body: Body) -> String {
-        Logs::by_the_lead(body).to_json().unwrap_or_else(|e| panic!("{e}"))
+        Logs::by_the_lead(body)
+            .to_json()
+            .unwrap_or_else(|e| panic!("{e}"))
     }
 
     fn by_the_lead(body: Body) -> Event {
@@ -133,13 +172,17 @@ impl Logs {
 
     /// What `kept` reads now: its tasks and the sessions its roster fired.
     fn read(&self, kept: &KeptStaff) -> (Vec<Task>, BTreeSet<String>) {
-        kept.read(|index, roster| (index.tasks().cloned().collect(), roster.fired.clone()))
-            .unwrap_or_else(|e| panic!("{e}"))
+        kept.read(|index, roster| {
+            (index.tasks().cloned().collect(), roster.fired.clone())
+        })
+        .unwrap_or_else(|e| panic!("{e}"))
     }
 
     /// The same, read from the whole store.
     fn whole(&self) -> (Vec<Task>, BTreeSet<String>) {
-        let index = Store::folder(&self.root).index().unwrap_or_else(|e| panic!("{e}"));
+        let index = Store::folder(&self.root)
+            .index()
+            .unwrap_or_else(|e| panic!("{e}"));
         let roster = Roster::of(&*self.store).unwrap_or_else(|e| panic!("{e}"));
         (index.tasks().cloned().collect(), roster.fired)
     }
@@ -237,7 +280,9 @@ fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
         build: Build::compiled(),
     };
     let read = |member: &str| {
-        let blockers = kept.to_owner(&asking(member)).unwrap_or_else(|e| panic!("{e}"));
+        let blockers = kept
+            .to_owner(&asking(member))
+            .unwrap_or_else(|e| panic!("{e}"));
         let told = blockers.into_iter().map(|raised| {
             let words = raised.what.map(|what| (what, raised.recommend));
             (raised.blocker.to_string(), words)
@@ -246,7 +291,10 @@ fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
     };
     let words = || Some(("Which menu?".to_owned(), "the first".to_owned()));
     let open = ("T-0001 B1".to_owned(), words());
-    assert_eq!(read("local_dev"), [open.clone(), ("T-0008 B1".to_owned(), words())]);
+    assert_eq!(
+        read("local_dev"),
+        [open.clone(), ("T-0008 B1".to_owned(), words())]
+    );
     assert_eq!(read("local_other"), [open, ("T-0008 B1".to_owned(), None)]);
 }
 
@@ -266,7 +314,9 @@ fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes(
         build: Build::compiled(),
     };
     let read = || {
-        let blockers = kept.to_owner(&asking("local_dev")).unwrap_or_else(|e| panic!("{e}"));
+        let blockers = kept
+            .to_owner(&asking("local_dev"))
+            .unwrap_or_else(|e| panic!("{e}"));
         let named = blockers.iter().map(|blocker| blocker.blocker.to_string());
         named.collect::<Vec<_>>()
     };
@@ -302,7 +352,13 @@ fn a_member_any_write_adds_after_an_ask_counts_at_the_next() {
     logs.hire("local_hired", "dev-9");
     assert_eq!(
         logs.names(&kept),
-        ["local_dev", "local_hired", "local_lead", "local_new", "local_third"]
+        [
+            "local_dev",
+            "local_hired",
+            "local_lead",
+            "local_new",
+            "local_third"
+        ]
     );
 }
 
@@ -321,7 +377,13 @@ fn an_ask_after_a_write_takes_what_was_put_by_hand_too() {
 
     assert_eq!(
         logs.names(&kept),
-        ["local_dev", "local_hand", "local_lead", "local_new", "local_peer"]
+        [
+            "local_dev",
+            "local_hand",
+            "local_lead",
+            "local_new",
+            "local_peer"
+        ]
     );
 }
 
@@ -336,7 +398,10 @@ fn a_read_takes_the_tasks_and_roster_any_write_left_and_the_members_after_it_agr
     logs.hire("local_hired", "dev-9");
     let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     assert_eq!(logs.read(&kept), logs.whole());
-    assert_eq!(logs.names(&kept), ["local_dev", "local_hired", "local_lead"]);
+    assert_eq!(
+        logs.names(&kept),
+        ["local_dev", "local_hired", "local_lead"]
+    );
 
     logs.assign("T-0001", "local_new");
     assert_eq!(logs.read(&kept), logs.whole());
@@ -455,9 +520,9 @@ fn an_ask_while_another_reads_the_store_takes_the_last_read() {
                 .ok();
         })
     };
-    let names = answer
-        .recv_timeout(ANSWER)
-        .unwrap_or_else(|e| panic!("the ask waited for the read that held the staff: {e}"));
+    let names = answer.recv_timeout(ANSWER).unwrap_or_else(|e| {
+        panic!("the ask waited for the read that held the staff: {e}")
+    });
     assert_eq!(names, ["local_dev", "local_lead"]);
 
     release.send(()).unwrap_or_else(|e| panic!("{e}"));

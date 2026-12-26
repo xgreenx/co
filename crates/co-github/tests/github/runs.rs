@@ -1,18 +1,37 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
-use co_fixtures::github::{Answer, ScriptedGh};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
 use co_github::{
-    ActionsRun, Conclusion, Gate, GitHub, GitHubError, Headline, JobAttempt, Landed, RunEvent, RunStand, RunStatus,
+    ActionsRun,
+    Conclusion,
+    Gate,
+    GitHub,
+    GitHubError,
+    Headline,
+    JobAttempt,
+    Landed,
+    RunEvent,
+    RunStand,
+    RunStatus,
     Tested,
 };
 
-use crate::{repo, sha};
+use crate::{
+    repo,
+    sha,
+};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 /// GitHub's page of one [`run`].
 fn listed(id: &str, attempt: &str) -> String {
-    format!(r#"{{"total_count": 1, "workflow_runs": [{}]}}"#, run(id, attempt))
+    format!(
+        r#"{{"total_count": 1, "workflow_runs": [{}]}}"#,
+        run(id, attempt)
+    )
 }
 
 /// GitHub's run `id` at its `attempt`, of the branch `t9`.
@@ -31,7 +50,9 @@ fn a_run_reads_alone_by_its_link() {
         r#""updated_at": "2026-12-18T10:07:00Z""#,
     );
     let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+    let link = "https://github.com/o/r/actions/runs/5"
+        .parse()
+        .expect("a run");
     let run = script.gh().workflow_run(&link, "ci.yml").expect("the run");
     let seen = (run.id, run.attempt, run.workflow.as_str(), run.conclusion);
     assert_eq!(seen, (5, 2, "ci.yml", Some(Conclusion::Success)));
@@ -48,14 +69,19 @@ mod run_stand {
     /// Break: read `status` for the wait, and a run whose second approval is due reads as let go.
     #[test]
     fn a_run_waits_while_a_deployment_is_pending() {
-        for (pending, waits) in [(r#"[{"environment": {"name": "npm"}}]"#, true), ("[]", false)] {
+        for (pending, waits) in [
+            (r#"[{"environment": {"name": "npm"}}]"#, true),
+            ("[]", false),
+        ] {
             let going = run("5", "1").replace(
                 r#""completed", "conclusion": "success""#,
                 r#""waiting", "conclusion": null"#,
             );
             let answers = [going.as_str(), pending, ANSWERS];
             let script = ScriptedGh::new(&answers.map(Answer::ok));
-            let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+            let link = "https://github.com/o/r/actions/runs/5"
+                .parse()
+                .expect("a run");
             let stand = RunStand {
                 waits,
                 approved: vec!["ada".to_owned()],
@@ -63,12 +89,17 @@ mod run_stand {
                 ended: None,
             };
             assert_eq!(script.gh().run_stand(&link).expect("the run"), stand);
-            let asked: Vec<String> = script.calls().iter().map(|argv| argv.concat()).collect();
-            for (asked, route) in asked
-                .iter()
-                .zip(["runs/5", "runs/5/pending_deployments", "runs/5/approvals"])
-            {
-                assert!(asked.contains(&format!("repos/o/r/actions/{route}")), "{asked}");
+            let asked: Vec<String> =
+                script.calls().iter().map(|argv| argv.concat()).collect();
+            for (asked, route) in asked.iter().zip([
+                "runs/5",
+                "runs/5/pending_deployments",
+                "runs/5/approvals",
+            ]) {
+                assert!(
+                    asked.contains(&format!("repos/o/r/actions/{route}")),
+                    "{asked}"
+                );
             }
         }
     }
@@ -79,7 +110,9 @@ mod run_stand {
         let ended = run("5", "1");
         let answers = [ended.as_str(), "[]"];
         let script = ScriptedGh::new(&answers.map(Answer::ok));
-        let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+        let link = "https://github.com/o/r/actions/runs/5"
+            .parse()
+            .expect("a run");
         let stand = RunStand {
             ended: Some(Conclusion::Success),
             ..RunStand::default()
@@ -95,7 +128,10 @@ mod head_runs {
     #[test]
     fn each_row_reads_as_a_run_with_its_event_and_id() {
         let script = ScriptedGh::new(&[Answer::ok(listed("47239864426", "2"))]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
+        let runs = script
+            .gh()
+            .head_runs(&repo("o/r"), &sha(HEAD))
+            .expect("the runs");
         let run = ActionsRun {
             path: ".github/workflows/ci.yml".into(),
             head_repo: "o/r".into(),
@@ -110,18 +146,26 @@ mod head_runs {
         assert_eq!(runs, vec![run]);
         let argv = &script.calls()[0];
         assert!(argv.contains(&"--paginate".to_owned()));
-        assert!(argv.contains(&format!("repos/o/r/actions/runs?head_sha={}&per_page=100", sha(HEAD))));
+        assert!(argv.contains(&format!(
+            "repos/o/r/actions/runs?head_sha={}&per_page=100",
+            sha(HEAD)
+        )));
     }
 
     /// Break: refuse a status or an event the crate does not name.
     #[test]
     fn a_run_that_waits_keeps_githubs_word_for_it() {
-        let answer = listed("5", "1").replace("pull_request", "merge_group").replace(
-            r#""completed", "conclusion": "success""#,
-            r#""waiting", "conclusion": null"#,
-        );
+        let answer = listed("5", "1")
+            .replace("pull_request", "merge_group")
+            .replace(
+                r#""completed", "conclusion": "success""#,
+                r#""waiting", "conclusion": null"#,
+            );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
+        let runs = script
+            .gh()
+            .head_runs(&repo("o/r"), &sha(HEAD))
+            .expect("the runs");
         let [run] = runs.as_slice() else {
             panic!("one run: {runs:?}")
         };
@@ -132,10 +176,18 @@ mod head_runs {
 
     #[test]
     fn an_answer_of_another_shape_raises() {
-        for answer in ["", "[]", r#"{"total_count": 1}"#, r#"{"workflow_runs": [{"id": 5}]}"#] {
+        for answer in [
+            "",
+            "[]",
+            r#"{"total_count": 1}"#,
+            r#"{"workflow_runs": [{"id": 5}]}"#,
+        ] {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
             let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD));
-            assert!(matches!(runs, Err(GitHubError::Shape { .. })), "{answer}: {runs:?}");
+            assert!(
+                matches!(runs, Err(GitHubError::Shape { .. })),
+                "{answer}: {runs:?}"
+            );
         }
     }
 
@@ -144,7 +196,10 @@ mod head_runs {
     fn the_runs_of_every_page_are_read() {
         let pages = listed("5", "1") + &listed("6", "1");
         let script = ScriptedGh::new(&[Answer::ok(pages)]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
+        let runs = script
+            .gh()
+            .head_runs(&repo("o/r"), &sha(HEAD))
+            .expect("the runs");
         assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [5, 6]);
     }
 
@@ -157,7 +212,10 @@ mod head_runs {
             .replace(r#""completed""#, r#""in_progress""#)
             .replace(r#""success""#, "null");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
+        let runs = script
+            .gh()
+            .head_runs(&repo("o/r"), &sha(HEAD))
+            .expect("the runs");
         let run = &runs[0];
         assert_eq!((run.head_repo.as_str(), run.head_branch.as_str()), ("", ""));
         assert_eq!((run.conclusion.clone(), run.completed()), (None, false));
@@ -192,7 +250,10 @@ mod jobs {
                 {"id": 13, "name": "Tests on macOS", "status": "queued", "conclusion": null, "run_attempt": 3, "runner_id": null}
             ]}"#,
         )]);
-        let attempts = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
+        let attempts = script
+            .gh()
+            .job_attempts(&repo("o/r"), 5)
+            .expect("the attempts");
         let attempt = |attempt, machine, conclusion| JobAttempt {
             id: 10 + attempt,
             name: "Tests on macOS".into(),
@@ -203,8 +264,10 @@ mod jobs {
                 _ => RunStatus::Completed,
             },
             conclusion,
-            started: (attempt == 1).then(|| "2026-12-20T09:51:00+00:00".parse().expect("a time")),
-            ended: (attempt == 1).then(|| "2026-12-20T09:58:00+00:00".parse().expect("a time")),
+            started: (attempt == 1)
+                .then(|| "2026-12-20T09:51:00+00:00".parse().expect("a time")),
+            ended: (attempt == 1)
+                .then(|| "2026-12-20T09:58:00+00:00".parse().expect("a time")),
         };
         assert_eq!(
             attempts,
@@ -215,7 +278,9 @@ mod jobs {
             ]
         );
         let argv = &script.calls()[0];
-        assert!(argv.contains(&"repos/o/r/actions/runs/5/jobs?filter=all&per_page=100".to_owned()));
+        assert!(argv.contains(
+            &"repos/o/r/actions/runs/5/jobs?filter=all&per_page=100".to_owned()
+        ));
         assert!(argv.contains(&"--paginate".to_owned()));
     }
 
@@ -264,14 +329,22 @@ mod jobs {
             (
                 "a person stopped it",
                 "ci",
-                &[include_str!("fixtures/run-jobs/51875964431.json"), STOPPED, STOPPED],
+                &[
+                    include_str!("fixtures/run-jobs/51875964431.json"),
+                    STOPPED,
+                    STOPPED,
+                ],
                 Tested::Open,
             ),
         ];
         for (case, gate, answers, tested) in cases {
-            let answers: Vec<Answer> = answers.iter().map(|answer| Answer::ok(*answer)).collect();
+            let answers: Vec<Answer> =
+                answers.iter().map(|answer| Answer::ok(*answer)).collect();
             let script = ScriptedGh::new(&answers);
-            let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
+            let jobs = script
+                .gh()
+                .job_attempts(&repo("o/r"), 5)
+                .expect("the attempts");
             assert_eq!(Gate(gate).tested(1, &jobs), tested, "{case}");
             let failed = Gate(gate).failed(1, &jobs);
             let red = failed.first().map(|job| Tested::Red(job.name.clone()));
@@ -299,7 +372,10 @@ mod jobs {
         };
         let (newest, own) = ("https://github.com/o/r/pull/12", "c".repeat(40));
         assert_eq!(merged(Some("b")), [newest, &own]);
-        assert_eq!(merged(None), [newest, &own, "https://github.com/o/r/pull/10"]);
+        assert_eq!(
+            merged(None),
+            [newest, &own, "https://github.com/o/r/pull/10"]
+        );
     }
 
     /// Break: date a merged one by its opening, or take a contributor for one of the repository's people.
@@ -309,7 +385,10 @@ mod jobs {
         let newest = script.gh().newest(&repo("o/r")).expect("the headlines");
         let told = |one: &Headline| {
             let inside = one.opened_inside();
-            format!("{} {} {} {} {inside}", one.pr, one.title, one.state, one.since)
+            format!(
+                "{} {} {} {} {inside}",
+                one.pr, one.title, one.state, one.since
+            )
         };
         assert_eq!(
             newest.iter().map(told).collect::<Vec<_>>(),
@@ -323,7 +402,9 @@ mod jobs {
 
     #[test]
     fn a_job_of_another_shape_fails() {
-        let script = ScriptedGh::new(&[Answer::ok(r#"{"jobs": [{"id": 5, "status": "completed"}]}"#)]);
+        let script = ScriptedGh::new(&[Answer::ok(
+            r#"{"jobs": [{"id": 5, "status": "completed"}]}"#,
+        )]);
         let jobs = script.gh().run_jobs(&repo("o/r"), 5);
         assert!(matches!(jobs, Err(GitHubError::Shape { .. })), "{jobs:?}");
     }
@@ -384,7 +465,9 @@ mod run_file {
         ))
         .expect("an executable script");
         Gh::new(gh).run_file(
-            &"https://github.com/o/r/actions/runs/5".parse().expect("a run"),
+            &"https://github.com/o/r/actions/runs/5"
+                .parse()
+                .expect("a run"),
             "report",
             most,
         )
@@ -396,7 +479,10 @@ mod run_file {
         assert_eq!(read(&["report.json"], BYTES).expect("the file"), "12345678");
         for files in [&[][..], &["a.json", "b.json"]] {
             let refused = read(files, BYTES);
-            assert!(matches!(refused, Err(GitHubError::Shape { .. })), "{refused:?}");
+            assert!(
+                matches!(refused, Err(GitHubError::Shape { .. })),
+                "{refused:?}"
+            );
         }
     }
 

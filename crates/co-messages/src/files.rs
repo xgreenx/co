@@ -3,20 +3,57 @@
 
 mod handed;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
-use std::{fmt, str};
+use std::{
+    fmt,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write,
+    },
+    os::unix::fs::OpenOptionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str,
+};
 
 use co_core::IfThere as _;
-pub use co_core::attached::{Attached, FileKind, FileName, NotASum, Sum};
-use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+pub use co_core::attached::{
+    Attached,
+    FileKind,
+    FileName,
+    NotASum,
+    Sum,
+};
+use co_sys::{
+    Bytes,
+    FreeSpace as _,
+    OwnFolder as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 
-pub use self::handed::{Handing, Laid, LaidName, NotALaidName};
+pub use self::handed::{
+    Handing,
+    Laid,
+    LaidName,
+    NotALaidName,
+};
 use crate::door::Random as _;
 
 /// The most bytes one file has.
@@ -95,9 +132,25 @@ impl StoredAs for FileKind {
 
     fn begun(head: &[u8]) -> Option<FileKind> {
         match head {
-            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Some(FileKind::Png),
+            [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => {
+                Some(FileKind::Png)
+            }
             [0xff, 0xd8, 0xff, ..] => Some(FileKind::Jpeg),
-            [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some(FileKind::Webp),
+            [
+                b'R',
+                b'I',
+                b'F',
+                b'F',
+                _,
+                _,
+                _,
+                _,
+                b'W',
+                b'E',
+                b'B',
+                b'P',
+                ..,
+            ] => Some(FileKind::Webp),
             [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some(FileKind::Gif),
             [b'%', b'P', b'D', b'F', b'-', ..] => Some(FileKind::Pdf),
             _ => None,
@@ -133,7 +186,9 @@ pub struct Described<'a>(pub &'a Attached);
 
 impl fmt::Display for Described<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Attached { name, kind, size, .. } = self.0;
+        let Attached {
+            name, kind, size, ..
+        } = self.0;
         write!(f, "{kind} ({name}, {})", Bytes(*size))
     }
 }
@@ -154,7 +209,12 @@ impl Stored {
     pub fn named(self, name: impl Into<FileName>) -> Attached {
         let Stored { sum, kind, size } = self;
         let name = name.into();
-        Attached { sum, name, kind, size }
+        Attached {
+            sum,
+            name,
+            kind,
+            size,
+        }
     }
 }
 
@@ -189,10 +249,14 @@ impl Files {
 
     /// The file with this sum; none where there is none.
     pub fn get(&self, sum: &Sum) -> io::Result<Option<Stored>> {
-        let Some(path) = self.path(sum)? else { return Ok(None) };
+        let Some(path) = self.path(sum)? else {
+            return Ok(None)
+        };
         let found = fs::symlink_metadata(&path)?;
         let ending = path.extension().unwrap_or_default();
-        let kind = FileKind::ALL.into_iter().find(|kind| ending == kind.ending());
+        let kind = FileKind::ALL
+            .into_iter()
+            .find(|kind| ending == kind.ending());
         Ok(found.is_file().then(|| Stored {
             sum: sum.clone(),
             kind: kind.unwrap_or(FileKind::Other),
@@ -240,13 +304,19 @@ impl Files {
 
     /// Deletes each file that `named` denies and that waited a day, and each that stopped arriving an hour ago. Whether
     /// there is room for one more that waits, on the disk too.
-    pub(crate) fn tidy(&self, named: impl Fn(&Sum) -> bool, now: Timestamp) -> io::Result<bool> {
+    pub(crate) fn tidy(
+        &self,
+        named: impl Fn(&Sum) -> bool,
+        now: Timestamp,
+    ) -> io::Result<bool> {
         self.make()?;
         let mut waiting = 0;
         for entry in fs::read_dir(&self.folder)? {
             let entry = entry?;
             let name = entry.file_name();
-            let Some((stem, ending)) = name.to_str().and_then(|name| name.split_once('.')) else {
+            let Some((stem, ending)) =
+                name.to_str().and_then(|name| name.split_once('.'))
+            else {
                 continue;
             };
             let stays = match (ending, stem.parse::<Sum>()) {
@@ -255,8 +325,11 @@ impl Files {
                 _ => continue,
             };
             // An upload that ends meanwhile takes its part with it.
-            let Ok(found) = entry.metadata() else { continue };
-            let written = Timestamp::try_from(found.modified()?).map_err(io::Error::other)?;
+            let Ok(found) = entry.metadata() else {
+                continue
+            };
+            let written =
+                Timestamp::try_from(found.modified()?).map_err(io::Error::other)?;
             if now.duration_since(written) < stays {
                 waiting += found.len();
                 continue;
@@ -361,13 +434,17 @@ impl Seen {
                 return;
             }
         };
-        let plain = |text: &str| !text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
+        let plain = |text: &str| {
+            !text.contains(|c: char| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        };
         self.text = str::from_utf8(&self.cut[..whole]).is_ok_and(plain);
         self.cut.drain(..whole);
     }
 
     fn kind(&self) -> FileKind {
         let text = (self.text && self.cut.is_empty()).then_some(FileKind::Text);
-        FileKind::begun(&self.head).or(text).unwrap_or(FileKind::Other)
+        FileKind::begun(&self.head)
+            .or(text)
+            .unwrap_or(FileKind::Other)
     }
 }

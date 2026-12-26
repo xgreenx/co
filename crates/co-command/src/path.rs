@@ -2,7 +2,10 @@
 
 use std::ffi::OsString;
 
-use nix::unistd::{User, getuid};
+use nix::unistd::{
+    User,
+    getuid,
+};
 
 /// A path as Python's `os.path` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +19,10 @@ impl PosixPath<'_> {
     }
 
     /// `expanduser` with `$HOME` as `home`, None when unset.
-    pub(crate) fn expanduser_with(self, home: Option<OsString>) -> Result<String, nix::Error> {
+    pub(crate) fn expanduser_with(
+        self,
+        home: Option<OsString>,
+    ) -> Result<String, nix::Error> {
         let Some(rest) = self.0.strip_prefix('~') else {
             return Ok(self.0.to_owned());
         };
@@ -25,7 +31,8 @@ impl PosixPath<'_> {
         let user = if name.is_empty() {
             match home {
                 Some(home) => Some(home.to_string_lossy().into_owned()),
-                None => User::from_uid(getuid())?.map(|user| user.dir.to_string_lossy().into_owned()),
+                None => User::from_uid(getuid())?
+                    .map(|user| user.dir.to_string_lossy().into_owned()),
             }
         } else {
             User::from_name(name)?.map(|user| user.dir.to_string_lossy().into_owned())

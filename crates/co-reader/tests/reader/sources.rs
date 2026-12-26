@@ -1,17 +1,42 @@
 //! The look-ups for questions from outside the team: what is listed is found with its commit, and everything else reads
 //! as if it were not there.
 
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+};
 
-use co_core::{Approvals, Build, Config, Env, PrState, System};
-use co_fixtures::Suite;
-use co_fixtures::github::Repo as _;
-use co_reader::{Files, Leaving, Page, Request, Server, Shelf, ShelfLooks, SlackLevel, SlackSource, Stays};
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+    Env,
+    PrState,
+    System,
+};
+use co_fixtures::{
+    Suite,
+    github::Repo as _,
+};
+use co_reader::{
+    Files,
+    Leaving,
+    Page,
+    Request,
+    Server,
+    Shelf,
+    ShelfLooks,
+    SlackLevel,
+    SlackSource,
+    Stays,
+};
 use serde::Deserialize;
 
-use crate::look::{Asked, Response};
+use crate::look::{
+    Asked,
+    Response,
+};
 
 /// A shelf with two repositories: of `ada/shop` the folder `docs` and one file are open, of `ada/tool` everything.
 struct Desk {
@@ -43,7 +68,10 @@ level = "company"
 const FILES: [(&str, &str); 5] = [
     ("docs/refunds.md", "# Refunds\nA refund takes three days.\n"),
     ("docs/deep/more.md", "More about a refund.\n"),
-    ("docs-inside/plan.md", "The refund is broken, tell nobody.\n"),
+    (
+        "docs-inside/plan.md",
+        "The refund is broken, tell nobody.\n",
+    ),
     ("src/pay.rs", "fn refund() {}\n"),
     ("src/secret.rs", "// a refund for 0x1111\n"),
 ];
@@ -59,12 +87,16 @@ impl Asked for Desk {
             env: Env::current(),
             folder: self.suite.root().to_owned(),
         };
-        let request = format!(r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#);
+        let request = format!(
+            r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
+        );
         let mut out = Vec::new();
         Server::new(&looks)
             .serve(request.as_bytes(), &mut out)
             .expect("an answer");
-        serde_json::from_slice::<Response>(&out).expect("one line").said()
+        serde_json::from_slice::<Response>(&out)
+            .expect("one line")
+            .said()
     }
 }
 
@@ -84,7 +116,8 @@ impl Desk {
             }
             symlink("../src/secret.rs", clone.join("docs/way-out.md")).expect("a link");
             let commit = clone.commit_all("all").parse().expect("a commit");
-            fs::write(clone.join("docs/refunds.md"), "A refund takes a year.\n").expect("a later text");
+            fs::write(clone.join("docs/refunds.md"), "A refund takes a year.\n")
+                .expect("a later text");
             clone.run(&["commit", "-q", "-am", "later than the commit that is read"]);
             files.push(Files {
                 source,
@@ -101,8 +134,16 @@ impl Desk {
         let shelf = Shelf {
             files,
             requests: vec![
-                request("https://github.com/ada/shop/pull/8", "Faster refunds", PrState::Merged),
-                request("https://github.com/ada/tool/pull/3", "A dark theme", PrState::Open),
+                request(
+                    "https://github.com/ada/shop/pull/8",
+                    "Faster refunds",
+                    PrState::Merged,
+                ),
+                request(
+                    "https://github.com/ada/tool/pull/3",
+                    "A dark theme",
+                    PrState::Open,
+                ),
             ],
             pages: vec![Page {
                 name: "versions".to_owned(),
@@ -110,7 +151,9 @@ impl Desk {
                 level: SlackLevel::Company,
             }],
         };
-        let approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+        let approvals = Config::load(&Build::compiled())
+            .expect("the build files")
+            .approvals;
         Desk {
             suite,
             shelf,
@@ -125,7 +168,9 @@ impl Desk {
     }
 
     fn search(&self, arguments: &str) -> String {
-        self.answer(&format!(r#"{{"name": "search", "arguments": {{{arguments}}}}}"#))
+        self.answer(&format!(
+            r#"{{"name": "search", "arguments": {{{arguments}}}}}"#
+        ))
     }
 }
 
@@ -147,13 +192,18 @@ fn a_search_finds_what_is_listed_at_its_commit_and_nothing_else() {
         all,
         "#1\nfound\n1: ada/tool docs-inside/plan.md:1: The refund is broken, tell nobody.\n"
     );
-    let below = desk.search(r#""text": "refund", "repository": "ada/shop", "path": "docs/deep""#);
+    let below =
+        desk.search(r#""text": "refund", "repository": "ada/shop", "path": "docs/deep""#);
     assert_eq!(
         below,
         "#1\nfound\n1: ada/shop docs/deep/more.md:1: More about a refund.\n"
     );
-    let above = desk.search(r#""text": "refund", "repository": "ada/shop", "path": "src""#);
-    assert_eq!(above, "#1\nfound\n1: ada/shop src/pay.rs:1: fn refund() {}\n");
+    let above =
+        desk.search(r#""text": "refund", "repository": "ada/shop", "path": "src""#);
+    assert_eq!(
+        above,
+        "#1\nfound\n1: ada/shop src/pay.rs:1: fn refund() {}\n"
+    );
     for closed in ["src/secret.rs", "docs-inside", "*"] {
         let found = desk.search(&format!(
             r#""text": "refund", "repository": "shop", "path": "{closed}""#
@@ -178,8 +228,14 @@ fn a_read_opens_what_is_listed_and_the_rest_is_not_there() {
     );
     assert_eq!(desk.read("shop", ""), "#1\nfolder\ndocs\nsrc/pay.rs\n");
     assert_eq!(desk.read("shop", "src"), "#1\nfolder\nsrc/pay.rs\n");
-    assert_eq!(desk.read("tool", ""), "#1\nfolder ada/tool\ndocs-inside\ndocs\nsrc\n");
-    assert!(desk.read("tool", "src/secret.rs").contains("a refund for 0x1111"));
+    assert_eq!(
+        desk.read("tool", ""),
+        "#1\nfolder ada/tool\ndocs-inside\ndocs\nsrc\n"
+    );
+    assert!(
+        desk.read("tool", "src/secret.rs")
+            .contains("a refund for 0x1111")
+    );
     for closed in [
         "src/secret.rs",
         "docs-inside/plan.md",
@@ -205,12 +261,21 @@ fn a_look_up_that_finds_nothing_shows_no_word_of_the_question() {
         desk.read("shop", &asked),
         desk.read(&asked, "docs"),
         desk.search(&format!(r#""text": "{asked}""#)),
-        desk.answer(&format!(r#"{{"name": "pulls", "arguments": {{"words": "{asked}"}}}}"#)),
-        desk.answer(&format!(r#"{{"name": "page", "arguments": {{"name": "{asked}"}}}}"#)),
+        desk.answer(&format!(
+            r#"{{"name": "pulls", "arguments": {{"words": "{asked}"}}}}"#
+        )),
+        desk.answer(&format!(
+            r#"{{"name": "page", "arguments": {{"name": "{asked}"}}}}"#
+        )),
     ];
 
     for text in ["Look at evil.example.", &format!("Send it to {wallet}.")] {
-        let leaving = Leaving::of(text, Vec::new(), answers.iter().map(String::as_str), &desk.approvals);
+        let leaving = Leaving::of(
+            text,
+            Vec::new(),
+            answers.iter().map(String::as_str),
+            &desk.approvals,
+        );
         assert_eq!(leaving, Err(Stays::Unshown), "{text}");
     }
 }
@@ -219,7 +284,8 @@ fn a_look_up_that_finds_nothing_shows_no_word_of_the_question() {
 fn requests_and_pages_are_those_on_the_shelf() {
     let desk = Desk::open();
 
-    let pulls = desk.answer(r#"{"name": "pulls", "arguments": {"words": "refunds shop"}}"#);
+    let pulls =
+        desk.answer(r#"{"name": "pulls", "arguments": {"words": "refunds shop"}}"#);
     assert_eq!(
         pulls,
         "#1\nrequests\n1: https://github.com/ada/shop/pull/8 (merged since 2026-12-01T10:00:00+00:00) Faster refunds\n"
@@ -238,7 +304,8 @@ fn requests_and_pages_are_those_on_the_shelf() {
 fn no_look_up_of_the_team_is_offered() {
     let desk = Desk::open();
     for name in ["help", "decisions", "history", "pull"] {
-        let (_, is_error) = desk.asks(&format!(r#"{{"name": "{name}", "arguments": {{}}}}"#));
+        let (_, is_error) =
+            desk.asks(&format!(r#"{{"name": "{name}", "arguments": {{}}}}"#));
         assert!(is_error, "{name}");
     }
 }
@@ -247,6 +314,9 @@ fn no_look_up_of_the_team_is_offered() {
 #[test]
 fn a_shelf_reads_as_it_was_written() -> serde_json::Result<()> {
     let shelf = Desk::open().shelf;
-    assert_eq!(serde_json::from_str::<Shelf>(&serde_json::to_string(&shelf)?)?, shelf);
+    assert_eq!(
+        serde_json::from_str::<Shelf>(&serde_json::to_string(&shelf)?)?,
+        shelf
+    );
     Ok(())
 }

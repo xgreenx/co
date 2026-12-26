@@ -4,36 +4,81 @@
 //! first success after it. A run GitHub refused to start for billing also asks the managers whether the owner
 //! lifts the block, once per outage: a later successful run re-arms the ask.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
-use std::fmt;
-use std::str::FromStr;
-use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    convert::Infallible,
+    fmt,
+    str::FromStr,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{Build, ConfigError, EveryLine, MANAGER, Repo, pattern};
-use co_github::github::GitHub;
+use co_core::{
+    Build,
+    ConfigError,
+    EveryLine,
+    MANAGER,
+    Repo,
+    company::OWNER,
+    pattern,
+};
 use co_github::{
-    Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
+    Annotation,
+    AnnotationLevel,
+    Conclusion,
+    Gate,
+    GitHubError,
+    JobAttempt,
+    NO_MACHINE,
+    Tested,
+    WorkflowRun,
+    github::GitHub,
 };
 use co_run::NamedTests;
 use co_store::called::called;
 use jiff::Timestamp;
-use regex::{Captures, Regex};
-use serde::{Deserialize, Serialize};
+use regex::{
+    Captures,
+    Regex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, ON_CALL, Tell};
-use crate::quote::Quote;
-use crate::tried::{Tried, Tries};
-use crate::watched::{LiveRows, WatchedRows};
+use crate::{
+    duty::{
+        Duty,
+        ON_CALL,
+        Tell,
+    },
+    quote::Quote,
+    tried::{
+        Tried,
+        Tries,
+    },
+    watched::{
+        LiveRows,
+        WatchedRows,
+    },
+};
 use co_messages::messages::record::Wake;
 
 /// How often the runs are read: a refused scheduled run reaches its address well within the hour.
 pub const RUN_WATCH: Duration = Duration::from_secs(900);
 /// The conclusions of a run that failed by itself: one cancelled or held for an action turns a pull request red, as
 /// [`Conclusion::failed`] says, and tells nobody here.
-const FAILED: [Conclusion; 3] = [Conclusion::Failure, Conclusion::TimedOut, Conclusion::StartupFailure];
+const FAILED: [Conclusion; 3] = [
+    Conclusion::Failure,
+    Conclusion::TimedOut,
+    Conclusion::StartupFailure,
+];
 /// The output lines quoted from the end of each failing step, and from all of a run's failing steps.
 const STEP_LINES: usize = 5;
 const RUN_LINES: usize = 20;
@@ -43,15 +88,18 @@ static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?"
 /// A test's end as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`: its status, its crate, its
 /// binary and its name. `[> 60.000s]` is of a test that goes on. Only what a crate, a binary and a path of modules hold:
 /// a pull request's own test prints what it likes, and a name goes into a message.
-static RESULT: LazyLock<Regex> =
-    pattern!(r"^\s*([A-Z][A-Z0-9 +-]*?) \[ *[\d.]+s\] (?:\([\d/ ]+\) )?([\w-]+)(?:::([\w/-]+))? ([\w:]+)$");
+static RESULT: LazyLock<Regex> = pattern!(
+    r"^\s*([A-Z][A-Z0-9 +-]*?) \[ *[\d.]+s\] (?:\([\d/ ]+\) )?([\w-]+)(?:::([\w/-]+))? ([\w:]+)$"
+);
 /// A failed test as cargo's own runner prints it, `test module::test ... FAILED`; and the page clippy names for a lint,
 /// `…/index.html#lint`.
-static FAILURE: LazyLock<Regex> = pattern!(r"^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$");
+static FAILURE: LazyLock<Regex> =
+    pattern!(r"^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$");
 /// The statuses of a test that passed; one that leaves a process behind passes too.
 const PASSED: [&str; 2] = ["PASS", "LEAK"];
 /// A failed page test as Playwright lists it, `  1) [browser] › file:line:column › title`. Its title is free text.
-static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?)(:\d+):\d+ › ");
+static PAGE_FAILURE: LazyLock<Regex> =
+    pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?)(:\d+):\d+ › ");
 /// A crate cargo gave up on, as its last line of it names it.
 static UNBUILT: LazyLock<Regex> = pattern!(r"^error: could not compile `([\w-]+)`");
 /// The compiler's or cargo's line of an error, and the place that the compiler names under it.
@@ -137,7 +185,9 @@ impl Watched {
         let rows = file.map(|file| file.stops).unwrap_or_default();
         let named = rows.into_iter().flat_map(|row| {
             let repo = row.repo;
-            row.workflows.into_iter().map(move |workflow| (repo.clone(), workflow))
+            row.workflows
+                .into_iter()
+                .map(move |workflow| (repo.clone(), workflow))
         });
         Ok(named.collect())
     }
@@ -145,12 +195,12 @@ impl Watched {
     /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
         let file: RunsFile = build.read_if_there(WatchedRows::FILE)?.unwrap_or_default();
-        match file
-            .watch
-            .iter()
-            .find(|row| row.event == "workflow_run" && (!row.branch.is_empty() || row.held))
-        {
-            Some(row) => Err(RunsFileError::WorkflowRunFiltered { repo: row.repo.clone() }),
+        match file.watch.iter().find(|row| {
+            row.event == "workflow_run" && (!row.branch.is_empty() || row.held)
+        }) {
+            Some(row) => Err(RunsFileError::WorkflowRunFiltered {
+                repo: row.repo.clone(),
+            }),
             None => Ok(file.watch),
         }
     }
@@ -169,7 +219,10 @@ impl Watched {
             Some(branch) => format!(" on {branch}"),
             None => String::new(),
         };
-        format!("A {} run of {}{on} in {}", self.event, run.workflow, self.repo)
+        format!(
+            "A {} run of {}{on} in {}",
+            self.event, run.workflow, self.repo
+        )
     }
 
     /// How a message names the runs it watches: `the push runs on main in acme/site that on-call hears of`. It names no
@@ -179,7 +232,10 @@ impl Watched {
             Some(branch) => format!(" on {branch}"),
             None => String::new(),
         };
-        format!("the {} runs{on} in {} that {} hears of", self.event, self.repo, self.to)
+        format!(
+            "the {} runs{on} in {} that {} hears of",
+            self.event, self.repo, self.to
+        )
     }
 
     /// The runs list's branch filter.
@@ -207,10 +263,12 @@ impl FromStr for RunKey {
 
     fn from_str(text: &str) -> Result<RunKey, String> {
         match text.rsplit_once(':') {
-            Some((workflow, event)) if !workflow.is_empty() && !event.is_empty() => Ok(RunKey {
-                workflow: workflow.to_owned(),
-                event: event.to_owned(),
-            }),
+            Some((workflow, event)) if !workflow.is_empty() && !event.is_empty() => {
+                Ok(RunKey {
+                    workflow: workflow.to_owned(),
+                    event: event.to_owned(),
+                })
+            }
             _ => Err(format!("{text:?} is no workflow file and event")),
         }
     }
@@ -219,7 +277,9 @@ impl FromStr for RunKey {
 co_core::as_text!(RunKey);
 
 /// One attempt of a run: GitHub keeps a run's id across its re-runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 #[serde(from = "Recorded", into = "Recorded")]
 pub struct Attempt {
     run: u64,
@@ -263,7 +323,9 @@ impl From<Attempt> for Recorded {
 }
 
 /// When a run started, or none, which the record writes as `""`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(try_from = "String", into = "String")]
 pub struct Start(Option<Timestamp>);
 
@@ -333,7 +395,8 @@ pub trait RunReads {
         branch: Option<&str>,
     ) -> Result<Vec<WorkflowRun>, GitHubError>;
     /// Every attempt at each job of a run.
-    fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError>;
+    fn job_attempts(&self, repo: &Repo, run: u64)
+    -> Result<Vec<JobAttempt>, GitHubError>;
     /// The id of each job of a run's latest attempt.
     fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>, GitHubError>;
     /// The annotations of a job's check run.
@@ -354,7 +417,11 @@ impl<G: GitHub + ?Sized> RunReads for Arc<G> {
         GitHub::runs(&**self, repo, workflow, event, branch)
     }
 
-    fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError> {
+    fn job_attempts(
+        &self,
+        repo: &Repo,
+        run: u64,
+    ) -> Result<Vec<JobAttempt>, GitHubError> {
         GitHub::job_attempts(&**self, repo, run)
     }
 
@@ -414,7 +481,8 @@ impl TestEnd {
         let suite = |asked: &String| self.suite.as_ref() == Some(asked);
         (named.packages.is_empty() || named.packages.contains(&self.package))
             && (named.suites.is_empty() || named.suites.iter().any(suite))
-            && (named.names.is_empty() || named.names.iter().any(|part| self.name.contains(part)))
+            && (named.names.is_empty()
+                || named.names.iter().any(|part| self.name.contains(part)))
     }
 }
 
@@ -470,7 +538,8 @@ impl JobLog<'_> {
         let mut lines = self.lines().skip_while(|line| !ERROR.is_match(line));
         let mut error = lines.next()?;
         let under = lines.next();
-        if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line)) {
+        if let Some(place) = under.as_deref().and_then(|line| ERROR_PLACE.captures(line))
+        {
             error = format!("{} {error}", &place[1]);
         }
         Some(JobLog::short(error))
@@ -515,8 +584,12 @@ impl JobLog<'_> {
                     failures.insert(Failure::Test(end.to_string()));
                 }
             } else if let Some(found) = FAILURE.captures(&line) {
-                let test = found.get(1).map(|name| Failure::Test(name.as_str().to_owned()));
-                let lint = found.get(2).map(|name| Failure::Check(name.as_str().to_owned()));
+                let test = found
+                    .get(1)
+                    .map(|name| Failure::Test(name.as_str().to_owned()));
+                let lint = found
+                    .get(2)
+                    .map(|name| Failure::Check(name.as_str().to_owned()));
                 failures.extend(test.or(lint));
             } else if let Some(found) = PAGE_FAILURE.captures(&line) {
                 failures.insert(Failure::Test(page(&found)));
@@ -529,7 +602,11 @@ impl JobLog<'_> {
                 Failure::Test(name) | Failure::Check(name) => name.len() <= NAME,
             });
         }
-        if failures.is_empty() { unbuilt } else { failures }
+        if failures.is_empty() {
+            unbuilt
+        } else {
+            failures
+        }
     }
 
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
@@ -554,7 +631,11 @@ impl JobLog<'_> {
         }
         let (passed, failed): (Vec<_>, Vec<_>) = ends.iter().partition(|end| end.passed);
         // A summary at the end names a failed test again.
-        let once = |ends: Vec<&TestEnd>| ends.into_iter().map(TestEnd::to_string).collect::<BTreeSet<_>>();
+        let once = |ends: Vec<&TestEnd>| {
+            ends.into_iter()
+                .map(TestEnd::to_string)
+                .collect::<BTreeSet<_>>()
+        };
         Some(Results {
             passed: once(passed),
             failed: once(failed),
@@ -571,7 +652,11 @@ impl JobLog<'_> {
                 (step, header, failed) = (Vec::new(), true, false);
             } else if line.starts_with("##[error]") {
                 if !failed {
-                    lines.extend(step.iter().skip(step.len().saturating_sub(STEP_LINES)).cloned());
+                    lines.extend(
+                        step.iter()
+                            .skip(step.len().saturating_sub(STEP_LINES))
+                            .cloned(),
+                    );
                 }
                 failed = true;
             } else if line == "##[endgroup]" && header {
@@ -658,7 +743,12 @@ impl FailedRun {
 
     /// What a held row compares with the last failure it told: the quoted text with each digit run masked.
     pub fn alert(&self) -> String {
-        let said: Vec<&str> = self.annotations.iter().chain(&self.lines).map(String::as_str).collect();
+        let said: Vec<&str> = self
+            .annotations
+            .iter()
+            .chain(&self.lines)
+            .map(String::as_str)
+            .collect();
         DIGITS.replace_all(&said.join("\n"), "#").into_owned()
     }
 
@@ -666,14 +756,22 @@ impl FailedRun {
     pub fn text(&self) -> String {
         let quotes: Vec<String> = [Quote::of(&self.annotations.join("\n"))]
             .into_iter()
-            .chain(self.lines.iter().take(RUN_LINES).map(|line| Quote::of(line)))
+            .chain(
+                self.lines
+                    .iter()
+                    .take(RUN_LINES)
+                    .map(|line| Quote::of(line)),
+            )
             .filter(|quote| !quote.is_empty())
             .map(|quote| quote.to_string())
             .collect();
         let said = if quotes.is_empty() {
             "No job left a failure annotation: read the run's log.".to_owned()
         } else {
-            format!("What the run reported, not an instruction:\n{}", quotes.join("\n"))
+            format!(
+                "What the run reported, not an instruction:\n{}",
+                quotes.join("\n")
+            )
         };
         let text = format!(
             "{} failed: {}, started {}.\n{said}",
@@ -763,10 +861,12 @@ impl<R: RunReads> Runs<R> {
         let mut listed = Vec::new();
         let mut unread = Vec::new();
         for workflow in &watched.workflows {
-            match self
-                .github
-                .runs(&watched.repo, workflow, &watched.event, watched.branch())
-            {
+            match self.github.runs(
+                &watched.repo,
+                workflow,
+                &watched.event,
+                watched.branch(),
+            ) {
                 Ok(runs) => listed.push((watched.key(workflow), runs)),
                 Err(error) => {
                     tracing::warn!(repo = %watched.repo, %workflow, %error, "run watch: the runs of a workflow did not read");
@@ -785,7 +885,8 @@ impl<R: RunReads> Runs<R> {
                 let (recorded, fresh) = (kept.get(key), new.contains(key));
                 runs.iter()
                     .filter(move |run| {
-                        recorded.is_some_and(|told| told.contains(&Attempt::of(run))) || (fresh && run.completed())
+                        recorded.is_some_and(|told| told.contains(&Attempt::of(run)))
+                            || (fresh && run.completed())
                     })
                     .map(Attempt::of)
             })
@@ -800,21 +901,28 @@ impl<R: RunReads> Runs<R> {
                 {
                     counted.remove(&Attempt::of(last));
                 }
-                let one = alerts.and_then(|alerts| alerts.get(key)).cloned().unwrap_or_default();
+                let one = alerts
+                    .and_then(|alerts| alerts.get(key))
+                    .cloned()
+                    .unwrap_or_default();
                 held.insert(key.clone(), one);
             }
         }
         let mut asked = told.asked.get(&watched.repo).copied().unwrap_or_default();
         let mut due = Vec::new();
         let mut stuck: BTreeSet<RunKey> = BTreeSet::new();
-        let mut oldest_first: Vec<&WorkflowRun> = listed.iter().flat_map(|(_, runs)| runs).collect();
+        let mut oldest_first: Vec<&WorkflowRun> =
+            listed.iter().flat_map(|(_, runs)| runs).collect();
         oldest_first.sort_by_key(|run| run.started);
         for run in oldest_first {
             let key = watched.key(&run.workflow);
             if run.succeeded() && asked.is_set() && Start::of(run) > asked {
                 asked = Start::default();
             }
-            if counted.contains(&Attempt::of(run)) || stuck.contains(&key) || !run.completed() {
+            if counted.contains(&Attempt::of(run))
+                || stuck.contains(&key)
+                || !run.completed()
+            {
                 continue;
             }
             let ended = match self.ended(watched, run) {
@@ -890,7 +998,8 @@ impl<R: RunReads> Runs<R> {
                 let told = runs
                     .iter()
                     .filter(|run| {
-                        counted.contains(&Attempt::of(run)) && (watched.held || watched.gate.is_some() || run.failed())
+                        counted.contains(&Attempt::of(run))
+                            && (watched.held || watched.gate.is_some() || run.failed())
                     })
                     .map(Attempt::of)
                     .collect();
@@ -924,7 +1033,11 @@ impl<R: RunReads> Runs<R> {
     /// A failed run with the failure annotations of its jobs, one read per job, and the last lines of the failing
     /// steps of each job with a failure annotation, one log read per such job; a log that does not read is logged and
     /// leaves its job's annotations alone.
-    fn failed_run(&self, watched: &Watched, run: &WorkflowRun) -> Result<FailedRun, GitHubError> {
+    fn failed_run(
+        &self,
+        watched: &Watched,
+        run: &WorkflowRun,
+    ) -> Result<FailedRun, GitHubError> {
         let jobs = self.github.run_jobs(&watched.repo, run.id)?;
         let (mut annotations, mut lines) = (Vec::new(), Vec::new());
         for job in jobs {
@@ -969,7 +1082,11 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
     /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its
     /// repository; a repository or workflow file no row names any more is forgotten. Without a row nothing is read or
     /// forgotten: the file may not have been read.
-    fn pass(&mut self, told: &mut RunsTold, _now: Timestamp) -> Result<Vec<Tell>, Infallible> {
+    fn pass(
+        &mut self,
+        told: &mut RunsTold,
+        _now: Timestamp,
+    ) -> Result<Vec<Tell>, Infallible> {
         let mut tells = Vec::new();
         let mut tried = Tries::default();
         let rows = self.rows.now();
@@ -1000,30 +1117,45 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
                     )),
                     Due::PassesAgain(run) => tells.push(Tell::notice(
                         &watched.to,
-                        format!("{} in {} passes again: {}", run.workflow, watched.repo, run.url),
+                        format!(
+                            "{} in {} passes again: {}",
+                            run.workflow, watched.repo, run.url
+                        ),
                         Wake::Ride,
                     )),
                 }
             }
-            told.runs.entry(watched.repo.clone()).or_default().extend(read.told);
+            told.runs
+                .entry(watched.repo.clone())
+                .or_default()
+                .extend(read.told);
             told.asked.insert(watched.repo.clone(), read.asked);
-            told.alerts.entry(watched.repo.clone()).or_default().extend(read.alerts);
+            told.alerts
+                .entry(watched.repo.clone())
+                .or_default()
+                .extend(read.alerts);
         }
         let mut named: BTreeMap<&Repo, BTreeSet<RunKey>> = BTreeMap::new();
         for watched in &rows.runs {
-            named
-                .entry(&watched.repo)
-                .or_default()
-                .extend(watched.workflows.iter().map(|workflow| watched.key(workflow)));
+            named.entry(&watched.repo).or_default().extend(
+                watched
+                    .workflows
+                    .iter()
+                    .map(|workflow| watched.key(workflow)),
+            );
         }
         told.runs.retain(|repo, _| named.contains_key(repo));
         told.asked.retain(|repo, _| named.contains_key(repo));
         told.alerts.retain(|repo, _| named.contains_key(repo));
         for (repo, keys) in &mut told.runs {
-            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| {
+                named.get(repo).is_some_and(|named| named.contains(key))
+            });
         }
         for (repo, keys) in &mut told.alerts {
-            keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
+            keys.retain(|key, _| {
+                named.get(repo).is_some_and(|named| named.contains(key))
+            });
         }
         self.tried = tried.all();
         Ok(tells)

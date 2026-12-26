@@ -1,16 +1,30 @@
 //! The cut markers a transcript holds since co began reading them, and its lines that may be one and do not parse.
 
-use std::fs::File;
-use std::io;
-use std::time::SystemTime;
+use std::{
+    fs::File,
+    io,
+    time::SystemTime,
+};
 
 use co_core::IfThere as _;
 use memchr::memmem;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::place::{Forward, Place};
-use crate::prompt::{Cut, Said, Unparsed};
-use crate::transcript::Transcript;
+use crate::{
+    place::{
+        Forward,
+        Place,
+    },
+    prompt::{
+        Cut,
+        Said,
+        Unparsed,
+    },
+    transcript::Transcript,
+};
 
 /// The text every cut marker begins with; a line without it is no marker.
 const MARKER: &[u8] = b"[Request interrupted by user";
@@ -38,7 +52,9 @@ impl Mark {
     pub(crate) fn same(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Cut(one), Self::Cut(other)) => one.uuid == other.uuid,
-            (Self::Unparsed(one), Self::Unparsed(other)) => one.path == other.path && one.offset == other.offset,
+            (Self::Unparsed(one), Self::Unparsed(other)) => {
+                one.path == other.path && one.offset == other.offset
+            }
             _ => false,
         }
     }
@@ -52,7 +68,9 @@ impl Mark {
         match Said::of(line, co, transcript.path(), start) {
             Ok(Some(Said::Cut(cut))) if cut.at >= since => Some(Self::Cut(cut)),
             Ok(_) => None,
-            Err(unparsed) if unparsed.own.is_none_or(|own| own >= since) => Some(Self::Unparsed(unparsed)),
+            Err(unparsed) if unparsed.own.is_none_or(|own| own >= since) => {
+                Some(Self::Unparsed(unparsed))
+            }
             Err(_) => None,
         }
     }

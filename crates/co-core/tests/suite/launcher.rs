@@ -2,7 +2,12 @@
 
 use std::fs;
 
-use co_core::{LauncherRecord, Pid, Proc, ProcessStart};
+use co_core::{
+    LauncherRecord,
+    Pid,
+    Proc,
+    ProcessStart,
+};
 use co_fixtures::logs::Warnings;
 use tempfile::TempDir;
 
@@ -36,7 +41,11 @@ fn recorded(since: i64) -> LauncherRecord {
 #[test]
 fn a_record_that_does_not_parse_is_an_error_and_a_file_among_the_folders_holds_none() {
     let folder = TempDir::new().expect("a folder");
-    fs::write(folder.path().join(LauncherRecord::FILE), r#"{"pid": 4242, "sta"#).expect("a record cut short");
+    fs::write(
+        folder.path().join(LauncherRecord::FILE),
+        r#"{"pid": 4242, "sta"#,
+    )
+    .expect("a record cut short");
     LauncherRecord::read(folder.path()).expect_err("no whole record");
     let (record, log) = Warnings::during(|| LauncherRecord::look(folder.path()));
     assert_eq!(record, LauncherRecord::default());
@@ -65,7 +74,12 @@ fn a_record_holding_an_earlier_launchers_usage_text_reads_with_no_limits() {
         started: "Thu Dec 18 10:00:00 2026".to_owned(),
     };
     assert_eq!(
-        (record.launcher, record.harness, record.limits.len(), record.limits_at),
+        (
+            record.launcher,
+            record.harness,
+            record.limits.len(),
+            record.limits_at
+        ),
         (Some(launcher), None, 0, None)
     );
 }
@@ -99,5 +113,8 @@ fn a_record_keeps_the_keys_an_earlier_build_reads() {
             launcher_started: launcher.started,
         }
     );
-    assert_eq!(LauncherRecord::read(folder.path()).expect("the record"), record);
+    assert_eq!(
+        LauncherRecord::read(folder.path()).expect("the record"),
+        record
+    );
 }

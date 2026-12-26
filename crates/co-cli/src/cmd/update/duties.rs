@@ -1,39 +1,113 @@
 //! The rehearsal of the watcher's duties by a version, over a copy of the company's store and messages: a flood, one
 //! thing told twice, a duty that never begins or a daemon that finds no rest show there.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom, Write as _};
-use std::iter;
-use std::os::unix::fs::{DirBuilderExt as _, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{self, Command as Process};
-use std::time::{Duration, SystemTime};
-
-use co_core::company::Settings;
-use co_core::daemon::StoreId;
-use co_core::{
-    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, RunError,
-    SANDBOX, System, TEAM_LEAD, UNSTARTED, WATCHER,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ffi::OsString,
+    fmt,
+    fs::{
+        self,
+        DirBuilder,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Seek as _,
+        SeekFrom,
+        Write as _,
+    },
+    iter,
+    os::unix::fs::{
+        DirBuilderExt as _,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        self,
+        Command as Process,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_store::log::LogRow as _;
-use co_store::roster::{self, Change, Roster};
-use co_store::store::ReadStore;
-use co_watch::diskspace::ABOUT_THE_DISK;
-use co_watch::duty::{Duty, Records, Tell};
-use co_watch::lastmerge::ASKS_OF_A_ROW;
-use co_watch::state::StateError;
-use jiff::{Timestamp, Zoned};
 
-use super::BUILT;
-use super::trial::{CALL, Running, SERVES, TOOLS, Told as _};
-use crate::cmd::daemon::untaken::NOBODY_TOOK;
-use crate::cmd::offer::FREE;
-use crate::cmd::settings::Setting;
-use crate::unwound::Unwound;
+use co_core::{
+    At,
+    Command,
+    CommandRunner as _,
+    DEVELOPER,
+    Done,
+    Env,
+    HOST_SESSION,
+    Home,
+    IfThere as _,
+    Refusal,
+    RunError,
+    SANDBOX,
+    System,
+    TEAM_LEAD,
+    UNSTARTED,
+    WATCHER,
+    company::Settings,
+    daemon::StoreId,
+};
+use co_messages::messages::record::{
+    MessageId,
+    Record,
+    Sent,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        self,
+        Change,
+        Roster,
+    },
+    store::ReadStore,
+};
+use co_watch::{
+    diskspace::ABOUT_THE_DISK,
+    duty::{
+        Duty,
+        Records,
+        Tell,
+    },
+    lastmerge::ASKS_OF_A_ROW,
+    state::StateError,
+};
+use jiff::{
+    Timestamp,
+    Zoned,
+};
+
+use super::{
+    BUILT,
+    trial::{
+        CALL,
+        Running,
+        SERVES,
+        TOOLS,
+        Told as _,
+    },
+};
+use crate::{
+    cmd::{
+        daemon::untaken::NOBODY_TOOK,
+        offer::FREE,
+        settings::Setting,
+    },
+    unwound::Unwound,
+};
 
 /// The rehearsals' folder under the home folder, each in one of its own: short, for the address of a daemon's socket
 /// lies below it.
@@ -127,17 +201,25 @@ impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Fault::Stopped => write!(f, "its daemon ended before its time"),
-            Fault::Flood(sent) => write!(f, "the watcher sent {sent} messages, and {MOST} is the most"),
+            Fault::Flood(sent) => write!(
+                f,
+                "the watcher sent {sent} messages, and {MOST} is the most"
+            ),
             Fault::Untold => write!(
                 f,
                 "nobody was told of an ask that nobody began: its duty did not run, or missed it"
             ),
-            Fault::ToldAgain(times) => write!(f, "an ask that nobody began was told of {times} times"),
+            Fault::ToldAgain(times) => {
+                write!(f, "an ask that nobody began was told of {times} times")
+            }
             Fault::AskedAgain(rows) => write!(
                 f,
                 "the owners of {rows} rows were asked more than twice whether they are done"
             ),
-            Fault::OfferedAgain(offers) => write!(f, "{offers} rows were offered to one member more than twice"),
+            Fault::OfferedAgain(offers) => write!(
+                f,
+                "{offers} rows were offered to one member more than twice"
+            ),
             Fault::Repeated(times) => write!(
                 f,
                 "{times} times somebody was told more than twice of the disk, or of free rows that nobody took"
@@ -146,7 +228,10 @@ impl fmt::Display for Fault {
                 f,
                 "the daemon at rest took {percent} % of a core, and {AT_REST} % is the most"
             ),
-            Fault::NoRuns => write!(f, "the watch over the runs left no record: its duty did not begin"),
+            Fault::NoRuns => write!(
+                f,
+                "the watch over the runs left no record: its duty did not begin"
+            ),
         }
     }
 }
@@ -195,16 +280,23 @@ pub struct Company<'a> {
 impl Company<'_> {
     /// Has `program` run the duties over a copy. The folder of one that found something, or that did not run through, stays.
     pub fn rehearse(&self, program: &Path) -> Result<Rehearsed, Refusal> {
-        let folder = self.home.path().join(FOLDER).join(process::id().to_string());
+        let folder = self
+            .home
+            .path()
+            .join(FOLDER)
+            .join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?.faults(self.pace) {
+        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?
+            .faults(self.pace)
+        {
             Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
             Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
             Err(Broken::Rehearsal(why)) => return Err(why),
         };
         if faults.is_empty() {
-            fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+            fs::remove_dir_all(&folder)
+                .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
         }
         Ok(Rehearsed {
             faults,
@@ -217,7 +309,11 @@ impl Company<'_> {
 
 /// The tables of the checkout that holds `program` in its `bin`.
 fn tables(program: &Path) -> PathBuf {
-    program.parent().and_then(Path::parent).unwrap_or(program).join(BUILT)
+    program
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(program)
+        .join(BUILT)
 }
 
 /// A store of made-up content, over which a version reads what the one before it keeps.
@@ -237,7 +333,8 @@ impl Handover<'_> {
         if !Path::new(SANDBOX).exists() {
             return Ok(false);
         }
-        let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"].map(str::to_owned);
+        let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"]
+            .map(str::to_owned);
         let done = System::default().run(&Command::new(argv, CALL))?;
         if done.code == Some(UNSTARTED) {
             return Ok(false);
@@ -247,17 +344,27 @@ impl Handover<'_> {
 
     /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
     /// may refuse a key that those of `program`, for which the records are, already hold.
-    pub fn left_by(&self, before: &Path, program: &Path, folder: &Path) -> Result<Left, Refusal> {
+    pub fn left_by(
+        &self,
+        before: &Path,
+        program: &Path,
+        folder: &Path,
+    ) -> Result<Left, Refusal> {
         let company = Company {
             home: self.home,
             store: self.store,
             pace: PACE,
         };
-        let in_before = |why: String| Refusal::new(format!("the version before, {}: {why}", before.display()));
+        let in_before = |why: String| {
+            Refusal::new(format!("the version before, {}: {why}", before.display()))
+        };
         // The name that serves is a link, and the settings lie beside what it leads to.
-        let serves = before.canonicalize().map_err(|e| in_before(e.to_string()))?;
+        let serves = before
+            .canonicalize()
+            .map_err(|e| in_before(e.to_string()))?;
         let copy = Copy::lay(&company, &serves, &tables(before), folder)?;
-        copy.turns(self.turns).map_err(|why| in_before(why.to_string()))?;
+        copy.turns(self.turns)
+            .map_err(|why| in_before(why.to_string()))?;
         let left = Left {
             copy,
             program: program.to_owned(),
@@ -285,15 +392,21 @@ impl Left {
 
     fn count(&self) -> Result<usize, Refusal> {
         let records = self.records();
-        let count = || Ok(fs::read_dir(&records)?.collect::<io::Result<Vec<_>>>()?.len());
-        count().map_err(|e: io::Error| Refusal::new(format!("{}: {e}", records.display())))
+        let count = || {
+            Ok(fs::read_dir(&records)?
+                .collect::<io::Result<Vec<_>>>()?
+                .len())
+        };
+        count()
+            .map_err(|e: io::Error| Refusal::new(format!("{}: {e}", records.display())))
     }
 
     /// Has the daemon of the program under trial read them: how many there were. Refused where one doesn't read, with the
     /// duty and the reason as the daemon's log names them; the folder then stays.
     pub fn read(self) -> Result<usize, Refusal> {
         let left = self.count()?;
-        self.copy.lay_program(&self.program, &tables(&self.program))?;
+        self.copy
+            .lay_program(&self.program, &tables(&self.program))?;
         let unread = self.copy.turns(self.turns)?;
         if !unread.is_empty() {
             let unread: Vec<String> = unread.into_iter().collect();
@@ -303,7 +416,8 @@ impl Left {
             )));
         }
         let folder = &self.copy.folder;
-        fs::remove_dir_all(folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        fs::remove_dir_all(folder)
+            .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
         Ok(left)
     }
 }
@@ -341,7 +455,12 @@ struct Copy {
 impl Copy {
     /// Lays the copy for `company` in `folder`: `program`, its settings and `tables`, then the parts of the store that
     /// [`COPIED`] names, and the messages.
-    fn lay(company: &Company<'_>, program: &Path, tables: &Path, folder: &Path) -> Result<Copy, Refusal> {
+    fn lay(
+        company: &Company<'_>,
+        program: &Path,
+        tables: &Path,
+        folder: &Path,
+    ) -> Result<Copy, Refusal> {
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let unwound = Unwound::hold().map_err(at)?;
         fs::remove_dir_all(folder).if_there().map_err(at)?;
@@ -351,8 +470,12 @@ impl Copy {
             .create(folder)
             .map_err(at)?;
         let folder = folder.canonicalize().map_err(at)?;
-        let git = Env::current().real_tool("git", &folder).display().to_string();
-        let git = Command::new([git, "--exec-path".to_owned()], CALL).env(Env::current().real());
+        let git = Env::current()
+            .real_tool("git", &folder)
+            .display()
+            .to_string();
+        let git = Command::new([git, "--exec-path".to_owned()], CALL)
+            .env(Env::current().real());
         let git = System::default().run(&git).and_then(Done::checked)?.stdout;
         let core = PathBuf::from(String::from_utf8_lossy(&git).trim())
             .canonicalize()
@@ -369,11 +492,17 @@ impl Copy {
         };
         copy.lay_program(program, tables)?;
         copy.lay_store(company.store).map_err(at)?;
-        if Roster::of(&ReadStore::folder(&store))?.full_hold().is_some() {
+        if Roster::of(&ReadStore::folder(&store))?
+            .full_hold()
+            .is_some()
+        {
             copy.lift().map_err(at)?;
         }
         copy.commits(&store, "tasks", ".")?;
-        let messages = company.home.state_dir(&StoreId::of(company.store)?).join(MESSAGES);
+        let messages = company
+            .home
+            .state_dir(&StoreId::of(company.store)?)
+            .join(MESSAGES);
         messages
             .copy_into(&copy.state().join(MESSAGES))
             .if_there()
@@ -413,7 +542,10 @@ impl Copy {
         self.lay_files(program, tables)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
         self.commits(&checkout, "main", BUILT)?;
-        self.git(&checkout, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+        self.git(
+            &checkout,
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        )
     }
 
     fn lay_files(&self, program: &Path, tables: &Path) -> io::Result<()> {
@@ -452,7 +584,11 @@ impl Copy {
             stops: None,
         };
         let log = self.store().join(roster::FOLDER).join(LOG);
-        writeln!(OpenOptions::new().append(true).open(log)?, "{}", lifted.line()?)
+        writeln!(
+            OpenOptions::new().append(true).open(log)?,
+            "{}",
+            lifted.line()?
+        )
     }
 
     /// The whole environment of its processes: nothing of the caller's.
@@ -495,7 +631,8 @@ impl Copy {
             ("GIT", self.git.clone()),
             ("CORE", self.core.clone()),
         ];
-        let set = set.map(|(name, path)| ["-D".to_owned(), format!("{name}={}", path.display())]);
+        let set = set
+            .map(|(name, path)| ["-D".to_owned(), format!("{name}={}", path.display())]);
         let begins = [SANDBOX, "-p", PROFILE].map(str::to_owned);
         let ends = [program.display().to_string()];
         begins
@@ -551,7 +688,11 @@ impl Copy {
         let mut faults = said.faults(asked);
         faults.extend(restless);
         // A company that watches no runs has no such record.
-        let watched = self.checkout().join(BUILT).join(Setting::Runs.file()).exists();
+        let watched = self
+            .checkout()
+            .join(BUILT)
+            .join(Setting::Runs.file())
+            .exists();
         let records = Records::of(&self.home(), &self.id);
         if watched && !records.folder.join("runs.json").exists() {
             faults.push(Fault::NoRuns);
@@ -560,7 +701,11 @@ impl Copy {
     }
 
     /// The ask of the first team lead to the first developer, once the daemon has read the messages.
-    fn asked(&self, daemon: &mut Running<'_>, again: Duration) -> Result<MessageId, Refusal> {
+    fn asked(
+        &self,
+        daemon: &mut Running<'_>,
+        again: Duration,
+    ) -> Result<MessageId, Refusal> {
         let roster = Roster::of(&ReadStore::folder(self.store()))?;
         let first = |role: &str| {
             let member = roster.members().iter().find(|member| member.role == role);
@@ -574,15 +719,25 @@ impl Copy {
             daemon.runs(again)?;
         }
         let send = ["msg", "send", &developer.session, "--body-file", "-"];
-        let done = self.call(&lead.session, &send, "The rehearsal asks: is anybody there?\n")?;
+        let done = self.call(
+            &lead.session,
+            &send,
+            "The rehearsal asks: is anybody there?\n",
+        )?;
         let told = done.told();
         let id = told.lines().find_map(|line| line.strip_prefix("sent "));
         id.and_then(|rest| rest.split_whitespace().next()?.parse().ok())
-            .ok_or_else(|| Refusal::new(format!("the rehearsal's ask was not taken: {told}")))
+            .ok_or_else(|| {
+                Refusal::new(format!("the rehearsal's ask was not taken: {told}"))
+            })
     }
 
     /// Lets `daemon` serve for its time: the ask that nobody began, and what it took too much of at rest.
-    fn serves(&self, daemon: &mut Running<'_>, pace: Pace) -> Result<(MessageId, Option<Fault>), Refusal> {
+    fn serves(
+        &self,
+        daemon: &mut Running<'_>,
+        pace: Pace,
+    ) -> Result<(MessageId, Option<Fault>), Refusal> {
         daemon.until(&[SERVES])?;
         let asked = self.asked(daemon, pace.again)?;
         daemon.runs(pace.begins)?;
@@ -595,13 +750,20 @@ impl Copy {
 
     /// Runs `co <args>` in the sandbox as the session `session` does, `input` on its standard input.
     fn call(&self, session: &str, args: &[&str], input: &str) -> Result<Done, Refusal> {
-        let shell = ["/bin/sh", "-c", include_str!("trial/member.sh"), "sh"].map(str::to_owned);
+        let shell =
+            ["/bin/sh", "-c", include_str!("trial/member.sh"), "sh"].map(str::to_owned);
         let args = args.iter().map(|arg| (*arg).to_owned());
-        let argv = shell.into_iter().chain(self.sandboxed(&self.member())).chain(args);
+        let argv = shell
+            .into_iter()
+            .chain(self.sandboxed(&self.member()))
+            .chain(args);
         let mut env = self.env();
         env.0.insert("CO_STORE".into(), self.store().into());
         env.0.insert(HOST_SESSION.into(), session.into());
-        let call = Command::new(argv, CALL).cwd(self.home().path()).env(env).input(input);
+        let call = Command::new(argv, CALL)
+            .cwd(self.home().path())
+            .env(env)
+            .input(input);
         Ok(System::default().run(&call)?)
     }
 }
@@ -612,7 +774,11 @@ pub trait CopyInto {
     fn copy_into(&self, to: &Path) -> io::Result<()>;
     /// Copies those of `names` in this folder into the folder `to`. One that is gone by now is passed over: whoever
     /// writes a file anew lays it beside the old one for a moment.
-    fn copy_each(&self, names: impl IntoIterator<Item = io::Result<OsString>>, to: &Path) -> io::Result<()>;
+    fn copy_each(
+        &self,
+        names: impl IntoIterator<Item = io::Result<OsString>>,
+        to: &Path,
+    ) -> io::Result<()>;
 }
 
 impl CopyInto for Path {
@@ -629,7 +795,11 @@ impl CopyInto for Path {
         self.copy_each(entries.map(|entry| Ok(entry?.file_name())), to)
     }
 
-    fn copy_each(&self, names: impl IntoIterator<Item = io::Result<OsString>>, to: &Path) -> io::Result<()> {
+    fn copy_each(
+        &self,
+        names: impl IntoIterator<Item = io::Result<OsString>>,
+        to: &Path,
+    ) -> io::Result<()> {
         for name in names {
             let name = name?;
             if !name.to_string_lossy().ends_with(LOCK) {
@@ -647,16 +817,16 @@ pub struct Worked(pub Duration);
 impl Worked {
     /// That of `running`, as `ps` prints it: `1:02:03`, or `2:03.45`.
     fn of(running: &Running<'_>) -> Result<Worked, Refusal> {
-        let ps = ["/bin/ps", "-o", "time=", "-p", &running.pid().to_string()].map(str::to_owned);
+        let ps = ["/bin/ps", "-o", "time=", "-p", &running.pid().to_string()]
+            .map(str::to_owned);
         let said = System::default()
             .run(&Command::new(ps, CALL))
             .and_then(Done::checked)?
             .stdout;
         let said = String::from_utf8_lossy(&said);
-        let seconds = said
-            .trim()
-            .split(':')
-            .try_fold(0.0, |sum, part| part.parse::<f64>().ok().map(|part| sum * 60.0 + part));
+        let seconds = said.trim().split(':').try_fold(0.0, |sum, part| {
+            part.parse::<f64>().ok().map(|part| sum * 60.0 + part)
+        });
         let time = seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
         time.map(Worked)
             .ok_or_else(|| Refusal::new(format!("ps tells no processor time: {said:?}")))
@@ -720,7 +890,10 @@ impl Said {
                 *rows.entry(row).or_default() += 1;
             } else if let Some((row, _)) = sent.text.split_once(FREE) {
                 *offers.entry((row, &sent.address)).or_default() += 1;
-            } else if let Some(kind) = NOT_OF_THE_VERSION.into_iter().find(|kind| sent.text.starts_with(kind)) {
+            } else if let Some(kind) = NOT_OF_THE_VERSION
+                .into_iter()
+                .find(|kind| sent.text.starts_with(kind))
+            {
                 *repeats.entry((kind, &sent.address)).or_default() += 1;
             } else {
                 others += 1;

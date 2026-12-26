@@ -1,11 +1,20 @@
 //! Where the lines that a compare changes stand: whether two compares make the same edits, each at its place, though the
 //! base between them changed the same files.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::github::pull_request::{Compare, FileDiff};
+use crate::github::pull_request::{
+    Compare,
+    FileDiff,
+};
 
 /// A line that a patch adds or takes out, by the line of the old file it stands at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,9 +74,23 @@ impl<'p> Edits<'p> {
     /// Where the old file's line `at` stands once these are made, before and after what they add at that very line.
     fn moves(&self, at: u64) -> Option<[u64; 2]> {
         let above = |edit: &&Edit<'p>| edit.at < at;
-        let out = self.0.iter().filter(above).filter(|edit| edit.takes_out()).count() as u64;
-        let added = self.0.iter().filter(above).filter(|edit| edit.adds()).count() as u64;
-        let here = self.0.iter().filter(|edit| edit.adds() && edit.at == at).count() as u64;
+        let out = self
+            .0
+            .iter()
+            .filter(above)
+            .filter(|edit| edit.takes_out())
+            .count() as u64;
+        let added = self
+            .0
+            .iter()
+            .filter(above)
+            .filter(|edit| edit.adds())
+            .count() as u64;
+        let here = self
+            .0
+            .iter()
+            .filter(|edit| edit.adds() && edit.at == at)
+            .count() as u64;
         let start = (at + added).checked_sub(out)?;
         Some([start, start + here])
     }
@@ -80,14 +103,20 @@ impl<'p> Edits<'p> {
         }
         let mut before: Option<(u64, u64)> = None;
         self.0.iter().zip(&later.0).all(|(edit, now)| {
-            let Some([above, below]) = between.map_or(Some([edit.at; 2]), |between| between.moves(edit.at)) else {
+            let Some([above, below]) =
+                between.map_or(Some([edit.at; 2]), |between| between.moves(edit.at))
+            else {
                 return false;
             };
             let place = match edit.takes_out() {
                 // The line that stands there now is another one, though it may read the same.
-                true => now.at == below && !between.is_some_and(|between| between.lack(edit.at)),
+                true => {
+                    now.at == below
+                        && !between.is_some_and(|between| between.lack(edit.at))
+                }
                 false => {
-                    let together = before.is_none_or(|(at, placed)| at != edit.at || placed == now.at);
+                    let together = before
+                        .is_none_or(|(at, placed)| at != edit.at || placed == now.at);
                     before = Some((edit.at, now.at));
                     together && (now.at == above || now.at == below)
                 }
@@ -155,7 +184,11 @@ impl<'c> Between<'c> {
 impl Compare {
     /// Whether `later` makes the same edits to the same files, each at its place: as it was, or moved by what `between`,
     /// the compare of the two starts, changed above it.
-    pub(crate) fn makes_the_edits_of(&self, later: &Compare, between: Option<&Compare>) -> bool {
+    pub(crate) fn makes_the_edits_of(
+        &self,
+        later: &Compare,
+        between: Option<&Compare>,
+    ) -> bool {
         let between = Between::of(between);
         self.files.len() == later.files.len()
             && self
@@ -169,15 +202,25 @@ impl Compare {
     /// alike; every one of a rename's paths.
     pub(crate) fn step_to(&self, later: &Compare, between: Option<&Compare>) -> Step {
         let between = Between::of(between);
-        let now: HashMap<&str, &FileDiff> = later.files.iter().map(|file| (file.filename.as_str(), file)).collect();
-        let before: BTreeSet<&str> = self.files.iter().map(|file| file.filename.as_str()).collect();
+        let now: HashMap<&str, &FileDiff> = later
+            .files
+            .iter()
+            .map(|file| (file.filename.as_str(), file))
+            .collect();
+        let before: BTreeSet<&str> = self
+            .files
+            .iter()
+            .map(|file| file.filename.as_str())
+            .collect();
         let mut step = Step::default();
         for file in &self.files {
             let later = now.get(file.filename.as_str());
             if later.is_some_and(|now| between.alike(file, now)) {
                 continue;
             }
-            let paths = file.paths().chain(later.into_iter().flat_map(|now| now.paths()));
+            let paths = file
+                .paths()
+                .chain(later.into_iter().flat_map(|now| now.paths()));
             step.changed.extend(paths.map(str::to_owned));
         }
         for file in later

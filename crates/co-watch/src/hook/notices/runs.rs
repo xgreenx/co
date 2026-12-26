@@ -1,10 +1,21 @@
 //! The workflow runs somebody waits on, and those of a release.
 
-use crate::hook::logged::Untold;
-use crate::hook::notices::Teller;
-use crate::hook::notices::waiting::Item;
-use crate::hook::released::{Approved, Ended};
-use co_core::{Refusal, Repo, Sha};
+use crate::hook::{
+    logged::Untold,
+    notices::{
+        Teller,
+        waiting::Item,
+    },
+    released::{
+        Approved,
+        Ended,
+    },
+};
+use co_core::{
+    Refusal,
+    Repo,
+    Sha,
+};
 use co_github::GitHub;
 use co_messages::messages::record::Wake;
 use std::collections::BTreeSet;
@@ -29,9 +40,9 @@ impl<G: GitHub> Teller<G> {
     /// task holds such an approve.
     pub(crate) fn released(&mut self, repo: &Repo, sha: &Sha) -> Result<(), Untold> {
         let set = self.reads.settings.now();
-        let approved = self
-            .reads
-            .present(|index, present| Approved::at(index, sha, &set.config.roles, present));
+        let approved = self.reads.present(|index, present| {
+            Approved::at(index, sha, &set.config.roles, present)
+        });
         let Approved(approved) = approved.map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: the releases approved were not read");
             Untold
@@ -45,8 +56,11 @@ impl<G: GitHub> Teller<G> {
         })?;
         for (release, linked) in &approved {
             if let Some(ended) = Ended::of(release, &runs) {
-                self.log
-                    .once(&linked.to, &format!("{}: {ended}", linked.task), Wake::Now)?;
+                self.log.once(
+                    &linked.to,
+                    &format!("{}: {ended}", linked.task),
+                    Wake::Now,
+                )?;
             }
         }
         Ok(())
@@ -54,7 +68,12 @@ impl<G: GitHub> Teller<G> {
 
     /// Reads each run somebody waits on.
     pub(crate) fn awaited_runs(&mut self) {
-        let repos: BTreeSet<Repo> = self.settles.runs().into_iter().map(|run| run.repo).collect();
+        let repos: BTreeSet<Repo> = self
+            .settles
+            .runs()
+            .into_iter()
+            .map(|run| run.repo)
+            .collect();
         for repo in repos {
             self.heard(Item::Awaited(repo));
         }

@@ -2,27 +2,63 @@
 //! member. `msg.post`: what a hook adds to a session's prompt, to its next tool result or to the block that keeps its
 //! turn going, recorded, so `msg.prompt` leaves it to that turn. Each first settles what went before.
 
-use std::collections::BTreeSet;
-use std::fmt;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef};
+use co_core::{
+    At,
+    Clock,
+    CompanySession,
+    HookRoom,
+    MemberName,
+    Refusal,
+    RunRef,
+};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::{Delivery, MessageId, PostAsk, PostRoute, Posted, PromptRoute};
-use crate::members::Staff;
-use crate::messages::record::Sent;
-use crate::messages::room::Room;
-use crate::msg::begun::Begun;
-use crate::msg::decisions::{Decisions, LogEnd};
-use crate::msg::delivered::{Delivered, Deliveries, Seen};
-use crate::msg::reads::Reading;
-use crate::msg::shown::Shown;
-use crate::msg::wait::Hearing;
-use crate::msg::window::Window;
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        Delivery,
+        MessageId,
+        PostAsk,
+        PostRoute,
+        Posted,
+        PromptRoute,
+    },
+    members::Staff,
+    messages::{
+        record::Sent,
+        room::Room,
+    },
+    msg::{
+        begun::Begun,
+        decisions::{
+            Decisions,
+            LogEnd,
+        },
+        delivered::{
+            Delivered,
+            Deliveries,
+            Seen,
+        },
+        reads::Reading,
+        shown::Shown,
+        wait::Hearing,
+        window::Window,
+    },
+};
 
 /// How long a session asks again while a watcher's wake of it runs: the wake has its messages until it ends.
 pub const WAKE_HOLD: Duration = Duration::from_secs(30);
@@ -63,10 +99,18 @@ impl Prompting {
     /// ones, none while a stop stands; nothing while none of them prompts but those a hook posted to `asking`'s session
     /// within [`DELIVERED`], which are that turn's, and those whose name it has as too long to carry; a wait while the quiet
     /// window the first other one that prompts opened, or a wake, runs.
-    fn due(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp) -> Result<Vec<Sent>, Delivery> {
+    fn due(
+        &self,
+        asking: &Asking,
+        unread: Vec<Sent>,
+        now: Timestamp,
+    ) -> Result<Vec<Sent>, Delivery> {
         let member = &asking.member;
         let company = self.hearing.look();
-        let heard: Vec<Sent> = unread.into_iter().filter(|sent| company.heard(sent)).collect();
+        let heard: Vec<Sent> = unread
+            .into_iter()
+            .filter(|sent| company.heard(sent))
+            .collect();
         if heard.is_empty() || company.stopped(member) {
             return Err(Delivery::Nothing);
         }
@@ -124,7 +168,8 @@ impl Answer<PromptRoute> for Prompting {
     /// before the delivered record's lock is taken.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Delivery, Refusal> {
         let now = self.clock.now();
-        self.deliveries.settle(asking, Seen::In(None), &self.room, now.into());
+        self.deliveries
+            .settle(asking, Seen::In(None), &self.room, now.into());
         let unread = self.room.read(|mailroom| {
             mailroom
                 .inbox(asking.member.as_str())
@@ -144,11 +189,20 @@ impl Answer<PromptRoute> for Prompting {
 impl Prompting {
     /// [`PostRoute`]'s answer, each part timed into `parts`, once the asks the call begins are marked. The mailroom's lock is held only to read the unread
     /// messages and the log's end: whether each is heard, which can read the task store, is asked after it is let go.
-    fn post(&self, asking: &Asking, ask: &PostAsk, parts: &mut PostParts) -> Result<Posted, Refusal> {
+    fn post(
+        &self,
+        asking: &Asking,
+        ask: &PostAsk,
+        parts: &mut PostParts,
+    ) -> Result<Posted, Refusal> {
         let member = &asking.member;
         let now = self.clock.now();
-        self.deliveries
-            .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
+        self.deliveries.settle(
+            asking,
+            Seen::In(ask.conversation.as_ref()),
+            &self.room,
+            now.into(),
+        );
         parts.lap("settled");
         // Under a stop their notice stays unread, as any other message.
         let decisions = self.decided(member);
@@ -157,11 +211,14 @@ impl Prompting {
         parts.lap("delivered");
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
-            self.begun.mark(mailroom.inbox(member.as_str()), member, &ask.requests);
+            self.begun
+                .mark(mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()
-                .filter(|sent| !held.marks.contains_key(&sent.id) && !held.named.contains(&sent.id))
+                .filter(|sent| {
+                    !held.marks.contains_key(&sent.id) && !held.named.contains(&sent.id)
+                })
                 .cloned()
                 .collect();
             let posted = Posted {
@@ -186,8 +243,9 @@ impl Prompting {
         parts.lap("wake");
         let kept_back = woken || company.stopped(member);
         parts.lap("stop");
-        let (fresh, waiting): (Vec<Sent>, Vec<Sent>) =
-            unread.into_iter().partition(|sent| !kept_back && company.heard(sent));
+        let (fresh, waiting): (Vec<Sent>, Vec<Sent>) = unread
+            .into_iter()
+            .partition(|sent| !kept_back && company.heard(sent));
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
         posted.pending |= !waiting.is_empty();
         parts.lap("heard");
@@ -269,7 +327,8 @@ impl PostParts {
 
     /// Ends the part `name` at `end`; it began as the last one ended.
     fn until(&mut self, name: &'static str, end: Instant) {
-        self.took.push((name, end.saturating_duration_since(self.mark)));
+        self.took
+            .push((name, end.saturating_duration_since(self.mark)));
         self.mark = end;
     }
 

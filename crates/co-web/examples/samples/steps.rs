@@ -1,11 +1,28 @@
 //! `page.steps`: a task that waited for its owner at one step and stands at the next.
 
-use co_core::daemon::Serves as _;
-use co_core::{Blocker, Resolved, RouteName, Routed, StepTaken};
-use co_page::OneTask;
-use co_page::steps::{TaskSteps, Walked};
+use co_core::{
+    Blocker,
+    Resolved,
+    RouteName,
+    Routed,
+    StepTaken,
+    daemon::Serves as _,
+};
+use co_page::{
+    OneTask,
+    steps::{
+        TaskSteps,
+        Walked,
+    },
+};
 
-use crate::{Company, LEAD, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    LEAD,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 pub(crate) fn sample() -> Outcome<Walked> {
     let company = Company::of(&MEMBERS)?;
@@ -43,5 +60,7 @@ pub(crate) fn sample() -> Outcome<Walked> {
         questions: company.room(Vec::new())?,
         screens: company.screens(),
     };
-    Ok(route.serve(OneTask { task: task.id.parse()? })?)
+    Ok(route.serve(OneTask {
+        task: task.id.parse()?,
+    })?)
 }

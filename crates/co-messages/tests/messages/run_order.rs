@@ -1,22 +1,65 @@
 //! A manager's order to start a workflow run again or to end it: who may give one, which runs take none, and how the
 //! daemon writes it down from its start to what GitHub showed.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Account, Acts, At, Doer, RunRef};
-use co_fixtures::Suite;
-use co_fixtures::github::{Answer, Repo as _, ScriptedGh, nothing_before};
-use co_github::{Act, ActError, Acting, AskAgain, Before, FetchLogin, HeldBack, Mirrors, Seen, Source};
-use co_messages::envelope::MessageId;
-use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
-use co_messages::msg::run_order::RunOrders;
+use co_core::{
+    Account,
+    Acts,
+    At,
+    Doer,
+    RunRef,
+};
+use co_fixtures::{
+    Suite,
+    github::{
+        Answer,
+        Repo as _,
+        ScriptedGh,
+        nothing_before,
+    },
+};
+use co_github::{
+    Act,
+    ActError,
+    Acting,
+    AskAgain,
+    Before,
+    FetchLogin,
+    HeldBack,
+    Mirrors,
+    Seen,
+    Source,
+};
+use co_messages::{
+    envelope::MessageId,
+    msg::{
+        order::{
+            OnRun,
+            RunOrder,
+            RunOrderRoute,
+        },
+        run_order::RunOrders,
+    },
+};
 
-use crate::door::BOSS;
-use crate::resolve::{Desk, ME, start};
+use crate::{
+    door::BOSS,
+    resolve::{
+        Desk,
+        ME,
+        start,
+    },
+};
 
 const RUN: &str = "https://github.com/ada/company/actions/runs/7";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -86,7 +129,10 @@ fn github_run(head: &str, with: &[(&str, &str)]) -> String {
         ("id", "7".to_owned()),
         ("html_url", format!("\"{RUN}\"")),
         ("path", "\".github/workflows/ci.yml\"".to_owned()),
-        ("head_repository", r#"{"full_name": "Ada/company"}"#.to_owned()),
+        (
+            "head_repository",
+            r#"{"full_name": "Ada/company"}"#.to_owned(),
+        ),
         ("head_branch", "\"main\"".to_owned()),
         ("head_sha", format!("\"{head}\"")),
         ("event", "\"push\"".to_owned()),
@@ -190,13 +236,20 @@ fn ordered(does: OnRun, run: Option<RunRef>, re: Option<MessageId>) -> RunOrder 
 impl Desk {
     /// The answer to orders over this desk, with GitHub's run answered `github`, its commits read in `copies` and its
     /// acts by `hands`, in a company with the App.
-    fn orders(&self, github: &ScriptedGh, hands: &Arc<Hands>, copies: Mirrors) -> RunOrders {
+    fn orders(
+        &self,
+        github: &ScriptedGh,
+        hands: &Arc<Hands>,
+        copies: Mirrors,
+    ) -> RunOrders {
         RunOrders {
             sending: self.sending.clone(),
             staff: Arc::clone(&self.sending.staff),
             github: Arc::new(github.gh()),
             acting: hands.clone(),
-            acts: Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers")),
+            acts: Arc::new(
+                Acts::read(Path::new("no folder"), true).expect("the usual doers"),
+            ),
             deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
             stops: Arc::new(|| BTreeSet::from([(run().repo, "ci.yml".to_owned())])),
             again: AskAgain {
@@ -208,7 +261,12 @@ impl Desk {
     }
 
     /// `who`'s `order`.
-    fn order(&self, orders: RunOrders, who: &'static str, order: &RunOrder) -> Result<Seen, String> {
+    fn order(
+        &self,
+        orders: RunOrders,
+        who: &'static str,
+        order: &RunOrder,
+    ) -> Result<Seen, String> {
         Desk::ask::<RunOrderRoute, _>(Arc::new(orders), who, order)
     }
 
@@ -342,9 +400,11 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
     let starter = "jobs:\n  gate:\n    if: github.Triggering_Actor == 'ada'\n";
     // The variable's name in two pieces, as co's own source holds it.
     let script = format!("test \"${}{}\" = ada\n", "GITHUB_TRIGGERING", "_ACTOR");
-    let windows = format!("if ($env:{}{} -eq 'ada') {{ exit 1 }}\n", "github_triggering", "_actor");
-    let whole =
-        "jobs:\n  gate:\n    env:\n      CTX: ${{ ToJson( github ) }}\n    steps:\n      - run: scripts/gate.py\n";
+    let windows = format!(
+        "if ($env:{}{} -eq 'ada') {{ exit 1 }}\n",
+        "github_triggering", "_actor"
+    );
+    let whole = "jobs:\n  gate:\n    env:\n      CTX: ${{ ToJson( github ) }}\n    steps:\n      - run: scripts/gate.py\n";
     let reads = "import json, os\nassert json.loads(os.environ['CTX'])['triggering_actor'] == 'ada'\n";
     let named = "names who started the run";
     let action = "runs:\n  using: composite\n  steps:\n    - run: test \"${{ github.triggering_actor }}\" = ada\n      shell: sh\n";
@@ -357,7 +417,10 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
         (&[CI, ("tools/gate/action.yml", action)], named),
         (&[CI, ("ci/setup/action.yaml", hands_on)], named),
         (
-            &[(".github/workflows/ci.yml", whole), ("scripts/gate.py", reads)],
+            &[
+                (".github/workflows/ci.yml", whole),
+                ("scripts/gate.py", reads),
+            ],
             named,
         ),
         (
@@ -380,11 +443,13 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
         let github = ScriptedGh::new(&[answer(), answer()]);
         let hands = Hands::showing(runs());
         let orders = || desk.orders(&github, &hands, origin.copies());
-        let refused = desk.order(orders(), BOSS, &ordered(OnRun::Again, Some(run()), None));
+        let refused =
+            desk.order(orders(), BOSS, &ordered(OnRun::Again, Some(run()), None));
         let why = refused.expect_err(said);
         assert!(why.contains(said), "{said}: {why}");
         assert!(hands.started().is_empty(), "{said}");
-        let stopped = desk.order(orders(), BOSS, &ordered(OnRun::Stop, Some(run()), None));
+        let stopped =
+            desk.order(orders(), BOSS, &ordered(OnRun::Stop, Some(run()), None));
         assert_eq!(stopped, Ok(runs()), "{said}");
     }
 
@@ -404,18 +469,25 @@ fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() 
 
 /// Break: drop any one refusal, and its run starts; or keep the ref GitHub writes behind a workflow path.
 #[test]
-fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_hand_takes_no_order() {
+fn a_run_of_a_fork_one_that_waits_for_a_person_a_deployment_or_one_started_by_hand_takes_no_order()
+ {
     let cases: [(&[(&str, &str)], &str); 7] = [
         (
             &[("head_repository", r#"{"full_name": "eve/company"}"#)],
             "another repository",
         ),
-        (&[("conclusion", r#""action_required""#)], "approval of its first run"),
+        (
+            &[("conclusion", r#""action_required""#)],
+            "approval of its first run",
+        ),
         (
             &[("status", r#""waiting""#), ("conclusion", "null")],
             "an environment's approval",
         ),
-        (&[("path", r#"".github/workflows/deploy.yml""#)], "which deploys"),
+        (
+            &[("path", r#"".github/workflows/deploy.yml""#)],
+            "which deploys",
+        ),
         (
             &[("path", r#"".github/workflows/deploy.yml@refs/heads/main""#)],
             "which deploys",
@@ -471,7 +543,13 @@ fn a_run_started_by_hand_is_stopped() {
 #[test]
 fn a_start_again_goes_where_only_a_program_names_the_field() {
     let desk = Desk::new();
-    let origin = Origin::with(&[CI, ("src/runs.rs", "struct Run {\n    triggering_actor: String,\n}\n")]);
+    let origin = Origin::with(&[
+        CI,
+        (
+            "src/runs.rs",
+            "struct Run {\n    triggering_actor: String,\n}\n",
+        ),
+    ]);
     let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
     let hands = Hands::showing(runs());
     let seen = desk.order(
@@ -488,25 +566,47 @@ fn a_start_again_goes_where_only_a_program_names_the_field() {
 fn an_order_in_answer_to_a_message_acts_on_the_run_that_message_names() {
     let desk = Desk::new();
     let github = ScriptedGh::new(&[Answer::ok(github_run(HEAD, &[]))]);
-    let hands = Hands::showing(Seen::Done { link: None, by: None });
+    let hands = Hands::showing(Seen::Done {
+        link: None,
+        by: None,
+    });
     let asked = desk.send(ME, "boss", &format!("Please stop {RUN}: it hangs."));
-    let other: RunRef = "https://github.com/ada/company/actions/runs/8".parse().expect("a run");
+    let other: RunRef = "https://github.com/ada/company/actions/runs/8"
+        .parse()
+        .expect("a run");
     let orders = || desk.orders(&github, &hands, nowhere());
-    let refused = desk.order(orders(), BOSS, &ordered(OnRun::Stop, Some(other), Some(asked)));
+    let refused = desk.order(
+        orders(),
+        BOSS,
+        &ordered(OnRun::Stop, Some(other), Some(asked)),
+    );
     assert!(refused.expect_err("another run").contains("not for"));
     assert!(hands.started().is_empty());
 
     let done = desk.order(orders(), BOSS, &ordered(OnRun::Stop, None, Some(asked)));
-    assert_eq!(done, Ok(Seen::Done { link: None, by: None }));
-    assert!(matches!(hands.started()[..], [Act::Cancel { ref run, attempt: 2, .. }] if *run == self::run()));
+    assert_eq!(
+        done,
+        Ok(Seen::Done {
+            link: None,
+            by: None
+        })
+    );
+    assert!(
+        matches!(hands.started()[..], [Act::Cancel { ref run, attempt: 2, .. }] if *run == self::run())
+    );
 
     let none = desk.send(ME, "boss", "Please stop the hanging run.");
     let refused = desk.order(orders(), BOSS, &ordered(OnRun::Stop, None, Some(none)));
     assert!(refused.expect_err("no run").contains("names no run"));
 
     let elsewhere = desk.send(ME, "lead-1", &format!("Please stop {RUN}."));
-    let refused = desk.order(orders(), BOSS, &ordered(OnRun::Stop, None, Some(elsewhere)));
-    assert!(refused.expect_err("not the boss's").contains("was not sent to you"));
+    let refused =
+        desk.order(orders(), BOSS, &ordered(OnRun::Stop, None, Some(elsewhere)));
+    assert!(
+        refused
+            .expect_err("not the boss's")
+            .contains("was not sent to you")
+    );
     assert_eq!(hands.started().len(), 1);
 }
 

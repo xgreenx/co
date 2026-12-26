@@ -1,20 +1,64 @@
 //! `co ask` and `co answer`: a question of a task, asked of the store's daemon, which carries it to who answers it.
 
-use std::fmt;
-use std::process::ExitCode;
-use std::str::FromStr;
+use std::{
+    fmt,
+    process::ExitCode,
+    str::FromStr,
+};
 
 use clap::Args;
-use co_core::daemon::{Daemon, ask};
-use co_core::details::{Choice, Draft, Say};
-use co_core::{DecisionId, MemberName, QuestionId, Refusal, WordId};
-use co_messages::awaited::{Item, Join, JoinRoute, Others};
-use co_messages::question::{About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, Reply, Whom};
-use co_messages::queue::{QueueCheck, Stop};
+use co_core::{
+    DecisionId,
+    MemberName,
+    QuestionId,
+    Refusal,
+    WordId,
+    daemon::{
+        Daemon,
+        ask,
+    },
+    details::{
+        Choice,
+        Draft,
+        Say,
+    },
+};
+use co_messages::{
+    awaited::{
+        Item,
+        Join,
+        JoinRoute,
+        Others,
+    },
+    question::{
+        About,
+        AnswerRoute,
+        Answered,
+        Answering,
+        AskRoute,
+        Asking,
+        Placed,
+        Reply,
+        Whom,
+    },
+    queue::{
+        QueueCheck,
+        Stop,
+    },
+};
 
-use super::awaited::DetailsArgs;
-use super::msg::{ANSWER, Print as _};
-use crate::{Checked, Command, Context};
+use super::{
+    awaited::DetailsArgs,
+    msg::{
+        ANSWER,
+        Print as _,
+    },
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 
 /// Ask a question of a subtask, a row of its task's plan. It goes to whom your role escalates to and stays in the task
 /// until it is answered; the task doesn't close before. A security hole is no question: send it as a message, to the
@@ -150,7 +194,11 @@ impl Command for AskArgs {
         QueueCheck::Stop(Stop::Block)
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let daemon = ctx.company.daemon()?;
         match self.alike.same_as {
             Some(n) => {
@@ -160,7 +208,9 @@ impl Command for AskArgs {
                 let item = ask::<JoinRoute>(daemon, &Join { n, others }, ANSWER)?;
                 ctx.out.print(Joined(&item))?;
             }
-            None => ctx.out.print(format_args!("{}\n", At(&self.put(daemon, false)?)))?,
+            None => ctx
+                .out
+                .print(format_args!("{}\n", At(&self.put(daemon, false)?)))?,
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -168,7 +218,11 @@ impl Command for AskArgs {
 
 impl AskArgs {
     /// Asks it of `daemon`, whose task's other moves wait for the answer where it `blocks`: where it is.
-    pub(crate) fn put(self, daemon: &dyn Daemon, blocks: bool) -> Result<Placed, Refusal> {
+    pub(crate) fn put(
+        self,
+        daemon: &dyn Daemon,
+        blocks: bool,
+    ) -> Result<Placed, Refusal> {
         let owner = Draft {
             step: self.step,
             by: self.by,
@@ -199,7 +253,11 @@ impl Command for BlockArgs {
         self.ask.queue()
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         if self.ask.alike.same_as.is_some() {
             return Err(Refusal::new(
                 "a blocker holds its task with a question of its own: hear that item's answer with `co ask --same-as`",
@@ -216,9 +274,14 @@ impl Command for AnswerArgs {
         QueueCheck::Resolve
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let id = self.id;
-        let answered = ask::<AnswerRoute>(ctx.company.daemon()?, &self.answering()?, ANSWER)?;
+        let answered =
+            ask::<AnswerRoute>(ctx.company.daemon()?, &self.answering()?, ANSWER)?;
         ctx.out.print(format_args!("{}\n", Became(id, &answered)))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -263,7 +326,12 @@ struct At<'p>(&'p Placed);
 
 impl fmt::Display for At<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Placed { id, to, members, item } = self.0;
+        let Placed {
+            id,
+            to,
+            members,
+            item,
+        } = self.0;
         match item {
             Some(n) => write!(f, "{id} is item {n} of the owner's list"),
             None => write!(f, "{id} is with {} ({to})", Names(members)),
@@ -276,7 +344,9 @@ pub(crate) struct Joined<'i>(pub(crate) &'i Item);
 
 impl fmt::Display for Joined<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Item { n, what, question, .. } = self.0;
+        let Item {
+            n, what, question, ..
+        } = self.0;
         write!(f, "nothing is added: item {n} of the owner's list asks it")?;
         if let Some(id) = question {
             write!(f, " as {id}")?;
@@ -295,7 +365,9 @@ impl fmt::Display for Became<'_> {
             Answered::Passed(placed) => At(placed).fmt(f),
             Answered::Ended { heard, nobody } => {
                 write!(f, "{id} has ended; told {}", Names(heard))?;
-                nobody.iter().try_for_each(|whom| write!(f, "\n{whom} is nobody now"))
+                nobody
+                    .iter()
+                    .try_for_each(|whom| write!(f, "\n{whom} is nobody now"))
             }
         }
     }

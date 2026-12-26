@@ -1,11 +1,13 @@
 //! The hook git runs after a merge in the main checkout: `co update` in the background.
 
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs,
+    path::PathBuf,
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 use co_command::laid::Laid;
 use co_core::company::WORK;

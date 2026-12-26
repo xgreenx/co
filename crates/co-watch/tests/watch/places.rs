@@ -2,7 +2,10 @@
 
 use std::fs::File;
 
-use co_run::{Place, Runs};
+use co_run::{
+    Place,
+    Runs,
+};
 
 /// Ends runs whose processes are the test itself.
 pub(crate) trait Leaves {

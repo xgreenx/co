@@ -2,8 +2,17 @@
 
 use std::path::Path;
 
-use co_callers::{Asked, BuildError, Changed, Index, Reaches};
-use co_core::{Sha, System};
+use co_callers::{
+    Asked,
+    BuildError,
+    Changed,
+    Index,
+    Reaches,
+};
+use co_core::{
+    Sha,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
@@ -157,15 +166,31 @@ const NAMES: &[Name] = &[
     ("struct Cli", "Cli#", Some("#[derive(Parser)]")),
     ("derive(Parser)", "clap_derive Parser:", None),
     ("    area: Area", "Area#", None),
-    ("enum Area", "Area#", Some("#[derive(Subcommand)]\npub enum Area")),
-    ("derive(Subcommand)]\npub enum Area", "clap_derive Subcommand:", None),
+    (
+        "enum Area",
+        "Area#",
+        Some("#[derive(Subcommand)]\npub enum Area"),
+    ),
+    (
+        "derive(Subcommand)]\npub enum Area",
+        "clap_derive Subcommand:",
+        None,
+    ),
     ("    Send(", "Area#Send#", Some("    Send(")),
     ("    Send(", "SendArgs#", None),
     ("    Watch(", "Area#Watch#", Some("    #[command(name")),
     ("    Watch(", "WatchArgs#", None),
-    ("    Hook(", "Area#Hook#", Some("    #[command(subcommand)]")),
+    (
+        "    Hook(",
+        "Area#Hook#",
+        Some("    #[command(subcommand)]"),
+    ),
     ("    Hook(", "HookArgs#", None),
-    ("fn run(self)", "impl#[Area]run().", Some("    fn run(self)")),
+    (
+        "fn run(self)",
+        "impl#[Area]run().",
+        Some("    fn run(self)"),
+    ),
     ("SendArgs::run()", "impl#[SendArgs]run().", None),
     ("WatchArgs::run()", "impl#[WatchArgs]run().", None),
     (
@@ -178,7 +203,11 @@ const NAMES: &[Name] = &[
         "clap_derive Subcommand:",
         None,
     ),
-    ("    BeforeStop(", "HookArgs#BeforeStop#", Some("    BeforeStop(")),
+    (
+        "    BeforeStop(",
+        "HookArgs#BeforeStop#",
+        Some("    BeforeStop("),
+    ),
     ("    BeforeStop(", "StopArgs#", None),
     ("struct SendArgs", "SendArgs#", Some("pub struct SendArgs")),
     (
@@ -191,26 +220,50 @@ const NAMES: &[Name] = &[
         "deliver().",
         None,
     ),
-    ("struct WatchArgs", "WatchArgs#", Some("pub struct WatchArgs")),
+    (
+        "struct WatchArgs",
+        "WatchArgs#",
+        Some("pub struct WatchArgs"),
+    ),
     (
         "fn run() {\n        listed();\n    }\n}\n\npub struct StopArgs",
         "impl#[WatchArgs]run().",
         Some("    fn run() {\n        listed();\n    }\n}\n\npub struct StopArgs"),
     ),
-    ("        listed();\n    }\n}\n\npub struct StopArgs", "listed().", None),
+    (
+        "        listed();\n    }\n}\n\npub struct StopArgs",
+        "listed().",
+        None,
+    ),
     ("struct StopArgs", "StopArgs#", Some("pub struct StopArgs")),
     (
         "fn run() {\n        listed();\n    }\n}\n\npub trait Duty",
         "impl#[StopArgs]run().",
         Some("    fn run() {\n        listed();\n    }\n}\n\npub trait Duty"),
     ),
-    ("        listed();\n    }\n}\n\npub trait Duty", "listed().", None),
+    (
+        "        listed();\n    }\n}\n\npub trait Duty",
+        "listed().",
+        None,
+    ),
     ("trait Duty", "Duty#", Some("pub trait Duty")),
     ("fn pass();", "Duty#pass().", Some("    fn pass();")),
     ("struct Drill", "Drill#", Some("pub struct Drill")),
-    ("const NAME", "impl#[Drill][Duty]NAME.", Some("    const NAME")),
-    ("fn pass() {", "impl#[Drill][Duty]pass().", Some("    fn pass() {")),
-    ("        deliver();\n    }\n}\n\nfn deliver", "deliver().", None),
+    (
+        "const NAME",
+        "impl#[Drill][Duty]NAME.",
+        Some("    const NAME"),
+    ),
+    (
+        "fn pass() {",
+        "impl#[Drill][Duty]pass().",
+        Some("    fn pass() {"),
+    ),
+    (
+        "        deliver();\n    }\n}\n\nfn deliver",
+        "deliver().",
+        None,
+    ),
     ("fn deliver()", "deliver().", Some("fn deliver()")),
     ("    checked();", "checked().", None),
     ("    LIMIT;", "LIMIT.", None),
@@ -223,14 +276,22 @@ const NAMES: &[Name] = &[
     ("trait Carries", "Carries#", Some("pub trait Carries")),
     ("fn carry();", "Carries#carry().", Some("    fn carry();")),
     ("struct Post", "Post#", Some("pub struct Post")),
-    ("fn carry() {", "impl#[Post][Carries]carry().", Some("    fn carry() {")),
+    (
+        "fn carry() {",
+        "impl#[Post][Carries]carry().",
+        Some("    fn carry() {"),
+    ),
     ("struct Settings", "Settings#", Some("pub struct Settings")),
     (
         "fn from_str() {",
         "impl#[Settings][FromStr]from_str().",
         Some("    fn from_str() {"),
     ),
-    ("fn read_settings()", "read_settings().", Some("fn read_settings()")),
+    (
+        "fn read_settings()",
+        "read_settings().",
+        Some("fn read_settings()"),
+    ),
     ("toml::from_str::<", "toml de/from_str().", None),
     ("toml::from_str::<", "Settings#", None),
 ];
@@ -298,10 +359,17 @@ fn document(file: &str, text: &str, names: &[Name], columns: bool) -> Vec<u8> {
         let (package, path) = symbol.split_once(' ').unwrap_or(("post", symbol));
         let own = path.trim_end_matches(['(', ')', '.', '#', '/']);
         let own = own.rsplit([']', '/', '#', '(']).next().unwrap_or(own);
-        let named = text.lines().nth(usize::from(at)).and_then(|line| line.rfind(own));
-        let column = u8::try_from(named.filter(|_| columns).unwrap_or_default()).expect("a short line");
+        let named = text
+            .lines()
+            .nth(usize::from(at))
+            .and_then(|line| line.rfind(own));
+        let column = u8::try_from(named.filter(|_| columns).unwrap_or_default())
+            .expect("a short line");
         let mut name = field(1, &[at, column, column + 1]);
-        name.extend(field(2, format!("scip cargo {package} 1.0.0 {path}").as_bytes()));
+        name.extend(field(
+            2,
+            format!("scip cargo {package} 1.0.0 {path}").as_bytes(),
+        ));
         if let Some(item) = item {
             // An empty one is the whole file.
             let first = line(text, item);
@@ -325,7 +393,10 @@ pub(crate) fn scip() -> Vec<u8> {
 /// What it writes where `names` stand in the program too, on lines that `CODE` has.
 pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
     let mut scip = field(1, b"");
-    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat(), true)));
+    scip.extend(field(
+        2,
+        &document(LIB, CODE, &[NAMES, names].concat(), true),
+    ));
     scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES, true)));
     scip
 }
@@ -341,7 +412,10 @@ pub(crate) struct Post {
 
 impl Post {
     pub(crate) fn new() -> Post {
-        Post::of(&[(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)], &scip())
+        Post::of(
+            &[(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)],
+            &scip(),
+        )
     }
 
     /// Another program, of `files`, of which an indexer wrote `scip`.
@@ -351,8 +425,13 @@ impl Post {
         for (file, text) in files {
             write(folder.path(), file, text);
         }
-        let base: Sha = folder.path().commit_all("the program").parse().expect("a commit");
-        let index = Index::of(folder.path(), base.clone(), scip, &System::default()).expect("an index");
+        let base: Sha = folder
+            .path()
+            .commit_all("the program")
+            .parse()
+            .expect("a commit");
+        let index = Index::of(folder.path(), base.clone(), scip, &System::default())
+            .expect("an index");
         Post {
             folder,
             file: LIB,
@@ -368,7 +447,12 @@ impl Post {
     }
 
     /// The same, whose text is the file `file`.
-    pub(crate) fn placed(file: &'static str, code: &str, names: &[Name], test: &str) -> Post {
+    pub(crate) fn placed(
+        file: &'static str,
+        code: &str,
+        names: &[Name],
+        test: &str,
+    ) -> Post {
         Post::told(file, code, names, test, true)
     }
 
@@ -377,7 +461,13 @@ impl Post {
         Post::told(LIB, code, names, "", false)
     }
 
-    fn told(file: &'static str, code: &str, names: &[Name], test: &str, columns: bool) -> Post {
+    fn told(
+        file: &'static str,
+        code: &str,
+        names: &[Name],
+        test: &str,
+        columns: bool,
+    ) -> Post {
         let mut scip = field(1, b"");
         scip.extend(field(2, &document(file, code, names, columns)));
         scip.extend(field(2, &document(TESTS, test, &[], columns)));
@@ -408,7 +498,11 @@ impl Post {
     /// A commit that no longer tells the entry points.
     pub(crate) fn without_rules(&self) -> Sha {
         std::fs::remove_file(self.folder.path().join("callers.toml")).expect("removed");
-        self.folder.path().commit_all("no rules").parse().expect("a commit")
+        self.folder
+            .path()
+            .commit_all("no rules")
+            .parse()
+            .expect("a commit")
     }
 
     /// What the index of `commit` is, if the indexer wrote `scip` of it.
@@ -437,7 +531,11 @@ impl Post {
 
     /// A commit of all that was written.
     pub(crate) fn commit(&self) -> Sha {
-        self.folder.path().commit_all("a change").parse().expect("a commit")
+        self.folder
+            .path()
+            .commit_all("a change")
+            .parse()
+            .expect("a commit")
     }
 
     pub(crate) fn git(&self, args: &[&str]) {
@@ -457,12 +555,18 @@ impl Post {
             text = text.replace(old, new);
         }
         write(self.folder.path(), self.file, &text);
-        self.folder.path().commit_all("a change").parse().expect("a commit")
+        self.folder
+            .path()
+            .commit_all("a change")
+            .parse()
+            .expect("a commit")
     }
 
     pub(crate) fn reaches(&self, base: &Sha, head: Sha) -> Reaches {
         let asked = self.asked(base, &head);
-        self.index.reaches(&asked, &System::default()).expect("git answers")
+        self.index
+            .reaches(&asked, &System::default())
+            .expect("git answers")
     }
 
     /// The names that a change of `changes` changes.

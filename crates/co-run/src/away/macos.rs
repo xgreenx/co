@@ -1,15 +1,25 @@
 //! The code of a commit that macOS alone compiles, as rustfmt lays it out: another system answers nothing of it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
-use std::path::Path;
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::RangeInclusive,
+    path::Path,
+    sync::LazyLock,
+};
 
-use co_core::{Sha, pattern};
+use co_core::{
+    Sha,
+    pattern,
+};
 use regex::Regex;
 
-use super::Stays;
-use super::git::Git;
+use super::{
+    Stays,
+    git::Git,
+};
 
 /// What such code stands under, as git's search and this one's read it.
 const MAC: &str = r#"target_os *= *"macos"|target_vendor *= *"apple""#;
@@ -24,18 +34,23 @@ static NAMED: LazyLock<Regex> = pattern!(MAC);
 /// A line of an attribute over several.
 static ALONE: LazyLock<Regex> = pattern!(&format!(r"^\s*(?:{MAC}),?$"));
 /// What stands before an item's name.
-static ITEM: LazyLock<Regex> = pattern!(r"\b(?:fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\s+");
+static ITEM: LazyLock<Regex> =
+    pattern!(r"\b(?:fn|struct|enum|union|trait|type|const|static|mod|macro_rules!)\s+");
 /// An item whose lines below belong to what it is, as a field or an argument does.
-static OPEN_ITEM: LazyLock<Regex> = pattern!(r"^[^/]*\b(?:(?:struct|enum|union|use)\b.*\{|fn\b.*[(<])$");
+static OPEN_ITEM: LazyLock<Regex> =
+    pattern!(r"^[^/]*\b(?:(?:struct|enum|union|use)\b.*\{|fn\b.*[(<])$");
 static USE: LazyLock<Regex> = pattern!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\b");
-static FIELD: LazyLock<Regex> = pattern!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):(?:[^:]|$)");
+static FIELD: LazyLock<Regex> =
+    pattern!(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(\w+):(?:[^:]|$)");
 static WORDS: LazyLock<Regex> = pattern!(r"\w+");
 /// The lines that a change takes out, and those it puts in.
-static HUNK: LazyLock<Regex> = pattern!(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
+static HUNK: LazyLock<Regex> =
+    pattern!(r"(?m)^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// Words of the language, which each file has.
 const OF_RUST: [&str; 15] = [
-    "_", "as", "async", "const", "core", "crate", "extern", "fn", "mut", "pub", "self", "std", "super", "unsafe", "use",
+    "_", "as", "async", "const", "core", "crate", "extern", "fn", "mut", "pub", "self",
+    "std", "super", "unsafe", "use",
 ];
 
 /// What a file holds that macOS alone compiles.
@@ -64,7 +79,8 @@ impl MacCode {
     /// Those of `commit`.
     pub(crate) fn of(git: &Git<'_>, commit: &Sha) -> Result<MacCode, Stays> {
         let mut code = MacCode::default();
-        let listed = git.or_none(&["grep", "-z", "-lE", MAC, commit.as_str(), "--", "*.rs"])?;
+        let listed =
+            git.or_none(&["grep", "-z", "-lE", MAC, commit.as_str(), "--", "*.rs"])?;
         let named: Vec<&str> = listed
             .split_terminator('\0')
             .filter_map(|line| line.split_once(':'))
@@ -81,7 +97,8 @@ impl MacCode {
             let rows = Text::of(&text);
             let lines = rows.for_mac();
             let held = code.0.entry(file.to_owned()).or_default();
-            held.words.extend(lines.iter().flat_map(|line| rows.words(*line)));
+            held.words
+                .extend(lines.iter().flat_map(|line| rows.words(*line)));
             held.lines.extend(lines);
             let mut modules = Vec::new();
             for item in MAC_ITEM.captures_iter(&text) {
@@ -122,8 +139,11 @@ impl MacCode {
     pub(crate) fn runs(&self, suites: &[String], name: &str) -> bool {
         let of_suite = |file: &str| {
             let program = file.split('/').skip_while(|part| *part != "tests").nth(1);
-            let program = program.map(|program| program.strip_suffix(".rs").unwrap_or(program));
-            program.is_some_and(|program| suites.is_empty() || suites.iter().any(|suite| suite == program))
+            let program =
+                program.map(|program| program.strip_suffix(".rs").unwrap_or(program));
+            program.is_some_and(|program| {
+                suites.is_empty() || suites.iter().any(|suite| suite == program)
+            })
         };
         let mut files = self.0.iter().filter(|(file, _)| of_suite(file));
         files.any(|(_, held)| held.names.iter().any(|item| MacCode::picks(name, item)))
@@ -134,7 +154,10 @@ impl MacCode {
     fn picks(name: &str, item: &str) -> bool {
         let parts: Vec<&str> = name.split("::").collect();
         let last = parts.len() - 1;
-        let mut parts = parts.into_iter().enumerate().filter(|(_, part)| !part.is_empty());
+        let mut parts = parts
+            .into_iter()
+            .enumerate()
+            .filter(|(_, part)| !part.is_empty());
         parts.any(|(at, part)| match (at == 0, at == last) {
             (true, true) => item.contains(part),
             (true, false) => item.ends_with(part),
@@ -145,7 +168,10 @@ impl MacCode {
 
     /// The files in which `commit` changes such code since `main`, or what such code beside it names: what it takes out
     /// counts too.
-    pub(crate) fn unbuilt(git: &Git<'_>, commit: &Sha) -> Result<BTreeSet<String>, Stays> {
+    pub(crate) fn unbuilt(
+        git: &Git<'_>,
+        commit: &Sha,
+    ) -> Result<BTreeSet<String>, Stays> {
         let base = git.sha(
             git.read(&["merge-base", "refs/remotes/origin/main", commit.as_str()])?
                 .trim(),
@@ -194,7 +220,9 @@ impl MacCode {
             let lines = MacCode::changed_lines(hunks, side);
             held.whole
                 || !held.lines.is_disjoint(&lines)
-                || !held.words.is_disjoint(&Text::of(&held.text).defined(&lines))
+                || !held
+                    .words
+                    .is_disjoint(&Text::of(&held.text).defined(&lines))
         };
         let found = asked
             .into_iter()
@@ -206,7 +234,10 @@ impl MacCode {
     fn hunks(diff: &str) -> BTreeMap<&str, &str> {
         let parts = diff.split("\ndiff --git ").filter_map(|part| {
             let head = part.lines().take_while(|line| !line.starts_with("@@"));
-            let mut names = head.filter_map(|line| line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ ")));
+            let mut names = head.filter_map(|line| {
+                line.strip_prefix("--- ")
+                    .or_else(|| line.strip_prefix("+++ "))
+            });
             let name = names.find(|name| *name != "/dev/null")?;
             // A tab stands behind a name with a space.
             Some((name.trim_end_matches('\t'), part))
@@ -217,7 +248,10 @@ impl MacCode {
     /// The numbers of the lines on one `side` of `hunks`.
     fn changed_lines(hunks: &str, side: [usize; 2]) -> BTreeSet<usize> {
         let lines = HUNK.captures_iter(hunks).flat_map(|hunk| {
-            let [first, many] = side.map(|at| hunk.get(at).map_or(Some(1), |number| number.as_str().parse().ok()));
+            let [first, many] = side.map(|at| {
+                hunk.get(at)
+                    .map_or(Some(1), |number| number.as_str().parse().ok())
+            });
             let first: usize = first.unwrap_or_default();
             first..first + many.unwrap_or_default()
         });
@@ -276,7 +310,8 @@ impl<'t> Text<'t> {
                 let ends = [";", ",", "}", "})", "}),"]
                     .iter()
                     .any(|end| row.trim_end().ends_with(end));
-                ends && Text::depth(row) == depth && !Text::starts(row, &["#", "//", ")]"])
+                ends && Text::depth(row) == depth
+                    && !Text::starts(row, &["#", "//", ")]"])
             };
             let end = (at..rows.len())
                 .find(|end| closes(rows[*end]))
@@ -291,7 +326,9 @@ impl<'t> Text<'t> {
     fn defined(&self, lines: &BTreeSet<usize>) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
         let numbered = lines.iter().filter_map(|line| line.checked_sub(1));
-        for at in numbered.filter(|at| self.0.get(*at).is_some_and(|row| !row.trim().is_empty())) {
+        for at in numbered
+            .filter(|at| self.0.get(*at).is_some_and(|row| !row.trim().is_empty()))
+        {
             names.extend(self.defined_at(at));
         }
         names.retain(|name| !OF_RUST.contains(&name.as_str()));
@@ -327,9 +364,10 @@ impl<'t> Text<'t> {
             let named = WORDS.find_at(row, at).filter(|word| word.start() == at);
             named.map(|word| word.as_str().to_owned())
         };
-        let items = held
-            .iter()
-            .flat_map(|row| ITEM.find_iter(row).filter_map(|item| word_at(row, item.end())));
+        let items = held.iter().flat_map(|row| {
+            ITEM.find_iter(row)
+                .filter_map(|item| word_at(row, item.end()))
+        });
         let mut names: Vec<String> = items.collect();
         if above.is_some_and(|above| !above.contains('(')) {
             names.extend(FIELD.captures(row).map(|field| field[1].to_owned()));

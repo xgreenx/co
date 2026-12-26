@@ -1,19 +1,38 @@
 //! The duties that ask the tasks' questions, at a daemon's start: the staff answers while the message log still opens.
 
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
 use co_core::StaffLimits;
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::TaskFolder;
-use co_github::{FetchLogin, Known, Mirrors, Source};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::Room;
-use co_watch::approved::Approved;
-use co_watch::conflicts::{ConflictNews, Conflicts};
-use co_watch::duty::Duty;
+use co_fixtures::{
+    github::FakeGitHub,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_github::{
+    FetchLogin,
+    Known,
+    Mirrors,
+    Source,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::room::Room,
+};
+use co_watch::{
+    approved::Approved,
+    conflicts::{
+        ConflictNews,
+        Conflicts,
+    },
+    duty::Duty,
+};
 use jiff::Timestamp;
 
 use crate::moves::mailroom;
@@ -48,7 +67,8 @@ impl Start {
             let passed = duty.pass(&mut Default::default(), Timestamp::UNIX_EPOCH);
             ended.send(passed.is_ok()).expect("the test waits");
         });
-        end.recv_timeout(REACH).expect_err("the pass waits for the log");
+        end.recv_timeout(REACH)
+            .expect_err("the pass waits for the log");
         let (said, answer) = mpsc::channel();
         let staff = Arc::clone(&self.staff);
         let asked = thread::spawn(move || {
@@ -56,7 +76,8 @@ impl Start {
             said.send(members.is_ok()).expect("the test waits");
         });
         let answered = answer.recv_timeout(BOUND);
-        self.room.open(mailroom(&self.tasks.root().join("messages")));
+        self.room
+            .open(mailroom(&self.tasks.root().join("messages")));
         assert_eq!(answered, Ok(true), "the staff waited for the message log");
         assert_eq!(end.recv_timeout(BOUND), Ok(true), "the pass");
         pass.join().expect("the pass's thread");
@@ -92,6 +113,12 @@ fn the_staff_answers_while_the_conflicts_wait_for_the_log() {
         },
     };
     let (staff, room) = (Arc::clone(&start.staff), Arc::clone(&start.room));
-    start.answers_beside(Conflicts::of(Arc::new(FakeGitHub::new()), staff, mirrors, heard, room));
+    start.answers_beside(Conflicts::of(
+        Arc::new(FakeGitHub::new()),
+        staff,
+        mirrors,
+        heard,
+        room,
+    ));
     drop(news);
 }

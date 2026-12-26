@@ -1,13 +1,31 @@
 //! A task store with the roster's hires and fires.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+};
 
-use co_core::{Assigned, At};
-use co_fixtures::tasks::{AT, TaskFolder, session};
-use co_store::log::LogRow as _;
-use co_store::roster::{CLAUDE, Change, FOLDER};
-use co_store::store::CURRENT;
+use co_core::{
+    Assigned,
+    At,
+};
+use co_fixtures::tasks::{
+    AT,
+    TaskFolder,
+    session,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        CLAUDE,
+        Change,
+        FOLDER,
+    },
+    store::CURRENT,
+};
 
 use super::fixture::Outcome;
 
@@ -33,7 +51,13 @@ impl Staffed {
     }
 
     /// `member`, named `name`, holds `role` in `task`.
-    pub(crate) fn assign(&self, task: &str, role: &str, member: &str, name: &str) -> Outcome {
+    pub(crate) fn assign(
+        &self,
+        task: &str,
+        role: &str,
+        member: &str,
+        name: &str,
+    ) -> Outcome {
         let assigned = Assigned {
             role: role.into(),
             member: member.into(),
@@ -41,7 +65,8 @@ impl Staffed {
             repo: None,
             reviews: String::new(),
         };
-        self.folder.append(task, &session(MANAGER), assigned.into(), None)?;
+        self.folder
+            .append(task, &session(MANAGER), assigned.into(), None)?;
         Ok(())
     }
 

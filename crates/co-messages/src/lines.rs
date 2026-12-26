@@ -1,9 +1,21 @@
 //! A log of JSON lines that is this user's alone to read, such as the owner's words.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_sys::OwnFolder as _;
 use serde::Serialize;
@@ -40,7 +52,10 @@ impl OwnLines {
                 .open(&path)?;
             let mut text = Vec::new();
             file.read_to_end(&mut text)?;
-            let whole = text.iter().rposition(|byte| *byte == b'\n').map_or(0, |last| last + 1);
+            let whole = text
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |last| last + 1);
             if whole < text.len() {
                 let bytes = text.len() - whole;
                 tracing::warn!(path = %path.display(), bytes, "a line cut short as the daemon stopped is dropped");
@@ -78,9 +93,14 @@ impl OwnLines {
 
     /// Writes `line` as the last one, on disk before it returns. A write that fails is cut off again.
     pub fn add(&mut self, line: &impl Serialize) -> Result<(), OwnLinesError> {
-        let mut text = serde_json::to_vec(line).map_err(|source| self.error(source.into()))?;
+        let mut text =
+            serde_json::to_vec(line).map_err(|source| self.error(source.into()))?;
         text.push(b'\n');
-        if let Err(source) = self.file.write_all(&text).and_then(|()| self.file.sync_all()) {
+        if let Err(source) = self
+            .file
+            .write_all(&text)
+            .and_then(|()| self.file.sync_all())
+        {
             // A cut that fails leaves the file longer than `end`.
             if let Err(error) = self.file.set_len(self.end) {
                 tracing::warn!(path = %self.path.display(), %error, "a failed write could not be cut off");

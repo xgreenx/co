@@ -2,15 +2,28 @@
 //! update of it: co runs each git of the store without hooks, so its own commits pass, and `CO_STORE_REPAIR` lets the
 //! manager's repair through. co itself writes in no folder whose `.git` names another folder's work tree.
 
-use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::{
+    fs,
+    io,
+    path::PathBuf,
+};
 
-use crate::hooks::{HookFolder, Laying, Outside};
-use co_core::{IfThere as _, RunError};
+use crate::hooks::{
+    HookFolder,
+    Laying,
+    Outside,
+};
+use co_core::{
+    IfThere as _,
+    RunError,
+};
 use thiserror::Error;
 
-use super::{BRANCH, ReadStore, StoreError};
+use super::{
+    BRANCH,
+    ReadStore,
+    StoreError,
+};
 
 /// The hook's second line, which begins with [`crate::hooks::MARK`].
 const OURS: &str = "# Laid by co: the task store's branch takes co's own commits alone.";
@@ -52,7 +65,10 @@ impl ReadStore {
         }
         let folder = self.git_folder()?;
         let back = folder.join("gitdir");
-        let Some(named) = fs::read_to_string(&back).if_there().map_err(|e| self.io(".git", e))? else {
+        let Some(named) = fs::read_to_string(&back)
+            .if_there()
+            .map_err(|e| self.io(".git", e))?
+        else {
             return Ok(());
         };
         let named = PathBuf::from(named.trim());
@@ -75,7 +91,10 @@ impl ReadStore {
     /// no setting of theirs.
     fn hooks(&self) -> Result<HookFolder, Unlaid> {
         let common = self.run(&["rev-parse", "--git-common-dir"], None)?;
-        let set = self.run(&["config", "--show-origin", "--get-all", "core.hooksPath"], None)?;
+        let set = self.run(
+            &["config", "--show-origin", "--get-all", "core.hooksPath"],
+            None,
+        )?;
         Ok(HookFolder::of(&self.root, &common, &set)?)
     }
 
