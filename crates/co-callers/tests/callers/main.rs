@@ -423,13 +423,23 @@ fn a_shelf_keeps_the_last_few() {
             .keep(&post.indexed(commit, &scip()).expect("an index"))
             .expect("kept");
     }
+    // The files of other forms are passed over, and go.
     let folder = state.path().join("callers/a/post");
+    let newest = commits.last().expect("the newest");
+    let asked = post.asked(newest, newest);
+    for (commit, ending) in [(&post.base, "0.gz"), (&post.base, "gz")] {
+        std::fs::write(folder.join(format!("{commit}.{ending}")), "of another form").expect("written");
+        assert!(!shelf.holds(commit).expect("a look"));
+        shelf.reaches(&asked, &System::default()).expect("an answer");
+    }
+    let last = post.indexed(newest, &scip()).expect("an index");
+    shelf.keep(&last).expect("kept");
     let mut kept: Vec<String> = std::fs::read_dir(folder)
         .expect("the folder")
         .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
         .collect();
     kept.sort_unstable();
-    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.gz")).collect();
+    let mut last: Vec<String> = commits[2..].iter().map(|commit| format!("{commit}.1.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
 }
