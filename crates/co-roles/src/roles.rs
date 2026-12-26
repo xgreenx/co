@@ -18,4 +18,4 @@ pub use personality::{Checkout, EXPORT, KEEP, PROMPTS, Personality, PersonalityE
 pub use pins::{Change, Committed, PinStateError, PinStates, TaskPin};
 pub use serve::{Pass, Roles, Served};
 pub use templates::{Part, Templates};
-pub use work::{Folder, WorkError};
+pub use work::{Folder, Folders, WorkError};

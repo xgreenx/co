@@ -8,8 +8,8 @@ use std::process::Command;
 
 use co_core::Realpath;
 use co_fixtures::github::Repo as _;
-use co_fixtures::{Prepared, Program, Suite};
-use co_roles::roles::Folder;
+use co_fixtures::{AnySystem, Prepared, Program, Suite};
+use co_roles::roles::{Folder, Folders, WorkError};
 use regex::Regex;
 
 use super::fixture::Outcome;
@@ -159,10 +159,19 @@ impl Bench {
         Ok(sub)
     }
 
+    /// The work folder of `name`, as `co roles release` finds it.
+    fn folder(&self, name: &str) -> Result<Folder<'static>, WorkError> {
+        let folders = Folders {
+            work: self.work(),
+            runner: &AnySystem,
+        };
+        folders.of(&name.parse().expect("a member's name"))
+    }
+
     /// Asserts that removing the folder names each reason, a pattern, and removes nothing; the refusal.
     fn refused(&self, why: &[&str]) -> Outcome<String> {
         let before = self.work().entries();
-        let Err(refused) = Folder::new(&"dev".parse()?, &self.work())?.remove() else {
+        let Err(refused) = self.folder("dev")?.remove() else {
             return Err("the folder was removed".into());
         };
         let text = refused.to_string();
@@ -174,7 +183,7 @@ impl Bench {
     }
 
     fn removed(&self) -> Outcome {
-        assert_eq!(Folder::new(&"dev".parse()?, &self.work())?.remove()?, Some(self.mine()));
+        assert_eq!(self.folder("dev")?.remove()?, Some(self.mine()));
         assert!(!self.mine().exists());
         Ok(())
     }
@@ -203,7 +212,7 @@ fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
     fs::write(b.mine().join("notes.txt"), "scratch")?;
     b.removed()?;
     assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
-    assert_eq!(Folder::new(&"dev".parse()?, &b.work())?.remove()?, None);
+    assert_eq!(b.folder("dev")?.remove()?, None);
     Ok(())
 }
 
@@ -211,10 +220,7 @@ fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
 fn a_link_is_refused() -> Outcome {
     let b = Bench::new()?;
     symlink(b.repo(), b.work().join("linked"))?;
-    let refused = Folder::new(&"linked".parse()?, &b.work())
-        .err()
-        .map(|e| e.to_string())
-        .unwrap_or_default();
+    let refused = b.folder("linked").err().map(|e| e.to_string()).unwrap_or_default();
     assert!(refused.contains("is a link"), "{refused:?}");
     assert!(b.repo().exists());
     Ok(())
@@ -274,6 +280,22 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     assert!(!Regex::new("(stashed|dirty|new): .*unpushed")?.is_match(&text));
     // A clone and its worktree share their refs.
     assert_eq!(text.matches("2 unpushed").count(), 1);
+    Ok(())
+}
+
+/// Break: ask for the changed files with a git that follows the clone's settings.
+#[test]
+fn a_filter_that_a_clone_names_does_not_start() -> Outcome {
+    let b = Bench::new()?;
+    let clone = b.cloned("filtered")?;
+    let (program, ran) = (b.tmp().join("filter"), b.tmp().join("ran"));
+    program.script(&format!("#!/bin/sh\ntouch '{}'\ncat\n", ran.display()))?;
+    clone.run(&["config", "filter.mark.clean", &program.arg()]);
+    fs::write(clone.join(".gitattributes"), "* filter=mark\n")?;
+    // As long as the committed content: git asks a filter only where the lengths agree.
+    fs::write(clone.join("file"), "edit")?;
+    b.refused(&["  filtered: 2 changed or untracked:  M file"])?;
+    assert!(!ran.exists());
     Ok(())
 }
 
