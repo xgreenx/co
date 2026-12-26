@@ -54,6 +54,7 @@ impl Case {
     fn open() -> Outcome<Case> {
         let desk = Desk::open()?;
         desk.hire("aud-9", "security-auditor", "claude")?;
+        desk.hire("arch-9", "architect", "claude")?;
         let directory = Directory::load(desk.store().reading())?;
         Ok(Case { desk, directory })
     }
@@ -408,7 +409,8 @@ fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a member end or let go another's row; end a blocker that is another role's; or refuse the row's own member.
+/// Breaks: let a member end or let go another's row, or settle what an architect said of it; end a blocker that is another
+/// role's; or refuse the row's own member.
 #[test]
 fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     let case = Case::open()?;
@@ -424,7 +426,11 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     let left = r#""kind":"left","name":"x","row":"One","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
     let resolved = r#""kind":"resolved","blocker":"B1","decision":"Go.""#;
     let unknown = r#""kind":"resolved","blocker":"B9","decision":"Go.""#;
+    let shape = r#""kind":"shape-settled","row":"One""#;
     for (key, rest, may) in [
+        ("aud-9", shape, false),
+        ("arch-9", shape, true),
+        ("arch-9", finished, false),
         ("aud-9", finished, false),
         ("team-lead", finished, true),
         ("aud-9", left, false),

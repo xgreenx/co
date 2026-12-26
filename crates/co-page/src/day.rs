@@ -432,6 +432,8 @@ impl Reader {
             | Body::LookTaken(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
             | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)

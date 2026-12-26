@@ -7,6 +7,7 @@ use std::{
     fs,
     path::PathBuf,
     slice,
+    time::Duration,
 };
 
 use co_core::{
@@ -16,12 +17,15 @@ use co_core::{
     company::CHECKOUT,
 };
 use co_fixtures::Program;
-use co_staff::agent::{
-    AgentError,
-    Answer,
-    Folders,
-    Job,
-    Model,
+use co_staff::{
+    agent::{
+        AgentError,
+        Answer,
+        Folders,
+        Job,
+        Model,
+    },
+    architect::Architect,
 };
 use co_usage::{
     JobSpend,
@@ -464,4 +468,45 @@ fn a_folder_inside_the_home_folder_that_is_not_hidden_is_read() {
     let folders = Folders::of(&[clone], &desk.home());
 
     assert!(folders.is_ok(), "{folders:?}");
+}
+
+/// Breaks: start it without its limits; let it see the company's settings; or tell it anything but its card beside the
+/// question.
+#[test]
+fn an_architect_gets_its_card_one_question_and_its_limits() {
+    let desk = Desk::new();
+    let architect = Architect {
+        card: "You are an architect.".to_owned(),
+        text: "Which rule has somebody to know?".to_owned(),
+        folder: desk.folders(&["repo-a"]),
+        effort: "high".to_owned(),
+        dollars: 1.5,
+        within: Duration::from_secs(240),
+    };
+    architect
+        .answer(&System::default(), &desk.home(), &desk.parent())
+        .expect("an answer");
+    let argv = desk.argv();
+    let after = |flag: &str| {
+        let at = argv.iter().position(|word| word == flag)?;
+        argv.get(at + 1).map(String::as_str)
+    };
+    let set = [
+        "--system-prompt",
+        "--tools",
+        "--setting-sources",
+        "--effort",
+        "--max-budget-usd",
+    ];
+    assert_eq!(
+        set.map(after),
+        [
+            Some("You are an architect."),
+            Some("Read,Grep,Glob"),
+            Some(""),
+            Some("high"),
+            Some("1.5"),
+        ]
+    );
+    assert!(!desk.env().contains_key("GH_TOKEN"));
 }

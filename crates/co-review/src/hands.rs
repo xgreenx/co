@@ -9,12 +9,15 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     Body,
     CompanyRoles,
     Event,
     MANAGER,
     RoleNames,
     SECURITY_AUDITOR,
+    ShapeAsked,
+    ShapeSettled,
     TEAM_LEAD,
     daemon::Route,
 };
@@ -264,6 +267,8 @@ impl Hands {
             | Body::PrHelped(_)
             | Body::Left(_)
             | Body::LastRows(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
             | Body::PieceNamed(_)
             | Body::NewsNamed(_)
             | Body::Told(_) => Hands::Any,
@@ -382,6 +387,12 @@ impl Giver<'_> {
             Body::LookWaits(look) => self.may_end(task, path, &look.row)?,
             Body::Resolved(resolved) => {
                 self.may_resolve(task, path, &resolved.blocker)?;
+            }
+            Body::ShapeAsked(ShapeAsked { row, .. })
+            | Body::ShapeSettled(ShapeSettled { row, .. })
+                if !self.has(ARCHITECT) =>
+            {
+                self.may_end(task, path, row)?;
             }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
