@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::{At, Clock as _};
-use co_core::{Build, Config, DecisionId, Refusal, SystemClock};
+use co_core::{Build, DecisionId, Refusal, SystemClock};
 use co_github::Carry;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken, Wanted};
 use co_messages::msg::question::{Decides, OwnersAnswer};
@@ -11,6 +11,7 @@ use co_messages::question::About;
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_store::roster::Session;
+use co_store::settings::Settings;
 use co_store::store::{Store, Write};
 use co_store::task::Tasks as _;
 
@@ -19,7 +20,7 @@ pub struct LedgerDecides {
     /// The store.
     pub store: Arc<Store>,
     /// The build's tables: the credential patterns a decision is checked for.
-    pub config: Config,
+    pub settings: Settings,
     /// The build.
     pub build: Build,
 }
@@ -72,13 +73,14 @@ impl Decides for LedgerDecides {
                 keeps: None,
                 wanted: Some(Wanted::Unsaid),
             };
-            let checked = draft.checked(&self.config.approvals, &*write)?;
+            let set = self.settings.now();
+            let checked = draft.checked(&set.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
             write.add_rows(&[line], "decision")?;
             let company = Company {
-                config: &self.config,
-                build: &self.build,
+                config: &set.config,
+                build: &set.build,
                 store: self.store.as_ref(),
                 session: Session::watcher(),
                 carry: Box::new(None::<Carry<'_>>),

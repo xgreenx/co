@@ -14,6 +14,8 @@
 # push may let it go on. It links each request to the row in its own name, opens it to the reviewers, and merges it once
 # every review is in. Its merge line names the commands of `trial`, so the test runs that `approvals.toml` asks of a
 # change to the pin stand there. A team lead hears what stops it.
+# `numbers = true` beside the row is for the company that `co` itself is made in: once a day the daemon also opens the
+# request that gives the state of main that serves the next number, with the notes in `changes/` as its news.
 # Without the file only the trial on that store runs, once the program has read the settings.
 
 # How `co version` tries a version and looks at it once it serves.

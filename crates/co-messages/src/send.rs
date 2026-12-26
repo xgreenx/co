@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver,
-    PullRequestRef, REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
+    At, ChatTaskId, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WATCHER, WordId, Work,
 };
 use co_github::Seen;
 use co_store::called::called;
 use co_store::roster::Directory;
+use co_store::settings::Settings;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
@@ -66,9 +67,9 @@ pub trait Secrets: Send + Sync {
     }
 }
 
-impl Secrets for Approvals {
+impl Secrets for Settings {
     fn secret(&self, text: &str) -> Option<String> {
-        Approvals::secret(self, text)
+        self.now().config.approvals.secret(text)
     }
 }
 
@@ -87,10 +88,9 @@ pub struct Sending {
     pub hearing: Arc<dyn Hearing>,
     /// The time the message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
-    /// What the members never take: a message to a role passes over one it keeps.
-    pub limits: Arc<StaffLimits>,
-    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
-    pub roles: Arc<CompanyRoles>,
+    /// The roles the company has, where a message to one of co's own that it lacks goes to the manager, and what the
+    /// members never take: a message to a role passes over one it keeps.
+    pub settings: Settings,
 }
 
 impl Sending {
@@ -144,8 +144,13 @@ pub(crate) struct Logged {
 impl Sending {
     /// The role that has the duties of `role`, one of co's own the company lacks, and its members but `sender`, who
     /// asks for another's work. The manager where that leaves nobody; none where the manager asks.
-    fn stand_in<'r>(&self, directory: &Directory, sender: &str, role: &'r str) -> Option<(&'r str, Vec<String>)> {
-        let holder = self.roles.holder(role);
+    fn stand_in<'r>(
+        roles: &CompanyRoles,
+        directory: &Directory,
+        sender: &str,
+        role: &'r str,
+    ) -> Option<(&'r str, Vec<String>)> {
+        let holder = roles.holder(role);
         if holder == role {
             return None;
         }
@@ -177,6 +182,7 @@ impl Sending {
         }
         Reach::reads(&ask.address)?;
         let at: At = self.clock.now().into();
+        let set = self.settings.now();
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
@@ -186,9 +192,10 @@ impl Sending {
                 let directory = &reach.directory;
                 let (address, to) = match directory.resolve(&ask.address) {
                     Ok(to) => (ask.address.as_str(), to),
-                    Err(refused) => self
-                        .stand_in(directory, asking.member.as_str(), &ask.address)
-                        .ok_or(refused)?,
+                    Err(refused) => {
+                        Sending::stand_in(&set.config.roles, directory, asking.member.as_str(), &ask.address)
+                            .ok_or(refused)?
+                    }
                 };
                 (directory.address(address).to_owned(), to)
             }
@@ -266,7 +273,7 @@ impl Sending {
                 match earlier.or_else(|| mailroom.repeated(&draft)) {
                     Some(earlier) => Ok((Vec::new(), (earlier.clone(), Reach::sessions(&earlier.to)?, Vec::new()))),
                     None => {
-                        let Dispatched { to, passed_over } = reach.recipients(&draft, to, mailroom, &self.limits)?;
+                        let Dispatched { to, passed_over } = reach.recipients(&draft, to, mailroom, &set.limits)?;
                         let sent = Sent { to, ..draft };
                         let sessions = Reach::sessions(&sent.to)?;
                         let line = merge.map(|merge| {

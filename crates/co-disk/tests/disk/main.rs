@@ -7,9 +7,11 @@ use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use co_core::{Clock as _, Command as Asked, CommandRunner, Done, RunError, System, SystemClock};
 use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
-use co_fixtures::{AnySystem, Program as _};
+use co_fixtures::Program as _;
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
@@ -103,7 +105,7 @@ impl Home {
         let disk = Disk {
             rules: &self.rules,
             home: self.folder.path(),
-            runner: &AnySystem,
+            runner: &System::default(),
         };
         let now = "2026-12-23T00:00:00+00:00".parse().expect("a moment");
         disk.look(now, users).expect("a look")
@@ -318,7 +320,130 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     stays("we couldn't install exactly the same again");
 }
 
-/// Break: ask the clone with a git that follows its settings.
+/// Breaks: follow the link; or pass over a lockfile that git doesn't hold beside one that it does.
+#[test]
+fn packages_stay_beside_a_lockfile_that_is_a_link_or_unknown_to_git() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    home.commit();
+    let goes = || home.kind(KindName::Packages).goes.len();
+    assert_eq!(goes(), 1);
+    home.write("work/ada/engine/web/yarn.lock", "");
+    assert_eq!(goes(), 0);
+    fs::remove_file(home.path("work/ada/engine/web/yarn.lock")).expect("it goes");
+    assert_eq!(goes(), 1);
+    let lockfile = home.path("work/ada/engine/web/package-lock.json");
+    fs::rename(&lockfile, home.path("elsewhere")).expect("it moves");
+    symlink(home.path("elsewhere"), &lockfile).expect("a link");
+    assert_eq!(goes(), 0);
+}
+
+/// Breaks: tell it on the error side alone, and the list looks whole; or take no answer for one that names no file, and a
+/// build folder goes that git may keep files of.
+#[test]
+fn a_clone_whose_index_does_not_read_is_listed_with_why() {
+    let home = Home::new();
+    home.write("work/ada/engine/.git/index", "no index");
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.stays.len(), 1);
+    assert_eq!(packages.stays[0].name, "work/ada/engine");
+    assert!(
+        packages.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        packages.stays
+    );
+    let builds = home.kind(KindName::Builds);
+    assert_eq!((builds.goes.len(), builds.stays.len()), (0, 1));
+    assert_eq!(builds.stays[0].name, TARGET);
+    assert!(
+        builds.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        builds.stays
+    );
+}
+
+/// Break: ask one question with other switches.
+#[test]
+fn each_question_to_a_clone_goes_with_the_same_switches() {
+    let home = Home::new();
+    let (program, mark) = (home.path("program"), home.path("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).expect("a program");
+    let (program, late) = (program.to_string_lossy(), home.path("late.git"));
+    home.git(&["init", "-q", "--bare", &late.to_string_lossy()]);
+    for (name, value) in [
+        ("core.repositoryFormatVersion", "1"),
+        ("extensions.partialClone", "late"),
+        ("remote.late.url", &late.to_string_lossy()),
+        ("remote.late.promisor", "true"),
+        ("remote.late.uploadpack", &program),
+    ] {
+        home.git(&["config", name, value]);
+    }
+    let objects = home.path("work/ada/engine/.git/objects");
+    fs::rename(&objects, home.path("elsewhere")).expect("they move");
+    fs::create_dir(&objects).expect("a folder");
+    home.kind(KindName::Packages);
+    assert!(!mark.exists());
+}
+
+/// Break: ask for its commit as for its paths, and the clone doesn't read.
+#[test]
+fn a_clone_before_its_first_commit_lets_its_build_folder_go() {
+    let home = Home::new();
+    home.git(&["update-ref", "-d", "HEAD"]);
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["rm", "-rq", "--cached", "."]);
+    home.git(&["add", "web/package-lock.json"]);
+    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.stays[0].why, "we couldn't install exactly the same again");
+}
+
+/// A system that counts what it starts.
+#[derive(Default)]
+struct Counts(AtomicUsize);
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &Asked) -> Result<Done, RunError> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: read the clone again for each folder, or each lockfile by itself.
+#[test]
+fn a_look_starts_one_program_more_for_each_folder_of_packages() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    let started = |folders: usize| {
+        for n in 0..folders {
+            home.write(&format!("work/ada/engine/web{n}/node_modules/left/index.js"), "x");
+            home.write(&format!("work/ada/engine/web{n}/package-lock.json"), "{}");
+        }
+        home.git(&["add", "."]);
+        home.commit();
+        let counts = Counts::default();
+        let disk = Disk {
+            rules: &home.rules,
+            home: home.folder.path(),
+            runner: &counts,
+        };
+        let look = disk
+            .look(SystemClock.now().into(), &Ok(Users::default()))
+            .expect("a look");
+        assert_eq!(look.kinds[2].goes.len(), folders);
+        counts.0.into_inner()
+    };
+    assert_eq!(started(1) + 4, started(5));
+}
+
+/// Breaks: ask the clone with a git that follows its settings; or in a sandbox, which a caller that runs in one gets
+/// none of.
 #[test]
 fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
     let home = Home::new();
@@ -330,7 +455,15 @@ fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
     let (program, mark) = (home.path("program"), home.path("mark"));
     let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
     program.script(&script).expect("a program");
-    home.git(&["config", "core.fsmonitor", &program.to_string_lossy()]);
+    for name in [
+        "core.fsmonitor",
+        "filter.mark.clean",
+        "filter.mark.smudge",
+        "diff.external",
+    ] {
+        home.git(&["config", name, &program.to_string_lossy()]);
+    }
+    home.write("work/ada/engine/.git/info/attributes", "* filter=mark\n");
     assert_eq!(home.kind(KindName::Packages).goes.len(), 1);
     assert!(!mark.exists());
 }

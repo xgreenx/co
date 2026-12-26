@@ -102,13 +102,14 @@ impl Questioning {
             heard.gone = Some(gone);
             Default::default()
         });
+        let limits = &self.sending.settings.now().limits;
         let mut hears = |heard: &mut Heard, members: Vec<String>| {
             for member in members {
                 if managers.contains(&member) || !met.insert(member.clone()) {
                     continue;
                 }
                 let name = reach.directory.label(&member).to_owned();
-                match self.sending.limits.off(&name) {
+                match limits.off(&name) {
                     Some(_) => heard.missed.push(Unheard::off(name)),
                     None => heard.members.push(Named { member, name }),
                 }

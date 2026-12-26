@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
+use co_core::{At, Clock, MANAGER, MemberName, Refusal};
+use co_store::settings::Settings;
 use co_store::store::Store;
 use jiff::SignedDuration;
 
@@ -30,14 +31,12 @@ pub struct WordMail {
     pub room: Arc<Room>,
     /// Who the members are.
     pub staff: Arc<dyn Staff>,
-    /// Which members are off: a line to one goes to the managers.
-    pub limits: Arc<StaffLimits>,
+    /// Which members are off, where a line to one goes to the managers, and the routing for a task's changes.
+    pub settings: Settings,
     /// Tells those at work what a word changed for them.
     pub notices: WorkNotices,
     /// The questions of the tasks, which an answer to their item ends.
     pub questions: Questioning,
-    /// The routing, for a task's changes.
-    pub routing: Routing,
     /// The time each message is logged at.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// Wakes what calls [`WordMail::tend`]: putting an answer on record waits for the store, and the owner does not.
@@ -112,7 +111,7 @@ impl WordMail {
     fn changes(&self) -> Changes<'_> {
         Changes {
             store: &self.store,
-            routing: &self.routing,
+            settings: self.settings.now(),
             room: &self.room,
             words: &self.words,
         }
@@ -215,9 +214,10 @@ impl WordMail {
             Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => self.questions.asker(*item)?,
             _ => said.reader().map(MemberName::to_string),
         };
+        let limits = &self.settings.now().limits;
         let member = reader.as_deref().and_then(|name| {
             let to = reach.directory.resolve(name).ok()?;
-            Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
+            Some((reach.directory.label(name), reach.but_off(to, limits).ok()?))
         });
         let left = self.questions.left_open(said);
         let heard = match &said.word {

@@ -8,8 +8,9 @@ use co_cli::cmd::daemon::now::Now;
 use co_cli::cmd::slack::handed::{HandedError, HandedFile, Terms};
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{Assigned, Body, Build, ChatMessage, ChatPerson, Clock, Config, Env, StaffLimits, TaskId, Whole as _};
+use co_core::{Assigned, Body, Build, ChatMessage, ChatPerson, Clock, Env, StaffLimits, TaskId, Whole as _};
 use co_fixtures::github::Repo as _;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -79,11 +80,11 @@ impl Office {
         let tasks = Arc::new(ChatTasks {
             file: HandedFile::of(folder.path()),
             settings: Arc::new(Merged::of(Env::current(), main, SETTINGS)),
-            approvals: Config::load(&Build::compiled())?.approvals,
+            tables: settings(StaffLimits::default()),
             now: Now {
                 room: Arc::new(Room::of(mailroom)),
                 staff: Arc::new(KeptStaff::of(Arc::clone(company.shared().reading()))),
-                limits: Arc::new(StaffLimits::default()),
+                settings: settings(StaffLimits::default()),
                 build: Build::compiled(),
             },
             clock: clock.clone(),
@@ -211,9 +212,10 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
     let office = Office::open()?;
     let settings = office.tasks.settings.now()?.value;
     let task = words(ADA, 1, 1, "Paint the door");
+    let tables = office.tasks.tables.now();
     let terms = Terms {
         settings: &settings,
-        approvals: &office.tasks.approvals,
+        approvals: &tables.config.approvals,
     };
     let taken = office
         .tasks

@@ -17,6 +17,7 @@ use co_github::{Activity, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, Kept
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::requests::Stood;
+use co_store::settings::Settings;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{
     Ahead as _, Carries, ChangedPaths, FilesAt, Judge, KeptFiles, Listing, MergeState, Merger, NoReviews, Said, Task,
@@ -679,7 +680,7 @@ pub struct RequestSources {
     /// The company's store.
     pub store: Arc<ReadStore>,
     /// Who merges each repo's requests.
-    pub merge: MergeTable,
+    pub settings: Settings,
     /// GitHub.
     pub github: Arc<dyn GitHub + Send + Sync>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
@@ -754,9 +755,10 @@ impl OpenRequests {
             looks.carry.read_ahead(&looks.store)?;
         }
         let moved = mem::take(&mut *self.moved.lock().whole());
+        let set = looks.settings.now();
         let outside = Outside {
             store: &looks.store,
-            merge: &looks.merge,
+            merge: &set.config.approvals.merge,
             github: &*looks.github,
             files,
             checks: &*looks.checks,

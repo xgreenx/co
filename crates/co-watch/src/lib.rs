@@ -11,6 +11,7 @@
 )]
 
 pub mod alertwatch;
+pub mod alone;
 pub mod approved;
 pub mod authorless;
 mod awaited;
@@ -26,7 +27,6 @@ pub mod deadline;
 pub mod deploys;
 pub mod diskspace;
 pub mod dockerkeep;
-pub mod drillwatch;
 pub mod duty;
 pub mod event;
 pub mod githubcalls;

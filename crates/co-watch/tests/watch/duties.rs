@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{At, Clock, Command, CommandRunner, Done, RunError};
+use co_core::{At, Clock, Command, CommandRunner, Done, RunError, StaffLimits};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::logs::Warnings;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
@@ -265,7 +266,7 @@ impl Desk {
                 room: Arc::clone(&room),
                 staff: Arc::clone(store.reading()) as Arc<_>,
                 clock: Arc::new(now.clone()),
-                limits: Arc::default(),
+                settings: settings(StaffLimits::default()),
             },
             records: Records {
                 folder: state.path().join("watch-told"),
@@ -672,6 +673,14 @@ fn the_checks_leave_the_record_of_an_older_version_as_it_was() {
     assert_eq!(fs::read_to_string(desk.record_file("checks")).unwrap(), older);
     let own = desk.record::<ChecksTold>("company-checks").expect("its own record");
     assert_ne!(own.told, ChecksTold::default());
+}
+
+/// Break: read the record of a duty by the type it has now, and one that kept nothing in the version before never runs again.
+#[test]
+fn a_duty_that_kept_nothing_before_begins_with_an_empty_memory() {
+    let desk = Desk::new();
+    desk.saved("alerts", r#"{"told":null,"posted":[]}"#);
+    assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
 }
 
 /// A turn that panics is a failed turn: the record stands, and the next turn runs.

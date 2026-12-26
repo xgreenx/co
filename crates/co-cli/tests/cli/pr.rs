@@ -692,6 +692,25 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     assert!(Merging::of(&[&[URL][..], &undone].concat()).is_err(), "nobody's word");
 }
 
+/// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
+/// head, or of another request.
+#[test]
+fn a_link_merges_as_the_line_at_its_head_says() {
+    let (head, other) = ("a".repeat(40), "b".repeat(40));
+    let args = Merging::of(&[URL, "--at", &head]).expect("a link");
+    for (line, joint) in [
+        (line("M-0001", URL, &head, true), true),
+        (line("M-0001", URL, &head, false), false),
+        (line("M-0001", URL, &other, true), false),
+        (line("M-0001", FIRST, &head, true), false),
+    ] {
+        let (requests, refused) = args.requests(slice::from_ref(&line));
+        assert!(refused.is_empty(), "{refused:?}");
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].joint, joint, "{line:?}");
+    }
+}
+
 /// Break: compare what two lines of one merge leave out, and the pull request merges twice.
 #[test]
 fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
@@ -919,6 +938,14 @@ impl Joining {
         }
     }
 
+    /// A plan whose row `Bread` the team lead took, and whose row `Butter` the developer took.
+    fn plans(&self) {
+        let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                    | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n\
+                    | Butter. churn | dry-developer (took; was free (developer)) | b.rs | | open |\n";
+        fs::write(self.case.folder.root().join(&self.case.task).join("plan.md"), plan).expect("the plan");
+    }
+
     fn joins(&self) -> Ran {
         self.joins_with(&[])
     }
@@ -984,9 +1011,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
 fn a_branch_without_a_request_brings_its_row_along() {
     let joining = Joining::of("b.txt", "c.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
     let case = &joining.case;
-    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
-                | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n";
-    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    joining.plans();
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
@@ -1046,6 +1071,49 @@ fn a_join_into_a_request_that_merged_meanwhile_leaves_the_own_one_open() {
     assert!(ran.err.contains("your own request stays as it was"), "{}", ran.err);
     let calls = joining.case.gh_calls();
     assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
+/// Breaks: refuse a merged request, or record nothing, and the row's owner stays at work on it for good; or push or write
+/// to GitHub.
+#[test]
+fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "MERGED");
+    joining.plans();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert_eq!(ran.out, format!("{URL} merged and is for Bread too now\n"));
+    assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+    let calls = joining.case.gh_calls();
+    let writes = |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
+}
+
+/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task of the
+/// caller links; or refuse one without `--row` and leave out what to run.
+#[test]
+fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
+    let cases = [
+        (
+            "MERGED",
+            URL,
+            &["--row", "Butter"][..],
+            "Butter is no open row of yours",
+        ),
+        ("CLOSED", URL, &["--row", "Bread"], "is not open"),
+        ("MERGED", NEW, &["--row", "Bread"], "no open task of yours links"),
+        ("MERGED", URL, &[], "--row <row>"),
+    ];
+    for (state, url, more, says) in cases {
+        let joining = Joining::of("b.txt", "c.txt", &[], state);
+        joining.plans();
+        let before = joining.case.task().rows_of(&pull(url)).to_vec();
+        let call = [&["pr", "join", url], more].concat();
+        let ran = joining.case.co("team-lead", &call, &joining.checkout.path());
+        assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
+        assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
+        assert_eq!(joining.case.task().rows_of(&pull(url)), before, "{state} {more:?}");
+    }
 }
 
 /// Break: say GitHub's error alone, and nobody knows that the commits are there and what is left to do.

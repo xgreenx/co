@@ -47,6 +47,12 @@ pub struct RunStand {
 }
 
 impl ActionsRun {
+    /// The file name of its workflow, without the ref GitHub writes behind a workflow that another one calls.
+    pub fn workflow(&self) -> &str {
+        let path = self.path.split('@').next().unwrap_or(&self.path);
+        path.rsplit('/').next().unwrap_or(path)
+    }
+
     /// Whether its latest attempt completed.
     pub fn completed(&self) -> bool {
         self.status == RunStatus::Completed

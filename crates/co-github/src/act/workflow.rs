@@ -1,9 +1,9 @@
-//! The acts on a workflow's runs: a start, another attempt, and the approval of a run that waits.
+//! The acts on a workflow's runs: a start, another attempt, an end, and the approval of a run that waits.
 
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Repo, RunRef, Sha};
+use co_core::{Conclusion, Repo, RunRef, Sha};
 use serde::{Deserialize, Serialize};
 
 use crate::act::{Act, ActError, Before, OnGitHub, Ready, Stood, WorkflowFile};
@@ -25,6 +25,12 @@ pub(crate) enum OnRun<'a> {
     },
     /// Runs one once more.
     Rerun {
+        run: &'a RunRef,
+        attempt: u32,
+        head: &'a Sha,
+    },
+    /// Ends one that runs.
+    Cancel {
         run: &'a RunRef,
         attempt: u32,
         head: &'a Sha,
@@ -84,6 +90,11 @@ impl<'a> OnRun<'a> {
                 inputs,
             }),
             Act::Rerun { run, attempt, head } => Some(OnRun::Rerun {
+                run,
+                attempt: *attempt,
+                head,
+            }),
+            Act::Cancel { run, attempt, head } => Some(OnRun::Cancel {
                 run,
                 attempt: *attempt,
                 head,
@@ -154,6 +165,14 @@ impl<'a> OnRun<'a> {
                 }
                 stops
             }
+            OnRun::Cancel { run, attempt, head } => {
+                let now = github.run(run)?;
+                let mut stops = now.moved(attempt, head);
+                if now.completed() {
+                    stops.push(format!("The run has ended already, as {}.", now.state()));
+                }
+                stops
+            }
             OnRun::Approve {
                 run,
                 attempt,
@@ -180,7 +199,7 @@ impl OnGitHub for OnRun<'_> {
                     ..before
                 }
             }
-            OnRun::Rerun { .. } => before,
+            OnRun::Rerun { .. } | OnRun::Cancel { .. } => before,
             OnRun::Approve { run, .. } => Before {
                 approvals: github.approvals(run)?,
                 ..before
@@ -239,6 +258,20 @@ impl OnGitHub for OnRun<'_> {
                     Some(1) | None => Stood::Never(format!("attempt {} is by {}: {run}", now.attempt(), now.by())),
                     Some(_) => Stood::Unclear {
                         why: format!("the run is at attempt {} already: {run}", now.attempt()),
+                        again: false,
+                    },
+                })
+            }
+            OnRun::Cancel { run, attempt, .. } => {
+                let now = github.triggered(run)?;
+                let (link, _, now) = now.read();
+                Ok(match (now.attempt == u64::from(attempt), now.completed()) {
+                    (true, false) => waits(self.stops(github, before)?),
+                    // GitHub names nobody for a cancel: the run's end is all it shows of one.
+                    (true, true) if now.conclusion == Some(Conclusion::Cancelled) => Stood::Done { link, by: None },
+                    (true, true) => Stood::Never(format!("the run ended as {} before its cancel: {link}", now.state())),
+                    (false, _) => Stood::Unclear {
+                        why: format!("the run is at attempt {} now: {link}", now.attempt),
                         again: false,
                     },
                 })
@@ -313,6 +346,11 @@ impl OnGitHub for OnRun<'_> {
             }
             OnRun::Rerun { run, .. } => {
                 let route = format!("repos/{}/actions/runs/{}/rerun", run.repo, run.id);
+                github.write("POST", &route, &Nothing {}, sign)?;
+                Ok(Some(run.to_string()))
+            }
+            OnRun::Cancel { run, .. } => {
+                let route = format!("repos/{}/actions/runs/{}/cancel", run.repo, run.id);
                 github.write("POST", &route, &Nothing {}, sign)?;
                 Ok(Some(run.to_string()))
             }

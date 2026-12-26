@@ -36,9 +36,9 @@ impl LockedSessions {
         let records = SessionRecords(self.home.claude_sessions()).all().map_err(Refusal::of)?;
         let ringer = RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
         let mut ids = BTreeSet::new();
-        for member in directory.staff.keys() {
+        for (member, role) in &directory.staff {
             let name = directory.names.get(member).unwrap_or(member);
-            if !who.holds(name) {
+            if !who.holds(name, role) {
                 continue;
             }
             ids.insert(member.clone());

@@ -527,6 +527,28 @@ impl Mirror<'_> {
         }
     }
 
+    /// What `git grep` with `how` prints of the files that `paths` name at `commit`, which [`Mirror::hold`] holds, a
+    /// line each without the commit's name; none where nothing matches.
+    pub fn grep(&self, commit: &Sha, paths: &[&str], how: &[&str]) -> Result<Vec<String>> {
+        let mut args = vec!["grep", "--no-color", "-I"];
+        args.extend(how);
+        args.extend(["--end-of-options", commit.as_str(), "--"]);
+        args.extend(paths);
+        let failed = |source| GitHubError::Run {
+            command: format!("git {}", args.join(" ")),
+            source,
+        };
+        let done = self.git.process.run(&self.command(&args)).map_err(failed)?;
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(Vec::new());
+        }
+        let done = done.checked().map_err(failed)?;
+        let prefix = format!("{commit}:");
+        let printed = String::from_utf8_lossy(&done.stdout);
+        let line = |line: &str| line.strip_prefix(&prefix).unwrap_or(line).to_owned();
+        Ok(printed.lines().map(line).collect())
+    }
+
     /// Every commit that the one named `commit` holds, itself too.
     pub fn history(&self, commit: &str) -> Result<HashSet<Sha>> {
         let printed = self.git(&["rev-list", "--end-of-options", commit])?;

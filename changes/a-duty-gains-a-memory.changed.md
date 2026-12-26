@@ -1,0 +1,1 @@
+- **The warning that GitHub's limit runs out comes again.** Its record from the version before did not read, so that part of the daemon failed at every turn.

@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, PullRequestRef, Refusal, Sha};
+use co_core::{Acts, Blocker, Doer, PullRequestRef, Refusal, Sha, StaffLimits};
+use co_fixtures::settings::settings;
 use co_github::{ActError, Acting, Before, HeldBack, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
@@ -202,12 +203,11 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         Record::Awaited(item(3, "local_gone", "2026-05-03T10:00:00+00:00", "Order new paper")?),
         Record::Awaited(item(4, LEAD, "2026-05-03T11:00:00+00:00", "Open the shop of T-0008?")?),
     ])?;
-    let approvals = Config::load(&Build::compiled())?.approvals;
     let clock = Arc::new(Hand::at(NOW)?);
     let words = Words::open(
         &company.home.path().join("words"),
         Arc::new(Led),
-        approvals,
+        settings(StaffLimits::default()),
         clock.clone(),
     );
     let route = OwnerWaits {

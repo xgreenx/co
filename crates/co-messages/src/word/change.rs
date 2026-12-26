@@ -2,15 +2,18 @@
 //! the orders, whether a row is cancelled, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
+use std::sync::Arc;
+
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing, RowCancelled, RowMoved,
-    TaskId, Unplaced, WordId,
+    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, RowCancelled, RowMoved, TaskId,
+    Unplaced, WordId,
 };
 use co_github::NoCarry;
 use co_ledger::decisions::RowName;
 use co_store::order::{Base, OrderError, Orders, Put, PutError, Stamp, Subtask, Work};
 use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
+use co_store::settings::SettingsSet;
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
 use co_store::{DROPPED, LastPlanned, Plan, Row};
@@ -27,8 +30,8 @@ use super::{Altered, NotSaid, Said, Word, Words};
 pub struct Changes<'c> {
     /// The tasks and the staff log.
     pub store: &'c Store,
-    /// The routing, for the triage questions' words.
-    pub routing: &'c Routing,
+    /// The settings of this turn, whose routing has the triage questions' words.
+    pub settings: Arc<SettingsSet>,
     /// The mailroom, which holds the owner's list.
     pub room: &'c Room,
     /// The owner's words, which hold the one an [`Word::Undo`] names.
@@ -397,7 +400,7 @@ impl Changes<'_> {
                     id: OWNER_WORD.to_owned(),
                     claude: None,
                 },
-                routing: self.routing,
+                routing: &self.settings.config.routing,
                 carry: &mut NoCarry,
             };
             let written = Stamp {
@@ -549,6 +552,7 @@ impl Changes<'_> {
                 id: said.id,
                 at: said.at,
                 typed: &said.sentence,
+                prompts: &[],
             };
             let lift = roster.lift(&proof, write.now())?;
             write.add_rows(&[lift], "lifted")?;
