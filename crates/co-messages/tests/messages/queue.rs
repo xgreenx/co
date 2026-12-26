@@ -319,15 +319,22 @@ impl Heard for Room {
     }
 }
 
-/// Two asks of the lead's to the developer, which it parked until `until`.
-fn both_parked(until: &Until) -> [Record; 4] {
-    let ask = |n| Record::Sent(sent(n, LEAD, &[DEV]));
-    [
-        ask(1),
-        ask(2),
-        park(1, DEV, until.clone()),
-        park(2, DEV, until.clone()),
-    ]
+/// What waits for a moment.
+trait Parks {
+    /// Two asks of the lead's to the developer, which it parked until then.
+    fn both_parked(&self) -> [Record; 4];
+}
+
+impl Parks for Until {
+    fn both_parked(&self) -> [Record; 4] {
+        let ask = |n| Record::Sent(sent(n, LEAD, &[DEV]));
+        [
+            ask(1),
+            ask(2),
+            park(1, DEV, self.clone()),
+            park(2, DEV, self.clone()),
+        ]
+    }
 }
 
 /// Break: return the asks and write nothing, and a member that parked them and went idle sleeps on.
@@ -338,7 +345,7 @@ fn a_settle_wakes_who_parked_until_it_with_one_word_for_all_it_parked() {
         (Settling::Closed, "was closed unmerged"),
         (Settling::Merged(None), "merged"),
     ] {
-        let (_folder, room) = started(&[], &both_parked(&Until::Settled(pr.clone())));
+        let (_folder, room) = started(&[], &Until::Settled(pr.clone()).both_parked());
         assert!(room.settle(&pr, at(5), how).expect("a settle"));
         let back = format!(
             "{PR} {word}. Back in your queue, parked until then: {}, {}.",
@@ -385,7 +392,7 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         assert_eq!(room.queue(DEV), []);
         assert_eq!(room.told(DEV), []);
 
-        let begins = [&both_parked(&until)[..], std::slice::from_ref(&line)].concat();
+        let begins = [&until.both_parked()[..], std::slice::from_ref(&line)].concat();
         let (_folder, room) = started(&[], &begins);
         assert!(room.settle(&pr, at(5), how).expect("a settle"));
         assert_eq!(room.queue(DEV), [id(2)]);
@@ -403,7 +410,7 @@ fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     let awaited = sent(3, LEAD, &[ARCH]);
     let begins = [
         &[Record::Sent(awaited.clone())][..],
-        &both_parked(&Until::Answer(id(3))),
+        &Until::Answer(id(3)).both_parked(),
     ]
     .concat();
     let (_folder, room) = started(&[], &begins);
@@ -420,7 +427,7 @@ fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     let mine = sent(3, DEV, &[ARCH]);
     let begins = [
         &[Record::Sent(mine.clone())][..],
-        &both_parked(&Until::Answer(id(3))),
+        &Until::Answer(id(3)).both_parked(),
     ]
     .concat();
     let (_folder, room) = started(&[], &begins);
@@ -435,7 +442,7 @@ fn an_ask_parked_for_a_time_stands_in_the_queue() {
     for time in ["2126-12-17T18:00:00+00:00", "2126-12-31"] {
         let until: Until = time.to_owned().try_into().expect("a line of the log");
         assert_eq!(until.to_string(), time);
-        let (_folder, room) = started(&[], &both_parked(&until));
+        let (_folder, room) = started(&[], &until.both_parked());
         assert_eq!(room.queue(DEV), [id(1), id(2)]);
         assert_eq!(room.told(DEV), []);
     }
