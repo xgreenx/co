@@ -1,0 +1,1 @@
+- **`co verdict` prints what others ask to change above `recorded:`.** It stood below, and whoever read that far alone missed it.
