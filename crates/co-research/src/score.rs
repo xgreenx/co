@@ -21,6 +21,7 @@ use crate::{
     Ended,
     MarkedRun,
     Plan,
+    Research,
     ResearchError,
     RoundError,
     RoundFolder,
@@ -194,25 +195,54 @@ impl RoundFolder {
         Ok(unscored)
     }
 
-    /// The table of the round of `plan` whose runs `drawn` tells, by the judges' words kept so far.
-    pub fn table(&self, plan: &Plan, drawn: &Drawn) -> Result<RoundTable, RoundError> {
+    /// Its runs as the table reads them, each with the judge's word kept so far.
+    fn marked(&self) -> Result<Option<Marked>, RoundError> {
+        let Some(drawn) = self.drawn()? else {
+            return Ok(None);
+        };
         let judged = drawn
             .runs
             .iter()
             .map(|run| self.judged(run.number))
-            .collect::<Result<Vec<_>, _>>()?;
-        let scored: Vec<MarkedRun<'_>> = drawn
-            .runs
-            .iter()
-            .zip(&judged)
-            .map(|(run, judged)| MarkedRun {
-                arm: &run.arm,
-                case: &run.case,
-                judged: judged.as_ref(),
-                seconds: run.seconds,
-                cents: run.cents,
-            })
-            .collect();
-        Ok(RoundTable::of(plan, &scored))
+            .collect::<Result<_, _>>()?;
+        Ok(Some((drawn, judged)))
+    }
+}
+
+/// A round's runs, each with the judge's word kept so far.
+type Marked = (Drawn, Vec<Option<AnswerMark>>);
+
+/// The runs of a round with the judges' words on them, as the table reads them.
+fn marked((drawn, judged): &Marked) -> Vec<MarkedRun<'_>> {
+    drawn
+        .runs
+        .iter()
+        .zip(judged)
+        .map(|(run, judged)| MarkedRun {
+            arm: &run.arm,
+            case: &run.case,
+            answered: run.ended == Ended::Answered,
+            judged: judged.as_ref(),
+            seconds: run.seconds,
+            cents: run.cents,
+        })
+        .collect()
+}
+
+impl Research {
+    /// The table of `plan` after round `last`, over the runs of each of its rounds that ended, by the judges' words
+    /// kept so far.
+    pub fn table(
+        &self,
+        plan: &Plan,
+        last: &RoundFolder,
+    ) -> Result<RoundTable, RoundError> {
+        let mut earlier = Vec::new();
+        for round in self.rounds()?.iter().filter(|round| *round != last) {
+            earlier.extend(round.marked()?);
+        }
+        let last = last.marked()?.unwrap_or_default();
+        let before: Vec<MarkedRun<'_>> = earlier.iter().flat_map(marked).collect();
+        Ok(RoundTable::of(plan, &before, &marked(&last)))
     }
 }
