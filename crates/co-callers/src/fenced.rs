@@ -101,6 +101,32 @@ impl Toolchain {
     }
 }
 
+/// Apple's compiler, which links what a build starts, and the SDK it needs. The programs of that name in `/usr/bin` look
+/// both up at each start, and refuse to in the fence.
+struct Linker {
+    /// The folder of its programs.
+    programs: PathBuf,
+    sdk: PathBuf,
+}
+
+impl Linker {
+    /// The one that is chosen on this machine, asked for in `folder`, which holds nothing of the project's.
+    fn of(folder: &Path, runner: &dyn CommandRunner) -> Result<Linker, RunError> {
+        let asked = |words: &[&str]| -> Result<PathBuf, RunError> {
+            let words = ["/usr/bin/xcrun"].iter().chain(words);
+            let words = words.map(|word| (*word).to_owned());
+            let told = runner.run(&Command::new(words, ASK).cwd(folder))?;
+            let told = told.checked()?.stdout;
+            Ok(PathBuf::from(String::from_utf8_lossy(&told).trim()))
+        };
+        let compiler = asked(&["--find", "cc"])?;
+        Ok(Linker {
+            programs: compiler.parent().unwrap_or(&compiler).to_owned(),
+            sdk: asked(&["--show-sdk-path"])?,
+        })
+    }
+}
+
 /// What cargo does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -147,6 +173,7 @@ pub(crate) struct Fencing<'b> {
 pub(crate) struct Fenced {
     fence: Fence,
     toolchain: Toolchain,
+    linker: Linker,
     /// The checkout.
     code: PathBuf,
     /// The packages that cargo fetched for this build alone.
@@ -188,6 +215,7 @@ impl Fencing<'_> {
         Ok(Fenced {
             fence,
             toolchain,
+            linker: Linker::of(&folder, runner)?,
             code,
             store,
             built,
@@ -200,8 +228,11 @@ impl Fencing<'_> {
 impl Fenced {
     /// The environment of a program.
     pub(crate) fn env(&self) -> Env {
-        let mut env = self.fence.env(&[&self.toolchain.programs()]);
+        let mut env = self
+            .fence
+            .env(&[&self.toolchain.programs(), &self.linker.programs]);
         let set = [
+            ("SDKROOT", self.linker.sdk.clone()),
             ("CARGO_HOME", self.store.clone()),
             ("CARGO", self.toolchain.program("cargo")),
             ("RUSTC", self.toolchain.program("rustc")),

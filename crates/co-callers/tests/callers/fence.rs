@@ -492,6 +492,7 @@ fn a_link_in_the_place_of_a_list_is_not_read() -> Outcome {
         fs::rename(&list, &to)?;
         symlink(&to, &list)?;
     }
+    project.write("notes.md", "Nothing of the code changes.\n")?;
     let refused = project.refused(Bounds::default())?;
     assert!(refused.contains("no list"), "{refused}");
     assert!(!lists.exists());
