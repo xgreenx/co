@@ -163,7 +163,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
-    typed("developer", "order $TASK").may(&[NAMED]),
+    typed("developer", "order $TASK").may(&[PLANS, STAMPS]),
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),

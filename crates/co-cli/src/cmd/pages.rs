@@ -29,6 +29,7 @@ use co_ledger::{
 };
 use co_messages::messages::room::Room;
 use co_review::{
+    bonds::Bonds,
     company::Company,
     decided::Holdings as _,
     order::{
@@ -235,6 +236,10 @@ impl Pages<'_> {
             Which::AllRows => (self.company.whole_order()?, None),
         };
         let short = task.is_none();
+        let bonds = match &task {
+            Some(task) => self.company.bonds_of(task)?,
+            None => Bonds::default(),
+        };
         let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });
         // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
@@ -254,6 +259,8 @@ impl Pages<'_> {
         };
         let with = |(key, by, about): (String, By, String)| {
             let row = key.parse::<Subtask>().ok();
+            let bonds = row.iter().flat_map(|row| bonds.of(&row.row));
+            let about = bonds.fold(about, |about, bond| format!("{about}; {bond}"));
             let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
             let about = match stands {
                 Some(stands) if short => format!("{about} [{}]", stands.stage()),

@@ -791,6 +791,13 @@ impl Post<'_, '_> {
                 .map(|line| format!("{id}: {line}\n"))
                 .collect::<String>(),
         )?;
+        let bonds = co.bonds_told(id, planned)?;
+        self.out.print(
+            bonds
+                .iter()
+                .map(|line| format!("{line}\n"))
+                .collect::<String>(),
+        )?;
         self.brief_changed(co, id, planned)?;
         if !planned.owes.is_empty() {
             let asks =

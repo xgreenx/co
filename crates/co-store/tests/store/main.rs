@@ -30,6 +30,7 @@ mod recalls;
 mod renamed;
 mod roster;
 mod settings;
+mod shares;
 mod snapshot;
 mod stage;
 mod steps;
