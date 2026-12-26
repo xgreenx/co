@@ -521,7 +521,8 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     // As in the work tree of a branch.
     fs::write(folder.store.root().join(".git"), "")?;
     let committed = ReadStore::branch(folder.store.root(), Nothing);
-    let ordered = Page::of(&committed, &committed.index()?, &loaded, None, None)?.to_string();
+    let index = committed.index()?;
+    let ordered = Page::of(&committed, &index, &loaded, None, None)?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"

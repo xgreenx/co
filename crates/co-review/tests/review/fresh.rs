@@ -280,7 +280,10 @@ fn a_take_waits_for_an_empty_conversation_after_the_ended_task_closes() -> Outco
     fs::write(desk.path("plan.md"), plan)?;
     desk.write_as("manager", step(Step::Done, "done"))?;
     let refused = desk.co("dev-row").take(&other, "B").refused();
-    assert!(refused.starts_with(&format!("you ended row A of {}:", desk.task)), "{refused}");
+    assert!(
+        refused.starts_with(&format!("you ended row A of {}:", desk.task)),
+        "{refused}"
+    );
     Ok(())
 }
 
