@@ -367,7 +367,7 @@ const LINES: &[Line] = &[
             Grows {
                 what: What::Asked,
                 each: 5,
-                why: "the same, and the checks and the state of all requests, each in one call",
+                why: "the same, and the checks of 25 requests and the state of 5, each in one call",
             },
             Grows {
                 what: What::Looks,

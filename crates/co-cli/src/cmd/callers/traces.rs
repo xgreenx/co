@@ -97,9 +97,12 @@ impl TracesArgs {
             if few || self.all && left > 0 && bytes > 0 {
                 let mut printed = 0;
                 let mut each = traces.each((changed, at));
-                while (few || printed < left && bytes > 0)
-                    && let Some(way) = each.next()
-                {
+                let mut whole = false;
+                while few || printed < left && bytes > 0 {
+                    let Some(way) = each.next() else {
+                        whole = true;
+                        break;
+                    };
                     let line = OneLine(&way, changed).to_string();
                     writeln!(out, "  {line}")?;
                     bytes = bytes.saturating_sub(line.len());
@@ -107,7 +110,12 @@ impl TracesArgs {
                 }
                 left = left.saturating_sub(printed);
                 match count.without(printed) {
+                    _ if whole => {}
                     Count::All(0) => {}
+                    Count::MoreThan(0) => writeln!(
+                        out,
+                        "  others may be left out: one run prints {ALL} or 16 MiB at the most"
+                    )?,
                     rest => writeln!(out, "  {rest} left out: one run prints {ALL} or 16 MiB at the most")?,
                 }
                 continue;

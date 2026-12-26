@@ -3,6 +3,7 @@
 use co_core::Sha;
 use serde::Deserialize;
 
+use crate::github::graphql::merge_state::MERGE_BATCH;
 use crate::github::graphql::{ActivityRaw, Fragment, MergeStateRaw, Newest, Nodes};
 use crate::github::pull_request::{Base, Look, Tips};
 
@@ -25,7 +26,7 @@ impl Fragment for LookRaw {
         include_str!("../../../graphql/activity.graphql"),
         include_str!("../../../graphql/look.graphql")
     );
-    const BATCH: usize = 1;
+    const BATCH: usize = MERGE_BATCH;
 
     fn whole(&self) -> bool {
         self.activity.whole()

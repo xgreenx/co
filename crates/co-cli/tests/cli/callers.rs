@@ -52,6 +52,19 @@ impl World {
         Ok(World { folder, base })
     }
 
+    /// Keeps the traces of `pr`, between `items` by their `calls`.
+    fn keeps(&self, pr: &str, items: &[String], calls: &[String]) -> Outcome {
+        let text = format!(
+            r#"{{"form":1,"head":"{0}","index":"{0}","behind":0,"items":[{1}],"calls":[{2}]}}"#,
+            self.base,
+            items.join(","),
+            calls.join(",")
+        );
+        let state = Home::at(self.folder.path()).state_dir(&StoreId::of(&self.folder.path().join("tasks"))?);
+        TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
+        Ok(())
+    }
+
     /// `co callers <args>` in the clone.
     fn co(&self, args: &[&str]) -> Outcome<Done> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_co"));
@@ -200,6 +213,30 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
     Ok(())
 }
 
+/// Nine names call each other and `gate`, which alone has an entry point above it: the count gives up on their many ways
+/// that lead nowhere. Break: say that traces are left out where each was printed.
+#[test]
+fn a_circle_whose_every_trace_is_printed_leaves_none_out() -> Outcome {
+    let world = World::new()?;
+    let pr = "https://github.com/acme/station/pull/9";
+    let place = r#""at":{"file":"src/main.rs","line":3},"body":{"start":3,"end":6}"#;
+    let mut items = vec![
+        format!(r#"{{"name":"fresh",{place},"changed":true}}"#),
+        format!(r#"{{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}"#),
+        format!(r#"{{"name":"gate",{place}}}"#),
+    ];
+    items.extend((3..12).map(|n| format!(r#"{{"name":"by{n}",{place}}}"#)));
+    let call = |(to, by): (usize, usize)| format!(r#"{{"to":{to},"by":{by},"line":1}}"#);
+    let circle = (2..12).flat_map(|to| (2..12).map(move |by| (to, by)));
+    let calls = [(0, 2), (2, 1)].into_iter().chain(circle.filter(|(to, by)| to != by));
+    world.keeps(pr, &items, &calls.map(call).collect::<Vec<_>>())?;
+    let all = world.co(&["traces", pr, "--all"])?;
+    assert!(all.stdout.contains("fresh, src/main.rs:3: more than 1 traces"), "{all}");
+    assert_eq!(all.stdout.matches("command `go`: ").count(), 1, "{all}");
+    assert!(!all.stdout.contains("left out"), "{all}");
+    Ok(())
+}
+
 /// Fourteen steps, each by one of two callers: 16,384 ways. Breaks: print on, and one name of a large project fills the
 /// disk; or leave the name after it without a trace.
 #[test]
@@ -225,14 +262,7 @@ fn all_traces_end_at_a_bound_and_the_rest_is_counted() -> Outcome {
         r#"{{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}"#
     ));
     calls.extend(below.iter().map(|to| format!(r#"{{"to":{to},"by":{main},"line":20}}"#)));
-    let text = format!(
-        r#"{{"form":1,"head":"{0}","index":"{0}","behind":0,"items":[{1}],"calls":[{2}]}}"#,
-        world.base,
-        items.join(","),
-        calls.join(",")
-    );
-    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
-    TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
+    world.keeps(pr, &items, &calls)?;
     let all = world.co(&["traces", pr, "--all"])?;
     let (first, later) = all.stdout.split_once("\nlater, ").ok_or("the name after it")?;
     assert_eq!(first.matches("command `go`: ").count(), 10_000, "the bound");
