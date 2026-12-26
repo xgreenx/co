@@ -326,6 +326,20 @@ With `cargo nextest run`, a test that hangs fails after three minutes and shows 
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
+## Try a change as the version before it will
+
+A program that updates itself is tried by the version that serves, before that installs it. `trial/` does the same for each pull request, in any project that keeps its versions as GitHub releases; a pre-release is one that did not go live yet. The project's `trial.toml` names the file by which a version tries the next one, and the command that tries the change with it, as this repository's does. In the workflow, one step stands before any code of the change runs, the other once the program is built:
+
+```yaml
+- uses: xgreenx/co/trial@<commit>
+  with: { do: versions }
+# the project's own build
+- uses: xgreenx/co/trial@<commit>
+  with: { do: try }
+```
+
+The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. It needs Python 3.11 and `gh`, which GitHub's machines have.
+
 ## Describe a change
 
 A change that somebody who uses `co` notices adds a file to `changes/`, so that two pull requests never meet in `CHANGELOG.md`. It holds one list item, as it is to stand there. Its name ends with the section: `faster-plan.changed.md`, or `.do.md` for what a company has to do and `.may.md` for what it may add.
