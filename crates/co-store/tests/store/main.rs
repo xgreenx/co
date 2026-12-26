@@ -11,6 +11,7 @@ mod callers;
 mod clock;
 mod copy;
 mod directory;
+mod goal;
 mod guard;
 mod handed;
 mod hooks;

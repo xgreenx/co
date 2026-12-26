@@ -97,24 +97,33 @@ impl Desk {
     }
 }
 
-/// A title that holds a credential opens no task. Break: drop the check of the title.
+/// A title, a goal or what differs that holds a credential opens no task. Break: drop the check of any one of them.
 #[test]
-fn a_title_that_holds_a_credential_opens_no_task() -> Outcome {
+fn words_that_hold_a_credential_open_no_task() -> Outcome {
     let desk = Desk::open()?;
-    let new = NewTask {
-        title: &format!("Postcards {}", token()),
-        repos: &repos(&["Acme/Infra"]),
-        pin: &PIN.parse::<Pin>()?,
-        chatted: None,
-        goal: &goal(),
-        differs: None,
-        into: None,
-        again: AGAIN,
-    };
-    let opened = desk
-        .co("manager")
-        .new_task(&new, &github(), Path::new("main"));
-    assert_eq!(opened.refused(), HOLDS_TOKEN);
+    let held = format!("Postcards {}", token());
+    let held_goal = Goal::said(&held).expect("a goal");
+    let cases = [
+        (held.as_str(), goal(), None),
+        ("Postcards", held_goal, None),
+        ("Postcards", goal(), Some(held.as_str())),
+    ];
+    for (title, said, differs) in cases {
+        let new = NewTask {
+            title,
+            repos: &repos(&["Acme/Infra"]),
+            pin: &PIN.parse::<Pin>()?,
+            chatted: None,
+            goal: &said,
+            differs,
+            into: None,
+            again: AGAIN,
+        };
+        let opened = desk
+            .co("manager")
+            .new_task(&new, &github(), Path::new("main"));
+        assert_eq!(opened.refused(), HOLDS_TOKEN, "{title}, {differs:?}");
+    }
     assert_eq!(desk.count()?, 1);
     Ok(())
 }
@@ -381,5 +390,27 @@ fn a_message_goes_into_an_open_task_in_place_of_a_new_one() -> Outcome {
         refused.starts_with("--into carries the chat's message"),
         "{refused}"
     );
+    Ok(())
+}
+
+/// A task that one message of the chat gave takes no second, whose thread would hear nothing of it and take the news
+/// from the first. Break: let `--into` pass for it.
+#[test]
+fn a_task_one_message_gave_takes_no_second_message() -> Outcome {
+    let desk = Desk::open()?;
+    let first = chatted("1766000003.000100")?;
+    let task = desk.opened(QUESTIONS, None, None, Some(&first))?;
+    let second = chatted("1766000004.000100")?;
+    let refused = desk
+        .opened(ASKED, None, Some(&task.id), Some(&second))
+        .refused();
+    assert!(
+        refused.starts_with(&format!(
+            "{} came from another message of the chat",
+            task.id
+        )),
+        "{refused}"
+    );
+    assert_eq!(desk.store().load(&task.id)?.chatted, Some(first));
     Ok(())
 }

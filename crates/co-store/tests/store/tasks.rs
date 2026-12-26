@@ -257,6 +257,39 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
     );
 }
 
+/// An intake template with no place for the goal opens no task, which would lose its goal. Break: drop the check.
+#[test]
+fn an_intake_with_no_place_for_the_goal_opens_no_task() {
+    let folder = TaskFolder::open();
+    let build = folder.suite().root().join("build");
+    fs::create_dir_all(build.join("templates/task")).expect("the templates' folder");
+    fs::write(build.join("templates/task/intake.md"), "# $id: $title\n")
+        .expect("a template");
+    let mut writer = Writer {
+        session: &session("local_m"),
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let created = folder.store().write(|write| {
+        write.create(
+            Created {
+                title: "Postcards".into(),
+                repos: vec![REPO.to_owned()],
+                differs: None,
+            },
+            "Postcards for the shop.",
+            writer.again(),
+            &Build::at(build.clone()),
+        )
+    });
+    let error = created.expect_err("no task");
+    assert!(matches!(error, LoadError::Goalless { .. }), "{error:?}");
+    assert!(
+        folder.store().load("T-0001").is_err(),
+        "no task was written"
+    );
+}
+
 #[test]
 fn an_empty_log_names_its_file() {
     let folder = TaskFolder::open();

@@ -41,9 +41,11 @@ impl Goal {
         })
     }
 
-    /// The goal of the words `said`, as the intake's item holds them; none where they are empty.
+    /// The goal of the words `said`, as the intake's item holds them; none where they are empty. Its lines are one
+    /// item, so a list in them stays part of the goal.
     pub fn said(said: &str) -> Option<Goal> {
-        Goal::of(&format!("{GOAL} {said}"))
+        let words: Vec<&str> = said.split_whitespace().collect();
+        Goal::of(&format!("{GOAL} {}", words.join(" ")))
     }
 
     /// The sentences of the whole goal, as a reader takes them in.
