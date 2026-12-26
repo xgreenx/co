@@ -576,7 +576,7 @@ impl Daemon {
         let listener = Listening {
             command: "co daemon",
             another: "another daemon",
-            socket: self.home.calls_socket(&self.id),
+            socket: Calls::socket(&self.home, &self.id),
         }
         .bind()?;
         Ok(Some((calls, listener)))

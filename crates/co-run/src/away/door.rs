@@ -18,11 +18,11 @@ pub const JOB: &[u8; 4] = b"job\n";
 const PIECE: usize = 64 * 1024;
 
 /// Writes one side of the connection.
-pub(super) struct Pieces<W>(pub W);
+pub(crate) struct Pieces<W>(pub W);
 
 impl<W: Write> Pieces<W> {
     /// Ends the side, with `code` for how it ended.
-    pub(super) fn end(mut self, code: i32) -> io::Result<()> {
+    pub(crate) fn end(mut self, code: i32) -> io::Result<()> {
         self.0.write_all(&0_u32.to_be_bytes())?;
         self.0.write_all(&code.to_be_bytes())?;
         self.0.flush()
@@ -46,7 +46,7 @@ impl<W: Write> Write for Pieces<W> {
 }
 
 /// Reads one side of the connection, to its end.
-pub(super) struct Side<R> {
+pub(crate) struct Side<R> {
     from: R,
     left: usize,
     /// The code behind the side's end, once read.
@@ -54,7 +54,7 @@ pub(super) struct Side<R> {
 }
 
 impl<R: Read> Side<R> {
-    pub(super) fn of(from: R) -> Side<R> {
+    pub(crate) fn of(from: R) -> Side<R> {
         Side {
             from,
             left: 0,
@@ -63,7 +63,7 @@ impl<R: Read> Side<R> {
     }
 
     /// Where the code will stand.
-    pub(super) fn code(&self) -> Arc<Mutex<Option<i32>>> {
+    pub(crate) fn code(&self) -> Arc<Mutex<Option<i32>>> {
         Arc::clone(&self.ended)
     }
 
@@ -99,7 +99,7 @@ impl<R: Read> Read for Side<R> {
 
 /// Makes `call` for the process at the other end of `caller`: its side goes to the call's input, the call's output and
 /// exit code go back. The call ends with the caller.
-pub(super) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
+pub(crate) fn relay(call: &mut Command, caller: &UnixStream) -> io::Result<()> {
     let mut child = call
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

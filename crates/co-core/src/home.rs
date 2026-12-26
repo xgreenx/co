@@ -100,11 +100,6 @@ impl Home {
         self.cache("co").join(id.as_str()).join("co.sock")
     }
 
-    /// The daemon's door to the other machine for the store `id`, beside its socket.
-    pub fn calls_socket(&self, id: &StoreId) -> PathBuf {
-        self.daemon_socket(id).with_file_name("calls.sock")
-    }
-
     /// The socket of the owner's page for the store `id`, beside the daemon's.
     pub fn page_socket(&self, id: &StoreId) -> PathBuf {
         self.daemon_socket(id).with_file_name("page.sock")

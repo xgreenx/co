@@ -76,6 +76,7 @@ use std::time::Duration;
 
 use about::About;
 use clap::{Parser, Subcommand};
+use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
@@ -769,7 +770,7 @@ impl<'a> Company<'a> {
         let home = kind
             .home()
             .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
-        Ok(Some(home.calls_socket(&id)).filter(|door| door.exists()))
+        Ok(Some(Calls::socket(&home, &id)).filter(|door| door.exists()))
     }
 
     /// The store the servers serve, and which one it is.

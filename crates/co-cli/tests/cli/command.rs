@@ -1034,6 +1034,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run out 1 --because answered",
                 "run hold --front measurement --because quiet",
                 "run turn {}",
+                "run call",
                 "agent",
                 "memory look",
                 "slack look --git git shelf.json",

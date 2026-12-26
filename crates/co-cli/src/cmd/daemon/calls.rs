@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::Refusal;
-use co_core::daemon::Caller;
+use co_core::daemon::{Caller, StoreId};
+use co_core::{Home, Refusal};
 use co_messages::server::Peer as _;
 use co_messages::unaccepted::Unaccepted;
 use co_run::JOB;
@@ -33,6 +33,11 @@ pub struct Calls {
 }
 
 impl Calls {
+    /// Where the daemon of the store `id` opens the door, beside its socket below `home`.
+    pub fn socket(home: &Home, id: &StoreId) -> PathBuf {
+        home.daemon_socket(id).with_file_name("calls.sock")
+    }
+
     /// Answers each connection of `listener` until it fails.
     pub fn serve(self, listener: &UnixListener) -> io::Result<()> {
         let calls = Arc::new(self);
