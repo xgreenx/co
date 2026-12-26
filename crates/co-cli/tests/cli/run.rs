@@ -6,6 +6,7 @@ use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use co_cli::cmd::run::order::OrderArgs;
 use co_core::company::OWNER;
@@ -1088,7 +1089,7 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
 /// A manager's order on a GitHub run goes to the daemon as typed, and prints what GitHub showed; a refusal of
 /// GitHub's ends the command with its words.
 ///
-/// Break: send the order as a stop where `co run again` was typed.
+/// Break: send the order as a stop where `co run again` was typed, or wait for the daemon no longer than a read.
 #[test]
 fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     let run: RunRef = "https://github.com/ada/company/actions/runs/7".parse().expect("a run");
@@ -1106,7 +1107,12 @@ fn an_order_on_a_github_run_asks_the_daemon_and_says_what_github_showed() {
     };
     let daemon = Scripted::new().then(&runs).then(&refused);
     assert_eq!(args().run(&daemon, OnRun::Again), Ok(format!("runs: {run}\n")));
-    let (asked, _) = daemon.asked::<RunOrderRoute>(0);
+    let (asked, waited) = daemon.asked::<RunOrderRoute>(0);
+    assert_eq!(
+        waited,
+        Duration::from_secs(60),
+        "the daemon reads, acts and asks GitHub again"
+    );
     let typed = RunOrder {
         does: OnRun::Again,
         run: Some(run.clone()),

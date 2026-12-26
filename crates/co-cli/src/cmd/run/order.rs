@@ -1,5 +1,7 @@
 //! `co run again` and `co run stop`: a manager has a GitHub workflow run started once more or ended.
 
+use std::time::Duration;
+
 use clap::Args;
 use co_core::daemon::{Daemon, ask};
 use co_core::{Refusal, RunRef};
@@ -7,7 +9,9 @@ use co_github::Seen;
 use co_messages::messages::record::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
 
-use crate::cmd::msg::ANSWER;
+/// How long the daemon may take: it reads the run, acts, and asks GitHub again for up to 15 seconds for what became
+/// of it.
+const ACTED: Duration = Duration::from_secs(60);
 
 /// The run an order is about.
 #[derive(Debug, Args)]
@@ -24,7 +28,7 @@ impl OrderArgs {
     pub fn run(self, daemon: &dyn Daemon, does: OnRun) -> Result<String, Refusal> {
         let OrderArgs { run, re } = self;
         let order = RunOrder { does, run, re };
-        let seen = ask::<RunOrderRoute>(daemon, &order, ANSWER)?;
+        let seen = ask::<RunOrderRoute>(daemon, &order, ACTED)?;
         Ok(match seen {
             Seen::Done { link, .. } => format!("done: {}\n", link.unwrap_or_default()),
             Seen::Runs { link, .. } => format!("runs: {link}\n"),
