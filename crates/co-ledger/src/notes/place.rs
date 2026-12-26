@@ -1,6 +1,7 @@
 //! Where the words a note rests on stand.
 
-use co_core::{DecisionId, PullRequestRef, Repo};
+use co_core::{At, DecisionId, PullRequestRef, Repo, UrlPath};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// An entry of a session's transcript and the words in it.
@@ -104,10 +105,17 @@ impl Source {
     }
 
     /// Where a person finds it: a link, or the id of a decision or a ruling. None for a message or a session, which
-    /// only the members read.
-    pub fn found_at(&self) -> Option<String> {
+    /// only the members read. A file as it was at `written`, when the note was: files move and go, and GitHub takes a
+    /// moment in the place of a commit.
+    pub fn found_at(&self, written: At) -> Option<String> {
         match self {
-            Source::File { repository, path, .. } => Some(format!("https://github.com/{repository}/blob/HEAD/{path}")),
+            Source::File { repository, path, .. } => {
+                let written = Timestamp::from(written);
+                Some(format!(
+                    "https://github.com/{repository}/blob/HEAD@%7B{written}%7D/{}",
+                    UrlPath(path)
+                ))
+            }
             Source::Ruling { id } => Some(id.clone()),
             Source::Decision { .. } | Source::Pull { .. } | Source::Message { .. } | Source::Session(_) => self.link(),
         }
