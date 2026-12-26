@@ -2184,6 +2184,29 @@ fn settings_read_in_a_folder_that_went_away_restart_nothing() {
     assert_eq!(checkout.kicks(), Vec::<String>::new());
 }
 
+/// A build names its checkout by its own folder and `..`. Breaks: compare the two paths as they are written; or note what
+/// another folder's build reads.
+#[test]
+fn a_job_notes_what_its_own_build_reads_and_no_other() {
+    let (checkout, other) = (TempDir::new().expect("a folder"), TempDir::new().expect("a folder"));
+    let [build, laid] = [&checkout, &other].map(|folder| {
+        let build = folder.path().join("build");
+        fs::create_dir(&build).expect("build");
+        fs::write(build.join("limits.toml"), "one = 1\n").expect("a setting");
+        Build::at(build)
+    });
+    fs::create_dir(checkout.path().join("bin")).expect("bin");
+
+    Job::Page.begin(&build);
+    for build in [&build, &laid] {
+        build.text("limits.toml").expect("the setting");
+    }
+
+    let noted = Noted::of(&checkout.path().join("bin").join(Job::Page.notes())).expect("the notes");
+    let read: Vec<&PathBuf> = noted.disk.keys().collect();
+    assert_eq!(read, [&checkout.path().join("build").join("limits.toml")]);
+}
+
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
 #[test]
 fn staged_settings_restart_nothing_until_they_are_committed() {
