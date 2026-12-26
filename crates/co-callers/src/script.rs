@@ -57,84 +57,92 @@ pub(crate) enum Aside {
     Other,
 }
 
-/// Each string, template, pattern and comment of `text`, the first one first.
-pub(crate) fn asides(text: &str) -> Vec<(Range<usize>, Aside)> {
-    let bytes = text.as_bytes();
-    let mut asides = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let (length, aside) = passed(bytes, at);
-        if let Some(aside) = aside {
-            asides.push((at..at + length, aside));
+/// The bytes of a script.
+pub(crate) struct Bytes<'t>(pub(crate) &'t [u8]);
+
+impl Bytes<'_> {
+    /// Each string, template, pattern and comment, the first one first.
+    pub(crate) fn asides(&self) -> Vec<(Range<usize>, Aside)> {
+        let mut asides = Vec::new();
+        let mut at = 0;
+        while at < self.0.len() {
+            let (end, aside) = self.passed(at);
+            if let Some(aside) = aside {
+                asides.push((at..end, aside));
+            }
+            at = end;
         }
-        at += length;
+        asides
     }
-    asides
-}
 
-/// How many bytes the string, the template, the pattern or the comment has that stands at `at`; one of code else.
-fn passed(text: &[u8], at: usize) -> (usize, Option<Aside>) {
-    let rest = text.get(at..).unwrap_or_default();
-    let to = |end: &[u8]| {
-        let after = rest.get(2..).unwrap_or_default();
-        let found = after.windows(end.len()).position(|part| part == end);
-        found.map_or(rest.len(), |found| 2 + found + end.len())
-    };
-    match rest {
-        [b'/', b'/', ..] => (to(b"\n"), Some(Aside::Other)),
-        [b'/', b'*', ..] => (to(b"*/"), Some(Aside::Other)),
-        [quote @ (b'"' | b'\''), ..] => (quoted(rest, *quote), Some(Aside::Words)),
-        [b'`', ..] => (template(text, at) - at, Some(Aside::Words)),
-        [b'/', ..] if begins_pattern(text.get(..at).unwrap_or_default()) => (quoted(rest, b'/'), Some(Aside::Other)),
-        _ => (1, None),
+    fn from(&self, at: usize) -> &[u8] {
+        self.0.get(at..).unwrap_or_default()
     }
-}
 
-/// How long the string or the pattern is that `rest` begins with, which ends at `quote` or with its line. A `/` in the
-/// square brackets of a pattern ends none.
-fn quoted(rest: &[u8], quote: u8) -> usize {
-    let mut at = 1;
-    let mut within = false;
-    while let Some(byte) = rest.get(at) {
-        match byte {
-            b'\\' => at += 1,
-            b'\n' => return at,
-            b'[' if quote == b'/' => within = true,
-            b']' => within = false,
-            byte if *byte == quote && !within => return at + 1,
-            _ => {}
+    /// Where the string, the template, the pattern or the comment ends that stands at `at`; the next byte for code.
+    fn passed(&self, at: usize) -> (usize, Option<Aside>) {
+        match self.from(at) {
+            [b'/', b'/', ..] => (self.after(at + 2, b"\n"), Some(Aside::Other)),
+            [b'/', b'*', ..] => (self.after(at + 2, b"*/"), Some(Aside::Other)),
+            [quote @ (b'"' | b'\''), ..] => (self.quoted(at, *quote), Some(Aside::Words)),
+            [b'`', ..] => (self.template(at), Some(Aside::Words)),
+            [b'/', ..] if self.begins_pattern(at) => (self.quoted(at, b'/'), Some(Aside::Other)),
+            _ => (at + 1, None),
         }
-        at += 1;
     }
-    rest.len()
-}
 
-/// Where the template that begins at `at` ends.
-fn template(text: &[u8], mut at: usize) -> usize {
-    at += 1;
-    while let Some(byte) = text.get(at) {
-        match byte {
-            b'\\' => at += 2,
-            b'`' => return at + 1,
-            b'$' if text.get(at + 1) == Some(&b'{') => {
-                let mut deep = 0;
-                at += 1;
-                while let Some(byte) = text.get(at) {
-                    deep += i32::from(*byte == b'{') - i32::from(*byte == b'}');
-                    at += passed(text, at).0;
-                    if deep == 0 {
-                        break;
+    /// Where the next `end` from `at` on is over.
+    fn after(&self, at: usize, end: &[u8]) -> usize {
+        let found = self.from(at).windows(end.len()).position(|part| part == end);
+        found.map_or(self.0.len(), |found| at + found + end.len())
+    }
+
+    /// Where the string or the pattern at `at` ends: at `quote`, or with its line. A `/` in the square brackets of a pattern
+    /// ends none.
+    fn quoted(&self, at: usize, quote: u8) -> usize {
+        let mut at = at + 1;
+        let mut within = false;
+        while let Some(byte) = self.0.get(at) {
+            match byte {
+                b'\\' => at += 1,
+                b'\n' => return at,
+                b'[' if quote == b'/' => within = true,
+                b']' => within = false,
+                byte if *byte == quote && !within => return at + 1,
+                _ => {}
+            }
+            at += 1;
+        }
+        self.0.len()
+    }
+
+    /// Where the template at `at` ends.
+    fn template(&self, at: usize) -> usize {
+        let mut at = at + 1;
+        while let Some(byte) = self.0.get(at) {
+            match byte {
+                b'\\' => at += 2,
+                b'`' => return at + 1,
+                b'$' if self.0.get(at + 1) == Some(&b'{') => {
+                    let mut deep = 0;
+                    at += 1;
+                    while let Some(byte) = self.0.get(at) {
+                        deep += i32::from(*byte == b'{') - i32::from(*byte == b'}');
+                        at = self.passed(at).0;
+                        if deep == 0 {
+                            break;
+                        }
                     }
                 }
+                _ => at += 1,
             }
-            _ => at += 1,
         }
+        self.0.len()
     }
-    text.len()
-}
 
-/// Whether a `/` after `before` begins a pattern: it divides after a value.
-fn begins_pattern(before: &[u8]) -> bool {
-    let before = before.trim_ascii_end();
-    before.last().is_none_or(|byte| b"(,=:[!&|?{};+>".contains(byte)) || before.ends_with(b"return")
+    /// Whether the `/` at `at` begins a pattern: it divides after a value.
+    fn begins_pattern(&self, at: usize) -> bool {
+        let before = self.0.get(..at).unwrap_or_default().trim_ascii_end();
+        before.last().is_none_or(|byte| b"(,=:[!&|?{};+>".contains(byte)) || before.ends_with(b"return")
+    }
 }

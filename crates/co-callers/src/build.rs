@@ -3,7 +3,7 @@
 use crate::commands::Commands;
 use crate::doors::{Door, Doors};
 use crate::index::{Call, How, Index, Item};
-use crate::page;
+use crate::page::Page;
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
 use crate::script;
@@ -444,7 +444,11 @@ impl<'c, 's> Items<'c, 's> {
             spoken: &spoken,
         };
         let mut doors = doors.all();
-        doors.extend(page::doors(&self, &spoken));
+        let page = Page {
+            items: &self,
+            spoken: &spoken,
+        };
+        doors.extend(page.doors());
         for Door {
             item,
             kind,

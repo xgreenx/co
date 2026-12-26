@@ -57,62 +57,76 @@ struct Heard<'s> {
     events: BTreeSet<&'s str>,
 }
 
-/// The entry points that the scripts among the code of `items` show; `spoken` is the text of the tests, without its blanks.
-pub(crate) fn doors(items: &Items<'_, '_>, spoken: &str) -> Vec<Door> {
-    let code = items.code;
-    let scripts: Vec<Script<'_, '_>> = code.documents.iter().filter_map(|one| Script::of(one, items)).collect();
-    let mut open = vec![Takes {
-        of: None,
-        argument: 1,
-        event: None,
-    }];
-    let mut known: BTreeSet<Takes<'_>> = open.iter().copied().collect();
-    let mut heard: BTreeMap<u32, Heard<'_>> = BTreeMap::new();
-    while let Some(takes) = open.pop() {
-        for script in &scripts {
-            for name in script.calls(takes, items) {
-                let Some(given) = script.given(name) else {
-                    continue;
-                };
-                let Some(listener) = given.get(takes.argument) else {
-                    continue;
-                };
-                let event = takes.event.or_else(|| script.string(given.first()?));
-                let Some(event) = event else { continue };
-                let words = script.words(&given, takes.argument);
-                let handed: Vec<Takes<'_>> = script
-                    .handed_on(listener)
-                    .into_iter()
-                    .filter_map(|parameter| script.takes(parameter, event))
-                    .collect();
-                if (handed.is_empty() || !words.is_empty())
-                    && let Some(item) = items.innermost(script.document.file, name.line)
-                {
-                    let heard = heard.entry(item).or_default();
-                    heard.events.insert(event);
-                    heard.words.extend(words);
+/// The scripts of a page.
+pub(crate) struct Page<'p, 'c, 's> {
+    /// The items, with who names each.
+    pub(crate) items: &'p Items<'c, 's>,
+    /// The text of the tests, without its blanks.
+    pub(crate) spoken: &'p str,
+}
+
+impl Page<'_, '_, '_> {
+    /// The entry points that they show.
+    pub(crate) fn doors(&self) -> Vec<Door> {
+        let code = self.items.code;
+        let scripts: Vec<Script<'_, '_>> = code
+            .documents
+            .iter()
+            .filter_map(|one| Script::of(one, self.items))
+            .collect();
+        let mut open = vec![Takes {
+            of: None,
+            argument: 1,
+            event: None,
+        }];
+        let mut known: BTreeSet<Takes<'_>> = open.iter().copied().collect();
+        let mut heard: BTreeMap<u32, Heard<'_>> = BTreeMap::new();
+        while let Some(takes) = open.pop() {
+            for script in &scripts {
+                for name in script.calls(takes, self.items) {
+                    let Some(given) = script.given(name) else {
+                        continue;
+                    };
+                    let Some(listener) = given.get(takes.argument) else {
+                        continue;
+                    };
+                    let event = takes.event.or_else(|| script.string(given.first()?));
+                    let Some(event) = event else { continue };
+                    let words = script.words(&given, takes.argument);
+                    let handed: Vec<Takes<'_>> = script
+                        .handed_on(listener)
+                        .into_iter()
+                        .filter_map(|parameter| script.takes(parameter, event))
+                        .collect();
+                    if (handed.is_empty() || !words.is_empty())
+                        && let Some(item) = self.items.innermost(script.document.file, name.line)
+                    {
+                        let heard = heard.entry(item).or_default();
+                        heard.events.insert(event);
+                        heard.words.extend(words);
+                    }
+                    open.extend(handed.into_iter().filter(|takes| known.insert(*takes)));
                 }
-                open.extend(handed.into_iter().filter(|takes| known.insert(*takes)));
             }
         }
+        let doors = heard.into_iter().filter_map(|(number, heard)| {
+            let item = self.items.items.get(number as usize)?;
+            let says = |words: &String| self.spoken.contains(&words.split_whitespace().collect::<String>());
+            (!item.test).then(|| Door {
+                item: number,
+                kind: heard.kind(),
+                name: heard.name(&item.name),
+                tested: heard.words.iter().any(says) || self.items.is_tested(number),
+            })
+        });
+        doors.collect()
     }
-    let doors = heard.into_iter().filter_map(|(number, heard)| {
-        let item = items.items.get(number as usize)?;
-        let says = |words: &String| spoken.contains(&words.split_whitespace().collect::<String>());
-        (!item.test).then(|| Door {
-            item: number,
-            kind: heard.kind(),
-            name: heard.name(&item.name),
-            tested: heard.words.iter().any(says) || items.is_tested(number),
-        })
-    });
-    doors.collect()
 }
 
 impl<'d, 's> Script<'d, 's> {
     fn of(document: &'d Document<'s>, items: &Items<'_, 's>) -> Option<Script<'d, 's>> {
         let text = script::is_script(document.file).then(|| items.code.texts.get(document.file))??;
-        let asides = script::asides(text);
+        let asides = script::Bytes(text.as_bytes()).asides();
         let mut script = Script {
             document,
             text,
