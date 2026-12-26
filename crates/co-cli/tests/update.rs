@@ -5112,3 +5112,16 @@ fn a_number_that_nobody_was_told_of_is_offered_at_the_next_call() {
     versions.drafts = false;
     assert_eq!(versions.end(), End::Newest);
 }
+
+/// A version before this one kept the day of its number alone. Break: refuse a record without a branch.
+#[test]
+fn a_number_s_record_without_its_branch_reads_and_the_next_number_comes() {
+    let mut versions = Versions::live_with("a.changed.md", true);
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    fs::create_dir_all(&folder).expect("the folder");
+    fs::write(folder.join("number.json"), r#"{"day":"2026-01-01"}"#).expect("the record");
+    versions.later = 1;
+
+    let cut = versions.end();
+    assert!(matches!(cut, End::Numbered(_)), "{cut:?}");
+}

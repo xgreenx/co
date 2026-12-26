@@ -45,8 +45,9 @@ pub(crate) const NUMBERED: [&str; 3] = [LOG, LOCKED, MANIFEST];
 struct Last {
     /// The day in UTC. It is kept before the number is cut, so that one that fails waits for the next day.
     day: Date,
-    /// The branch of its request.
-    branch: String,
+    /// The branch of its request; none in a record of an earlier version, which kept the day alone.
+    #[serde(default)]
+    branch: Option<String>,
 }
 
 /// The manifest's part that holds the number.
@@ -124,11 +125,11 @@ impl Way<'_> {
     /// The open request of the last number while it is a draft, as it was opened: the daemon makes it ready once it hears of
     /// it.
     fn untold(&self, stands: &Stands) -> Result<Option<Opened>, Refusal> {
-        let Some(last) = self.proofs().last_number()? else {
+        let Some(branch) = self.proofs().last_number()?.and_then(|last| last.branch) else {
             return Ok(None);
         };
         let github = self.update.github;
-        let open = github.open_pr(&stands.named.repo, &last.branch).map_err(Refusal::of)?;
+        let open = github.open_pr(&stands.named.repo, &branch).map_err(Refusal::of)?;
         let Some(open) = open else {
             return Ok(None);
         };
@@ -203,7 +204,7 @@ impl Way<'_> {
     fn cut(&self, number: &Number) -> Result<Opened, Refusal> {
         self.proofs().keep_number(&Last {
             day: number.day,
-            branch: number.branch(),
+            branch: Some(number.branch()),
         })?;
         let checkout = self.folder().join(CHECKOUT);
         self.leave(&checkout)?;

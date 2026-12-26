@@ -284,7 +284,7 @@ impl<G: GitHub> Watched<'_, G> {
     /// where the repository has no such workflow.
     fn passed(&self, event: &str, branch: Option<&str>) -> Result<Option<Vec<WorkflowRun>>, GitHubError> {
         let mut runs = match self.duty.github.runs(self.repo, WORKFLOW, event, branch) {
-            Err(error @ GitHubError::Failed { .. }) if error.answered() => {
+            Err(error @ (GitHubError::Failed { .. } | GitHubError::Refused { .. })) if error.answered() => {
                 tracing::info!(repo = %self.repo, %error, "no workflow makes an index of callers");
                 return Ok(None);
             }
