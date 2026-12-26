@@ -38,6 +38,10 @@ pub struct LinkArgs {
     /// row there without it. The link takes it for you.
     #[arg(long)]
     row: Vec<String>,
+    /// The merged request that this one repairs, whoever wrote it: it is then for the rows of that one, ended or not, and
+    /// needs no row of yours. Work beyond the repair takes a row of its own.
+    #[arg(long, value_name = "MERGED", conflicts_with = "row")]
+    mends: Option<PullRequestRef>,
     /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
     #[arg(long)]
     answers: Option<BodyFile>,
@@ -62,6 +66,7 @@ impl Command for LinkArgs {
             head,
             branch,
             row,
+            mends,
             answers,
             all,
         } = self;
@@ -79,14 +84,18 @@ impl Command for LinkArgs {
             .map_err(|e| Refusal::new(format!("--answers {e}")))?;
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
-        let co = &mut place.judging(place.store(&checked)?, &github)?;
+        let co = &mut place.judging(place.store(&checked)?)?;
         let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
+        let mended = mends.map(|merged| co.mended(&id, &merged)).transpose()?;
         let linking = co.may_link(id.as_str(), &url)?;
         if linking == Linking::Again {
             post.out
                 .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
-            post.rows_of(co, &id, &url, rows)?;
+            match &mended {
+                Some(mended) => post.mends(co, &id, &url, mended)?,
+                None => post.rows_of(co, &id, &url, rows)?,
+            }
             if answers.is_some() || co.asks_authors()? {
                 let sha = github.pull_request(Some(&url.to_string()), None, &cwd)?.head_sha;
                 let at = AskedAt {
@@ -134,7 +143,10 @@ impl Command for LinkArgs {
             let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
             post.routed(task, &url, linker)?;
         }
-        post.rows_of(co, &id, &url, rows)?;
+        match &mended {
+            Some(mended) => post.mends(co, &id, &url, mended)?,
+            None => post.rows_of(co, &id, &url, rows)?,
+        }
         let author = co.session.id.clone();
         post.last_row(co, &id, &author, &[]);
         if let Linking::Corrects(before) = linking {

@@ -1,7 +1,7 @@
 //! `co next`: a member's moves on open tasks as the owner watch reads them, the asks of its queue, its move PRs red at
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,6 +15,7 @@ use co_core::{
     Sha, StaffLimits, TaskId, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, app, ci_at};
+use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 use co_fixtures::settings::{configured, settings};
 use co_fixtures::staff::{fired, hired};
@@ -902,6 +903,70 @@ fn an_ask_after_a_look_asks_github_nothing() {
     let queue = queues.serve(()).expect("the queue");
     assert_eq!(queue, Queued::default(), "nothing waits, and nothing is untold or old");
     assert!(github.asked.lock().expect("the reads").is_empty());
+}
+
+/// Before the first look one line says how many requests are untold. Each that GitHub does not tell of then has a line of
+/// its own, once, and one line says that all are told.
+///
+/// Breaks: log a request at each ask for a member's moves; or at each look; or leave out one that a look leaves untold.
+#[test]
+fn a_request_that_github_did_not_tell_of_is_logged_once() {
+    let desk = Desk::open();
+    desk.at_merge();
+    desk.self_review(MERGED);
+    let cache = TempDir::new().expect("a folder");
+    let standings = Arc::new(OpenRequests::of(room(cache.path())));
+    let look = |parents_fail: bool| {
+        // The parents come with the ends of all requests, and by a question of their own where those fail.
+        let failing = parents_fail.then_some(Batch::Tips).into_iter().collect();
+        let mut github = FakeGitHub {
+            failing,
+            parents_fail,
+            parents_of: BTreeMap::from([(MERGED.to_owned(), vec![HEAD.to_owned()])]),
+            compare_any: Some(Compare {
+                files: Vec::new(),
+                merge_base: String::new(),
+            }),
+            ..github(ci(MERGED, RollupState::Success, &[]))
+        };
+        github.add(URL, MERGED, &["src/lib.rs"]);
+        let github = Arc::new(github);
+        let reading = github.clone();
+        let known = TempDir::new().expect("a folder");
+        let looks = RequestSources {
+            store: Arc::clone(desk.folder.shared().reading()),
+            settings: configured(desk.config.clone(), StaffLimits::default()),
+            github: github.clone(),
+            carry: Arc::new(KeptCarry::new(github, Known::new(known.path()), Carry::monotonic())),
+            checks: Box::new(move |prs| reading.checks(prs)),
+        };
+        let ((), said) = Warnings::during(|| standings.look(&looks, &KeptFiles::default()).expect("a look"));
+        let said = said.lines().filter(|line| line.contains("co_watch::standings: "));
+        said.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let first = look(true);
+    let [starting, untold] = &first[..] else {
+        panic!("{first:?}")
+    };
+    assert!(
+        starting.contains("INFO") && starting.ends_with("until GitHub told it requests=1"),
+        "{starting}"
+    );
+    assert!(
+        untold.contains("WARN") && untold.ends_with(&format!("pr={URL}")),
+        "{untold}"
+    );
+    let told = standings.told();
+    let (next, said) = Warnings::during(|| desk.answer("developer", Some(&told)).expect("the moves"));
+    assert_eq!(next.unread[0].unknown, Unknown::Carry);
+    assert_eq!(said, "");
+    assert_eq!(look(true), Vec::<String>::new());
+    let all = look(false);
+    assert!(
+        all.len() == 1 && all[0].ends_with("GitHub told of each open request requests=1"),
+        "{all:?}"
+    );
+    assert_eq!(look(false), Vec::<String>::new());
 }
 
 /// Break: list a draft among what waits for a role.

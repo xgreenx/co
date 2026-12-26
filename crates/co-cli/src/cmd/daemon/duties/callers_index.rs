@@ -12,7 +12,7 @@ const TRACED: &str = "traced-mirrors";
 
 impl Starting<'_> {
     /// Starts [`CallersIndex`].
-    pub fn callers_index(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn callers_index(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             standings,

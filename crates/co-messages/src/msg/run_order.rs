@@ -12,13 +12,21 @@ use crate::send::Sending;
 use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
 use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
 
-/// The folder of the workflows, in which a start again looks for calls of another repository's.
-const WORKFLOWS: &str = ".github";
-/// Every file of the run's head, in which a start again looks for who started the attempt.
-const TREE: &str = ".";
-/// The name, in any case, of what tells who started a run's attempt, which a start again by another login changes:
-/// `github.triggering_actor` in a workflow, `GITHUB_TRIGGERING_ACTOR` in a script.
+/// The folder of the workflows, in which a start again looks for calls of another repository's workflows.
+const WORKFLOWS: &[&str] = &[".github"];
+/// The workflows and every action of the head, wherever a workflow takes it from, in which a start again looks for
+/// GitHub's expressions that name who started the run.
+const EXPRESSIONS: &[&str] = &[".github", ":(glob)**/*.yml", ":(glob)**/*.yaml"];
+/// Every file of the run's head, in which a start again looks for the variable that names who started the run.
+const TREE: &[&str] = &["."];
+/// The field of GitHub's context that names who started a run's attempt, which a start again by another login changes.
 const STARTER: &str = "triggering_actor";
+/// The variable that gives a step's script the same name. It stands here in two pieces, so that this repository's own
+/// files name it nowhere and its runs start again.
+const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
+/// The whole of GitHub's context handed on as JSON, from which a script reads the same name, as `git grep -i -E`
+/// matches it.
+const WHOLE_CONTEXT: &str = r"tojson[[:space:]]*\([[:space:]]*github[[:space:]]*\)";
 /// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
 const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
@@ -36,6 +44,8 @@ pub struct RunOrders {
     pub acts: Arc<Acts>,
     /// The workflows that deploy, by repository and file name, whose runs no order touches.
     pub deploys: BTreeSet<(Repo, String)>,
+    /// The repositories where a stop ends a run, as the company names them.
+    pub stops: BTreeSet<Repo>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
     /// The copies of the repositories, in which a start again reads the workflows at the run's head.
@@ -111,13 +121,20 @@ impl RunOrders {
         }
     }
 
-    /// Why a start again of `run` at `head` is refused: a file there names who started the attempt, which a start again
-    /// by another login changes, or a workflow calls one of another repository, whose text is not read; or the files
-    /// can't be read. A pull request's run takes its workflows from the merge with its base, whose own names go unseen.
+    /// Why a start again of `run` at `head` is refused: a workflow, action or script there names who started the run,
+    /// which a start again by another login changes, a workflow or action hands on the whole context, or a workflow calls
+    /// one of another repository, whose text is not read; or the files can't be read. A word search, so a script that builds the name
+    /// or asks GitHub's API for it passes. A pull request's run takes its workflows from the merge with its base, whose
+    /// own names go unseen.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {
-            let naming = copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER])?;
+            // Both in any case: expressions are read so, and so are a Windows runner's variables.
+            let named = ["-l", "-i", "-E", "-e", STARTER, "-e", WHOLE_CONTEXT];
+            let mut naming = copy.grep(head, EXPRESSIONS, &named)?;
+            naming.extend(copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER_VARIABLE])?);
+            naming.sort();
+            naming.dedup();
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
             Ok((naming, calls))
         });
@@ -127,7 +144,8 @@ impl RunOrders {
         };
         if !naming.is_empty() {
             return Some(format!(
-                "{} at {head} names {STARTER}, which a start again changes: its owner starts it",
+                "a workflow or script of {run} names who started the run, which a start again changes: {} at {head}; \
+                 its owner starts it",
                 naming.join(", ")
             ));
         }
@@ -193,6 +211,12 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
         if !matches!(doer, Doer::Account(_)) {
             return Err(Refusal::new(format!(
                 "{} merges by {doer}: an order acts by an account alone",
+                run.repo
+            )));
+        }
+        if order.does == OnRun::Stop && !self.stops.contains(&run.repo) {
+            return Err(Refusal::new(format!(
+                "a run of {} is stopped only where `stops` in runs.toml names its repository",
                 run.repo
             )));
         }

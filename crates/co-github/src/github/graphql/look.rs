@@ -3,7 +3,7 @@
 use co_core::Sha;
 use serde::Deserialize;
 
-use crate::github::graphql::{ActivityRaw, Fragment, MergeStateRaw, Nodes, Oid};
+use crate::github::graphql::{ActivityRaw, Fragment, MergeStateRaw, Newest, Nodes};
 use crate::github::pull_request::{Base, Look, Tips};
 
 /// One PR of `look.graphql`.
@@ -16,17 +16,6 @@ pub(crate) struct LookRaw {
     #[serde(rename = "baseRefOid")]
     base_tip: Sha,
     newest: Nodes<Newest>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Newest {
-    commit: NewestCommit,
-}
-
-#[derive(Debug, Deserialize)]
-struct NewestCommit {
-    oid: Sha,
-    parents: Nodes<Oid>,
 }
 
 impl Fragment for LookRaw {
@@ -46,19 +35,14 @@ impl Fragment for LookRaw {
 impl Look {
     /// From one PR of the Look fragment; None for a PR with no commit.
     pub(crate) fn of(raw: LookRaw) -> Option<Look> {
-        let newest = raw.newest.nodes.into_iter().next()?.commit;
         let base = Base {
             branch: raw.merge.base_ref_name.clone(),
             tip: raw.base_tip,
         };
         Some(Look {
+            tips: Tips::of(base, raw.newest)?,
             merge: raw.merge.into(),
             activity: raw.activity.into(),
-            tips: Tips {
-                base,
-                head: newest.oid,
-                parents: newest.parents.nodes.into_iter().map(|parent| parent.oid).collect(),
-            },
         })
     }
 }

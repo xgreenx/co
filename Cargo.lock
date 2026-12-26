@@ -585,7 +585,9 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
+ "co-growth",
  "co-store",
+ "co-sys",
  "indexmap",
  "jiff",
  "nix",
@@ -617,6 +619,15 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "yaml-rust2",
+]
+
+[[package]]
+name = "co-growth"
+version = "0.1.0"
+dependencies = [
+ "co-growth",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

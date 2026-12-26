@@ -7,7 +7,7 @@ use crate::cmd::daemon::spent::TallySpending;
 
 impl Starting<'_> {
     /// Starts [`Pace`], where the settings name the file of the accounts.
-    pub fn pace(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn pace(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, tally, ..
         } = self.common;

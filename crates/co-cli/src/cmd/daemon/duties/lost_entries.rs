@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`LostEntries`].
-    pub fn lost_entries(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn lost_entries(&mut self) -> Result<(), Refusal> {
         let Common { daemon, screens, .. } = self.common;
         let list = PageFile::path(&Build::at(daemon.main.join(BUILD)));
         self.start(LostEntries {

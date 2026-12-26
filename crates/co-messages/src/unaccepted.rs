@@ -40,7 +40,8 @@ impl Unaccepted {
         Ok(())
     }
 
-    fn of(error: &io::Error) -> Unaccepted {
+    /// What `error` says of the listener.
+    pub(crate) fn of(error: &io::Error) -> Unaccepted {
         match error.kind() {
             io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted => return Unaccepted::One,
             io::ErrorKind::OutOfMemory => return Unaccepted::ForNow,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
 use co_sys::Used;
 
-use super::{CURRENT, ReadStore, Store, StoreError, Write};
+use super::{CURRENT, ROTATE_AT, ReadStore, Store, StoreError, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
 use crate::plan::Plan;
@@ -78,19 +78,20 @@ impl Tasks for ReadStore {
         Ok(self.index()?.listing())
     }
 
-    /// The plan as the store keeps it, read again once its file changed.
+    /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
+    /// at once read it once.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
+        let mut kept = self.read_plans.lock().whole();
         // Looked at before the read: a write between the two makes the next ask read again.
         let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, plan)) = self.read_plans.lock().whole().get(task_id)
+        if let Some((at, plan)) = kept.get(task_id)
             && *at == stamp
         {
             return Ok(Arc::clone(plan));
         }
         let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
-        let kept = (stamp, Arc::clone(&plan));
-        self.read_plans.lock().whole().insert(task_id.to_owned(), kept);
+        kept.insert(task_id.to_owned(), (stamp, Arc::clone(&plan)));
         Ok(plan)
     }
 
@@ -173,6 +174,45 @@ impl Tasks for Write<'_> {
     /// Whether the store lists `path`, as its folder spells it and through no link, or this write adds to it.
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
         Ok(self.added(path).is_some() || self.store.listed(path)?)
+    }
+
+    /// The plan as the store keeps it; read through this write where it changed it.
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        let path = format!("{task_id}/{}", TaskFile::Plan);
+        match self.changed_paths().any(|changed| changed == path) {
+            true => Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()))),
+            false => self.store.plan(task_id),
+        }
+    }
+
+    /// The tasks as the store's index keeps them, looked up once for this write: nobody else writes while the lock
+    /// holds. Those that this write changes are read through it.
+    fn tasks(&self) -> Result<Listing, StoreError> {
+        let index = match self.index.get() {
+            Some(index) => index,
+            None => {
+                let read = self.store.index()?;
+                self.index.get_or_init(|| read)
+            }
+        };
+        let mut listing = index.listing();
+        let changed = self.changed_paths().filter_map(|path| path.split('/').next());
+        let own: BTreeSet<String> = changed.filter(|name| Task::is_id(name)).map(str::to_owned).collect();
+        listing.tasks.retain(|task| !own.contains(&task.id));
+        for id in own {
+            listing.broken.remove(&id);
+            match self.load(&id) {
+                Ok(task) => {
+                    let at = listing.tasks.partition_point(|other| other.id < task.id);
+                    listing.tasks.insert(at, Arc::new(task));
+                }
+                Err(LoadError::Store(error)) => return Err(error),
+                Err(error) => {
+                    listing.broken.insert(id, error.to_string());
+                }
+            }
+        }
+        Ok(listing)
     }
 }
 
@@ -308,6 +348,31 @@ impl Store {
         writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
         self.write(|write| write.advance(task_id, decide, writer))
+    }
+
+    /// The closed part that takes over `held`, what the task's log at `path` holds, once that passed [`ROTATE_AT`]: the
+    /// one a cut that never ended left, else the next free number. None for any other file.
+    pub(crate) fn closes(&self, path: &str, held: &[u8]) -> Result<Option<String>, StoreError> {
+        let Some((task_id, CURRENT)) = path.split_once('/') else {
+            return Ok(None);
+        };
+        if !Task::is_id(task_id) || held.len() <= ROTATE_AT || !held.ends_with(b"\n") {
+            return Ok(None);
+        }
+        let last = self.parts(task_id)?.pop();
+        if let Some(name) = &last {
+            let part = format!("{task_id}/{name}");
+            if self.disk(&part)?.is_some_and(|half| held.starts_with(&half)) {
+                return Ok(Some(part));
+            }
+        }
+        let number = last.and_then(|name| TaskFile::log_part(&name)).unwrap_or(0);
+        // A link or a folder holds its number too.
+        let free = |part: &String| fs::symlink_metadata(self.root.join(part)).is_err();
+        Ok((number..=u64::MAX)
+            .skip(1)
+            .map(|number| format!("{task_id}/{}", TaskFile::part_name(number)))
+            .find(free))
     }
 }
 

@@ -10,7 +10,7 @@ use crate::cmd::hook::repaired::ShellToml;
 
 impl Starting<'_> {
     /// Starts [`Checks`], where the settings name one.
-    pub fn checks(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn checks(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, docker_heard, ..
         } = self.common;

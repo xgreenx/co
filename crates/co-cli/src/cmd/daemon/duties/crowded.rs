@@ -5,7 +5,7 @@ use super::Starting;
 
 impl Starting<'_> {
     /// Starts [`Crowded`].
-    pub fn crowded(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn crowded(&mut self) -> Result<(), Refusal> {
         self.start(Crowded(self.common.crowd.clone()))
     }
 }

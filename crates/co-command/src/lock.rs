@@ -10,6 +10,7 @@ use std::iter;
 use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::time::SystemTime;
 
 use co_core::{Home, IfThere as _, Replace as _};
 use co_store::hooks::ReplaceAs as _;
@@ -295,6 +296,11 @@ pub enum Remark {
         /// Its real path.
         real: PathBuf,
     },
+}
+
+/// Something that the table closes and that can be read under the lock all the same, so that a person has to decide.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum Gap {
     /// A file in it has a second name, by which it reads under the lock too: the place is held, and that file is not.
     #[error("{place}: {} has a second name, by which it can still be read", file.display())]
     SecondName {
@@ -313,13 +319,6 @@ pub enum Remark {
     },
 }
 
-impl Remark {
-    /// Whether something the table closes can be read, so that a person has to decide.
-    pub fn open(&self) -> bool {
-        matches!(self, Remark::SecondName { .. } | Remark::LeadsOut { .. })
-    }
-}
-
 /// What a look through a place found.
 #[derive(Default)]
 struct Looked {
@@ -331,7 +330,7 @@ struct Looked {
 
 impl Looked {
     /// A look at everything at or below the real paths `roots`; a link to something in `held` does not lead out.
-    fn through(roots: &[PathBuf], held: &[PathBuf]) -> io::Result<Looked> {
+    fn through(roots: &[PathBuf], held: &[&Path]) -> io::Result<Looked> {
         let mut looked = Looked::default();
         let mut left = roots.to_vec();
         while let Some(path) = left.pop() {
@@ -361,46 +360,20 @@ impl Looked {
 
 impl Lock {
     /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
-    /// them. It looks at names, links and counts alone and opens no file.
+    /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
         let mut said = Vec::new();
-        let mut there = Vec::new();
+        let mut places = Vec::new();
         for place in self.places {
             let stands = place.stands(home)?;
             if stands.is_empty() {
                 said.push(Remark::Missing(place.clone()));
             }
-            there.push((place, stands));
-        }
-        let held: Vec<PathBuf> = there
-            .iter()
-            .flat_map(|(_, stands)| stands.iter().map(|(_, real)| real.clone()))
-            .collect();
-        let mut places = Vec::new();
-        let harmless = |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
-        for (place, stands) in there {
-            let roots: Vec<PathBuf> = stands.iter().map(|(_, real)| real.clone()).collect();
-            let looked = Looked::through(&roots, &held)?;
-            let second = looked.second.into_iter().filter(|file| !harmless(file));
-            said.extend(second.map(|file| Remark::SecondName {
-                place: place.clone(),
-                file,
-            }));
             let linked = stands.iter().filter(|(path, real)| path != real);
             said.extend(linked.map(|(_, real)| Remark::Linked {
                 place: place.clone(),
                 real: real.clone(),
             }));
-            said.extend(
-                looked
-                    .out
-                    .into_iter()
-                    .filter(|link| !harmless(link))
-                    .map(|link| Remark::LeadsOut {
-                        place: place.clone(),
-                        link,
-                    }),
-            );
             places.extend(place.real(home, &stands)?);
             places.push(place);
         }
@@ -414,6 +387,38 @@ impl Lock {
         }
         Ok((self, said))
     }
+
+    /// What of the table's places in `home` reads under the lock too, but for what the table calls harmless. It goes
+    /// through all there is in each, which takes seconds where they hold many files: it looks at names, links and counts
+    /// alone and opens no file.
+    pub fn gaps(&self, home: &Path) -> io::Result<Vec<Gap>> {
+        let mut there = Vec::new();
+        for place in &self.places {
+            let stands = place.stands(home)?.into_iter().map(|(_, real)| real);
+            there.push((place, stands.collect::<Vec<PathBuf>>()));
+        }
+        let held: Vec<&Path> = there
+            .iter()
+            .flat_map(|(_, roots)| roots)
+            .map(PathBuf::as_path)
+            .collect();
+        let harmless = |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
+        let mut gaps = Vec::new();
+        for (place, roots) in &there {
+            let looked = Looked::through(roots, &held)?;
+            let second = looked.second.into_iter().filter(|file| !harmless(file));
+            gaps.extend(second.map(|file| Gap::SecondName {
+                place: (*place).clone(),
+                file,
+            }));
+            let out = looked.out.into_iter().filter(|link| !harmless(link));
+            gaps.extend(out.map(|link| Gap::LeadsOut {
+                place: (*place).clone(),
+                link,
+            }));
+        }
+        Ok(gaps)
+    }
 }
 
 /// Why a lock that the table wants holds nobody.
@@ -425,6 +430,14 @@ pub enum Idle {
     /// The daemon has written no list of sessions.
     #[error("no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute")]
     Unlisted,
+}
+
+/// How the lock's switch stands, and when its profile was laid: it changes with each `co lock on` that puts the lock back
+/// and with each laying.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    off: bool,
+    laid: Option<SystemTime>,
 }
 
 /// The folder of the lock's files on this machine.
@@ -518,6 +531,20 @@ impl LockFolder {
         }
         fs::create_dir_all(&self.folder)?;
         path.replace_with(lines.as_bytes())
+    }
+
+    /// What was last done to the lock here.
+    pub fn turned(&self) -> io::Result<Turned> {
+        let laid = fs::metadata(self.folder.join("profile.sb")).if_there()?;
+        Ok(Turned {
+            off: self.folder.join("off").try_exists()?,
+            laid: laid.map(|profile| profile.modified()).transpose()?,
+        })
+    }
+
+    /// Where the lock's files stand.
+    pub fn path(&self) -> &Path {
+        &self.folder
     }
 
     /// Takes the lock off for every command from now on, or puts it back.

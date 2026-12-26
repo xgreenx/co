@@ -48,15 +48,17 @@ impl HeadFiles for HeadCheck<'_> {
         };
         let merged = self.found(&tree).map_err(unchecked)?;
         if merged.wrong().is_empty() {
-            return Ok(Files::Pass(None));
+            return Ok(Files::Clean(format!(
+                "`co settings check` passes at the merge with main {main}"
+            )));
         }
         let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
         let had = before.listed(before.wrong());
         let new = merged.beyond(&before);
         if new.is_empty() {
-            return Ok(Files::Pass(Some(format!(
+            return Ok(Files::Pass(format!(
                 "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
-            ))));
+            )));
         }
         let new = merged.listed(new);
         let had = match before.wrong().is_empty() {
@@ -71,8 +73,19 @@ impl HeadFiles for HeadCheck<'_> {
 }
 
 impl HeadCheck<'_> {
+    /// What `co settings check` finds in the tree of `to` that it does not find in that of `from`, a line each; none where
+    /// it finds nothing new.
+    pub(crate) fn new_between(&self, from: &str, to: &str) -> Result<Option<String>, String> {
+        let after = self.found(&format!("{to}^{{tree}}"))?;
+        if after.wrong().is_empty() {
+            return Ok(None);
+        }
+        let new = after.beyond(&self.found(&format!("{from}^{{tree}}"))?);
+        Ok((!new.is_empty()).then(|| after.listed(new)))
+    }
+
     /// Runs git with `words` in the main checkout, `index` its index where given: what it printed.
-    fn git(&self, words: &[&str], index: Option<&Path>) -> Result<String, String> {
+    pub(crate) fn git(&self, words: &[&str], index: Option<&Path>) -> Result<String, String> {
         let mut argv = vec!["git".to_owned(), "-C".to_owned(), self.checkout.display().to_string()];
         argv.extend(words.iter().map(|word| (*word).to_owned()));
         let mut env = self.env.clone();

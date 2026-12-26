@@ -13,6 +13,7 @@ use co_github::Part;
 #[cfg(target_os = "macos")]
 use co_messages::server::Peer;
 use co_messages::server::{Limits, Server, ServerError};
+use co_sys::Process;
 #[cfg(target_os = "macos")]
 use nix::sys::socket::audit_token_t;
 use serde::{Deserialize, Serialize};
@@ -270,6 +271,19 @@ fn requests_on_one_connection_are_answered_in_order_and_a_bad_one_is_refused_wit
     assert_eq!(client.reply(), Echoed::of("last"));
 }
 
+/// Break: close it without a word, so that the caller cannot know whether the daemon acted.
+#[test]
+fn a_connection_whose_peer_cannot_be_read_hears_why_and_is_closed() {
+    let (client, end) = UnixStream::pair().unwrap_or_else(|e| panic!("{e}"));
+    let server = Arc::clone(&Bench::of(Limits::DAEMON).server);
+    let old = io::Error::new(io::ErrorKind::Unsupported, "co needs a later kernel");
+    thread::spawn(move || server.turn_away(end, &old));
+    let mut client = Client::of(client);
+    client.ask(ECHO, "who am I");
+    assert!(client.refused("can't tell who calls: co needs a later kernel"));
+    assert!(client.closed());
+}
+
 #[test]
 fn a_line_past_the_limit_is_refused_and_the_connection_closed() {
     let limits = Limits {
@@ -414,6 +428,7 @@ fn a_served_socket_names_each_caller_by_its_process_and_closes_a_connection_past
     match first.reply() {
         Reply::Answer(echoed) => {
             assert_eq!(echoed.pid, pid, "the caller is this test's process");
+            assert_eq!(Some(echoed.pid_version), Process(pid).version(), "as it runs now");
             assert_eq!(echoed.ask, "held");
         }
         Reply::Refused(reason) => panic!("refused: {reason}"),

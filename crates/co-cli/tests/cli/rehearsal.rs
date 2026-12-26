@@ -1,12 +1,14 @@
 //! `co daemon --tasks <copy> --rehearse`: the watcher's duties over a copy of a store, which reach nothing outside it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use co_cli::cmd::daemon::Daemon;
@@ -15,10 +17,13 @@ use co_command::ghapp::Scope;
 use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
 use co_core::daemon::{Caller, Handler as _, Reply, Restart, Route as _};
 use co_core::{Build, Home, Refusal};
+use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
 use co_fixtures::store::GitStore;
+use co_fixtures::tasks::{TaskFolder, session, step};
 use co_github::GitHub as _;
 use co_messages::answer::{Asking, Identify};
-use co_sys::Process;
+use co_store::task::Step;
+use co_sys::{Process, Used};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -217,4 +222,123 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
 
     assert!(ran, "the run watch kept no record within {DEADLINE:?}");
     assert_eq!(fs::read_to_string(&called).unwrap_or_default(), "");
+}
+
+/// Names the test's daemon child that logs what each turn asked for.
+const COSTS: &str = "rehearsal::a_start_reads_no_plan_more_often_than_its_line_says";
+
+/// What the first turn of each duty of a daemon over `size` tasks asks for, by the duty's name.
+fn first_turns(size: usize) -> BTreeMap<String, Used> {
+    let lab = Lab::open();
+    let tasks = TaskFolder::open();
+    let manager = session("local_manager");
+    for _ in 0..size {
+        let task = tasks.create("A page", &manager);
+        let step = step(Step::Execution, "");
+        tasks.append(&task.id, &manager, step, None).expect("a write");
+    }
+    copy(tasks.root(), lab.copy.root());
+    lab.copy.git(&["add", "."]);
+    lab.copy.git(&["commit", "-q", "-m", "The tasks"]);
+    let mut serving = Command::new(env::current_exe().expect("this program"))
+        .args(["--exact", COSTS, "--nocapture"])
+        .env(BUILD, lab.build().path())
+        .env(HOME, lab.home.path())
+        .env(TASKS, lab.copy.root())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("a daemon");
+    let out = BufReader::new(serving.stdout.take().expect("its output"));
+    let (mut started, mut turned) = (BTreeSet::new(), BTreeMap::new());
+    for line in out.lines().map_while(Result::ok) {
+        if let Some((_, text)) = line.split_once(" duties: one starts duty=") {
+            started.insert(text.to_owned());
+        } else if let Some((_, text)) = line.split_once(" duties: what a turn asked of the system duty=") {
+            let (duty, counts) = text.split_once(" programs=").expect("the counts");
+            turned.entry(duty.to_owned()).or_insert_with(|| used(counts));
+        }
+        // The duty that tells of those that did not start is the last to start.
+        if started.contains("\"starts\"") && started.len() == turned.len() {
+            break;
+        }
+    }
+    serving.kill().expect("the daemon stops");
+    serving.wait().expect("its end");
+    assert_eq!(
+        started.len(),
+        turned.len(),
+        "the daemon ended before each duty had its turn"
+    );
+    let named = turned
+        .into_iter()
+        .map(|(duty, used)| (duty.trim_matches('"').to_owned(), used));
+    named.collect()
+}
+
+/// What `turns` ask for together, of the system alone: a rehearsal asks GitHub for nothing.
+fn together(turns: &BTreeMap<String, Used>) -> Cost {
+    Cost {
+        calls: BTreeMap::new(),
+        used: turns.values().fold(Used::default(), |all, one| all + *one),
+    }
+}
+
+/// The duties that work on no task: what else they look at is the machine, the settings or a list of their own.
+const APART: [&str; 8] = [
+    "closed places",
+    "disk-space",
+    "github-calls",
+    "lost-page-entries",
+    "own-login",
+    "passed-keys",
+    "runs",
+    "starts",
+];
+
+/// The counts of a turn as its line in the log gives them, from the programs' number on.
+fn used(counts: &str) -> Used {
+    let counts: Vec<u64> = counts
+        .split(' ')
+        .map(|count| count.rsplit('=').next().unwrap_or(count).parse().expect("a count"))
+        .collect();
+    let [programs, files, bytes, looks] = counts[..] else {
+        panic!("four counts: {counts:?}")
+    };
+    Used {
+        programs,
+        files,
+        bytes,
+        looks,
+        ..Used::default()
+    }
+}
+
+/// Breaks: have a duty read each task's plan once more in its first turn; or one of [`APART`] read the tasks.
+#[test]
+fn a_start_reads_no_plan_more_often_than_its_line_says() {
+    if let (Some(build), Some(home), Some(tasks)) = (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS)) {
+        tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .init();
+        let daemon = Daemon::rehearsing(&Build::at(build), Home::at(home), tasks.into());
+        let started = daemon
+            .and_then(|daemon| daemon.start())
+            .expect("a rehearsal that serves");
+        let unwound = Unwound::hold().expect("the signals");
+        return started.serve(&unwound).expect("it serves until it is stopped");
+    }
+    let [few, many] = thread::scope(|scope| {
+        let runs = [FEW, MANY].map(|size| scope.spawn(move || first_turns(size)));
+        runs.map(|run| run.join().expect("a daemon's first turns"))
+    });
+    line("start").holds_first_costs(&together(&few), &together(&many));
+    // The first to ask reads what the duties share, a few files at each size.
+    for duty in APART {
+        let Used {
+            programs, files, looks, ..
+        } = many[duty];
+        let most = programs.max(files).max(looks);
+        assert!(most < MANY as u64, "{duty} asks {most} times over {MANY} tasks");
+    }
 }

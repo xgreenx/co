@@ -102,13 +102,14 @@ pub enum Unanswered {
 
 impl Refuses for Unanswered {}
 
-/// The process on the other end of the socket, from its audit token (`LOCAL_PEERTOKEN`). The daemon walks it to a
+/// The process on the other end of the socket, from the kernel's record of it: on macOS its audit token
+/// (`LOCAL_PEERTOKEN`), on Linux its handle (`SO_PEERPIDFD`). The daemon walks it to a
 /// session itself; a pid that exited or was reused since the connect refuses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Caller {
     /// The peer's pid.
     pub pid: i32,
-    /// The audit token's pid version, which changes when the pid is reused.
+    /// Its pid version, which changes when the pid is reused: the audit token's, or on Linux its start.
     pub pid_version: i32,
 }
 
