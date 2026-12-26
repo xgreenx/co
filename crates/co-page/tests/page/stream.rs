@@ -47,6 +47,7 @@ use co_messages::{
         Moved as Message,
         Moves,
         OpenAsk,
+        Start,
         TrafficRoute,
         Waits as Waiting,
     },
@@ -54,7 +55,9 @@ use co_messages::{
 };
 use co_page::{
     day::{
+        Ask as DayAsk,
         Day,
+        DayRoute,
         Did,
         Happened,
     },
@@ -1752,7 +1755,105 @@ fn messages_and_events_come_once_and_go_with_their_window() {
         messages: Vec::new(),
         more: false,
     }));
-    clock.set((at(10) + Lately::<Kept<TrafficRoute>>::WINDOW).into());
+    // Out of the window once its last second is over.
+    let out = at(10) + Lately::<Kept<TrafficRoute>>::WINDOW + Duration::from_secs(1);
+    clock.set(out.into());
     let left = Heard::from(page.each(Some(&first.held), &topics));
     assert_eq!(left.gone, [Key::Message(message(1))]);
+}
+
+/// The messages between members as `msg.traffic` keeps them: those at `since` or later.
+struct MessagesSince(Vec<Message>);
+
+impl Serves for MessagesSince {
+    type Route = TrafficRoute;
+    type Error = Refusal;
+
+    fn serve(&self, start: Start) -> Result<Moves, Refusal> {
+        let Start::MessagesSince(since) = start else {
+            return Err(Refusal::new("only the messages since a moment"));
+        };
+        let messages = self.0.iter().filter(|message| message.at >= since);
+        Ok(Moves {
+            asks: Vec::new(),
+            older: None,
+            messages: messages.cloned().collect(),
+            more: false,
+        })
+    }
+}
+
+/// The tasks' events as `page.day` keeps them: those at `since` or later.
+struct EventsSince(Vec<Happened>);
+
+impl Serves for EventsSince {
+    type Route = DayRoute;
+    type Error = Refusal;
+
+    fn serve(&self, ask: DayAsk) -> Result<Day, Refusal> {
+        let since = ask
+            .since
+            .ok_or_else(|| Refusal::new("only the events since a moment"))?;
+        let events = self.0.iter().filter(|event| event.at >= since);
+        Ok(Day {
+            events: events.cloned().collect(),
+            titles: Default::default(),
+            next: None,
+            unread: 0,
+        })
+    }
+}
+
+/// A window is due again once its oldest entry left the answer, which keeps it for the whole second at the window's end,
+/// since its moments are to the second. Breaks: be due at the oldest entry's moment and the window alone, so that the
+/// topic is worked out anew at each rest of that second.
+#[test]
+fn a_window_is_due_again_once_its_oldest_entry_left_the_answer() {
+    let clock = Hands::at(at(10).into());
+    let happened = Happened {
+        at: at(10),
+        task: "T-0001".parse().expect("a task"),
+        by: None,
+        did: Did::Created,
+    };
+    let lately = Lately {
+        messages: Arc::new(MessagesSince(vec![said(1, 10)])),
+        clock: Arc::new(clock.clone()),
+    };
+    let day = RecentDay {
+        days: Arc::new(EventsSince(vec![happened])),
+        clock: Arc::new(clock.clone()),
+    };
+    let windows: [(&dyn Source, Duration); 2] = [
+        (&lately, Lately::<MessagesSince>::WINDOW),
+        (&day, RecentDay::<EventsSince>::WINDOW),
+    ];
+    for (source, window) in windows {
+        clock.set(at(10).into());
+        let next = source.tell().expect("the window").next.expect("due again");
+        let edge = Timestamp::from(at(10) + window)
+            .checked_add(SignedDuration::from_millis(500))
+            .expect("a moment");
+        clock.set(edge);
+        let told = source.tell().expect("the window");
+        assert_eq!(
+            told.entries.len(),
+            2,
+            "the oldest stays: {:?}",
+            source.topic()
+        );
+        assert!(
+            Timestamp::from(next) > edge,
+            "{:?} is due at {next}",
+            source.topic()
+        );
+        clock.set(next.into());
+        let told = source.tell().expect("the window");
+        assert_eq!(
+            told.entries.len(),
+            1,
+            "the oldest left: {:?}",
+            source.topic()
+        );
+    }
 }

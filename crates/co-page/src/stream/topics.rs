@@ -350,6 +350,8 @@ impl Topical for SwitchesRoute {
 
 impl Topical for NotesRoute {
     const TOPIC: Topic = Topic::Notes;
+    /// A note's `shown` comes from the log of showings, which no part tells of: a new showing comes with the store's
+    /// next move.
     const PARTS: &'static [Part] = &[Part::Store];
     const MAIL: FromMail = FromMail::Nothing;
 
@@ -403,7 +405,8 @@ impl Topical for WishesRoute {
 
 impl Topical for RolesRoute {
     const TOPIC: Topic = Topic::Roles;
-    /// Who holds a role comes from the sessions.
+    /// Who holds a role comes from the sessions. A role's prompt comes from `main` and its effort from the settings, of
+    /// which no part tells: a change of them comes with the sessions' next move.
     const PARTS: &'static [Part] = &[Part::Staff];
     const MAIL: FromMail = FromMail::Nothing;
 
@@ -579,6 +582,10 @@ where
     }
 }
 
+/// How long the oldest entry of a window stays in the answer once the window passed it: `since` and the entries'
+/// moments are to the second, and an entry at `since` is in.
+const LAST_SECOND: Duration = Duration::from_secs(1);
+
 /// Tells [`Topic::Messages`]: the messages between members of the last [`Lately::WINDOW`], each once.
 pub struct Lately<M> {
     /// The handler of the messages between members.
@@ -609,7 +616,9 @@ where
         let since = At::from(self.clock.now()) - Self::WINDOW;
         let Moves { messages, more, .. } =
             self.messages.serve(Start::MessagesSince(since))?;
-        let next = messages.first().map(|oldest| oldest.at + Self::WINDOW);
+        let next = messages
+            .first()
+            .map(|oldest| oldest.at + Self::WINDOW + LAST_SECOND);
         let head = Entry::Messages(MessagesHead { more });
         let messages = messages
             .into_iter()
@@ -658,7 +667,9 @@ where
             task: None,
             since: Some(since),
         })?;
-        let again = events.first().map(|oldest| oldest.at + Self::WINDOW);
+        let again = events
+            .first()
+            .map(|oldest| oldest.at + Self::WINDOW + LAST_SECOND);
         let head = Entry::Day(DayHead {
             titles,
             more: next.is_some(),
