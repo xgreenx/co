@@ -362,7 +362,7 @@ fn a_line_of_the_working_tree_alone_lets_nothing_go() {
 #[test]
 fn a_look_without_settings_says_why_it_failed() {
     let page = Page::open("caches = 1", CACHE, 0);
-    page.ask(true);
+    page.looks.measure().expect("a look");
     let stands = page.settled();
     assert_eq!(stands.facts.looked_at, None);
     assert!(stands.facts.failed.expect("a reason").contains("disk.toml"));
@@ -406,7 +406,8 @@ fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
     let moves = page.room.moves(Part::Disk);
     let began = page.looks.free(&marks).expect("a run");
     assert!(page.room.moves(Part::Disk) > moves);
-    assert_eq!(page.ask(true).facts.freeing, Some(began));
+    page.looks.measure().expect("no look beside the run");
+    assert_eq!(page.ask().facts.freeing, Some(began));
     assert_eq!(page.looks.free(&marks).expect("the same run"), began);
 
     // One go for the thing it deletes, one for the look.

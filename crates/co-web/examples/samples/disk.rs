@@ -24,6 +24,7 @@ use co_fixtures::{
     AnySystem,
     github::Repo as _,
 };
+use co_messages::msg::press::routes::OwnersDisk as _;
 use co_page::disk::{
     DiskLooker,
     DiskLooks,
