@@ -34,15 +34,13 @@ use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
+use super::copies::CopyUse;
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
 use super::{BUILD, Daemon};
 use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
-
-/// The folder of the copy that tells what this program holds, in the daemon's state.
-const PROGRAMS: &str = "program-mirrors";
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
@@ -196,7 +194,7 @@ impl<'d> Common<'d> {
         let built = Provenance::here()
             .commit()
             .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
-                let copies = daemon.mirrors(PROGRAMS);
+                let copies = daemon.mirrors(CopyUse::Programs);
                 Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
             });
         Ok(Common {

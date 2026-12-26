@@ -11,7 +11,9 @@ use co_watch::duty::Records;
 use co_watch::next::{NextRoute, Nexts};
 
 use super::Handlers;
+use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::copies::CopyUse;
 use crate::cmd::daemon::fresh::Freshness;
 use crate::cmd::daemon::moving::Moving;
 use crate::cmd::daemon::news::News;
@@ -19,7 +21,6 @@ use crate::cmd::daemon::own_runs::OwnRuns;
 use crate::cmd::daemon::pieces::Pieces;
 use crate::cmd::daemon::rests::Rests;
 use crate::cmd::daemon::states::States;
-use crate::cmd::daemon::{Daemon, MIRRORS};
 
 impl Common<'_> {
     /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
@@ -85,7 +86,7 @@ impl Common<'_> {
         };
         let givens = Givens {
             records: Records::of(home, id),
-            mirrors: self.daemon.mirrors(MIRRORS),
+            mirrors: self.daemon.mirrors(CopyUse::Conflicts),
         };
         let tokens = self.daemon.tokens(identify.clone());
         vec![
