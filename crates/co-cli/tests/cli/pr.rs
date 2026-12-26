@@ -579,6 +579,29 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
+/// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
+#[test]
+fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.txt", "one\n");
+    let head = checkout.commit("a.txt", "two\n");
+    case.gh(&head, &base);
+    let gh = case.tools.path().join("gh");
+    gh.login_closes(case.home.path()).expect("it closes");
+    let clone = checkout.path().display().to_string();
+    let calls: [(&str, &[&str]); 4] = [
+        ("developer", &["pr", "link", &case.task, NEW]),
+        ("developer", &["pr", "state", NEW]),
+        ("peer", &["pr", "diff", NEW, "--clone", &clone]),
+        ("peer", &["verdict", &case.task, NEW, "approve", "--sha", &head]),
+    ];
+    for (key, call) in calls {
+        let ran = case.co(key, call, &checkout.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{call:?}: {}", ran.out);
+    }
+}
+
 /// Breaks: hand a reviewer the change alone; or refuse the change where the plan does not read.
 #[test]
 fn a_reviewer_s_diff_starts_with_what_it_is_for_and_prints_without_it_too() {
@@ -1182,6 +1205,19 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: start the gh that edits or closes a request without the empty settings.
+#[test]
+fn a_join_ends_the_own_request_while_gh_s_login_is_closed() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let gh = joining.case.tools.path().join("gh");
+    gh.login_closes(joining.case.home.path()).expect("it closes");
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let calls = joining.case.gh_calls();
+    assert!(calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
 }
 
 /// Break: bring the row of a request alone, and the work of a branch without one is told of nowhere.

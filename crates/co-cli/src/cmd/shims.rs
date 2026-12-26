@@ -14,7 +14,7 @@ use co_command::ghapp::{AppConfig, Operation};
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::reads::{ANSWER, Answered, Read as OwnersRead, ReadRoute, Shown};
-use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim, ShimEnv as _};
+use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::daemon::ask;
 use co_core::{Acts, Build, Clock as _, Env, Home, Pid, Proc, Refusal, SystemClock};

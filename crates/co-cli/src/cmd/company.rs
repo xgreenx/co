@@ -39,7 +39,6 @@ use std::time::Duration;
 use clap::Subcommand;
 use co_command::ghapp::AppConfig;
 use co_command::ghapp::handed::ByDaemon;
-use co_command::shim::ShimEnv as _;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
 use co_github::{Carry, DaemonReads, Gh, Git, Lent, MainRow};

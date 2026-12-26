@@ -195,6 +195,16 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
     }
 }
 
+/// Break: start gh without the empty settings: it answers nothing, and the push goes.
+#[test]
+fn a_push_is_refused_while_gh_s_login_is_closed() {
+    let case = Case::new();
+    case.holds_but(&["Brakes"]);
+    case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
+    let refused = case.refused("grace", &["push", "origin", "lights"]);
+    assert!(refused.contains("nothing was sent"), "{refused}");
+}
+
 /// Break: answer none for a stop of every row.
 #[test]
 fn a_push_under_a_stop_of_all_work_is_refused() {

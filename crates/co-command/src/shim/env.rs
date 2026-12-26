@@ -1,9 +1,6 @@
 //! The environment the shim runs gh with.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::File;
-use std::io::ErrorKind;
-use std::path::Path;
 
 use co_core::Env;
 
@@ -27,10 +24,6 @@ const GH_SPAWNS: [&str; 11] = [
 /// The variable the shim counts its own nesting in: each gh it runs sees one more.
 pub const NESTED: &str = "CO_GH_SHIM_NESTED";
 
-/// A folder without settings, for a gh that may not open the owner's: it ends at a `hosts.yml` that it cannot read, with a
-/// token in its environment too.
-const NO_SETTINGS: &str = "/var/empty";
-
 /// The settings that leave gh nothing to hand a token to.
 const GH_INERT: [(&str, &str); 4] = [
     ("GH_PAGER", "cat"),
@@ -44,9 +37,6 @@ pub trait ShimEnv: Sized {
     /// gh's environment for a member's write: the App's token, or none so gh uses the owner's login, nothing gh would
     /// hand it to, and the shim's nesting one deeper.
     fn for_gh(self, token: Option<&str>) -> Env;
-
-    /// Whether the owner's login, in the home this environment names, is closed to this process.
-    fn login_closed(&self) -> bool;
 
     /// How many shims run this one inside them: a shell alias or an extension runs gh again under the shim.
     fn nested(&self) -> u32;
@@ -62,22 +52,13 @@ impl ShimEnv for Env {
         self.0
             .retain(|name, _| !GH_SPAWNS.iter().any(|n| name == OsStr::new(n)));
         self.0.extend(inert());
-        if self.login_closed() {
-            self.0.insert("GH_CONFIG_DIR".into(), NO_SETTINGS.into());
-        }
+        self = self.past_closed_login();
         self.0
             .insert(OsString::from(NESTED), OsString::from(nested.to_string()));
         match token {
             Some(token) => self.with_token(token),
             None => self,
         }
-    }
-
-    fn login_closed(&self) -> bool {
-        let login = self
-            .set("HOME")
-            .map(|home| Path::new(&home).join(".config/gh/hosts.yml"));
-        login.is_some_and(|login| File::open(login).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied))
     }
 
     fn nested(&self) -> u32 {

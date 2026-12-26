@@ -30,6 +30,15 @@ impl Tool {
         }
     }
 
+    /// The gh at this path, which starts where the user's login is closed too.
+    pub(crate) fn gh(program: impl Into<PathBuf>) -> Tool {
+        let gh = Tool::new(program);
+        Tool {
+            env: gh.env.past_closed_login(),
+            ..gh
+        }
+    }
+
     /// git under the settings of the repository it runs in alone ([`Env::own_git`]).
     pub(crate) fn own_git() -> Tool {
         let git = Tool::new("git");

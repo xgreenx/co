@@ -81,7 +81,7 @@ impl Gh {
     pub fn new(gh: impl Into<PathBuf>) -> Self {
         Self {
             api: Api {
-                tool: Tool::new(gh),
+                tool: Tool::gh(gh),
                 pauses: Pauses::default(),
                 counts: Counts::default(),
                 tokens: None,
