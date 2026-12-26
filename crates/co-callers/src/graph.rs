@@ -74,7 +74,7 @@ impl<'i> Graph<'i> {
         let mut touched = Touched::new();
         for (number, item) in (0..).zip(&index.items) {
             let file = item.at.file.as_str();
-            if change.0.contains_key(file) || moves.0.contains_key(file) {
+            if change.files.contains_key(file) || moves.files.contains_key(file) {
                 touched.entry(&item.at.file).or_default().push((number, item));
             }
         }
@@ -150,7 +150,7 @@ impl<'i> Graph<'i> {
     /// Whether the change adds the item: all its lines are new ones.
     pub(crate) fn is_new(&self, number: u32) -> bool {
         let (place, body) = (self.place(number), self.body(number));
-        let hunks = self.change.0.get(place.file.as_str());
+        let hunks = self.change.files.get(place.file.as_str());
         self.fresh.contains(&number)
             || self.item(number).is_some()
                 && hunks.is_some_and(|hunks| {
@@ -202,7 +202,7 @@ impl<'i> Graph<'i> {
 
     /// Where the line `line` of `file` in the index stands at the head.
     fn line(&self, file: &str, line: u32) -> u32 {
-        self.moves.0.get(file).map_or(line, |hunks| hunks.moved(line))
+        self.moves.files.get(file).map_or(line, |hunks| hunks.moved(line))
     }
 
     /// What the item is to a person or a program, and whether a test starts there.
@@ -231,7 +231,7 @@ impl<'i> Graph<'i> {
                 };
                 // It is said by the trait's own function, wherever that stands.
                 if call.how == How::Trait
-                    && (self.places.contains_key(&call.by) || !self.moves.0.contains_key(by.at.file.as_str()))
+                    && (self.places.contains_key(&call.by) || !self.moves.files.contains_key(by.at.file.as_str()))
                 {
                     let line = self.place(call.by).line;
                     callers.names.push(Names {
@@ -244,7 +244,7 @@ impl<'i> Graph<'i> {
                 match self.call_line(item, call.line, &by.at.file) {
                     // The call may have moved to another function with the lines around it.
                     Some(line) => {
-                        let differs = self.moves.0.contains_key(by.at.file.as_str());
+                        let differs = self.moves.files.contains_key(by.at.file.as_str());
                         let holds = differs.then(|| self.innermost(&by.at.file, line)).flatten();
                         callers.names.push(Names {
                             by: holds.unwrap_or(call.by),
@@ -259,13 +259,15 @@ impl<'i> Graph<'i> {
         }
         // After those that the index is sure of: a caller named twice counts by the first.
         callers.names.extend(self.calls.get(&number).into_iter().flatten());
+        let Callers { names, gone } = &mut callers;
+        gone.retain(|by| !names.iter().any(|name| name.by == *by));
         callers
     }
 
     /// Where the call of `item` on the line `line` of `file` stands at the head; none where it is gone. A line that never
     /// named it, as `.into()` names no `from`, says nothing of that.
     fn call_line(&self, item: &Item, line: u32, file: &str) -> Option<u32> {
-        let Some(hunks) = self.moves.0.get(file) else {
+        let Some(hunks) = self.moves.files.get(file) else {
             return Some(line);
         };
         if hunks.gone {
@@ -287,9 +289,12 @@ impl<'i> Graph<'i> {
 
     /// Whether the change itself takes out the line `line` of `file`.
     fn takes_out(&self, file: &str, line: u32) -> bool {
-        let hunks = self.change.0.get(file);
+        if self.change.gone.contains(file) {
+            return true;
+        }
+        let hunks = self.change.files.get(file);
         let hunk = hunks.and_then(|hunks| hunks.parts.iter().find(|hunk| hunk.old.contains(&line)));
-        // Of another change's lines it holds no text. A file that is gone may be gone by either.
+        // Of another change's lines it holds no text.
         hunk.is_some_and(|hunk| !hunk.removed.is_empty())
     }
 
@@ -336,7 +341,7 @@ impl<'i> Graph<'i> {
         }
         for (file, definitions) in files {
             let new: BTreeSet<u32> = self.new_lines(file).map(|(line, _)| line).collect();
-            let own = own.0.get(file).map_or(&[][..], |hunks| &hunks.parts);
+            let own = own.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
             let is_own = |line: u32| own.iter().any(|hunk| hunk.new.contains(&line));
             for Definition { read, of } in definitions {
                 let line = read.at.line;
@@ -381,7 +386,7 @@ impl<'i> Graph<'i> {
     /// definition, as a macro makes one, what the index says of its lines.
     fn start(&mut self, touched: &Touched<'i>, own: &Change<'_>) {
         let mut starts = BTreeSet::new();
-        for (file, hunks) in &own.0 {
+        for (file, hunks) in &own.files {
             let code = |line: &u32| {
                 let text = self
                     .lines
@@ -409,7 +414,7 @@ impl<'i> Graph<'i> {
                 }
             }
         }
-        for (file, hunks) in &self.change.0 {
+        for (file, hunks) in &self.change.files {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             for hunk in hunks.parts.iter().filter(|hunk| hunk.changes_code()) {
                 for (number, item) in hunk.innermost(items) {
@@ -436,7 +441,7 @@ impl<'i> Graph<'i> {
     /// The lines of `file` that the index has not read, by their numbers at the head.
     fn new_lines(&self, file: &str) -> impl Iterator<Item = (u32, &'i str)> {
         let lines = self.lines.get(file).map_or(&[][..], Vec::as_slice);
-        let hunks = self.moves.0.get(file).map_or(&[][..], |hunks| &hunks.parts);
+        let hunks = self.moves.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
         let new = hunks.iter().flat_map(|hunk| hunk.new.clone());
         let new: Vec<(u32, &'i str)> = new
             .filter_map(|line| Some((line, *lines.get(line.checked_sub(1)? as usize)?)))
@@ -581,7 +586,7 @@ impl<'i> Graph<'i> {
             return vec![number];
         }
         let standing = self.standing.get(file).map_or(&[][..], Vec::as_slice);
-        let hunks = self.change.0.get(file).map_or(&[][..], |hunks| &hunks.parts);
+        let hunks = self.change.files.get(file).map_or(&[][..], |hunks| &hunks.parts);
         let Some(hunk) = hunks.iter().find(|hunk| hunk.new.contains(&line)) else {
             return Vec::new();
         };

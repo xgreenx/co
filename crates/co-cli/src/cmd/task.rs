@@ -442,8 +442,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
-            // A process each write starts, which waits on no one's queue.
-            TaskArgs::Publish => QueueCheck::Read,
+            TaskArgs::Publish => QueueCheck::Upkeep,
         }
     }
 
@@ -535,7 +534,7 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.reader()?),
+            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
         }
     }
 }
@@ -551,7 +550,7 @@ impl Heard {
     /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
     /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
     /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
-    fn publish(mut self, company: &Company<'_>, store: &ReadStore) -> Result<ExitCode, Refusal> {
+    fn publish(mut self, company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
         let daemon = company.daemon()?;
         let mut tell = |stall: Stall| {
             if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
@@ -572,12 +571,26 @@ impl Heard {
         Refusal::new(format!("co publish: {e}"))
     }
 
+    /// Leaves the statuses of `store`, which no push will: whoever publishes hears of the missing App, not of this.
+    fn left(company: &Company<'_>, store: &Store) {
+        let left = company.config().and_then(|config| {
+            let left = store.leave_unpushed_statuses(&config.routing);
+            left.map_err(|e| Heard::refused(&e))
+        });
+        if let Err(error) = left {
+            tracing::warn!(%error, "co publish: each status.md stays as it was");
+        }
+    }
+
     /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
-    fn publisher<'s>(&self, company: &Company<'_>, store: &'s ReadStore) -> Result<(Publisher<'s>, Kernel), Refusal> {
+    fn publisher<'s>(&self, company: &'s Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
-        let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, login, Origin::company(company.env()));
+        let login = AppLogin::of(&main, user.path()).map_err(|e| {
+            Heard::left(company, store);
+            Heard::refused(&e)
+        })?;
+        let publisher = Publisher::new(store, &company.config()?.routing, login, Origin::company(company.env()));
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)

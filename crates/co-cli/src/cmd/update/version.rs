@@ -270,6 +270,11 @@ impl Trials {
         toml::from_str(text).map_err(|e| Refusal::new(format!("{}: {e}", Trials::FILE)))
     }
 
+    /// The commands that try a version, each as a line.
+    fn commands(&self) -> Vec<String> {
+        self.trial.iter().map(|command| command.join(" ")).collect()
+    }
+
     /// Those in `build`; without the file nothing is tried and nothing looked at.
     pub fn of(build: &Build) -> Result<Trials, Refusal> {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
@@ -456,6 +461,16 @@ impl Way<'_> {
                     open.head_sha
                 );
                 return Err(why).at(Stage::Merge);
+            }
+            if args.by_itself && open.draft {
+                // As it was opened: the call that did ended before it told the daemon, which makes it ready.
+                out.print(format_args!("{request} is open and not offered yet\n"))?;
+                let trials = Trials::of(&Build::at(main.main.join(BUILT))).at(Stage::Request)?;
+                return Ok(End::Opened(Opened {
+                    pr: open.reference,
+                    head: open.head_sha,
+                    passed: trials.commands(),
+                }));
             }
             if args.by_itself {
                 out.print(format_args!("{request} waits to merge\n"))?;
@@ -687,7 +702,7 @@ impl Way<'_> {
         Ok(Opened {
             pr: request,
             head: tried,
-            passed: trials.trial.iter().map(|command| command.join(" ")).collect(),
+            passed: trials.commands(),
         })
     }
 

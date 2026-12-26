@@ -9,7 +9,7 @@ use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::{Attribute, Fields, Ident, ImplItem, Item, Meta, Pat, Path, Token, TraitItem, Type, UseTree};
+use syn::{Attribute, Ident, ImplItem, Item, Meta, Pat, Path, Token, TraitItem, Type, UseTree};
 
 use crate::texts::Texts;
 
@@ -47,6 +47,8 @@ pub(crate) struct Written {
     pub(crate) module: Vec<String>,
     /// Its parts.
     pub(crate) path: Vec<String>,
+    /// Whether it calls a macro.
+    pub(crate) called: bool,
     /// Where.
     pub(crate) at: Place,
 }
@@ -117,7 +119,7 @@ pub(crate) struct Source {
     pub(crate) derived: BTreeMap<String, Vec<String>>,
     /// The macros it calls between its items.
     pub(crate) made: Vec<Made>,
-    /// The files that do not parse, each with why.
+    /// The files that are not there or do not parse, each with why.
     pub(crate) unread: Vec<(String, String)>,
     /// The files it is made of.
     pub(crate) files: BTreeSet<String>,
@@ -231,6 +233,7 @@ impl Walk<'_> {
             self.source.written.push(Written {
                 module: self.module.clone(),
                 path,
+                called: false,
                 at: Place {
                     file: self.file.clone(),
                     line,
@@ -292,6 +295,7 @@ impl Walk<'_> {
                     self.source.written.push(Written {
                         module: self.module.clone(),
                         path: parts(&called.mac.path),
+                        called: true,
                         at: self.at(called.mac.path.span()),
                     });
                     // Its text may be items as they are, to which the macro adds something.
@@ -404,6 +408,7 @@ impl Walk<'_> {
                     module: self.module.clone(),
                     at: self.at(path.span()),
                     path: ["derive".to_owned()].into_iter().chain(parts(&path)).collect(),
+                    called: false,
                 });
             }
         }
@@ -467,14 +472,26 @@ impl Walk<'_> {
             return inner.items(items);
         }
         let told = module.attrs.iter().find_map(told_path);
-        let files = match told {
-            Some(told) => vec![below(folder(&self.file), &told)],
+        let files = match &told {
+            Some(told) => vec![below(folder(&self.file), told)],
             None => vec![format!("{own}.rs"), format!("{own}/mod.rs")],
         };
-        if let Some(file) = files.into_iter().find(|file| self.texts.contains_key(file)) {
-            inner.folder = own;
-            inner.file = file;
-            inner.file();
+        match files.iter().find(|file| self.texts.contains_key(*file)) {
+            Some(file) => {
+                // The modules in a file that is named so stand beside it.
+                inner.folder = match told {
+                    Some(_) => folder(file).to_owned(),
+                    None => own,
+                };
+                inner.file.clone_from(file);
+                inner.file();
+            }
+            None => {
+                let why = format!("no file is there for `mod {name}` in `{}`", self.file);
+                self.source
+                    .unread
+                    .extend(files.into_iter().next().map(|file| (file, why)));
+            }
         }
     }
 }
@@ -581,10 +598,6 @@ impl<'a> Visit<'a> for Paths {
 
     // The attributes of a field name nothing that runs.
     fn visit_attribute(&mut self, _: &'a Attribute) {}
-
-    fn visit_fields(&mut self, fields: &'a Fields) {
-        visit::visit_fields(self, fields);
-    }
 }
 
 /// The paths that stand as a pattern.

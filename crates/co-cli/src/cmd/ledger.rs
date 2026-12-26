@@ -458,13 +458,12 @@ impl Office<'_> {
             .filter_map(|folder| folder.parse().ok())
             .filter(|id: &TaskId| staffed.shows(id.as_str(), self.session))
             .collect();
-        let mut titles = BTreeMap::new();
-        for task in &tasks {
-            titles.insert(
-                task.clone(),
-                Unit::title(task.as_str(), &self.store.text(task.as_str(), TaskFile::Status)?),
-            );
-        }
+        // A task whose log does not read has none.
+        let titles: BTreeMap<&str, &str> = staffed
+            .tasks
+            .iter()
+            .map(|task| (task.id.as_str(), task.title.as_str()))
+            .collect();
         let mut units = match self.decisions_md.is_file() {
             true => Unit::of_decisions_md(
                 &fs::read_to_string(&self.decisions_md)
@@ -479,7 +478,7 @@ impl Office<'_> {
             for &file in names {
                 units.extend(Unit::of_file(
                     task,
-                    &titles[task],
+                    titles.get(task.as_str()).copied().unwrap_or_default(),
                     file,
                     &self.store.text(task.as_str(), file)?,
                 ));

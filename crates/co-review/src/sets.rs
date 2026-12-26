@@ -1,6 +1,7 @@
-//! What the author and each reviewer of a change are asked: the author about each of its calls to other services (`outside.toml`), and about the
-//! whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells), a reviewer about the whole by its
-//! role.
+//! What the author and each reviewer of a change are asked: the author about each of its calls to other services
+//! (`outside.toml`), and about the whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells), a
+//! reviewer about the whole by its role. Both are asked about what the change reaches: the author about ways without a
+//! test, a reviewer about traces.
 
 use std::collections::HashSet;
 
@@ -33,9 +34,25 @@ pub struct QuestionSets {
     /// The question that ends every review, whatever its role; none for no such question.
     #[serde(default)]
     closing: Option<SetQuestion>,
+    /// What is asked about each way up from the change to an entry point; none for nothing.
+    #[serde(default)]
+    ways: Option<WaysAsked>,
+    /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
+    #[serde(default)]
+    traces: Option<WaysAsked>,
     /// The sets.
     #[serde(default)]
     set: Vec<QuestionSet>,
+}
+
+/// What is asked about the ways from a change up to where a person or a program comes in.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WaysAsked {
+    /// About how many of them at most.
+    pub(crate) most: usize,
+    /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
+    pub(crate) question: SetQuestion,
 }
 
 /// How many questions are asked at one time.
@@ -186,7 +203,7 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lot or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the ways, of the traces, of the lot or of the closing question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -235,7 +252,7 @@ impl Questions {
     /// The settings that ask something.
     fn on(calls: Option<OutsideCalls>, sets: Option<QuestionSets>, scopes: Option<Scopes>) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
-        let sets = sets.filter(|sets| !sets.set.is_empty());
+        let sets = sets.filter(|sets| !sets.set.is_empty() || sets.ways.is_some() || sets.traces.is_some());
         (calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes })
     }
 
@@ -248,6 +265,16 @@ impl Questions {
     pub(crate) fn reads(&self, path: &str) -> bool {
         self.calls.as_ref().is_some_and(|calls| calls.reads(path))
             || self.scopes.as_ref().is_some_and(|scopes| scopes.reads(path))
+    }
+
+    /// What is asked about the ways up from a change.
+    pub(crate) fn ways(&self) -> Option<&WaysAsked> {
+        self.sets.as_ref()?.ways.as_ref()
+    }
+
+    /// What is asked about the traces of a change.
+    pub(crate) fn traces(&self) -> Option<&WaysAsked> {
+        self.sets.as_ref()?.traces.as_ref()
     }
 
     /// The lot that is on.
@@ -266,7 +293,8 @@ impl Questions {
             .iter()
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
-            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()));
+            .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
+            .chain(self.ways().map(|ways| &ways.question));
         of_calls
             .or_else(|| {
                 of_sets
@@ -290,9 +318,9 @@ impl Questions {
 
     /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
-        self.sets
-            .as_ref()
-            .is_some_and(|sets| sets.closing.is_some() || sets.set.iter().any(QuestionSet::asks_reviewers))
+        self.sets.as_ref().is_some_and(|sets| {
+            sets.closing.is_some() || sets.traces.is_some() || sets.set.iter().any(QuestionSet::asks_reviewers)
+        })
     }
 
     /// What a reviewer reads above the questions of its role.
@@ -416,7 +444,23 @@ impl QuestionSets {
                 question: closing.name.clone(),
             });
         }
-        let mut sets = HashSet::from([SetName::calls(), SetName::once_more(), SetName::closing()]);
+        for (set, asked) in [(SetName::ways(), &self.ways), (SetName::traces(), &self.traces)] {
+            if let Some(WaysAsked { question, .. }) = asked
+                && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
+            {
+                return Err(QuestionsError::Twice {
+                    set,
+                    question: question.name.clone(),
+                });
+            }
+        }
+        let mut sets = HashSet::from([
+            SetName::calls(),
+            SetName::once_more(),
+            SetName::closing(),
+            SetName::ways(),
+            SetName::traces(),
+        ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {
                 return Err(QuestionsError::SameSet(set.name.clone()));

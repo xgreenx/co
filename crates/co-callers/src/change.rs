@@ -1,6 +1,6 @@
 //! What a change does to the lines of each file, as `git diff -U0` writes it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -11,7 +11,12 @@ static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+)
 
 /// The files of a change, by their path at its head.
 #[derive(Debug, Default)]
-pub(crate) struct Change<'d>(pub(crate) BTreeMap<&'d str, Hunks<'d>>);
+pub(crate) struct Change<'d> {
+    /// What it does to each.
+    pub(crate) files: BTreeMap<&'d str, Hunks<'d>>,
+    /// Those that it takes away, where they are not among `files`.
+    pub(crate) gone: BTreeSet<&'d str>,
+}
 
 /// What a change does to one file, from its first line down.
 #[derive(Debug, Default)]
@@ -36,10 +41,11 @@ pub(crate) struct Hunk<'d> {
 }
 
 impl<'d> Change<'d> {
-    /// The change that `diff` writes, without the files that it takes away.
+    /// The change that `diff` writes, with the files that it takes away apart.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
         let mut change = Change::whole(diff);
-        change.0.retain(|_, hunks| !hunks.gone);
+        let gone = change.files.extract_if(.., |_, hunks| hunks.gone);
+        change.gone = gone.map(|(file, _)| file).collect();
         change
     }
 
@@ -78,7 +84,10 @@ impl<'d> Change<'d> {
                 }
             }
         }
-        Change(files)
+        Change {
+            files,
+            gone: BTreeSet::new(),
+        }
     }
 }
 

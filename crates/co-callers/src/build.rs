@@ -110,11 +110,10 @@ impl Index {
         index.gaps.extend(
             outside.map(|package| format!("The code of `{package}` was not read: it is no member of the workspace.")),
         );
-        if !compiled.tests {
-            index
-                .gaps
-                .push("The tests did not compile, so none of them was read.".to_owned());
-        }
+        let no_tests = compiled.no_tests.iter();
+        index
+            .gaps
+            .extend(no_tests.map(|why| format!("None of the tests was read: {why}.")));
         Ok(index)
     }
 
@@ -320,11 +319,14 @@ impl<'c, 's> Items<'c, 's> {
         self.code.symbols.get(self.symbols.get(item as usize)?)
     }
 
-    /// Notes that `by` calls `item`, once for each caller.
+    /// Notes that `by` calls `item`, once for each line: of two calls one may go.
     fn call(&mut self, item: u32, by: u32, line: u32, how: How) {
         if item != by
             && let Some(item) = self.items.get_mut(item as usize)
-            && !item.callers.iter().any(|known| known.by == by && known.how == how)
+            && !item
+                .callers
+                .iter()
+                .any(|known| (known.by, known.line, known.how) == (by, line, how))
         {
             item.callers.push(Call { by, line, how });
         }
