@@ -430,6 +430,7 @@ impl Reader {
             | Body::LookOpened(_)
             | Body::LookLater(_)
             | Body::LookTaken(_)
+            | Body::LookGiven(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::Titled(_)

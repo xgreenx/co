@@ -11,6 +11,7 @@ use co_core::{
     Found,
     Left,
     LookEnded,
+    LookGiven,
     LookLater,
     LookOpened,
     LookTaken,
@@ -19,6 +20,7 @@ use co_core::{
     PartEnd,
     PullRequestRef,
     Refusal,
+    SeenOnce,
     TEAM_LEAD,
     TaskId,
     WATCHER,
@@ -27,14 +29,20 @@ use co_store::{
     OwnerCell,
     Row,
     Waits,
-    roster::Roster,
+    order::Subtask,
+    roster::{
+        Member,
+        Roster,
+    },
     store::Write,
     task::{
         LastLook,
+        Looker,
         Task,
         Tasks as _,
     },
 };
+use jiff::Timestamp;
 
 use crate::{
     company::{
@@ -245,16 +253,29 @@ impl Company<'_> {
         })
     }
 
-    /// Notes that the look at the row that `named` gives waits `on` something that has not happened yet. Its holder keeps
-    /// it.
+    /// Notes that the look at the row that `named` gives waits `on` something that can be `seen` later, and frees its holder:
+    /// the watcher gives it to a member at rest then. Refused for a moment that passed.
     pub fn look_waits(
         &mut self,
         task_id: &TaskId,
         named: &str,
         on: &str,
+        seen: SeenOnce,
     ) -> Result<(Task, Row), CompanyError> {
         let on = Company::worded(on, "say what the look waits for.")?;
         self.clean(on)?;
+        match &seen {
+            SeenOnce::At(at) if Timestamp::from(*at) <= self.store.now() => {
+                return Err(Refusal::new(format!(
+                    "{at} has passed: look now, or say when it can be seen."
+                ))
+                .into());
+            }
+            SeenOnce::At(_) => {}
+            SeenOnce::Event(event) => {
+                self.clean(Company::worded(event, "say what has to happen.")?)?;
+            }
+        }
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
@@ -263,10 +284,68 @@ impl Company<'_> {
             let waits = LookWaits {
                 row: row.id().to_owned(),
                 on: on.to_owned(),
+                seen: Some(seen.clone()),
             };
             let task = self.append(write, task_id.as_str(), waits.into(), None)?;
             Ok((task, row))
         })
+    }
+
+    /// Gives the look at `row` to `member`, a member of the staff that never took the row, in place of `from`, who had it
+    /// until now; none where nobody had. Refused where that is no longer so.
+    pub fn give_look(
+        &mut self,
+        task_id: &TaskId,
+        row: &str,
+        member: &Member,
+        from: Option<&Looker>,
+    ) -> Result<(), CompanyError> {
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id.as_str())?;
+            let staff = self.staff()?;
+            let (row, look) = self.looked(write, task_id, &task, row)?;
+            let holder = look.holder.as_ref();
+            let holder = holder.filter(|one| staff.member(&one.name).is_some());
+            let built = task.built_by(&row, &member.session, &member.name);
+            if holder != from || built || staff.by_session(&member.session).is_none() {
+                return Err(Refusal::new(format!(
+                    "the look at row {} of {task_id} is no longer for {}.",
+                    row.id(),
+                    member.name
+                ))
+                .into());
+            }
+            let given = LookGiven {
+                row: row.id().to_owned(),
+                member: member.session.clone(),
+                name: member.name.clone(),
+            };
+            self.append(write, task_id.as_str(), given.into(), None)?;
+            Ok(())
+        })
+    }
+
+    /// Gives `member` of `staff` the first of the `free` looks, which nobody had a moment ago, that is for it; whether there
+    /// was one. None for a member with a row to work on or a look.
+    pub fn look_at_rest(
+        &mut self,
+        member: &Member,
+        staff: &Roster,
+        free: &[Subtask],
+    ) -> Result<bool, CompanyError> {
+        if self.members_now(staff)?.busy.contains_key(&member.session) {
+            return Ok(false);
+        }
+        // One that it built, or that somebody has by now, is refused.
+        Ok(free.iter().any(|Subtask { task, row }| {
+            let given = self.give_look(task, row, member, None);
+            given
+                .inspect_err(
+                    |why| tracing::debug!(%task, row, %why, "co-review: a look goes to another member"),
+                )
+                .is_ok()
+        }))
     }
 
     /// Ends the look at the row that `named` gives by what was `found`, in one write with the row: one that works is over

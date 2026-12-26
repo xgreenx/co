@@ -239,7 +239,8 @@ impl Hands {
             | Body::Unplaced(_)
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
-            | Body::LookOpened(_) => Hands::Daemon,
+            | Body::LookOpened(_)
+            | Body::LookGiven(_) => Hands::Daemon,
             // co writes the second with a step that it takes by itself.
             Body::Learned(_)
             | Body::LearnedOwed(_)

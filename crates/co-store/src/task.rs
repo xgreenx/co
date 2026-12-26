@@ -119,6 +119,7 @@ pub use last_look::{
     EndedLook,
     LastLook,
     Later,
+    LookWait,
     Looker,
     RowLook,
 };
@@ -856,6 +857,7 @@ impl Task {
             | Body::LookOpened(_)
             | Body::LookLater(_)
             | Body::LookTaken(_)
+            | Body::LookGiven(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::LastRows(_)

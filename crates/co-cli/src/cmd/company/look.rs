@@ -9,10 +9,12 @@ use clap::{
 use co_core::{
     Found,
     Refusal,
+    SeenOnce,
     TaskId,
 };
 use co_messages::queue::QueueCheck;
 use co_review::last_look::Settled;
+use jiff::Timestamp;
 
 use super::Post;
 use crate::{
@@ -42,8 +44,9 @@ enum What {
     Fails(Saying),
     /// More is to come in a row that you built: nobody looks at what is merged before the next merge.
     Later(Saying),
-    /// What there is to see has not happened yet: you keep the look.
-    Waits(Saying),
+    /// What there is to see has not happened yet: you are free of the look, and somebody at rest gets it once it can be
+    /// seen, after a day where that is an event.
+    Waits(Waiting),
 }
 
 /// The row a look is at.
@@ -65,14 +68,42 @@ struct Saying {
     said: String,
 }
 
+/// What a look waits for, and when that can be seen.
+#[derive(Debug, Args)]
+struct Waiting {
+    #[command(flatten)]
+    saying: Saying,
+    /// When it can be seen: `2026-12-26T20:00Z`.
+    #[arg(long, value_name = "TIME", conflicts_with = "event")]
+    at: Option<Timestamp>,
+    /// What has to happen first, where nobody knows the hour.
+    #[arg(long, value_name = "WHAT")]
+    event: Option<String>,
+}
+
+impl Waiting {
+    /// When it can be seen; refused with the command where nothing says so.
+    fn seen(&self) -> Result<SeenOnce, Refusal> {
+        match (self.at, &self.event) {
+            (Some(at), _) => Ok(SeenOnce::At(at.into())),
+            (None, Some(event)) => Ok(SeenOnce::Event(event.clone())),
+            (None, None) => {
+                let LookedRow { id, row } = &self.saying.at;
+                Err(Refusal::new(format!(
+                    "say when it can be seen: `co look waits {id} {row} \"<for what>\" --at <time>`, or `--event \"<what \
+                     has to happen>\"` where nobody knows the hour."
+                )))
+            }
+        }
+    }
+}
+
 impl What {
     fn at(&self) -> &LookedRow {
         match self {
             What::Take(at) => at,
-            What::Works(saying)
-            | What::Fails(saying)
-            | What::Later(saying)
-            | What::Waits(saying) => &saying.at,
+            What::Works(saying) | What::Fails(saying) | What::Later(saying) => &saying.at,
+            What::Waits(waiting) => &waiting.saying.at,
         }
     }
 }
@@ -106,10 +137,12 @@ impl Command for LookArgs {
                 ))?;
                 return Ok(ExitCode::SUCCESS);
             }
-            What::Waits(Saying { at, said }) => {
-                let (_, row) = co.look_waits(&at.id, &at.row, &said)?;
+            What::Waits(waiting) => {
+                let seen = waiting.seen()?;
+                let Saying { at, said } = waiting.saying;
+                let (_, row) = co.look_waits(&at.id, &at.row, &said, seen)?;
                 out.print(format_args!(
-                    "Noted: the look at row {} of {} waits, and stays yours.\n",
+                    "Noted: the look at row {} of {} waits, and you are free of it. Somebody at rest gets it then.\n",
                     row.id(),
                     at.id
                 ))?;

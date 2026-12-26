@@ -13,6 +13,7 @@ use co_core::{
     PrRow,
     PrSettled,
     PrState,
+    SeenOnce,
     TEAM_LEAD,
     TakeSaid,
 };
@@ -39,7 +40,10 @@ use co_store::{
         Change,
         Roster,
     },
-    task::Tasks as _,
+    task::{
+        Looker,
+        Tasks as _,
+    },
 };
 
 use crate::fixture::{
@@ -312,19 +316,85 @@ fn a_row_of_one_member_alone_stays_theirs_when_it_does_not_work() -> Outcome {
     Ok(())
 }
 
-/// Break: drop the holder, or take a look without a word on what it waits for.
+/// Breaks: keep the holder; or take a look without a word on what it waits for, or one that could be seen already.
 #[test]
-fn a_look_that_waits_stays_with_its_holder() -> Outcome {
+fn a_look_that_waits_leaves_its_holder() -> Outcome {
     let desk = desk("free (developer)")?;
     desk.co("rel-1").take_look(desk.id(), "A")?;
-    let blank = desk.co("rel-1").look_waits(desk.id(), "A", " ").refused();
-    assert!(blank.contains("say what the look waits for"), "{blank}");
+    let once = || SeenOnce::Event("somebody pushes".to_owned());
+    let past = SeenOnce::At("2020-01-01T00:00:00+00:00".parse()?);
+    for (on, seen, why) in [
+        (" ", once(), "say what the look waits for"),
+        (
+            "a push",
+            SeenOnce::Event(" ".to_owned()),
+            "say what has to happen",
+        ),
+        ("a push", past, "has passed"),
+    ] {
+        let refused = desk.co("rel-1").look_waits(desk.id(), "A", on, seen);
+        let refused = refused.refused();
+        assert!(refused.contains(why), "{refused}");
+    }
     let (after, _) = desk
         .co("rel-1")
-        .look_waits(desk.id(), "A", "the next push")?;
+        .look_waits(desk.id(), "A", "a push", once())?;
     let look = after.open_look("A").ok_or("the look")?;
-    assert_eq!(look.waits.as_deref(), Some("the next push"));
-    assert!(look.holder.is_some());
+    let waits = look.waits.as_ref().ok_or("the wait")?;
+    assert_eq!((waits.on.as_str(), &waits.seen), ("a push", &Some(once())));
+    assert_eq!(look.holder, None);
+    Ok(())
+}
+
+/// Breaks: give a look to a member with work; to the row's builder; or a second one.
+#[test]
+fn who_comes_to_rest_gets_a_look_that_it_did_not_build() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let free = [Subtask {
+        task: desk.id().clone(),
+        row: "A".to_owned(),
+    }];
+    let gets = |name: &str| -> Outcome<bool> {
+        let staff = Roster::of(desk.store())?;
+        let member = staff.member(name).ok_or("a member")?;
+        let mut co = desk.co("team-lead");
+        Ok(co.look_at_rest(member, &staff, &free)?)
+    };
+    assert!(!gets("dev-9")?, "its builder");
+    desk.co("rel-1").take(desk.id(), alone("C"))?;
+    assert!(!gets("rel-1")?, "it has a row to work on");
+    assert!(gets("dev-3")?);
+    assert!(!gets("dev-3")?, "it has one");
+    let task = desk.store().load(&desk.task)?;
+    let look = task.open_look("A").ok_or("the look")?;
+    let holder = look.holder.as_ref().ok_or("a holder")?;
+    assert_eq!(holder.name, "dev-3");
+    Ok(())
+}
+
+/// Breaks: give the look to its builder, or over the head of who has it; or name a new piece to who has a look.
+#[test]
+fn a_look_is_given_where_nobody_else_has_it() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let staff = Roster::of(desk.store())?;
+    let member = |name: &str| staff.member(name).cloned().ok_or("a member");
+    let given = |name: &str, from: Option<&Looker>| -> Outcome<bool> {
+        let mut co = desk.co("team-lead");
+        Ok(co.give_look(desk.id(), "A", &member(name)?, from).is_ok())
+    };
+    assert!(!given("dev-9", None)?, "its builder");
+    assert!(given("dev-3", None)?);
+    let task = desk.store().load(&desk.task)?;
+    let holder = task.open_look("A").and_then(|look| look.holder.clone());
+    let holder = holder.ok_or("a holder")?;
+    assert_eq!((holder.name.as_str(), holder.given), ("dev-3", true));
+    assert!(!given("rel-1", None)?, "dev-3 has it");
+    let busy = desk.co("team-lead").members_now(&staff)?.busy;
+    assert!(
+        busy.contains_key(&holder.member),
+        "who has a look is not at rest"
+    );
+    assert!(given("rel-1", Some(&holder))?);
     Ok(())
 }
 
