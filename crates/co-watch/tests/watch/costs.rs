@@ -7,27 +7,58 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    Body, Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, Subject, TakeSaid, Taken, Verdict,
+    At, Body, Build, Config, Decision, Doer, Left, PrRow, PrSettled, PrState, Presence, PullRequestRef, QuestionId,
+    Refusal, Routing, Sha, StaffLimits, StaffRow, Subject, TakeSaid, Taken, TaskId, Verdict,
 };
+use co_fixtures::AnySystem;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
-use co_github::{Activity, GitHub as _, Head, Known, MergeState, MergeStatus, RollupState};
+use co_github::{
+    Act, ActError, Acting, Activity, Before, GitHub as _, Head, HeldBack, Known, MergeState, MergeStatus, OpenPull,
+    RollupState, Seen,
+};
+use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
+use co_messages::messages::record::{MergeLine, Record};
+use co_messages::msg::begun::Begun;
+use co_messages::msg::merge::Whose;
+use co_messages::question::Asking;
+use co_messages::send::Sending;
+use co_run::Runs;
 use co_store::task::{KeptFiles, NoCarry, Step, Tasks as _};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
+use co_watch::calls::{CallBoard, CallNews, Calls, Looked as CallsLooked};
+use co_watch::crowded::Crowded;
 use co_watch::duty::{Duty, Passed};
 use co_watch::event::GitHubEvent;
+use co_watch::gripes::TopGripes;
 use co_watch::hook::Kind;
 use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
+use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::leftrows::LeftRows;
+use co_watch::offers::{Judges, OfferNews, Offers};
+use co_watch::overtime::Overtime;
+use co_watch::published::Releases;
+use co_watch::recalls::Pushes;
 use co_watch::reminders::DueReminders;
+use co_watch::resolved::{Offer, Offering, Resolved, Vacancy};
+use co_watch::rowfree::{Limits, Rowfree, TakesBack};
+use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
 use co_watch::standings::{MovedRepos, Outside, Told};
+use co_watch::stillneeded::{Owner, StillNeeded};
+use co_watch::storelink::StoreLink;
+use co_watch::unbegun::{Attendance, Clocks, Unbegun};
+use co_watch::unjudged::Unjudged;
+use co_watch::weekly::WeeklyRuns;
 
+use crate::crowded::{self, Judge};
 use crate::duties::Desk;
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -41,6 +72,90 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct Company {
     desk: Desk,
     github: Arc<FakeGitHub>,
+}
+
+/// Members who stand so.
+struct AtRest(Vec<StaffRow>);
+
+impl Attendance for AtRest {
+    fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+impl Limits for AtRest {
+    fn limited(&self, _: &StaffRow) -> bool {
+        false
+    }
+}
+
+/// An owner who is asked nothing.
+struct NobodyAsks;
+
+impl Owner for NobodyAsks {
+    fn hidden(&self) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn ask(&self, _: Asking) -> Result<QuestionId, Refusal> {
+        Err(Refusal::new("nobody is asked here"))
+    }
+}
+
+/// Offers no row to anybody.
+struct ToNobody;
+
+impl Offering for ToNobody {
+    fn offers(&self, rows: &[Vacancy<'_>]) -> Result<Vec<Offer>, Refusal> {
+        Ok(rows.iter().map(|_| Offer::Told(Vec::new())).collect())
+    }
+
+    fn asks_steps(&self) -> bool {
+        false
+    }
+}
+
+/// Gives no row back.
+struct KeepsRows;
+
+impl TakesBack for KeepsRows {
+    fn take_back(&self, _: &TaskId, _: Option<At>, _: Left) -> Result<(), Refusal> {
+        Err(Refusal::new("no row is given back here"))
+    }
+}
+
+/// Tells of each merge line that the company merges it.
+struct OfTheCompany;
+
+impl Judges for OfTheCompany {
+    fn whose(&self, _: &MergeLine) -> Result<Whose, Refusal> {
+        Ok(Whose::Company)
+    }
+}
+
+/// GitHub's reviews, none of which a dead run left.
+struct NothingLeft;
+
+impl Acting for NothingLeft {
+    fn before(&self, _: &Act, _: &Doer, _: bool) -> Result<Before, ActError> {
+        Err(ActError::NoStart)
+    }
+
+    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
+        panic!("{act:?} was started")
+    }
+
+    fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
+        panic!("{act:?} was read")
+    }
+
+    fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        None
+    }
+
+    fn take_back_left(&self, _: &PullRequestRef) -> Result<Vec<Sha>, ActError> {
+        Ok(Vec::new())
+    }
 }
 
 /// What the made-up GitHub tells of a request.
@@ -127,6 +242,12 @@ impl Company {
                 desk.tasks.append(&task, &member, body, None).unwrap();
             }
         }
+        let open = (0..size as u64).map(|number| OpenPull {
+            pr: pull(&format!("https://github.com/{REPO}/pull/{}", 100 + number)),
+            // Its number is the second at which it opened.
+            ..crowded::open(number % 60, "docs/menu.md")
+        });
+        github.open_in.insert(REPO.to_owned(), open.collect());
         let github = Arc::new(github);
         Company { desk, github }
     }
@@ -231,6 +352,205 @@ impl Company {
         }
     }
 
+    fn routing(&self) -> Routing {
+        self.desk.tasks.routing().clone()
+    }
+
+    fn runs(&self) -> Runs {
+        let queue = self.desk.tasks.root().with_file_name("queue");
+        fs::create_dir_all(&queue).unwrap();
+        Runs::at(queue).unwrap()
+    }
+
+    /// The member at rest.
+    fn at_rest(&self) -> AtRest {
+        AtRest(vec![StaffRow {
+            session: MEMBER.to_owned(),
+            name: "dry-peer".to_owned(),
+            role: "developer".to_owned(),
+            hired: "2026-12-01".to_owned(),
+            state: Presence::Idle,
+            since: None,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        }])
+    }
+
+    fn overtime(&self) -> Overtime {
+        let build = self.desk.tasks.root().with_file_name("times");
+        fs::create_dir_all(&build).unwrap();
+        fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n").unwrap();
+        Overtime {
+            store: Arc::clone(self.desk.store.reading()),
+            room: Arc::clone(&self.desk.room),
+            runs: self.runs(),
+            build: Build::at(build),
+        }
+    }
+
+    fn published(&self) -> Releases<FakeGitHub> {
+        Releases {
+            store: Arc::clone(&self.desk.store),
+            github: Arc::clone(&self.github),
+            room: Arc::clone(&self.desk.room),
+            routing: self.routing(),
+        }
+    }
+
+    fn runs_over(&self) -> RunsOver {
+        RunsOver {
+            runs: self.runs(),
+            store: Arc::clone(&self.desk.store),
+            room: Arc::clone(&self.desk.room),
+            routing: self.routing(),
+        }
+    }
+
+    fn still_needed(&self) -> StillNeeded<NobodyAsks> {
+        StillNeeded {
+            store: Arc::clone(&self.desk.store),
+            sends: self.desk.duties.sends.clone(),
+            routing: self.routing(),
+            owner: NobodyAsks,
+        }
+    }
+
+    fn resolved(&self) -> Resolved<ToNobody> {
+        Resolved {
+            store: Arc::clone(self.desk.store.reading()),
+            room: Arc::clone(&self.desk.room),
+            offers: ToNobody,
+        }
+    }
+
+    fn rowfree(&self) -> Rowfree<AtRest, KeepsRows> {
+        Rowfree {
+            store: Arc::clone(self.desk.store.reading()),
+            sends: self.desk.duties.sends.clone(),
+            attendance: self.at_rest(),
+            gives: KeepsRows,
+            runs: self.runs(),
+            work: self.desk.tasks.root().with_file_name("work"),
+            runner: Arc::new(AnySystem),
+            co: "bin/co".into(),
+        }
+    }
+
+    fn gripes(&self) -> TopGripes {
+        TopGripes {
+            store: Arc::clone(self.desk.store.reading()),
+            build: Build::compiled(),
+        }
+    }
+
+    fn calls(&self) -> Calls<FakeGitHub, AtRest> {
+        let mut config = Config::load(&Build::compiled()).unwrap();
+        config.routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().unwrap());
+        Calls {
+            staff: self.staff(),
+            store: Arc::clone(self.desk.store.reading()),
+            sends: self.desk.duties.sends.clone(),
+            carry: self.desk.carry(&self.github),
+            github: Arc::clone(&self.github),
+            config,
+            attendance: self.at_rest(),
+            news: CallNews::of(Arc::clone(&self.desk.room)),
+            board: CallBoard::default(),
+            pushes: Pushes(self.desk.tasks.root().with_file_name("told").join(Pushes::FILE)),
+            looked: CallsLooked::default(),
+        }
+    }
+
+    fn unjudged(&self) -> Unjudged<AtRest> {
+        Unjudged {
+            store: Arc::clone(self.desk.store.reading()),
+            sends: self.desk.duties.sends.clone(),
+            attendance: self.at_rest(),
+        }
+    }
+
+    fn unbegun(&self) -> Unbegun<AtRest> {
+        Unbegun {
+            sends: self.desk.duties.sends.clone(),
+            begun: Arc::new(Begun::default()),
+            staff: self.staff(),
+            attendance: self.at_rest(),
+            clocks: Clocks::default(),
+        }
+    }
+
+    fn store_link(&self) -> StoreLink {
+        StoreLink {
+            store: Arc::clone(self.desk.store.reading()),
+        }
+    }
+
+    fn run_ends(&self) -> RunEnds {
+        RunEnds {
+            runs: self.runs(),
+            staff: self.staff(),
+            room: Arc::clone(&self.desk.room),
+            due: None,
+        }
+    }
+
+    fn crowded(&self) -> Crowded<FakeGitHub> {
+        Judge::over(&self.desk, Arc::clone(&self.github), CallBoard::default()).duty()
+    }
+
+    /// The duty over a merge line on each request.
+    fn offers(&self) -> Offers<FakeGitHub, OfTheCompany> {
+        for (number, url) in self.github.head_states.keys().enumerate() {
+            let line = MergeLine {
+                id: format!("M-{}", 900_000 + number).parse().unwrap(),
+                by: MEMBER.to_owned(),
+                pr: pull(url),
+                sha: self.github.head_states[url].sha.to_string(),
+                tested_on: None,
+                joint: false,
+                unnamed: None,
+                by_itself: None,
+                what: None,
+            };
+            self.desk.room.add(vec![Record::MergeLine(line)]).unwrap();
+        }
+        let sending = Sending {
+            room: Arc::clone(&self.desk.room),
+            staff: self.staff(),
+            secrets: Arc::new(NoSecret),
+            settlements: Arc::new(OpenPrs),
+            hearing: Arc::new(Unasked),
+            clock: Arc::new(StoppedAt(NOW.parse().unwrap())),
+            limits: Arc::default(),
+            roles: Arc::new(Build::compiled().roles().unwrap()),
+        };
+        let news = OfferNews::of(Arc::clone(&self.desk.room));
+        Offers::of(self.staff(), sending, Arc::clone(&self.github), OfTheCompany, news)
+    }
+
+    fn left_approvals(&self) -> LeftApprovalsDuty<NothingLeft> {
+        LeftApprovalsDuty {
+            acting: NothingLeft,
+            repos: vec![REPO.parse().unwrap()],
+            store: Arc::clone(self.desk.store.reading()),
+            tried: Vec::new(),
+        }
+    }
+
+    fn weekly(&self) -> WeeklyRuns {
+        let build = self.desk.tasks.root().with_file_name("weekly");
+        fs::create_dir_all(&build).unwrap();
+        fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n").unwrap();
+        fs::write(
+            build.join("roles.toml"),
+            "[role.developer]\nbrief = \"x\"\nevery = \"tuesday 06:45\"\n",
+        )
+        .unwrap();
+        let store = self.desk.store.reading();
+        WeeklyRuns::of(&Build::at(build), self.staff(), Arc::clone(store), self.runs()).unwrap()
+    }
+
     /// What each of two turns of `duty` in a row asks for.
     fn turns<D: Duty>(&self, mut duty: D) -> [Cost; 2] {
         [(), ()].map(|()| {
@@ -239,6 +559,17 @@ impl Company {
             cost
         })
     }
+}
+
+/// Two turns in a row of the duty that `duty` makes ask for what its line says, over companies whose requests are open
+/// and have each approve they need.
+fn holds<D: Duty>(duty: impl Fn(&Company) -> D) {
+    let [few, many] = [FEW, MANY].map(|size| {
+        let company = Company::of(size, PrState::Open);
+        company.approves();
+        company.turns(duty(&company))
+    });
+    Line::of(D::NAME).holds(&few, &many);
 }
 
 /// Break: ask for each request's head by a call of its own.
@@ -336,4 +667,84 @@ fn the_reminders_duty_reads_an_unchanged_store_once() {
         company.turns(company.reminders())
     });
     Line::of(DueReminders::NAME).holds(&few, &many);
+}
+
+#[test]
+fn the_calls_duty_asks_nothing_again() {
+    holds(Company::calls);
+}
+
+#[test]
+fn the_overtime_duty_reads_each_task_once() {
+    holds(Company::overtime);
+}
+
+#[test]
+fn the_published_duty_asks_of_no_release_that_no_row_names() {
+    holds(Company::published);
+}
+
+#[test]
+fn the_runs_over_duty_reads_each_task_once() {
+    holds(Company::runs_over);
+}
+
+#[test]
+fn the_still_needed_duty_reads_each_task_once() {
+    holds(Company::still_needed);
+}
+
+#[test]
+fn the_resolved_duty_reads_each_task_once() {
+    holds(Company::resolved);
+}
+
+#[test]
+fn the_rowfree_duty_reads_each_task_once() {
+    holds(Company::rowfree);
+}
+
+#[test]
+fn the_gripes_duty_reads_no_task() {
+    holds(Company::gripes);
+}
+
+#[test]
+fn the_unjudged_notes_duty_reads_no_task() {
+    holds(Company::unjudged);
+}
+
+#[test]
+fn the_unbegun_duty_reads_an_unchanged_store_once() {
+    holds(Company::unbegun);
+}
+
+#[test]
+fn the_store_link_duty_reads_no_task() {
+    holds(Company::store_link);
+}
+
+#[test]
+fn the_run_ends_duty_reads_an_unchanged_store_once() {
+    holds(Company::run_ends);
+}
+
+#[test]
+fn the_left_approvals_duty_reads_each_task_once() {
+    holds(Company::left_approvals);
+}
+
+#[test]
+fn the_weekly_duty_reads_an_unchanged_store_once() {
+    holds(Company::weekly);
+}
+
+#[test]
+fn the_crowded_duty_asks_for_the_open_requests_of_a_repository_at_once() {
+    holds(Company::crowded);
+}
+
+#[test]
+fn the_offers_duty_asks_for_the_heads_of_all_lines_at_once() {
+    holds(Company::offers);
 }

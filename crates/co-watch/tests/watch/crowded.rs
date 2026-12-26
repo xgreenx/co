@@ -74,6 +74,11 @@ impl Judge {
         }))
     }
 
+    /// The duty that tells of it.
+    pub(crate) fn duty(&self) -> Crowded<FakeGitHub> {
+        Crowded(Arc::clone(&self.0))
+    }
+
     /// Why it gives a change of `files` with `text`, whose draft is `own`, no request of its own.
     fn refused(&self, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
         let asking = Asking {
@@ -127,7 +132,7 @@ impl Crowding {
         github.hidden.insert(HIDDEN.parse().expect("a repository"));
         let github = Arc::new(github);
         let judge = Judge::over(&desk, github.clone(), CallBoard::default());
-        let duty = Crowded(judge.0.clone());
+        let duty = judge.duty();
         Crowding {
             desk,
             judge,
