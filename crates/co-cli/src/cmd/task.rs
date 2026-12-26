@@ -22,17 +22,19 @@ use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
 use co_store::page::{Page, RowStages};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
-use co_store::queue::{Queue, QueueRoute};
+use co_store::queue::Queue;
 use co_store::raised::TellsQuestions as _;
 use co_store::roster::{Directory, Roster};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Telling};
 use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
+use co_watch::queues::{QueueRoute, Queued};
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
 use jiff::Timestamp;
 
+use crate::cmd::msg::ANSWER;
 use crate::cmd::order::{MoveArgs, OrderArgs};
 use crate::cmd::slack::handed::HandedFile;
 use crate::main_head::MainHead;
@@ -43,9 +45,6 @@ use crate::{Checked, Command, Company, Context};
 const LIST: Duration = Duration::from_secs(50);
 /// How long the publisher's notice to the managers may take.
 const TELL_DEADLINE: Duration = Duration::from_secs(10);
-/// How long `co queue` waits for the daemon: it folds every task's log and asks GitHub which earlier heads each
-/// waiting PR's head carries.
-const QUEUE: Duration = Duration::from_secs(50);
 /// How many later looks that ended a task's page shows, the last ones.
 const LOOKED_SHOWN: usize = 5;
 
@@ -361,23 +360,24 @@ pub struct QueueArgs {
 
 impl QueueArgs {
     /// The review queue: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
-    /// the daemon's, which reads each PR's carry from GitHub.
-    fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
+    /// the daemon's, which holds what GitHub last told of each PR.
+    fn read(&self, company: &Company<'_>) -> Result<Queued, Refusal> {
         match company.copy_folder() {
             Some(_) => {
                 let limits = company
                     .build()
                     .limits()
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                Queue::read(company.reader()?, &limits, &mut NoCarry)
-                    .map_err(|e| Refusal::new(format!("co queue: {e}")))
+                let queue = Queue::read(company.reader()?, &limits, &mut NoCarry)
+                    .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Ok(Queued { queue, behind: None })
             }
-            None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), QUEUE)?),
+            None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), ANSWER)?),
         }
     }
 
     /// `queue` as this command prints it: JSON on one line, else a line per seat type with its waiting PRs.
-    fn printed(&self, queue: &Queue) -> Result<String, Refusal> {
+    fn printed(&self, queue: &Queued) -> Result<String, Refusal> {
         if self.json {
             let json = serde_json::to_string(queue).map_err(|e| Refusal::new(format!("co queue: {e}")))?;
             return Ok(format!("{json}\n"));
