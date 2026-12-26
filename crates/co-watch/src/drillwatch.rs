@@ -15,11 +15,12 @@ use jiff::{Timestamp, ToSpan as _};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::day::DAY;
 use crate::duty::{Duty, Tell};
 
 /// The hour of the day by which the night's line stands: the drill starts at 04:00 and ends within minutes.
 const BY: i8 = 5;
+/// The longest from one [`BY`] o'clock to the next: the day on which the clocks go back.
+const LONGEST: Duration = Duration::from_secs(25 * 60 * 60);
 
 /// The drill duty: `build/drill/drill.sh` appends one line a night to its history, each of which brings a pass, and
 /// one more pass a day looks for the day's line.
@@ -126,20 +127,19 @@ impl DrillWatch {
 
 impl Duty for DrillWatch {
     const NAME: &'static str = "drill";
+    const EVERY: Duration = LONGEST;
     type Told = DrillTold;
     type Error = io::Error;
 
-    /// Until the next [`BY`] o'clock.
-    fn every(&self, now: Timestamp) -> Duration {
+    /// The next [`BY`] o'clock.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let now = now.to_zoned(self.zone.clone());
         let days = i64::from(now.hour() >= BY);
         let next = now
             .date()
             .checked_add(days.days())
             .and_then(|day| day.at(BY, 0, 0, 0).to_zoned(self.zone.clone()));
-        next.ok()
-            .and_then(|next| Duration::try_from(now.duration_until(&next)).ok())
-            .unwrap_or(DAY)
+        next.ok().map(|next| next.timestamp())
     }
 
     fn follows(&self) -> Vec<PathBuf> {

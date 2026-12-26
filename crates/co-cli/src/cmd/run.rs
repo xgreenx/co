@@ -4,6 +4,8 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write as _};
+use std::os::fd::AsFd as _;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -32,6 +34,7 @@ use jiff::{SignedDuration, Timestamp};
 use crate::{Checked, Command as CliCommand, Company, Context};
 
 pub mod order;
+pub mod start;
 pub(crate) mod stopped;
 
 use order::OrderArgs;
@@ -64,6 +67,9 @@ pub enum RunCommand {
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
     Turn(TurnArgs),
+    /// Makes the call to the other machine for the process at the other end of standard input, a socket.
+    #[command(hide = true)]
+    Call,
 }
 
 /// `co run add`.
@@ -373,7 +379,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let lanes = Lanes::of(self.company.build())?;
         if let Some((leaves, folder)) = repo.filter(|_| lane == Lane::Away).and_then(|repo| lanes.sends(repo)) {
             let machine = match folder {
-                Some(folder) => Machine::of(&self.company.home()?.path().join(folder)),
+                Some(folder) => match self.company.calls()? {
+                    Some(door) => Ok(Machine::through(door)),
+                    None => Machine::of(&self.company.home()?.path().join(folder)),
+                },
                 None => Err(Stays::Here("`machine` of `[leaves]` names no other machine".to_owned())),
             };
             return Ok(Starts::There(Box::new(Sends {
@@ -388,6 +397,21 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(Starts::Copy(Box::new(copies)));
         }
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
+    }
+
+    /// Makes the call to the other machine for the process at the other end of standard input.
+    fn call(&self) -> Result<ExitCode, Refusal> {
+        let lanes = Lanes::of(self.company.build())?;
+        let folder = lanes
+            .machine()
+            .ok_or_else(|| Refusal::new("`machine` of `[leaves]` names no other machine"))?;
+        let machine = Machine::of(&self.company.home()?.path().join(folder))
+            .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
+        let caller = io::stdin().as_fd().try_clone_to_owned().map(UnixStream::from);
+        caller
+            .and_then(|caller| machine.relays(&caller))
+            .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
+        Ok(ExitCode::SUCCESS)
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.
@@ -798,6 +822,7 @@ impl CliCommand for RunCommand {
             RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
             RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
             RunCommand::Turn(args) => return args.run(&queue()?),
+            RunCommand::Call => return queue()?.call(),
         };
         ctx.out
             .write_all(said.as_bytes())

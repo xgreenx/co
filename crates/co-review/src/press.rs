@@ -140,8 +140,8 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
         self.look_by(github, buttons, act, |company, pr| company.state(github, pr).map(Some))
     }
 
-    /// [`Company::before_press`] by what was `kept` of GitHub's answers and by the `files` as it listed them: `github` is
-    /// asked only for what neither tells. None where a verdict on the pull request was carried by nobody yet.
+    /// [`Company::before_press`] by what was `kept` of GitHub's answers and by the `files` as it listed them: `github`
+    /// is asked only for what neither tells. None where a verdict on the pull request was carried by nobody yet.
     pub fn kept_press<F: ChangedPaths, C: Carries>(
         &mut self,
         github: &impl GitHub,

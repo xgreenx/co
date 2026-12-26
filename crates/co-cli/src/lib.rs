@@ -61,6 +61,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 pub mod about;
 mod landing;
 pub mod main_head;
+pub mod piped;
 pub mod provenance;
 mod row_runs;
 pub mod unwound;
@@ -76,6 +77,7 @@ use std::time::Duration;
 
 use about::About;
 use clap::{Parser, Subcommand};
+use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
@@ -83,7 +85,7 @@ use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
     limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs,
-    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
+    prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand,
     self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs,
     task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
     update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
@@ -103,6 +105,7 @@ use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
 use jiff::Timestamp;
 use landing::Landing;
+use piped::{Output, Piped};
 use provenance::Provenance;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -176,7 +179,7 @@ pub struct Context<'a> {
     /// The company the command runs in: its store, session and config, each read on first use, and the clock.
     pub company: Company<'a>,
     /// Standard output, or the buffer of a caller that runs the command in-process.
-    pub out: &'a mut dyn Write,
+    pub out: &'a mut dyn Output,
 }
 
 /// The company's clock, which its store tells its events' times by.
@@ -329,25 +332,25 @@ mod gate {
         fn held(&mut self, open: Vec<Item>) -> Held {
             let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).map_or_else(
-                    |error| {
-                        tracing::warn!(%id, %error, "an unread message does not show");
-                        false
-                    },
-                    |()| reads == Reads::Out,
-                ),
+                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).unwrap_or_else(|error| {
+                    tracing::warn!(%id, %error, "an unread message does not show");
+                    false
+                }),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
         }
 
-        /// Prints the caller's message `id` where it `reads` it, then marks it read. One printed to the errors stays
-        /// unread: those may go to a file that nobody opens.
-        fn show(&mut self, id: MessageId, reads: Reads) -> Result<(), Refusal> {
+        /// Prints the caller's message `id` where it `reads` it, and marks it read: whether it did. One printed to the
+        /// errors stays unread, since those may go to a file that nobody opens, and so does one whose reader left.
+        fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
             let (daemon, home) = (self.company.daemon()?, self.company.home()?);
             match reads {
                 Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
-                Reads::Errors => Show { id }.tell(daemon, home, &mut std::io::stderr()),
+                Reads::Errors => {
+                    Show { id }.tell(daemon, home, &mut std::io::stderr())?;
+                    Ok(false)
+                }
             }
         }
     }
@@ -760,6 +763,18 @@ impl<'a> Company<'a> {
         Ok(self.daemon.get_or_init(|| socket))
     }
 
+    /// The daemon's door to the other machine; none where the store is a copy, or the daemon has none.
+    pub fn calls(&self) -> Result<Option<PathBuf>, Refusal> {
+        let (id, kind) = self.served()?;
+        if matches!(kind, StoreKind::Copy(_)) {
+            return Ok(None);
+        }
+        let home = kind
+            .home()
+            .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
+        Ok(Some(Calls::socket(&home, &id)).filter(|door| door.exists()))
+    }
+
     /// The store the servers serve, and which one it is.
     fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
@@ -854,10 +869,13 @@ impl Cli {
         }
         .serve();
         let env = Env::current();
-        let mut out = io::stdout();
+        let mut out: Box<dyn Output> = match &self.command {
+            Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
+            _ => Box::new(Piped::new(io::stdout())),
+        };
         let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
-            out: &mut out,
+            out: &mut *out,
         };
         match ctx.run(self.command) {
             Ok(code) => code,
@@ -964,6 +982,9 @@ pub enum Area {
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
+    /// `cargo` and `forge`: each with its own words, queued where they compile.
+    #[command(flatten)]
+    Start(StartCommand),
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
@@ -1008,6 +1029,7 @@ impl Command for Area {
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
+            Area::Start(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
         }
@@ -1063,6 +1085,7 @@ impl Command for Area {
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
+            Area::Start(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
         }

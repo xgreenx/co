@@ -5,18 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{CompanyRoles, DEVELOPER, NoteId, Presence, Refusal, StaffRow};
-use co_ledger::LogError;
 use co_ledger::notes::Notes;
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_store::roster::{Roster, RosterError};
+use co_messages::msg::notices::WatcherSends;
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::day::DAY;
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 use crate::unbegun::Attendance;
 
 /// How often a pass looks whether the notes it handed out are read.
@@ -43,23 +40,6 @@ pub struct Handed {
     pub notes: BTreeSet<NoteId>,
     /// What the ask says, while it stands.
     pub text: Option<String>,
-}
-
-/// Why a pass handed out nothing.
-#[derive(Debug, Error)]
-pub enum UnjudgedError {
-    /// The notes log does not read.
-    #[error(transparent)]
-    Log(#[from] LogError),
-    /// The roster does not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
-    /// The staff does not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// An ask was not taken back.
-    #[error(transparent)]
-    Taking(#[from] NoticeError),
 }
 
 impl Handed {
@@ -102,16 +82,13 @@ impl<A: Attendance> Unjudged<A> {
 
 impl<A: Attendance> Duty for Unjudged<A> {
     const NAME: &'static str = "unjudged-notes";
+    const EVERY: Duration = EVERY;
     type Told = Option<Handed>;
-    type Error = UnjudgedError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
+    type Error = PassError;
 
     /// A start of the daemon brings no second ask: the day runs from the last one. Under a stop that leaves some rows out
     /// nobody is asked either.
-    fn pass(&mut self, told: &mut Option<Handed>, now: Timestamp) -> Result<Vec<Tell>, UnjudgedError> {
+    fn pass(&mut self, told: &mut Option<Handed>, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let notes = Notes::of(&*self.store)?;
         let waiting: Vec<(NoteId, String)> = notes
             .waiting()
@@ -126,7 +103,7 @@ impl<A: Attendance> Duty for Unjudged<A> {
                 self.sends.take_back(&text)?;
             }
         }
-        if !day_over || waiting.is_empty() || Roster::of(&*self.store)?.hold.is_some() {
+        if !day_over || waiting.is_empty() || self.store.roster()?.hold.is_some() {
             return Ok(Vec::new());
         }
         let last = told.as_ref().map(|handed| handed.reader.as_str());

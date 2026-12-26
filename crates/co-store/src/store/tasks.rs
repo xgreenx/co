@@ -9,9 +9,9 @@ use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing,
 
 use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
-use crate::index::Index;
-use crate::roster::Session;
-use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, Tasks};
+use crate::index::{Closed, Index};
+use crate::roster::{FOLDER, Roster, RosterError, Session};
+use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, TaskFile, Tasks};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -46,6 +46,28 @@ impl Tasks for ReadStore {
             .into_iter()
             .filter(|name| self.root.join(name).join(CURRENT).is_file())
             .collect())
+    }
+
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        let folder = self.root.join(task_id);
+        let unread = |source| StoreError::Io {
+            path: folder.clone(),
+            source,
+        };
+        let mut parts = Vec::new();
+        for entry in fs::read_dir(&folder).if_there().map_err(unread)?.into_iter().flatten() {
+            let entry = entry.map_err(unread)?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(number) = TaskFile::log_part(&name) else {
+                continue;
+            };
+            // A link's target is not ours, as for every other file.
+            if entry.file_type().map_err(unread)?.is_file() {
+                parts.push((number, name));
+            }
+        }
+        parts.sort();
+        Ok(parts.into_iter().map(|(_, name)| name).collect())
     }
 
     /// Each task as the store's index has it, so only a log that changed since the last ask is read. A last line cut
@@ -94,6 +116,10 @@ impl Tasks for Store {
         self.reading().folders()
     }
 
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        self.reading().parts(task_id)
+    }
+
     fn tasks(&self) -> Result<Listing, StoreError> {
         self.reading().tasks()
     }
@@ -118,6 +144,10 @@ impl Tasks for Write<'_> {
         Ok(folders)
     }
 
+    fn parts(&self, task_id: &str) -> Result<Vec<String>, StoreError> {
+        self.store.parts(task_id)
+    }
+
     /// Whether the store lists `path`, as its folder spells it and through no link, or this write adds to it.
     fn listed(&self, path: &str) -> Result<bool, StoreError> {
         Ok(self.added(path).is_some() || self.store.listed(path)?)
@@ -132,6 +162,24 @@ impl ReadStore {
         Ok(Arc::clone(&index))
     }
 
+    /// The roster as the store holds it now, read again once its file changed.
+    pub fn roster(&self) -> Result<Arc<Roster>, RosterError> {
+        if self.git {
+            self.check_out()?;
+        }
+        let path = self.root.join(FOLDER).join(CURRENT);
+        let mut kept = self.roster.lock().whole();
+        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        if let Some((at, roster)) = kept.as_ref()
+            && *at == stamp
+        {
+            return Ok(Arc::clone(roster));
+        }
+        let roster = Arc::new(Roster::of(self)?);
+        *kept = Some((stamp, Arc::clone(&roster)));
+        Ok(roster)
+    }
+
     /// How each task's log stands, by the task's id.
     pub(crate) fn stamps(&self) -> Result<BTreeMap<String, FileStamp>, StoreError> {
         if self.git {
@@ -141,7 +189,7 @@ impl ReadStore {
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
             let path = self.root.join(&id).join(CURRENT);
             let read = match fs::metadata(&path) {
-                Ok(file) if file.is_file() => FileStamp::of(&path),
+                Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
                 Ok(_) => Ok(None),
                 // A name that is no folder holds no log.
                 Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
@@ -154,16 +202,38 @@ impl ReadStore {
         Ok(stamps)
     }
 
-    /// The task `task_id` as the index keeps it: a last line without its end counts once it reads as an event, since a
-    /// write still under way leaves half of one.
-    pub(crate) fn kept(&self, task_id: &str) -> Result<Task, LoadError> {
-        let data = self
-            .disk(&format!("{task_id}/{CURRENT}"))?
-            .ok_or_else(|| self.no_task(task_id))?;
-        let ended = data.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
-        let (lines, last) = data.split_at(ended);
-        let whole = Event::from_json(&String::from_utf8_lossy(last)).is_ok();
-        self.fold(task_id, if whole { &data } else { lines })
+    /// The task `task_id` as the index keeps it, and what of its log is closed: a last line without its end counts once it
+    /// reads as an event, since a write still under way leaves half of one. The closed parts are not read again where
+    /// `before`, the task as the index had it, holds their events.
+    pub(crate) fn kept(&self, task_id: &str, before: Option<(&Task, &Closed)>) -> Result<(Task, Closed), LoadError> {
+        let path = format!("{task_id}/{CURRENT}");
+        let own = |mut data: Vec<u8>| {
+            let ended = data.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+            if Event::from_json(&String::from_utf8_lossy(&data[ended..])).is_err() {
+                data.truncate(ended);
+            }
+            self.events_in(path.clone(), &data)
+        };
+        if let Some((task, closed)) = before.filter(|(_, closed)| !closed.parts.is_empty()) {
+            let data = self.disk(&path)?.ok_or_else(|| self.no_task(task_id))?;
+            if self.parts(task_id)? == closed.parts {
+                let mut events = task.events[..closed.events].to_vec();
+                events.extend(own(data)?);
+                return Ok((self.fold(task_id, events)?, closed.clone()));
+            }
+        }
+        let mut files = self.log(task_id)?;
+        let last = files.pop().ok_or_else(|| self.no_task(task_id))?;
+        // In the middle of a cut these are not all the parts, so the next look reads the whole log again.
+        let names = files.iter().filter_map(|file| file.path.rsplit('/').next());
+        let parts = names.map(str::to_owned).collect();
+        let mut events = self.events_of(files)?;
+        let closed = Closed {
+            parts,
+            events: events.len(),
+        };
+        events.extend(own(last.data)?);
+        Ok((self.fold(task_id, events)?, closed))
     }
 
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an

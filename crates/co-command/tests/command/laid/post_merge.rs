@@ -1,5 +1,4 @@
-//! The hook git runs after a merge in the main checkout: `co update` in the background, through the lane's turn where
-//! it builds.
+//! The hook git runs after a merge in the main checkout: `co update` in the background.
 
 use std::fs;
 use std::path::PathBuf;
@@ -15,22 +14,10 @@ use tempfile::TempDir;
 
 use super::text;
 
-/// Names the program of a checkout; else says how it was started into the fifo beside the checkout, whose reader so
-/// waits for it.
+/// Says how it was started into the fifo beside the checkout, whose reader so waits for it.
 const CO: &str = r#"#!/bin/sh
-if [ "$1 $2" = "update name" ]; then echo co-0123; exit; fi
-echo "$@" "${TURN:--}" > "$(dirname "$0")/../../said"
+echo "$@" > "$(dirname "$0")/../../said"
 "#;
-
-/// The lane's turn: starts what it is given, and says whether the folder of the locks stands.
-const TURN: &str = r#"import os, sys
-os.environ["TURN"] = "turn" if os.path.isdir(sys.argv[1]) else "no-locks"
-os.execv(sys.argv[2], sys.argv[2:])
-"#;
-
-/// A pin of `co`, and the name that [`CO`] gives its program.
-const PIN: &str = "rev = \"0123456789012345678901234567890123456789\"\n";
-const BINARY: &str = "co-0123";
 
 /// A home with a main checkout whose hook is the one co lays and whose `bin/co` is [`CO`], and a branch `merged` one
 /// commit ahead of `main`.
@@ -46,17 +33,12 @@ impl Fixture {
         let main = fixture.main();
         fs::create_dir_all(main.join("bin")).expect("a folder");
         main.join("bin/co").script(CO).expect("a program");
-        fs::create_dir_all(main.join("build/lane")).expect("a folder");
-        fs::write(main.join("build/lane/turn.py"), TURN).expect("the turn");
         let made = Command::new("mkfifo").arg(fixture.said()).status();
         assert!(made.expect("mkfifo runs").success());
         fixture.git(&["init", "-q", "-b", "main"]);
-        fs::create_dir_all(main.join("build/co")).expect("a folder");
-        fs::write(main.join("build/co/Cargo.toml"), PIN).expect("the pin");
-        fixture.git(&["add", "build/co"]);
-        fixture.git(&["commit", "-q", "-m", "one"]);
-        fs::write(main.join("build/co/Cargo.toml"), format!("{PIN}# two\n")).expect("the pin");
-        fixture.git(&["commit", "-q", "-a", "-m", "two"]);
+        for commit in ["one", "two"] {
+            fixture.git(&["commit", "-q", "--allow-empty", "-m", commit]);
+        }
         fixture.git(&["branch", "merged"]);
         fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
         main.join(".git/hooks/post-merge")
@@ -80,7 +62,6 @@ impl Fixture {
             .args(args)
             .env("HOME", self.home.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env_remove("TURN")
             .status();
         assert!(done.expect("git runs").success(), "{args:?}");
     }
@@ -98,34 +79,11 @@ impl Fixture {
     }
 }
 
-/// The lane's turn starts the build, in a folder of locks that the hook makes. Break: start `bin/co` without `turn.py`,
-/// or leave the `mkdir` of the locks' folder out.
+/// Break: leave the start of `bin/co` out, or the `mkdir` of its log's folder.
 #[test]
-fn a_merge_that_builds_updates_co_through_the_lanes_turn() {
+fn a_merge_updates_co_in_a_home_without_a_work_folder() {
     let fixture = Fixture::open();
     assert!(!fixture.home.path().join(&*WORK).exists());
 
-    assert_eq!(fixture.merge(), "update turn\n");
-}
-
-/// Only a build waits for a lane. Break: go through `turn.py` whatever stands in `bin`.
-#[test]
-fn a_merge_whose_program_stands_waits_for_no_lane() {
-    let fixture = Fixture::open();
-    fixture.main().join("bin").join(BINARY).script("").expect("a program");
-
-    assert_eq!(fixture.merge(), "update -\n");
-}
-
-/// `co update` fetches a release and builds nothing. Break: look at the program in `bin` alone.
-#[test]
-fn a_merge_whose_pin_names_a_release_waits_for_no_lane() {
-    let fixture = Fixture::open();
-    fixture.git(&["checkout", "-q", "merged"]);
-    let pin = format!("{PIN}[package.metadata.co]\nversion = \"0.3.0\"\n");
-    fs::write(fixture.main().join("build/co/Cargo.toml"), pin).expect("the pin");
-    fixture.git(&["commit", "-q", "-a", "-m", "three"]);
-    fixture.git(&["checkout", "-q", "main"]);
-
-    assert_eq!(fixture.merge(), "update -\n");
+    assert_eq!(fixture.merge(), "update\n");
 }

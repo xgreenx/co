@@ -4,9 +4,13 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
+use co_core::{
+    Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Refuses, Sha, ShortSha as _,
+};
 use co_github::{GitHub, GitHubError, PullRequest};
 use co_store::task::{Approvals, Judge, Task};
+
+use crate::company::CompanyError;
 
 /// A PR as GitHub has it while a record on it is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +19,8 @@ pub struct Live {
     pub head: Sha,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
+    /// Whether its author has yet to mark it ready.
+    pub draft: bool,
     /// What the record is held against.
     pub read: Read,
 }
@@ -41,6 +47,18 @@ pub struct AtHead {
     pub files: Vec<String>,
 }
 
+/// Why a verdict is refused whose reviewer has something to read first.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{why}")]
+pub struct ReadFirst {
+    /// The refusal, which names what that is.
+    pub(crate) why: Refusal,
+    /// The commit from which on the change is unread; none where all of it is to be read again.
+    pub since: Option<Sha>,
+}
+
+impl Refuses for ReadFirst {}
+
 /// What a [`Live`] is read from.
 pub struct Reads<'a, G> {
     /// What answers for the PR.
@@ -59,6 +77,7 @@ impl Live {
         let url = pr.to_string();
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
+            let draft = got.unready();
             let read = if sha.is_some_and(|sha| *sha != got.head_sha) {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
@@ -73,6 +92,7 @@ impl Live {
             Ok(Live {
                 head: got.head_sha,
                 state: got.state,
+                draft,
                 read,
             })
         };
@@ -107,6 +127,15 @@ impl<G: GitHub> Reads<'_, G> {
 }
 
 impl Live {
+    /// Its head, and its base where that is known.
+    pub fn commits(&self) -> Vec<&Sha> {
+        let base = match &self.read {
+            Read::Head(head) => head.base_sha.as_ref(),
+            Read::Commits(_) => None,
+        };
+        [&self.head].into_iter().chain(base).collect()
+    }
+
     /// The PR at its head, for a record at `sha`; none when that is another commit.
     pub(crate) fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {
@@ -138,27 +167,30 @@ pub(crate) struct OnPr<'a> {
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
     /// other commit, or when GitHub did not answer.
-    pub(crate) fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, Refusal> {
+    pub(crate) fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, CompanyError> {
         let Some(live) = self.live else {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
                  again once GitHub answers.",
                 self.url
-            )));
+            ))
+            .into());
         };
         live.at(sha).ok_or_else(|| {
             let noun = match decision {
                 Decision::Approve => "an approve",
                 Decision::Changes => "a changes",
             };
-            Refusal::new(format!(
+            let why = Refusal::new(format!(
                 "{} is at {}, so {noun} at {sha} is not recorded: read {}..{} first, then {decision} with --sha {}",
                 self.url,
                 live.head,
                 sha.short_sha(),
                 live.head.short_sha(),
                 live.head
-            ))
+            ));
+            let since = Some(sha.clone());
+            ReadFirst { why, since }.into()
         })
     }
 

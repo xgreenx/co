@@ -1,6 +1,7 @@
 //! A plain folder of tasks for the suites that act on one: the build's templates and routing, a clock that stands
 //! at [`AT`] until the test moves it, and a task staffed and in execution.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -313,6 +314,7 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
     }
 }

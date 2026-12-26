@@ -2,7 +2,7 @@
 //! PR lines read as they are at a later commit.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use co_core::daemon::{Caller, Daemon, Handler as _, Unanswered};
 use co_core::{Decision, Globs, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
@@ -17,8 +18,9 @@ use co_fixtures::tasks::{URL, commit_id, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES, STANDS};
 use co_github::{
     Base, COMPARE_FILES, Carries, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known,
-    Lines, Merged, News, SecondLook, Step, Tips,
+    Lent, Lines, Merged, News, SecondLook, Step, Tips,
 };
+use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -160,6 +162,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
         since_base: None,
         findings: Vec::new(),
@@ -1338,6 +1341,22 @@ fn a_pr_with_no_base_named_is_not_read() {
         .expect_err("no base is named");
 }
 
+/// A daemon that answers `answers` questions of a carry, then none.
+struct Lends {
+    carry: KeptCarry,
+    answers: Cell<usize>,
+}
+
+impl Daemon for Lends {
+    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        assert_eq!(self.carry.routes(), [route]);
+        let left = self.answers.get().checked_sub(1).ok_or(Unanswered::NotRunning)?;
+        self.answers.set(left);
+        let caller = Caller { pid: 1, pid_version: 1 };
+        Ok(to_raw_value(&self.carry.handle(&caller, route, ask))?)
+    }
+}
+
 /// What a long-running process keeps of GitHub's answers while events tell it what moved.
 mod announced {
     use super::*;
@@ -1386,6 +1405,30 @@ mod announced {
         github.add(URL, &"d".repeat(40), &[GATE_PY]);
         github.prs.get_mut(URL).expect("the PR").base_sha = Some(commit_id(&"f".repeat(40)));
         github
+    }
+
+    /// A command asks the daemon each question once and GitHub nothing; from the first question that the daemon leaves
+    /// it reads GitHub for all. Breaks: ask GitHub beside the daemon; ask the daemon the same twice; or keep what the
+    /// daemon said once it is gone.
+    #[test]
+    fn a_command_reads_the_daemons_carry_until_it_leaves_a_question() {
+        let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
+        for (answers, reads) in [(2, 0), (1, 1)] {
+            let cache = TempDir::new().expect("a folder");
+            let daemon = Lends {
+                carry: Kept::of(one_pr(), &cache).carry,
+                answers: Cell::new(answers),
+            };
+            let github = one_pr();
+            let own = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+            let mut carry = Lent::new(Some(&daemon), own);
+            for _ in 0..2 {
+                assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
+            }
+            assert!(carry.reads_on(&pull(URL), &given, &given).expect("an answer"));
+            assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
+            assert_eq!((github.pulls(), daemon.answers.get()), (reads, 0), "{answers} answers");
+        }
     }
 
     /// Break: let `Announced::follows` be true for a repository no event named, or false for each.

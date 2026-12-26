@@ -198,7 +198,7 @@ struct Look {
     tasks: Vec<Arc<Task>>,
     /// The orders their work is offered in.
     orders: Orders,
-    roster: Roster,
+    roster: Arc<Roster>,
     waits: Waits,
     /// The open tasks' questions, with their answers.
     questions: TaskQuestions,
@@ -222,7 +222,7 @@ impl Look {
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,
-            roster: Roster::of(store)?,
+            roster: store.roster()?,
             listed: asks_steps.then(|| Listed::of(store, tasks.iter().map(|task| &**task))),
             tasks,
             waits,
@@ -727,12 +727,9 @@ impl Look {
 impl<O: Offering> Duty for Resolved<O> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "resolved";
+    const EVERY: Duration = PACE;
     type Told = ResolvedTold;
     type Error = ResolvedError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(PlanNews {
@@ -831,7 +828,7 @@ impl PlanNews {
                 tasks.iter().map(|task| task.published.len()).sum(),
                 tasks.iter().map(|task| task.runs_over.len()).sum(),
             ],
-            hold: Roster::of(&*self.store).ok().and_then(|roster| roster.hold),
+            hold: self.store.roster().ok().and_then(|roster| roster.hold.clone()),
         })
     }
 }

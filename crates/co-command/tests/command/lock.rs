@@ -221,11 +221,26 @@ fn nothing_under_the_lock_signs_in_to_this_machine() -> Outcome {
     let outside = UdpSocket::bind("0.0.0.0:0")?;
     outside.connect("192.0.2.1:9")?;
     let own = outside.local_addr()?.ip().to_string();
-    for host in ["localhost", "127.0.0.1", "::1", &own] {
-        let line = format!("ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5 {host} true");
-        let (went, said) = home.runs("member", &line)?;
+    let mapped = format!("::ffff:{own}");
+    let ssh = |host: &str| format!("ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=2 {host} true");
+    for host in [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "::ffff:7f00:1",
+        &own,
+        &mapped,
+    ] {
+        let (went, said) = home.runs("member", &ssh(host))?;
         assert!(!went && said.contains("Operation not permitted"), "{host}: {said}");
     }
+    // An address set aside for documents: nothing answers there, so only the lock could refuse it at once.
+    let (_, said) = home.runs("member", &ssh("192.0.2.1"))?;
+    assert!(
+        !said.contains("Operation not permitted"),
+        "another machine is closed: {said}"
+    );
     let other = TcpListener::bind("127.0.0.1:0")?;
     let line = format!("nc -z 127.0.0.1 {}", other.local_addr()?.port());
     assert!(home.runs("member", &line)?.0, "another port of this machine is closed");

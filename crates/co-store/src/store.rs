@@ -29,12 +29,14 @@ use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use co_core::{
-    Clock, CommandRunner, Done, Env, GitDir, IfThere as _, Refuses, RunError, System, SystemClock, Whole as _,
+    Clock, CommandRunner, Done, Env, FileStamp, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
+    Whole as _,
 };
 use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::index::Index;
+use crate::roster::Roster;
 use crate::task::Task;
 
 pub use journal::{JOURNAL, JOURNAL_LIMIT};
@@ -98,6 +100,12 @@ pub enum StoreError {
         folder: &'static str,
         /// Why.
         source: serde_json::Error,
+    },
+    /// A closed part of a task's log went while the log was read.
+    #[error("{path} is gone, a part of its task's log: run the command again")]
+    NoPart {
+        /// The part.
+        path: String,
     },
     /// A hand file changed between the read a write decided from and its write.
     #[error("{} was edited while this write decided from it; nothing was written: run the command again", path.display())]
@@ -367,6 +375,8 @@ pub struct ReadStore {
     identity: OnceLock<Vec<(&'static str, String)>>,
     /// Every plan, as the last ask for one found it.
     plans: Mutex<Arc<Plans>>,
+    /// The roster, as the last ask for it found it, with how its file stood just before.
+    roster: Mutex<Option<(Option<FileStamp>, Arc<Roster>)>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -397,6 +407,7 @@ impl ReadStore {
             guarded: OnceLock::new(),
             identity: OnceLock::new(),
             plans: Mutex::default(),
+            roster: Mutex::default(),
         }
     }
 

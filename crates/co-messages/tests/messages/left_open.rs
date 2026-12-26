@@ -43,6 +43,7 @@ fn a_member_hears_of_its_own_asks_and_holds() {
         by: LEAD.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse::<At>().expect("a moment"),
         reason: "see my message".to_owned(),
+        finder: None,
     };
     room.add(vec![Record::PrHeld(hold)]).expect("an append");
     let open = room.left(LEAD);

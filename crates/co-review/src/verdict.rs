@@ -1,7 +1,7 @@
 //! `co verdict`: a review of a PR or its author's self-review, a push's or a release's verdict, and a route agreement;
 //! a seat's review is typed fields (`co verdict --findings`), with a read since its own last one measured and capped.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::slice;
@@ -12,7 +12,6 @@ use co_core::{
 };
 use co_store::Plan;
 use co_store::called::{Called, called};
-use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
@@ -22,7 +21,8 @@ use crate::back::Approver;
 use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
-use crate::live::{Live, OnPr};
+use crate::lifts::Lifter;
+use crate::live::{Live, OnPr, ReadFirst};
 use crate::step::Seen;
 
 /// A verdict as a member asks to record it.
@@ -482,6 +482,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let mut text = asked.text.map(str::to_owned);
         let mut back = Vec::new();
+        let mut lifts = BTreeMap::new();
         let (mut tags, mut read, mut since): (Vec<Tags>, Option<Scope>, Option<SinceBase>) = (Vec::new(), None, None);
         if asked.typed.is_some() || seated {
             let Some((on_pr, sha)) = pr.zip(sha) else {
@@ -501,8 +502,27 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             let found = task.verdict_times(on_pr.url, &member, &role).last().copied();
             let lead = self.config.roles.holder(TEAM_LEAD);
+            let plan = Plan::from(write.text(task_id, TaskFile::Plan)?.as_str());
+            let staff = self.store.as_ref().roster()?;
+            let own_name = staff.by_session(&member).map(|own| own.name.as_str());
+            let own_name = own_name.or_else(|| task.names.get(&member).map(String::as_str));
+            let lifter = Lifter {
+                task: &task,
+                plan: &plan,
+                pr: on_pr.url,
+                member: &member,
+                name: own_name.unwrap_or_default(),
+                role: &role,
+                head: sha,
+                files: &head.files,
+                beside: beside.is_some(),
+            };
+            let ended = lifter.lifts(typed)?;
+            let theirs = ended
+                .iter()
+                .flat_map(|(lift, one)| lift.decided().map(|id| (id, Some(one.at))));
             let mut said = Vec::new();
-            for id in typed.decided() {
+            for (id, found) in typed.decided().map(|id| (id, found)).chain(theirs) {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
                         "{id} leaves a finding of the {} open: it is fixed, or carried on",
@@ -539,7 +559,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     head: sha,
                     base_sha,
                 };
-                since = Some(at.measure(&task, &Checkout::at(clone)).map_err(Refusal::from)?);
+                let measured = at.measure(&task, &Checkout::at(clone));
+                since = Some(measured.map_err(|unmeasured| {
+                    match unmeasured.leaves_the_whole() {
+                        true => ReadFirst {
+                            why: unmeasured.into(),
+                            since: None,
+                        }
+                        .into(),
+                        false => CompanyError::from(Refusal::from(unmeasured)),
+                    }
+                })?);
             }
             let approver = Approver {
                 config: self.config,
@@ -555,6 +585,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     return Err(Refusal::new(format!("no verdict is recorded. {offer}")).into());
                 }
             }
+            lifts = ended.iter().map(|(_, one)| (one.member.to_owned(), one.at)).collect();
             back = typed.back().unwrap_or_default().to_vec();
             tags = typed.tags();
             read = Some(typed.read());
@@ -590,6 +621,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             since_bytes,
             unled: !self.config.roles.has(TEAM_LEAD),
             beside,
+            lifts,
             back,
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
@@ -615,7 +647,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Claude Code, and not the author's self-review. A standing session that is no member of the task writes as
     /// itself, as the author of a PR it took from a member that left.
     pub(crate) fn seated(&self, task: &Task, pr: &PullRequestRef, role: &str) -> Result<bool, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(false);
@@ -626,10 +658,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(staff.is_claude(&self.session.id))
     }
 
+    /// Why this session's review of `pr`, a draft, is not recorded; none for its author, whose self-review comes before
+    /// it is ready. A review `on_behalf` of another position is never the author's.
+    pub fn too_early(
+        &self,
+        task_id: &str,
+        pr: &PullRequestRef,
+        on_behalf: Option<&str>,
+    ) -> Result<Option<Refusal>, CompanyError> {
+        let task = self.store.as_ref().load(task_id)?;
+        let staff = self.store.as_ref().roster()?;
+        let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
+        if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
+            return Ok(None);
+        }
+        Ok(Some(Refusal::new(format!(
+            "{pr} is a draft: nobody reviews it before its author marks it ready, and `co` calls its reviewers then."
+        ))))
+    }
+
     /// The limit that keeps this session from a review seat on a PR, in words; none for a member without one and for the
     /// author, whose self-review takes no seat.
     fn beside(&self, task: &Task, pr: &PullRequestRef) -> Result<Option<String>, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let writer = self.member_of(task, &staff).unwrap_or(&self.session.id);
         if task.self_reviewer(pr) == Some(writer) {
             return Ok(None);
@@ -645,7 +696,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// developer or, whatever its role, as an owner the gate may take as the author: of an open row working in the
     /// repo, or, with none, the first owner of a row naming only paths (`Task::author_rows`).
     fn authors(&self, tasks: &impl Tasks, task: &Task, push: &PushRef, role: &str) -> Result<bool, CompanyError> {
-        let Some(member) = self.member_of(task, &Roster::of(self.store.as_ref())?) else {
+        let Some(member) = self.member_of(task, &*self.store.as_ref().roster()?) else {
             return Ok(false);
         };
         if task.binds.contains_key(member) {

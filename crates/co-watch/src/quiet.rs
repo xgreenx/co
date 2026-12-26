@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::IfThere as _;
-use co_store::roster::{FOLDER, Roster, RosterError};
+use co_store::roster::{FOLDER, RosterError};
 use co_store::store::{CURRENT, ReadStore};
 use jiff::Timestamp;
 use thiserror::Error;
@@ -44,12 +44,9 @@ pub enum SlowBuildsError {
 
 impl Duty for SlowBuilds {
     const NAME: &'static str = "slow-builds";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = SlowBuildsError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.store.root().join(FOLDER).join(CURRENT), self.file.clone()]
@@ -58,7 +55,7 @@ impl Duty for SlowBuilds {
     /// Writes the file while the log's last word is slow, and removes one that is no newer than a last word of full speed:
     /// a file somebody writes by hand after that stays theirs.
     fn pass(&mut self, _: &mut (), _: Timestamp) -> Result<Vec<Tell>, SlowBuildsError> {
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         if let Some(last) = roster.quiet.last() {
             let kept = match last.on {
                 true => self.write(last.at.into()),

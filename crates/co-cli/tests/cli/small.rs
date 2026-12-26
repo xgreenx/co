@@ -19,7 +19,7 @@ use co_fixtures::tasks::{HEAD, commit_id, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::{HeldPr, Item};
 use co_review::company::{Assignment, Company, CompanyError};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, Untold};
 use co_review::link::{Link, LinkedFrom};
 use co_review::live::{Live, Reads};
 use co_review::merge::{MergeRequest, Merging, Trunk};
@@ -279,6 +279,7 @@ impl Office {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Quiet),
             questions: Box::new(Quiet),
+            stages: Box::new(Untold),
         }
     }
 
@@ -516,6 +517,43 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
         );
     }
     file
+}
+
+/// The file of features that `co decision add` prints is one it records, in a plan that asks for a row's plain words.
+/// Breaks: print a file that does not read; or leave the words out of the row, which the plan then refuses.
+#[test]
+fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
+    let small = Small::serving()?;
+    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    let tasks = small.tasks();
+    let daemon = StandIn {
+        home: small.user.path(),
+        tasks: &tasks,
+    };
+    daemon.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
+    let columns = "| task | owner | files it owns | after | points | feature | what | why | gives | state |\n";
+    let plan = format!("# Plan\n\n{columns}{}|\n", "|---".repeat(10));
+    fs::write(tasks.join("T-0001/plan.md"), &plan)?;
+
+    let asked = String::from_utf8(small.decides(None, &["--task", "T-0001"])?.stdout)?;
+    let file = asked.split_once("whose work each is:\n").ok_or("no file")?.1;
+    let lines = file.lines().take_while(|line| line.starts_with("    "));
+    let file: String = lines.map(|line| format!("{line}\n")).collect();
+    let file = file
+        .replace("T-0002", "T-0001")
+        .replace("what = \"…\"", "what = \"Pictures are shown.\"");
+    let recorded = small.decides(Some(&file), &["--task", "T-0001"])?;
+    let said = String::from_utf8_lossy(&recorded.stderr);
+    assert!(recorded.status.success(), "{said}\n{file}");
+    let office = Office::of(&small.root().join("build"), &tasks)?;
+    let plan = Plan::from(office.store.text("T-0001", TaskFile::Plan)?.as_str());
+    let row = plan.unfinished_row("Fileview").ok_or("no row")?;
+    let plain = row.plain.ok_or("no plain words")?;
+    assert_eq!(
+        (plain.what.as_str(), plain.why.as_deref(), plain.gives.as_deref()),
+        ("Pictures are shown.", Some("…"), Some("…"))
+    );
+    Ok(())
 }
 
 /// Words that ask for something new are recorded together with the task or subtask that builds it, or not at all.

@@ -6,6 +6,7 @@ use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
+use co_watch::crowded::CrowdRoute;
 use co_watch::duty::Records;
 use co_watch::next::{NextRoute, Nexts};
 
@@ -33,19 +34,23 @@ impl Common<'_> {
             room: self.room.clone(),
             runs: Arc::new(OwnRuns::of(home.clone())),
         };
+        let looks = || {
+            let staff = Arc::clone(&self.staff) as _;
+            self.daemon.looks(&self.room, &self.github, staff)
+        };
         let pieces = Pieces {
-            looks: self.daemon.looks(&self.room, &self.github),
+            looks: looks(),
             store: Arc::clone(&self.daemon.store),
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
         let states = States {
-            looks: self.daemon.looks(&self.room, &self.github),
+            looks: looks(),
             standings: Arc::clone(&self.standings),
         };
         let news = News {
-            looks: self.daemon.looks(&self.room, &self.github),
+            looks: looks(),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
             staff: self.staff.clone(),
@@ -53,7 +58,7 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
         };
         let rests = Rests {
-            looks: self.daemon.looks(&self.room, &self.github),
+            looks: looks(),
             store: Arc::clone(&self.daemon.store),
             room: self.room.clone(),
             moving,
@@ -61,7 +66,7 @@ impl Common<'_> {
             said: Mutex::default(),
         };
         let freshness = Freshness {
-            looks: self.daemon.looks(&self.room, &self.github),
+            looks: looks(),
             room: self.room.clone(),
             store: Arc::clone(&self.daemon.store),
             identify: identify.clone(),
@@ -87,6 +92,7 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

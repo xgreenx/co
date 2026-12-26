@@ -40,6 +40,7 @@ use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
 
 mod back;
 mod handed;
+mod lifts;
 mod lock;
 
 /// An older commit of the PR.
@@ -87,6 +88,13 @@ impl Bench {
         let seats: Vec<String> = seats.iter().map(|seat| format!("{seat:?}")).collect();
         fs::write(root.join("reviews.toml"), format!("roles = [{}]\n", seats.join(", ")))?;
         Bench::at(Build::at(root), folder)
+    }
+
+    /// Its build's limits are `text` from now on, in a file of its own: the one it opened with is a link to the sample's.
+    fn limits(&self, text: &str) -> Outcome {
+        let path = self.build.path().join("limits.toml");
+        fs::remove_file(&path)?;
+        Ok(fs::write(path, text)?)
     }
 
     /// The staffed task under `seats`, whose member `local_<key>` left the staff for `local_new` under its name,
@@ -138,6 +146,7 @@ impl Bench {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             questions: Box::new(Untold),
+            stages: Box::new(Untold),
         }
     }
 
@@ -266,7 +275,7 @@ fn a_member_that_takes_no_reviews_fills_no_review_seat() -> Outcome {
     let limited =
         |member: &str| format!("[[limit]]\nmember = \"{member}\"\nnever = \"reviews\"\nreason = \"a word\"\n");
     let limits = limited("dev-7") + &limited("dev-9");
-    fs::write(bench.build.path().join("limits.toml"), limits)?;
+    bench.limits(&limits)?;
     bench.hire("local_developer", "dev-7", "developer", CLAUDE)?;
     bench.hire("local_dev-8", "dev-8", "developer", CLAUDE)?;
     bench.hire("local_dev-9", "dev-9", "developer", CLAUDE)?;
@@ -318,6 +327,7 @@ fn live_at(files: &[&str], base: Option<&str>) -> Live {
     Live {
         head: commit_id(HEAD),
         state: PrState::Open,
+        draft: false,
         read: Read::Head(AtHead {
             required: Default::default(),
             base_sha: base.map(commit_id),

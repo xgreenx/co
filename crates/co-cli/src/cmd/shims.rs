@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::Subcommand;
 use co_command::ghapp::{AppConfig, Operation};
@@ -13,9 +14,13 @@ use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
+use co_core::daemon::ask;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
-use co_github::GitHub as _;
+use co_core::{Command as Run, CommandRunner as _, System};
+use co_github::crowd::Few;
+use co_github::{GitHub as _, MainRow};
 use co_messages::queue::QueueCheck;
+use co_watch::crowded::{CrowdAsk, CrowdRoute};
 
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};
@@ -217,6 +222,12 @@ impl CoCommand {
     }
 }
 
+/// How long git may take to name the files a branch changes.
+const CHANGED: Duration = Duration::from_secs(10);
+
+/// How long the daemon may take to judge a pull request: it may have to ask GitHub first.
+const JUDGED: Duration = Duration::from_secs(30);
+
 /// A call of the real gh.
 struct RealGh<'a> {
     /// gh's arguments.
@@ -269,7 +280,7 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        let Advice { lines, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
+        let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,
             Err(e) => return format!("standard input could not be kept for gh: {e}"),
         };
@@ -279,8 +290,11 @@ impl RealGh<'_> {
                 Err(e) => return e.to_string(),
             };
             input = kept;
-            if let Some(why) = opening.and_then(|opening| self.stays_draft(&opening)) {
-                return why;
+            if let Some(opening) = opening {
+                let text = text.unwrap_or_default();
+                if let Some(why) = self.stays_draft(&opening).or_else(|| self.goes_into(&opening, &text)) {
+                    return why;
+                }
             }
         }
         for line in lines {
@@ -307,6 +321,77 @@ impl RealGh<'_> {
         })
     }
 
+    /// Why a member's call that opens a pull request with `text` does not run: its repository has as many ready or
+    /// finished as it may have, and it goes into the nearest one. It runs where that does not read, which standard
+    /// error says.
+    fn goes_into(&self, opening: &Opening, text: &str) -> Option<String> {
+        self.crowded(opening, text).unwrap_or_else(|why| {
+            // Standard error may be closed; gh still runs.
+            writeln!(
+                io::stderr(),
+                "gh-app: the other open requests were not looked at: {why}"
+            )
+            .ok();
+            None
+        })
+    }
+
+    /// The same for `opening`, in a repository whose main branch is watched or in which the caller works on a task.
+    fn crowded(&self, opening: &Opening, text: &str) -> Result<Option<String>, Refusal> {
+        let Some(repo) = &opening.repo else {
+            return Ok(None);
+        };
+        let co = self.company.looking()?;
+        let rows = MainRow::all(self.build)?;
+        let watched = rows.iter().any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+        if !watched && !co.works_in(repo)? {
+            return Ok(None);
+        }
+        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let own = match &opening.kind {
+            OpeningKind::Ready(named) => {
+                let repo = named.as_ref().map(|_| repo.parse()).transpose()?;
+                let github = self.company.github()?;
+                Some(github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?.reference)
+            }
+            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => None,
+        };
+        let files = match own {
+            Some(_) => Vec::new(),
+            None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
+        };
+        let change = CrowdAsk {
+            repo: repo.parse()?,
+            own,
+            files,
+            text: text.to_owned(),
+        };
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
+        Ok(crowded.map(|why| format!("nothing is opened. {why}")))
+    }
+
+    /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
+    fn changed(&self, cwd: &Path, base: &str) -> Result<Vec<String>, Refusal> {
+        let git = self
+            .env
+            .which_real("git", cwd)
+            .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
+        let since = format!("origin/{base}...HEAD");
+        let argv = [
+            &git.display().to_string(),
+            "diff",
+            "--name-only",
+            "--no-ext-diff",
+            &since,
+        ]
+        .map(str::to_owned);
+        let done = System::default().run(&Run::new(argv, CHANGED).cwd(cwd))?.checked()?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+
     /// The same for `opening`, of a member's call.
     fn unasked(&self, opening: &Opening) -> Result<Option<String>, Refusal> {
         let co = self.company.looking()?;
@@ -324,6 +409,7 @@ impl RealGh<'_> {
                  which ask its author the questions on it first"
                     .to_owned(),
             )),
+            OpeningKind::Drafted => Ok(None),
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;

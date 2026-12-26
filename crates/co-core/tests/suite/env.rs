@@ -100,6 +100,26 @@ fn a_company_shim_is_never_the_real_tool() {
     assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
 }
 
+/// What co starts itself builds with the real cargo and forge, never the stand-ins that send a member's build to the
+/// queue. Break: keep a folder whose cargo or forge is a company shim.
+#[test]
+fn the_folders_of_the_stand_ins_of_cargo_and_forge_leave_the_path_of_what_co_starts() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let [cargo, forge, bin] = ["cargo", "forge", "bin"].map(|name| dir.path().join(name));
+    for (folder, program) in [(&cargo, "cargo"), (&forge, "forge")] {
+        fs::create_dir(folder).expect("a folder");
+        folder
+            .join(program)
+            .script("#!/bin/sh\n# co shim\nexit 2\n")
+            .expect("a stand-in");
+    }
+    fs::create_dir(&bin).expect("a folder");
+    let path = env::join_paths([&cargo, &forge, &bin]).expect("a PATH");
+    let env = Env(BTreeMap::from([(OsString::from("PATH"), path)]));
+
+    assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
+}
+
 /// Breaks: take a file that nobody may run; read a relative folder from this process's own; look a
 /// name with a folder in it up; read this process's PATH.
 #[test]

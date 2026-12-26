@@ -9,6 +9,7 @@ use co_command::shim::{MOST_NESTED, NESTED};
 use co_core::company::CHECKOUT;
 use co_core::{Build, Home, Pid as ProcessId, Proc};
 use co_fixtures::Program;
+use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::TaskFolder;
 use rustix::process::{Pid, Signal, kill_process};
 use std::collections::BTreeMap;
@@ -362,13 +363,23 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     let repo = task.repos.first().ok_or("a repository")?;
     let company = Copied::new()?;
     company.asks()?;
+    company.checkout.init("main");
+    let clone = tempfile::tempdir()?;
+    clone.path().init("main");
+    fs::write(clone.path().join("a.txt"), "one\n")?;
+    clone.path().commit_paths(&["a.txt"], "a.txt");
+    clone.path().run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     let bin = tempfile::tempdir()?;
-    bin.path().join("gh").script("#!/bin/sh\n")?;
+    let none_open = r#"{"data":{"repository":{"pullRequests":{"nodes":[]}}}}"#;
+    bin.path()
+        .join("gh")
+        .script(&format!("#!/bin/sh\necho '{none_open}'\n"))?;
     let open = |more: &[&str]| -> Result<String, Box<dyn Error>> {
         let done = Command::new(company.checkout.join("bin/co-test"))
             .args(["gh-app", "gh"])
             .args(more)
             .args(["--title", "Bread", "-R", repo])
+            .current_dir(clone.path())
             .env_clear()
             .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
             .env("HOME", bin.path())
@@ -383,7 +394,10 @@ fn a_member_s_pull_request_starts_as_a_draft() -> Result<(), Box<dyn Error>> {
     assert!(said.starts_with(held), "{said}");
     assert!(said.contains(&format!("co pr link {} <link>", task.id)), "{said}");
     let said = open(&["pr", "create", "--draft"])?;
-    assert!(!said.contains(held) && !said.contains("were not looked at"), "{said}");
+    assert!(
+        !said.contains(held) && !said.contains("questions were not looked at"),
+        "{said}"
+    );
     let ready = "query=mutation { markPullRequestReadyForReview(input: {pullRequestId: 1}) { clientMutationId } }";
     let said = open(&["api", "graphql", "-f", ready])?;
     assert!(said.starts_with("gh-app: nothing is sent: a pull request"), "{said}");

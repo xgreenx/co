@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{MANAGER, PullRequestRef, Refusal, TaskId};
+use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
@@ -18,8 +19,14 @@ pub trait Holds {
     }
 }
 
-/// The holds and the questions of a company that judges no merge and closes no task: it tells none, so nothing merges
-/// through it and each task stays open.
+/// Who tells how far the open rows are, which says whether their members have something to write.
+pub trait TellsStages {
+    /// Those of every open task; none where nobody tells them, and then the tasks' logs alone say who is at work.
+    fn stages(&self) -> Option<Stages>;
+}
+
+/// The holds, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
+/// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
 
@@ -35,13 +42,23 @@ impl TellsQuestions for Untold {
     }
 }
 
+impl TellsStages for Untold {
+    fn stages(&self) -> Option<Stages> {
+        None
+    }
+}
+
 /// A hold as whoever merges, or asks where a PR stands, reads it, with who ends it.
 pub(crate) struct Held<'h>(pub(crate) &'h HeldPr);
 
 impl fmt::Display for Held<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Held(hold) = self;
-        let HeldPr { pr, by, .. } = hold;
-        write!(f, "{hold} ({by} or the {} ends it: co pr unhold {pr})", called(MANAGER))
+        let (pr, speaks) = (&hold.pr, hold.speaks());
+        write!(
+            f,
+            "{hold} ({speaks} or the {} ends it: co pr unhold {pr})",
+            called(MANAGER)
+        )
     }
 }

@@ -3,14 +3,16 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, CompanyRoles, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef,
+    Account, CompanyRoles, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrRow, PrTagged, PrUntagged, PullRequestRef,
     Refusal, Sha, ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
+use co_store::Plan;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::store::{ReadStore, Write};
-use co_store::task::{Listing, Task, Tasks};
+use co_store::task::{Listing, Task, TaskFile, Tasks};
 
 use crate::company::{Company, CompanyError};
 use crate::step::Seen;
@@ -140,6 +142,52 @@ impl Company<'_> {
             })
         })
     }
+
+    /// Links `pr`, a request that this session's program opened for `row`, with the program as its author: no member
+    /// reviews it as their own, and its reviewers are called as for any other. Linked so already, nothing is written.
+    pub fn link_own(&mut self, row: &Subtask, pr: &PullRequestRef) -> Result<(), CompanyError> {
+        let store = self.store;
+        let id = row.task.as_str();
+        store.write(|write| {
+            let task = write.load(id)?;
+            match self.unlinked(&task, &write.tasks()?, pr)? {
+                Linking::New => {
+                    let plan = write.text(id, TaskFile::Plan)?;
+                    if !Plan::from(plan.as_str())
+                        .unfinished()
+                        .iter()
+                        .any(|open| open.id() == row.row)
+                    {
+                        return Err(Refusal::new(format!("{id} has no open row {}.", row.row)).into());
+                    }
+                    let author = self.session.id.clone();
+                    self.append(
+                        write,
+                        id,
+                        PrLinked {
+                            url: pr.clone(),
+                            author,
+                        }
+                        .into(),
+                        None,
+                    )?;
+                }
+                Linking::Again => {}
+                Linking::Corrects(by) => {
+                    return Err(Refusal::new(format!("{pr} is already linked to {id} by {by}.")).into());
+                }
+            }
+            if !task.rows_of(pr).contains(&row.row) {
+                let named = PrRow {
+                    url: pr.clone(),
+                    row: row.row.clone(),
+                    beside: Vec::new(),
+                };
+                self.append(write, id, named.into(), None)?;
+            }
+            Ok(())
+        })
+    }
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
@@ -174,6 +222,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .ok_or_else(|| Refusal::new("approvals.toml names no ready gate, so no position links a PR."))?;
         let linkers: Vec<&str> = linkers.owners.iter().map(String::as_str).collect();
         self.member(task, &linkers)?;
+        self.unlinked(task, tasks, pr)
+    }
+
+    /// The same of `pr` alone, whoever this session is.
+    fn unlinked(&self, task: &Task, tasks: &Listing, pr: &PullRequestRef) -> Result<Linking, CompanyError> {
         let task_id = &task.id;
         if !task.open() {
             return Err(Refusal::new(format!(
@@ -232,7 +285,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: Task,
         pr: &PullRequestRef,
     ) -> Result<Task, CompanyError> {
-        let staff = Roster::of(self.store.as_ref())?;
+        let staff = self.store.as_ref().roster()?;
         let left = task.self_reviewer(pr).and_then(|author| staff.left(author));
         if left.and_then(|left| left.heir) != Some(self.session.id.as_str()) {
             return Ok(task);

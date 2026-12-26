@@ -22,8 +22,8 @@ use co_store::{OwnerCell, Points, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
-use crate::rowtimes::{CountError, RowTurns as _};
+use crate::duty::{Duty, PassError, Tell};
+use crate::rowtimes::RowTurns as _;
 use crate::taken::Taken;
 
 /// How often the duty looks: often enough beside the least time that points give.
@@ -140,7 +140,7 @@ impl fmt::Display for AsksOver<'_> {
 
 /// What a pass reads once for all rows.
 struct Look {
-    roster: Roster,
+    roster: Arc<Roster>,
     waits: Waits,
     questions: TaskQuestions,
 }
@@ -174,14 +174,11 @@ impl Look {
 
 impl Duty for Overtime {
     const NAME: &'static str = "overtime";
+    const EVERY: Duration = PACE;
     type Told = OvertimeTold;
-    type Error = CountError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
-
-    fn pass(&mut self, told: &mut OvertimeTold, now: Timestamp) -> Result<Vec<Tell>, CountError> {
+    fn pass(&mut self, told: &mut OvertimeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let Some(times) = Times::of(&self.build)? else {
             return Ok(Vec::new());
         };
@@ -191,7 +188,7 @@ impl Duty for Overtime {
         let questions = self.room.of(&ids)?;
         let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let look = Look {
-            roster: Roster::of(&*self.store)?,
+            roster: self.store.roster()?,
             waits,
             questions,
         };

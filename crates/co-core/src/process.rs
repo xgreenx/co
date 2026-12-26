@@ -316,12 +316,6 @@ impl fmt::Debug for Env {
 }
 
 impl Env {
-    /// This environment for a claude that attaches no files.
-    pub fn attaching_nothing(mut self) -> Env {
-        self.0.insert("CLAUDE_CODE_DISABLE_ATTACHMENTS".into(), "1".into());
-        self
-    }
-
     /// This process's environment, a variable that is not UTF-8 included.
     pub fn current() -> Env {
         Env(env::vars_os().collect())
@@ -333,7 +327,7 @@ impl Env {
         self.real_with(&developer.join("usr/bin"))
     }
 
-    /// PATH without the folders that hold a company shim, which would judge co's own gh and git again; and `tools`,
+    /// PATH without the folders that hold a company shim, which would judge co's own calls again; and `tools`,
     /// where it holds a git, once and right before `/usr/bin`, so git starts without the system's stub.
     pub fn real_with(mut self, tools: &Path) -> Env {
         let path = self
@@ -342,7 +336,7 @@ impl Env {
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git"].iter().any(|t| d.join(t).is_shim()))
+            .filter(|d| !["gh", "git", "cargo", "forge"].iter().any(|t| d.join(t).is_shim()))
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system
@@ -421,7 +415,7 @@ impl Env {
 }
 
 /// A program's file.
-trait Program {
+pub trait Program {
     /// Its first bytes, 256 at most.
     fn head(&self) -> io::Result<Vec<u8>>;
 

@@ -156,9 +156,16 @@ pub struct PullRequest {
     pub head_branch: String,
     /// The base as [`Base::tip`] tells it; none where it was not read.
     pub base_sha: Option<Sha>,
+    /// Whether GitHub marks it a draft, which it still does once a draft closed.
+    pub draft: bool,
 }
 
 impl PullRequest {
+    /// Whether its author has yet to mark it ready.
+    pub fn unready(&self) -> bool {
+        self.draft && self.state == PrState::Open
+    }
+
     /// Whether someone outside the company opened it: a person other than the owner.
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.bot)
@@ -879,19 +886,6 @@ pub struct Settlement {
     pub commit: Option<Sha>,
 }
 
-/// A PR's state, whether it is a draft, and its opener.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkState {
-    /// Open, merged or closed.
-    pub state: PrState,
-    /// Whether GitHub marks it a draft.
-    pub draft: bool,
-    /// Who opened it.
-    pub author: Login,
-    /// Whether GitHub marks the opener a bot.
-    pub bot: bool,
-}
-
 /// An open PR or issue as `gh search` gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -965,6 +959,31 @@ impl Opened {
         let files = Vec::<File>::deserialize(files)?;
         Ok(files.into_iter().map(|file| file.path).collect())
     }
+}
+
+/// An open pull request beside the others of its repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPull {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Its title.
+    pub title: String,
+    /// Its text.
+    pub body: String,
+    /// Whether it is a draft.
+    pub draft: bool,
+    /// When it was opened.
+    pub opened: At,
+    /// Its head branch.
+    pub branch: String,
+    /// Whether that branch is a fork's.
+    pub fork: bool,
+    /// How many lines it adds and removes.
+    pub lines: u64,
+    /// The paths it changes, the first hundred.
+    pub files: Vec<String>,
+    /// When its last commit was made, where every check of it passed.
+    pub passed: Option<At>,
 }
 
 /// An open or merged pull request in one line.

@@ -43,7 +43,7 @@ pub const MOST: usize = 3;
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The most open rows a question names.
 const NAMED: usize = 5;
-/// The files of a task's folder that the program writes by itself.
+/// The files of a task's folder that the program writes by itself, beside the closed parts of its log.
 const OWN: [&str; 3] = ["events.jsonl", "status.md", "decisions.md"];
 
 /// The stops of all work: the one that stands and those that ended.
@@ -150,7 +150,9 @@ impl Kept<'_> {
         for folder in [folder.to_owned(), folder.join("threads")] {
             for entry in fs::read_dir(&folder).if_there()?.into_iter().flatten() {
                 let entry = entry?;
-                if !OWN.iter().any(|own| entry.file_name() == *own) {
+                let name = entry.file_name();
+                let part = name.to_str().and_then(TaskFile::log_part);
+                if part.is_none() && !OWN.iter().any(|own| name == *own) {
                     last = last.max(entry.metadata()?.changed());
                 }
             }
@@ -444,17 +446,14 @@ impl<O: Owner> StillNeeded<O> {
 
 impl<O: Owner> Duty for StillNeeded<O> {
     const NAME: &'static str = "still-needed";
+    const EVERY: Duration = EVERY;
     type Told = StillNeededTold;
     type Error = StillNeededError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
-
     fn pass(&mut self, told: &mut StillNeededTold, now: Timestamp) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
-        let roster = Roster::of(&*self.store)?;
-        let stops = Stops::from(&roster);
+        let roster = self.store.roster()?;
+        let stops = Stops::from(&*roster);
         let listed: BTreeSet<String> = self.sends.room.read(|mailroom| {
             let details = mailroom.awaited_items().filter_map(|item| item.details.as_ref());
             details

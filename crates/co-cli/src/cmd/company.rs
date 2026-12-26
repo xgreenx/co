@@ -9,12 +9,14 @@ mod finish;
 mod halves;
 mod handover;
 mod hold;
+mod join;
 mod leave;
 mod link;
 mod merge;
 mod plan;
 mod resolve;
 mod route;
+mod seat;
 mod state;
 mod step;
 mod tag;
@@ -37,7 +39,7 @@ use clap::Subcommand;
 use co_command::ghapp::handed::ByDaemon;
 use co_core::daemon::{Socket, ask};
 use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
-use co_github::{Carry, Gh, Git, GitHub, Known, MainRow, SecondLook};
+use co_github::{Carry, Gh, Git, GitHub, Known, Lent, MainRow, SecondLook};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
@@ -45,7 +47,7 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
 use co_review::company::{Assignment, Company, Took};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -65,12 +67,14 @@ pub use finish::FinishArgs;
 pub use halves::HalvesArgs;
 pub use handover::HandoverArgs;
 pub use hold::HoldArgs;
+pub use join::JoinArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
+pub use seat::SeatArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -144,7 +148,9 @@ handed! {
         Halves(HalvesArgs),
         Merge(MergeArgs),
         Link(LinkArgs),
+        Join(JoinArgs),
         Tag(TagArgs),
+        Take(SeatArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }
@@ -168,6 +174,12 @@ impl TellsQuestions for crate::Company<'_> {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
+    }
+}
+
+impl TellsStages for &crate::Company<'_> {
+    fn stages(&self) -> Option<Stages> {
+        crate::Company::stages(self, None).ok()
     }
 }
 
@@ -219,6 +231,7 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             questions: Box::new(self),
+            stages: Box::new(self),
         })
     }
 
@@ -283,6 +296,13 @@ impl crate::Company<'_> {
                 Some(carry.looking(SecondLook::of(self.build()).map_err(Refusal::of)?))
             }
         })
+    }
+
+    /// The same, as the daemon knows it: `github` is asked only for what the daemon doesn't answer. For a record whose
+    /// weight a merge reads again from GitHub itself.
+    pub(crate) fn lent_carry<'g>(&'g self, github: &'g impl GitHub) -> Result<Option<Lent<'g>>, Refusal> {
+        let daemon = self.daemon().ok();
+        Ok(self.carry(github)?.map(|own| Lent::new(daemon, own)))
     }
 }
 

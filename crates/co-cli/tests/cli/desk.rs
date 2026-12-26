@@ -207,6 +207,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
         }],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        draft: None,
         question: None,
         line: None,
     };

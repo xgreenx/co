@@ -1,15 +1,16 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
-use co_core::daemon::Handler;
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock};
+use co_core::daemon::{Handler, Serves as _};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
+use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::{KeptStaff, Staff};
@@ -28,21 +29,26 @@ use co_messages::send::Sending;
 use co_messages::word::{FileRooms, Speakers};
 use co_review::by_itself::{Judging, MergeLines};
 use co_review::company::Company;
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::state::Kept;
 use co_store::roster::Session;
 use co_store::store::Store;
+use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
 use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::prs::Hears;
 use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
+use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
 use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::settings::head::HeadCheck;
+use crate::cmd::update::BUILDS;
+use crate::cmd::update::proofs::Proofs;
+use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
 
 /// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
@@ -57,6 +63,8 @@ pub struct LiveLooks {
     known: Known,
     second_look: SecondLook,
     room: Arc<Room>,
+    staff: Arc<dyn Staff>,
+    stages: LiveStages,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
     /// The main checkout.
@@ -65,13 +73,41 @@ pub struct LiveLooks {
     home: Home,
 }
 
+/// The daemon's own reads of how far the rows are, once it has made them.
+#[derive(Clone, Default)]
+pub struct LiveStages(Arc<OnceLock<Arc<StageReads<Gh>>>>);
+
+impl LiveStages {
+    /// Asks `reads` from now on.
+    pub fn follow(&self, reads: Arc<StageReads<Gh>>) {
+        self.0.get_or_init(|| reads);
+    }
+}
+
+impl TellsStages for &LiveStages {
+    fn stages(&self) -> Option<Stages> {
+        ReadStages(self.0.get()?).stages()
+    }
+}
+
+/// How far the rows are, as the daemon's reads tell it.
+pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
+
+impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
+    fn stages(&self) -> Option<Stages> {
+        let told = self.0.serve(Ask { task: None });
+        told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
+            .ok()
+    }
+}
+
 /// The holds in the daemon's own mailroom.
 struct RoomHolds<'l>(&'l LiveLooks);
 
 impl Holds for RoomHolds<'_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
-        let LiveLooks { room, store, .. } = self.0;
-        Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
+        let LiveLooks { room, staff, .. } = self.0;
+        Ok(room.held(&staff.reach()?.directory, slice::from_ref(pr)))
     }
 
     fn may_be(&self) -> bool {
@@ -90,6 +126,7 @@ impl LiveLooks {
             carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             questions: Box::new(&*self.room),
+            stages: Box::new(&self.stages),
         }
     }
 
@@ -126,6 +163,19 @@ pub struct LiveLines {
     looks: LiveLooks,
 }
 
+impl LiveLines {
+    /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
+    /// the main branch says.
+    fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
+        let listing = self.looks.store.tasks()?;
+        let task = listing.task_of(&pr.into());
+        if task.and_then(|task| task.prs.get(pr)).is_none_or(|by| by != WATCHER) {
+            return Ok(false);
+        }
+        Ok(Trials::read(&main.file(newest, Trials::FILE)?)?.next.is_some())
+    }
+}
+
 /// The merge lines in the daemon's own mailroom.
 struct RoomLines<'l>(&'l Room);
 
@@ -141,7 +191,8 @@ impl LineJudges for LiveLines {
         let main = MainHead::of(&env, &self.looks.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
-        if !config.approvals.merge.by_itself().contains(&pr.repo) {
+        let brings = self.brings(pr, &main, &head)?;
+        if !brings && !config.approvals.merge.by_itself().contains(&pr.repo) {
             return Ok(Standing::ByHand);
         }
         let mains = main.mains(&head)?;
@@ -159,6 +210,7 @@ impl LineJudges for LiveLines {
             lines: &RoomLines(&self.looks.room),
             mains: &mains,
             files: &files,
+            own: brings,
         };
         let found = company.by_itself(&*self.looks.github, &by, pr)?;
         Ok(found.standing())
@@ -166,6 +218,11 @@ impl LineJudges for LiveLines {
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
         let company = self.looks.company();
+        if complete.line.by == WATCHER {
+            let env = Env::current();
+            let LiveLooks { main, home, github, .. } = &self.looks;
+            Proofs::of(main, &env, &**github, &home.work().join(BUILDS)).merges(complete.act.head())?;
+        }
         Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }
 }
@@ -215,7 +272,7 @@ impl KeptRequests for PressedRequests {
             return Ok(None);
         };
         let Some(files) = standing.whole_files() else {
-            // GitHub is asked for the files of a draft, and where it did not list them.
+            // GitHub is asked once more for the files it did not list.
             return match standing.lists_soon(store.now()) {
                 true => Ok(None),
                 false => self.looks.look(act).map(Some),
@@ -269,7 +326,7 @@ impl Daemon {
     }
 
     /// What reads an act or a merge line over `room` and from `github`.
-    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>) -> LiveLooks {
+    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
             config: self.config.clone(),
@@ -278,6 +335,8 @@ impl Daemon {
             known: self.known.clone(),
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
+            staff,
+            stages: self.stages.clone(),
             mirrors: self.mirrors(PRESSED),
             main: self.main.clone(),
             home: self.home.clone(),
@@ -299,7 +358,7 @@ impl Daemon {
             staff: Arc::clone(staff),
             sending,
             judge: LiveLines {
-                looks: self.looks(room, &github),
+                looks: self.looks(room, &github, Arc::clone(staff) as _),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
@@ -342,9 +401,9 @@ impl Daemon {
             store: Arc::clone(self.store.reading()),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
-            looks: Arc::new(self.looks(room, github)),
+            looks: Arc::new(self.looks(room, github, Arc::clone(staff))),
             requests: Arc::new(PressedRequests {
-                looks: self.looks(room, github),
+                looks: self.looks(room, github, Arc::clone(staff)),
                 standings: Arc::clone(standings),
             }),
             asked: Asked::default(),
@@ -462,8 +521,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
-    /// pull request: an event may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press
+    /// about no pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads

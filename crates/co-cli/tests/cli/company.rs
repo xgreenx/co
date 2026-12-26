@@ -14,7 +14,7 @@ mod verdict;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, Permissions};
-use std::io::Read as _;
+use std::io::{Read as _, Write};
 use std::iter;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::untaken::LeftFree;
 use co_cli::cmd::offer::LiveOffers;
+use co_cli::piped::Piped;
 use co_cli::{Command as _, Context};
 use co_core::Home;
 use co_core::company::{CHECKOUT, OWNER};
@@ -34,13 +35,13 @@ use co_core::{
     At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
     SessionRecord, SystemClock, TaskId, WATCHER,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
-use co_github::{Carry, Known};
+use co_github::{Carry, FetchLogin, Known, Lent, Source};
 use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
@@ -57,6 +58,7 @@ use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_messages::word::AnswerRoomRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
+use co_review::at_work::SENT_BACK;
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
@@ -64,6 +66,7 @@ use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Step, TaskFile, Tasks};
+use co_watch::calls::HearRoute;
 use co_watch::duty::{Duty, Tell};
 use co_watch::event::ApprovedRoute;
 use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
@@ -125,6 +128,8 @@ struct Queue {
     rest: Option<GivenRest>,
     /// The news of the tasks the caller runs.
     news: Option<GivenNews>,
+    /// The open review that the caller hears of.
+    review: Option<String>,
 }
 
 /// The line of a next piece.
@@ -192,6 +197,7 @@ impl Post {
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            draft: None,
             question: None,
             line: None,
         }
@@ -330,6 +336,7 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
                 (RestRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").rest),
@@ -545,8 +552,8 @@ impl Case {
             false => String::new(),
         };
         format!(
-            "{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n{line}{all}\n\
-             Not for you: `{co} take {task} {id} --not \"<why>\"`.",
+            "You are free: you have nothing open.\n{task} row {id} is free for a developer: run `{co} take {task} {id}`.\n\
+             {line}{all}\nNot for you: `{co} take {task} {id} --not \"<why>\"`. {SENT_BACK}",
             co = co.display(),
             task = self.task
         )
@@ -876,25 +883,34 @@ impl Desk {
 
     /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.
     fn verdict(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let mut out = Vec::new();
+        self.verdict_into(&mut out, key, args)?;
+        Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// The same, printed into `out`, also what stands above a refusal.
+    fn verdict_into(&self, out: &mut dyn Write, key: &str, args: &[&str]) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         let CompanyArgs::Verdict(verdict) = action(&line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
-        let mut out = Vec::new();
         // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
             github: &self.github,
-            carry: Some(Carry::new(
-                &self.github,
-                Known::home(company.home()?),
-                Carry::monotonic(),
+            carry: Some(Lent::new(
+                None,
+                Carry::new(&self.github, Known::home(company.home()?), Carry::monotonic()),
             )),
+            source: Source {
+                address: format!("file://{}/", self.case.home.path().join("github").display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
         };
-        verdict.record(&company, &store, reads, &mut out)?;
-        Ok(String::from_utf8(out).expect("text"))
+        verdict.record(&company, &store, reads, out)
     }
 
     /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.

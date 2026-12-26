@@ -9,20 +9,21 @@ use co_messages::files::Files;
 use co_messages::members::KeptBlockers;
 use co_messages::msg::answer_files::{AnswerFiles, NoteFiles, NoteFilesRoute};
 use co_messages::msg::awaited::Following;
+use co_messages::msg::notices::WatcherSends;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::resolve::Resolving;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::queue::{GateRoute, ResolveRoute};
-use co_watch::calls::CalledSends;
+use co_watch::calls::{CalledSends, HearRoute, SeatTakes, TakeRoute};
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::managers::{Leads, Managers};
+use crate::cmd::daemon::managers::Managers;
 
 impl Common<'_> {
-    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notices
-    /// of a failed update and of a rehearsal.
+    /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
+    /// of a failed update.
     pub fn sends(&self) -> Handlers {
         let Daemon { home, .. } = self.daemon;
         let state = home.state_dir(&self.daemon.id);
@@ -54,12 +55,21 @@ impl Common<'_> {
             sending: sending.clone(),
             board: self.board.clone(),
         };
-        let managers = Arc::new(Managers::of(&sending, home, &state));
+        let takes = SeatTakes {
+            board: self.board.clone(),
+            sends: WatcherSends {
+                room: self.room.clone(),
+                staff: self.staff.clone(),
+                clock: self.clock.clone(),
+                limits: self.limits.clone(),
+            },
+        };
         vec![
-            Arc::new(Leads(Arc::clone(&managers))),
-            managers,
+            Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
+            Arc::new(Served::<TakeRoute, _>::of(takes.clone(), identify.clone())),
+            Arc::new(Served::<HearRoute, _>::of(takes, identify.clone())),
             Arc::new(Served::<ResolveRoute, _>::of(resolving, identify.clone())),
             Arc::new(Served::<NoteFilesRoute, _>::of(notes, identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),

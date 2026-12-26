@@ -527,6 +527,9 @@ pub struct PrHold {
     pub at: At,
     /// Why it must not merge.
     pub reason: String,
+    /// The session of the member whose finding it stands for, by whose word alone it ends; none for the holder's own.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
 }
 
 /// The end of one member's hold of a pull request.
@@ -536,7 +539,13 @@ pub struct PrUnhold {
     pub pr: PullRequestRef,
     /// The session of the member whose hold ends.
     pub holder: String,
-    /// The session that ended it: the holder's own, or a manager's.
+    /// The session of the member whose finding that hold stood for.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
+    /// The message of that member's which let the holder end it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<MessageId>,
+    /// The session that ended it: the holder's own, the finder's, or a manager's.
     pub by: String,
     /// When.
     pub at: At,

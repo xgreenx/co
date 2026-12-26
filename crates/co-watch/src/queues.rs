@@ -3,8 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::StaffLimits;
 use co_core::daemon::{Route, Serves};
+use co_core::{PullRequestRef, StaffLimits};
 use co_store::queue::{Queue, QueueError};
 use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
@@ -60,8 +60,12 @@ impl Serves for Queues {
 
     fn serve(&self, (): ()) -> Result<Queued, QueueError> {
         let told = self.standings.told();
+        let draft = |pr: &PullRequestRef| {
+            let ci = told.of(pr).and_then(|standing| standing.ci.as_ref());
+            ci.is_some_and(|ci| ci.draft)
+        };
         Ok(Queued {
-            queue: Queue::read(&self.store, &self.limits, &mut told.carried())?,
+            queue: Queue::read(&self.store, &self.limits, &mut told.carried(), &draft)?,
             behind: Behind::of(&told, self.store.now()),
         })
     }

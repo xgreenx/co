@@ -16,18 +16,17 @@ use std::time::Duration;
 
 use co_core::{At, Body, CommandRunner, Event, Left, MANAGER, Presence, Refusal, StaffRow, TaskId, WATCHER};
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::{NoticeError, WatcherSends};
-use co_run::{Entry, Runs, RunsError};
+use co_messages::msg::notices::WatcherSends;
+use co_run::{Entry, Runs};
 use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{EndedHold, Hold, Roster, RosterError};
-use co_store::store::{ReadStore, StoreError};
+use co_store::roster::{EndedHold, Hold, Roster};
+use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 use crate::rowfree::clones::{Clones, Worked};
 use crate::rowfree::still::Still;
 use crate::unbegun::Attendance;
@@ -127,26 +126,6 @@ enum Found {
     Quiet(Asked, Option<Tell>),
     /// It is free again.
     Over(Left),
-}
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum RowfreeError {
-    /// The tasks or a plan did not read.
-    #[error(transparent)]
-    Store(#[from] StoreError),
-    /// The roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
-    /// The open questions or the staff list did not read.
-    #[error(transparent)]
-    Refused(#[from] Refusal),
-    /// The queue's runs did not read.
-    #[error(transparent)]
-    Runs(#[from] RunsError),
-    /// A question was not taken back.
-    #[error(transparent)]
-    Notice(#[from] NoticeError),
 }
 
 /// What a pass reads once for all rows.
@@ -322,13 +301,13 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         all: &[Arc<Task>],
         told: &RowfreeTold,
         now: Timestamp,
-    ) -> Result<Look, RowfreeError> {
+    ) -> Result<Look, PassError> {
         let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = self.sends.room.of(&ids)?;
         let steps = all.iter().flat_map(|task| &task.events);
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
         let still = Still::between(steps, now);
-        let Roster { hold, ended_holds, .. } = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
@@ -338,8 +317,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         });
         Ok(Look {
             still,
-            hold,
-            ended_holds,
+            hold: roster.hold.clone(),
+            ended_holds: roster.ended_holds.clone(),
             members: self.members(&takers.collect(), &staff, told, now)?,
             staff,
             waits,
@@ -356,7 +335,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         staff: &[StaffRow],
         told: &RowfreeTold,
         now: Timestamp,
-    ) -> Result<BTreeMap<String, Still>, RowfreeError> {
+    ) -> Result<BTreeMap<String, Still>, PassError> {
         let mut members = told.still.clone();
         members.retain(|name, _| takers.contains(name.as_str()));
         for member in staff.iter().filter(|member| takers.contains(member.name.as_str())) {
@@ -528,14 +507,11 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
 
 impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
     const NAME: &'static str = "rowfree";
+    const EVERY: Duration = PACE;
     type Told = RowfreeTold;
-    type Error = RowfreeError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
-
-    fn pass(&mut self, told: &mut RowfreeTold, now: Timestamp) -> Result<Vec<Tell>, RowfreeError> {
+    fn pass(&mut self, told: &mut RowfreeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let counts = |tasks: &[Arc<Task>]| -> BTreeMap<String, usize> {
             let open = tasks.iter().filter(|task| task.open());
             open.map(|task| (task.id.clone(), task.given_back().count())).collect()
@@ -593,7 +569,7 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
         }
         // From the log, so a pass that ended between a row's write and its notices tells of it the next time.
         let after = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         for task in after.iter().filter(|task| task.open()) {
             let from = heard.get(&task.id).copied().unwrap_or_default();
             for left in task.given_back().skip(from) {

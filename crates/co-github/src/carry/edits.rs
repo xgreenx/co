@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use serde::{Deserialize, Serialize};
+
 use crate::github::pull_request::{Compare, FileDiff};
 
 /// A line that a patch adds or takes out, by the line of the old file it stands at.
@@ -96,7 +98,7 @@ impl<'p> Edits<'p> {
 }
 
 /// What a pull request changes otherwise at a later head than where a verdict was given.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     /// The files it changes otherwise, or no more, or now beside those it changed.
     pub changed: BTreeSet<String>,

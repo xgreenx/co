@@ -573,12 +573,13 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
     Ok(())
 }
 
-/// The page is fetched from its repository, read and asked its samples. Breaks: read no page; or take one that has no
-/// samples.
+/// The page is fetched from its repository, read and asked its samples, and one git gives the content of all its files.
+/// Breaks: read no page; take one that has no samples; start a git for each file; or take a file whose content git
+/// lacks for an empty one.
 #[test]
 fn the_page_that_the_company_names_answers_this_program() -> Outcome {
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
-    let with = |list: &str, samples: bool| -> Result<Vec<String>, Box<dyn Error>> {
+    let with = |list: &str, samples: bool, lost: bool| -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         let page = checkout.0.path().join("example/page");
         fs::create_dir_all(page.join("page/answers"))?;
@@ -601,25 +602,38 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         )?;
         fs::create_dir(checkout.0.path().join("tools"))?;
         let here = checkout.0.path().display();
+        let lose = match lost {
+            true => "case \"$*\" in *cat-file*) sed 's/$/ missing/'; exit ;; esac\n",
+            false => "",
+        };
         checkout.0.path().join("tools/git").script(&format!(
-            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\nfor arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
+            "#!/bin/sh\nPATH=\"${{PATH#*:}}\"\necho \"$*\" >> \"{here}/tools/asked\"\n{lose}for arg; do\n  shift\n  case \"$arg\" in https://github.com/*) \
              arg=\"{here}/${{arg#https://github.com/}}\" ;; esac\n  set -- \"$@\" \"$arg\"\ndone\nexec git \"$@\"\n"
         ))?;
-        checkout.faults()
+        let faults = checkout.faults()?;
+        let asked = fs::read_to_string(checkout.0.path().join("tools/asked"))?;
+        assert_eq!(
+            asked.lines().filter(|line| line.contains("cat-file")).count(),
+            1,
+            "{asked}"
+        );
+        Ok(faults)
     };
     let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
-    let faults = with(list, true)?;
+    let faults = with(list, true, false)?;
     assert!(faults.is_empty(), "{faults:#?}");
-    let faults = with(list, false)?;
+    let faults = with(list, false, false)?;
     assert!(
         faults[0].contains("the page keeps no copy of the samples"),
         "{faults:#?}"
     );
-    let faults = with("{}", true)?;
+    let faults = with("{}", true, false)?;
     assert!(
         faults[0].starts_with("- build/web.toml: ") && faults.len() == 1,
         "{faults:#?}"
     );
+    let faults = with(list, true, true)?;
+    assert!(faults[0].contains("git holds no content of answers/"), "{faults:#?}");
     Ok(())
 }
 
@@ -993,8 +1007,8 @@ fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> O
 }
 
 /// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
-/// it then stops, as the checkout is off main. Asked for a name alone, it prints that. Breaks: refuse the update like any
-/// other command; or start it again with `update` alone.
+/// it then stops, as the checkout is off main. Asked to try a program alone, it looks for that one. Breaks: refuse the
+/// update like any other command; or start it again with `update` alone.
 #[test]
 fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     let installed = Installed::open()?;
@@ -1017,17 +1031,13 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
 
     fs::remove_file(installed.file()?)?;
-    fs::create_dir(root.join("build/co"))?;
-    let pin = format!("[dependencies]\nco-cli = {{ git = \"https://github.com/ada/co\", rev = \"{BUILD}\" }}\n");
-    fs::write(root.join("build/co/Cargo.toml"), pin)?;
     let ran = Command::new(installed.program()?)
-        .args(["update", "name", "."])
+        .args(["update", "try", "no-program"])
         .env("HOME", &root)
         .current_dir(&root)
         .output()?;
     let said = String::from_utf8(ran.stderr)?;
-    let named = String::from_utf8(ran.stdout)?;
-    assert!(ran.status.success() && named.starts_with("co-"), "{named}{said}");
+    assert!(said.contains("no-program") && !said.contains("is on aside"), "{said}");
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
     Ok(())
 }
@@ -1308,7 +1318,7 @@ impl Origin {
 
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
-    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Option<String>, String>, Box<dyn Error>> {
+    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
@@ -1326,8 +1336,8 @@ impl Origin {
             reverts: None,
         };
         Ok(match check.lets(&request) {
-            Ok(Files::Pass(told)) => Ok(told),
             Ok(Files::Faulty(faults)) => Err(faults),
+            Ok(lets) => Ok(lets),
             Err(why) => Err(why.to_string()),
         })
     }
@@ -1350,7 +1360,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let brief = "build/templates/brief/developer.md";
     assert_eq!(
         origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
-        Ok(None)
+        Ok(Files::Pass(None))
     );
 
     let stale = origin.commit("main~0", brief, STALE.0)?;
@@ -1358,7 +1368,10 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         .lets(COMPANY, &stale)?
         .expect_err("a stale command stops the merge");
     assert!(refused.contains(STALE.1), "{refused}");
-    assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(None));
+    assert_eq!(
+        origin.lets("https://github.com/lin/other/pull/2", &stale)?,
+        Ok(Files::Elsewhere)
+    );
 
     let faulty = origin.commit("main", brief, STALE.0)?;
     let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
@@ -1368,7 +1381,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         origin.sample.0.path(),
         &["commit", "--quiet", "--all", "--message", "mended"],
     )?;
-    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(None));
+    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(Files::Pass(None)));
 
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
@@ -1390,7 +1403,7 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
-    assert!(told.is_some_and(|told| told.contains(STALE.1)));
+    assert!(matches!(told, Files::Pass(Some(told)) if told.contains(STALE.1)));
 
     let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
     let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");
