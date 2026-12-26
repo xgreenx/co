@@ -81,11 +81,12 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
-/// What stands above the changes that a reviewer has to compare again.
-const MOVED: &str = "What you compared a change with moved before that change merged. Please look at what is new alone:";
+/// What stands above the changes that a reviewer has to compare.
+const MOVED: &str = "A change that you approved does one thing with another request, and nobody compared it with that as it stands now. \
+     Please look at what is new there alone:";
 /// What a line's sender does about what merges by hand.
-const BY_HAND: &str = "Nobody else hears of it, but a reviewer that has to compare again. What merges by hand waits for a line without `--by-itself`: send that to \
-                       whoever merges.";
+const BY_HAND: &str = "Nobody else hears of it, but a reviewer that has to compare again. What merges by hand waits for a line without \
+     `--by-itself`: send that to whoever merges.";
 /// What is told of a head whose checks run for longer than [`WHOLE`].
 const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 

@@ -4,6 +4,7 @@
 use std::fmt;
 
 use co_core::{
+    Decision,
     PrState,
     PullRequestRef,
     Sha,
@@ -67,13 +68,17 @@ pub struct AskedBond {
     /// Whether that request merged.
     #[serde(default)]
     merged: bool,
+    /// The head that its merge took in, which holds the same change as the commit it made; none for an open one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    head: Option<Sha>,
 }
 
 /// The request of a bond's other row, at its newest commit.
 struct Request<'r> {
     link: &'r PullRequestRef,
     commit: Sha,
-    merged: bool,
+    /// The head it merged; none while it is open.
+    merged: Option<Sha>,
 }
 
 /// How the other sides are read for a head's questions.
@@ -104,7 +109,10 @@ impl AskedBond {
                 says: None,
             },
             shares: bond.what.clone(),
-            merged: request.as_ref().is_some_and(|request| request.merged),
+            merged: request
+                .as_ref()
+                .is_some_and(|request| request.merged.is_some()),
+            head: request.as_ref().and_then(|request| request.merged.clone()),
             commit: request.map(|request| request.commit),
         }
     }
@@ -117,6 +125,11 @@ impl AskedBond {
     /// The commit it stands at.
     pub(crate) fn commit(&self) -> Option<&Sha> {
         self.commit.as_ref()
+    }
+
+    /// Whether what was compared at `compared` still speaks of it: that is where it stands, or the head that it merged.
+    fn stands_at(&self, compared: Option<&Sha>) -> bool {
+        compared == self.commit() || compared.is_some() && compared == self.head.as_ref()
     }
 
     /// Where GitHub shows what is new in it since `compared`: straight from that commit to this one, since a squashed
@@ -207,7 +220,8 @@ pub(crate) struct Unfitting {
 pub enum Compares {
     /// The author of the change.
     Author,
-    /// A reviewer of it: the session of the one that compared it last, none where none has.
+    /// A reviewer of it: the session of the one that compared it last, else of the one that approved the change last;
+    /// none where neither is there.
     Reviewer(Option<String>),
 }
 
@@ -295,7 +309,7 @@ impl AnswerLog {
             };
             for name in &point.questions {
                 let last = newest(&point.question(name));
-                if last != Some(bond.commit()) {
+                if !last.is_some_and(|last| bond.stands_at(last)) {
                     let last = last.flatten();
                     left.push(Uncompared { bond, last });
                 }
@@ -323,7 +337,7 @@ impl AnswerLog {
             for name in &point.questions {
                 let newest = self.newest(&point.question(name));
                 let compared = newest.and_then(|answer| answer.compared.as_ref());
-                if let Some(compared) = compared.filter(|at| Some(*at) != bond.commit()) {
+                if let Some(compared) = compared.filter(|at| !bond.stands_at(Some(at))) {
                     moved.push(Moved {
                         place,
                         question: name.clone(),
@@ -387,6 +401,14 @@ impl AskedPoint {
         }
     }
 
+    /// Whether what was compared at `compared` still speaks of the other side it puts.
+    fn is_put_as(&self, compared: Option<&Sha>) -> bool {
+        match &self.place {
+            AskedPlace::Bond(bond) => bond.stands_at(compared),
+            _ => compared.is_none(),
+        }
+    }
+
     /// The answer `grounds` to its question `name`, for the commit it was put at.
     pub(crate) fn compared(
         &self,
@@ -441,7 +463,7 @@ impl AnswerLog {
             point.questions.iter().any(|name| {
                 let to = point.question(name);
                 !answers.iter().any(|answer| {
-                    answer.to == to && answer.compared.as_ref() == point.side()
+                    answer.to == to && point.is_put_as(answer.compared.as_ref())
                 })
             })
         };
@@ -493,9 +515,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let task = store.load(at.task_id)?;
         let author = task.prs.get(at.pr);
-        let reviewers = log.compared_by(|session| {
+        let is_author = |session: &str| {
             author.is_some_and(|author| author == task.member_id(session))
-        });
+        };
+        let reviewers = log.compared_by(is_author);
         let of_each = reviewers.iter().map(|session| {
             let answers = log.sides_answered(session);
             AnswerLog::uncompared(&sides, |question| {
@@ -516,7 +539,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 told(&left),
                 at.pr
             );
-            let last = reviewers.first().map(|session| (*session).to_owned());
+            let thread = task.thread(&at.pr.into());
+            let approved = thread.iter().rev().find(|entry| {
+                let verdict = entry.verdict();
+                verdict.is_some_and(|verdict| {
+                    verdict.decision == Decision::Approve && verdict.beside.is_none()
+                }) && !is_author(&entry.event.session)
+            });
+            let approved = approved.map(|entry| entry.event.session.as_str());
+            let last = reviewers.first().copied().or(approved);
+            let last = last.map(str::to_owned);
             unfitting.push(Unfitting {
                 why,
                 by: Compares::Reviewer(last),
@@ -576,7 +608,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Some(Request {
                     link,
                     commit: made.clone(),
-                    merged: stands.state == PrState::Merged,
+                    merged: (stands.state == PrState::Merged)
+                        .then(|| stands.head.clone()),
                 })
             });
             let mut places: Vec<AskedBond> = live

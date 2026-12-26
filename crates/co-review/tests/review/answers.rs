@@ -362,7 +362,7 @@ impl Case {
     }
 
     /// Someone outside the staff opened the pull request.
-    fn by_outsider(&self) -> Outcome {
+    pub(crate) fn by_outsider(&self) -> Outcome {
         let outside = PrOutside {
             url: pull(URL),
             author: "grace".to_owned(),

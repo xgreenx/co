@@ -39,6 +39,7 @@ use crate::{
     fixture::{
         Outcome,
         SECOND_REPO,
+        approve,
     },
     merge,
 };
@@ -405,8 +406,8 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
 
 /// A merge waits until the author and a reviewer compared the other side at its newest commit, and at what its merge made.
 ///
-/// Breaks: let an answer for an older commit pass; take the head of a merged request for its newest; keep a request whose
-/// answers are at the newest; name no commit from which to read on; or ask a reviewer that nobody can name.
+/// Breaks: let an answer for an older commit pass; let the merge of a later head pass; keep a request whose
+/// answers are at the newest; name no commit from which to read on; or name no reviewer where one approved before anybody was asked.
 #[test]
 fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
     let mut case = Case::of_bond()?;
@@ -417,7 +418,7 @@ fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
     let left = case.unfitting()?;
     let [
         (Compares::Author, author),
-        (Compares::Reviewer(None), reviewer),
+        (Compares::Reviewer(Some(_)), reviewer),
     ] = &left[..]
     else {
         return Err(format!("{left:?}").into());
@@ -427,7 +428,7 @@ fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
     case.author_compares()?;
     assert!(matches!(
         &case.unfitting()?[..],
-        [(Compares::Reviewer(None), _)]
+        [(Compares::Reviewer(Some(_)), _)]
     ));
     case.peer_compares()?;
     assert_eq!(case.unfitting()?, []);
@@ -439,7 +440,7 @@ fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
     let last = || Compares::Reviewer(Some("local_peer".to_owned()));
     let moves = [
         (PrState::Open, "d", None, new("c", "d")),
-        (PrState::Merged, "d", Some("e"), new("d", "e")),
+        (PrState::Merged, "e", Some("f"), new("d", "f")),
     ];
     for (state, head, made, since) in moves {
         case.other(state, &commit(head), made.map(commit).as_deref());
@@ -454,6 +455,59 @@ fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
         case.peer_compares()?;
         assert_eq!(case.unfitting()?, []);
     }
+    Ok(())
+}
+
+/// Breaks: ask anybody again about the change that both compared, for the commit alone that its merge made; or tell the
+/// author that its answer is older.
+#[test]
+fn a_merge_of_what_both_compared_asks_nobody_again() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    case.peer_compares()?;
+    case.other(PrState::Merged, &commit("c"), Some(&commit("e")));
+    assert_eq!(case.unfitting()?, []);
+    assert_eq!(case.compare(None)?, done());
+    assert_eq!(case.verdict("peer", "")?, Ok(String::new()));
+    Ok(())
+}
+
+/// The reviewer that compared it takes the request over. Break: count what its author now compared as a reviewer's look.
+#[test]
+fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    case.peer_compares()?;
+    assert_eq!(case.unfitting()?, []);
+    case.desk.write_as("peer", linked(URL))?;
+    case.is_for(URL, "Stream")?;
+    let approve = approve(URL, "developer", &["developer", "team-lead"]);
+    case.desk.write_as("developer", approve)?;
+    let left = case.unfitting()?;
+    let last = Compares::Reviewer(Some("local_developer".to_owned()));
+    assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Break: have a request wait whose author is asked nothing.
+#[test]
+fn a_merge_from_outside_the_staff_waits_for_no_comparison() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    assert_eq!(case.unfitting()?.len(), 2);
+    case.by_outsider()?;
+    assert_eq!(case.unfitting()?, []);
     Ok(())
 }
 
