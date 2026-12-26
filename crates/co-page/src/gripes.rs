@@ -121,6 +121,8 @@ impl Reader {
             Standing::InMend(row) | Standing::Ended(End::Subtask { subtask: row }) => Some(row),
             Standing::Open | Standing::Ended(_) => None,
         };
+        // Judged as one record: a hidden row is named by its task in one field and its id in another.
+        let mut said: Vec<String> = gripe.named.iter().map(|naming| naming.text.clone()).collect();
         let mut repos = Vec::new();
         for row in gripe
             .named
@@ -130,15 +132,15 @@ impl Reader {
         {
             // One whose log does not read may be kept off by its title.
             let task = index.task(&row.task)?;
-            let own = task.repos();
-            let named = [task.id.clone(), task.title.clone(), row.to_string()];
-            if self.screen.names(named.iter().map(String::as_str), &own) {
-                return None;
-            }
-            repos.extend(own);
+            repos.extend(task.repos());
+            said.extend([task.id.clone(), task.title.clone(), row.to_string()]);
         }
-        let texts = gripe.named.iter().map(|naming| naming.text.as_str());
-        if self.screen.names(texts, &repos) {
+        match standing {
+            Standing::Ended(End::Decision { decision }) => said.push(decision.to_string()),
+            Standing::Ended(End::No { reason }) => said.push(reason.clone()),
+            Standing::Open | Standing::InMend(_) | Standing::Ended(End::Subtask { .. }) => {}
+        }
+        if self.screen.names(said.iter().map(String::as_str), &repos) {
             return None;
         }
         let place = |row: &Subtask| Some((row.task.clone(), self.line(&row.row, &repos)?));
@@ -152,10 +154,7 @@ impl Reader {
                 let (task, row) = place(subtask)?;
                 Stands::Mended { task, row }
             }
-            Standing::Ended(End::Decision { decision }) => {
-                self.line(&decision.to_string(), &repos)?;
-                Stands::Decided { decision: *decision }
-            }
+            Standing::Ended(End::Decision { decision }) => Stands::Decided { decision: *decision },
             Standing::Ended(End::No { reason }) => Stands::No {
                 reason: self.line(reason, &repos)?,
             },

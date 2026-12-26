@@ -161,3 +161,28 @@ fn a_gripe_that_names_what_the_page_never_shows_is_missing() {
     let said: Vec<&str> = gripes.iter().map(|gripe| gripe.text.as_str()).collect();
     assert_eq!(said, ["The till jams"]);
 }
+
+/// Break: judge the words, the row that mends it and the reason of a no each alone, and a hidden row named by its task in
+/// one and its id in another goes out.
+#[test]
+fn a_gripe_that_names_a_hidden_row_across_its_fields_is_missing() {
+    let page = company();
+    page.log("T-0004", 0, "local_manager", created());
+    page.write("T-0004", "plan.md", &plan(&["Cart | dev-1 | open"]));
+    let mended = page.griped("dev-1", "Prices takes a day to load", 5, None);
+    page.ends(
+        mended,
+        End::Subtask {
+            subtask: "T-0004/Cart".parse().expect("a row"),
+        },
+    );
+    let reasoned = page.griped("dev-1", "The lamp of T-0004 blinks", 4, None);
+    page.ends(
+        reasoned,
+        End::No {
+            reason: "it goes with Prices".to_owned(),
+        },
+    );
+    let shown = page.gripes();
+    assert!(shown.is_empty(), "{shown:#?}");
+}
