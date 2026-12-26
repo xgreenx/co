@@ -12,8 +12,10 @@ use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, St
 use co_core::{
     Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
 };
+use co_github::PullRequest;
 use co_messages::queue::QueueCheck;
 use co_review::answers::Callers;
+use co_review::change::Checkout;
 
 use crate::{Checked, Command, Company, Context};
 
@@ -66,6 +68,8 @@ pub struct KeepArgs {
 pub struct InClone {
     here: Here,
     shelf: Shelf,
+    /// The request's base; without one the change starts where it left origin's main.
+    base: Option<Sha>,
 }
 
 impl InClone {
@@ -79,13 +83,32 @@ impl InClone {
         let here = Here::of(folder).ok()?;
         let state = company.state_dir().ok()?;
         let shelf = Shelf::of(&state, &here.repo);
-        Some(InClone { here, shelf })
+        Some(InClone {
+            here,
+            shelf,
+            base: None,
+        })
+    }
+
+    /// It where `pull` is read, `checkout`, which holds the head and the base that the clone itself may lack.
+    pub fn over(self, checkout: &Checkout, pull: &PullRequest) -> InClone {
+        InClone {
+            here: Here {
+                clone: checkout.path().to_owned(),
+                ..self.here
+            },
+            base: pull.base_sha.clone(),
+            ..self
+        }
     }
 
     fn follow(&self, head: &Sha) -> Result<Answer, Refusal> {
         let asked = Asked {
             clone: &self.here.clone,
-            base: self.here.base(head)?,
+            base: match &self.base {
+                Some(base) => self.here.commit(&["merge-base", base.as_str(), head.as_str()])?,
+                None => self.here.base(head)?,
+            },
             head: head.clone(),
         };
         Ok(self.shelf.reaches(&asked, &System::default())?)

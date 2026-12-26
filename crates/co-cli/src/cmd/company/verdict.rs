@@ -161,7 +161,7 @@ impl VerdictArgs {
         &self,
         place: &crate::Company<'_>,
         store: &Store,
-        github: &impl GitHub,
+        (github, source): (&impl GitHub, &Source),
         pr: &PullRequestRef,
     ) -> Result<Option<String>, Refusal> {
         let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
@@ -171,12 +171,17 @@ impl VerdictArgs {
         {
             return Err(refused);
         }
-        let head = read.head_sha;
+        let head = read.head_sha.clone();
         if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
-        let followed = InClone::now(place);
-        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
+        let commits: Vec<&Sha> = [&head].into_iter().chain(&read.base_sha).collect();
+        let clone = env::current_dir()
+            .ok()
+            .map(|here| AtHand::of(Checkout::at(here), source, &pr.repo, &commits));
+        let followed = InClone::now(place).zip(clone.as_ref());
+        let followed = followed.map(|(one, clone)| one.over(clone.checkout(), &read));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
         let at = AskedAt {
             task_id: self.id.as_str(),
             pr,
@@ -268,7 +273,7 @@ impl VerdictArgs {
             && bare
             && self.note.is_empty()
             && self.checks.0.is_empty()
-            && let Some(asked) = self.before(place, store, github, pr)?
+            && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
             return out.print(asked);
         }

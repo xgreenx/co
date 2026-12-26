@@ -53,9 +53,8 @@ impl Command for DiffArgs {
         let acting = || place.judging(place.store(&checked)?, &github);
         let source = Source::github(place.build().fetches_as());
         let followed = InClone::at(place, &cwd.join(&self.clone));
-        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         ctx.out
-            .print(self.diff(&co, acting, (&github, &source, callers), &cwd)?)?;
+            .print(self.diff(&co, acting, (&github, &source, followed), &cwd)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -68,7 +67,7 @@ impl DiffArgs {
         self,
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
-        (github, source, callers): (&impl GitHub, &Source, &dyn Callers),
+        (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
         cwd: &Path,
     ) -> Result<String, Refusal> {
         let DiffArgs {
@@ -93,6 +92,8 @@ impl DiffArgs {
             Ok(None) => change,
             Err(why) => format!("what this change is for did not read: {why}\n{change}"),
         };
+        let followed = followed.map(|one| one.over(clone.checkout(), &pull));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
         let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?));
         Ok(match put {
             Ok(None) => change,
