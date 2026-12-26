@@ -1,5 +1,6 @@
 //! The lock of macOS that a member's commands start under, on a made-up home.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -170,31 +171,103 @@ fn a_program_that_leaves_the_lock_does_not_start_and_a_free_one_does() -> Outcom
 #[test]
 fn a_path_the_lock_would_misread_is_refused() {
     let read = |text: &str| text.parse::<LockedPath>();
-    for loose in ["~/", "/", "~/*", "~/a/../b", "~/a//b", "~/a*b", "~/a/"] {
+    for loose in ["~/", "/", "~/*", "~/a/../b", "~/a//b", "~/a/"] {
+        assert_eq!(read(loose), Err(LockedPathError::Loose(loose.to_owned())));
+    }
+    for loose in ["~/a/*", "~/a/**", "~/*/b", "~/**/b", "~/a/b**/c", "~/a/**/../b"] {
         assert_eq!(read(loose), Err(LockedPathError::Loose(loose.to_owned())));
     }
     assert_eq!(read("a"), Err(LockedPathError::Relative("a".to_owned())));
     assert_eq!(read("~/a\")"), Err(LockedPathError::Misread("~/a\")".to_owned())));
-    assert!(read("/Applications/A Browser.app").is_ok() && read("~/tool*").is_ok());
+    for path in [
+        "/Applications/A Browser.app",
+        "~/tool*",
+        "~/a*b",
+        "~/a/*/b",
+        "~/a/**/b*c",
+    ] {
+        assert!(read(path).is_ok(), "{path}");
+    }
 }
 
-/// The place stays closed: one file with a second name opens itself alone. Break: count no names, or leave the place out.
+/// Breaks: let a `*` stand for a `/`; leave the end of the last name open; take a dot of the path for any letter; or let
+/// a folder that a `*` stands for be moved with what is in it.
 #[test]
-fn a_place_with_a_second_name_in_it_is_held_and_told_and_one_that_is_not_there_is_told() -> Outcome {
+#[cfg(target_os = "macos")]
+fn a_star_in_a_place_stands_for_part_of_one_name_and_two_for_folders_at_any_depth() -> Outcome {
     let home = Home::open()?;
-    fs::hard_link(home.folder.join("tool-b/word"), home.folder.join("work/second"))?;
+    for file in [
+        "work-a/.env",
+        "work-a/b/c-d/.env",
+        "work-a/b/xenv",
+        "work-a/b/.envs",
+        "state/one/s.json",
+        "state/one/two/s.json",
+    ] {
+        let file = home.folder.join(file);
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, "made up")?;
+    }
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places = vec![
+        "~/work-a/**/.env".parse()?,
+        "~/state/*/s.json".parse()?,
+        "~/later".parse()?,
+    ];
+    let (lock, said) = lock.standing(&home.folder)?;
+    assert_eq!(said, [Remark::Missing("~/later".parse()?)]);
+    home.lock.lay(&lock)?;
+    for line in [
+        "cat work-a/.env",
+        "cat work-a/b/c-d/.env",
+        "cat work-a/b/../b/c-d/.ENV",
+        "ln work-a/.env work/out && cat work/out",
+        "ln -s ../work-a/.env work/out && cat work/out",
+        "mkdir work-a/new && echo made up > work-a/new/.env",
+        "cat state/one/s.json",
+        "mv state/one work/one && cat work/one/s.json",
+        "mv state work/state && cat work/state/one/s.json",
+        "mkdir later",
+    ] {
+        let (went, said) = home.runs("member", line)?;
+        assert!(!went && !said.contains("made up"), "{line}: {said}");
+    }
+    for line in ["cat work-a/b/xenv", "cat work-a/b/.envs", "cat state/one/two/s.json"] {
+        let (went, said) = home.runs("member", line)?;
+        assert!(went, "{line}: {said}");
+    }
+    Ok(())
+}
+
+/// The place stays closed: a file with a second name opens itself alone. Breaks: name the first such file alone; leave a
+/// place out that is not there; or tell what the table calls harmless.
+#[test]
+fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Outcome {
+    let home = Home::open()?;
+    for tool in ["tool-a", "tool-b"] {
+        fs::hard_link(home.folder.join(tool).join("word"), home.folder.join("work").join(tool))?;
+    }
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places.push("~/gone".parse()?);
 
     let (stands, said) = lock.standing(&home.folder)?;
 
-    assert_eq!(stands.places, ["~/keys/shut".parse()?, "~/tool*".parse()?]);
-    let tool = Remark::SecondName {
-        place: "~/tool*".parse()?,
-        file: home.folder.join("tool-b/word"),
+    let places: BTreeSet<LockedPath> = stands.places.into_iter().collect();
+    let held = ["~/keys/shut", "~/tool*", "~/gone"].map(str::parse);
+    assert_eq!(places, held.into_iter().collect::<Result<_, _>>()?);
+    let tool = |file: &str| -> Result<Remark, LockedPathError> {
+        Ok(Remark::SecondName {
+            place: "~/tool*".parse()?,
+            file: home.folder.join(file),
+        })
     };
-    assert!(tool.open());
-    assert_eq!(said, [Remark::Missing("~/gone".parse()?), tool]);
+    assert!(tool("tool-b/word")?.open());
+    let gone = Remark::Missing("~/gone".parse()?);
+    assert_eq!(said, [gone.clone(), tool("tool-a/word")?, tool("tool-b/word")?]);
+
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.harmless = vec!["~/tool-a".parse()?];
+    assert_eq!(lock.standing(&home.folder)?.1, [tool("tool-b/word")?]);
     Ok(())
 }
 
@@ -334,7 +407,7 @@ fn a_link_to_nothing_is_a_place_that_is_not_there_and_another_fault_names_its_pa
     lock.kept.push("~/dead".parse()?);
     let (stands, said) = lock.standing(&home.folder)?;
     assert_eq!(said, [Remark::Missing("~/dead".parse()?)]);
-    assert_eq!(stands.places.len(), 2);
+    assert!(stands.places.contains(&"~/dead".parse()?));
 
     let shut = home.folder.join("keys/shut");
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;

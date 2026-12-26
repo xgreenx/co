@@ -1199,7 +1199,7 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
-/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1242,7 +1242,10 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     assert_eq!(laid.status.code(), Some(1), "a link leads out");
     assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
     let profile = fs::read_to_string(parts.join("profile.sb"))?;
-    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    assert!(
+        profile.contains("/shut\")") && profile.contains("/gone\")"),
+        "{profile}"
+    );
     for (turn, off) in [("off", true), ("on", false)] {
         co(&["lock", turn], None)?;
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
