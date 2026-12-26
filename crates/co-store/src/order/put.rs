@@ -49,7 +49,7 @@ pub enum PutError {
     #[error("{0} is closed; only an open task has an order")]
     Closed(TaskId),
     /// The plan has no such row open.
-    #[error("{} has no open row {}", .0.task, .0.row)]
+    #[error("{0} is no open row")]
     NoRow(Subtask),
     /// The row stands where the other orders put it.
     #[error("{0} has no place of its own")]
