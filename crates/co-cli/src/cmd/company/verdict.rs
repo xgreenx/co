@@ -1,6 +1,7 @@
 //! `co verdict`: a session's verdict in its role on a pull request, a release, a push or the route.
 
 use std::env;
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,6 +18,7 @@ use co_review::answers::{AskedAt, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
+use co_review::early::{Early, EarlyFile};
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
 use co_review::handed::Others;
@@ -161,9 +163,14 @@ impl VerdictArgs {
         github: &impl GitHub,
         pr: &PullRequestRef,
     ) -> Result<Option<String>, Refusal> {
-        let head = github
-            .pull_request(Some(&pr.to_string()), None, Path::new("."))?
-            .head_sha;
+        let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+        let co = place.acting(store)?;
+        if read.unready()
+            && let Some(refused) = co.too_early(self.id.as_str(), pr, self.on_behalf.as_deref())?
+        {
+            return Err(refused);
+        }
+        let head = read.head_sha;
         if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
@@ -172,9 +179,47 @@ impl VerdictArgs {
             pr,
             sha: &head,
         };
-        Ok(place
-            .acting(store)?
-            .ask_reviewer(github, at, self.on_behalf.as_deref())?)
+        let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
+        // The questions stand without the words of before.
+        let early = self.early(place, &co, pr).and_then(|early| Ok(early.read()?));
+        let early = early.inspect_err(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
+        });
+        Ok(match early.ok().flatten() {
+            Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
+            None => asked,
+        })
+    }
+
+    /// The file of what this session wrote on `pr` while it was a draft.
+    fn early(&self, place: &crate::Company<'_>, co: &Company<'_>, pr: &PullRequestRef) -> Result<EarlyFile, Refusal> {
+        let reviewer = match &self.on_behalf {
+            Some(position) => format!("{}-{position}", co.session.id),
+            None => co.session.id.clone(),
+        };
+        Ok(EarlyFile::of(&place.state_dir()?, &reviewer, pr))
+    }
+
+    /// Refuses the verdict on `pr`, a draft, unless it is its author's, and keeps what `words` say until its reviewer
+    /// gives one.
+    fn wait(
+        &self,
+        place: &crate::Company<'_>,
+        co: &Company<'_>,
+        pr: &PullRequestRef,
+        words: &Early,
+    ) -> Result<(), Refusal> {
+        let Some(refused) = co.too_early(self.id.as_str(), pr, self.on_behalf.as_deref())? else {
+            return Ok(());
+        };
+        if !words.speaks() {
+            return Err(refused);
+        }
+        self.early(place, co, pr)?.keep(words)?;
+        Err(Refusal::new(format!(
+            "{refused} Your words are kept: `co verdict {} {pr}` prints them once it is ready.",
+            self.id
+        )))
     }
 
     /// Records the verdict as [`VerdictArgs::write`] does, and prints then what the member's earlier reviews missed, which
@@ -258,6 +303,23 @@ impl VerdictArgs {
             }
             _ => None,
         };
+        if let Some(pr) = pr
+            && live.as_ref().is_some_and(|live| live.draft)
+        {
+            let read = |path: &PathBuf| {
+                fs::read_to_string(path).map_err(|e| Refusal::new(format!("--findings {}: {e}", path.display())))
+            };
+            let findings = self.findings.as_ref().map(read).transpose()?;
+            let words = Early {
+                at: store.now().into(),
+                sha: self.sha.clone(),
+                decision: self.decision,
+                note: self.note.clone(),
+                text: text.clone(),
+                findings,
+            };
+            self.wait(place, &co, pr, &words)?;
+        }
         let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
         let clone = clone.as_ref().map(AtHand::checkout);
         let judgment = Judgment {
@@ -315,6 +377,9 @@ impl VerdictArgs {
         let Some(pr) = pr else {
             return Ok(());
         };
+        if let Err(error) = self.early(place, &co, pr).and_then(|early| Ok(early.done()?)) {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
+        }
         let member = task.member_id(recorded.session);
         out.print(Others::on(&task, pr, member, &recorded.body.role))?;
         let times = task.verdict_times(pr, member, &recorded.body.role);

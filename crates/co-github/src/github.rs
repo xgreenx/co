@@ -37,7 +37,7 @@ use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    OpenPull, Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
@@ -135,6 +135,8 @@ pub trait GitHub: Sync {
     fn opened_by(&self, repo: &Repo, author: &str) -> Result<Vec<Opened>>;
     /// The open and merged pull requests of `repo` that changed last, up to a hundred.
     fn newest(&self, repo: &Repo) -> Result<Vec<Headline>>;
+    /// The open pull requests of `repo`, up to a hundred, the one that changed last first.
+    fn open_pulls(&self, repo: &Repo) -> Result<Vec<OpenPull>>;
     /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
     fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.

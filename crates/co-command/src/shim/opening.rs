@@ -1,4 +1,4 @@
-//! Which gh calls put a pull request before its reviewers.
+//! Which gh calls open a pull request, or put one before its reviewers.
 
 use std::fs::File;
 use std::io::Read;
@@ -26,7 +26,7 @@ const VALUED: [&str; 12] = [
 ];
 const VALUED_SHORT: &str = "aBbFHlmprtT";
 
-/// A gh call after which reviewers have a pull request before them.
+/// A gh call that opens a pull request or puts one before its reviewers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
     /// The repository, `owner/name` in lower case; none for a GraphQL call, which names none.
@@ -35,11 +35,13 @@ pub struct Opening {
     pub kind: OpeningKind,
 }
 
-/// How a call opens a pull request to its reviewers.
+/// How a call opens a pull request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OpeningKind {
     /// `gh pr create` without `--draft`.
     Created,
+    /// `gh pr create --draft`.
+    Drafted,
     /// `gh pr ready` of the pull request that a link, a number or a branch names; none for that of the folder's branch.
     Ready(Option<String>),
     /// A `gh api` call that does either.
@@ -47,7 +49,7 @@ pub enum OpeningKind {
 }
 
 impl GhCall<'_> {
-    /// How the call opens a pull request; none for any other, for one that prints alone, and for a draft.
+    /// How the call opens a pull request; none for any other and for one that prints alone.
     fn opens(self) -> Option<OpeningKind> {
         let args = GhArgs::of(self.args()).rest;
         let words = args.get(2..).unwrap_or_default();
@@ -65,7 +67,11 @@ impl GhCall<'_> {
             "create" | "new" => {
                 let flags = Flags(words);
                 let prints = flags.has("--dry-run", None) || flags.has("--web", Some('w'));
-                (!prints && !flags.has("--draft", Some('d'))).then_some(OpeningKind::Created)
+                let kind = match flags.has("--draft", Some('d')) {
+                    true => OpeningKind::Drafted,
+                    false => OpeningKind::Created,
+                };
+                (!prints).then_some(kind)
             }
             "ready" if !has(&["--undo", "--undo=true"]) => {
                 let named = words.iter().find(|word| !word.starts_with('-'));
@@ -112,7 +118,7 @@ impl Flags<'_> {
 }
 
 impl Shim<'_> {
-    /// What `args` open to reviewers, an alias read as what it runs; none for every other call. Beside it stands the
+    /// What `args` open, an alias read as what it runs; none for every other call. Beside it stands the
     /// standard input for gh, which a GraphQL call is read from unless `input` holds it.
     pub fn opening(
         &self,

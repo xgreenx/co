@@ -435,6 +435,7 @@ impl WatcherNotice {
                     to,
                     unopened: Vec::new(),
                     passed_over: Vec::new(),
+                    draft: None,
                     question: None,
                     line: None,
                 }

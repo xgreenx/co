@@ -327,6 +327,7 @@ fn live_at(files: &[&str], base: Option<&str>) -> Live {
     Live {
         head: commit_id(HEAD),
         state: PrState::Open,
+        draft: false,
         read: Read::Head(AtHead {
             required: Default::default(),
             base_sha: base.map(commit_id),

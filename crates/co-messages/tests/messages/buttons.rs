@@ -343,9 +343,9 @@ fn a_refused_press_has_its_button_read_again_soon() {
     assert_eq!(list.stand(1), Stand::Stopped { why });
 }
 
-/// Breaks: read it by a clock of its own, and GitHub is asked twice for the same; read it before GitHub told of its pull
-/// request; pass over that it was told again, and a review that no state shows closes the button for good; or never ask
-/// again after a read that failed.
+/// Breaks: read it by a clock of its own, and GitHub is asked twice for the same; read it before GitHub told of its
+/// pull request; pass over that it was told again, and a review that no state shows closes the button for good; or
+/// never ask again after a read that failed.
 #[test]
 fn a_button_on_a_pull_request_is_read_when_that_moved_and_by_no_clock() {
     let list = List::of(merge(false));
