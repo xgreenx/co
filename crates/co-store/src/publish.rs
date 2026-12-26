@@ -3,27 +3,74 @@
 //! does not, until somebody merged them (build/task-folder.md, "A refused publish"). Each write that leaves commits
 //! unpublished starts one through [`Spawn`]; it lives only while a backlog or a failed push does.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+        SystemTime,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::StoreId;
-use co_core::{Done, Env, Home, IfThere as _, OneLine as _, Routing, RunError};
-use co_github::{Ancestry, Holds};
-use co_sys::{FileLock, NewSession};
+use co_core::{
+    Done,
+    Env,
+    Home,
+    IfThere as _,
+    OneLine as _,
+    Routing,
+    RunError,
+    company::OWNER,
+    daemon::StoreId,
+};
+use co_github::{
+    Ancestry,
+    Holds,
+};
+use co_sys::{
+    FileLock,
+    NewSession,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::origin::{Origin, OriginError, REWRITES};
-use crate::store::{HEADS, ReadStore, SEEN, Store, StoreError, UNSEEN, Unpublished};
+use crate::{
+    origin::{
+        Origin,
+        OriginError,
+        REWRITES,
+    },
+    store::{
+        HEADS,
+        ReadStore,
+        SEEN,
+        Store,
+        StoreError,
+        UNSEEN,
+        Unpublished,
+    },
+};
 
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
 pub const AT_ONCE: usize = 500;
@@ -201,10 +248,11 @@ impl AppLogin {
             path: path.clone(),
             source,
         })?;
-        let settings: Settings = serde_json::from_slice(&text).map_err(|source| LoginError::Parse {
-            path: path.clone(),
-            source,
-        })?;
+        let settings: Settings =
+            serde_json::from_slice(&text).map_err(|source| LoginError::Parse {
+                path: path.clone(),
+                source,
+            })?;
         let vars: BTreeMap<String, String> = settings
             .env
             .into_iter()
@@ -225,7 +273,9 @@ impl AppLogin {
         let count = vars
             .get(CONFIG_COUNT)
             .ok_or_else(|| LoginError::NoSettings { path: path.clone() })?;
-        let count: usize = count.parse().map_err(|_| LoginError::Count { path: path.clone() })?;
+        let count: usize = count
+            .parse()
+            .map_err(|_| LoginError::Count { path: path.clone() })?;
         if let Some(name) = vars
             .keys()
             .filter_map(|name| {
@@ -242,18 +292,21 @@ impl AppLogin {
         let helpers: Vec<(ConfigKey, &str)> = (0..count)
             .filter_map(|n| {
                 let key = ConfigKey::of(vars.get(&format!("{CONFIG_KEY}{n}"))?);
-                let value = vars.get(&format!("{CONFIG_VALUE}{n}")).map_or("", String::as_str);
+                let value = vars
+                    .get(&format!("{CONFIG_VALUE}{n}"))
+                    .map_or("", String::as_str);
                 key.is_helper().then_some((key, value))
             })
             .collect();
-        let Some(app) = helpers.iter().position(|(_, value)| value.starts_with('!')) else {
+        let Some(app) = helpers.iter().position(|(_, value)| value.starts_with('!'))
+        else {
             return Err(LoginError::NoHelper { path });
         };
         let (app_key, app_value) = &helpers[app];
         let any_url = ConfigKey::of(HELPER);
-        let reset = helpers[..app]
-            .iter()
-            .rposition(|(key, value)| value.is_empty() && (*key == any_url || key == app_key));
+        let reset = helpers[..app].iter().rposition(|(key, value)| {
+            value.is_empty() && (*key == any_url || key == app_key)
+        });
         let Some(reset) = reset else {
             return Err(LoginError::NoReset { path });
         };
@@ -268,7 +321,8 @@ impl AppLogin {
                 key: key.0.clone(),
             });
         }
-        let program = AppLogin::program(app_value, home).ok_or(LoginError::NoHelper { path })?;
+        let program =
+            AppLogin::program(app_value, home).ok_or(LoginError::NoHelper { path })?;
         if !program.is_file() {
             return Err(LoginError::NoProgram { program });
         }
@@ -285,7 +339,9 @@ impl AppLogin {
             Some(quoted) => quoted.split('"').next()?,
             None => command.split_whitespace().next()?,
         };
-        let under_home = program.strip_prefix("$HOME/").or_else(|| program.strip_prefix("~/"));
+        let under_home = program
+            .strip_prefix("$HOME/")
+            .or_else(|| program.strip_prefix("~/"));
         Some(under_home.map_or_else(|| PathBuf::from(program), |rest| home.join(rest)))
     }
 
@@ -294,13 +350,15 @@ impl AppLogin {
     /// publisher has, such as a harness member's.
     fn env(&self) -> Env {
         let mut env = Env::current().real().for_repo();
-        env.0.retain(|name, _| !ASKPASS.iter().any(|asker| name == asker));
+        env.0
+            .retain(|name, _| !ASKPASS.iter().any(|asker| name == asker));
         env.0.extend(
             self.vars
                 .iter()
                 .map(|(name, value)| (OsString::from(name), OsString::from(value))),
         );
-        env.0.insert(OsString::from(HOME), self.home.clone().into_os_string());
+        env.0
+            .insert(OsString::from(HOME), self.home.clone().into_os_string());
         env
     }
 }
@@ -312,12 +370,16 @@ struct ConfigKey(String);
 impl ConfigKey {
     fn of(key: &str) -> ConfigKey {
         match (key.split_once('.'), key.rsplit_once('.')) {
-            (Some((section, _)), Some((head, variable))) if head.len() > section.len() => ConfigKey(format!(
-                "{}{}.{}",
-                section.to_lowercase(),
-                &head[section.len()..],
-                variable.to_lowercase()
-            )),
+            (Some((section, _)), Some((head, variable)))
+                if head.len() > section.len() =>
+            {
+                ConfigKey(format!(
+                    "{}{}.{}",
+                    section.to_lowercase(),
+                    &head[section.len()..],
+                    variable.to_lowercase()
+                ))
+            }
             _ => ConfigKey(key.to_lowercase()),
         }
     }
@@ -405,7 +467,8 @@ impl Held {
     /// the backlog.
     pub(crate) fn of(store: &ReadStore) -> Result<Option<Held>, PublishError> {
         let path = store.git_folder()?.join(LOCK);
-        let lock = FileLock::try_open(&path).map_err(|source| PublishError::Lock { path, source })?;
+        let lock = FileLock::try_open(&path)
+            .map_err(|source| PublishError::Lock { path, source })?;
         Ok(lock.map(|lock| Held { _lock: lock }))
     }
 }
@@ -469,7 +532,12 @@ impl Store {
 
 impl<'s> Publisher<'s> {
     /// The publisher of `store`, pushing to `origin` with `login`.
-    pub fn new(store: &'s Store, routing: &'s Routing, login: AppLogin, origin: Origin) -> Publisher<'s> {
+    pub fn new(
+        store: &'s Store,
+        routing: &'s Routing,
+        login: AppLogin,
+        origin: Origin,
+    ) -> Publisher<'s> {
         Publisher {
             store,
             routing,
@@ -505,7 +573,11 @@ impl<'s> Publisher<'s> {
     /// [`TOGETHER`] after the push before at the earliest: a failed push is
     /// tried again at [`RETRY`] or at the branch's next change, a refused one once a hand merge moved the branch, and
     /// `tell` hears of each stall once. It returns at once while another publisher holds the lock.
-    pub fn run(&mut self, pause: &mut dyn Pause, tell: &mut dyn FnMut(Stall)) -> Result<(), PublishError> {
+    pub fn run(
+        &mut self,
+        pause: &mut dyn Pause,
+        tell: &mut dyn FnMut(Stall),
+    ) -> Result<(), PublishError> {
         let mut held = self.lock()?;
         while let Some(lock) = held {
             loop {
@@ -521,7 +593,9 @@ impl<'s> Publisher<'s> {
                     }
                     Push::Failed { said, waiting } => {
                         tracing::warn!(%said, commits = waiting.count, since = %waiting.since, "co-store: tasks not published");
-                        if waiting.age(Timestamp::now()) > LATE && self.told != Some(waiting.since) {
+                        if waiting.age(Timestamp::now()) > LATE
+                            && self.told != Some(waiting.since)
+                        {
                             tell(Stall::Failing);
                             self.told = Some(waiting.since);
                         }
@@ -536,7 +610,11 @@ impl<'s> Publisher<'s> {
 
     /// Waits until the store's branch moved, or until `until` when one is given: a change to another branch's ref in
     /// the same folder wakes `pause` and waits on.
-    fn pause(&self, pause: &mut dyn Pause, until: Option<Instant>) -> Result<(), PublishError> {
+    fn pause(
+        &self,
+        pause: &mut dyn Pause,
+        until: Option<Instant>,
+    ) -> Result<(), PublishError> {
         let before = self.branch()?;
         loop {
             let woke = pause.until_change(until).map_err(PublishError::Paused)?;
@@ -556,7 +634,11 @@ impl<'s> Publisher<'s> {
             return Ok(());
         }
         let until = Instant::now() + left;
-        while pause.until_change(Some(until)).map_err(PublishError::Paused)? == Woke::Changed {}
+        while pause
+            .until_change(Some(until))
+            .map_err(PublishError::Paused)?
+            == Woke::Changed
+        {}
         Ok(())
     }
 
@@ -606,10 +688,17 @@ impl<'s> Publisher<'s> {
         }
         // `origin` as written, before any `insteadOf`, and no setting that would send the settings' address elsewhere:
         // the push lands where the settings say.
-        let named = self.git(&["config", "--get", "remote.origin.url"])?.checked()?.stdout;
-        let address = self.origin.checked(&String::from_utf8_lossy(&named))?.to_owned();
+        let named = self
+            .git(&["config", "--get", "remote.origin.url"])?
+            .checked()?
+            .stdout;
+        let address = self
+            .origin
+            .checked(&String::from_utf8_lossy(&named))?
+            .to_owned();
         let rewrites = self.git(&["config", "-z", "--get-regexp", REWRITES])?;
-        self.origin.unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
+        self.origin
+            .unrewritten(&String::from_utf8_lossy(&rewrites.stdout))?;
         let left = match self.store.leave_statuses(self.routing) {
             Ok(left) => left,
             // An event that went out without its `status.md` would leave it old until the task's next event.
@@ -627,7 +716,8 @@ impl<'s> Publisher<'s> {
             .checked()?
             .stdout;
         let next = String::from_utf8_lossy(&next).trim().to_owned();
-        let pushed = self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
+        let pushed =
+            self.git(&["push", "--porcelain", &address, &format!("{next}:{HEADS}")])?;
         if pushed.succeeded() {
             // A push by address moves no remote branch: origin's is set to what it now holds.
             self.git(&["update-ref", SEEN, &next])?.checked()?;
@@ -747,7 +837,12 @@ impl Logs {
 /// Where to look for why a push failed.
 impl fmt::Display for Logs {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} or {}", self.daemon.display(), self.commands.display())
+        write!(
+            f,
+            "{} or {}",
+            self.daemon.display(),
+            self.commands.display()
+        )
     }
 }
 
@@ -787,7 +882,10 @@ impl Spawn {
         if let Some(folder) = self.log.parent() {
             fs::create_dir_all(folder)?;
         }
-        let log = OpenOptions::new().append(true).create(true).open(&self.log)?;
+        let log = OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&self.log)?;
         Command::new(&self.program)
             .arg(COMMAND)
             .stdin(Stdio::null())

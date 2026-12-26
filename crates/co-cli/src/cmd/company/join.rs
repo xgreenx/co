@@ -1,25 +1,53 @@
 //! `co pr join`: a branch's commits put onto the branch of another open request.
 
-use std::env;
-use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    env,
+    fmt::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Args;
-use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
-use co_core::{Env, PullRequestRef, Refusal};
-use co_github::crowd::FromBranch;
-use co_github::{FetchesMain as _, GitHub as _, GitHubError, LoginFile as _, OpenPull};
-use co_messages::envelope::Kind;
-use co_messages::queue::QueueCheck;
-use co_review::company::Company;
-use co_review::pr_row::JoinedRows;
+use co_core::{
+    Command as Run,
+    CommandRunner as _,
+    Done,
+    Env,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    RunError,
+    System,
+};
+use co_github::{
+    FetchesMain as _,
+    GitHub as _,
+    GitHubError,
+    LoginFile as _,
+    OpenPull,
+    crowd::FromBranch,
+};
+use co_messages::{
+    envelope::Kind,
+    queue::QueueCheck,
+};
+use co_review::{
+    company::Company,
+    pr_row::JoinedRows,
+};
 
 use super::Post;
-use crate::about::About;
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::msg::Print,
+};
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
@@ -51,25 +79,34 @@ impl Command for JoinArgs {
         Some(About::requests([&self.url]).rows(&self.row))
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let JoinArgs { url, row } = self;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
-        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let cwd = env::current_dir()
+            .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let here = Tools {
             folder: &cwd,
             env: place.env(),
         };
         let mut open = github.open_pulls(&url.repo)?;
         let Some(at) = open.iter().position(|one| one.pr == url) else {
-            let state = github.pull_request(Some(&url.to_string()), None, &cwd)?.state;
+            let state = github
+                .pull_request(Some(&url.to_string()), None, &cwd)?
+                .state;
             if state != PrState::Merged {
                 return Err(Refusal::new(format!("{url} is not open")));
             }
             let mut co = place.acting(place.store(&checked)?)?;
             let rows = JoinArgs::brought(&mut co, &url, &row)?;
-            ctx.out
-                .print(format_args!("{url} merged and is for {} too now\n", rows.join(", ")))?;
+            ctx.out.print(format_args!(
+                "{url} merged and is for {} too now\n",
+                rows.join(", ")
+            ))?;
             return Ok(ExitCode::SUCCESS);
         };
         let into = open.swap_remove(at);
@@ -95,7 +132,9 @@ impl Command for JoinArgs {
                 "this folder's branch, {branch}, is that of {url}"
             )));
         }
-        let own = open.into_iter().find(|one| !one.fork && one.branch == branch);
+        let own = open
+            .into_iter()
+            .find(|one| !one.fork && one.branch == branch);
         // Before anything is pushed: whoever has several rows there has to name one.
         let rows = match &own {
             Some(own) if !row.is_empty() => {
@@ -149,15 +188,18 @@ impl Command for JoinArgs {
                 format!("the notice to the author of {url}"),
             );
         }
-        let along = own
-            .as_ref()
-            .map_or(JoinedRows::Named(&rows), |own| JoinedRows::OfRequest(&own.pr));
+        let along = own.as_ref().map_or(JoinedRows::Named(&rows), |own| {
+            JoinedRows::OfRequest(&own.pr)
+        });
         match co.rows_go_along(along, &url) {
             Ok(rows) if rows.is_empty() => {}
             Ok(rows) => post
                 .out
                 .print(format_args!("{url} is for {} too now\n", rows.join(", ")))?,
-            Err(why) => Post::landed(Err(why.into()), format!("the record of the rows that {url} is for")),
+            Err(why) => Post::landed(
+                Err(why.into()),
+                format!("the record of the rows that {url} is for"),
+            ),
         }
         if let Some(own) = &own {
             let (link, why) = (own.pr.to_string(), format!("Joined into {url}."));
@@ -172,7 +214,11 @@ impl Command for JoinArgs {
 
 impl JoinArgs {
     /// Records that `url`, which merged, brought the work of the caller's rows `named`: those rows.
-    fn brought(co: &mut Company<'_>, url: &PullRequestRef, named: &[String]) -> Result<Vec<String>, Refusal> {
+    fn brought(
+        co: &mut Company<'_>,
+        url: &PullRequestRef,
+        named: &[String],
+    ) -> Result<Vec<String>, Refusal> {
         if named.is_empty() {
             return Err(Refusal::new(format!(
                 "{url} merged, so it takes in no commit. Where it brought work of yours: `co pr join {url} --row <row>`"
@@ -212,7 +258,9 @@ impl Joined {
 
 impl Tools<'_> {
     fn ran(&self, command: Run<'_>) -> Result<Done, RunError> {
-        System::default().run(&command.cwd(self.folder)).and_then(Done::checked)
+        System::default()
+            .run(&command.cwd(self.folder))
+            .and_then(Done::checked)
     }
 
     /// What `git <args>` prints, trimmed.
@@ -232,12 +280,16 @@ impl Tools<'_> {
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
     /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused.
     fn join(&self, into: &OpenPull, goes_on: bool) -> Result<Joined, Refusal> {
-        if !self.git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
+        if !self
+            .git(&["status", "--porcelain", "--untracked-files=no"])?
+            .is_empty()
+        {
             return Err(Refusal::new(
                 "this folder has changes that no commit holds: commit them first",
             ));
         }
-        let [theirs, base] = [&into.branch, &into.base].map(|branch| format!("refs/heads/{branch}"));
+        let [theirs, base] =
+            [&into.branch, &into.base].map(|branch| format!("refs/heads/{branch}"));
         let fetch = ["fetch", "--quiet", "origin", &theirs, &base];
         self.folder.fetches_main(|| self.git(&fetch).map(drop))?;
         let (theirs, own) = (
@@ -259,13 +311,28 @@ impl Tools<'_> {
         }
         // What the base brought is no work of this branch, by a merge of it or because the branch began there later.
         let base = format!("^refs/remotes/origin/{}", into.base);
-        let subjects = self.git(&["log", "--first-parent", "--no-merges", "--format=%s", &range, &base])?;
-        let folder = tempfile::tempdir().map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
+        let subjects = self.git(&[
+            "log",
+            "--first-parent",
+            "--no-merges",
+            "--format=%s",
+            &range,
+            &base,
+        ])?;
+        let folder = tempfile::tempdir()
+            .map_err(|e| Refusal::new(format!("no folder to join in: {e}")))?;
         let tree = Tree {
             of: self,
             path: folder.path().join("tree"),
         };
-        self.git(&["worktree", "add", "--quiet", "--detach", &tree.named(), &theirs])?;
+        self.git(&[
+            "worktree",
+            "add",
+            "--quiet",
+            "--detach",
+            &tree.named(),
+            &theirs,
+        ])?;
         let head = tree.joins(into, &own);
         // Its folder goes with `folder`; git's list of trees names it no longer.
         let removed = self.git(&["worktree", "remove", "--force", &tree.named()]);
@@ -300,7 +367,16 @@ impl Tree<'_> {
         let who = here.git(&["log", "-1", "--format=%an%n%ae", own])?;
         let (name, mail) = who.split_once('\n').unwrap_or((&who, ""));
         let (name, mail) = (format!("user.name={name}"), format!("user.email={mail}"));
-        if let Err(why) = here.git(&["-c", &name, "-c", &mail, "merge", "--quiet", "--no-edit", own]) {
+        if let Err(why) = here.git(&[
+            "-c",
+            &name,
+            "-c",
+            &mail,
+            "merge",
+            "--quiet",
+            "--no-edit",
+            own,
+        ]) {
             let files = here.git(&["diff", "--name-only", "--diff-filter=U"])?;
             if files.is_empty() {
                 return Err(why.into());
@@ -313,7 +389,12 @@ impl Tree<'_> {
                 files.lines().collect::<Vec<_>>().join(", ")
             )));
         }
-        here.git(&["push", "--quiet", "origin", &format!("HEAD:refs/heads/{}", into.branch)])?;
+        here.git(&[
+            "push",
+            "--quiet",
+            "origin",
+            &format!("HEAD:refs/heads/{}", into.branch),
+        ])?;
         Ok(here.git(&["rev-parse", "HEAD"])?)
     }
 }
@@ -335,7 +416,9 @@ impl Piece<'_> {
                 "Run this again: it goes on with the text, the notice and the end of {}",
                 own.pr
             ),
-            None => "Look there, name your piece in its text and tell its author".to_owned(),
+            None => {
+                "Look there, name your piece in its text and tell its author".to_owned()
+            }
         };
         Refusal::new(format!(
             "your commits stand on the branch of {into}, but whether it is still open did not read: {why}. {left}"
@@ -345,7 +428,11 @@ impl Piece<'_> {
     /// `body` with the piece in its list of what was joined, which stands at its end.
     fn listed(&self, body: &str) -> String {
         let mut text = body.trim_end().to_owned();
-        let first = self.joined.subjects.last().map_or("Its commits", String::as_str);
+        let first = self
+            .joined
+            .subjects
+            .last()
+            .map_or("Its commits", String::as_str);
         let (what, from) = match self.own {
             Some(own) => (own.title.as_str(), format!(", from {}", own.pr)),
             None => (first, FromBranch(self.branch).to_string()),

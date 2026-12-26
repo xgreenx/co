@@ -1,19 +1,49 @@
 //! A run deletes what the owner read of a look. Each thing is examined again right before it goes, moved aside in single
 //! steps under cargo's locks, and stands in the log before it moves.
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    io,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Clock, IfThere as _};
-use co_sys::{FreeSpace as _, Size};
+use co_core::{
+    Clock,
+    IfThere as _,
+};
+use co_sys::{
+    FreeSpace as _,
+    Size,
+};
 
-use crate::clone::Clones;
-use crate::log::{Record, RunLog, Take};
-use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
-use crate::users::{Users, UsersError};
-use co_docker::{Docker, UNHURRIED};
+use crate::{
+    clone::Clones,
+    log::{
+        Record,
+        RunLog,
+        Take,
+    },
+    look::{
+        Disk,
+        Examined,
+        Goods,
+        Kind,
+        KindName,
+        Stay,
+    },
+    users::{
+        Users,
+        UsersError,
+    },
+};
+use co_docker::{
+    Docker,
+    UNHURRIED,
+};
 
 /// The folder in a thing that takes what goes of it.
 pub(crate) const ASIDE: &str = ".co-disk-goes";
@@ -37,7 +67,10 @@ impl Run<'_> {
     /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
         if let Some(keep) = self.disk.lost_keep() {
-            let why = format!("the settings keep {}, which is not there: nothing goes", keep.display());
+            let why = format!(
+                "the settings keep {}, which is not there: nothing goes",
+                keep.display()
+            );
             return Err(io::Error::other(why));
         }
         self.log.add(&Record::Began {
@@ -53,7 +86,9 @@ impl Run<'_> {
                 break;
             }
             let taken = match kind {
-                KindName::Builds | KindName::Caches | KindName::Packages => self.take(kind, name),
+                KindName::Builds | KindName::Caches | KindName::Packages => {
+                    self.take(kind, name)
+                }
                 KindName::Images => self.take_image(name),
             };
             if let Some(why) = taken.unwrap_or_else(|error| Some(error.to_string())) {
@@ -78,7 +113,10 @@ impl Run<'_> {
     fn finish(&self) -> io::Result<()> {
         for take in self.log.unfinished()? {
             let left = match fs::symlink_metadata(&take.aside).if_there() {
-                Ok(Some(held)) if held.is_dir() && (held.dev(), held.ino()) == (take.dev, take.ino) => {
+                Ok(Some(held))
+                    if held.is_dir()
+                        && (held.dev(), held.ino()) == (take.dev, take.ino) =>
+                {
                     self.delete(&take)
                 }
                 Ok(Some(_)) => Err(io::Error::other("another folder stands there")),
@@ -100,7 +138,12 @@ impl Run<'_> {
     fn take(&self, kind: KindName, name: &str) -> io::Result<Option<String>> {
         let folder = self.disk.home.join(name);
         let used = |folder: &Path| Disk::used(folder, &(self.users)());
-        let Goods { paths, held, .. } = match self.disk.examine(kind, &folder, &used, &Clones::of(self.disk.runner))? {
+        let Goods { paths, held, .. } = match self.disk.examine(
+            kind,
+            &folder,
+            &used,
+            &Clones::of(self.disk.runner),
+        )? {
             Examined::Nothing => return Ok(None),
             Examined::Stays(why) => return Ok(Some(why)),
             Examined::Goes(goods) => goods,
@@ -129,7 +172,9 @@ impl Run<'_> {
             return Ok(Some(why));
         }
         if !images.is_held(&image) {
-            return Ok(Some("its registry does not confirm that it holds it".to_owned()));
+            return Ok(Some(
+                "its registry does not confirm that it holds it".to_owned(),
+            ));
         }
         self.log.add(&Record::Removes {
             image: image.name.clone(),
@@ -143,7 +188,13 @@ impl Run<'_> {
     }
 
     /// An empty folder in `folder` for `paths`, as the log names it.
-    fn aside(&self, kind: KindName, name: &str, folder: &Path, paths: &[PathBuf]) -> io::Result<Take> {
+    fn aside(
+        &self,
+        kind: KindName,
+        name: &str,
+        folder: &Path,
+        paths: &[PathBuf],
+    ) -> io::Result<Take> {
         let aside = folder.join(ASIDE);
         match fs::create_dir(&aside) {
             // One a run made right before it died is empty; any other is not ours to delete.

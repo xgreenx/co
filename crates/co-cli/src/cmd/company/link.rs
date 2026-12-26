@@ -1,23 +1,55 @@
 //! `co pr link`: a pull request linked to a task by its author, and the questions it puts to them.
 
-use std::env;
-use std::process::ExitCode;
+use std::{
+    env,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{PullRequestRef, Refusal, Sha, TaskId};
-use co_github::{GitHub as _, GitReads as _};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Sha,
+    TaskId,
+};
+use co_github::{
+    GitHub as _,
+    GitReads as _,
+};
 use co_ledger::Consent;
-use co_messages::envelope::Kind;
-use co_messages::queue::QueueCheck;
-use co_review::answers::{AskedAt, Callers, GivenAnswers, NoCallers};
-use co_review::link::{Link, LinkedFrom, Linking};
-use co_review::pr_row::OpenRow;
+use co_messages::{
+    envelope::Kind,
+    queue::QueueCheck,
+};
+use co_review::{
+    answers::{
+        AskedAt,
+        Callers,
+        GivenAnswers,
+        NoCallers,
+    },
+    link::{
+        Link,
+        LinkedFrom,
+        Linking,
+    },
+    pr_row::OpenRow,
+};
 
 use super::Post;
-use crate::about::About;
-use crate::cmd::callers::InClone;
-use crate::cmd::msg::{BodyFile, Print};
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        callers::InClone,
+        msg::{
+            BodyFile,
+            Print,
+        },
+    },
+};
 
 /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
 /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -56,10 +88,18 @@ impl Command for LinkArgs {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::requests([&self.url]).rows(&self.row).within(&self.id))
+        Some(
+            About::requests([&self.url])
+                .rows(&self.row)
+                .within(&self.id),
+        )
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let LinkArgs {
             id,
             url,
@@ -72,7 +112,8 @@ impl Command for LinkArgs {
         } = self;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
-        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let cwd = env::current_dir()
+            .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
         let mut post = Post {
             place,
             out: &mut *ctx.out,
@@ -85,7 +126,9 @@ impl Command for LinkArgs {
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let co = &mut place.judging(place.store(&checked)?)?;
-        let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+        let open = row
+            .iter()
+            .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
         let mended = mends.map(|merged| co.mended(&id, &merged)).transpose()?;
         let linking = co.may_link(id.as_str(), &url)?;
@@ -153,7 +196,12 @@ impl Command for LinkArgs {
         let author = co.session.id.clone();
         post.last_row(co, &id, &author, &[]);
         if let Linking::Corrects(before) = linking {
-            let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
+            let name = |member: &str| {
+                task.names
+                    .get(member)
+                    .cloned()
+                    .unwrap_or_else(|| member.to_owned())
+            };
             let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
             post.out.print(format_args!(
                 "{url} is linked to {id} by you now, no longer by {was}: a verdict {was} gave there does not \

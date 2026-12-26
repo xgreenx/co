@@ -1,10 +1,21 @@
 //! What a transcript took since it stood, in lines as Claude Code writes them.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+};
 
-use co_session::stood::{Fate, Since, Stood};
-use co_session::transcript::Transcript;
+use co_session::{
+    stood::{
+        Fate,
+        Since,
+        Stood,
+    },
+    transcript::Transcript,
+};
 
 use crate::fixture::Transcripts;
 
@@ -40,7 +51,11 @@ fn grow(transcript: &Transcript, lines: &[&str]) {
 }
 
 fn texts(since: &Since) -> Vec<&str> {
-    since.brought.iter().map(|brought| brought.text.as_str()).collect()
+    since
+        .brought
+        .iter()
+        .map(|brought| brought.text.as_str())
+        .collect()
 }
 
 fn fates(since: &Since) -> Vec<Fate> {
@@ -72,11 +87,16 @@ fn an_answer_split_across_two_reads_is_found() {
     // Each byte of the kind meets the 64 KiB read boundary once; then it stands pages back from the line's end.
     for distance in (64 * 1024 - kind.len() - 2..64 * 1024 + 2).chain([300_000]) {
         let folder = Transcripts::new();
-        let transcript = folder.recorded(&[&format!("{ANSWER}{}", " ".repeat(distance - after_kind))]);
+        let transcript =
+            folder.recorded(&[&format!("{ANSWER}{}", " ".repeat(distance - after_kind))]);
         let stood = transcript.stands().expect("it stands");
         grow(&transcript, &[ADDED, GOES_ON]);
         let since = stood.since().expect("it reads");
-        assert_eq!(fates(&since), [Fate::Pending], "{distance} bytes from the line's end");
+        assert_eq!(
+            fates(&since),
+            [Fate::Pending],
+            "{distance} bytes from the line's end"
+        );
     }
 }
 
@@ -135,7 +155,10 @@ fn a_line_half_written_waits_for_its_end() {
     write!(file, "{head}").expect("half a line");
     assert_eq!(stood.since().expect("it reads"), Since::default());
     writeln!(file, "{tail}").expect("the rest");
-    assert_eq!(texts(&stood.since().expect("it reads")), ["M-0001 from dev-1"]);
+    assert_eq!(
+        texts(&stood.since().expect("it reads")),
+        ["M-0001 from dev-1"]
+    );
 }
 
 /// It saves and reads back, and a transcript that is gone takes no text any more. Break: refuse a missing file, and

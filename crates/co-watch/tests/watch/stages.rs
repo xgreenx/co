@@ -1,39 +1,110 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
-use std::fs;
-use std::slice;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fs,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::daemon::Serves as _;
-use co_core::{Build, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
-use co_fixtures::clock::Hands;
-use co_fixtures::cost::Cost;
-use co_fixtures::github::{Asked, FakeGitHub, ci_at};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
-use co_ledger::stages::{Ask, Stages};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::Part;
-use co_store::Stage;
-use co_store::order::Subtask;
-use co_store::steps::StepRow;
-use co_store::task::{KeptFiles, TaskFile};
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::placeline::{Finished, PlaceLine, Tip};
-use co_watch::program::Program;
-use co_watch::prs::Hears as _;
-use co_watch::stages::{LastTold, Learned, StageReads};
-use co_watch::standings::{OpenRequests, RequestSources};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Build,
+    Decision,
+    PrRow,
+    PrSettled,
+    PrState,
+    Sha,
+    StaffLimits,
+    TakeSaid,
+    Taken,
+    Verdict,
+    company::PROGRAM_REPOSITORY,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    clock::Hands,
+    cost::Cost,
+    github::{
+        Asked,
+        FakeGitHub,
+        ci_at,
+    },
+    settings::settings,
+    tasks::{
+        AT,
+        HEAD,
+        TaskFolder,
+        URL,
+        commit_id,
+        linked,
+        pull,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Brought,
+    Carry,
+    Ci,
+    GitHub as _,
+    GitHubError,
+    KeptCarry,
+    Known,
+    RollupState,
+    Settlement,
+    Title,
+};
+use co_ledger::stages::{
+    Ask,
+    Stages,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::room::Part,
+};
+use co_store::{
+    Stage,
+    order::Subtask,
+    steps::StepRow,
+    task::{
+        KeptFiles,
+        TaskFile,
+    },
+};
+use co_watch::{
+    event::GitHubEvent,
+    hook::Kind,
+    placeline::{
+        Finished,
+        PlaceLine,
+        Tip,
+    },
+    program::Program,
+    prs::Hears as _,
+    stages::{
+        LastTold,
+        Learned,
+        StageReads,
+    },
+    standings::{
+        OpenRequests,
+        RequestSources,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
-use crate::crowded::event;
-use crate::moves::room;
-use crate::program::Holding;
+use crate::{
+    crowded::event,
+    moves::room,
+    program::Holding,
+};
 
 const AUTHOR: &str = "local_developer";
 const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -57,18 +128,32 @@ impl Epic {
                     | Oven: it bakes | dry-developer (took; was free (developer)) | | open |\n\
                     | Door: it opens | free (developer) | | open |\n\
                     | Sign: it hangs | free (developer) | Door | open |\n";
-        fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
-        let list = ["Write the type", "Print it", "Look at it live"].map(|step| step.parse().expect("a step"));
+        fs::write(
+            folder.root().join(&task).join(TaskFile::Plan.to_string()),
+            plan,
+        )
+        .expect("a plan");
+        let list = ["Write the type", "Print it", "Look at it live"]
+            .map(|step| step.parse().expect("a step"));
         let list = Vec::from(list).try_into().expect("steps");
         let at = AT.parse().expect("a moment");
         let steps = [
             StepRow::written(at, AUTHOR, "Oven", list),
-            StepRow::done(at, AUTHOR, "Oven", &"Write the type".parse().expect("a step")),
+            StepRow::done(
+                at,
+                AUTHOR,
+                "Oven",
+                &"Write the type".parse().expect("a step"),
+            ),
         ];
         let steps = steps
             .map(|row| serde_json::to_string(&row).expect("a line") + "\n")
             .concat();
-        fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
+        fs::write(
+            folder.root().join(&task).join(TaskFile::Steps.to_string()),
+            steps,
+        )
+        .expect("the steps");
         let epic = Epic {
             folder,
             task,
@@ -82,7 +167,11 @@ impl Epic {
     fn does(&self, step: &str) {
         let at = AT.parse().expect("a moment");
         let row = StepRow::done(at, AUTHOR, "Oven", &step.parse().expect("a step"));
-        let path = self.folder.root().join(&self.task).join(TaskFile::Steps.to_string());
+        let path = self
+            .folder
+            .root()
+            .join(&self.task)
+            .join(TaskFile::Steps.to_string());
         let held = fs::read_to_string(&path).expect("the steps");
         let line = serde_json::to_string(&row).expect("a line");
         fs::write(path, format!("{held}{line}\n")).expect("the steps");
@@ -90,7 +179,8 @@ impl Epic {
 
     /// The plan is `plan`, and points give a time.
     fn timed(&self, plan: &str) {
-        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan).expect("a plan");
+        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan)
+            .expect("a plan");
         let times = "[points]\n1 = \"15m\"\n3 = \"40m\"\n";
         fs::write(self._kept.path().join("times.toml"), times).expect("the times");
     }
@@ -105,7 +195,9 @@ impl Epic {
             repos: Vec::new(),
             said: TakeSaid::default(),
         };
-        let taken = self.folder.append(&self.task, &session(AUTHOR), taken.into(), None);
+        let taken = self
+            .folder
+            .append(&self.task, &session(AUTHOR), taken.into(), None);
         taken.expect("a take");
     }
 
@@ -134,7 +226,10 @@ impl Epic {
     }
 
     fn settles(&self, url: &str, state: PrState) {
-        let settled = PrSettled { url: pull(url), state };
+        let settled = PrSettled {
+            url: pull(url),
+            state,
+        };
         self.folder
             .append(&self.task, &session("co-watch"), settled.into(), None)
             .expect("a settle");
@@ -193,7 +288,9 @@ impl Epic {
         };
         let kept = KeptFiles::default();
         reads.standings.look(&looks, &kept).expect("a look");
-        reads.standings.list(&looks, &kept, reads.standings.changes());
+        reads
+            .standings
+            .list(&looks, &kept, reads.standings.changes());
     }
 }
 
@@ -223,7 +320,11 @@ fn merge(github: &mut FakeGitHub, url: &str, holds: bool) -> Asked {
         commit: Some(commit_id(MERGE)),
     };
     github.settled.insert(url.to_owned(), settlement);
-    let of = (PROGRAM_REPOSITORY.to_string(), MERGE.to_owned(), BUILT.to_owned());
+    let of = (
+        PROGRAM_REPOSITORY.to_string(),
+        MERGE.to_owned(),
+        BUILT.to_owned(),
+    );
     match holds {
         true => github.holds.insert(of.clone()),
         false => github.lacks.insert(of.clone()),
@@ -240,7 +341,10 @@ fn stage(stages: &Stages, row: &str) -> Option<Stage> {
 #[test]
 fn each_open_row_has_its_stage() {
     let epic = Epic::open();
-    let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let stages = epic
+        .reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     let found = ["Oven", "Door", "Sign"].map(|row| stage(&stages, row));
     let expected = [Stage::InReview, Stage::NotStarted, Stage::Waiting].map(Some);
     assert_eq!(found, expected, "{stages:#?}");
@@ -249,7 +353,10 @@ fn each_open_row_has_its_stage() {
     let id = epic.task.parse().expect("a task");
     let sum = "1 in review; 1 not started; 1 waiting";
     assert_eq!(stages.counted(&id).to_string(), sum);
-    let oven = stages.rows.values().find(|row| row.stage == Stage::InReview);
+    let oven = stages
+        .rows
+        .values()
+        .find(|row| row.stage == Stage::InReview);
     let oven = oven.expect("the row in review").to_string();
     assert!(oven.starts_with("in review, 1 of 3 steps done: "), "{oven}");
     assert!(
@@ -289,7 +396,13 @@ fn a_change_of_who_waits_for_a_place_is_told() {
         told: Some(AT.parse().expect("a moment")),
         ..finished(None, HEAD)
     };
-    let mut joined = [finished(None, HEAD), finished(None, HEAD), finished(None, MERGE), heard].into_iter();
+    let mut joined = [
+        finished(None, HEAD),
+        finished(None, HEAD),
+        finished(None, MERGE),
+        heard,
+    ]
+    .into_iter();
     let told = joined.by_ref().map(|change| {
         let before = reads.room.moves(Part::Line);
         reads.line.join(change);
@@ -375,7 +488,8 @@ fn a_branch_of_an_unclear_row_frees_the_last_one_left() {
             "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | {owner} | | open |\n\
              | Door: it opens | {owner} | | open |\n"
         );
-        fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");
+        fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan)
+            .expect("a plan");
         for row in rows {
             epic.takes(row);
         }
@@ -388,13 +502,20 @@ fn a_branch_of_an_unclear_row_frees_the_last_one_left() {
             reads.line.join(Finished { tip, ..one.clone() });
         }
         let stages = reads.serve(Ask::default()).expect("the store reads");
-        let writes = |id: &str| stages.rows.iter().find(|(key, _)| key.row == id)?.1.writes;
+        let writes =
+            |id: &str| stages.rows.iter().find(|(key, _)| key.row == id)?.1.writes;
         ["Oven", "Door"].map(writes)
     };
     let own = unclear("dry-developer");
     let both = ["Oven", "Door"];
-    assert_eq!(writes(&both, slice::from_ref(&own)), [Some(true), Some(true)]);
-    assert_eq!(writes(&both, &[own.clone(), own.clone()]), [Some(false), Some(false)]);
+    assert_eq!(
+        writes(&both, slice::from_ref(&own)),
+        [Some(true), Some(true)]
+    );
+    assert_eq!(
+        writes(&both, &[own.clone(), own.clone()]),
+        [Some(false), Some(false)]
+    );
     assert_eq!(
         writes(&both, &[own.clone(), finished(None, HEAD)]),
         [Some(false), Some(false)],
@@ -434,13 +555,23 @@ fn a_change_that_another_member_took_in_leaves_nothing_to_write() {
         }
         let mut github = github();
         change(github.ci.get_mut(URL).expect("the request"));
-        let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+        let stages = epic
+            .reads(github)
+            .serve(Ask::default())
+            .expect("the store reads");
         let rows = stages.rows.iter().filter(|(key, _)| key.row != "Sign");
-        rows.map(|(key, row)| (key.row.clone(), row.writes)).collect::<Vec<_>>()
+        rows.map(|(key, row)| (key.row.clone(), row.writes))
+            .collect::<Vec<_>>()
     };
-    let authors_alone = [("Door".to_owned(), Some(false)), ("Oven".to_owned(), Some(true))];
+    let authors_alone = [
+        ("Door".to_owned(), Some(false)),
+        ("Oven".to_owned(), Some(true)),
+    ];
     assert_eq!(writes(None, &|ci| ci.draft = true), authors_alone);
-    assert_eq!(writes(None, &|ci| ci.state = Some(RollupState::Failure)), authors_alone);
+    assert_eq!(
+        writes(None, &|ci| ci.state = Some(RollupState::Failure)),
+        authors_alone
+    );
     let changes = verdict_of("team-lead", Decision::Changes);
     assert_eq!(writes(Some(changes), &|_| {}), authors_alone);
 }
@@ -466,15 +597,23 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
         rows.map(|(key, row)| (key.row.clone(), row.time.map(|time| time.to_string())))
             .collect::<Vec<_>>()
     };
-    let rows =
-        |used: &str| ["Door", "Oven", "Sign"].map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())));
+    let rows = |used: &str| {
+        ["Door", "Oven", "Sign"]
+            .map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())))
+    };
     assert_eq!(shown(40), rows("40 min of 55 min used, 15 min left"));
     assert_eq!(shown(70), rows("1 h 10 min of 55 min used, 15 min over"));
 
     epic.merges(URL);
     let merged = shown(70);
-    assert_eq!(merged[0].1.as_deref(), Some("1 h 10 min of 55 min used, 15 min over"));
-    assert_eq!(merged[1].1.as_deref(), Some("0 min of 55 min used, 55 min left"));
+    assert_eq!(
+        merged[0].1.as_deref(),
+        Some("1 h 10 min of 55 min used, 15 min over")
+    );
+    assert_eq!(
+        merged[1].1.as_deref(),
+        Some("0 min of 55 min used, 55 min left")
+    );
 }
 
 /// Break: let a merge from before the take end the time of the take.
@@ -516,7 +655,10 @@ fn the_approves_its_files_ask_for_come_first() {
         .expect("a verdict");
     let mut github = github();
     github.add(URL, HEAD, &["src/oven.rs"]);
-    let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
+    let stages = epic
+        .reads(github)
+        .serve(Ask::default())
+        .expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
     let next = "waits for the approval of a security-auditor and a team-lead";
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
@@ -590,7 +732,9 @@ fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
     let epic = Epic::open();
     let reads = epic.reads(github());
     let first = reads.serve(Ask::default()).expect("the store reads");
-    let (again, cost) = Cost::of(&github(), || reads.serve(Ask::default()).expect("the store reads"));
+    let (again, cost) = Cost::of(&github(), || {
+        reads.serve(Ask::default()).expect("the store reads")
+    });
     assert_eq!(stage(&again, "Oven"), stage(&first, "Oven"));
     assert_eq!(cost.used.files, 1, "its steps.jsonl");
 }
@@ -602,7 +746,10 @@ fn a_merge_of_another_repository_is_not_called_live() {
     let epic = Epic::open();
     epic.merges(URL);
     epic.does("Print it");
-    let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let stages = epic
+        .reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
 }
 
@@ -616,7 +763,10 @@ fn a_row_with_a_step_to_build_is_worked_on() {
         for step in did {
             epic.does(step);
         }
-        let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+        let stages = epic
+            .reads(github())
+            .serve(Ask::default())
+            .expect("the store reads");
         let oven = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
         oven.map(|(_, row)| (row.stage, row.next)).expect("the row")
     };
@@ -657,7 +807,8 @@ fn a_failed_read_waits_whatever_changes() {
 fn what_was_learned_before_a_failure_is_told() {
     let epic = Epic::open();
     let mut github = github();
-    let [first, second] = [7, 8].map(|n| format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}"));
+    let [first, second] =
+        [7, 8].map(|n| format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}"));
     for program in [&first, &second] {
         epic.links(program);
         epic.merges(program);
@@ -667,8 +818,15 @@ fn what_was_learned_before_a_failure_is_told() {
     github.settled.get_mut(&second).expect("the merge").commit = Some(commit_id(HEAD));
     let reads = epic.unread(github);
     let before = reads.room.moves(Part::Served);
-    reads.learn().expect_err("GitHub does not tell of the second");
-    let held = reads.held.lock().expect("what was told").get(&pull(&first)).copied();
+    reads
+        .learn()
+        .expect_err("GitHub does not tell of the second");
+    let held = reads
+        .held
+        .lock()
+        .expect("what was told")
+        .get(&pull(&first))
+        .copied();
     assert_eq!(held, Some(Learned::Holds(true)));
     assert_eq!(reads.room.moves(Part::Served), before + 1);
 }
@@ -683,7 +841,9 @@ fn a_row_nobody_told_of_is_left_out() {
     assert_eq!(early.before, [].into());
     assert_eq!(early.failed.as_deref(), Some("GitHub is still being read"));
 
-    let stages = Epic::open().reads(FakeGitHub::default()).serve(Ask::default());
+    let stages = Epic::open()
+        .reads(FakeGitHub::default())
+        .serve(Ask::default());
     let stages = stages.expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), None);
     assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
@@ -700,7 +860,10 @@ fn a_start_knows_how_far_each_row_was() {
         task: epic.task.parse().expect("a task"),
         row: "Oven".to_owned(),
     };
-    let told = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let told = epic
+        .reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     let stood = &told.rows[&oven];
     assert_eq!(told.before, [].into());
 
@@ -709,7 +872,10 @@ fn a_start_knows_how_far_each_row_was() {
     assert!(!early.rows.contains_key(&oven), "{early:#?}");
     assert_eq!(early.before.keys().collect::<Vec<_>>(), [&oven]);
     let shown = early.shown(&oven).expect("how far it was");
-    assert_eq!((shown.standing.stage, shown.last_known), (stood.stage, true));
+    assert_eq!(
+        (shown.standing.stage, shown.last_known),
+        (stood.stage, true)
+    );
     assert_eq!(shown.stage(), format!("as last known: {}", stood.stage));
 
     epic.look(&started);
@@ -721,20 +887,41 @@ fn a_start_knows_how_far_each_row_was() {
 #[test]
 fn what_was_last_known_goes_with_its_row_alone() {
     let epic = Epic::open();
-    epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    epic.reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     let started = epic.unread(github());
     let other = Ask {
         task: Some("T-0002".parse().expect("a task")),
     };
-    assert_eq!(started.serve(other).expect("the store reads").before, [].into());
-    assert_eq!(started.serve(Ask::default()).expect("the store reads").before.len(), 1);
+    assert_eq!(
+        started.serve(other).expect("the store reads").before,
+        [].into()
+    );
+    assert_eq!(
+        started
+            .serve(Ask::default())
+            .expect("the store reads")
+            .before
+            .len(),
+        1
+    );
 
-    let plan = epic.folder.root().join(&epic.task).join(TaskFile::Plan.to_string());
+    let plan = epic
+        .folder
+        .root()
+        .join(&epic.task)
+        .join(TaskFile::Plan.to_string());
     let open = fs::read_to_string(&plan).expect("a plan");
     fs::write(&plan, open.replacen("| | open |", "| | done |", 1)).expect("a plan");
-    epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    epic.unread(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     fs::write(&plan, open).expect("a plan");
-    let reopened = epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    let reopened = epic
+        .unread(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     assert_eq!(reopened.before, [].into());
 }
 
@@ -743,8 +930,13 @@ fn what_was_last_known_goes_with_its_row_alone() {
 fn a_damaged_file_of_the_last_stages_is_written_anew() {
     let epic = Epic::open();
     fs::write(epic._kept.path().join(LastTold::FILE), "{half").expect("a file");
-    epic.reads(github()).serve(Ask::default()).expect("the store reads");
-    let early = epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    epic.reads(github())
+        .serve(Ask::default())
+        .expect("the store reads");
+    let early = epic
+        .unread(github())
+        .serve(Ask::default())
+        .expect("the store reads");
     assert_eq!(early.before.len(), 1);
 }
 
@@ -774,7 +966,10 @@ fn an_ask_reads_nothing_of_github() {
     let before = asked();
     for _ in 0..2 {
         let stages = reads.serve(Ask::default()).expect("the store reads");
-        assert!(stages.failed.is_some(), "nobody told of the merge: {stages:#?}");
+        assert!(
+            stages.failed.is_some(),
+            "nobody told of the merge: {stages:#?}"
+        );
     }
     assert_eq!(asked(), before);
 }
@@ -786,6 +981,8 @@ fn an_answer_says_how_old_it_is() {
     let stages = stages.expect("the store reads");
     let read: Timestamp = stages.at.expect("a look").into();
     assert_eq!(stages.old(read + Duration::from_secs(359)), None);
-    let old = stages.old(read + Duration::from_secs(360)).expect("its age");
+    let old = stages
+        .old(read + Duration::from_secs(360))
+        .expect("its age");
     assert_eq!(old, "as GitHub stood 6 min ago");
 }

@@ -1,7 +1,10 @@
 //! What the owner's words ask to be built, as whoever records them says it.
 
 use co_store::spec::FeatureName;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// What the owner's words ask to be built.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,7 +4,10 @@ use std::cmp::Reverse;
 
 use co_core::Conclusion;
 
-use super::actions::{JobAttempt, WorkflowRun};
+use super::actions::{
+    JobAttempt,
+    WorkflowRun,
+};
 
 /// What is said of a run whose tests got no machine.
 pub const NO_MACHINE: &str = "no machine came, nothing was tested";
@@ -55,11 +58,13 @@ impl Ended {
         match self {
             Ended::Passed => Some(None),
             Ended::Broken(name) => Some(Some(name)),
-            Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
-                Some(job) => Some(Some(job.name)),
-                None if unsaid.iter().all(|job| spared(&job.name)) => Some(None),
-                None => None,
-            },
+            Ended::Red { failed, unsaid } => {
+                match failed.into_iter().find(|job| !spared(&job.name)) {
+                    Some(job) => Some(Some(job.name)),
+                    None if unsaid.iter().all(|job| spared(&job.name)) => Some(None),
+                    None => None,
+                }
+            }
             Ended::NoMachine | Ended::Silent => None,
         }
     }
@@ -67,7 +72,11 @@ impl Ended {
 
 impl Gate<'_> {
     /// How `run` ended. `jobs` reads its jobs at every attempt, and is asked only where its conclusion does not tell.
-    pub fn ended<E>(self, run: &WorkflowRun, jobs: impl FnOnce() -> Result<Vec<JobAttempt>, E>) -> Result<Ended, E> {
+    pub fn ended<E>(
+        self,
+        run: &WorkflowRun,
+        jobs: impl FnOnce() -> Result<Vec<JobAttempt>, E>,
+    ) -> Result<Ended, E> {
         let Some(conclusion) = &run.conclusion else {
             return Ok(Ended::Silent);
         };
@@ -78,11 +87,18 @@ impl Gate<'_> {
         Ok(match self.tested(run.attempt, &jobs) {
             Tested::Passed => Ended::Passed,
             Tested::Red(_) => {
-                let failed: Vec<JobAttempt> = self.failed(run.attempt, &jobs).into_iter().cloned().collect();
+                let failed: Vec<JobAttempt> = self
+                    .failed(run.attempt, &jobs)
+                    .into_iter()
+                    .cloned()
+                    .collect();
                 let unsaid = jobs.into_iter().filter(|job| {
                     job.attempt == run.attempt
                         && job.name != self.0
-                        && !matches!(job.conclusion, Some(Conclusion::Success | Conclusion::Skipped))
+                        && !matches!(
+                            job.conclusion,
+                            Some(Conclusion::Success | Conclusion::Skipped)
+                        )
                         && !failed.iter().any(|red| red.name == job.name)
                 });
                 Ended::Red {
@@ -93,8 +109,12 @@ impl Gate<'_> {
             _ if !conclusion.failed() => Ended::Silent,
             Tested::Open if self.stopped(run.attempt, &jobs) => Ended::Silent,
             Tested::NoMachine => Ended::NoMachine,
-            Tested::Open if jobs.iter().any(|job| job.machine) => Ended::Broken(self.0.to_owned()),
-            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => Ended::Silent,
+            Tested::Open if jobs.iter().any(|job| job.machine) => {
+                Ended::Broken(self.0.to_owned())
+            }
+            Tested::Open if jobs.is_empty() && *conclusion == Conclusion::Cancelled => {
+                Ended::Silent
+            }
             Tested::Open if jobs.is_empty() => Ended::Broken(run.workflow.clone()),
             Tested::Open => Ended::NoMachine,
         })
@@ -118,7 +138,9 @@ impl Gate<'_> {
 
     /// Whether a job of `attempt` was cancelled on its machine, by a person or for a newer run.
     fn stopped(self, attempt: u64, jobs: &[JobAttempt]) -> bool {
-        let mut newest = jobs.iter().filter(|job| job.attempt == attempt && job.name != self.0);
+        let mut newest = jobs
+            .iter()
+            .filter(|job| job.attempt == attempt && job.name != self.0);
         newest.any(|job| job.machine && job.conclusion == Some(Conclusion::Cancelled))
     }
 
@@ -128,7 +150,9 @@ impl Gate<'_> {
         if let Some(red) = self.reds(newest).next() {
             return Tested::Red(red.name.clone());
         }
-        if newest().any(|job| job.name == self.0 && job.conclusion == Some(Conclusion::Success)) {
+        if newest()
+            .any(|job| job.name == self.0 && job.conclusion == Some(Conclusion::Success))
+        {
             return Tested::Passed;
         }
         if let Some(red) = self.reds(|| jobs.iter()).next() {
@@ -146,7 +170,9 @@ impl Gate<'_> {
     pub fn failed(self, attempt: u64, jobs: &[JobAttempt]) -> Vec<&JobAttempt> {
         match self.tested(attempt, jobs) {
             Tested::Red(_) => {
-                let newest: Vec<&JobAttempt> = self.reds(|| jobs.iter().filter(|job| job.attempt == attempt)).collect();
+                let newest: Vec<&JobAttempt> = self
+                    .reds(|| jobs.iter().filter(|job| job.attempt == attempt))
+                    .collect();
                 if newest.is_empty() {
                     self.reds(|| jobs.iter()).collect()
                 } else {

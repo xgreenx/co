@@ -2,11 +2,30 @@
 
 use std::time::Duration;
 
-use co_core::{Decision, Verdict};
-use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, opened};
-use co_fixtures::logs::Warnings;
-use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
-use co_github::{Carry, Known};
+use co_core::{
+    Decision,
+    Verdict,
+};
+use co_fixtures::{
+    github::{
+        Answer,
+        FakeGitHub,
+        ScriptedGh,
+        opened,
+    },
+    logs::Warnings,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+        pull,
+        verdict_of,
+    },
+};
+use co_github::{
+    Carry,
+    Known,
+};
 use tempfile::TempDir;
 
 /// GitHub holding the PR and no compare.
@@ -30,7 +49,9 @@ fn a_merge_github_has_no_compare_of_carries_nothing_and_warns() {
     let (heads, said) = Warnings::during(|| carry.heads(&pull(URL), &commit_id(HEAD)));
     assert_eq!(heads.expect("an answer"), Vec::<co_core::Sha>::new());
     assert!(
-        said.contains("co_github::Carry::chain") && said.contains(URL) && said.contains(HEAD),
+        said.contains("co_github::Carry::chain")
+            && said.contains(URL)
+            && said.contains(HEAD),
         "{said}"
     );
 }
@@ -48,10 +69,14 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let (kept, said) = Warnings::during(|| carry.kept(&pull(URL), &commit_id(HEAD), &verdict));
+    let (kept, said) =
+        Warnings::during(|| carry.kept(&pull(URL), &commit_id(HEAD), &verdict));
     assert!(!kept.expect("an answer"));
     assert!(
-        said.contains("co_github::Carry::kept") && said.contains(URL) && said.contains(HEAD) && said.contains(&given),
+        said.contains("co_github::Carry::kept")
+            && said.contains(URL)
+            && said.contains(HEAD)
+            && said.contains(&given),
         "{said}"
     );
 }
@@ -81,11 +106,19 @@ fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
             assert!(!kept.expect("an answer"));
         }
     });
-    let told: Vec<&str> = said.lines().filter(|line| line.contains("Carry::kept")).collect();
+    let told: Vec<&str> = said
+        .lines()
+        .filter(|line| line.contains("Carry::kept"))
+        .collect();
     let of = |head: &str, given: &str| format!("sha={head} given={} ", given.repeat(40));
     let expected = [of(HEAD, "a"), of(HEAD, "b"), of(HEAD, "a"), of(&next, "a")];
     assert_eq!(told.len(), expected.len(), "{said}");
-    assert!(told.iter().zip(&expected).all(|(line, of)| line.contains(of)), "{said}");
+    assert!(
+        told.iter()
+            .zip(&expected)
+            .all(|(line, of)| line.contains(of)),
+        "{said}"
+    );
 }
 
 /// Verdicts given at one commit on two bases are two looks, and each is told of once. Break: `shown` leaving `bases` out
@@ -102,14 +135,21 @@ fn a_base_github_does_not_show_is_told_once_for_each_base() {
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let (_, said) = Warnings::during(|| {
         for base in ["c", "e", "c"] {
-            assert!(!carry.on_base(&pull(URL), &verdict(base)).expect("an answer"));
+            assert!(
+                !carry
+                    .on_base(&pull(URL), &verdict(base))
+                    .expect("an answer")
+            );
         }
         for before in ["c", "f", "c"] {
             let holds = carry.reads_on(&pull(URL), &verdict(before), &verdict("e"));
             assert!(!holds.expect("an answer"));
         }
     });
-    let told = said.lines().filter(|line| line.contains("Carry::shown")).count();
+    let told = said
+        .lines()
+        .filter(|line| line.contains("Carry::shown"))
+        .count();
     assert_eq!(told, 4, "{said}");
 }
 

@@ -3,8 +3,14 @@
 use std::fs;
 
 use co_core::Build;
-use co_review::outside::ChangedFile;
-use co_review::scope::{ScopeName, Scopes, Touched};
+use co_review::{
+    outside::ChangedFile,
+    scope::{
+        ScopeName,
+        Scopes,
+        Touched,
+    },
+};
 
 /// A scope for each way a line tells one.
 const SETTINGS: &str = r#"
@@ -54,8 +60,12 @@ fn touched(files: &[(&str, &str, &str)]) -> Vec<(String, String, Option<usize>)>
     );
     fs::write(folder.path().join("scopes.toml"), SETTINGS).expect("the settings");
     let scopes = Scopes::of(&build).expect("the settings").expect("a file");
-    let holds = |name: &str| scopes.holds(&ScopeName::try_from(name.to_owned()).expect("a name"));
-    assert!(holds("large") && !holds("small"), "a scope is known by its name");
+    let holds =
+        |name: &str| scopes.holds(&ScopeName::try_from(name.to_owned()).expect("a name"));
+    assert!(
+        holds("large") && !holds("small"),
+        "a scope is known by its name"
+    );
     let changed: Vec<ChangedFile<'_>> = files
         .iter()
         .map(|&(path, patch, text)| ChangedFile { path, patch, text })
@@ -65,7 +75,11 @@ fn touched(files: &[(&str, &str, &str)]) -> Vec<(String, String, Option<usize>)>
 }
 
 /// `scope`, `file` and `line`, as [`touched`] gives them.
-fn found(scope: &str, file: &str, line: Option<usize>) -> (String, String, Option<usize>) {
+fn found(
+    scope: &str,
+    file: &str,
+    line: Option<usize>,
+) -> (String, String, Option<usize>) {
     (scope.to_owned(), file.to_owned(), line)
 }
 
@@ -82,7 +96,10 @@ fn an_item_is_new_or_gone_only_where_no_other_line_of_the_change_has_its_name() 
         "@@ -0,0 +1,2 @@\n+pub fn moved(b: u8) {}\n+pub fn new() {}\n",
         "pub fn moved(b: u8) {}\npub fn new() {}\n",
     );
-    let expected = [found("public-item", "b.rs", Some(2)), found("removal", "a.rs", None)];
+    let expected = [
+        found("public-item", "b.rs", Some(2)),
+        found("removal", "a.rs", None),
+    ];
     assert_eq!(touched(&[one, other]), expected);
 }
 
@@ -94,7 +111,10 @@ fn a_scope_within_an_item_reads_that_item_alone() {
     let patch = "@@ -1,5 +1,8 @@\n #[derive(Serialize)]\n struct A {\n+    a: u8,\n+    skipped: u8,\n }\n struct B {\n+    b: \
                  u8,\n }\n";
     let stored = [found("stored-shape", "a.rs", Some(3))];
-    assert_eq!(touched(&[("a.rs", patch, text), ("page/a.rs", "", "")]), stored);
+    assert_eq!(
+        touched(&[("a.rs", patch, text), ("page/a.rs", "", "")]),
+        stored
+    );
     assert_eq!(touched(&[("page/a.rs", patch, text)]), []);
 }
 
@@ -104,7 +124,10 @@ fn a_removed_line_is_judged_by_the_text_it_stood_in() {
     let patch = "@@ -1,13 +1,3 @@\n fn a() {}\n-#[derive(Serialize)]\n-struct A {\n-    a: u8,\n-}\n+fn b() {}\n-struct B {\n-    b: \
                  u8,\n-}\n fn c() {}\n-#[cfg(test)]\n-mod tests {\n-fn d() {}\n-}\n";
     let gone = [found("stored-shape", "a.rs", None)];
-    assert_eq!(touched(&[("a.rs", patch, "fn a() {}\nfn b() {}\nfn c() {}\n")]), gone);
+    assert_eq!(
+        touched(&[("a.rs", patch, "fn a() {}\nfn b() {}\nfn c() {}\n")]),
+        gone
+    );
 }
 
 /// Breaks: compare the lines of files that no scope reads too, or those of the tests, and nothing is found.
@@ -136,7 +159,10 @@ fn tests_and_comments_put_a_change_in_no_scope() {
     let patch = "@@ -0,0 +1,5 @@\n+#[cfg(test)]\n+mod tests {\n+pub fn a() {}\n+}\n+// pub fn b() {}\n";
     let file = "@@ -0,0 +1,1 @@\n+pub fn c() {}\n";
     assert_eq!(
-        touched(&[("a.rs", patch, text), ("tests/a.rs", file, "pub fn c() {}\n")]),
+        touched(&[
+            ("a.rs", patch, text),
+            ("tests/a.rs", file, "pub fn c() {}\n")
+        ]),
         []
     );
 }
@@ -160,6 +186,9 @@ fn a_scope_that_counts_needs_as_many_lines_in_all_files_together() {
     assert_eq!(touched(&[("a.txt", one, "first\n")]), []);
     assert_eq!(
         touched(&[("a.txt", one, "first\n"), ("b.txt", other, "second\n")]),
-        [found("large", "a.txt", Some(1)), found("large", "b.txt", Some(1))]
+        [
+            found("large", "a.txt", Some(1)),
+            found("large", "b.txt", Some(1))
+        ]
     );
 }

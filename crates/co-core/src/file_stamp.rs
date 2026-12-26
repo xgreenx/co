@@ -1,10 +1,13 @@
 //! When a file last changed, and whether it did since the last look at it, without reading it.
 
-use std::fs::Metadata;
-use std::os::unix::fs::MetadataExt;
-use std::path::Path;
-use std::time::SystemTime;
-use std::{fs, io};
+use std::{
+    fs,
+    fs::Metadata,
+    io,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    time::SystemTime,
+};
 
 use jiff::Timestamp;
 

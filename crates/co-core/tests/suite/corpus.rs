@@ -3,11 +3,16 @@
 //! Run it on a store by path, which it only reads:
 //! `CO_TASKS=<the store> cargo test -p co-core --test suite corpus -- --ignored --nocapture`
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+};
 
-use co_core::{Event, json_lines};
+use co_core::{
+    Event,
+    json_lines,
+};
 use indexmap::IndexMap;
 use serde::de::IgnoredAny;
 
@@ -31,20 +36,26 @@ const UNREAD: [&str; 4] = ["base", "passed", "ran", "since_sha256"];
 /// Why a line did not come back byte-equal; a name the review accepts, or a failure.
 fn difference(line: &str, written: &str) -> Result<String, String> {
     let (before, after) = (keys(line), keys(written));
-    let kind = serde_json::from_str::<Kind>(line).map_err(|e| e.to_string())?.kind;
+    let kind = serde_json::from_str::<Kind>(line)
+        .map_err(|e| e.to_string())?
+        .kind;
     let (unread, missing): (Vec<&String>, Vec<&String>) = before
         .iter()
         .filter(|k| !after.contains(k))
         .partition(|k| kind == "verdict" && UNREAD.contains(&k.as_str()));
-    if missing
-        .iter()
-        .any(|k| kind != "verdict" || *k != "base_sha" || !line.contains(r#""base_sha":"""#))
-    {
+    if missing.iter().any(|k| {
+        kind != "verdict" || *k != "base_sha" || !line.contains(r#""base_sha":"""#)
+    }) {
         return Err(format!("drops {missing:?}"));
     }
     let added: Vec<&String> = after.iter().filter(|k| !before.contains(k)).collect();
     let kept: Vec<&String> = after.iter().filter(|k| before.contains(k)).collect();
-    if kept != before.iter().filter(|k| after.contains(k)).collect::<Vec<_>>() {
+    if kept
+        != before
+            .iter()
+            .filter(|k| after.contains(k))
+            .collect::<Vec<_>>()
+    {
         return Err("reorders fields".to_owned());
     }
     match (added.is_empty(), unread.is_empty() && missing.is_empty()) {
@@ -66,7 +77,9 @@ fn difference(line: &str, written: &str) -> Result<String, String> {
 #[ignore = "reads the live store CO_TASKS names"]
 fn every_live_line_comes_back() {
     tracing_subscriber::fmt().with_test_writer().init();
-    let tasks = PathBuf::from(std::env::var("CO_TASKS").expect("CO_TASKS names the .tasks folder to read"));
+    let tasks = PathBuf::from(
+        std::env::var("CO_TASKS").expect("CO_TASKS names the .tasks folder to read"),
+    );
     let mut logs: Vec<PathBuf> = fs::read_dir(&tasks)
         .expect("a readable store")
         .map(|entry| entry.expect("a readable entry").path().join("events.jsonl"))
@@ -84,7 +97,9 @@ fn every_live_line_comes_back() {
             let event = match Event::from_json(line) {
                 Ok(Some(event)) => event,
                 Ok(None) => {
-                    let kind = serde_json::from_str::<Kind>(line).map(|k| k.kind).unwrap_or_default();
+                    let kind = serde_json::from_str::<Kind>(line)
+                        .map(|k| k.kind)
+                        .unwrap_or_default();
                     *named
                         .entry(format!("{kind}: no task event, left to its log's row"))
                         .or_default() += 1;

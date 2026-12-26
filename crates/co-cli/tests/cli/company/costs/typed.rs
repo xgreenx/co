@@ -1,6 +1,10 @@
 //! The command lines that are counted, each with what it may ask for, and the commands without one.
 
-use co_fixtures::cost::{Grows, Line, What};
+use co_fixtures::cost::{
+    Grows,
+    Line,
+    What,
+};
 
 /// A command line as a member types it, and what it may ask for.
 pub(super) struct Typed {
@@ -39,7 +43,11 @@ const fn typed(by: &'static str, args: &'static str) -> Typed {
     }
 }
 
-const fn asks(by: &'static str, args: &'static str, routes: &'static [&'static str]) -> Asks {
+const fn asks(
+    by: &'static str,
+    args: &'static str,
+    routes: &'static [&'static str],
+) -> Asks {
     Asks {
         by,
         args,
@@ -305,8 +313,13 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "docker done $TASK", &["docker.done"]),
     asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
-    asks("developer", "pr state $PR", &["pr.state", "pr.settings", "calls.read"]),
-    asks("developer", "prs --json", &["prs.read"]).given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
+    asks(
+        "developer",
+        "pr state $PR",
+        &["pr.state", "pr.settings", "calls.read"],
+    ),
+    asks("developer", "prs --json", &["prs.read"])
+        .given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
     asks(
         "developer",
@@ -316,7 +329,11 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "word show W-0001", &["word.show"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
-    asks("developer", "docker hold --because b $TASK", &["docker.look"]),
+    asks(
+        "developer",
+        "docker hold --because b $TASK",
+        &["docker.look"],
+    ),
     asks("manager", "page add K7P4-Q2MX", &["sign_in.enroll"]),
     asks("manager", "page close", &["sign_in.close"]),
     asks("manager", "page reopen", &["sign_in.reopen"]),

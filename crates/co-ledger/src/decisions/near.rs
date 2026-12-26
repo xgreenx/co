@@ -2,7 +2,10 @@
 
 use crate::terms::Terms;
 
-use super::{Held, Holding};
+use super::{
+    Held,
+    Holding,
+};
 
 impl<'l> Holding<'l> {
     /// At most `count` of its own that hold and share words with `text`, best first.

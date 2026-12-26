@@ -1,9 +1,11 @@
 //! The file `gh` keeps the user's login in, and a `gh` that starts where it is closed.
 
-use std::ffi::OsStr;
-use std::fs::File;
-use std::io::ErrorKind;
-use std::path::Path;
+use std::{
+    ffi::OsStr,
+    fs::File,
+    io::ErrorKind,
+    path::Path,
+};
 
 use co_core::Env;
 
@@ -23,9 +25,15 @@ pub trait LoginFile {
 
 impl LoginFile for Env {
     fn login_closed(&self) -> bool {
-        let home = self.0.get(OsStr::new("HOME")).filter(|home| !home.is_empty());
+        let home = self
+            .0
+            .get(OsStr::new("HOME"))
+            .filter(|home| !home.is_empty());
         let login = home.map(|home| Path::new(home).join(".config/gh/hosts.yml"));
-        login.is_some_and(|login| File::open(login).is_err_and(|error| error.kind() == ErrorKind::PermissionDenied))
+        login.is_some_and(|login| {
+            File::open(login)
+                .is_err_and(|error| error.kind() == ErrorKind::PermissionDenied)
+        })
     }
 
     fn past_closed_login(mut self) -> Env {

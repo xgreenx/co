@@ -1,6 +1,9 @@
 //! How much of one hook's output reaches the session.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// The room left in a text, in the UTF-16 units Claude Code counts a hook's output in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

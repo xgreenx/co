@@ -3,7 +3,10 @@
 use std::collections::BTreeMap;
 
 use co_command::lock::Lock;
-use co_core::{Build, ConfigError};
+use co_core::{
+    Build,
+    ConfigError,
+};
 use co_docker::Labels;
 use serde::Deserialize;
 

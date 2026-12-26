@@ -5,23 +5,53 @@
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Build, Headed as _, Home, HookRoom, IfThere as _, MANAGER, Refuses};
+use co_core::{
+    Build,
+    Headed as _,
+    Home,
+    HookRoom,
+    IfThere as _,
+    MANAGER,
+    Refuses,
+};
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::mac::Mac;
-use crate::cmd::hook::post::{Conversation, GAP};
-use crate::cmd::hook::refused::{Gained, Recorded};
-use crate::cmd::hook::triggers::{Said, Table};
-use crate::cmd::hook::unlisted::HeldOn;
+use crate::cmd::hook::{
+    call::ToolCall,
+    mac::Mac,
+    post::{
+        Conversation,
+        GAP,
+    },
+    refused::{
+        Gained,
+        Recorded,
+    },
+    triggers::{
+        Said,
+        Table,
+    },
+    unlisted::HeldOn,
+};
 
 /// The file that holds the role of the conversation's member: no rule's name, which holds no dot.
 const ROLE: &str = "member.role";
@@ -100,7 +130,9 @@ impl Lines {
     /// its member's, none for a session off the staff. One told of the battery stays told, since the hold it was given
     /// outlives a compaction: it still hears that power is back. What its turn was held on stays too.
     pub fn renew(&self, claude: &str, role: Option<&str>) -> Result<(), LinesError> {
-        let conversation: Conversation = claude.parse().map_err(|_| LinesError::Named(claude.to_owned()))?;
+        let conversation: Conversation = claude
+            .parse()
+            .map_err(|_| LinesError::Named(claude.to_owned()))?;
         let on_battery = self.clear(&conversation, BATTERY)?;
         let held = self.held_on(&conversation)?;
         let folder = self.folder(&conversation);
@@ -122,7 +154,13 @@ impl Lines {
     /// What to add for `calls`: the line the last reply owes `conversation`, the one `mac`'s power does, then
     /// the one of each call, which waits for a later call when it does not fit the room left. A table that does
     /// not read adds nothing, logged.
-    pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], mac: &Mac<'_>) -> Vec<String> {
+    pub fn added(
+        &self,
+        build: &Build,
+        conversation: &Conversation,
+        calls: &[&ToolCall],
+        mac: &Mac<'_>,
+    ) -> Vec<String> {
         let owed = self.owed(conversation).unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: the line the last reply owes was not taken");
             None
@@ -135,7 +173,9 @@ impl Lines {
             if let Some(power) = &mac.power {
                 match self.power(&table, conversation, power) {
                     Ok(line) => added.extend(line),
-                    Err(error) => tracing::warn!(%error, "co hook: the battery's mark did not write"),
+                    Err(error) => {
+                        tracing::warn!(%error, "co hook: the battery's mark did not write")
+                    }
                 }
             }
             let mut room = self.room;
@@ -144,13 +184,17 @@ impl Lines {
             }
             for call in calls {
                 self.read(&table, conversation, call);
-                if let Some(line) = self.take(conversation, table.said_on(call, mac.disk), &mut room) {
+                if let Some(line) =
+                    self.take(conversation, table.said_on(call, mac.disk), &mut room)
+                {
                     added.push(line);
                     continue;
                 }
                 match self.tried(&table, conversation, call) {
                     Ok(line) => added.extend(line),
-                    Err(error) => tracing::warn!(%error, "co hook: a failed command's mark did not write"),
+                    Err(error) => {
+                        tracing::warn!(%error, "co hook: a failed command's mark did not write")
+                    }
                 }
             }
         }
@@ -163,7 +207,8 @@ impl Lines {
         let Ok(input) = serde_json::from_str::<Named>(text) else {
             return Gained::default();
         };
-        let recorded = Recorded::of(input.transcript_path, self.folder(conversation).join(READ));
+        let recorded =
+            Recorded::of(input.transcript_path, self.folder(conversation).join(READ));
         recorded.take().unwrap_or_else(|error| {
             tracing::warn!(%error, "co hook: the transcript did not read");
             Gained::default()
@@ -171,7 +216,13 @@ impl Lines {
     }
 
     /// The line a company message in `text` fires, which reaches `conversation` with it, when it fits `room`.
-    pub fn heard(&self, build: &Build, conversation: &Conversation, text: &str, mut room: HookRoom) -> Option<String> {
+    pub fn heard(
+        &self,
+        build: &Build,
+        conversation: &Conversation,
+        text: &str,
+        mut room: HookRoom,
+    ) -> Option<String> {
         let table = self.table(build, conversation)?;
         self.take(conversation, table.said_of(text), &mut room)
     }
@@ -184,7 +235,9 @@ impl Lines {
             None
         });
         Table::of(build)
-            .inspect_err(|error| tracing::warn!(%error, "co hook: the trigger rules did not read"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co hook: the trigger rules did not read"),
+            )
             .ok()
             .map(|table| table.for_role(role.as_deref()))
     }
@@ -217,7 +270,10 @@ impl Lines {
         let Some((step, line)) = table.at_battery(outage.percent) else {
             return Ok(None);
         };
-        if !self.mark(conversation, &format!("battery.{}.{step}", outage.since.as_second()))? {
+        if !self.mark(
+            conversation,
+            &format!("battery.{}.{step}", outage.since.as_second()),
+        )? {
             return Ok(None);
         }
         self.mark(conversation, BATTERY)?;
@@ -243,7 +299,9 @@ impl Lines {
             match self.mark(conversation, said.rule) {
                 Ok(true) => return Some(text),
                 Ok(false) => {}
-                Err(error) => tracing::warn!(%error, "co hook: a line's mark did not write"),
+                Err(error) => {
+                    tracing::warn!(%error, "co hook: a line's mark did not write")
+                }
             }
         }
         None
@@ -290,7 +348,8 @@ impl Lines {
             return Ok(None);
         }
         self.clear(conversation, &once)?;
-        let ask = self.clear(conversation, &twice)? && self.write(conversation, ASKED, "")?;
+        let ask =
+            self.clear(conversation, &twice)? && self.write(conversation, ASKED, "")?;
         Ok(ask.then(|| {
             format!("`{command}` kept failing and now works. Would a line have saved you that? `co memory propose`")
         }))
@@ -299,19 +358,31 @@ impl Lines {
     /// Removes `conversation`'s file `name`: false when there was none.
     fn clear(&self, conversation: &Conversation, name: &str) -> Result<bool, LinesError> {
         let path = self.folder(conversation).join(name);
-        let removed = fs::remove_file(&path).if_there().map_err(LinesError::at(&path))?;
+        let removed = fs::remove_file(&path)
+            .if_there()
+            .map_err(LinesError::at(&path))?;
         Ok(removed.is_some())
     }
 
     /// The role of `conversation`'s member; none for a session off the staff.
-    pub(crate) fn role(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
+    pub(crate) fn role(
+        &self,
+        conversation: &Conversation,
+    ) -> Result<Option<String>, LinesError> {
         let path = self.folder(conversation).join(ROLE);
-        fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))
+        fs::read_to_string(&path)
+            .if_there()
+            .map_err(LinesError::at(&path))
     }
 
     /// Keeps the line `reply`, the last words of a turn, owes `conversation`, a manager's, whose replies the owner
     /// reads.
-    pub fn replied(&self, table: &Table, conversation: &Conversation, reply: &str) -> Result<(), LinesError> {
+    pub fn replied(
+        &self,
+        table: &Table,
+        conversation: &Conversation,
+        reply: &str,
+    ) -> Result<(), LinesError> {
         if self.role(conversation)?.as_deref() != Some(MANAGER) {
             return Ok(());
         }
@@ -322,9 +393,14 @@ impl Lines {
     }
 
     /// The line the last reply owes `conversation`, taken once.
-    pub fn owed(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
+    pub fn owed(
+        &self,
+        conversation: &Conversation,
+    ) -> Result<Option<String>, LinesError> {
         let owed = self.folder(conversation).join(OWED);
-        let line = fs::read_to_string(&owed).if_there().map_err(LinesError::at(&owed))?;
+        let line = fs::read_to_string(&owed)
+            .if_there()
+            .map_err(LinesError::at(&owed))?;
         if line.is_some() {
             fs::remove_file(&owed).map_err(LinesError::at(&owed))?;
         }
@@ -332,9 +408,14 @@ impl Lines {
     }
 
     /// What `conversation`'s turn was last held on; nothing where it was never judged.
-    pub(crate) fn held_on(&self, conversation: &Conversation) -> Result<HeldOn, LinesError> {
+    pub(crate) fn held_on(
+        &self,
+        conversation: &Conversation,
+    ) -> Result<HeldOn, LinesError> {
         let path = self.folder(conversation).join(HELD_ON);
-        let text = fs::read_to_string(&path).if_there().map_err(LinesError::at(&path))?;
+        let text = fs::read_to_string(&path)
+            .if_there()
+            .map_err(LinesError::at(&path))?;
         // A file cut off half-way holds nothing: the next reply is judged anew.
         Ok(text
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -342,24 +423,43 @@ impl Lines {
     }
 
     /// Keeps `held` in place of what `conversation`'s turn was held on before.
-    pub(crate) fn hold_on(&self, conversation: &Conversation, held: &HeldOn) -> Result<(), LinesError> {
+    pub(crate) fn hold_on(
+        &self,
+        conversation: &Conversation,
+        held: &HeldOn,
+    ) -> Result<(), LinesError> {
         let path = self.folder(conversation).join(HELD_ON);
-        let text = serde_json::to_string(held).map_err(|e| LinesError::at(&path)(e.into()))?;
+        let text =
+            serde_json::to_string(held).map_err(|e| LinesError::at(&path)(e.into()))?;
         self.clear(conversation, HELD_ON)?;
         self.write(conversation, HELD_ON, &text).map(drop)
     }
 
     /// Marks that `conversation` was told `what`: false when it was told before.
-    pub fn mark(&self, conversation: &Conversation, what: &str) -> Result<bool, LinesError> {
+    pub fn mark(
+        &self,
+        conversation: &Conversation,
+        what: &str,
+    ) -> Result<bool, LinesError> {
         self.write(conversation, what, "")
     }
 
     /// Writes `text` as `conversation`'s new file `name`, a `0600` file in its `0700` folder: false when it is there.
-    fn write(&self, conversation: &Conversation, name: &str, text: &str) -> Result<bool, LinesError> {
+    fn write(
+        &self,
+        conversation: &Conversation,
+        name: &str,
+        text: &str,
+    ) -> Result<bool, LinesError> {
         let folder = self.folder(conversation);
         folder.make_own().map_err(LinesError::at(&folder))?;
         let path = folder.join(name);
-        match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
             Ok(mut file) => file
                 .write_all(text.as_bytes())
                 .map(|()| true)

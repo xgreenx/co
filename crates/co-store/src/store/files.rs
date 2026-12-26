@@ -1,13 +1,29 @@
 //! The store's files on disk: read and appended without following a link or waiting on a pipe, replaced whole.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::{
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+};
 
 use co_core::replace::beside;
-use co_sys::{PlainFile as _, Used};
-use sha1::{Digest, Sha1};
+use co_sys::{
+    PlainFile as _,
+    Used,
+};
+use sha1::{
+    Digest,
+    Sha1,
+};
 
 /// The mode of every file the store writes.
 const MODE: u32 = 0o644;
@@ -61,7 +77,8 @@ impl OnDisk<'_> {
     pub(crate) fn remove(&self, root: &Path) -> io::Result<()> {
         fs::remove_file(self.0)?;
         for folder in self.0.ancestors().skip(1).take(2) {
-            if folder != root && folder.is_dir() && fs::read_dir(folder)?.next().is_none() {
+            if folder != root && folder.is_dir() && fs::read_dir(folder)?.next().is_none()
+            {
                 fs::remove_dir(folder)?;
             }
         }

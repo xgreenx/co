@@ -1,18 +1,45 @@
 //! The timeout shim: a command run for a limited time, with GNU timeout's arguments and exit codes. macOS ships none.
 
-use std::io::{self, ErrorKind};
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
-use std::process::{Command, ExitStatus};
-use std::str::FromStr;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::thread;
-use std::time::Instant;
+use std::{
+    io::{
+        self,
+        ErrorKind,
+    },
+    os::unix::process::{
+        CommandExt as _,
+        ExitStatusExt as _,
+    },
+    process::{
+        Command,
+        ExitStatus,
+    },
+    str::FromStr,
+    sync::mpsc::{
+        self,
+        RecvTimeoutError,
+    },
+    thread,
+    time::Instant,
+};
 
-use nix::errno::Errno;
-use nix::sys::signal::{Signal, killpg};
-use nix::unistd::Pid;
-use signal_hook::consts::{SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM};
-use signal_hook::iterator::Signals;
+use nix::{
+    errno::Errno,
+    sys::signal::{
+        Signal,
+        killpg,
+    },
+    unistd::Pid,
+};
+use signal_hook::{
+    consts::{
+        SIGCHLD,
+        SIGHUP,
+        SIGINT,
+        SIGQUIT,
+        SIGTERM,
+    },
+    iterator::Signals,
+};
 use thiserror::Error;
 
 use super::Limit;
@@ -60,7 +87,11 @@ impl TimeoutError {
     /// GNU timeout's exit code for it: 127 for a command that is not there, 126 for one that cannot run, else 125.
     pub fn code(&self) -> u8 {
         match self {
-            TimeoutError::Start { source, .. } if source.kind() == ErrorKind::NotFound => 127,
+            TimeoutError::Start { source, .. }
+                if source.kind() == ErrorKind::NotFound =>
+            {
+                127
+            }
             TimeoutError::Start { .. } => 126,
             TimeoutError::Io(_) => 125,
         }
@@ -85,16 +116,23 @@ impl Timeout {
     pub fn run(&self, command: &mut Command) -> Result<u8, TimeoutError> {
         // Listening before the command starts, so its end is heard however soon it comes.
         let mut signals = Signals::new([SIGCHLD, SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
-        let mut child = command.process_group(0).spawn().map_err(|source| TimeoutError::Start {
-            command: command.get_program().display().to_string(),
-            source,
-        })?;
-        let group = Group(Pid::from_raw(i32::try_from(child.id()).map_err(io::Error::other)?));
+        let mut child =
+            command
+                .process_group(0)
+                .spawn()
+                .map_err(|source| TimeoutError::Start {
+                    command: command.get_program().display().to_string(),
+                    source,
+                })?;
+        let group = Group(Pid::from_raw(
+            i32::try_from(child.id()).map_err(io::Error::other)?,
+        ));
         let (tell, told) = mpsc::channel();
         thread::spawn(move || signals.forever().try_for_each(|signal| tell.send(signal)));
 
         let kill = StopSignal(Signal::SIGKILL);
-        let mut stops = [(Some(self.limit), self.signal), (self.kill_after, kill)].into_iter();
+        let mut stops =
+            [(Some(self.limit), self.signal), (self.kill_after, kill)].into_iter();
         let mut next = stops.next();
         let mut ends = self.limit.ends();
         let mut timed_out = false;
@@ -113,14 +151,20 @@ impl Timeout {
                 continue;
             }
             let heard = match ends {
-                Some(at) => told.recv_timeout(at.saturating_duration_since(Instant::now())),
+                Some(at) => {
+                    told.recv_timeout(at.saturating_duration_since(Instant::now()))
+                }
                 None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match heard {
                 Ok(SIGCHLD) | Err(RecvTimeoutError::Timeout) => {}
-                Ok(signal) => group.stop(Signal::try_from(signal).map_err(io::Error::from)?),
+                Ok(signal) => {
+                    group.stop(Signal::try_from(signal).map_err(io::Error::from)?)
+                }
                 Err(RecvTimeoutError::Disconnected) => {
-                    return Err(io::Error::other("the shim no longer hears its signals").into());
+                    return Err(
+                        io::Error::other("the shim no longer hears its signals").into()
+                    );
                 }
             }
         }
@@ -138,7 +182,9 @@ impl Group {
             match killpg(self.0, signal) {
                 // The group ended, or on macOS only its unreaped leader is left.
                 Ok(()) | Err(Errno::ESRCH | Errno::EPERM) => {}
-                Err(error) => tracing::warn!(%error, %signal, "co_command::shim::timeout: the group got no signal"),
+                Err(error) => {
+                    tracing::warn!(%error, %signal, "co_command::shim::timeout: the group got no signal")
+                }
             }
         }
     }
@@ -153,7 +199,9 @@ trait Answer {
 impl Answer for ExitStatus {
     fn answer(self, timed_out: bool) -> u8 {
         let code = match self.signal() {
-            Some(signal) if !timed_out || signal == Signal::SIGKILL as i32 => SIGNALLED + signal,
+            Some(signal) if !timed_out || signal == Signal::SIGKILL as i32 => {
+                SIGNALLED + signal
+            }
             _ if timed_out => return TIMED_OUT,
             _ => self.code().unwrap_or_default(),
         };

@@ -1,11 +1,29 @@
 //! What the end of a row asks its owner about: the reviews and the red runs that took long, the dearest first.
 
-use co_core::{At, Body, Decision, Event, PrSettled, PrState, Verdict};
-use co_fixtures::pr;
-use co_fixtures::tasks::pull;
-use co_review::hindsight::{Met, RedRun, RunsOf, Work};
+use co_core::{
+    At,
+    Body,
+    Decision,
+    Event,
+    PrSettled,
+    PrState,
+    Verdict,
+};
+use co_fixtures::{
+    pr,
+    tasks::pull,
+};
+use co_review::hindsight::{
+    Met,
+    RedRun,
+    RunsOf,
+    Work,
+};
 use co_store::task::Task;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::fixture::approve;
 
@@ -70,7 +88,10 @@ fn a_round_counts_from_the_first_no_to_the_yes() {
         says("ada", ONE, Decision::Changes, 35),
         says("ada", ONE, Decision::Approve, 40),
     ];
-    assert_eq!(told(&rounds, &[]), [format!("ada asked for changes on {ONE}: 30 min")]);
+    assert_eq!(
+        told(&rounds, &[]),
+        [format!("ada asked for changes on {ONE}: 30 min")]
+    );
     let short = [
         says("ada", ONE, Decision::Changes, 10),
         says("ada", ONE, Decision::Approve, 39),
@@ -86,7 +107,10 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
         says("ada", ONE, Decision::Changes, 10),
         says("bob", ONE, Decision::Approve, 12),
     ];
-    assert_eq!(told(&events, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
+    assert_eq!(
+        told(&events, &[]),
+        [format!("ada asked for changes on {ONE}: 90 min")]
+    );
 
     let settled = Event {
         at: At::from(minute(15)),
@@ -101,7 +125,10 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
         settled,
         says("ada", ONE, Decision::Changes, 30),
     ];
-    assert_eq!(told(&late, &[]), [format!("ada took a yes on {ONE} back: 0 min")]);
+    assert_eq!(
+        told(&late, &[]),
+        [format!("ada took a yes on {ONE} back: 0 min")]
+    );
 
     let joined = [
         says("eve", ONE, Decision::Changes, 10),
@@ -114,7 +141,10 @@ fn a_no_ends_with_the_yes_of_its_own_reviewer() {
         verdict.role = "architect".into();
     }
     let seats = [says("ada", ONE, Decision::Changes, 10), other];
-    assert_eq!(told(&seats, &[]), [format!("ada asked for changes on {ONE}: 90 min")]);
+    assert_eq!(
+        told(&seats, &[]),
+        [format!("ada asked for changes on {ONE}: 90 min")]
+    );
 }
 
 /// Break: take a run without a row in from the take on, and two rows held together both count it.
@@ -139,7 +169,10 @@ fn a_yes_taken_back_is_told_however_short_it_was() {
         says("ada", ONE, Decision::Changes, 20),
         says("ada", ONE, Decision::Approve, 25),
     ];
-    assert_eq!(told(&events, &[]), [format!("ada took a yes on {ONE} back: 5 min")]);
+    assert_eq!(
+        told(&events, &[]),
+        [format!("ada took a yes on {ONE} back: 5 min")]
+    );
 }
 
 /// Break: read every verdict of the task, and an owner is asked about another row's review, or its own.
@@ -155,7 +188,13 @@ fn another_request_and_the_owner_s_own_word_are_not_asked_about() {
 /// Break: count the runs of all commands together, and five different red tests read as one that failed five times.
 #[test]
 fn a_command_is_told_at_its_fifth_red_run() {
-    assert!(told(&[], &[red("cargo test", 4, 1), red("cargo clippy", 4, 1)].concat()).is_empty());
+    assert!(
+        told(
+            &[],
+            &[red("cargo test", 4, 1), red("cargo clippy", 4, 1)].concat()
+        )
+        .is_empty()
+    );
     let runs = red("cargo test", 5, 1);
     assert_eq!(told(&[], &runs), ["`cargo test` ended red 5 times: 5 min"]);
 }

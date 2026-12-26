@@ -2,7 +2,10 @@
 
 use std::fs;
 
-use co_fixtures::store::{GitStore, git};
+use co_fixtures::store::{
+    GitStore,
+    git,
+};
 use co_store::store::StoreError;
 
 /// Breaks: copy the store's `.git` file, or fetch with a remote named, and the copy's commit reaches the store.
@@ -40,7 +43,10 @@ fn a_copy_goes_only_into_a_missing_or_empty_folder() {
     fs::create_dir(&to).expect("a folder");
     fs::write(to.join("notes.txt"), "someone's\n").expect("a file in it");
     let refused = fixture.store().copy(&to);
-    assert!(matches!(refused, Err(StoreError::CopyOnto { .. })), "{refused:?}");
+    assert!(
+        matches!(refused, Err(StoreError::CopyOnto { .. })),
+        "{refused:?}"
+    );
     assert_eq!(
         fs::read_to_string(to.join("notes.txt")).expect("the file"),
         "someone's\n"

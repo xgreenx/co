@@ -1,11 +1,19 @@
 //! A folder held open leads to its own files, whatever a path to it leads to.
 
-use std::ffi::OsStr;
-use std::fs;
-use std::io::{ErrorKind, Read as _};
-use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::{
+    ffi::OsStr,
+    fs,
+    io::{
+        ErrorKind,
+        Read as _,
+    },
+    os::unix::fs::symlink,
+    path::Path,
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
 use co_sys::PlainFolder;
 
@@ -23,7 +31,10 @@ fn no_part_below_the_base_is_a_link() {
         assert!(PlainFolder::below(&base, Path::new(led)).is_err(), "{led}");
     }
     let whole = PlainFolder::below(&base, &base.join("own/files"));
-    assert_eq!(whole.expect_err("a whole path").kind(), ErrorKind::InvalidInput);
+    assert_eq!(
+        whole.expect_err("a whole path").kind(),
+        ErrorKind::InvalidInput
+    );
     let missing = PlainFolder::below(&base, Path::new("own/none"));
     assert_eq!(missing.expect_err("no folder").kind(), ErrorKind::NotFound);
 }
@@ -43,14 +54,23 @@ fn a_held_folder_stays_the_one_that_was_opened() {
 
     let one = OsStr::new("one");
     let mut text = String::new();
-    let file = held.open_plain(one).expect("it opens").expect("a regular file");
+    let file = held
+        .open_plain(one)
+        .expect("it opens")
+        .expect("a regular file");
     (&file).read_to_string(&mut text).expect("it is read");
     assert_eq!(text, "mine");
     assert_eq!(
-        held.open_plain("link".as_ref()).expect_err("a link").raw_os_error(),
+        held.open_plain("link".as_ref())
+            .expect_err("a link")
+            .raw_os_error(),
         Some(libc::ELOOP)
     );
-    assert!(held.open_plain("deep".as_ref()).expect("it opens").is_none());
+    assert!(
+        held.open_plain("deep".as_ref())
+            .expect("it opens")
+            .is_none()
+    );
 
     let hour = SystemTime::UNIX_EPOCH + Duration::from_secs(3600);
     file.set_modified(hour).expect("its time");

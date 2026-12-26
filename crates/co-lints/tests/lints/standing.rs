@@ -20,7 +20,8 @@ fn list(text: &str) -> Standing {
 fn only_a_function_that_the_list_does_not_name_is_new() {
     let judged = |text: &str| list(text).judge(FILES).to_string();
     let mend = "make it a method, or a trait's where the type is another crate's";
-    let whole = "[standing]\n\"a.rs\" = [\"told\", \"told\", \"branch\"]\n\"b.rs\" = [\"ask\"]\n";
+    let whole =
+        "[standing]\n\"a.rs\" = [\"told\", \"told\", \"branch\"]\n\"b.rs\" = [\"ask\"]\n";
     assert_eq!(judged(whole), "");
     assert_eq!(
         judged(&whole.replacen("\"told\", ", "", 1)),
@@ -39,7 +40,9 @@ fn only_a_function_that_the_list_does_not_name_is_new() {
 /// Break: keep a name whose function is gone, and the next one of that name passes unseen.
 #[test]
 fn a_name_whose_function_is_gone_leaves_the_list() {
-    let judged = list("[standing]\n\"a.rs\" = [\"told\", \"old\"]\n\"c.rs\" = [\"old\"]\n").judge(FILES);
+    let judged =
+        list("[standing]\n\"a.rs\" = [\"told\", \"old\"]\n\"c.rs\" = [\"old\"]\n")
+            .judge(FILES);
     assert_eq!(
         judged.gone,
         [
@@ -53,10 +56,14 @@ fn a_name_whose_function_is_gone_leaves_the_list() {
 #[test]
 fn the_first_list_takes_all_that_stand_and_passes() {
     let first = Standing::first(FILES).expect("the files are Rust");
-    let stand = "[standing]\n\"a.rs\" = [\"told\", \"told\", \"branch\"]\n\"b.rs\" = [\"ask\"]\n";
+    let stand =
+        "[standing]\n\"a.rs\" = [\"told\", \"told\", \"branch\"]\n\"b.rs\" = [\"ask\"]\n";
     assert_eq!(first, list(stand));
     assert!(first.judge(FILES).passes());
-    assert_eq!(list(&toml::to_string_pretty(&first).expect("it is written")), first);
+    assert_eq!(
+        list(&toml::to_string_pretty(&first).expect("it is written")),
+        first
+    );
 }
 
 /// Breaks: end the reading at the first file that is no Rust; leave out its name or line; or call the functions gone that
@@ -71,13 +78,18 @@ fn a_file_that_does_not_read_is_named_and_the_others_are_judged() {
     ];
     let judged = list.judge(files);
     assert!(!judged.passes());
-    assert_eq!((judged.unread.len(), judged.new.len(), judged.gone.len()), (2, 1, 0));
+    assert_eq!(
+        (judged.unread.len(), judged.new.len(), judged.gone.len()),
+        (2, 1, 0)
+    );
     let said = judged.to_string();
     assert!(
         said.starts_with("a.rs, line 1: ") && said.contains("\nbad.rs, line 2: "),
         "{said}"
     );
-    let unread = list.without_gone(files).expect_err("a list of half the files");
+    let unread = list
+        .without_gone(files)
+        .expect_err("a list of half the files");
     assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
     let unread = Standing::first(files).expect_err("a first list of half the files");
     assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");

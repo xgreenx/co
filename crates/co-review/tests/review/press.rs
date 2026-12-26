@@ -1,25 +1,81 @@
 //! What the owner reads before he presses a merge or an approval, and what leaves it without a button.
 
-use std::sync::atomic::Ordering;
-use std::{fs, slice};
+use std::{
+    fs,
+    slice,
+    sync::atomic::Ordering,
+};
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub};
-use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, verdict_of};
+use co_core::{
+    Build,
+    Decision,
+    MergesWithoutOwner,
+    PrLinked,
+    PrState,
+    PullRequestRef,
+    Verdict,
+    company::OWNER_LOGIN,
+};
+use co_fixtures::{
+    github::{
+        Batch,
+        FakeGitHub,
+    },
+    pr,
+    tasks::{
+        AT,
+        HEAD,
+        URL,
+        commit_id,
+        pull,
+        verdict_of,
+    },
+};
 use co_github::{
-    Carry, FileDiff, GitHub as _, GitHubError, Lent, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState,
+    Carry,
+    FileDiff,
+    GitHub as _,
+    GitHubError,
+    Lent,
+    Login,
+    MergeMethod,
+    MergeStatus,
+    ReviewDecision,
+    ReviewState,
     RollupState,
 };
-use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Buttons, Shown};
+use co_messages::button::{
+    Act,
+    Buttons,
+    Shown,
+    fixed::Look,
+};
 use co_review::state::Kept;
-use co_store::roster::Change;
-use co_store::task::{ChangedPaths, NoCarry};
+use co_store::{
+    roster::Change,
+    task::{
+        ChangedPaths,
+        NoCarry,
+    },
+};
 
-use crate::fixture::{Desk, Outcome, Told, approve};
-use crate::merge::{Down, MainMerge, OLD, github, joining, review, with};
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Told,
+        approve,
+    },
+    merge::{
+        Down,
+        MainMerge,
+        OLD,
+        github,
+        joining,
+        review,
+        with,
+    },
+};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 pub(crate) fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -50,7 +106,13 @@ struct Listed(Option<Vec<FileDiff>>);
 
 impl ChangedPaths for Listed {
     fn paths(&self, _: &PullRequestRef) -> Result<Option<Vec<String>>, GitHubError> {
-        let paths = |files: &Vec<FileDiff>| files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
+        let paths = |files: &Vec<FileDiff>| {
+            files
+                .iter()
+                .flat_map(FileDiff::paths)
+                .map(str::to_owned)
+                .collect()
+        };
         Ok(self.0.as_ref().map(paths))
     }
 }
@@ -70,8 +132,13 @@ impl Desk {
         );
         let files = github.whole_files(&pr[0])?;
         let asked = || {
-            let read = [Batch::MergeStates, Batch::Activity].map(|batch| github.batched(batch).len());
-            let counts = [&github.checks_asked, &github.looks_asked, &github.file_reads];
+            let read = [Batch::MergeStates, Batch::Activity]
+                .map(|batch| github.batched(batch).len());
+            let counts = [
+                &github.checks_asked,
+                &github.looks_asked,
+                &github.file_reads,
+            ];
             (read, counts.map(|count| count.load(Ordering::SeqCst)))
         };
         let before = asked();
@@ -126,7 +193,8 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     let needs = ["team-lead", "security-auditor"];
     desk.write_as("team-lead", approve(URL, "team-lead", &needs))?;
     let shown = desk.ready(&github(), &act)?;
-    let lacks = format!("{URL} has no approval of its newest version by security-auditor.");
+    let lacks =
+        format!("{URL} has no approval of its newest version by security-auditor.");
     assert_eq!(shown.notes, [lacks]);
 
     desk.write_as("security-auditor", approve(URL, "security-auditor", &needs))?;
@@ -144,7 +212,12 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
 fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     for (sha, on_base, by, notes) in [
         (OLD, true, Some("dry-team-lead"), &[][..]),
-        (HEAD, false, None, &["No approval counts for this version yet."]),
+        (
+            HEAD,
+            false,
+            None,
+            &["No approval counts for this version yet."],
+        ),
     ] {
         let desk = Desk::open()?;
         let given = Verdict {
@@ -155,7 +228,8 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         let mut co = desk.co("manager");
         co.carry = Box::new(MainMerge { on_base });
         let buttons = Buttons::of(co.build)?;
-        let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
+        let look =
+            co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
         let Some(Look::Ready(shown)) = look else {
             return Err(format!("{look:?}").into());
         };
@@ -234,8 +308,16 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
     let desk = Desk::open()?;
     let (blocked, squash) = (MergeStatus::Blocked, MergeMethod::Squash);
     for (status, decision, says) in [
-        (blocked, Some(ReviewDecision::ReviewRequired), "needs an approval"),
-        (blocked, Some(ReviewDecision::ChangesRequested), "changes requested"),
+        (
+            blocked,
+            Some(ReviewDecision::ReviewRequired),
+            "needs an approval",
+        ),
+        (
+            blocked,
+            Some(ReviewDecision::ChangesRequested),
+            "changes requested",
+        ),
         (blocked, Some(ReviewDecision::Approved), "a required check"),
         (MergeStatus::Behind, None, "behind its base"),
     ] {
@@ -244,7 +326,8 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
             merge.decision = decision;
         })?;
         let shown = desk.ready(&github, &merge(squash, false)?)?;
-        let told = |note: &String| note.contains(says) && note.contains("merge it anyway");
+        let told =
+            |note: &String| note.contains(says) && note.contains("merge it anyway");
         assert!(shown.notes.iter().any(told), "{says}: {shown:?}");
     }
     let unapproved = with(|_, merge, _| {
@@ -253,7 +336,10 @@ fn a_rule_of_the_branch_is_a_note_beside_a_merge() -> Outcome {
     })?;
     let shown = desk.ready(&unapproved, &merge(squash, true)?)?;
     assert!(
-        !shown.notes.iter().any(|note| note.contains("needs an approval")),
+        !shown
+            .notes
+            .iter()
+            .any(|note| note.contains("needs an approval")),
         "{shown:?}"
     );
     Ok(())
@@ -281,7 +367,10 @@ fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
             with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
             "has changed since this button was made",
         ),
-        (with(|_, merge, _| merge.state = PrState::Closed)?, "is closed"),
+        (
+            with(|_, merge, _| merge.state = PrState::Closed)?,
+            "is closed",
+        ),
     ] {
         for act in [merge(MergeMethod::Squash, true)?, approval()?] {
             let why = desk.stopped(&github, &act)?;
@@ -342,20 +431,27 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
     let many = (0..3000).map(|n| format!("docs/{n}.md")).collect();
     unlisted.files.insert(URL.to_owned(), many);
     let mut asked = github();
-    asked
-        .posted
-        .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    asked.posted.insert(
+        URL.to_owned(),
+        vec![review(1, ReviewState::ChangesRequested)],
+    );
     for (github, says) in [
         (
             with(|ci, _, _| ci.draft = true)?,
             "If you press, it is marked finished and merged.",
         ),
-        (with(|_, merge, _| merge.status = MergeStatus::Unknown)?, "checking"),
+        (
+            with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
+            "checking",
+        ),
         (
             with(|_, merge, _| merge.stacked_on = Some(stacked.clone()))?,
             "merges after",
         ),
-        (with(|_, merge, _| merge.into_default = false)?, "would merge into"),
+        (
+            with(|_, merge, _| merge.into_default = false)?,
+            "would merge into",
+        ),
         (
             with(|ci, _, _| {
                 ci.failing = vec!["lint".to_owned()];
@@ -367,7 +463,10 @@ fn what_the_company_would_wait_for_is_a_note_before_a_merge() -> Outcome {
         (unlisted, "changes more files than GitHub lists"),
     ] {
         let shown = Desk::open()?.ready(&github, &merge(MergeMethod::Squash, false)?)?;
-        assert!(shown.notes.iter().any(|note| note.contains(says)), "{says}: {shown:?}");
+        assert!(
+            shown.notes.iter().any(|note| note.contains(says)),
+            "{says}: {shown:?}"
+        );
     }
     let desk = Desk::open()?;
     desk.write_as("manager", verdict_of("manager", Decision::Changes))?;
@@ -383,7 +482,10 @@ fn a_merge_by_a_method_its_repository_does_not_take_is_stopped() -> Outcome {
     let desk = Desk::open()?;
     let no_squash = with(|_, merge, _| merge.methods.squash = false)?;
     let why = desk.stopped(&no_squash, &merge(MergeMethod::Squash, false)?)?;
-    assert!(why.contains("doesn't allow this kind of merge (squash)"), "{why}");
+    assert!(
+        why.contains("doesn't allow this kind of merge (squash)"),
+        "{why}"
+    );
     let no_rebase = with(|_, merge, _| merge.rebaseable = false)?;
     let why = desk.stopped(&no_rebase, &merge(MergeMethod::Rebase, false)?)?;
     assert!(why.contains("Its author has to update it"), "{why}");
@@ -420,7 +522,10 @@ fn the_act_of_a_pull_request_is_read_as_it_stands_now() -> Outcome {
     let own = with(|ci, _, _| ci.opener = Login::from(&*OWNER_LOGIN))?;
     assert!(matches!(
         co.merge_of(&own, &pr, true)?,
-        Act::Merge { approves: false, .. }
+        Act::Merge {
+            approves: false,
+            ..
+        }
     ));
     Ok(())
 }
@@ -442,7 +547,9 @@ fn an_approval_that_merges_says_so() -> Outcome {
     let why = desk.stopped(&set, &merge(MergeMethod::Squash, true)?)?;
     assert_eq!(
         why,
-        format!("This button is the wrong one: your approval alone would merge {URL}. It needs an approval's button.")
+        format!(
+            "This button is the wrong one: your approval alone would merge {URL}. It needs an approval's button."
+        )
     );
     desk.ready(&set, &merge(MergeMethod::Squash, false)?)?;
     Ok(())
@@ -454,14 +561,20 @@ fn an_approval_that_merges_says_so() -> Outcome {
 fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let desk = Desk::open()?;
     let act = merge(MergeMethod::Squash, false)?;
-    assert_eq!(fact(&desk.ready(&github(), &act)?, "It needs you for"), None);
+    assert_eq!(
+        fact(&desk.ready(&github(), &act)?, "It needs you for"),
+        None
+    );
 
     let mut guarded = github();
     let workflow = ".github/workflows/ci.yml".to_owned();
     guarded.files.insert(URL.to_owned(), vec![workflow.clone()]);
     let shown = desk.ready(&guarded, &act)?;
     let why = fact(&shown, "It needs you for").unwrap_or_default();
-    assert!(why.starts_with(&format!("It changes {workflow}")), "{shown:?}");
+    assert!(
+        why.starts_with(&format!("It changes {workflow}")),
+        "{shown:?}"
+    );
 
     let part = pr!(10);
     let another = desk.open_task("Another")?;
@@ -478,7 +591,8 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
         word: None,
     };
     desk.write_to(&another, "manager", asks)?;
-    let waits = format!("{part}, which it joins: {another} asks you about every pull request.");
+    let waits =
+        format!("{part}, which it joins: {another} asks you about every pull request.");
     assert_eq!(
         fact(&desk.ready(&joint, &act)?, "It needs you for"),
         Some(waits.as_str())
@@ -486,7 +600,8 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
 
     joint.files = guarded.files;
     let shown = desk.ready(&joint, &act)?;
-    let checks = "That decides which checks run or who has to review, and only you may allow it.";
+    let checks =
+        "That decides which checks run or who has to review, and only you may allow it.";
     assert_eq!(
         fact(&shown, "It needs you for"),
         Some(format!("It changes {workflow}. {checks} {waits}").as_str())
@@ -504,7 +619,10 @@ fn a_merge_that_joins_a_held_request_is_on_hold() -> Outcome {
     let hold = Told::hold_on(part)?;
     desk.holds.0.replace(Some(vec![hold.clone()]));
     let by = vec![hold];
-    let held = |why| Look::Held { by: by.clone(), why };
+    let held = |why| Look::Held {
+        by: by.clone(),
+        why,
+    };
     assert_eq!(desk.before(&joint, &act)?, held(Vec::new()));
 
     let shown = desk.ready(&joint, &approval()?)?;
@@ -544,7 +662,9 @@ fn a_merge_names_those_whose_approve_counts() -> Outcome {
         let shown = desk.ready(&github(), &act)?;
         Ok(fact(&shown, "Approved by").map(str::to_owned))
     };
-    let approves = |desk: &Desk, key: &str, role: &str| desk.write_as(key, approve(URL, role, &["developer"]));
+    let approves = |desk: &Desk, key: &str, role: &str| {
+        desk.write_as(key, approve(URL, role, &["developer"]))
+    };
 
     let desk = Desk::open()?;
     approves(&desk, "developer", "developer")?;

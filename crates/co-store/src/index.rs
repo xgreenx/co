@@ -1,13 +1,28 @@
 //! Every task of the store, kept from one ask to the next: a log is read again once its file changed.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::{FileStamp, Subject, TaskId};
+use co_core::{
+    FileStamp,
+    Subject,
+    TaskId,
+};
 use thiserror::Error;
 
-use crate::store::{ReadStore, StoreError};
-use crate::task::{Listing, LoadError, Task};
+use crate::{
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Listing,
+        LoadError,
+        Task,
+    },
+};
 
 /// More than one open task holds the subject.
 #[derive(Debug, Error)]
@@ -44,7 +59,10 @@ impl Index {
     /// one that is gone is dropped. Whoever holds the index from before keeps it as it was, and shares each task that
     /// did not change. The closed parts of a log are read once. A log that cannot be read is an error, at the next look
     /// too.
-    pub(crate) fn follow(index: &mut Arc<Index>, store: &ReadStore) -> Result<(), StoreError> {
+    pub(crate) fn follow(
+        index: &mut Arc<Index>,
+        store: &ReadStore,
+    ) -> Result<(), StoreError> {
         let stamps = store.stamps()?;
         if stamps == index.stamps {
             return Ok(());
@@ -79,8 +97,17 @@ impl Index {
     }
 
     /// Reads the task `id`, whose log stood as `stamp` says just before.
-    fn renew(&mut self, id: String, stamp: FileStamp, store: &ReadStore) -> Result<(), StoreError> {
-        let before = self.tasks.get(&id).map(|task| &**task).zip(self.closed.get(&id));
+    fn renew(
+        &mut self,
+        id: String,
+        stamp: FileStamp,
+        store: &ReadStore,
+    ) -> Result<(), StoreError> {
+        let before = self
+            .tasks
+            .get(&id)
+            .map(|task| &**task)
+            .zip(self.closed.get(&id));
         let read = store.kept(&id, before);
         self.tasks.remove(&id);
         self.broken.remove(&id);
@@ -130,7 +157,9 @@ impl Index {
 
     /// The id of each task.
     pub fn ids(&self) -> Vec<TaskId> {
-        self.tasks().filter_map(|task| task.id.parse().ok()).collect()
+        self.tasks()
+            .filter_map(|task| task.id.parse().ok())
+            .collect()
     }
 
     /// Each task whose log does not load, with why.
@@ -146,8 +175,10 @@ impl Index {
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only
     /// closed tasks hold may link to a new task. Two open tasks holding it refuse.
     pub fn task_of(&self, subject: &Subject) -> Result<Option<&Task>, Shared> {
-        let holding: Vec<&Task> = self.tasks().filter(|task| task.holds(subject)).collect();
-        let open: Vec<&Task> = holding.iter().copied().filter(|task| task.open()).collect();
+        let holding: Vec<&Task> =
+            self.tasks().filter(|task| task.holds(subject)).collect();
+        let open: Vec<&Task> =
+            holding.iter().copied().filter(|task| task.open()).collect();
         match open.as_slice() {
             [] => Ok(holding.first().copied()),
             [task] => Ok(Some(task)),

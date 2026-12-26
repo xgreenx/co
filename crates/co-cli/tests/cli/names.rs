@@ -1,11 +1,17 @@
 //! `co names`, the program: behind git's hook, on a text and on a folder.
 
-use std::env;
-use std::error::Error;
-use std::fs;
-use std::io::Write as _;
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::{
+    env,
+    error::Error,
+    fs,
+    io::Write as _,
+    path::Path,
+    process::{
+        Command,
+        Output,
+        Stdio,
+    },
+};
 
 use co_fixtures::Program as _;
 
@@ -34,7 +40,10 @@ fn names(args: &[&str], input: &str) -> Outcome<Output> {
 #[test]
 fn a_text_that_names_the_company_ends_with_1_and_the_way() -> Outcome {
     let clean = names(&["text"], "What co does.")?;
-    assert_eq!((clean.status.code(), clean.stderr.as_slice()), (Some(0), &b""[..]));
+    assert_eq!(
+        (clean.status.code(), clean.stderr.as_slice()),
+        (Some(0), &b""[..])
+    );
     let found = names(&["text"], &format!("co: a change\n\nAs {NAME} said."))?;
     let said = String::from_utf8(found.stderr)?;
     assert_eq!(found.status.code(), Some(1));
@@ -56,7 +65,10 @@ fn a_folder_that_names_the_company_ends_with_1() -> Outcome {
     let found = names(&["tree", &path], "")?;
     assert_eq!(found.status.code(), Some(1));
     assert!(String::from_utf8(found.stderr)?.contains(&format!("a.md:1: {NAME}")));
-    assert_eq!(names(&["tree", "/no/such/folder"], "")?.status.code(), Some(1));
+    assert_eq!(
+        names(&["tree", "/no/such/folder"], "")?.status.code(),
+        Some(1)
+    );
     Ok(())
 }
 
@@ -95,9 +107,21 @@ fn git_sends_nothing_that_its_hook_finds() -> Outcome {
     done(&["config", "user.name", "Lin"])?;
     done(&["config", "user.email", "1+lin@users.noreply.github.com"])?;
     done(&["remote", "add", "origin", &remote])?;
-    done(&["commit", "-q", "--allow-empty", "-m", "co: say what it does"])?;
+    done(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "co: say what it does",
+    ])?;
     done(&["push", "-q", "origin", "main"])?;
-    done(&["commit", "-q", "--allow-empty", "-m", &format!("co: what {NAME} said")])?;
+    done(&[
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        &format!("co: what {NAME} said"),
+    ])?;
     let push = git(&["push", "origin", "main"])?;
     let said = String::from_utf8(push.stderr)?;
     assert!(!push.status.success());

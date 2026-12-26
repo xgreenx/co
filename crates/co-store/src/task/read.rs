@@ -1,14 +1,34 @@
 //! Task folders to read: the store on disk, a write in progress, or one commit of the store's branch.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+};
 
-use co_core::{Event, EventError, Refuses, Subject, json_lines};
+use co_core::{
+    Event,
+    EventError,
+    Refuses,
+    Subject,
+    json_lines,
+};
 use thiserror::Error;
 
-use super::{Task, TaskError, TaskFile};
-use crate::plan::Plan;
-use crate::store::{CURRENT, StoreError};
+use super::{
+    Task,
+    TaskError,
+    TaskFile,
+};
+use crate::{
+    plan::Plan,
+    store::{
+        CURRENT,
+        StoreError,
+    },
+};
 
 /// A task log that folds to no task.
 #[derive(Debug, Error)]
@@ -128,10 +148,16 @@ pub trait Tasks {
                 .ok_or_else(|| StoreError::NoPart { path: path.clone() })?;
             files.push(LogFile { path, data });
         }
-        if files.last().is_some_and(|part| data.starts_with(&part.data)) {
+        if files
+            .last()
+            .is_some_and(|part| data.starts_with(&part.data))
+        {
             files.pop();
         }
-        if !files.last().is_some_and(|part| part.data.starts_with(&data)) {
+        if !files
+            .last()
+            .is_some_and(|part| part.data.starts_with(&data))
+        {
             files.push(LogFile { path, data });
         }
         Ok(files)
@@ -149,7 +175,9 @@ pub trait Tasks {
 
     /// A task's plan, with no rows where the file is missing.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
-        Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str())))
+        Ok(Arc::new(Plan::from(
+            self.text(task_id, TaskFile::Plan)?.as_str(),
+        )))
     }
 
     /// The text of the file spelt `path`, empty when it is missing.

@@ -2,24 +2,62 @@
 //! daemon reads the roster for which word is due, and the log for whether it went out, so each hold and each lift is
 //! told once and a caller posts no text of its own as `co-watch`.
 
-use std::collections::{BTreeSet, HashSet};
-use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeSet,
+        HashSet,
+    },
+    fmt,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _};
-use co_store::called::called;
-use co_store::roster::{Directory, Except, Hold, Roster};
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_core::{
+    At,
+    Clock,
+    MANAGER,
+    Refusal,
+    TEAM_LEAD,
+    Whole as _,
+    company::OWNER,
+};
+use co_store::{
+    called::called,
+    roster::{
+        Directory,
+        Except,
+        Hold,
+        Roster,
+    },
+    store::ReadStore,
+    task::Tasks as _,
+};
 use jiff::Timestamp;
 
-use crate::answer::{Answer, Asking};
-use crate::envelope::{HeldRoute, Told};
-use crate::members::Staff;
-use crate::messages::record::Wake;
-use crate::messages::room::Room;
-use crate::messages::{HELD, LIFTED, WatcherNotice, held_but, let_go, lets_go, tells_hold};
+use crate::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    envelope::{
+        HeldRoute,
+        Told,
+    },
+    members::Staff,
+    messages::{
+        HELD,
+        LIFTED,
+        WatcherNotice,
+        held_but,
+        let_go,
+        lets_go,
+        record::Wake,
+        room::Room,
+        tells_hold,
+    },
+};
 
 /// Which members run now, as their session records and the watcher's state say.
 pub trait Present: Send + Sync {
@@ -75,13 +113,12 @@ impl HoldNotices {
     pub fn tell(&self, knows: Option<&str>) -> Result<Option<Told>, Refusal> {
         let now: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let roster = self
-            .store
-            .roster()
-            .map_err(|e| Refusal::new(format!("the daemon cannot read the roster: {e}")))?;
-        let held_at = roster
-            .last_held()
-            .ok_or_else(|| Refusal::new(format!("{OWNER} has held no work to tell of")))?;
+        let roster = self.store.roster().map_err(|e| {
+            Refusal::new(format!("the daemon cannot read the roster: {e}"))
+        })?;
+        let held_at = roster.last_held().ok_or_else(|| {
+            Refusal::new(format!("{OWNER} has held no work to tell of"))
+        })?;
         // A notice is logged to the second and a hold to the microsecond: one told in the hold's own second counts.
         let since = At::from(Timestamp::from(held_at));
         let text = roster
@@ -89,7 +126,9 @@ impl HoldNotices {
             .as_ref()
             .map_or_else(|| LIFTED.clone(), |hold| word(&hold.except));
         let held = roster.hold.is_some();
-        let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
+        let unread = |e: &dyn fmt::Display| {
+            Refusal::new(format!("the daemon cannot read its log: {e}"))
+        };
         let turn = self.turn.lock().whole();
         let lines = self.room.read(|mailroom| mailroom.watcher_lines(since));
         let told = lines.heard().map_err(|e| unread(&e))?;
@@ -99,10 +138,12 @@ impl HoldNotices {
         // What the members heard last, where that hold still stands.
         let before = last.as_deref().and_then(|last| roster.heard_of(last));
         let stands = roster.hold.as_ref().map(|hold| &hold.except);
-        if last.as_deref() == Some(text.as_str()) || before.is_some() && before == stands {
+        if last.as_deref() == Some(text.as_str()) || before.is_some() && before == stands
+        {
             return Ok(None);
         }
-        let members: BTreeSet<String> = reach.directory.roles.values().flatten().cloned().collect();
+        let members: BTreeSet<String> =
+            reach.directory.roles.values().flatten().cloned().collect();
         let live = self.present.live(&members)?;
         // Under a hold a wake may have read its messages, and a session may have ended: the lift reaches both.
         let more: HashSet<String> = match held {
@@ -115,10 +156,16 @@ impl HoldNotices {
         };
         let hear: Vec<String> = members
             .iter()
-            .filter(|member| (live.contains(*member) || more.contains(*member)) && Some(member.as_str()) != knows)
+            .filter(|member| {
+                (live.contains(*member) || more.contains(*member))
+                    && Some(member.as_str()) != knows
+            })
             .cloned()
             .collect();
-        let post = |to: Vec<String>, many: &str, text: String| -> Result<Option<Told>, Refusal> {
+        let post = |to: Vec<String>,
+                    many: &str,
+                    text: String|
+         -> Result<Option<Told>, Refusal> {
             let address = match to.as_slice() {
                 [] => return Ok(None),
                 [one] => one.clone(),
@@ -137,7 +184,8 @@ impl HoldNotices {
         let told = match (&roster.hold, before) {
             // Members end their turns on a stop of every turn, so a list after one is news to each.
             (Some(hold), Some(before)) if !hold.of_every_turn() && !before.is_empty() => {
-                let (changed, rows) = self.changed(&reach.directory, &hear, before, hold)?;
+                let (changed, rows) =
+                    self.changed(&reach.directory, &hear, before, hold)?;
                 // Rows that go on beside the others are told by their names alone.
                 let text = match before.within(&hold.except) {
                     true => let_go(&rows),
@@ -161,7 +209,13 @@ impl HoldNotices {
         hold: &Hold,
     ) -> Result<(BTreeSet<String>, Except), Refusal> {
         let (mut changed, mut rows) = (BTreeSet::new(), BTreeSet::new());
-        for task in self.store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
+        for task in self
+            .store
+            .tasks()?
+            .tasks
+            .into_iter()
+            .filter(|task| task.open())
+        {
             for row in self.store.plan(&task.id)?.open_rows() {
                 if before.lets(&task.id, row.id()) == hold.holds(&task.id, row.id()) {
                     let owners: Vec<&String> = members
@@ -189,11 +243,15 @@ trait Heard {
 impl Heard for Roster {
     fn heard_of(&self, last: &str) -> Option<&Except> {
         let stands = self.hold.iter().map(|hold| &hold.except);
-        let mut lists = stands.chain(self.ended_holds.iter().rev().map(|ended| &ended.except));
+        let mut lists =
+            stands.chain(self.ended_holds.iter().rev().map(|ended| &ended.except));
         match lets_go(last) {
             Some(rows) => {
                 let holds = |list: &&Except| rows.within(list);
-                lists.skip_while(|list| !holds(list)).take_while(holds).last()
+                lists
+                    .skip_while(|list| !holds(list))
+                    .take_while(holds)
+                    .last()
             }
             None => lists.find(|list| word(list) == last),
         }

@@ -1,36 +1,109 @@
 //! `task`, `queue` and `publish`: the task store's commands.
 
-use std::fmt;
-use std::io;
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::{
+    fmt,
+    io,
+    path::PathBuf,
+    process::ExitCode,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use clap::{Args, Subcommand};
-use co_core::company::OWNER;
-use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
-use co_messages::awaited::{Item, ListRoute};
-use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
-use co_messages::queue::{QueueCheck, Stop};
-use co_review::company::{Merges, NewTask, Pin};
-use co_store::board::{BoardRoute, Form};
-use co_store::origin::Origin;
-use co_store::publish::{AppLogin, Pause, Publisher, Stall, Woke};
-use co_store::queue::Queue;
-use co_store::roster::Roster;
-use co_store::store::{ReadStore, Store};
-use co_store::task::{NoCarry, Task, Tasks as _, Telling};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    ChatTaskId,
+    DecisionId,
+    Home,
+    MANAGER,
+    Refusal,
+    TaskId,
+    company::OWNER,
+    daemon,
+};
+use co_messages::{
+    awaited::{
+        Item,
+        ListRoute,
+    },
+    envelope::{
+        UnpublishedAsk,
+        UnpublishedRoute,
+    },
+    queue::{
+        QueueCheck,
+        Stop,
+    },
+};
+use co_review::company::{
+    Merges,
+    NewTask,
+    Pin,
+};
+use co_store::{
+    board::{
+        BoardRoute,
+        Form,
+    },
+    origin::Origin,
+    publish::{
+        AppLogin,
+        Pause,
+        Publisher,
+        Stall,
+        Woke,
+    },
+    queue::Queue,
+    roster::Roster,
+    store::{
+        ReadStore,
+        Store,
+    },
+    task::{
+        NoCarry,
+        Task,
+        Tasks as _,
+        Telling,
+    },
+};
 use co_usage::stamp::UtcDay as _;
-use co_watch::kernel::Kernel;
-use co_watch::queues::{QueueRoute, Queued};
-use co_watch::stillneeded::{Asking, Kept, Stops};
-use co_watch::watcher::{Input, Next, Watch};
+use co_watch::{
+    kernel::Kernel,
+    queues::{
+        QueueRoute,
+        Queued,
+    },
+    stillneeded::{
+        Asking,
+        Kept,
+        Stops,
+    },
+    watcher::{
+        Input,
+        Next,
+        Watch,
+    },
+};
 
-use crate::cmd::msg::ANSWER;
-use crate::cmd::order::{MoveArgs, OrderArgs};
-use crate::cmd::slack::handed::HandedFile;
-use crate::main_head::MainHead;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::{
+        msg::ANSWER,
+        order::{
+            MoveArgs,
+            OrderArgs,
+        },
+        slack::handed::HandedFile,
+    },
+    main_head::MainHead,
+};
 
 /// How long `co task list` waits for the daemon: it folds every task's log and, for the table, asks GitHub once, and
 /// the company board gives the command a minute.
@@ -175,7 +248,11 @@ pub enum ReposAction {
 impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<String>, Refusal> {
+    fn write(
+        &self,
+        company: &Company<'_>,
+        store: &Store,
+    ) -> Result<Vec<String>, Refusal> {
         let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
@@ -220,13 +297,17 @@ impl Quieted {
         let mut tasks = Vec::new();
         for task in index.open() {
             let plan = store.plan(&task.id).map_err(|e| refused(&e))?;
-            let changed = Kept::changed(&store.root().join(&task.id)).map_err(|e| refused(&e))?;
+            let changed =
+                Kept::changed(&store.root().join(&task.id)).map_err(|e| refused(&e))?;
             let kept = Kept {
                 task,
                 plan: &plan,
                 changed,
                 listed: listed.iter().any(|item| {
-                    let of = item.details.as_ref().and_then(|details| details.task.as_ref());
+                    let of = item
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.task.as_ref());
                     of.is_some_and(|of| of.as_str() == task.id)
                 }),
             };
@@ -250,7 +331,10 @@ impl fmt::Display for Quieted {
         for task in &self.0 {
             let QuietTask { id, lead, asking } = task;
             match asking {
-                Asking::Due { last, unsure: false } => {
+                Asking::Due {
+                    last,
+                    unsure: false,
+                } => {
                     writeln!(f, "{id}: asks {lead}; last move {}", last.utc_day())?;
                 }
                 Asking::Due { last, unsure: true } => {
@@ -261,7 +345,9 @@ impl fmt::Display for Quieted {
                     )?;
                 }
                 Asking::Spared(spared) => writeln!(f, "{id}: not asked, {spared}")?,
-                Asking::Moving { last } => writeln!(f, "{id}: moves; last move {}", last.utc_day())?,
+                Asking::Moving { last } => {
+                    writeln!(f, "{id}: moves; last move {}", last.utc_day())?
+                }
             }
         }
         Ok(())
@@ -286,9 +372,13 @@ impl QueueArgs {
                     .build()
                     .limits()
                     .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                let queue = Queue::read(company.reader()?, &limits, &mut NoCarry, &|_| false)
-                    .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
-                Ok(Queued { queue, behind: None })
+                let queue =
+                    Queue::read(company.reader()?, &limits, &mut NoCarry, &|_| false)
+                        .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+                Ok(Queued {
+                    queue,
+                    behind: None,
+                })
             }
             None => Ok(daemon::ask::<QueueRoute>(company.daemon()?, &(), ANSWER)?),
         }
@@ -297,7 +387,8 @@ impl QueueArgs {
     /// `queue` as this command prints it: JSON on one line, else a line per seat type with its waiting PRs.
     fn printed(&self, queue: &Queued) -> Result<String, Refusal> {
         if self.json {
-            let json = serde_json::to_string(queue).map_err(|e| Refusal::new(format!("co queue: {e}")))?;
+            let json = serde_json::to_string(queue)
+                .map_err(|e| Refusal::new(format!("co queue: {e}")))?;
             return Ok(format!("{json}\n"));
         }
         Ok(queue.to_string())
@@ -313,7 +404,12 @@ pub struct TellArgs {
 
 impl TellArgs {
     /// Writes `telling` through `ctx`'s store as the caller's and prints it.
-    fn run(&self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>, telling: Telling) -> Result<ExitCode, Refusal> {
+    fn run(
+        &self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<TaskArgs>,
+        telling: Telling,
+    ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let mut co = company.acting(company.store(checked)?)?;
         co.tell(self.id.as_str(), telling)?;
@@ -335,7 +431,11 @@ pub struct TitleArgs {
 
 impl TitleArgs {
     /// Writes the title through `ctx`'s store as the caller's.
-    fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<TaskArgs>,
+    ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let mut co = company.acting(company.store(checked)?)?;
         let task = co.retitle(self.id.as_str(), &self.title)?;
@@ -371,7 +471,11 @@ pub struct NeededAnswer {
 
 impl NeededArgs {
     /// Records the answer through `ctx`'s store as the caller's and prints what follows.
-    fn run(self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: &Checked<TaskArgs>,
+    ) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let mut co = company.acting(company.store(checked)?)?;
         let follows = match self.answer.unsure {
@@ -409,12 +513,20 @@ pub enum MergesSwitch {
 
 impl MergesArgs {
     /// Writes the switch through `store` as the caller's, and returns how it stands after it.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<&'static str, Refusal> {
+    fn write(
+        &self,
+        company: &Company<'_>,
+        store: &Store,
+    ) -> Result<&'static str, Refusal> {
         let to = match (self.to, self.by) {
             (MergesSwitch::On, Some(id)) => Merges::Company(id),
             (MergesSwitch::Off, None) => Merges::AskOwner,
-            (MergesSwitch::On, None) => return Err(Refusal::new("on needs --by <decision>")),
-            (MergesSwitch::Off, Some(_)) => return Err(Refusal::new("--by goes with on alone")),
+            (MergesSwitch::On, None) => {
+                return Err(Refusal::new("on needs --by <decision>"))
+            }
+            (MergesSwitch::Off, Some(_)) => {
+                return Err(Refusal::new("--by goes with on alone"))
+            }
         };
         let mut co = company.acting(store)?;
         let task = co.set_merges(&self.id, to)?;
@@ -446,11 +558,16 @@ impl Command for TaskArgs {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             TaskArgs::Task(TaskCommand::List(list)) => {
                 let form = if list.json { Form::Json } else { Form::Table };
-                let printed = daemon::ask::<BoardRoute>(ctx.company.daemon()?, &form, LIST)?;
+                let printed =
+                    daemon::ask::<BoardRoute>(ctx.company.daemon()?, &form, LIST)?;
                 let newline = if list.json { "\n" } else { "" };
                 ctx.out
                     .write_all(format!("{}{newline}", printed.0).as_bytes())
@@ -466,7 +583,8 @@ impl Command for TaskArgs {
             }
             TaskArgs::Task(TaskCommand::Quiet) => {
                 let printed = {
-                    let listed = daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
+                    let listed =
+                        daemon::ask::<ListRoute>(ctx.company.daemon()?, &(), LIST)?;
                     Quieted::read(ctx.company.reader()?, &listed)?
                 };
                 ctx.out
@@ -493,12 +611,18 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Repos(repos)) => {
                 let after = repos.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(format!("{} repos: {}\n", repos.id, after.join(", ")).as_bytes())
+                    .write_all(
+                        format!("{} repos: {}\n", repos.id, after.join(", ")).as_bytes(),
+                    )
                     .map_err(|e| Refusal::new(format!("co task repos: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Task(TaskCommand::Release(told)) => told.run(ctx, &checked, Telling::Released),
-            TaskArgs::Task(TaskCommand::KeepBack(told)) => told.run(ctx, &checked, Telling::KeptBack),
+            TaskArgs::Task(TaskCommand::Release(told)) => {
+                told.run(ctx, &checked, Telling::Released)
+            }
+            TaskArgs::Task(TaskCommand::KeepBack(told)) => {
+                told.run(ctx, &checked, Telling::KeptBack)
+            }
             TaskArgs::Task(TaskCommand::Merges(merges)) => {
                 let now = merges.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
@@ -511,7 +635,15 @@ impl Command for TaskArgs {
                 let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
                 ctx.out
-                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.commit()).as_bytes())
+                    .write_all(
+                        format!(
+                            "{}  {}  pinned at {}\n",
+                            task.id,
+                            folder.display(),
+                            pin.commit()
+                        )
+                        .as_bytes(),
+                    )
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
@@ -534,7 +666,9 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
+            TaskArgs::Publish => {
+                Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?)
+            }
         }
     }
 }
@@ -550,18 +684,30 @@ impl Heard {
     /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
     /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
     /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
-    fn publish(mut self, company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
+    fn publish(
+        mut self,
+        company: &Company<'_>,
+        store: &Store,
+    ) -> Result<ExitCode, Refusal> {
         let daemon = company.daemon()?;
         let mut tell = |stall: Stall| {
-            if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
+            if let Err(e) = daemon::ask::<UnpublishedRoute>(
+                daemon,
+                &UnpublishedAsk { stall },
+                TELL_DEADLINE,
+            ) {
                 tracing::warn!(?stall, "co publish: the managers were not told: {e}");
             }
         };
-        let ran = self.publisher(company, store).and_then(|(mut publisher, kernel)| {
-            let ran = publisher.run(&mut self, &mut tell).map_err(|e| Heard::refused(&e));
-            drop(kernel);
-            ran
-        });
+        let ran = self
+            .publisher(company, store)
+            .and_then(|(mut publisher, kernel)| {
+                let ran = publisher
+                    .run(&mut self, &mut tell)
+                    .map_err(|e| Heard::refused(&e));
+                drop(kernel);
+                ran
+            });
         ran.inspect_err(|_| tell(Stall::Failing))?;
         Ok(ExitCode::SUCCESS)
     }
@@ -583,14 +729,23 @@ impl Heard {
     }
 
     /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
-    fn publisher<'s>(&self, company: &'s Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
+    fn publisher<'s>(
+        &self,
+        company: &'s Company<'_>,
+        store: &'s Store,
+    ) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
         let login = AppLogin::of(&main, user.path()).map_err(|e| {
             Heard::left(company, store);
             Heard::refused(&e)
         })?;
-        let publisher = Publisher::new(store, &company.config()?.routing, login, Origin::company(company.env()));
+        let publisher = Publisher::new(
+            store,
+            &company.config()?.routing,
+            login,
+            Origin::company(company.env()),
+        );
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)
@@ -606,10 +761,13 @@ impl Pause for Heard {
             None => self.0.deadlines().cancel(&Retry),
         }
         match self.0.next() {
-            Some(Next::Input(Input::Stopped(source))) => Err(io::Error::other(format!("{source} stopped"))),
-            Some(Next::Input(Input::Dropped(path))) => {
-                Err(io::Error::other(format!("{} is no longer followed", path.display())))
+            Some(Next::Input(Input::Stopped(source))) => {
+                Err(io::Error::other(format!("{source} stopped")))
             }
+            Some(Next::Input(Input::Dropped(path))) => Err(io::Error::other(format!(
+                "{} is no longer followed",
+                path.display()
+            ))),
             Some(Next::Due(_)) => Ok(Woke::Due),
             Some(Next::Input(_)) => Ok(Woke::Changed),
             None => Err(io::Error::other("the kernel tells of no more changes")),

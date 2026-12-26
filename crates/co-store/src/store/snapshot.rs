@@ -1,15 +1,29 @@
 //! The store as its branch's last commit has it, for a decision that rests on what is committed.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+};
 
 use co_core::ShortSha as _;
 use co_github::GitObjects;
 
-use super::plans::Plans;
-use super::{BRANCH, CURRENT, HEADS, ReadStore, StoreError};
-use crate::task::{TaskFile, Tasks};
+use super::{
+    BRANCH,
+    CURRENT,
+    HEADS,
+    ReadStore,
+    StoreError,
+    plans::Plans,
+};
+use crate::task::{
+    TaskFile,
+    Tasks,
+};
 
 /// git reads the commit's own objects: a replacement anyone can set in the clone would read as another file.
 pub(crate) const OWN: &str = "--no-replace-objects";
@@ -53,7 +67,10 @@ impl ReadStore {
         } else {
             Record::Empty
         };
-        Ok(Snapshot { store: self, record })
+        Ok(Snapshot {
+            store: self,
+            record,
+        })
     }
 }
 
@@ -75,8 +92,10 @@ impl Commit {
             .split('\0')
             .filter_map(|entry| {
                 let (meta, path) = entry.split_once('\t')?;
-                let [mode, _, blob] = <[&str; 3]>::try_from(meta.split(' ').collect::<Vec<_>>()).ok()?;
-                mode.starts_with("100").then(|| (path.to_owned(), blob.to_owned()))
+                let [mode, _, blob] =
+                    <[&str; 3]>::try_from(meta.split(' ').collect::<Vec<_>>()).ok()?;
+                mode.starts_with("100")
+                    .then(|| (path.to_owned(), blob.to_owned()))
             })
             .collect();
         Ok(Commit {
@@ -88,12 +107,20 @@ impl Commit {
     }
 
     /// Reads `paths` from the commit in one git.
-    fn fetch(&self, store: &ReadStore, place: &str, paths: &[&str]) -> Result<(), StoreError> {
+    fn fetch(
+        &self,
+        store: &ReadStore,
+        place: &str,
+        paths: &[&str],
+    ) -> Result<(), StoreError> {
         let wanted: Vec<(&str, &str)> = paths
             .iter()
             .filter_map(|path| Some((*path, self.blobs.get(*path)?.as_str())))
             .collect();
-        let input = wanted.iter().map(|(_, blob)| format!("{blob}\n")).collect::<String>();
+        let input = wanted
+            .iter()
+            .map(|(_, blob)| format!("{blob}\n"))
+            .collect::<String>();
         let main = store.checkout();
         let out = store
             .git_in(&main)
@@ -108,8 +135,12 @@ impl Commit {
             };
             let object = answers.read().map_err(|e| no_blob(e.to_string()))?;
             match object {
-                Some(object) if object.kind == "blob" => read.insert(path.to_owned(), object.data),
-                Some(object) => return Err(no_blob(format!("{blob} is a {}", object.kind))),
+                Some(object) if object.kind == "blob" => {
+                    read.insert(path.to_owned(), object.data)
+                }
+                Some(object) => {
+                    return Err(no_blob(format!("{blob} is a {}", object.kind)))
+                }
                 None => return Err(no_blob(format!("{blob} missing"))),
             };
         }
@@ -130,7 +161,11 @@ impl Snapshot<'_> {
         let kept = commit.plans.borrow().clone();
         let plans = match kept {
             Some(plans) => plans,
-            None => commit.plans.borrow_mut().insert(self.store.plans(&commit.sha)?).clone(),
+            None => commit
+                .plans
+                .borrow_mut()
+                .insert(self.store.plans(&commit.sha)?)
+                .clone(),
         };
         Ok(plans.text(task_id))
     }
@@ -159,11 +194,17 @@ impl Tasks for Snapshot<'_> {
         if !commit.read.borrow().contains_key(path) {
             let log = |path: &str| {
                 let name = path.split_once('/').map(|(_, name)| name);
-                name.is_some_and(|name| name == CURRENT || TaskFile::log_part(name).is_some())
+                name.is_some_and(|name| {
+                    name == CURRENT || TaskFile::log_part(name).is_some()
+                })
             };
             let wanted: Vec<&str> = if log(path) {
                 let read = commit.read.borrow();
-                let logs = commit.blobs.keys().map(String::as_str).filter(|path| log(path));
+                let logs = commit
+                    .blobs
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|path| log(path));
                 logs.filter(|log| !read.contains_key(*log)).collect()
             } else {
                 vec![path]
@@ -181,7 +222,9 @@ impl Tasks for Snapshot<'_> {
                 paths
                     .iter()
                     .map(String::as_str)
-                    .filter(|path| commit.blobs.contains_key(*path) && !read.contains_key(*path))
+                    .filter(|path| {
+                        commit.blobs.contains_key(*path) && !read.contains_key(*path)
+                    })
                     .collect()
             };
             if !wanted.is_empty() {
@@ -212,7 +255,9 @@ impl Tasks for Snapshot<'_> {
             Record::Commit(commit) => commit,
         };
         let names = commit.blobs.keys().filter_map(|path| path.split_once('/'));
-        let names = names.filter(|(folder, _)| *folder == task_id).map(|(_, name)| name);
+        let names = names
+            .filter(|(folder, _)| *folder == task_id)
+            .map(|(_, name)| name);
         let mut parts: Vec<(u64, &str)> = names
             .filter_map(|name| Some((TaskFile::log_part(name)?, name)))
             .collect();

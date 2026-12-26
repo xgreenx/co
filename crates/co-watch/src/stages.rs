@@ -2,37 +2,107 @@
 //! the store, from what the daemon last heard of GitHub, and from the commit this program was built at. No ask waits for
 //! GitHub.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
-use std::io;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    io,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::daemon::Serves;
-use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
-use co_github::{Checks, GitHub, Part as Worker};
-use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
-use co_ledger::times::Times;
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::{Part, Room};
-use co_store::order::Subtask;
-use co_store::raised::TellsQuestions as _;
-use co_store::roster::{Hold, Roster};
-use co_store::settings::Settings;
-use co_store::steps::RowSteps;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, Tasks as _};
-use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stood, Waits};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    Whole as _,
+    company::PROGRAM_REPOSITORY,
+    daemon::Serves,
+};
+use co_github::{
+    Checks,
+    GitHub,
+    Part as Worker,
+};
+use co_ledger::{
+    stages::{
+        Ask,
+        Stages,
+        StagesRoute,
+        Standing,
+        TimeUsed,
+    },
+    times::Times,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        room::{
+            Part,
+            Room,
+        },
+    },
+};
+use co_store::{
+    Lacks,
+    Next,
+    Requested,
+    Row,
+    RowRequest,
+    Served,
+    Stood,
+    Waits,
+    order::Subtask,
+    raised::TellsQuestions as _,
+    roster::{
+        Hold,
+        Roster,
+    },
+    settings::Settings,
+    steps::RowSteps,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 
-use crate::hook::left::{Left, Reviewed};
-use crate::placeline::{Finished, PlaceLine};
-use crate::program::Program;
-use crate::standings::{OpenRequests, Told as Kept};
-use crate::taken::Taken;
+use crate::{
+    hook::left::{
+        Left,
+        Reviewed,
+    },
+    placeline::{
+        Finished,
+        PlaceLine,
+    },
+    program::Program,
+    standings::{
+        OpenRequests,
+        Told as Kept,
+    },
+    taken::Taken,
+};
 
 mod last;
 
@@ -103,7 +173,10 @@ impl Told {
 }
 
 /// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
-pub(crate) fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
+pub(crate) fn requests<'t>(
+    task: &'t Task,
+    row: &str,
+) -> impl Iterator<Item = &'t PullRequestRef> {
     task.prs_of(row).iter().filter(|pr| {
         let settled = task.settled.get(*pr).map(|settled| settled.body.state);
         settled != Some(PrState::Closed)
@@ -121,7 +194,8 @@ impl Author<'_> {
     /// Whether `row` of `task` is theirs there and has no request yet.
     pub(crate) fn may_send(self, task: &Task, row: &Row) -> bool {
         let theirs = task.take_of(row).is_some_and(|take| {
-            let there = take.repos.is_empty() || take.repos.iter().any(|one| one == self.repo.as_str());
+            let there = take.repos.is_empty()
+                || take.repos.iter().any(|one| one == self.repo.as_str());
             take.name == self.name && there
         });
         theirs && requests(task, row.id()).next().is_none()
@@ -135,7 +209,12 @@ impl<'t> Resting<'t> {
     /// Those of the branches in `waiting`, by the open `tasks` and what each row `waits` for. The row of a branch that
     /// joined the line while its author had several without a request is known once no more of them are left to write
     /// than such branches wait. A row that `hold` stops is not to be written.
-    fn of(waiting: &'t [Finished], tasks: &'t [Arc<Task>], waits: &'t Waits, hold: Option<&Hold>) -> Resting<'t> {
+    fn of(
+        waiting: &'t [Finished],
+        tasks: &'t [Arc<Task>],
+        waits: &'t Waits,
+        hold: Option<&Hold>,
+    ) -> Resting<'t> {
         let mut rows = BTreeSet::new();
         let mut unclear: BTreeMap<Author<'t>, usize> = BTreeMap::new();
         for one in waiting.iter().filter(|one| one.own.is_none()) {
@@ -193,16 +272,25 @@ struct OpenRow<'t> {
 impl OpenRow<'_> {
     /// Whether `pr` is the request of another member, who has a row of their own in it and took this one's change in.
     fn is_taken_in(&self, pr: &PullRequestRef) -> bool {
-        let taker = |row: &str| self.task.row_takes.get(row).map(|take| take.name.as_str());
+        let taker =
+            |row: &str| self.task.row_takes.get(row).map(|take| take.name.as_str());
         let author = self.task.self_reviewer(pr);
-        let author = author.map(|member| self.task.names.get(member).map_or(member, String::as_str));
+        let author = author
+            .map(|member| self.task.names.get(member).map_or(member, String::as_str));
         let theirs = |row: &String| taker(row).is_some_and(|taker| Some(taker) == author);
-        taker(self.row.id()).is_some_and(|own| Some(own) != author) && self.task.rows_of(pr).iter().any(theirs)
+        taker(self.row.id()).is_some_and(|own| Some(own) != author)
+            && self.task.rows_of(pr).iter().any(theirs)
     }
 
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
     /// until the last merge since its take.
-    fn time(&self, times: &Times, plan: &[Row], roster: &Roster, now: Timestamp) -> Option<TimeUsed> {
+    fn time(
+        &self,
+        times: &Times,
+        plan: &[Row],
+        roster: &Roster,
+        now: Timestamp,
+    ) -> Option<TimeUsed> {
         let taken = Taken::of(self.task, self.row.id())?;
         let given = taken.given(times, plan)?;
         // A merge from before the take ended somebody's time before.
@@ -212,9 +300,15 @@ impl OpenRow<'_> {
             Some(Timestamp::from(settled.at))
         });
         let merges: Option<Vec<Timestamp>> = merges.collect();
-        let own = merges.into_iter().flatten().filter(|merged| *merged >= since);
+        let own = merges
+            .into_iter()
+            .flatten()
+            .filter(|merged| *merged >= since);
         let until = own.max().unwrap_or(now);
-        let used = taken.clock(self.row, roster, Vec::new(), until).used().into();
+        let used = taken
+            .clock(self.row, roster, Vec::new(), until)
+            .used()
+            .into();
         Some(TimeUsed { given, used })
     }
 }
@@ -237,13 +331,16 @@ impl<G> StageReads<G> {
         let set = self.settings.now();
         let reviewed: Vec<Option<Reviewed>> = self.staff.read(|index, roster| {
             let gone = roster.gone(&set.limits);
-            let of =
-                |(pr, ..): &(&PullRequestRef, _, _)| Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config);
+            let of = |(pr, ..): &(&PullRequestRef, _, _)| {
+                Reviewed::of(pr, "", (index, roster), gone.clone(), &set.config)
+            };
             known.iter().map(of).collect()
         })?;
         for ((pr, standing, ci), reviewed) in known.into_iter().zip(reviewed) {
             if ci.draft {
-                let in_line = |one: &Finished| one.own.as_ref() == Some(pr) && one.tip.head == ci.head;
+                let in_line = |one: &Finished| {
+                    one.own.as_ref() == Some(pr) && one.tip.head == ci.head
+                };
                 let stands = match waiting.iter().any(in_line) {
                     true => Requested::InLine,
                     false => Requested::Draft,
@@ -252,7 +349,8 @@ impl<G> StageReads<G> {
                 continue;
             }
             let Some(reviewed) = reviewed else { continue };
-            let left = reviewed.left(&ci.head, &set.config, standing, &mut kept.carried());
+            let left =
+                reviewed.left(&ci.head, &set.config, standing, &mut kept.carried());
             let lacks = match left {
                 Ok(Left::Changes) => Lacks::Changes,
                 Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
@@ -263,7 +361,8 @@ impl<G> StageReads<G> {
                 }
             };
             let checks = Checks::from(ci);
-            told.stands.insert(pr.clone(), Requested::Open { checks, lacks });
+            told.stands
+                .insert(pr.clone(), Requested::Open { checks, lacks });
         }
         Ok(())
     }
@@ -295,7 +394,8 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
                 if let Err(error) = Worker::here().does(|| self.learn()) {
                     tracing::warn!(%error, "co_watch::stages: whether this program holds a merge was not told");
                 }
-                let moved = |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());
+                let moved =
+                    |_: &Mailroom| (self.room.moves(Part::Store) != seen).then_some(());
                 self.room.wait(Instant::now() + PERIOD, moved);
             }
         };
@@ -313,7 +413,8 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         };
         let merges: BTreeSet<PullRequestRef> = self.staff.read(|index, _| {
             let open = index.tasks().filter(|task| task.open());
-            let linked = open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(pr)));
+            let linked =
+                open.flat_map(|task| task.pr_rows.keys().filter(|pr| task.merged(pr)));
             linked
                 .filter(|pr| pr.repo.as_str() == PROGRAM_REPOSITORY)
                 .cloned()
@@ -322,7 +423,9 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         let now = self.clock.now();
         let due: Vec<PullRequestRef> = {
             let mut held = self.held.lock().whole();
-            let due = |pr: &PullRequestRef| held.get(pr).is_none_or(|learned| learned.is_due(now));
+            let due = |pr: &PullRequestRef| {
+                held.get(pr).is_none_or(|learned| learned.is_due(now))
+            };
             let due: Vec<_> = merges.into_iter().filter(due).collect();
             // Failed until told: whichever read below fails, the next ask waits.
             held.extend(due.iter().map(|pr| (pr.clone(), Learned::Failed(now))));
@@ -333,14 +436,15 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         }
         let mut news = false;
         let (settled, unread) = self.github.settlements(&due)?.apart();
-        let learned: Result<(), Refusal> = settled.into_iter().try_for_each(|(pr, settlement)| {
-            if let Some(commit) = settlement.commit {
-                let holds = program.holds(&commit)?;
-                self.held.lock().whole().insert(pr, Learned::Holds(holds));
-                news = true;
-            }
-            Ok(())
-        });
+        let learned: Result<(), Refusal> =
+            settled.into_iter().try_for_each(|(pr, settlement)| {
+                if let Some(commit) = settlement.commit {
+                    let holds = program.holds(&commit)?;
+                    self.held.lock().whole().insert(pr, Learned::Holds(holds));
+                    news = true;
+                }
+                Ok(())
+            });
         // Before a failure too: what was learned until then shows already.
         if news {
             self.room.moved(Part::Served);
@@ -360,10 +464,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
 
     fn serve(&self, ask: Ask) -> Result<Stages, Refusal> {
         let kept = self.standings.told();
-        let (tasks, hold) = self.staff.read(|index, roster| (index.shared(), roster.hold.clone()))?;
-        let asked = tasks
-            .iter()
-            .filter(|task| task.open() && ask.task.as_ref().is_none_or(|id| task.id == id.as_str()));
+        let (tasks, hold) = self
+            .staff
+            .read(|index, roster| (index.shared(), roster.hold.clone()))?;
+        let asked = tasks.iter().filter(|task| {
+            task.open() && ask.task.as_ref().is_none_or(|id| task.id == id.as_str())
+        });
         let asked: Vec<&Arc<Task>> = asked.collect();
         let ids: Vec<TaskId> = tasks
             .iter()
@@ -390,10 +496,15 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             }
             for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
                 let requests: Vec<&PullRequestRef> = requests(task, row.id()).collect();
-                let (done, going): (Vec<_>, Vec<_>) = requests.iter().partition(|pr| task.merged(pr));
+                let (done, going): (Vec<_>, Vec<_>) =
+                    requests.iter().partition(|pr| task.merged(pr));
                 merged.extend(done.into_iter().cloned());
                 open.extend(going.into_iter().cloned());
-                rows.push(OpenRow { task, row, requests });
+                rows.push(OpenRow {
+                    task,
+                    row,
+                    requests,
+                });
             }
         }
         let waiting = self.line.waiting();
@@ -407,7 +518,9 @@ impl<G: Send + Sync> Serves for StageReads<G> {
         });
         let now = self.clock.now();
         let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
-            let used = |one: &OpenRow| one.time(times.as_ref()?, waits.rows(&one.task.id), roster, now);
+            let used = |one: &OpenRow| {
+                one.time(times.as_ref()?, waits.rows(&one.task.id), roster, now)
+            };
             rows.iter().map(used).collect()
         })?;
 
@@ -431,10 +544,13 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                         false => stands.clone(),
                     },
                 }),
-                None if kept.of(pr).is_some() => Err(format!("GitHub tells nothing of the checks of {pr}")),
+                None if kept.of(pr).is_some() => {
+                    Err(format!("GitHub tells nothing of the checks of {pr}"))
+                }
                 None => Err(format!("{pr} is not read yet")),
             };
-            let requests = match prs.iter().map(known).collect::<Result<Vec<_>, String>>() {
+            let requests = match prs.iter().map(known).collect::<Result<Vec<_>, String>>()
+            {
                 Ok(requests) => requests,
                 Err(why) => {
                     told.failed.get_or_insert(why);
@@ -442,8 +558,15 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     continue;
                 }
             };
-            let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
-            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, prs));
+            let steps = steps
+                .get(task.id.as_str())
+                .and_then(|steps| steps.of_row(row.id()));
+            let mut stood = Stood::of(
+                &waits.state(&task.id, row),
+                &requests,
+                steps,
+                moved(task, row, prs),
+            );
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }

@@ -1,8 +1,10 @@
 use co_core::Refusal;
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::serves::Serves;
+use crate::cmd::daemon::{
+    common::Common,
+    serves::Serves,
+};
 
 impl Starting<'_> {
     /// Starts what takes back an approval that a dead run left, for the company's daemon alone.
@@ -12,7 +14,9 @@ impl Starting<'_> {
             match daemon.left_approvals() {
                 Ok(Some(left)) => self.start(left)?,
                 Ok(None) => {}
-                Err(error) => tracing::error!(%error, "co daemon: no approval that a dead run left is taken back"),
+                Err(error) => {
+                    tracing::error!(%error, "co daemon: no approval that a dead run left is taken back")
+                }
             }
         }
         Ok(())

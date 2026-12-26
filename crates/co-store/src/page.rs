@@ -1,19 +1,53 @@
 //! `co task show`: one task on one screen.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
-use crate::{Plan, Row, RowState};
-use co_core::{Body, EveryLine as _};
+use crate::{
+    Plan,
+    Row,
+    RowState,
+};
+use co_core::{
+    Body,
+    EveryLine as _,
+};
 
-use crate::called::{self, called};
-use crate::index::Index;
-use crate::order::{OrderError, Orders};
-use crate::raised::TaskQuestions;
-use crate::roster::{Directory, DirectoryError};
-use crate::spec::{Building, Spec};
-use crate::store::{ReadStore, StoreError};
-use crate::task::{NoCarry, Task, TaskFile, Tasks as _};
+use crate::{
+    called::{
+        self,
+        called,
+    },
+    index::Index,
+    order::{
+        OrderError,
+        Orders,
+    },
+    raised::TaskQuestions,
+    roster::{
+        Directory,
+        DirectoryError,
+    },
+    spec::{
+        Building,
+        Spec,
+    },
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        NoCarry,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 
 /// How many ended rows stand there with what was said at their end.
 const ENDED_SHOWN: usize = 5;
@@ -126,12 +160,18 @@ impl Page {
         }
         let mut roles: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (member, role) in &task.members {
-            roles.entry(role).or_default().insert(directory.label(member));
+            roles
+                .entry(role)
+                .or_default()
+                .insert(directory.label(member));
         }
         page += "members\n";
         for (role, names) in roles {
             // The member that opened the task has its role's key for a name.
-            let names: Vec<String> = names.into_iter().map(|name| called(name).to_string()).collect();
+            let names: Vec<String> = names
+                .into_iter()
+                .map(|name| called(name).to_string())
+                .collect();
             page += &format!("  {}: {}\n", called(role), names.join(", "));
         }
         page += &format!(
@@ -144,7 +184,8 @@ impl Page {
         for pr in task.unsettled() {
             let Ok(turn) = turns.turn(pr);
             if let Some(turn) = turn {
-                page += &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
+                page +=
+                    &format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since);
             }
         }
         if questions.is_none() {
@@ -165,13 +206,27 @@ impl Page {
         }
         page += &format!("{}\n", Work::of(&plan));
         page += &match stages {
-            Some(RowStages { sum, untold: None, .. }) if sum.is_empty() => String::new(),
-            Some(RowStages { sum, old, untold, .. }) => {
-                let old = old.as_ref().map(|old| format!(", {old}")).unwrap_or_default();
-                let untold = untold.as_ref().map(|why| format!("; of some it is not known: {why}"));
-                format!("how far they are{old}: {sum}{}\n", untold.unwrap_or_default())
+            Some(RowStages {
+                sum, untold: None, ..
+            }) if sum.is_empty() => String::new(),
+            Some(RowStages {
+                sum, old, untold, ..
+            }) => {
+                let old = old
+                    .as_ref()
+                    .map(|old| format!(", {old}"))
+                    .unwrap_or_default();
+                let untold = untold
+                    .as_ref()
+                    .map(|why| format!("; of some it is not known: {why}"));
+                format!(
+                    "how far they are{old}: {sum}{}\n",
+                    untold.unwrap_or_default()
+                )
             }
-            None => "how far they are is not told yet: ask again in a minute\n".to_owned(),
+            None => {
+                "how far they are is not told yet: ask again in a minute\n".to_owned()
+            }
         };
         let mut rows = plan.open_rows();
         rows.sort_by(|one, other| orders.by_row(task, one, other));
@@ -180,15 +235,25 @@ impl Page {
                 .points
                 .map(|points| format!("  points {points}"))
                 .unwrap_or_default();
-            page += &format!("  {}  {}{points}\n", Row::cut(&row.label), called::row(&row.owner));
+            page += &format!(
+                "  {}  {}{points}\n",
+                Row::cut(&row.label),
+                called::row(&row.owner)
+            );
             if let Some(stage) = stages.and_then(|stages| stages.rows.get(row.id())) {
                 page += &format!("    {stage}\n");
             }
         }
-        let ended = task.events.iter().rev().filter_map(|event| match &event.body {
-            Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => Some(end),
-            _ => None,
-        });
+        let ended = task
+            .events
+            .iter()
+            .rev()
+            .filter_map(|event| match &event.body {
+                Body::Finished(end) if end.seen.is_some() || !end.parts.is_empty() => {
+                    Some(end)
+                }
+                _ => None,
+            });
         let mut ended = ended.take(ENDED_SHOWN).peekable();
         if ended.peek().is_some() {
             page += "the last that ended, with what was seen of them live and how each sentence stood\n";
@@ -200,7 +265,10 @@ impl Page {
                 end.seen.as_deref().unwrap_or("changes no program")
             );
             for part in &end.parts {
-                let stands = part.row.as_ref().map_or("done".to_owned(), |row| format!("in {row}"));
+                let stands = part
+                    .row
+                    .as_ref()
+                    .map_or("done".to_owned(), |row| format!("in {row}"));
                 page += &format!("    {stands}: {}\n", Row::cut(&part.says));
             }
         }
@@ -210,8 +278,16 @@ impl Page {
         let spec = spec.unwrap_or_default();
         let features = spec.features().len();
         if features > 0 {
-            let missing = Building::unbuilt(own, &spec, || Ok(index.shared()), |id| store.plan(id))?;
-            page += &format!("features that no row builds, {} of {features}\n", missing.len());
+            let missing = Building::unbuilt(
+                own,
+                &spec,
+                || Ok(index.shared()),
+                |id| store.plan(id),
+            )?;
+            page += &format!(
+                "features that no row builds, {} of {features}\n",
+                missing.len()
+            );
             if !missing.is_empty() {
                 page += &format!("  {}\n", missing.join(", "));
             }

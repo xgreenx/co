@@ -5,25 +5,64 @@
 //! build whose readers wrote it: one that reads logs otherwise starts over, and answers from `answered.json`, the last
 //! answer that had read every log, until it has read them all again.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        BufWriter,
+        ErrorKind,
+        Read as _,
+        Seek as _,
+        SeekFrom,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{IfThere as _, Replace as _};
+use co_core::{
+    IfThere as _,
+    Replace as _,
+};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-use crate::document::{Document, VERSION};
-use crate::log::{Cursor, Entry, Log};
-use crate::refs::Words;
+use crate::{
+    document::{
+        Document,
+        VERSION,
+    },
+    log::{
+        Cursor,
+        Entry,
+        Log,
+    },
+    refs::Words,
+};
 
 /// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
 /// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
-pub const READS: &str = "6f54dd3293a091706f47b230590d1b80a3262c79302f7cdefc3ef206a2a64612";
+pub const READS: &str =
+    "6f54dd3293a091706f47b230590d1b80a3262c79302f7cdefc3ef206a2a64612";
 const CURSOR: &str = "cursor";
 const ENTRIES: &str = "entries";
 const SEEN: &str = "seen.json";
@@ -127,7 +166,10 @@ impl Kept {
     fn code(&self) -> io::Result<bool> {
         self.logs().make_own()?;
         let file = self.folder.join("code");
-        if fs::read_to_string(&file).if_there()?.is_some_and(|code| code == READS) {
+        if fs::read_to_string(&file)
+            .if_there()?
+            .is_some_and(|code| code == READS)
+        {
             return Ok(true);
         }
         for entry in fs::read_dir(self.logs())?.flatten() {
@@ -149,7 +191,10 @@ impl Kept {
                 .read_to_end(&mut text)?;
         }
         if text.len() as u64 != cursor.entries {
-            return Err(io::Error::new(ErrorKind::UnexpectedEof, "its entries file is short"));
+            return Err(io::Error::new(
+                ErrorKind::UnexpectedEof,
+                "its entries file is short",
+            ));
         }
         let entries = text
             .split(|byte| *byte == b'\n')
@@ -168,7 +213,13 @@ impl Kept {
     }
 
     /// Appends `added` to the log's entries file, then replaces its cursor; returns the entries file's new length.
-    pub(crate) fn save(&self, path: &Path, log: &Log, kept: u64, added: &[Entry]) -> io::Result<u64> {
+    pub(crate) fn save(
+        &self,
+        path: &Path,
+        log: &Log,
+        kept: u64,
+        added: &[Entry],
+    ) -> io::Result<u64> {
         let name = self.name(path);
         let mut length = kept;
         if !added.is_empty() {
@@ -227,9 +278,14 @@ impl Kept {
     }
 
     /// Keeps each app id's Claude ids.
-    pub(crate) fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
+    pub(crate) fn keep_seen(
+        &self,
+        seen: &BTreeMap<String, BTreeSet<String>>,
+    ) -> io::Result<()> {
         self.folder.make_own()?;
-        self.folder.join(SEEN).replace_with(&serde_json::to_vec(seen)?)
+        self.folder
+            .join(SEEN)
+            .replace_with(&serde_json::to_vec(seen)?)
     }
 
     /// The last answer that had read every log, as kept, with `kept` saying when it was answered: any build reads it,
@@ -258,7 +314,11 @@ impl Kept {
     }
 
     /// Keeps `document`, an answer at `at` that had read every log.
-    pub(crate) fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
+    pub(crate) fn keep_answered(
+        &self,
+        document: &Document,
+        at: Timestamp,
+    ) -> io::Result<()> {
         self.folder.make_own()?;
         self.folder
             .join(ANSWERED)

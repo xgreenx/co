@@ -29,35 +29,96 @@ pub mod unlisted;
 pub mod workplace;
 pub mod write;
 
-use clap::{Args, Subcommand};
-use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Home, HookRoom, Pid, Refusal};
-use co_messages::envelope::{COMPACT_WINDOW, EndedRoute, PostAsk, PostRoute, StandsRoute};
-use co_messages::msg::shown::Shown;
-use co_messages::queue::{Item, OpenRoute, QueueCheck};
-use co_review::at_rest::RestRoute;
-use co_review::fresh::{Due, FreshAsk, FreshRoute};
-use co_review::news::NewsRoute;
-use co_review::next_piece::{PieceAsk, PieceRoute};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Home,
+    HookRoom,
+    Pid,
+    Refusal,
+    daemon::{
+        Daemon,
+        Unanswered,
+        ask,
+    },
+};
+use co_messages::{
+    envelope::{
+        COMPACT_WINDOW,
+        EndedRoute,
+        PostAsk,
+        PostRoute,
+        StandsRoute,
+    },
+    msg::shown::Shown,
+    queue::{
+        Item,
+        OpenRoute,
+        QueueCheck,
+    },
+};
+use co_review::{
+    at_rest::RestRoute,
+    fresh::{
+        Due,
+        FreshAsk,
+        FreshRoute,
+    },
+    news::NewsRoute,
+    next_piece::{
+        PieceAsk,
+        PieceRoute,
+    },
+};
 use co_session::transcript::Transcript;
 use co_watch::calls::HearRoute;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
-use std::io::{self, Read as _, Write as _};
-use std::path::PathBuf;
-use std::process::ExitCode;
-use std::time::Duration;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeSet,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    path::PathBuf,
+    process::ExitCode,
+    time::Duration,
+};
 use thiserror::Error;
 
-use crate::cmd::hook::failed::FailedHook;
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::post::{Conversation, GAP, PostHook};
-use crate::cmd::hook::settings::{ClonesHook, SettingsHook};
-use crate::cmd::hook::triggers::{Table, TriggersHook};
-use crate::cmd::hook::unlisted::Unlisted;
-use crate::cmd::hook::write::WriteHook;
-use crate::cmd::msg::Desk;
-use crate::{Checked, Command, Context, Open};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    Open,
+    cmd::{
+        hook::{
+            failed::FailedHook,
+            lines::Lines,
+            post::{
+                Conversation,
+                GAP,
+                PostHook,
+            },
+            settings::{
+                ClonesHook,
+                SettingsHook,
+            },
+            triggers::{
+                Table,
+                TriggersHook,
+            },
+            unlisted::Unlisted,
+            write::WriteHook,
+        },
+        msg::Desk,
+    },
+};
 
 /// How long each ask of the daemon waits: they answer at once or not at all, so the hook, its judge included, ends in the
 /// 30 s `.claude/settings.json` gives it, and a headless wake's 4 h limit holds it many times over.
@@ -108,7 +169,11 @@ impl Command for HookArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             HookArgs::Hook(Hook::Stop(stop)) => stop.run(ctx),
             HookArgs::Hook(Hook::Post(post) | Hook::Prompt(post)) => post.run(ctx),
@@ -163,7 +228,9 @@ pub enum Allowed {
     #[error("standard input is no Stop hook input: {0}")]
     Garbled(#[source] serde_json::Error),
     /// Standard input names another conversation than the one the process walk finds.
-    #[error("standard input names conversation {given}, but this process runs in {walked}")]
+    #[error(
+        "standard input names conversation {given}, but this process runs in {walked}"
+    )]
     Elsewhere {
         /// The conversation standard input names.
         given: String,
@@ -197,8 +264,10 @@ impl StopHook {
                     decision: "block",
                     reason,
                 };
-                let line = serde_json::to_string(&block).map_err(|e| Refusal::new(format!("the block: {e}")))?;
-                writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the block did not print: {e}")))?;
+                let line = serde_json::to_string(&block)
+                    .map_err(|e| Refusal::new(format!("the block: {e}")))?;
+                writeln!(ctx.out, "{line}")
+                    .map_err(|e| Refusal::new(format!("the block did not print: {e}")))?;
             }
             Err(allowed) => {
                 writeln!(io::stderr(), "co hook stop: {allowed}; the turn ends").ok();
@@ -217,7 +286,9 @@ impl StopHook {
             .session_id
             .as_deref()
             .and_then(|id| id.parse::<Conversation>().ok());
-        let (Some(conversation), Some(reply)) = (conversation, input.last_assistant_message) else {
+        let (Some(conversation), Some(reply)) =
+            (conversation, input.last_assistant_message)
+        else {
             return;
         };
         let kept = Home::of_env()
@@ -257,10 +328,12 @@ impl StopHook {
         }
         let asked = unlisted.and_then(|unlisted| unlisted.asked(ctx, &daemon));
         if input.stop_hook_active {
-            let parts: Vec<String> = asked.into_iter().chain(input.next_piece(&daemon)).collect();
+            let parts: Vec<String> =
+                asked.into_iter().chain(input.next_piece(&daemon)).collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
-        let mut open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
+        let mut open =
+            ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
         let due = input.due(&daemon);
         if due.as_ref().is_some_and(Due::noted) {
             // The empty conversation reads them.
@@ -268,7 +341,10 @@ impl StopHook {
         }
         // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
-            let parts: Vec<String> = asked.into_iter().chain(input.goes_on(&daemon, due.as_ref())).collect();
+            let parts: Vec<String> = asked
+                .into_iter()
+                .chain(input.goes_on(&daemon, due.as_ref()))
+                .collect();
             return Ok((!parts.is_empty()).then(|| parts.join(GAP)));
         }
         let mut room = HookRoom::hook();
@@ -277,13 +353,17 @@ impl StopHook {
         {
             true => {
                 let asked = PostAsk {
-                    conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
+                    conversation: input
+                        .session_id
+                        .as_deref()
+                        .and_then(|id| id.parse().ok()),
                     room,
                     requests: BTreeSet::new(),
                     runs: BTreeSet::new(),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
-                ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)
+                ask::<PostRoute>(&daemon, &asked, DEADLINE)
+                    .map_or_else(|_| Shown::default(), |posted| posted.shown)
             }
             false => Shown::default(),
         };
@@ -357,7 +437,10 @@ impl StopInput {
     /// conversation that is nearly full, which its own summary interrupts soon. It is named once, so it is asked for only
     /// where the block that names it follows.
     fn next_piece(&self, daemon: &impl Daemon) -> Option<String> {
-        let read = self.transcript_path.clone().map(|path| Transcript::at(path).context());
+        let read = self
+            .transcript_path
+            .clone()
+            .map(|path| Transcript::at(path).context());
         match read {
             Some(Ok(Some(tokens))) if tokens >= NEARLY_FULL => return None,
             Some(Err(error)) => {
@@ -380,7 +463,9 @@ impl StopInput {
             false => PieceAsk::Ended,
         };
         ask::<PieceRoute>(daemon, &when, DEADLINE)
-            .inspect_err(|error| tracing::warn!(%error, "co hook stop: no next piece was named"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co hook stop: no next piece was named"),
+            )
             .ok()
             .flatten()
             .map(|piece| piece.line)

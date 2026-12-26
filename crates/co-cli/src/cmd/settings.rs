@@ -11,61 +11,117 @@ pub mod kept;
 mod project;
 pub mod staff;
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fmt;
-use std::io::{self, Write as _};
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt,
+    io::{
+        self,
+        Write as _,
+    },
+    path::PathBuf,
+    process::ExitCode,
+};
 
-use clap::{Args, Subcommand};
+use clap::{
+    Args,
+    Subcommand,
+};
 use co_adapters::config::HarnessToml;
-use co_command::aws::AwsAccounts;
-use co_command::ghapp::AppConfig;
-use co_command::laid::{Installed, Laid, Places, Unlike};
-use co_command::lock::LockFolder;
-use co_command::names::NamesFile;
-use co_core::company::claude_env;
-use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader, System};
+use co_command::{
+    aws::AwsAccounts,
+    ghapp::AppConfig,
+    laid::{
+        Installed,
+        Laid,
+        Places,
+        Unlike,
+    },
+    lock::LockFolder,
+    names::NamesFile,
+};
+use co_core::{
+    Acts,
+    Approvals,
+    Build,
+    Config,
+    Refusal,
+    SettingsReader,
+    System,
+    company::claude_env,
+};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
-use co_github::{Runnable as _, SecondLook};
-use co_ledger::times::Times;
-use co_ledger::{Consent, Guide, Projects};
+use co_github::{
+    Runnable as _,
+    SecondLook,
+};
+use co_ledger::{
+    Consent,
+    Guide,
+    Projects,
+    times::Times,
+};
 use co_memory::config::MemoryToml;
-use co_messages::button::Buttons;
-use co_messages::queue::QueueCheck;
+use co_messages::{
+    button::Buttons,
+    queue::QueueCheck,
+};
 use co_reader::ReaderToml;
-use co_review::fresh_reviews::FreshReviews;
-use co_review::outside::OutsideCalls;
-use co_review::scope::Scopes;
-use co_review::sets::Questions;
+use co_review::{
+    fresh_reviews::FreshReviews,
+    outside::OutsideCalls,
+    scope::Scopes,
+    sets::Questions,
+};
 use co_run::Lanes;
-use co_shown::{PageList, PageLook};
+use co_shown::{
+    PageList,
+    PageLook,
+};
 use co_slack::SlackSettings;
 use co_staff::servers::WakeServers;
-use co_store::hooks::{HookFolder, Laying};
-use co_watch::alertwatch::AlertSource;
-use co_watch::checks::Check;
-use co_watch::deploys::DeployRow;
-use co_watch::hook::IssueWatch;
-use co_watch::pace::Budget;
-use co_watch::watched::WatchedRows;
-use co_watch::weekly::WeeklyRuns;
-use co_web::{WebPage, sample};
+use co_store::hooks::{
+    HookFolder,
+    Laying,
+};
+use co_watch::{
+    alertwatch::AlertSource,
+    checks::Check,
+    deploys::DeployRow,
+    hook::IssueWatch,
+    pace::Budget,
+    watched::WatchedRows,
+    weekly::WeeklyRuns,
+};
+use co_web::{
+    WebPage,
+    sample,
+};
 use serde::de::IgnoredAny;
 use thiserror::Error;
 
-use self::check::Found;
-use self::project::RustProject;
-use self::staff::StaffRoll;
-use crate::cmd::hook::shelltoml::ShellToml;
-use crate::cmd::hook::triggers::Table;
-use crate::cmd::hook::unlisted::AsksToml;
-use crate::cmd::lock::Gaps;
-use crate::cmd::msg::Print;
-use crate::cmd::update::version::Trials;
-use crate::{Checked, Command, Context, NO};
+use self::{
+    check::Found,
+    project::RustProject,
+    staff::StaffRoll,
+};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    NO,
+    cmd::{
+        hook::{
+            shelltoml::ShellToml,
+            triggers::Table,
+            unlisted::AsksToml,
+        },
+        lock::Gaps,
+        msg::Print,
+        update::version::Trials,
+    },
+};
 
 /// `co settings`: reads every setting, and prints those the services read at their start, one name a line, as
 /// `co update` asks for them.
@@ -127,7 +183,11 @@ impl Command for SettingsArgs {
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
     /// first that does not read is the refusal. A switch that a file leaves out, and a key that waits for a later version, is told on standard error: `co update`
     /// reads the names.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         if let Some(Alone::Check { folder }) = self.alone {
             let found = Found::at(
                 &folder.map_or_else(|| ctx.company.main_checkout(), Ok)?,
@@ -141,18 +201,31 @@ impl Command for SettingsArgs {
                 false => ExitCode::from(NO),
             });
         }
-        if let Some(Alone::Lay { folder, hooks, lock }) = self.alone {
+        if let Some(Alone::Lay {
+            folder,
+            hooks,
+            lock,
+        }) = self.alone
+        {
             let root = folder.map_or_else(|| ctx.company.main_checkout(), Ok)?;
             let refused = |e: &dyn Error| Refusal::new(format!("co settings lay: {e}"));
             if lock {
-                let shell = ShellToml::of(&Build::at(root.join("build"))).map_err(|e| refused(&e))?;
+                let shell = ShellToml::of(&Build::at(root.join("build")))
+                    .map_err(|e| refused(&e))?;
                 let Some(lock) = shell.lock else {
-                    return Err(Refusal::new("co settings lay: build/shell.toml has no `[lock]`"));
+                    return Err(Refusal::new(
+                        "co settings lay: build/shell.toml has no `[lock]`",
+                    ));
                 };
-                let parts = LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
-                let (standing, said) = lock.clone().standing(parts.home()).map_err(|e| refused(&e))?;
+                let parts =
+                    LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
+                let (standing, said) = lock
+                    .clone()
+                    .standing(parts.home())
+                    .map_err(|e| refused(&e))?;
                 parts.lay(&standing).map_err(|e| refused(&e))?;
-                ctx.out.print(format_args!("{}\n", parts.script().display()))?;
+                ctx.out
+                    .print(format_args!("{}\n", parts.script().display()))?;
                 for remark in &said {
                     writeln!(io::stderr(), "co settings lay: {remark}").ok();
                 }
@@ -183,19 +256,26 @@ impl Command for SettingsArgs {
                         Laying::Stood => {}
                         Laying::Laid => ctx.out.print(format_args!("{laid}\n"))?,
                         Laying::Someone(_) => {
-                            writeln!(io::stderr(), "co settings lay: {laid}: {}", Unlike::Program).ok();
+                            writeln!(
+                                io::stderr(),
+                                "co settings lay: {laid}: {}",
+                                Unlike::Program
+                            )
+                            .ok();
                         }
                     }
                 }
                 return Ok(ExitCode::SUCCESS);
             }
-            let folder = HookFolder::at(&root, ctx.company.env()).map_err(|e| refused(&e))?;
+            let folder =
+                HookFolder::at(&root, ctx.company.env()).map_err(|e| refused(&e))?;
             for hook in Installed::of(&root).map_err(|e| refused(&e))? {
                 match hook.lay(&folder, &places).map_err(|e| refused(&e))? {
                     Laying::Stood => {}
-                    Laying::Laid => ctx
-                        .out
-                        .print(format_args!("{}\n", folder.path(hook.name()).display()))?,
+                    Laying::Laid => ctx.out.print(format_args!(
+                        "{}\n",
+                        folder.path(hook.name()).display()
+                    ))?,
                     Laying::Someone(path) => {
                         writeln!(
                             io::stderr(),
@@ -212,7 +292,8 @@ impl Command for SettingsArgs {
         let build = Build::at(main.join("build"));
         match self.alone {
             Some(Alone::Project { folder }) => {
-                let refused = |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
                 let set_up = RustProject::at(&folder, &System::default())
                     .map_err(|e| refused(&e))?
                     .set_up(&build)
@@ -224,7 +305,8 @@ impl Command for SettingsArgs {
                 });
             }
             Some(Alone::Acts { folder }) => {
-                let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
                 let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
                 for program in acts.programs() {
                     program.ready(&folder).map_err(|e| refused(&e))?;
@@ -232,7 +314,8 @@ impl Command for SettingsArgs {
                 return Ok(ExitCode::SUCCESS);
             }
             Some(Alone::Web { folder }) => {
-                let refused = |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
+                let refused =
+                    |e: &dyn Error| Refusal::new(format!("co settings web: {e}"));
                 WebPage::read(&folder).map_err(|e| refused(&e))?;
                 match sample::compared(&folder).map_err(|e| refused(&e))? {
                     0 => ctx
@@ -247,12 +330,12 @@ impl Command for SettingsArgs {
             Some(Alone::Check { .. } | Alone::Lay { .. }) | None => {}
         }
         for setting in Setting::ALL {
-            setting
-                .read(&build)
-                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
-            let unsaid = setting
-                .unsaid(&build)
-                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            setting.read(&build).map_err(|e| {
+                Refusal::new(format!("co settings: build/{setting}: {e}"))
+            })?;
+            let unsaid = setting.unsaid(&build).map_err(|e| {
+                Refusal::new(format!("co settings: build/{setting}: {e}"))
+            })?;
             for switch in unsaid {
                 writeln!(
                     io::stderr(),
@@ -262,9 +345,15 @@ impl Command for SettingsArgs {
             }
             let waiting = build
                 .waiting(setting.file(), SettingsReader::here())
-                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+                .map_err(|e| {
+                    Refusal::new(format!("co settings: build/{setting}: {e}"))
+                })?;
             for key in waiting.passed {
-                writeln!(io::stderr(), "co settings: build/{setting}: passed over {key}").ok();
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting}: passed over {key}"
+                )
+                .ok();
             }
             for key in waiting.over {
                 writeln!(
@@ -277,7 +366,8 @@ impl Command for SettingsArgs {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
         }
-        let refused = |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
+        let refused =
+            |e: &dyn Error| Refusal::new(format!("co settings: build/company.toml: {e}"));
         let approvals = Config::load(&build).map_err(|e| refused(&e))?.approvals;
         SecretValue::none_in(claude_env(), &approvals).map_err(|e| refused(&e))?;
         Ok(ExitCode::SUCCESS)
@@ -291,8 +381,13 @@ struct SecretValue(String);
 
 impl SecretValue {
     /// Refuses the first variable of `env` with such a value.
-    fn none_in(env: &BTreeMap<String, String>, approvals: &Approvals) -> Result<(), SecretValue> {
-        let secret = env.iter().find(|(_, value)| approvals.note_secret(value).is_some());
+    fn none_in(
+        env: &BTreeMap<String, String>,
+        approvals: &Approvals,
+    ) -> Result<(), SecretValue> {
+        let secret = env
+            .iter()
+            .find(|(_, value)| approvals.note_secret(value).is_some());
         secret.map_or(Ok(()), |(name, _)| Err(SecretValue(name.clone())))
     }
 }
@@ -502,7 +597,9 @@ impl Setting {
             | Setting::Slack
             | Setting::Times
             | Setting::Triggers => Read::AtEachUse,
-            Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => Read::AsItRuns,
+            Setting::Approvals | Setting::Limits | Setting::Routing | Setting::Runs => {
+                Read::AsItRuns
+            }
             Setting::Acts
             | Setting::Alerts
             | Setting::App
@@ -553,9 +650,12 @@ impl Setting {
         if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
             return Ok(Vec::new());
         }
-        let said: BTreeMap<String, IgnoredAny> = toml::from_str(&build.text(self.file())?)?;
+        let said: BTreeMap<String, IgnoredAny> =
+            toml::from_str(&build.text(self.file())?)?;
         let switches = self.switches().iter().copied();
-        Ok(switches.filter(|switch| !said.contains_key(*switch)).collect())
+        Ok(switches
+            .filter(|switch| !said.contains_key(*switch))
+            .collect())
     }
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.

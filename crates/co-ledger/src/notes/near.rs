@@ -1,13 +1,21 @@
 //! The shown notes by what they say: those a member's roles may see, those nearest to a text, and the topics they answer to.
 
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::{
+    cmp::Reverse,
+    collections::BTreeMap,
+};
 
 use co_core::HookRoom;
 
 use crate::terms::Terms;
 
-use super::{AnyOf, Note, Notes, Source, Standing};
+use super::{
+    AnyOf,
+    Note,
+    Notes,
+    Source,
+    Standing,
+};
 
 /// A shown note that shares words with a text.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,11 +37,14 @@ impl<'q> Ids<'q> {
         let id = |word: &'q str| {
             let word = word.trim_matches(|c: char| !c.is_alphanumeric());
             let (kind, number) = word.split_once('-')?;
-            let lettered = kind.len() == 1 && kind.chars().all(|c| c.is_ascii_alphabetic());
-            let numbered = !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
+            let lettered =
+                kind.len() == 1 && kind.chars().all(|c| c.is_ascii_alphabetic());
+            let numbered =
+                !number.is_empty() && number.chars().all(|c| c.is_ascii_digit());
             (lettered && numbered).then_some(word)
         };
-        let ids: Vec<&str> = question.split_whitespace().map(id).collect::<Option<_>>()?;
+        let ids: Vec<&str> =
+            question.split_whitespace().map(id).collect::<Option<_>>()?;
         (!ids.is_empty()).then_some(Ids(ids))
     }
 
@@ -41,7 +52,10 @@ impl<'q> Ids<'q> {
     fn name(&self, standing: &Standing) -> bool {
         let note = &standing.note;
         let own = [note.id.to_string(), standing.searched()];
-        let mut texts = own.iter().map(String::as_str).chain(note.form.source.texts());
+        let mut texts = own
+            .iter()
+            .map(String::as_str)
+            .chain(note.form.source.texts());
         let source = match &note.form.source {
             Source::Decision { id } => Some(id.to_string()),
             _ => None,
@@ -60,7 +74,11 @@ impl Standing {
         let text = self.note.form.text.to_string();
         let mut parts = vec![text.as_str()];
         if let Some(event) = self.event() {
-            let words = event.has.iter().chain(&event.command).flat_map(AnyOf::forms);
+            let words = event
+                .has
+                .iter()
+                .chain(&event.command)
+                .flat_map(AnyOf::forms);
             parts.extend(words.map(String::as_str));
         }
         if let Some(topic) = self.topic() {
@@ -74,14 +92,20 @@ impl Note {
     /// Its places: the repositories it is about, or for one that holds everywhere the place its writer worked in.
     pub fn places(&self) -> impl Iterator<Item = &str> {
         let form = &self.form;
-        let learned = form.learned_in.iter().filter(|_| form.repositories.is_empty());
+        let learned = form
+            .learned_in
+            .iter()
+            .filter(|_| form.repositories.is_empty());
         form.repositories.iter().chain(learned).map(String::as_str)
     }
 
     /// Whether a member holding `roles` sees it: a note that names no role is everybody's.
     pub fn is_for<'r>(&self, roles: impl IntoIterator<Item = &'r str>) -> bool {
         let named = &self.form.roles;
-        named.is_empty() || roles.into_iter().any(|role| named.iter().any(|name| name == role))
+        named.is_empty()
+            || roles
+                .into_iter()
+                .any(|role| named.iter().any(|name| name == role))
     }
 }
 
@@ -153,7 +177,11 @@ impl Topics {
     /// left out and counted at the end.
     pub fn within(&self, mut room: HookRoom) -> String {
         let more = |left: usize| format!(", and {left} more");
-        let mut topics: Vec<(&str, usize)> = self.0.iter().map(|(topic, &notes)| (topic.as_str(), notes)).collect();
+        let mut topics: Vec<(&str, usize)> = self
+            .0
+            .iter()
+            .map(|(topic, &notes)| (topic.as_str(), notes))
+            .collect();
         room.take(&more(topics.len()));
         topics.sort_by_key(|&(_, notes)| Reverse(notes));
         let mut kept: Vec<&str> = topics

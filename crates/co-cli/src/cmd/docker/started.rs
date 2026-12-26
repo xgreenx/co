@@ -1,21 +1,46 @@
 //! The real docker with a member's words, in co's own place.
 
-use std::env;
-use std::os::unix::process::CommandExt as _;
-use std::process::{self, Command};
-use std::time::Duration;
+use std::{
+    env,
+    os::unix::process::CommandExt as _,
+    process::{
+        self,
+        Command,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::ask;
-use co_core::{CommandRunner as _, Done, Env, Refusal, System};
-use co_docker::{DockerRules, DockerWords, Ground, Holder, LookRoute, RunOptions, Starter};
+use co_core::{
+    CommandRunner as _,
+    Done,
+    Env,
+    Refusal,
+    System,
+    daemon::ask,
+};
+use co_docker::{
+    DockerRules,
+    DockerWords,
+    Ground,
+    Holder,
+    LookRoute,
+    RunOptions,
+    Starter,
+};
 use co_run::PastBuilds as _;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
 
 use super::LOOK;
-use crate::Company;
-use crate::cmd::hook::shelltoml::ShellToml;
-use crate::cmd::roles::CHECKOUT;
+use crate::{
+    Company,
+    cmd::{
+        hook::shelltoml::ShellToml,
+        roles::CHECKOUT,
+    },
+};
 
 /// How long docker may take to print its help, which asks no machine: only a docker that hangs takes so long, however busy
 /// the machine is.
@@ -55,12 +80,18 @@ impl Started<'_, '_> {
     fn container(&self, env: &Env) -> Result<DockerWords, Refusal> {
         let build = self.company.build();
         if let Some(rules) = DockerRules::of(build)? {
-            let help = co_core::Command::new(["docker", "run", "--help"].map(str::to_owned), HELP).env(env.clone());
+            let help = co_core::Command::new(
+                ["docker", "run", "--help"].map(str::to_owned),
+                HELP,
+            )
+            .env(env.clone());
             let help = System::default()
                 .run(&help)
                 .and_then(Done::checked)
                 .map_err(Refusal::of)?;
-            let folder = env::current_dir().map_err(|error| Refusal::new(format!("the folder you are in: {error}")))?;
+            let folder = env::current_dir().map_err(|error| {
+                Refusal::new(format!("the folder you are in: {error}"))
+            })?;
             let ground = Ground {
                 rules: &rules,
                 home: self.company.home()?.path(),
@@ -93,7 +124,11 @@ impl Started<'_, '_> {
         Ok(Some(Starter {
             task,
             member,
-            start: format!("{}-{}", self.company.now().strftime("%H%M%S"), process::id()),
+            start: format!(
+                "{}-{}",
+                self.company.now().strftime("%H%M%S"),
+                process::id()
+            ),
         }))
     }
 
@@ -101,11 +136,18 @@ impl Started<'_, '_> {
     /// hold, or while the daemon does not say.
     fn held(&self, member: &str) -> Option<String> {
         let stands = ask::<LookRoute>(self.company.daemon().ok()?, &(), LOOK).ok()?;
-        let holds = stands.holds.into_iter().filter_map(|hold| match hold.holder {
-            Holder::Member { name, task } if name.as_str() == member => Some((hold.until, task)),
-            _ => None,
-        });
-        holds.max_by_key(|(until, _)| *until).map(|(_, task)| task.to_string())
+        let holds = stands
+            .holds
+            .into_iter()
+            .filter_map(|hold| match hold.holder {
+                Holder::Member { name, task } if name.as_str() == member => {
+                    Some((hold.until, task))
+                }
+                _ => None,
+            });
+        holds
+            .max_by_key(|(until, _)| *until)
+            .map(|(_, task)| task.to_string())
     }
 }
 
@@ -115,16 +157,24 @@ struct Taker<'m>(&'m str);
 impl Taker<'_> {
     /// The open task of the row it took last and has not ended; none where it has none.
     fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
-        let unread = |error: &dyn std::error::Error| Refusal::new(format!("whose test a container is: {error}"));
+        let unread = |error: &dyn std::error::Error| {
+            Refusal::new(format!("whose test a container is: {error}"))
+        };
         let tasks = store.tasks().map_err(|error| unread(&error))?;
         let mut last = None;
         for task in tasks.iter().filter(|task| task.open()) {
             if !task.row_takes.values().any(|take| take.name == self.0) {
                 continue;
             }
-            let rows = store.plan(&task.id).map_err(|error| unread(&error))?.unfinished();
+            let rows = store
+                .plan(&task.id)
+                .map_err(|error| unread(&error))?
+                .unfinished();
             let taken = rows.iter().filter_map(|row| row.taken_in(&task.row_takes));
-            let at = taken.filter(|take| take.name == self.0).map(|take| take.at).max();
+            let at = taken
+                .filter(|take| take.name == self.0)
+                .map(|take| take.at)
+                .max();
             last = last.max(at.map(|at| (at, task.id.clone())));
         }
         Ok(last.map(|(_, task)| task))

@@ -2,23 +2,55 @@
 //! unfinished row left. The managers hear of each once, with the command that mends it, and again only once the lack was
 //! mended and came back.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{FileStamp, MANAGER, TEAM_LEAD};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_store::roster::Roster;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Step, Task, TaskFile, Tasks as _};
+use co_core::{
+    FileStamp,
+    MANAGER,
+    TEAM_LEAD,
+};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    record::Wake,
+    room::{
+        Part,
+        Room,
+    },
+};
+use co_store::{
+    roster::Roster,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Step,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::news::CountNews;
-use crate::duty::{Duty, News, PassError, Tell};
+use crate::duty::{
+    Duty,
+    News,
+    PassError,
+    Tell,
+    news::CountNews,
+};
 
 /// How long the duty sleeps when the store says nothing: a change it missed is told after a day at most.
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -52,7 +84,10 @@ impl Leadless {
     /// What `task` lacks; nothing for one at its intake or triage, which the managers lead, or one on pause.
     fn lacks(&self, task: &Task, roster: &Roster) -> Result<BTreeSet<Lack>, StoreError> {
         let mut lacks = BTreeSet::new();
-        if !task.open() || task.paused.is_some() || matches!(task.step(), Step::Intake | Step::Triage) {
+        if !task.open()
+            || task.paused.is_some()
+            || matches!(task.step(), Step::Intake | Step::Triage)
+        {
             return Ok(lacks);
         }
         if task.standing_lead(roster).is_none() {
@@ -100,7 +135,9 @@ impl Duty for Leadless {
     type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let count = |room: &Room, _: &Mailroom| [Part::Store, Part::Staff].map(|part| room.moves(part));
+        let count = |room: &Room, _: &Mailroom| {
+            [Part::Store, Part::Staff].map(|part| room.moves(part))
+        };
         Ok(Some(Box::new(Changes {
             store: Arc::clone(&self.store),
             moves: Box::new(CountNews::since(None, &self.room, count)),
@@ -108,7 +145,11 @@ impl Duty for Leadless {
         })))
     }
 
-    fn pass(&mut self, told: &mut LeadlessTold, _: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut LeadlessTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let tasks = self.store.tasks()?.tasks;
         let roster = self.store.roster()?;
         let mut now = BTreeMap::new();
@@ -167,8 +208,13 @@ struct Changes {
 impl Changes {
     fn look(&self) -> Result<Seen, PassError> {
         let stands = |task: &Arc<Task>| {
-            let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
-            let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+            let path = self
+                .store
+                .root()
+                .join(&task.id)
+                .join(TaskFile::Plan.to_string());
+            let stamp =
+                FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
             let members = task
                 .members
                 .iter()
@@ -189,7 +235,11 @@ impl Changes {
                 .filter(|task| task.open())
                 .map(stands)
                 .collect::<Result<_, StoreError>>()?,
-            staff: roster.members().iter().map(|member| member.session.clone()).collect(),
+            staff: roster
+                .members()
+                .iter()
+                .map(|member| member.session.clone())
+                .collect(),
         })
     }
 }

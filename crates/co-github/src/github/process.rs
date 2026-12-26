@@ -1,13 +1,22 @@
 //! A `gh` or `git` run through co-core's runner, its output read as text and its failure named by its command line.
 
-use std::iter;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    iter,
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, System};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    System,
+};
 
-use crate::github::error::GitHubError;
-use crate::github::login_file::LoginFile as _;
+use crate::github::{
+    error::GitHubError,
+    login_file::LoginFile as _,
+};
 
 /// How long one `gh` or `git` call may take.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(20);

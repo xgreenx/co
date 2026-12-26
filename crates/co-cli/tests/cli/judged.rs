@@ -1,9 +1,14 @@
 //! What `co hook write` answers to a call: a build past the queue, a note in a closed folder, and a check that crashes.
 
-use std::error::Error;
-use std::fs;
+use std::{
+    error::Error,
+    fs,
+};
 
-use co_cli::cmd::hook::write::{CRASHED, LINE};
+use co_cli::cmd::hook::write::{
+    CRASHED,
+    LINE,
+};
 use co_core::Clock;
 use co_fixtures::tasks::TaskFolder;
 use jiff::Timestamp;
@@ -52,7 +57,11 @@ impl Desk {
     }
 
     /// What the hook answers to the call of `tool` with the command `line`.
-    fn answer_to(&self, tool: &str, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+    fn answer_to(
+        &self,
+        tool: &str,
+        line: &str,
+    ) -> Result<Option<Decision>, Box<dyn Error>> {
         let line = serde_json::to_string(line)?;
         let input = format!(
             r#"{{"session_id":"5f1c-a7","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"{tool}","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
@@ -61,7 +70,9 @@ impl Desk {
         if out.is_empty() {
             return Ok(None);
         }
-        Ok(Some(serde_json::from_slice::<Answer>(&out)?.hook_specific_output))
+        Ok(Some(
+            serde_json::from_slice::<Answer>(&out)?.hook_specific_output,
+        ))
     }
 }
 
@@ -92,7 +103,8 @@ fn a_line_that_writes_a_note_is_refused() -> Outcome {
         ..Decision::default()
     };
     for tool in ["Bash", "Monitor"] {
-        let note = desk.answer_to(tool, "echo a > ~/.claude/projects/-tmp-repo/memory/a.md")?;
+        let note =
+            desk.answer_to(tool, "echo a > ~/.claude/projects/-tmp-repo/memory/a.md")?;
         assert_eq!(note.as_ref(), Some(&refused), "{tool}");
         assert_eq!(
             desk.answer_to(tool, "docker run -d postgres:18 > a.md")?,
@@ -121,7 +133,10 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
             r#"{{"hook_event_name":"PreToolUse","cwd":"/work","tool_name":"Bash","tool_input":{{"command":"{line}"}}}}"#
         )
     };
-    let by_broken = |line: &str| desk.member().hook_by(desk.build.path(), &input(line), Broken);
+    let by_broken = |line: &str| {
+        desk.member()
+            .hook_by(desk.build.path(), &input(line), Broken)
+    };
     let answer = serde_json::from_slice::<Answer>(&by_broken("ls"))?.hook_specific_output;
     let refused = Decision {
         hook_event_name: "PreToolUse".to_owned(),
@@ -137,7 +152,8 @@ fn a_command_whose_check_crashes_is_refused() -> Outcome {
 
 /// Breaks: read the line's first command alone; leave a `$(…)` in quotes unread; judge a session that is no member's; let a list that does not read refuse.
 #[test]
-fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it() -> Outcome {
+fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_queues_it()
+-> Outcome {
     let mut desk = Desk::open("")?;
     let lanes = desk.build.path().join("lanes.toml");
     let settings = "programs = [\"cargo test\", \"cargo fmt\", \"pnpm test\", \"pnpm -C ts test\", \
@@ -171,7 +187,10 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         ("echo \"$(which cargo) of today\"; cargo test", "cargo test"),
         ("out=\"$(cargo test 2>&1)\"", "cargo test"),
         ("python3 - <<'END'\nprint(1)\nEND\ncargo test", "cargo test"),
-        ("echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"", "cargo test"),
+        (
+            "echo \"$(cat <<'END'\nnotes\nEND\ncargo test)\"",
+            "cargo test",
+        ),
         ("echo \"$(cd engine; cargo test)\"", "cargo test"),
         ("cargo test engine > log 2>&1", "cargo test engine"),
         ("cargo test >log engine", "cargo test engine"),
@@ -187,15 +206,27 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
             "cargo build -p engine '--example=turns'",
         ),
         ("cargo run", "cargo build"),
-        ("cargo run -p engine -- --example turns", "cargo build -p engine"),
+        (
+            "cargo run -p engine -- --example turns",
+            "cargo build -p engine",
+        ),
         (
             "cd engine && cargo +nightly run --release -p engine -- serve 'a shop'",
             "cargo build --release -p engine",
         ),
-        ("cargo r --bin engine serve --port 1 > log", "cargo build --bin engine"),
+        (
+            "cargo r --bin engine serve --port 1 > log",
+            "cargo build --bin engine",
+        ),
     ] {
-        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
-        assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
+        let decision = desk
+            .answer(line)?
+            .ok_or_else(|| format!("{line}: a refusal"))?;
+        assert_eq!(
+            decision.permission_decision.as_deref(),
+            Some("deny"),
+            "{line}"
+        );
         let why = decision.permission_decision_reason.ok_or("a reason")?;
         assert!(
             why.contains(&format!("`co run add --task <task> -- {queued}`")),
@@ -225,7 +256,9 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
         why.ends_with("Where you need no program, `cargo check` there is quicker."),
         "{why}"
     );
-    let set = desk.answer("CI=1 SIZE='a b' cargo test")?.ok_or("a refusal")?;
+    let set = desk
+        .answer("CI=1 SIZE='a b' cargo test")?
+        .ok_or("a refusal")?;
     let why = set.permission_decision_reason.ok_or("a reason")?;
     assert!(
         why.contains("`CI=1 SIZE='a b' co run add --task <task> -- cargo test`"),
@@ -247,7 +280,11 @@ fn a_build_that_a_member_starts_past_the_queue_is_refused_with_the_line_that_que
     assert_eq!(desk.answer("cargo test")?, None, "no member's session");
     desk.session = "local_developer";
     fs::write(&lanes, "programs = 1\n")?;
-    assert_eq!(desk.answer("cargo test")?, None, "a list that does not read");
+    assert_eq!(
+        desk.answer("cargo test")?,
+        None,
+        "a list that does not read"
+    );
     Ok(())
 }
 
@@ -277,7 +314,10 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
     for (line, script) in [
         ("cd ~/engine && ./check.sh engine", "./check.sh"),
         ("bash -eu ~/engine/check.sh", "~/engine/check.sh"),
-        ("timeout 60 zsh -f ~/engine/check.sh | tail -3", "~/engine/check.sh"),
+        (
+            "timeout 60 zsh -f ~/engine/check.sh | tail -3",
+            "~/engine/check.sh",
+        ),
         ("cd ~/engine; . ./check.sh", "./check.sh"),
         ("out=\"$(sh ~/engine/check.sh)\"", "~/engine/check.sh"),
         ("bash -c 'cd ~/engine; sh check.sh'", "check.sh"),
@@ -299,15 +339,23 @@ fn a_script_that_builds_is_refused_with_the_build_it_starts() -> Outcome {
             "~/engine/new.sh",
         ),
     ] {
-        let decision = desk.answer(line)?.ok_or_else(|| format!("{line}: a refusal"))?;
-        assert_eq!(decision.permission_decision.as_deref(), Some("deny"), "{line}");
+        let decision = desk
+            .answer(line)?
+            .ok_or_else(|| format!("{line}: a refusal"))?;
+        assert_eq!(
+            decision.permission_decision.as_deref(),
+            Some("deny"),
+            "{line}"
+        );
         let why = decision.permission_decision_reason.ok_or("a reason")?;
         assert!(
             why.contains(&format!("`{script}` starts `cargo test $@`")),
             "{line}: {why}"
         );
         assert!(
-            why.ends_with("A step that builds nothing runs by its own command, as `cargo fmt` does."),
+            why.ends_with(
+                "A step that builds nothing runs by its own command, as `cargo fmt` does."
+            ),
             "{line}: {why}"
         );
     }

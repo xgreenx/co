@@ -2,7 +2,11 @@
 
 use std::num::NonZeroU8;
 
-use co_core::{Build, ConfigError, ForWhom};
+use co_core::{
+    Build,
+    ConfigError,
+    ForWhom,
+};
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -43,10 +47,18 @@ impl TryFrom<Written> for FreshReviews {
     type Error = LatestFirst;
 
     fn try_from(written: Written) -> Result<FreshReviews, LatestFirst> {
-        let Written { members, after, latest } = written;
+        let Written {
+            members,
+            after,
+            latest,
+        } = written;
         match latest < after {
             true => Err(LatestFirst { after, latest }),
-            false => Ok(FreshReviews { members, after, latest }),
+            false => Ok(FreshReviews {
+                members,
+                after,
+                latest,
+            }),
         }
     }
 }

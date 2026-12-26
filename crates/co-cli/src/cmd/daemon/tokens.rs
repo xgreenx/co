@@ -2,10 +2,30 @@
 
 use std::sync::Arc;
 
-use co_command::ghapp::handed::{ForgetRoute, Handed, Refused, TokenRoute, Wanted};
-use co_command::ghapp::{Mint, Scope};
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Account, Acts, Build, Refusal, Repo};
+use co_command::ghapp::{
+    Mint,
+    Scope,
+    handed::{
+        ForgetRoute,
+        Handed,
+        Refused,
+        TokenRoute,
+        Wanted,
+    },
+};
+use co_core::{
+    Account,
+    Acts,
+    Build,
+    Refusal,
+    Repo,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
@@ -54,9 +74,16 @@ impl Handler for Tokens {
         &[TokenRoute::NAME, ForgetRoute::NAME]
     }
 
-    fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>> {
         match route {
-            ForgetRoute::NAME => ForgetRoute::reply(ask, |refused| self.forget(caller, &refused)),
+            ForgetRoute::NAME => {
+                ForgetRoute::reply(ask, |refused| self.forget(caller, &refused))
+            }
             _ => TokenRoute::reply(ask, |wanted| self.token(caller, &wanted)),
         }
     }

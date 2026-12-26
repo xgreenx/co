@@ -1,17 +1,42 @@
 //! The releases that rows wait for: which are asked of GitHub, and what the log says of one that is out.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::{ReleaseRef, StaffLimits, WATCHER};
-use co_fixtures::github::{Asked, FakeGitHub};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{TaskFolder, session};
-use co_store::store::Store;
-use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Need, What};
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::published::Releases;
+use co_core::{
+    ReleaseRef,
+    StaffLimits,
+    WATCHER,
+};
+use co_fixtures::{
+    github::{
+        Asked,
+        FakeGitHub,
+    },
+    settings::settings,
+    tasks::{
+        TaskFolder,
+        session,
+    },
+};
+use co_store::{
+    Need,
+    What,
+    store::Store,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    published::Releases,
+};
 
 use crate::duties;
 
@@ -72,9 +97,19 @@ impl Desk {
     /// One pass, which tells nobody; the releases that the task's log has as out then.
     fn pass(&mut self) -> Vec<ReleaseRef> {
         let tells = self.tells();
-        assert!(tells.is_empty(), "the duty of the rows that waited tells: {tells:?}");
-        let task = Store::folder(self.tasks.root()).load(TASK).expect("the task");
-        assert!(task.events.iter().skip(1).all(|event| event.session == WATCHER));
+        assert!(
+            tells.is_empty(),
+            "the duty of the rows that waited tells: {tells:?}"
+        );
+        let task = Store::folder(self.tasks.root())
+            .load(TASK)
+            .expect("the task");
+        assert!(
+            task.events
+                .iter()
+                .skip(1)
+                .all(|event| event.session == WATCHER)
+        );
         task.published.into_iter().collect()
     }
 }
@@ -105,8 +140,8 @@ fn an_ask_parked_until_a_release_no_row_names_comes_back_once_it_is_out_or_hidde
     };
     let mut desk = Desk::open(&[], github);
     let secret = "https://github.com/ada/secret/releases/tag/v1";
-    let [out, _, hidden] =
-        [("M-200101", OUT), ("M-200102", DRAFT), ("M-200103", secret)].map(|(id, need)| desk.company.parks(id, need));
+    let [out, _, hidden] = [("M-200101", OUT), ("M-200102", DRAFT), ("M-200103", secret)]
+        .map(|(id, need)| desk.company.parks(id, need));
     assert_eq!(desk.company.queue(), []);
     assert_eq!(desk.pass(), [], "no task records it");
     assert_eq!(desk.company.queue(), [out, hidden]);
@@ -135,7 +170,9 @@ fn a_lead_hears_once_of_a_release_whose_repository_github_hides() {
     let told = desk.tells();
     let [
         Tell {
-            text, notice: false, ..
+            text,
+            notice: false,
+            ..
         },
     ] = &told[..]
     else {

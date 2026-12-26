@@ -1,27 +1,65 @@
 //! Members whose memory still holds work that is over, a row they ended or as many reviews as the company says: each
 //! begins an empty conversation before it takes something new.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, Body, Event, ForWhom, Left, MANAGER, PullRequestRef, Subject, TEAM_LEAD};
-use co_messages::messages::left_open::LeftOpen;
-use co_messages::messages::record::MessageId;
-use co_store::raised::TellsQuestions;
-use co_store::roster::Roster;
-use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, Tasks as _};
+use co_core::{
+    At,
+    Body,
+    Event,
+    ForWhom,
+    Left,
+    MANAGER,
+    PullRequestRef,
+    Subject,
+    TEAM_LEAD,
+    daemon::Route,
+};
+use co_messages::messages::{
+    left_open::LeftOpen,
+    record::MessageId,
+};
+use co_store::{
+    raised::TellsQuestions,
+    roster::Roster,
+    store::{
+        ReadStore,
+        StoreError,
+    },
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError, Named as _};
-use crate::fresh_reviews::FreshReviews;
-use crate::holds::TellsStages;
-use crate::last_row::{Board, Crew, Open};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+        Named as _,
+    },
+    fresh_reviews::FreshReviews,
+    holds::TellsStages,
+    last_row::{
+        Board,
+        Crew,
+        Open,
+    },
+};
 
 /// A row that a member finished or let go of. One that its lead gave up is not the lead's own work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,9 +99,13 @@ impl EndedRow {
     fn begun(task: &Task, event: &Event, left: &Left) -> bool {
         let before = task.events.iter().rev().skip_while(|one| one.at > event.at);
         let own = before.filter(|one| one.session == event.session);
-        let since = own.take_while(|one| !matches!(&one.body, Body::Taken(taken) if taken.row == left.row));
+        let since = own.take_while(
+            |one| !matches!(&one.body, Body::Taken(taken) if taken.row == left.row),
+        );
         let named = |one: &Event| match &one.body {
-            Body::PrRow(named) => named.row == left.row || named.beside.contains(&left.row),
+            Body::PrRow(named) => {
+                named.row == left.row || named.beside.contains(&left.row)
+            }
             _ => false,
         };
         left.branch.is_some() || since.into_iter().any(named)
@@ -104,8 +146,12 @@ impl fmt::Display for Over {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Over::Row(ended) => write!(f, "ended {ended}"),
-            Over::Reviews(Reviewed { requests: 1, .. }) => f.write_str("reviewed a request"),
-            Over::Reviews(Reviewed { requests, .. }) => write!(f, "reviewed {requests} requests"),
+            Over::Reviews(Reviewed { requests: 1, .. }) => {
+                f.write_str("reviewed a request")
+            }
+            Over::Reviews(Reviewed { requests, .. }) => {
+                write!(f, "reviewed {requests} requests")
+            }
         }
     }
 }
@@ -136,10 +182,15 @@ impl<'t> Judged<'t> {
     /// What they come to by `rule`. One that goes into another round is still in work, so its member keeps its memory for
     /// it, up to the latest number.
     fn over(&self, rule: &FreshReviews) -> Option<Over> {
-        let [after, latest] = [rule.after, rule.latest].map(|number| usize::from(number.get()));
+        let [after, latest] =
+            [rule.after, rule.latest].map(|number| usize::from(number.get()));
         let requests = self.0.len();
         let full = requests >= latest;
-        let again = || self.0.iter().any(|(pr, (task, last))| Judged::again(task, pr, last));
+        let again = || {
+            self.0
+                .iter()
+                .any(|(pr, (task, last))| Judged::again(task, pr, last))
+        };
         if requests < after || (!full && again()) {
             return None;
         }
@@ -316,20 +367,36 @@ impl FreshStart<'_> {
             let named = served.serves(&member.name, &member.role);
             named && ![MANAGER, TEAM_LEAD].contains(&member.role.as_str())
         });
-        let since =
-            members.filter_map(|member| Some((member.session.as_str(), roster.running.get(&member.session)?.since)));
+        let since = members.filter_map(|member| {
+            Some((
+                member.session.as_str(),
+                roster.running.get(&member.session)?.since,
+            ))
+        });
         since.collect()
     }
 
     /// Goes through what each of them wrote to `tasks` since its conversation began.
-    fn wrote<'t>(&self, tasks: &'t [Arc<Task>], mut each: impl FnMut(&'t Task, &'t Event)) {
+    fn wrote<'t>(
+        &self,
+        tasks: &'t [Arc<Task>],
+        mut each: impl FnMut(&'t Task, &'t Event),
+    ) {
         let since = self.since();
         let Some(oldest) = since.values().min() else {
             return;
         };
         for task in tasks {
-            for event in task.events.iter().rev().take_while(|event| event.at > *oldest) {
-                if since.get(event.session.as_str()).is_some_and(|since| event.at > *since) {
+            for event in task
+                .events
+                .iter()
+                .rev()
+                .take_while(|event| event.at > *oldest)
+            {
+                if since
+                    .get(event.session.as_str())
+                    .is_some_and(|since| event.at > *since)
+                {
                     each(task, event);
                 }
             }
@@ -363,7 +430,9 @@ impl FreshStart<'_> {
     /// Those whose conversation is over, by session, and by what: the row they ended last, or enough reviews.
     fn over(&self, store: &ReadStore) -> Result<BTreeMap<String, Over>, StoreError> {
         let rows = self.ended(store)?.into_iter();
-        let mut over: BTreeMap<String, Over> = rows.map(|(session, ended)| (session, Over::Row(ended))).collect();
+        let mut over: BTreeMap<String, Over> = rows
+            .map(|(session, ended)| (session, Over::Row(ended)))
+            .collect();
         let Some(rule) = self.reviews else {
             return Ok(over);
         };
@@ -398,7 +467,9 @@ impl FreshStart<'_> {
     ) -> Result<BTreeMap<String, EndedRow>, CompanyError> {
         let ended = self.ended(store)?.into_iter();
         let ended = ended.filter(|(session, _)| one.is_none_or(|one| one == session));
-        let over = ended.map(|(session, row)| (session, Over::Row(row))).collect();
+        let over = ended
+            .map(|(session, row)| (session, Over::Row(row)))
+            .collect();
         let unneeded = self.unneeded(store, over, tells, allowance)?.into_iter();
         let rows = unneeded.filter_map(|(session, (over, _))| match over {
             Over::Row(row) => Some((session, row)),
@@ -451,7 +522,11 @@ impl FreshStart<'_> {
         let told = tells.questions.named_in(store, open.tasks())?;
         let wrote = |session: &str, ended: At| {
             let last = open.tasks().iter().filter_map(|task| {
-                let since = task.events.iter().rev().take_while(|event| event.at > ended);
+                let since = task
+                    .events
+                    .iter()
+                    .rev()
+                    .take_while(|event| event.at > ended);
                 since
                     .map(|event| (event.at, &event.session))
                     .find(|(_, by)| *by == session)
@@ -462,10 +537,12 @@ impl FreshStart<'_> {
             .into_iter()
             .map(|(session, over)| (wrote(&session, over.at()), session, over))
             .collect();
-        let board = Board::of(Crew::of(roster, allowance).past_hold(), open, plan, &told)?;
+        let board =
+            Board::of(Crew::of(roster, allowance).past_hold(), open, plan, &told)?;
         let board = board.told(tells.stages.stages());
         let unneeded = over.into_iter().filter_map(|(wrote, session, over)| {
-            let keeps = self.keeps_memory(&board, &session, matches!(over, Over::Reviews(_)));
+            let keeps =
+                self.keeps_memory(&board, &session, matches!(over, Over::Reviews(_)));
             (!keeps).then_some((session, (over, wrote)))
         });
         Ok(unneeded.collect())
@@ -473,8 +550,17 @@ impl FreshStart<'_> {
 
     /// Whether `session`, whose conversation ended by reviews (`by_reviews`) or an ended row, still writes a row on
     /// `board` (without the owner's hold) that its memory is needed for, or is not running on the roster.
-    pub(crate) fn keeps_memory(&self, board: &Board<'_>, session: &str, by_reviews: bool) -> bool {
-        let Some((member, running)) = self.roster.by_session(session).zip(self.roster.running.get(session)) else {
+    pub(crate) fn keeps_memory(
+        &self,
+        board: &Board<'_>,
+        session: &str,
+        by_reviews: bool,
+    ) -> bool {
+        let Some((member, running)) = self
+            .roster
+            .by_session(session)
+            .zip(self.roster.running.get(session))
+        else {
             return true;
         };
         board.to_start(member).iter().any(|row| {
@@ -499,11 +585,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
     /// The members whose memory nothing needs any more, as [`FreshStart::due`] finds them;
     /// `work` holds the members' folders.
-    pub fn due_fresh(&self, roster: &Roster, work: &Path) -> Result<BTreeMap<String, Due>, CompanyError> {
+    pub fn due_fresh(
+        &self,
+        roster: &Roster,
+        work: &Path,
+    ) -> Result<BTreeMap<String, Due>, CompanyError> {
         let allowance = self.config.routing.allowance;
         let reviews = FreshReviews::of(self.build)?;
-        self.fresh_start(roster, reviews.as_ref())
-            .due(self.store.as_ref(), self.tells(), allowance, work)
+        self.fresh_start(roster, reviews.as_ref()).due(
+            self.store.as_ref(),
+            self.tells(),
+            allowance,
+            work,
+        )
     }
 
     fn tells(&self) -> Tells<'_> {
@@ -513,7 +607,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    pub(crate) fn fresh_start<'a>(&'a self, roster: &'a Roster, reviews: Option<&'a FreshReviews>) -> FreshStart<'a> {
+    pub(crate) fn fresh_start<'a>(
+        &'a self,
+        roster: &'a Roster,
+        reviews: Option<&'a FreshReviews>,
+    ) -> FreshStart<'a> {
         FreshStart {
             served: &self.config.routing.fresh_start,
             roster,

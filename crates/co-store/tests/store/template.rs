@@ -1,11 +1,17 @@
 //! A template's names filled in, strictly or as far as the values go.
 
-use co_store::{Template, TemplateError};
+use co_store::{
+    Template,
+    TemplateError,
+};
 
 #[test]
 fn safe_substitute_keeps_what_it_cannot_fill() {
     let text = Template("$a ${b} $$ $c $1 $( ${d");
-    assert_eq!(text.safe_substitute(&[("a", "1"), ("b", "2")]), "1 2 $ $c $1 $( ${d");
+    assert_eq!(
+        text.safe_substitute(&[("a", "1"), ("b", "2")]),
+        "1 2 $ $c $1 $( ${d"
+    );
 }
 
 #[test]

@@ -1,6 +1,10 @@
 //! The lines of the duties, the commands and the start of `co`.
 
-use super::{Grows, Line, What};
+use super::{
+    Grows,
+    Line,
+    What,
+};
 
 /// The line of `piece`.
 #[track_caller]
@@ -400,7 +404,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "callers-index",
         "it asks for the runs of a workflow, which the tests' company has none of",
     ),
-    ("company-checks", "it starts the programs that the settings name"),
+    (
+        "company-checks",
+        "it starts the programs that the settings name",
+    ),
     ("conflicts", "git tries each merge in a clone"),
     ("costs", "it reads the hours that a version served"),
     ("daily", "it reads the numbers of a cluster"),
@@ -418,7 +425,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "left-free",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
-    ("lock-gaps", "it goes through the places that a machine closes"),
+    (
+        "lock-gaps",
+        "it goes through the places that a machine closes",
+    ),
     ("locked sessions", "it reads the sessions' own records"),
     (
         "note-sources",
@@ -438,7 +448,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("toolless", "it reads transcripts"),
     ("train", "it reads one file and starts a program"),
     ("unmerged", "it reads nothing and turns one switch off"),
-    ("weekly-pace", "it reads what the accounts used, out of transcripts"),
+    (
+        "weekly-pace",
+        "it reads what the accounts used, out of transcripts",
+    ),
 ];
 
 /// What is wrong with the lists above, where `duties` are all that the daemon may run: a duty in none of them or in

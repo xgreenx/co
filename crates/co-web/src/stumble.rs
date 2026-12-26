@@ -1,18 +1,39 @@
 //! `/stumble`: a page that is open tells what it met, in names, places and numbers alone.
 
-use std::collections::VecDeque;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::Whole as _;
-use co_core::daemon::{self, Daemon};
-use co_page::stumble::{Engine, Spot, Stumble, StumbleRoute, Stumbled};
-use co_watch::request::{RequestError, RequestHead};
+use co_core::{
+    Whole as _,
+    daemon::{
+        self,
+        Daemon,
+    },
+};
+use co_page::stumble::{
+    Engine,
+    Spot,
+    Stumble,
+    StumbleRoute,
+    Stumbled,
+};
+use co_watch::request::{
+    RequestError,
+    RequestHead,
+};
 use serde::Deserialize;
 
-use crate::answer::Answer;
-use crate::question::DEADLINE;
-use crate::web_page::WebPage;
+use crate::{
+    answer::Answer,
+    question::DEADLINE,
+    web_page::WebPage,
+};
 
 /// The most faults one list names.
 const NAMED: usize = 20;
@@ -64,7 +85,10 @@ impl Stumbles {
     /// Whether one more list is read `now`.
     fn takes(&self, now: Instant) -> bool {
         let mut came = self.0.lock().whole();
-        while came.front().is_some_and(|first| now.duration_since(*first) >= SPAN) {
+        while came
+            .front()
+            .is_some_and(|first| now.duration_since(*first) >= SPAN)
+        {
             came.pop_front();
         }
         let room = came.len() < LISTS;

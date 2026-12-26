@@ -1,16 +1,37 @@
 //! Which members the leads hear of as without the tools each member is given, and when.
 
-use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeSet,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::PathBuf,
+};
 
-use co_core::{MANAGER, TEAM_LEAD};
+use co_core::{
+    MANAGER,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
 use co_session::transcript::Transcript;
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::safeguards::{Row, Staffed};
-use co_watch::toolless::{Given, Read, Toolless, ToollessTold};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    safeguards::{
+        Row,
+        Staffed,
+    },
+    toolless::{
+        Given,
+        Read,
+        Toolless,
+        ToollessTold,
+    },
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -40,7 +61,9 @@ impl Given for Till {
 
 /// A line of a transcript whose fields `fields` name the tools that came and went.
 fn listed(fields: &str) -> String {
-    format!(r#"{{"type":"attachment","attachment":{{"type":"deferred_tools_delta",{fields}}}}}"#)
+    format!(
+        r#"{{"type":"attachment","attachment":{{"type":"deferred_tools_delta",{fields}}}}}"#
+    )
 }
 
 /// The duty over ada, whose transcript is a file, and the record it keeps.
@@ -69,7 +92,10 @@ impl Shop {
     /// What a pass tells after `line` was added.
     fn after(&mut self, line: &str) -> Vec<Tell> {
         let path = self.folder.path().join("ada.jsonl");
-        let mut file = OpenOptions::new().append(true).open(path).expect("the transcript");
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("the transcript");
         writeln!(file, "{line}").expect("a line");
         self.pass()
     }
@@ -111,7 +137,9 @@ fn the_leads_hear_once_of_a_member_whose_session_stays_without_a_given_tool() {
         "it has it"
     );
     assert_eq!(
-        shop.after(&listed(r#""addedNames":[],"removedNames":["mcp__till__open"]"#)),
+        shop.after(&listed(
+            r#""addedNames":[],"removedNames":["mcp__till__open"]"#
+        )),
         []
     );
     assert_eq!(shop.pass().len(), 2, "lost again");

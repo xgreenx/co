@@ -2,28 +2,64 @@
 //! the task recording who has not said what it learned, and records what GitHub says of its PRs. A PR is linked by its event here, as
 //! `co pr link` writes it before it advances.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
-    Assigned, Blocker, Decision, Learned, LearnedOwed, PrLinked, PrState, PullRequestRef, Resolved, RouteName,
-    Standing, Verdict,
+    Assigned,
+    Blocker,
+    Decision,
+    Learned,
+    LearnedOwed,
+    PrLinked,
+    PrState,
+    PullRequestRef,
+    Resolved,
+    RouteName,
+    Standing,
+    Verdict,
 };
-use co_fixtures::pr;
-use co_fixtures::tasks::{URL, pull, subject, verdict_of};
-use co_review::step::Seen;
-use co_review::verdict::Judgment;
-use co_store::task::{Step, Task, Tasks};
+use co_fixtures::{
+    pr,
+    tasks::{
+        URL,
+        pull,
+        subject,
+        verdict_of,
+    },
+};
+use co_review::{
+    step::Seen,
+    verdict::Judgment,
+};
+use co_store::task::{
+    Step,
+    Task,
+    Tasks,
+};
 
-use crate::fixture::{Desk, Outcome, question, unanswered};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    question,
+    unanswered,
+};
 
 /// The second PR the cases link.
 const OTHER: &str = pr!(10);
 
 /// GitHub's word on the PRs: each link's state.
 fn states(states: &[(&str, PrState)]) -> Seen {
-    let states: Vec<(PullRequestRef, PrState)> = states.iter().map(|(url, state)| (pull(url), *state)).collect();
-    Seen::reported(&Task::default(), states.iter().map(|(pr, state)| (pr, *state)))
+    let states: Vec<(PullRequestRef, PrState)> = states
+        .iter()
+        .map(|(url, state)| (pull(url), *state))
+        .collect();
+    Seen::reported(
+        &Task::default(),
+        states.iter().map(|(pr, state)| (pr, *state)),
+    )
 }
 
 impl Desk {
@@ -123,7 +159,10 @@ fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
     desk.write_to(&task_id, "developer", first)?;
     desk.link(&task_id, OTHER)?;
     let steps = desk.steps(&task_id)?;
-    assert_eq!(steps[1], ("triage".to_owned(), format!("auto: {URL}, {OTHER} linked")));
+    assert_eq!(
+        steps[1],
+        ("triage".to_owned(), format!("auto: {URL}, {OTHER} linked"))
+    );
     Ok(())
 }
 
@@ -131,7 +170,8 @@ fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
 /// A linked pr leaves a discovery task at triage. Breaks: drop the pending-agreement test, and the task goes on
 /// before the auditor agrees; record a route agreement without advancing, and the task waits at triage after it.
 #[test]
-fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_there() -> Outcome {
+fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_there()
+-> Outcome {
     let desk = Desk::open()?;
     let task_id = desk.fresh(&["security-auditor"])?;
     desk.co("manager").step(&task_id, Step::Triage, "")?;
@@ -169,7 +209,8 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
 /// Every linked pr settled and one merged moves execution through knowledge to learning, which now closes the
 /// task. Break: move on once one PR merged, and the first state moves the task with PR 10 open.
 #[test]
-fn every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_and_learning_to_done() -> Outcome {
+fn every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_and_learning_to_done()
+-> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
     for seen in [
@@ -183,9 +224,10 @@ fn every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_and_
             "{seen:?}"
         );
     }
-    let task = desk
-        .co("team-lead")
-        .advance(&desk.task, &states(&[(URL, PrState::Merged), (OTHER, PrState::Closed)]))?;
+    let task = desk.co("team-lead").advance(
+        &desk.task,
+        &states(&[(URL, PrState::Merged), (OTHER, PrState::Closed)]),
+    )?;
     assert_eq!(task.step(), Step::Done);
     let merged = format!("auto: {URL} merged");
     let steps = desk.steps(&desk.task)?;
@@ -207,9 +249,10 @@ fn every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_and_
 fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() -> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
-    let task = desk
-        .co("manager")
-        .advance(&desk.task, &states(&[(URL, PrState::Merged), (OTHER, PrState::Open)]))?;
+    let task = desk.co("manager").advance(
+        &desk.task,
+        &states(&[(URL, PrState::Merged), (OTHER, PrState::Open)]),
+    )?;
     assert_eq!(task.step(), Step::Execution);
     let seen = Seen::reported(&task, [(&pull(OTHER), PrState::Closed)]);
     let task = desk.co("manager").advance(&desk.task, &seen)?;
@@ -219,7 +262,10 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
         .iter()
         .map(|(url, settled)| (url.clone(), settled.body.state))
         .collect();
-    assert_eq!(settled, [(pull(URL), PrState::Merged), (pull(OTHER), PrState::Closed)]);
+    assert_eq!(
+        settled,
+        [(pull(URL), PrState::Merged), (pull(OTHER), PrState::Closed)]
+    );
     Ok(())
 }
 
@@ -247,7 +293,10 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
         (
             (
                 "| task | owner | files it owns |",
-                ["| A. Change | dry-developer | `build/co/` |", "| E. Dropped | — | — |"],
+                [
+                    "| A. Change | dry-developer | `build/co/` |",
+                    "| E. Dropped | — | — |",
+                ],
             ),
             [
                 "| A. Change | dry-developer | `build/co/` | done |",
@@ -257,9 +306,15 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
     ] {
         let desk = Desk::open()?;
         desk.plan_rows(held.0, &held.1)?;
-        assert_eq!(desk.co("manager").advance(&desk.task, &merged)?.step(), Step::Execution);
+        assert_eq!(
+            desk.co("manager").advance(&desk.task, &merged)?.step(),
+            Step::Execution
+        );
         desk.plan_rows(header, &closed)?;
-        assert_eq!(desk.co("manager").advance(&desk.task, &merged)?.step(), Step::Done);
+        assert_eq!(
+            desk.co("manager").advance(&desk.task, &merged)?.step(),
+            Step::Done
+        );
     }
     Ok(())
 }
@@ -267,12 +322,16 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
 /// A second sync of the same merge writes nothing even from a session outside the task. Break: record the merge
 /// again whatever the task holds, and the second pass adds an event.
 #[test]
-fn a_second_sync_of_the_same_merge_writes_nothing_even_from_a_session_outside_the_task() -> Outcome {
+fn a_second_sync_of_the_same_merge_writes_nothing_even_from_a_session_outside_the_task()
+-> Outcome {
     let desk = Desk::open()?;
     let merged = states(&[(URL, PrState::Merged)]);
     desk.co("manager").advance(&desk.task, &merged)?;
     let events = desk.store().load(&desk.task)?.events.len();
-    assert_eq!(desk.co("board").advance(&desk.task, &merged)?.step(), Step::Done);
+    assert_eq!(
+        desk.co("board").advance(&desk.task, &merged)?.step(),
+        Step::Done
+    );
     assert_eq!(desk.store().load(&desk.task)?.events.len(), events);
     Ok(())
 }
@@ -291,8 +350,10 @@ fn a_pr_linked_at_learning_moves_the_task_back_until_it_merges_too() -> Outcome 
         steps.last(),
         Some(&("execution".to_owned(), format!("auto: {OTHER} linked")))
     );
-    desk.co("manager")
-        .advance(&desk.task, &states(&[(URL, PrState::Merged), (OTHER, PrState::Merged)]))?;
+    desk.co("manager").advance(
+        &desk.task,
+        &states(&[(URL, PrState::Merged), (OTHER, PrState::Merged)]),
+    )?;
     let merged = format!("auto: {URL}, {OTHER} merged");
     let steps = desk.steps(&desk.task)?;
     assert_eq!(
@@ -309,7 +370,8 @@ fn a_pr_linked_at_learning_moves_the_task_back_until_it_merges_too() -> Outcome 
 /// A quiet task closes at its merge owing the manager's answer alone, which the manager gives after the close; a `changes` on its next PR makes every member owe. Break: drop the quiet-task
 /// exemption from the close's record, and the quiet close names every member.
 #[test]
-fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_makes_every_member_owe() -> Outcome {
+fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_makes_every_member_owe()
+-> Outcome {
     for sent_back in [false, true] {
         let desk = Desk::open()?;
         desk.nothing_from(&["developer"])?;
@@ -322,12 +384,21 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
             desk.write_as("architect", changes)?;
         }
         let one = states(&[(URL, PrState::Merged), (OTHER, PrState::Open)]);
-        assert_eq!(desk.co("manager").advance(&desk.task, &one)?.step(), Step::Execution);
+        assert_eq!(
+            desk.co("manager").advance(&desk.task, &one)?.step(),
+            Step::Execution
+        );
         let both = states(&[(URL, PrState::Merged), (OTHER, PrState::Merged)]);
         let task = desk.co("manager").advance(&desk.task, &both)?;
         let owed: &[&str] = match sent_back {
             false => &["manager"],
-            true => &["manager", "peer", "team-lead", "security-auditor", "architect"],
+            true => &[
+                "manager",
+                "peer",
+                "team-lead",
+                "security-auditor",
+                "architect",
+            ],
         };
         let owed: Vec<String> = owed.iter().map(|key| format!("local_{key}")).collect();
         assert_eq!(
@@ -347,7 +418,8 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
 /// A close at learning records each member still owing an answer, a standing
 /// team lead assigned to merge never. Break: count a standing member as owing, and the record names the team lead.
 #[test]
-fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() -> Outcome {
+fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() -> Outcome
+{
     for standing in [false, true] {
         let desk = Desk::open()?;
         if standing {
@@ -365,7 +437,10 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
         let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
         assert_eq!(
             (task.step(), task.learned_owed),
-            (Step::Done, Some(owed.iter().map(|o| (*o).to_owned()).collect()))
+            (
+                Step::Done,
+                Some(owed.iter().map(|o| (*o).to_owned()).collect())
+            )
         );
         let steps = desk.steps(&desk.task)?;
         assert_eq!(
@@ -391,7 +466,9 @@ fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
     desk.write_as("manager", owed)?;
     desk.link(&desk.task, OTHER)?;
     assert_eq!(
-        desk.co("manager").advance(&desk.task, &Seen::default())?.step(),
+        desk.co("manager")
+            .advance(&desk.task, &Seen::default())?
+            .step(),
         Step::Execution
     );
     let changes = Verdict {
@@ -411,7 +488,10 @@ fn a_task_that_went_back_names_anew_who_owes_an_answer() -> Outcome {
     ];
     assert_eq!(
         (task.step(), task.learned_owed),
-        (Step::Done, Some(owing.map(|key| format!("local_{key}")).to_vec()))
+        (
+            Step::Done,
+            Some(owing.map(|key| format!("local_{key}")).to_vec())
+        )
     );
     Ok(())
 }
@@ -449,7 +529,9 @@ fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
     };
     desk.write_as("manager", resolved)?;
     assert_eq!(
-        desk.co("manager").advance(&desk.task, &Seen::default())?.step(),
+        desk.co("manager")
+            .advance(&desk.task, &Seen::default())?
+            .step(),
         Step::Done
     );
     Ok(())
@@ -471,9 +553,11 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
         (Step::Execution, true, vec![&pull(URL)])
     );
     assert!(desk.file("status.md").contains("- **Standing**: yes"));
-    let closed = desk
-        .co("manager")
-        .step(&desk.task, Step::Done, "finished: the alerts are retired")?;
+    let closed = desk.co("manager").step(
+        &desk.task,
+        Step::Done,
+        "finished: the alerts are retired",
+    )?;
     assert_eq!(closed.step(), Step::Done);
     Ok(())
 }
@@ -484,11 +568,16 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
 fn a_settled_pr_open_again_counts_again() -> Outcome {
     let desk = Desk::open()?;
     desk.link(&desk.task, OTHER)?;
-    for (state, settled) in [(PrState::Closed, vec![pull(URL)]), (PrState::Open, vec![])] {
+    for (state, settled) in [(PrState::Closed, vec![pull(URL)]), (PrState::Open, vec![])]
+    {
         let task = desk
             .co("manager")
             .advance(&desk.task, &states(&[(URL, state), (OTHER, PrState::Open)]))?;
-        assert_eq!(task.settled.keys().cloned().collect::<Vec<_>>(), settled, "{state}");
+        assert_eq!(
+            task.settled.keys().cloned().collect::<Vec<_>>(),
+            settled,
+            "{state}"
+        );
     }
     Ok(())
 }

@@ -1,27 +1,36 @@
 //! Which commands of a line hand the names they print to one that deletes them: those of its own pipe or loop, and
 //! those that fill a variable it deletes by.
 
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::{
+    collections::BTreeSet,
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use co_usage::shell::Ran;
 use regex::Regex;
 
-use super::{REMOVERS, deletes, started_on_names};
+use super::{
+    REMOVERS,
+    deletes,
+    started_on_names,
+};
 
 /// The words that open a statement of several, each closed by one of [`CLOSES`].
 const OPENS: [&str; 7] = ["{", "for", "if", "repeat", "select", "until", "while"];
 const CLOSES: [&str; 3] = ["done", "fi", "}"];
 /// The words behind which the next is a command as well.
-const BEFORE: [&str; 10] = ["!", "do", "elif", "else", "if", "then", "time", "until", "while", "{"];
+const BEFORE: [&str; 10] = [
+    "!", "do", "elif", "else", "if", "then", "time", "until", "while", "{",
+];
 /// The words that open what is not read here.
 const UNREAD: [&str; 3] = ["case", "coproc", "function"];
 /// A variable read, by its name.
 static READ: LazyLock<Regex> = pattern!(r"\$\{?[#!=^~]*(\w+|[@*])");
 
 /// A loop's own variables: that of a `for` with the list it goes through, and those that a `read` fills.
-static BINDS: LazyLock<Regex> = pattern!(r"\b(?:(?:for|select)\s+(\w+)\s+in\b([^;\n]*)|read\s+([^;&|<>\n]*))");
+static BINDS: LazyLock<Regex> =
+    pattern!(r"\b(?:(?:for|select)\s+(\w+)\s+in\b([^;\n]*)|read\s+([^;&|<>\n]*))");
 
 /// A statement of a line.
 #[derive(Debug)]
@@ -42,39 +51,68 @@ pub(crate) struct Reach(Vec<Statement>);
 impl Reach {
     /// The statements of `filled`, which is `whole_line` without its heredocs. `all` are its commands, as `read` gives
     /// them. A line that is not told apart for sure is one statement.
-    pub(crate) fn of(whole_line: &str, filled: &str, all: &[Ran], read: impl Fn(&str) -> Vec<Ran>) -> Reach {
+    pub(crate) fn of(
+        whole_line: &str,
+        filled: &str,
+        all: &[Ran],
+        read: impl Fn(&str) -> Vec<Ran>,
+    ) -> Reach {
         let line = Ran::without_heredocs(filled);
-        let apart = statements(&line).map(|parts| parts.into_iter().map(|part| (part, read(part))).collect::<Vec<_>>());
-        let alike = |(one, other): (&Ran, &Ran)| one.program == other.program && one.args == other.args;
+        let apart = statements(&line).map(|parts| {
+            parts
+                .into_iter()
+                .map(|part| (part, read(part)))
+                .collect::<Vec<_>>()
+        });
+        let alike = |(one, other): (&Ran, &Ran)| {
+            one.program == other.program && one.args == other.args
+        };
         let whole = |parts: &Vec<(&str, Vec<Ran>)>| {
             let commands = parts.iter().flat_map(|(_, commands)| commands);
             commands.clone().count() == all.len() && commands.zip(all).all(alike)
         };
-        let parts = apart.filter(whole).unwrap_or_else(|| vec![(&line, all.to_vec())]);
+        let parts = apart
+            .filter(whole)
+            .unwrap_or_else(|| vec![(&line, all.to_vec())]);
         // From the last on: the variables that a deletion behind them takes its names from.
         let mut wanted = BTreeSet::new();
         let hidden = all.iter().any(hides_names);
         let mut statements = Vec::new();
         for (text, commands) in parts.iter().rev() {
-            let filled_here = hidden || wanted.iter().any(|name: &String| mentions(text, name));
+            let filled_here =
+                hidden || wanted.iter().any(|name: &String| mentions(text, name));
             let mut inner = filled_here;
             let own = bound_in(text);
             let from_before = |name: &&str| !own.contains(name);
-            for arg in commands.iter().filter(|ran| deletes(ran)).flat_map(|ran| &ran.args) {
+            for arg in commands
+                .iter()
+                .filter(|ran| deletes(ran))
+                .flat_map(|ran| &ran.args)
+            {
                 // The numbers of a process name no file that another command printed.
                 let arg = arg.replace("$$", "").replace("$!", "");
                 let names = read_in(&arg).collect::<Vec<_>>();
                 // A sign without a name opens a command.
                 inner |= arg.contains('`') || arg.matches('$').count() > names.len();
-                inner |= names.iter().any(|name| is_given(name) || mentions(text, name));
+                inner |= names
+                    .iter()
+                    .any(|name| is_given(name) || mentions(text, name));
                 wanted.extend(names.into_iter().filter(from_before).map(str::to_owned));
             }
             let loops = commands.iter().any(|ran| ran.program == "read");
-            let handed =
-                filled_here || loops && inner || commands.iter().flat_map(started_on_names).any(|ran| deletes(&ran));
+            let handed = filled_here
+                || loops && inner
+                || commands
+                    .iter()
+                    .flat_map(started_on_names)
+                    .any(|ran| deletes(&ran));
             if inner || handed {
                 // A heredoc's text stands in no statement.
-                let from = if whole_line.contains("<<") { whole_line } else { text };
+                let from = if whole_line.contains("<<") {
+                    whole_line
+                } else {
+                    text
+                };
                 wanted.extend(read_in(from).filter(from_before).map(str::to_owned));
             }
             // The command that sets those that have no name of their own.
@@ -118,16 +156,22 @@ impl Reach {
 /// Whether the names that `ran` deletes can't be followed: by a variable that another names, or a text run as a line.
 pub(crate) fn hides_names(ran: &Ran) -> bool {
     let of_another = |arg: &String| arg.contains("${!") || arg.contains("${(");
-    let removes = |word: &str| REMOVERS.contains(&word.rsplit('/').next().unwrap_or_default());
+    let removes =
+        |word: &str| REMOVERS.contains(&word.rsplit('/').next().unwrap_or_default());
     match ran.program == "eval" {
-        true => ran.args.iter().flat_map(|arg| arg.split_whitespace()).any(removes),
+        true => ran
+            .args
+            .iter()
+            .flat_map(|arg| arg.split_whitespace())
+            .any(removes),
         false => deletes(ran) && ran.args.iter().any(of_another),
     }
 }
 
 /// The variables that `text` reads.
 fn read_in(text: &str) -> impl Iterator<Item = &str> {
-    READ.captures_iter(text).map(|name| name.extract::<1>().1[0])
+    READ.captures_iter(text)
+        .map(|name| name.extract::<1>().1[0])
 }
 
 /// The variables that a loop of `text` sets anew, so that none keeps what an earlier statement put there.
@@ -228,7 +272,8 @@ fn statements(line: &str) -> Option<Vec<&str>> {
             _ => {}
         }
         let before = line[..at].chars().next_back();
-        let redirects = matches!(c, '&' | '|') && (matches!(before, Some('>' | '<')) || c == '&' && next == Some('>'));
+        let redirects = matches!(c, '&' | '|')
+            && (matches!(before, Some('>' | '<')) || c == '&' && next == Some('>'));
         let ends = matches!(c, ';' | '\n' | '&' | '|') && !redirects;
         if !ends && !c.is_whitespace() {
             word = word.or(Some(at));
@@ -241,7 +286,8 @@ fn statements(line: &str) -> Option<Vec<&str>> {
             if UNREAD.contains(&word) {
                 return None;
             }
-            deep = (deep + usize::from(OPENS.contains(&word))).checked_sub(usize::from(CLOSES.contains(&word)))?;
+            deep = (deep + usize::from(OPENS.contains(&word)))
+                .checked_sub(usize::from(CLOSES.contains(&word)))?;
             commands = BEFORE.contains(&word);
         }
         if !ends || pipes && c == '\n' {

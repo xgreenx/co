@@ -3,8 +3,17 @@
 
 use std::fmt;
 
-use co_core::{Config, Globs, PathRule, PullRequestRef, RoleKey};
-use co_store::task::{BackFiles, Task};
+use co_core::{
+    Config,
+    Globs,
+    PathRule,
+    PullRequestRef,
+    RoleKey,
+};
+use co_store::task::{
+    BackFiles,
+    Task,
+};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
@@ -18,7 +27,9 @@ const EVERY: &str = "**";
 #[derive(Debug, Error)]
 pub(crate) enum BackError {
     /// It names no file.
-    #[error("is empty: name the files whose change brings the request back to you, or \"{EVERY}\" for every file")]
+    #[error(
+        "is empty: name the files whose change brings the request back to you, or \"{EVERY}\" for every file"
+    )]
     Empty,
     /// A glob that the thread cannot print on its line.
     #[error("{0:?} is no path: it is blank, or holds a line break or a backtick")]
@@ -40,7 +51,9 @@ impl TryFrom<Vec<String>> for Back {
         if globs.is_empty() {
             return Err(BackError::Empty);
         }
-        let unprinted = |glob: &&String| glob.trim().is_empty() || glob.contains(|c: char| c.is_control() || c == '`');
+        let unprinted = |glob: &&String| {
+            glob.trim().is_empty() || glob.contains(|c: char| c.is_control() || c == '`')
+        };
         if let Some(glob) = globs.iter().find(unprinted) {
             return Err(BackError::Unprinted(glob.clone()));
         }
@@ -85,10 +98,16 @@ impl Approver<'_> {
         let named = given.iter().rev().find(|verdict| !verdict.back.is_empty());
         let named = named.map_or(&[][..], |verdict| &verdict.back);
         let held = BackFiles::of(named);
-        let found = given.iter().flat_map(|verdict| &verdict.findings).flat_map(|found| {
-            let place = Place(&found.place);
-            self.files.iter().filter(move |file| place.names(file).is_some())
-        });
+        let found =
+            given
+                .iter()
+                .flat_map(|verdict| &verdict.findings)
+                .flat_map(|found| {
+                    let place = Place(&found.place);
+                    self.files
+                        .iter()
+                        .filter(move |file| place.names(file).is_some())
+                });
         let found = found.filter(|file| !held.hold(file));
         let globs: IndexSet<&str> = named
             .iter()
@@ -103,8 +122,14 @@ impl Approver<'_> {
     fn routed(&self) -> impl Iterator<Item = &str> {
         let routing = &self.config.routing;
         let asks = |rule: &&PathRule| {
-            let groups = routing.importance.get(&rule.importance).into_iter().flatten();
-            groups.flatten().any(|reviewer| reviewer == self.role.as_str())
+            let groups = routing
+                .importance
+                .get(&rule.importance)
+                .into_iter()
+                .flatten();
+            groups
+                .flatten()
+                .any(|reviewer| reviewer == self.role.as_str())
         };
         let globs = routing.paths.iter().filter(asks).flat_map(|rule| {
             let globs = rule.globs.globs.iter().map(String::as_str);
@@ -113,7 +138,10 @@ impl Approver<'_> {
         let matches = |rule: &PathRule, glob: &str| {
             let one = Globs::new(vec![glob.to_owned()]);
             let mut files = self.files.iter();
-            files.any(|file| rule.matches(self.pr.repo.as_str(), file) && one.as_ref().is_ok_and(|one| one.holds(file)))
+            files.any(|file| {
+                rule.matches(self.pr.repo.as_str(), file)
+                    && one.as_ref().is_ok_and(|one| one.holds(file))
+            })
         };
         globs
             .filter(move |(rule, glob)| matches(rule, glob))

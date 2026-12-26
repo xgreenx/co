@@ -2,15 +2,41 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::Serves as _;
-use co_core::{Approvals, Build, Config};
-use co_ledger::Signature;
-use co_ledger::gripes::{End, GripeId, Gripes, Mend, Minutes, Named, Naming, Which};
-use co_page::gripes::{GripeList, ShownGripe, Stands};
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+    daemon::Serves as _,
+};
+use co_ledger::{
+    Signature,
+    gripes::{
+        End,
+        GripeId,
+        Gripes,
+        Mend,
+        Minutes,
+        Named,
+        Naming,
+        Which,
+    },
+};
+use co_page::gripes::{
+    GripeList,
+    ShownGripe,
+    Stands,
+};
 use co_store::store::StoreError;
 
-use crate::day::{HIDDEN, Page, at, created};
-use crate::tasks::plan;
+use crate::{
+    day::{
+        HIDDEN,
+        Page,
+        at,
+        created,
+    },
+    tasks::plan,
+};
 
 impl Page {
     /// `by` names `text`, which cost them `minutes`, at work on `row`; its id.
@@ -24,7 +50,10 @@ impl Page {
         };
         let (store, approvals) = (self.store(), Page::approvals());
         let known = Gripes::of(&**store.reading()).expect("the gripes");
-        let same = known.by_cost().into_iter().find(|gripe| gripe.text() == text);
+        let same = known
+            .by_cost()
+            .into_iter()
+            .find(|gripe| gripe.text() == text);
         let which = same.map_or(Which::New, |gripe| Which::Same(gripe.id));
         let named = known
             .name(which, naming, &approvals, |_| Ok(Mend::Waits))
@@ -32,7 +61,8 @@ impl Page {
         let Named::Recorded { gripe, line } = named else {
             panic!("it is said which one it is")
         };
-        let written: Result<(), StoreError> = store.write(|write| write.add_rows(&[line], "gripe"));
+        let written: Result<(), StoreError> =
+            store.write(|write| write.add_rows(&[line], "gripe"));
         written.expect("a line");
         gripe.id
     }
@@ -48,12 +78,15 @@ impl Page {
         );
         let known = Gripes::of(&**store.reading()).expect("the gripes");
         let (_, line) = known.end(id, end, by, &Page::approvals()).expect("an end");
-        let written: Result<(), StoreError> = store.write(|write| write.add_rows(&[line], "gripe ended"));
+        let written: Result<(), StoreError> =
+            store.write(|write| write.add_rows(&[line], "gripe ended"));
         written.expect("a line");
     }
 
     fn approvals() -> Approvals {
-        Config::load(&Build::compiled()).expect("the settings").approvals
+        Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals
     }
 
     fn gripes(&self) -> Vec<ShownGripe> {
@@ -122,7 +155,11 @@ fn a_gripe_says_what_becomes_of_it() {
     ended("The shelf leans", Some(row("Till")));
     ended("The door is locked", Some(End::Decision { decision }));
     ended("The sign is red", Some(no));
-    let stands: Vec<Stands> = page.gripes().into_iter().map(|gripe| gripe.stands).collect();
+    let stands: Vec<Stands> = page
+        .gripes()
+        .into_iter()
+        .map(|gripe| gripe.stands)
+        .collect();
     let [
         Stands::Open,
         Stands::Mending { task, row },
@@ -133,7 +170,10 @@ fn a_gripe_says_what_becomes_of_it() {
     else {
         panic!("{stands:?}")
     };
-    assert_eq!((task.as_str(), row.as_str(), done.as_str()), ("T-0001", "Cart", "Till"));
+    assert_eq!(
+        (task.as_str(), row.as_str(), done.as_str()),
+        ("T-0001", "Cart", "Till")
+    );
     assert_eq!(*decided, Stands::Decided { decision });
     assert_eq!(reason.as_str(), "it is meant so");
 }

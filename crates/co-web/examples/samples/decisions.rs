@@ -1,10 +1,24 @@
 //! `page.decisions`: what the owner decided, once for good and once until he said otherwise.
 
 use co_core::daemon::Serves as _;
-use co_ledger::decisions::{Draft, Ends, Level, Reach};
-use co_page::decisions::{Ask, Decisions, EveryDecision};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Level,
+    Reach,
+};
+use co_page::decisions::{
+    Ask,
+    Decisions,
+    EveryDecision,
+};
 
-use crate::{Company, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 pub(crate) fn sample() -> Outcome<Decisions> {
     let company = Company::of(&MEMBERS)?;

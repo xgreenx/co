@@ -5,8 +5,14 @@ use std::str::FromStr;
 use co_core::Cell as _;
 use thiserror::Error;
 
-use super::typed::OPEN;
-use super::{FILES, Plan, Row, Table, cells};
+use super::{
+    FILES,
+    Plan,
+    Row,
+    Table,
+    cells,
+    typed::OPEN,
+};
 
 /// What a writer puts into one cell of a row, by the heading of its column: `points=3`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,12 +68,19 @@ pub enum RowError {
 impl Table {
     /// The place of the column under `heading`; a files column goes by either of its names.
     fn column(&self, heading: &str) -> Option<usize> {
-        let same = |held: &String| held == heading || [held, heading].iter().all(|name| FILES.contains(name));
+        let same = |held: &String| {
+            held == heading || [held, heading].iter().all(|name| FILES.contains(name))
+        };
         self.header.iter().position(same)
     }
 
     /// `line`, the cells of a row, with each of `new` in its column.
-    fn filled(&self, row: &str, mut line: Vec<String>, new: &[NewCell]) -> Result<Vec<String>, RowError> {
+    fn filled(
+        &self,
+        row: &str,
+        mut line: Vec<String>,
+        new: &[NewCell],
+    ) -> Result<Vec<String>, RowError> {
         for cell in new {
             let place = self.column(&cell.heading).and_then(|at| line.get_mut(at));
             let place = place.ok_or_else(|| RowError::Column {
@@ -84,7 +97,11 @@ impl Table {
 impl Plan {
     /// The one row named `id`: an unfinished one before those that are over.
     pub fn one_row(&self, id: &str) -> Result<Row, RowError> {
-        let mut named: Vec<Row> = self.rows().into_iter().filter(|row| row.id() == id).collect();
+        let mut named: Vec<Row> = self
+            .rows()
+            .into_iter()
+            .filter(|row| row.id() == id)
+            .collect();
         if named.iter().any(Row::unfinished) {
             named.retain(Row::unfinished);
         }
@@ -98,7 +115,12 @@ impl Plan {
     }
 
     /// The text with `new` in the cells of the row `id`, and `more` behind the text of its first one.
-    pub fn with_cells_of(&self, id: &str, new: &[NewCell], more: Option<&str>) -> Result<String, RowError> {
+    pub fn with_cells_of(
+        &self,
+        id: &str,
+        new: &[NewCell],
+        more: Option<&str>,
+    ) -> Result<String, RowError> {
         let row = self.one_row(id)?;
         let Some(table) = self.table_of(&row) else {
             return Ok(self.text.clone());
@@ -112,7 +134,12 @@ impl Plan {
 
     /// The text with a new row right below the row `below`: `label` in its first cell, `new` in the others and `open` for
     /// its state where `new` says none.
-    pub fn with_row_below(&self, below: &str, label: &str, new: &[NewCell]) -> Result<String, RowError> {
+    pub fn with_row_below(
+        &self,
+        below: &str,
+        label: &str,
+        new: &[NewCell],
+    ) -> Result<String, RowError> {
         let above = self.one_row(below)?;
         let Some(table) = self.table_of(&above) else {
             return Ok(self.text.clone());
@@ -125,6 +152,9 @@ impl Plan {
             *first = label.cell();
         }
         let line = table.filled(below, empty, new)?;
-        Ok(self.with_line(&above.line, &format!("{}\n| {} |", above.line, line.join(" | "))))
+        Ok(self.with_line(
+            &above.line,
+            &format!("{}\n| {} |", above.line, line.join(" | ")),
+        ))
     }
 }

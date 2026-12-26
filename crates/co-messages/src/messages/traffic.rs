@@ -1,13 +1,19 @@
 //! Every message's moment and id, by the member who sent it and by each member it was sent to, folded with the log, so
 //! an answer about a member's past messages reads memory, not the log.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{
+    BTreeSet,
+    HashMap,
+};
 
 use co_core::At;
 use co_store::by_id::ById;
 use jiff::Timestamp;
 
-use super::record::{MessageId, Sent};
+use super::record::{
+    MessageId,
+    Sent,
+};
 
 /// Every message's moment and id, by its sender and by each of its recipients.
 #[derive(Debug, Default)]
@@ -34,7 +40,11 @@ impl Traffic {
         for to in &sent.to {
             match self.received.get_mut(to) {
                 Some(ids) => ids.put(sent.id, ()),
-                None => self.received.entry(to.clone()).or_default().put(sent.id, ()),
+                None => self
+                    .received
+                    .entry(to.clone())
+                    .or_default()
+                    .put(sent.id, ()),
             }
             self.named(to, at);
         }
@@ -44,7 +54,10 @@ impl Traffic {
     pub fn sent_since(&self, member: &str, since: At) -> Vec<MessageId> {
         let since = Timestamp::from(since);
         self.sent.get(member).map_or_else(Vec::new, |sent| {
-            sent.iter().filter(|(at, _)| *at >= since).map(|(_, id)| *id).collect()
+            sent.iter()
+                .filter(|(at, _)| *at >= since)
+                .map(|(_, id)| *id)
+                .collect()
         })
     }
 
@@ -60,12 +73,20 @@ impl Traffic {
 
     /// The messages `member` sent, in the order logged.
     pub fn sent(&self, member: &str) -> impl Iterator<Item = MessageId> {
-        self.sent.get(member).into_iter().flatten().map(|&(_, id)| id)
+        self.sent
+            .get(member)
+            .into_iter()
+            .flatten()
+            .map(|&(_, id)| id)
     }
 
     /// The messages sent to `member`, by their ids' order.
     pub fn reached(&self, member: &str) -> BTreeSet<MessageId> {
-        self.received.get(member).into_iter().flat_map(ById::ids).collect()
+        self.received
+            .get(member)
+            .into_iter()
+            .flat_map(ById::ids)
+            .collect()
     }
 
     /// Whether `id` is a message sent to `member`.

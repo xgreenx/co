@@ -1,13 +1,21 @@
 //! What a merge of two commits gives, tried by git in a bare repository: no checkout, no question to GitHub.
 
-use std::path::Path;
-use std::time::Duration;
-use std::{fs, io};
+use std::{
+    fs,
+    io,
+    path::Path,
+    time::Duration,
+};
 
 use co_core::Sha;
 
-use crate::github::Result;
-use crate::github::process::{Run, Tool};
+use crate::github::{
+    Result,
+    process::{
+        Run,
+        Tool,
+    },
+};
 
 /// How long one git may take over its merges.
 const DEADLINE: Duration = Duration::from_secs(600);
@@ -30,7 +38,8 @@ impl Merging {
     /// The `info/attributes` of a repository merges are tried in, which outranks every `.gitattributes`: each file is
     /// stored as its bytes and diffs as text, so no attribute turns its lines into "Binary files differ", a textconv or
     /// a filter's output, and merges by git's three-way merge, so none settles a conflict.
-    const ATTRIBUTES: &'static str = "* diff merge -text -eol -filter -ident -working-tree-encoding\n";
+    const ATTRIBUTES: &'static str =
+        "* diff merge -text -eol -filter -ident -working-tree-encoding\n";
 
     /// Gives the bare repository at `repo` the `info/attributes` merges are tried under, over any `.gitattributes`.
     pub fn prepare(repo: &Path) -> io::Result<()> {
@@ -46,14 +55,21 @@ impl Merging {
     }
 
     /// What git's own revert of the way from `start` to `landed` gives on top of `ours`.
-    pub fn without(repo: &Path, ours: &str, (start, landed): (&str, &str)) -> Result<Merging> {
+    pub fn without(
+        repo: &Path,
+        ours: &str,
+        (start, landed): (&str, &str),
+    ) -> Result<Merging> {
         Merging::tried(repo, &[format!("{landed} -- {ours} {start}")])?.remove(0)
     }
 
     /// Merges the second into the first of each of `pairs` as [`Merging::of`] does, all in one git; an answer for each,
     /// in their order.
     pub fn all(repo: &Path, pairs: &[(&Sha, &Sha)]) -> Result<Vec<Result<Merging>>> {
-        let lines: Vec<String> = pairs.iter().map(|(ours, theirs)| format!("{ours} {theirs}")).collect();
+        let lines: Vec<String> = pairs
+            .iter()
+            .map(|(ours, theirs)| format!("{ours} {theirs}"))
+            .collect();
         Merging::tried(repo, &lines)
     }
 
@@ -63,11 +79,20 @@ impl Merging {
         let git = Tool::own_git().with_deadline(DEADLINE);
         let mut tried = Vec::with_capacity(lines.len());
         while let Some(left) = lines.get(tried.len()..).filter(|left| !left.is_empty()) {
-            let args = ["merge-tree", "--stdin", "--name-only", "--no-messages", "-z"];
+            let args = [
+                "merge-tree",
+                "--stdin",
+                "--name-only",
+                "--no-messages",
+                "-z",
+            ];
             let command = git.command(&args).cwd(repo).input(left.join("\n") + "\n");
             let done = command.within(&git.process)?;
             let mut parts = done.stdout.split('\0');
-            let made = left.iter().map_while(|_| Merging::printed(&mut parts)).map(Ok);
+            let made = left
+                .iter()
+                .map_while(|_| Merging::printed(&mut parts))
+                .map(Ok);
             tried.extend(made);
             if let Some(line) = lines.get(tried.len()) {
                 tried.push(Err(done.failed(format!("{} <<< '{line}'", command.line()))));

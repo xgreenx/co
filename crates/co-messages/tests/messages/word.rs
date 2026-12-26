@@ -1,23 +1,73 @@
 //! The owner's words: the sentence each form makes, what is refused before anything is written, and the log that alone
 //! proves one.
 
-use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::Write as _;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs::{
+        self,
+        File,
+    },
+    io::Write as _,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::daemon::StoreId;
-use co_core::{At, Home, MemberName, Orbit, Refusal, StaffLimits, TaskId, Way, WordId};
-use co_fixtures::clock::Hands;
-use co_fixtures::settings::settings;
-use co_messages::awaited::{Item, Link};
-use co_messages::button::Mark;
-use co_messages::files::{FileKind, Files, Handing, LARGEST, LaidName, MOST, NotALaidName, Picked, Sum};
-use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
+use co_core::{
+    At,
+    Home,
+    MemberName,
+    Orbit,
+    Refusal,
+    StaffLimits,
+    TaskId,
+    Way,
+    WordId,
+    daemon::StoreId,
+};
+use co_fixtures::{
+    clock::Hands,
+    settings::settings,
+};
+use co_messages::{
+    awaited::{
+        Item,
+        Link,
+    },
+    button::Mark,
+    files::{
+        FileKind,
+        Files,
+        Handing,
+        LARGEST,
+        LaidName,
+        MOST,
+        NotALaidName,
+        Picked,
+        Sum,
+    },
+    word::{
+        Came,
+        Company,
+        Form,
+        FormId,
+        NotSaid,
+        Said,
+        Word,
+        Words,
+    },
+};
 use co_store::called::called;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use tempfile::TempDir;
 
 const SAFARI: &str = "this Mac, Safari";
@@ -32,7 +82,11 @@ struct Studio {
 
 impl Company for Studio {
     fn item(&self, n: u32) -> Option<Item> {
-        self.item.lock().expect("the item").clone().filter(|item| item.n == n)
+        self.item
+            .lock()
+            .expect("the item")
+            .clone()
+            .filter(|item| item.n == n)
     }
 
     fn member(&self, name: &MemberName) -> Result<bool, Refusal> {
@@ -88,7 +142,12 @@ impl Desk {
     }
 
     fn words(folder: &Path, studio: &Arc<Studio>, clock: &Arc<Hands>) -> Words {
-        Words::open(folder, studio.clone(), settings(StaffLimits::default()), clock.clone())
+        Words::open(
+            folder,
+            studio.clone(),
+            settings(StaffLimits::default()),
+            clock.clone(),
+        )
     }
 
     /// The words as the next daemon reads them.
@@ -263,9 +322,15 @@ fn each_form_makes_its_sentence() {
         desk.sentence(1, answer("Which colour?", " Blue. ")),
         "“Which colour?”: Blue."
     );
-    assert_eq!(desk.sentence(2, line("Look here.\r\nNow.")), "To ada: Look here.\nNow.");
+    assert_eq!(
+        desk.sentence(2, line("Look here.\r\nNow.")),
+        "To ada: Look here.\nNow."
+    );
     let text = "Draw a map.".to_owned();
-    assert_eq!(desk.sentence(3, Word::Task { text }), "A new task: Draw a map.");
+    assert_eq!(
+        desk.sentence(3, Word::Task { text }),
+        "A new task: Draw a map."
+    );
     let role = name("team-lead");
     let more = |more| Word::Staff {
         role: role.clone(),
@@ -292,7 +357,10 @@ fn each_form_makes_its_sentence() {
         desk.sentence(7, free(true)),
         "In T-0001, ask me only about critical pull requests."
     );
-    assert_eq!(desk.sentence(8, free(false)), "In T-0001, ask me before every merge.");
+    assert_eq!(
+        desk.sentence(8, free(false)),
+        "In T-0001, ask me before every merge."
+    );
     assert_eq!(desk.sentence(9, next()), "Move T-0001 to Next.");
     desk.clock.pass(SignedDuration::from_mins(2));
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
@@ -313,14 +381,20 @@ fn each_form_makes_its_sentence() {
         task: task("T-0001"),
         on,
     };
-    assert_eq!(desk.sentence(12, pause(true)), "Nobody starts anything new in T-0001.");
+    assert_eq!(
+        desk.sentence(12, pause(true)),
+        "Nobody starts anything new in T-0001."
+    );
     assert_eq!(desk.sentence(13, pause(false)), "Continue T-0001.");
     let quiet = |on| Word::Quiet { on };
     assert_eq!(
         desk.sentence(14, quiet(true)),
         "This Mac builds one thing at a time, slowly."
     );
-    assert_eq!(desk.sentence(15, quiet(false)), "This Mac builds at full speed.");
+    assert_eq!(
+        desk.sentence(15, quiet(false)),
+        "This Mac builds at full speed."
+    );
     let undo = Word::Undo { word: id("W-0009") };
     assert_eq!(desk.sentence(16, undo), "Undo: Move T-0001 to Next.");
     let cancel = Word::Cancel {
@@ -349,18 +423,26 @@ fn each_form_makes_its_sentence() {
     ];
     for (form, (text, sentence)) in (20..).zip(orders) {
         let word: Word = serde_json::from_str(text).expect("a word");
-        assert!(word.by_program(), "the press writes the order itself: {text}");
+        assert!(
+            word.by_program(),
+            "the press writes the order itself: {text}"
+        );
         assert_eq!(desk.sentence(form, word), sentence);
     }
     let zeroth = r#"{"says":"place_task","task":"T-0001","at":0,"base":4}"#;
-    assert!(serde_json::from_str::<Word>(zeroth).is_err(), "places begin at 1");
+    assert!(
+        serde_json::from_str::<Word>(zeroth).is_err(),
+        "places begin at 1"
+    );
 }
 
 /// Break: quote a pressed sentence as the owner's text.
 #[test]
 fn only_what_the_owner_typed_is_quoted_as_typed() {
     let desk = Desk::open();
-    let answered = desk.say(1, answer("Which colour?", "Blue.")).expect("written");
+    let answered = desk
+        .say(1, answer("Which colour?", "Blue."))
+        .expect("written");
     assert_eq!(answered.typed(), Some("Blue."));
     assert_eq!(
         desk.say(2, line("Look here.")).expect("written").typed(),
@@ -388,7 +470,10 @@ fn the_same_form_sent_twice_is_written_once() {
         assert_eq!(again, first);
     }
     assert_eq!(desk.log().lines().count(), 1);
-    for (browser, word) in [(SAFARI, line("Something else.")), ("a phone, Safari", blue())] {
+    for (browser, word) in [
+        (SAFARI, line("Something else.")),
+        ("a phone, Safari", blue()),
+    ] {
         let other = desk.words.say(inside(browser), sent(1, read.clone(), word));
         assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
     }
@@ -398,13 +483,19 @@ fn the_same_form_sent_twice_is_written_once() {
 #[test]
 fn a_word_goes_only_as_the_owner_read_it() {
     let desk = Desk::open();
-    let read = desk.words.ask(line(" Look here. "), &[]).expect("a sentence");
-    assert_eq!(read.sentence, "To ada: Look here.");
-    let other = desk
+    let read = desk
         .words
-        .say(inside(SAFARI), sent(1, read.mark.clone(), line("Look there.")));
+        .ask(line(" Look here. "), &[])
+        .expect("a sentence");
+    assert_eq!(read.sentence, "To ada: Look here.");
+    let other = desk.words.say(
+        inside(SAFARI),
+        sent(1, read.mark.clone(), line("Look there.")),
+    );
     assert!(matches!(other, Err(NotSaid::Reworded)));
-    let stop = desk.words.say(inside(SAFARI), sent(1, read.mark.clone(), Word::Stop));
+    let stop = desk
+        .words
+        .say(inside(SAFARI), sent(1, read.mark.clone(), Word::Stop));
     assert!(matches!(stop, Err(NotSaid::Reworded)));
     assert_eq!(desk.log(), "");
     desk.words
@@ -416,7 +507,8 @@ fn a_word_goes_only_as_the_owner_read_it() {
 #[test]
 fn an_answer_to_an_item_that_changed_is_refused() {
     let desk = Desk::open();
-    *desk.studio.item.lock().expect("the item") = Some(question("Which colour for the door?"));
+    *desk.studio.item.lock().expect("the item") =
+        Some(question("Which colour for the door?"));
     assert!(matches!(
         desk.say(1, answer("Which colour?", "Blue.")),
         Err(NotSaid::Changed(5))
@@ -488,13 +580,17 @@ fn a_word_that_cannot_hold_is_refused_before_it_is_written() {
         Err(NotSaid::Far(_))
     ));
     assert!(matches!(desk.say(1, line(" \n ")), Err(NotSaid::Empty)));
-    assert!(matches!(desk.say(1, line("a\u{1b}[2J")), Err(NotSaid::Control)));
+    assert!(matches!(
+        desk.say(1, line("a\u{1b}[2J")),
+        Err(NotSaid::Control)
+    ));
     assert!(matches!(
         desk.say(1, line(&"a".repeat(4_001))),
         Err(NotSaid::Long(4_001))
     ));
     assert_eq!(desk.log(), "");
-    desk.say(1, line(&"é".repeat(4_000))).expect("as long as it may be");
+    desk.say(1, line(&"é".repeat(4_000)))
+        .expect("as long as it may be");
 }
 
 /// Break: check the task of the kinds that change one alone, and a place or a cancel goes for a task that ended.
@@ -514,8 +610,12 @@ fn a_word_that_names_an_ended_task_is_refused_whatever_its_kind() {
         format!(r#""says":"unset_row",{row},"base":1"#),
         r#""says":"pause","on":true"#.to_owned(),
     ] {
-        let word: Word = serde_json::from_str(&format!(r#"{{{kind},"task":"T-0002"}}"#)).expect(&kind);
-        assert!(matches!(desk.say(1, word), Err(NotSaid::NotOpen(_))), "{kind}");
+        let word: Word =
+            serde_json::from_str(&format!(r#"{{{kind},"task":"T-0002"}}"#)).expect(&kind);
+        assert!(
+            matches!(desk.say(1, word), Err(NotSaid::NotOpen(_))),
+            "{kind}"
+        );
     }
 }
 
@@ -526,10 +626,14 @@ fn only_a_change_of_a_record_is_taken_back() {
     desk.say(1, line("Look here.")).expect("written");
     desk.say(2, Word::Stop).expect("written");
     desk.say(3, next()).expect("written");
-    desk.say(4, Word::Undo { word: id("W-0003") }).expect("written");
+    desk.say(4, Word::Undo { word: id("W-0003") })
+        .expect("written");
     for fixed in ["W-0001", "W-0002", "W-0004"] {
         let undo = Word::Undo { word: id(fixed) };
-        assert!(matches!(desk.say(5, undo), Err(NotSaid::Fixed(_))), "{fixed}");
+        assert!(
+            matches!(desk.say(5, undo), Err(NotSaid::Fixed(_))),
+            "{fixed}"
+        );
     }
     let undo = Word::Undo { word: id("W-0009") };
     assert!(matches!(desk.say(5, undo), Err(NotSaid::NoWord(_))));
@@ -549,13 +653,18 @@ fn a_browser_says_sixty_words_a_minute_and_always_stop() {
     }
     let refused = desk.say(61, line("Look here.")).expect_err("one too many");
     assert!(matches!(refused, NotSaid::Often(40)), "{refused}");
-    assert!(refused.to_string().ends_with("Try again in 40 seconds"), "{refused}");
+    assert!(
+        refused.to_string().ends_with("Try again in 40 seconds"),
+        "{refused}"
+    );
     desk.words
         .press("a phone, Safari", 62, line("Look here."))
         .expect("another browser");
     desk.say(63, Word::Stop).expect("a stop is always written");
     desk.clock.pass(SignedDuration::from_secs(39));
-    let refused = desk.say(61, line("Look here.")).expect_err("a second too early");
+    let refused = desk
+        .say(61, line("Look here."))
+        .expect_err("a second too early");
     assert!(matches!(refused, NotSaid::Often(1)), "{refused}");
     desk.clock.pass(SignedDuration::from_secs(1));
     desk.say(61, line("Look here."))
@@ -583,12 +692,19 @@ fn a_line_cut_short_as_the_daemon_stopped_is_dropped() {
     let whole = desk.log();
     desk.say(2, line("Look there.")).expect("written");
     let cut = desk.log();
-    fs::write(desk.folder.path().join("words.jsonl"), &cut[..cut.len() - 9]).expect("the cut");
+    fs::write(
+        desk.folder.path().join("words.jsonl"),
+        &cut[..cut.len() - 9],
+    )
+    .expect("the cut");
     let words = desk.again();
     assert_eq!(desk.log(), whole);
     assert_eq!(words.get(first.id).expect("the first word"), first);
     assert_eq!(
-        words.press(SAFARI, 2, line("Look there.")).expect("sent again").id,
+        words
+            .press(SAFARI, 2, line("Look there."))
+            .expect("sent again")
+            .id,
         id("W-0002")
     );
 }
@@ -607,10 +723,17 @@ fn a_log_with_a_line_taken_out_shows_and_takes_no_word() {
         .filter(|(n, _)| *n != 1)
         .map(|(_, l)| l)
         .collect();
-    fs::write(desk.folder.path().join("words.jsonl"), kept.join("\n") + "\n").expect("the log");
+    fs::write(
+        desk.folder.path().join("words.jsonl"),
+        kept.join("\n") + "\n",
+    )
+    .expect("the log");
     let words = desk.again();
     assert!(matches!(words.get(id("W-0001")), Err(NotSaid::Closed(_))));
-    assert!(matches!(words.press(SAFARI, 4, Word::Stop), Err(NotSaid::Closed(_))));
+    assert!(matches!(
+        words.press(SAFARI, 4, Word::Stop),
+        Err(NotSaid::Closed(_))
+    ));
 }
 
 /// Break: append without a look at the file, and a line written by hand becomes the word before the next.
@@ -619,8 +742,12 @@ fn a_line_written_beside_the_daemon_is_no_word() {
     let desk = Desk::open();
     desk.say(1, line("Look here.")).expect("written");
     let forged = desk.log().replace("W-0001", "W-0002");
-    fs::write(desk.folder.path().join("words.jsonl"), desk.log() + &forged).expect("the log");
-    assert!(matches!(desk.words.get(id("W-0002")), Err(NotSaid::NoWord(_))));
+    fs::write(desk.folder.path().join("words.jsonl"), desk.log() + &forged)
+        .expect("the log");
+    assert!(matches!(
+        desk.words.get(id("W-0002")),
+        Err(NotSaid::NoWord(_))
+    ));
     assert!(matches!(desk.say(2, next()), Err(NotSaid::Log(_))));
 }
 
@@ -648,9 +775,14 @@ fn a_sentence_is_about_any_task_there_is() {
         desk.sentence(1, about("T-0002", "Still broken.")),
         "About T-0002: Still broken."
     );
-    let refused = desk.say(2, about("T-0009", "Hello?")).expect_err("no such task");
+    let refused = desk
+        .say(2, about("T-0009", "Hello?"))
+        .expect_err("no such task");
     assert_eq!(refused.to_string(), "there is no task T-0009");
-    assert!(matches!(desk.say(3, about("T-0001", " ")), Err(NotSaid::Empty)));
+    assert!(matches!(
+        desk.say(3, about("T-0001", " ")),
+        Err(NotSaid::Empty)
+    ));
 }
 
 /// Breaks: take a line without a way, or with one this co does not know, for one from inside; or drop the way on the
@@ -668,7 +800,10 @@ fn a_word_that_names_no_way_it_knows_came_over_the_internet() {
     let field = r#""way":"inside","#;
     assert!(written.contains(field), "{written}");
     assert_eq!(way(written.replace(field, "")), Way::Internet);
-    assert_eq!(way(written.replace(field, r#""way":"a tunnel","#)), Way::Internet);
+    assert_eq!(
+        way(written.replace(field, r#""way":"a tunnel","#)),
+        Way::Internet
+    );
 }
 
 /// Breaks: let a sentence about a task end a hold; or refuse to put one on record.
@@ -712,7 +847,9 @@ impl Desk {
 fn a_word_keeps_the_files_it_was_sent_with() {
     let desk = Desk::open();
     let note = desk.picked("note.md", b"# Blue");
-    let said = desk.send(1, line("Look here."), vec![note.clone()]).expect("written");
+    let said = desk
+        .send(1, line("Look here."), vec![note.clone()])
+        .expect("written");
     assert_eq!(
         (said.sentence.as_str(), said.typed()),
         ("To ada: Look here.", Some("Look here."))
@@ -723,8 +860,14 @@ fn a_word_keeps_the_files_it_was_sent_with() {
     assert!(note.names(file));
     assert_eq!((file.kind, file.size), (FileKind::Text, 6));
     assert_eq!(desk.again().get(said.id).expect("the word"), said);
-    let mark = desk.words.ask(line("Look here."), &[]).expect("a sentence").mark;
-    let other = desk.words.say(inside(SAFARI), sent(1, mark, line("Look here.")));
+    let mark = desk
+        .words
+        .ask(line("Look here."), &[])
+        .expect("a sentence")
+        .mark;
+    let other = desk
+        .words
+        .say(inside(SAFARI), sent(1, mark, line("Look here.")));
     assert!(
         matches!(other, Err(NotSaid::Sent(sent)) if sent == said.id),
         "{other:?}"
@@ -738,15 +881,25 @@ fn files_without_a_text_are_a_word_that_quotes_nothing() {
     let note = desk.picked("note.md", b"# Blue");
     let one_file = vec![note.clone()];
     let one = desk.send(1, line(" "), one_file.clone()).expect("written");
-    assert_eq!((one.sentence.as_str(), one.typed()), ("To ada: a file", None));
+    assert_eq!(
+        (one.sentence.as_str(), one.typed()),
+        ("To ada: a file", None)
+    );
     assert!(one.quote().is_err());
-    let two = desk.send(2, line(""), vec![note.clone(), note]).expect("written");
+    let two = desk
+        .send(2, line(""), vec![note.clone(), note])
+        .expect("written");
     assert_eq!(two.sentence, "To ada: 2 files");
-    let answer = desk.send(3, answer("Which colour?", ""), one_file).expect("written");
+    let answer = desk
+        .send(3, answer("Which colour?", ""), one_file)
+        .expect("written");
     let Some(Word::Answer { item, .. }) = answer.word else {
         panic!("{answer:?}")
     };
-    assert_eq!(desk.words.answers().expect("the answers")[&item][0].text, "a file");
+    assert_eq!(
+        desk.words.answers().expect("the answers")[&item][0].text,
+        "a file"
+    );
 }
 
 /// Break: write the word down first, and it names a file nobody can open.
@@ -773,8 +926,11 @@ fn a_word_whose_files_do_not_go_is_not_written() {
 fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
     let desk = Desk::open();
     let sent = desk.picked("a.txt", b"sent");
-    desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
-    let later = desk.log().replace(r#""kind":"text""#, r#""kind":"hologram""#);
+    desk.send(1, line("Look."), vec![sent.clone()])
+        .expect("written");
+    let later = desk
+        .log()
+        .replace(r#""kind":"text""#, r#""kind":"hologram""#);
     assert_ne!(later, desk.log());
     fs::write(desk.folder.path().join("words.jsonl"), later).expect("the log");
     let folder = desk.folder.path().join("files");
@@ -786,9 +942,15 @@ fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
 
     let words = desk.again();
     let said = words.get(id("W-0001")).expect("the word");
-    assert_eq!((said.files[0].kind, &said.files[0].sum), (FileKind::Other, &sent.sum));
+    assert_eq!(
+        (said.files[0].kind, &said.files[0].sum),
+        (FileKind::Other, &sent.sum)
+    );
     words.room().expect("the files read");
-    assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
+    assert_eq!(
+        desk.files().path(&sent.sum).expect("the folder reads"),
+        Some(named)
+    );
 }
 
 /// Break: count the disk alone, and refused answers fill it.
@@ -802,7 +964,8 @@ fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
         assert!(room(), "{n} wait");
         let file = File::create(folder.join(format!("{n:064}.bin"))).expect("a file");
         file.set_len(LARGEST).expect("its length");
-        file.set_modified(Timestamp::from(at(NOW)).into()).expect("its time");
+        file.set_modified(Timestamp::from(at(NOW)).into())
+            .expect("its time");
     }
     assert!(!room(), "ten wait");
 }
@@ -812,9 +975,13 @@ fn a_file_has_room_while_fewer_than_ten_of_the_largest_wait() {
 #[test]
 fn a_file_no_word_or_answer_names_goes_after_a_day() {
     let desk = Desk::open();
-    let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
+    let (sent, left) = (
+        desk.picked("sent.txt", b"sent"),
+        desk.picked("left.txt", b"left"),
+    );
     let answered = desk.picked("answered.txt", b"answered");
-    desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
+    desk.send(1, line("Look."), vec![sent.clone()])
+        .expect("written");
     let half = desk.folder.path().join("files/00.part");
     fs::write(&half, "half").expect("a file cut short");
     let age = |hours: i64| {
@@ -827,7 +994,12 @@ fn a_file_no_word_or_answer_names_goes_after_a_day() {
             file.set_modified(then.into()).expect("its time");
         }
     };
-    let held = |picked: &Picked| desk.files().get(&picked.sum).expect("the folder reads").is_some();
+    let held = |picked: &Picked| {
+        desk.files()
+            .get(&picked.sum)
+            .expect("the folder reads")
+            .is_some()
+    };
     age(0);
     assert!(desk.words.room().expect("the files read"));
     assert!(held(&sent) && held(&left) && half.exists());
@@ -855,7 +1027,10 @@ struct Commands {
 impl Commands {
     fn open() -> Commands {
         let root = tempfile::tempdir().expect("a folder");
-        let (home, store) = (Home::at(root.path()), StoreId::of(root.path()).expect("the store"));
+        let (home, store) = (
+            Home::at(root.path()),
+            StoreId::of(root.path()).expect("the store"),
+        );
         Commands {
             folder: home.members_dir(&store),
             handing: Handing::of(&home, &store),
@@ -895,7 +1070,10 @@ fn a_member_s_file_is_copied_where_there_is_room_and_what_was_laid_goes() {
         .expect("the folder reads")
         .expect("it is stored");
     assert_eq!(
-        (fs::read_to_string(kept).expect("its text").as_str(), stored.kind),
+        (
+            fs::read_to_string(kept).expect("its text").as_str(),
+            stored.kind
+        ),
         ("# Blue", FileKind::Text)
     );
 
@@ -903,9 +1081,15 @@ fn a_member_s_file_is_copied_where_there_is_room_and_what_was_laid_goes() {
     for n in 0..10 {
         let file = File::create(folder.join(format!("{n:064}.bin"))).expect("a file");
         file.set_len(LARGEST).expect("its length");
-        file.set_modified(Timestamp::from(at(NOW)).into()).expect("its time");
+        file.set_modified(Timestamp::from(at(NOW)).into())
+            .expect("its time");
     }
-    assert_eq!(desk.words.take(&commands.handing, &one.name).expect("it reads"), None);
+    assert_eq!(
+        desk.words
+            .take(&commands.handing, &one.name)
+            .expect("it reads"),
+        None
+    );
     drop(one);
     assert!(commands.laid().is_empty());
 }
@@ -932,7 +1116,10 @@ fn only_a_file_that_was_laid_is_taken() {
     }
     symlink(elsewhere("one.txt"), at(&linked.name)).expect("a link");
     fs::hard_link(elsewhere("two.txt"), at(&named.name)).expect("a second name");
-    let grown = File::options().write(true).open(at(&long.name)).expect("it opens");
+    let grown = File::options()
+        .write(true)
+        .open(at(&long.name))
+        .expect("it opens");
     grown.set_len(LARGEST + 1).expect("its length");
     for (name, why) in [
         (&linked.name, "a link"),
@@ -940,7 +1127,10 @@ fn only_a_file_that_was_laid_is_taken() {
         (&long.name, "too long"),
     ] {
         assert!(
-            matches!(desk.words.take(&commands.handing, name), Err(NotSaid::Files(_))),
+            matches!(
+                desk.words.take(&commands.handing, name),
+                Err(NotSaid::Files(_))
+            ),
             "{why}"
         );
     }
@@ -972,7 +1162,10 @@ fn no_link_in_the_place_of_the_members_folder_is_followed() {
         fs::rename(&folder, &elsewhere).expect("it moves");
         symlink(&elsewhere, folder.components().as_path()).expect("a link");
         assert!(
-            matches!(desk.words.take(&commands.handing, &laid.name), Err(NotSaid::Files(_))),
+            matches!(
+                desk.words.take(&commands.handing, &laid.name),
+                Err(NotSaid::Files(_))
+            ),
             "`{swapped}`"
         );
         assert!(path.exists(), "`{swapped}`: what lies elsewhere stays");
@@ -1004,5 +1197,8 @@ fn what_a_command_left_goes_after_an_hour() {
         .take(&commands.handing, &fresh.name)
         .expect("it reads")
         .expect("room");
-    assert_eq!(commands.laid(), BTreeSet::from([fresh.name.to_string(), other, folder]));
+    assert_eq!(
+        commands.laid(),
+        BTreeSet::from([fresh.name.to_string(), other, folder])
+    );
 }

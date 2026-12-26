@@ -1,24 +1,50 @@
 //! The copies of a repository's files that its runs go over, each with a build output of its own: the runs of one place
 //! of a lane build over each other's output, and a member's clone changes for none of them.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
-use std::process;
-use std::{fs, io};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    fs,
+    io,
+    num::NonZeroUsize,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process,
+};
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, Refuses, Replace as _, Repo, RunError, Sha, System};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    IfThere as _,
+    Refuses,
+    Replace as _,
+    Repo,
+    RunError,
+    Sha,
+    System,
+};
 use serde::Deserialize;
-use toml::ser::Error as NotToml;
-use toml::{Table, Value};
+use toml::{
+    Table,
+    Value,
+    ser::Error as NotToml,
+};
 
-use crate::cache::PORT;
-use crate::entry::What;
-use crate::lanes::Lane;
-use crate::room::{Output, Room, RoomError};
-use crate::runs::Runs;
-use crate::tree::DEADLINE;
+use crate::{
+    cache::PORT,
+    entry::What,
+    lanes::Lane,
+    room::{
+        Output,
+        Room,
+        RoomError,
+    },
+    runs::Runs,
+    tree::DEADLINE,
+};
 
 /// The folder of the copies, beside the queue's.
 const FOLDER: &str = "copies";
@@ -124,12 +150,17 @@ impl Copies {
             true => format!("{lane}-{place}"),
             false => lane.to_string(),
         });
-        let half = |jobs: NonZeroUsize| NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN);
+        let half = |jobs: NonZeroUsize| {
+            NonZeroUsize::new(jobs.get() / 2).unwrap_or(NonZeroUsize::MIN)
+        };
         Copy {
             files: folder.join("files").join(self.repo.to_string()),
             output: self.building.room.output(&folder, lane, beside),
             place: folder,
-            jobs: self.building.jobs.map(|jobs| if beside { half(jobs) } else { jobs }),
+            jobs: self
+                .building
+                .jobs
+                .map(|jobs| if beside { half(jobs) } else { jobs }),
             nice: if beside { NICE_BESIDE } else { NICE },
             building: self.building.clone(),
         }
@@ -138,7 +169,12 @@ impl Copies {
 
 impl Copy {
     /// Lays the files of `what` and gives the command that runs `words` over them.
-    pub(crate) fn command(&self, what: &What, tree: &Sha, words: &[String]) -> Result<process::Command, CopyError> {
+    pub(crate) fn command(
+        &self,
+        what: &What,
+        tree: &Sha,
+        words: &[String],
+    ) -> Result<process::Command, CopyError> {
         self.output.make_room()?;
         self.lay(&what.clone, tree)?;
         self.set_cargo()?;
@@ -161,7 +197,9 @@ impl Copy {
 
     fn is_callers(name: &OsStr) -> bool {
         name.to_str().is_some_and(|name| {
-            let is = |callers: &&str| name == *callers || callers.ends_with('_') && name.starts_with(callers);
+            let is = |callers: &&str| {
+                name == *callers || callers.ends_with('_') && name.starts_with(callers)
+            };
             CALLERS.iter().any(is)
         })
     }
@@ -170,8 +208,19 @@ impl Copy {
     /// so cargo builds again only what changed.
     fn lay(&self, clone: &Path, tree: &Sha) -> Result<(), CopyError> {
         // A clone that is gone by now, or has the tree no more, says nothing of the copy.
-        Copy::git(clone, &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")])?;
-        let objects = Copy::git(clone, &["rev-parse", "--path-format=absolute", "--git-path", "objects"])?;
+        Copy::git(
+            clone,
+            &["rev-parse", "-q", "--verify", &format!("{tree}^{{tree}}")],
+        )?;
+        let objects = Copy::git(
+            clone,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "objects",
+            ],
+        )?;
         let Err(error) = self.fill(&objects, tree) else {
             return Ok(());
         };
@@ -190,7 +239,10 @@ impl Copy {
         // A command writes there too, and git's settings, its attributes or a link to another repository can name a
         // program. The index names none: it alone stays, by which the same files stay.
         let index = fs::read(own.join("index")).ok();
-        match fs::symlink_metadata(&own).if_there().map_err(CopyError::io(&own))? {
+        match fs::symlink_metadata(&own)
+            .if_there()
+            .map_err(CopyError::io(&own))?
+        {
             Some(at) if at.is_dir() => fs::remove_dir_all(&own),
             Some(_) => fs::remove_file(&own),
             None => Ok(()),
@@ -208,7 +260,8 @@ impl Copy {
         borrowed
             .replace_with(objects.as_bytes())
             .map_err(CopyError::io(&borrowed))?;
-        let commit = self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
+        let commit =
+            self.own_git(&["commit-tree", "-m", "the files of a run", tree.as_str()])?;
         let commit = commit.trim();
         self.own_git(&["clean", "-ffdxq"])?;
         // It writes a file again that a command changed, also where both trees hold the same one.
@@ -222,7 +275,10 @@ impl Copy {
     fn own_git(&self, args: &[&str]) -> Result<String, CopyError> {
         let git = format!("--git-dir={}", self.files.join(".git").display());
         let files = format!("--work-tree={}", self.files.display());
-        Copy::git(&self.files, &[&[git.as_str(), files.as_str()], args].concat())
+        Copy::git(
+            &self.files,
+            &[&[git.as_str(), files.as_str()], args].concat(),
+        )
     }
 
     /// What `git <args>` prints in `folder`. No hook that a command left there runs.
@@ -252,7 +308,9 @@ impl Copy {
     /// would change the key under which a compiler's cache finds what another place built.
     fn set_cargo(&self) -> Result<(), CopyError> {
         let mut cargo = self.building.cargo.clone();
-        let build = cargo.entry("build").or_insert_with(|| Value::Table(Table::new()));
+        let build = cargo
+            .entry("build")
+            .or_insert_with(|| Value::Table(Table::new()));
         if let Value::Table(build) = build {
             let target = self.output.folder().to_string_lossy().into_owned();
             build.insert("target-dir".to_owned(), Value::String(target));

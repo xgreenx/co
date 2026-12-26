@@ -1,17 +1,32 @@
 //! git gets a login for a push to a repository strangers read only in a clone whose hook searches what it sends.
 
-use std::error::Error;
-use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
-use std::process::Command;
+use std::{
+    error::Error,
+    ffi::OsString,
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    process::Command,
+};
 
-use co_command::git::{GitSettings, PublicClones};
-use co_command::push::{PushSearch, Unsearched};
+use co_command::{
+    git::{
+        GitSettings,
+        PublicClones,
+    },
+    push::{
+        PushSearch,
+        Unsearched,
+    },
+};
 
-use co_core::Env;
-use co_core::company::CHECKOUT;
+use co_core::{
+    Env,
+    company::CHECKOUT,
+};
 use co_fixtures::Program as _;
 use tempfile::TempDir;
 
@@ -48,14 +63,25 @@ impl Clone {
             clone.hooks().join("config"),
             format!("[core]\n\thooksPath = ~/{CHECKOUT}/build/git-hooks/program\n"),
         )?;
-        clone.hooks().join("pre-push").script("#!/bin/sh\nexit 1\n")?;
+        clone
+            .hooks()
+            .join("pre-push")
+            .script("#!/bin/sh\nexit 1\n")?;
         clone.git(&["init", "-q", "."])?;
-        clone.git(&["remote", "add", "origin", &format!("https://github.com/{repo}.git")])?;
+        clone.git(&[
+            "remote",
+            "add",
+            "origin",
+            &format!("https://github.com/{repo}.git"),
+        ])?;
         Ok(clone)
     }
 
     fn hooks(&self) -> PathBuf {
-        self.home.path().join(&*CHECKOUT).join("build/git-hooks/program")
+        self.home
+            .path()
+            .join(&*CHECKOUT)
+            .join("build/git-hooks/program")
     }
 
     /// The file that a session's settings include.
@@ -117,7 +143,10 @@ fn a_push_that_runs_no_search_gets_no_login() -> Outcome {
     assert!(clone.refuses("ada/co"), "a hook that git does not run");
     hook.script("#!/bin/sh\nexit 1\n")?;
     // As `git -c core.hooksPath=/nowhere push` hands it on.
-    let given = ("GIT_CONFIG_PARAMETERS".into(), "'core.hooksPath'='/nowhere'".into());
+    let given = (
+        "GIT_CONFIG_PARAMETERS".into(),
+        "'core.hooksPath'='/nowhere'".into(),
+    );
     clone.env.0.extend([given]);
     assert!(clone.refuses("ada/co"), "other hooks");
     Ok(())

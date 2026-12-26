@@ -1,10 +1,20 @@
 //! `co tell`: a member's note to the owner.
 
-use co_core::attached::Attached;
-use co_core::{Refusal, StepTaken};
-use co_store::task::{Step, Tasks as _};
+use co_core::{
+    Refusal,
+    StepTaken,
+    attached::Attached,
+};
+use co_store::task::{
+    Step,
+    Tasks as _,
+};
 
-use crate::fixture::{Desk, Outcome, Refused as _};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused as _,
+};
 
 /// What a note without files stores.
 fn bare() -> Result<Vec<Attached>, Refusal> {
@@ -20,15 +30,25 @@ fn unasked() -> Result<Vec<Attached>, Refusal> {
 #[test]
 fn a_note_stands_in_the_log_and_the_second_of_a_day_is_told_so() -> Outcome {
     let desk = Desk::open()?;
+    assert!(!desk.co("developer").tell_owner(
+        &desk.task,
+        "The oven is in.".into(),
+        bare
+    )?);
     assert!(
         !desk
-            .co("developer")
-            .tell_owner(&desk.task, "The oven is in.".into(), bare)?
+            .co("team-lead")
+            .tell_owner(&desk.task, "It heats.".into(), bare)?
     );
-    assert!(!desk.co("team-lead").tell_owner(&desk.task, "It heats.".into(), bare)?);
-    assert!(desk.co("developer").tell_owner(&desk.task, "It bakes.".into(), bare)?);
+    assert!(
+        desk.co("developer")
+            .tell_owner(&desk.task, "It bakes.".into(), bare)?
+    );
     let task = desk.store().load(&desk.task)?;
-    let notes: Vec<(&str, &str)> = task.notes().map(|note| (note.by, note.told.text.as_str())).collect();
+    let notes: Vec<(&str, &str)> = task
+        .notes()
+        .map(|note| (note.by, note.told.text.as_str()))
+        .collect();
     let expected = [
         ("local_developer", "The oven is in."),
         ("local_team-lead", "It heats."),
@@ -51,7 +71,10 @@ fn what_is_no_note_is_written_nowhere() -> Outcome {
         .refused();
     assert!(empty.starts_with("the note is empty"), "{empty}");
     let secret = format!("use AKIA{}", "B".repeat(16));
-    let secret = desk.co("developer").tell_owner(&desk.task, secret, unasked).refused();
+    let secret = desk
+        .co("developer")
+        .tell_owner(&desk.task, secret, unasked)
+        .refused();
     assert!(secret.contains("a credential"), "{secret}");
     assert!(!secret.contains("AKIA"), "{secret}");
     assert_eq!(desk.store().load(&desk.task)?.notes().count(), 0);

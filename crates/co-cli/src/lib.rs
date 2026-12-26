@@ -60,7 +60,14 @@ pub mod cmd {
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
-pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch, co_web};
+pub use co_adapters;
+pub use co_command;
+pub use co_core;
+pub use co_memory;
+pub use co_reader;
+pub use co_roles;
+pub use co_watch;
+pub use co_web;
 
 pub mod about;
 mod git_in;
@@ -72,51 +79,170 @@ mod row_runs;
 pub mod unwound;
 pub mod wake;
 
-use std::cell::OnceCell;
-use std::env;
-use std::ffi::{OsStr, OsString};
-use std::fmt;
-use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::{
+    cell::OnceCell,
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fmt,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use about::About;
-use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
-use cmd::daemon::calls::Calls;
-use cmd::daemon::hearing::StoreHearing;
-use cmd::msg::outbox::Outbox;
-use cmd::msg::{Desk, Msg, MsgCommand};
+use clap::{
+    CommandFactory as _,
+    FromArgMatches as _,
+    Parser,
+    Subcommand,
+};
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, aws::AwsArgs, callers::CallersArgs, claude::ClaudeArgs,
-    company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs,
-    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, lints::FreeFunctionsArgs, lock::LockArgs,
-    memory::MemoryArgs, msg::MsgArgs, names::NamesArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs,
-    question::AskArgs, roles::RolesArgs, run::RunCommand, run::start::StartCommand, self_merge::SelfMergeCommand,
-    settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs,
-    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs,
-    watch::WatchArgs, word::WordCommand,
+    agent::AgentArgs,
+    awaited::WaitCommand,
+    aws::AwsArgs,
+    callers::CallersArgs,
+    claude::ClaudeArgs,
+    company::CompanyArgs,
+    daemon::{
+        DaemonArgs,
+        calls::Calls,
+        hearing::StoreHearing,
+    },
+    disk::DiskArgs,
+    docker::DockerArgs,
+    hook::HookArgs,
+    knowledge::KnowledgeArgs,
+    ledger::LedgerArgs,
+    limits::LimitsArgs,
+    lints::FreeFunctionsArgs,
+    lock::LockArgs,
+    memory::MemoryArgs,
+    msg::{
+        Desk,
+        Msg,
+        MsgArgs,
+        MsgCommand,
+        outbox::Outbox,
+    },
+    names::NamesArgs,
+    page::PageArgs,
+    prs::PrsArgs,
+    question::{
+        AnswerArgs,
+        AskArgs,
+    },
+    roles::RolesArgs,
+    run::{
+        RunCommand,
+        start::StartCommand,
+    },
+    self_merge::SelfMergeCommand,
+    settings::SettingsArgs,
+    shims::ShimsArgs,
+    slack::SlackArgs,
+    staff::StaffArgs,
+    task::TaskArgs,
+    tell::TellArgs,
+    timeout::TimeoutArgs,
+    update::{
+        CommandsArgs,
+        UpdateArgs,
+        version::VersionArgs,
+    },
+    usage::UsageArgs,
+    watch::WatchArgs,
+    word::WordCommand,
 };
-use co_core::company::{Settings, SettingsError};
-use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
 use co_core::{
-    Build, Clock, Config, EachWay, Env, Home, MANAGER, Pid, Proc, Refusal, RoleSettings, SessionRecords,
-    SettingsReader, System, SystemClock, TEAM_LEAD,
+    Build,
+    Clock,
+    Config,
+    EachWay,
+    Env,
+    Home,
+    MANAGER,
+    Pid,
+    Proc,
+    Refusal,
+    RoleSettings,
+    SessionRecords,
+    SettingsReader,
+    System,
+    SystemClock,
+    TEAM_LEAD,
+    company::{
+        Settings,
+        SettingsError,
+    },
+    daemon::{
+        self,
+        Daemon,
+        NoSocket,
+        Socket,
+        StoreId,
+        StoreKind,
+    },
 };
-use co_messages::files::{Files, Handing};
-use co_messages::members::KeptStaff;
-use co_messages::queue::{Item, OpenRoute, QueueCheck};
+use co_messages::{
+    files::{
+        Files,
+        Handing,
+    },
+    members::KeptStaff,
+    queue::{
+        Item,
+        OpenRoute,
+        QueueCheck,
+    },
+};
 use co_staff::profile::Profile;
-use co_store::publish::{Logs, Spawn};
-use co_store::roster::{Directory, Member, Roster, Session, SessionError};
-use co_store::store::{LiveStore, ReadStore, Store};
+use co_store::{
+    publish::{
+        Logs,
+        Spawn,
+    },
+    roster::{
+        Directory,
+        Member,
+        Roster,
+        Session,
+        SessionError,
+    },
+    store::{
+        LiveStore,
+        ReadStore,
+        Store,
+    },
+};
 use co_sys::Used;
 use co_watch::costs::Ran;
 use jiff::Timestamp;
 use landing::Landing;
-use piped::{Output, Piped};
+use piped::{
+    Output,
+    Piped,
+};
 use provenance::Provenance;
-use std::io::{self, Write};
-use std::process::ExitCode;
+use std::{
+    io::{
+        self,
+        Write,
+    },
+    process::ExitCode,
+};
 
 /// The exit code of a command whose answer is no, or that nothing came to. 0 is yes or done, 1 says `co` refused or
 /// failed, and 2 that the call was wrong.
@@ -161,7 +287,11 @@ pub trait Command: Sized {
 
     /// Runs the command, to the exit code it ends with. `checked` is [`Context::run`]'s proof that the caller's queue
     /// allows this command at the level it declares.
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal>;
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal>;
 }
 
 impl<C: Command> Command for Box<C> {
@@ -177,7 +307,11 @@ impl<C: Command> Command for Box<C> {
         (**self).about()
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         checked.hand(ctx, *self)
     }
 }
@@ -208,18 +342,46 @@ pub use gate::Checked;
 /// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run_within`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
-    use super::{About, Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
-    use crate::cmd::msg::{ANSWER, Reads, Show};
-    use co_core::System;
-    use co_core::daemon::ask;
-    use co_messages::envelope::{MessageId, ShowRoute};
-    use co_messages::queue::Item;
-    use co_store::store::{ReadStore, Store};
-    use std::cell::OnceCell;
-    use std::marker::PhantomData;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-    use std::time::Duration;
+    use super::{
+        About,
+        Command,
+        Company,
+        Context,
+        Copied,
+        ExitCode,
+        Held,
+        Landing,
+        QueueCheck,
+        Refusal,
+        Shared,
+    };
+    use crate::cmd::msg::{
+        ANSWER,
+        Reads,
+        Show,
+    };
+    use co_core::{
+        System,
+        daemon::ask,
+    };
+    use co_messages::{
+        envelope::{
+            MessageId,
+            ShowRoute,
+        },
+        queue::Item,
+    };
+    use co_store::store::{
+        ReadStore,
+        Store,
+    };
+    use std::{
+        cell::OnceCell,
+        marker::PhantomData,
+        path::PathBuf,
+        sync::Arc,
+        time::Duration,
+    };
 
     /// Proof that [`Context::run_within`] checked the command `C` against its caller's queue, at the level `C` declared,
     /// and let it run. Only `Context::run_within` makes one, and [`Checked::hand`] passes it on only at the same level.
@@ -259,7 +421,11 @@ mod gate {
         /// Runs `part` on this check, when `part` declares the level it passed at: how a command whose variants are
         /// commands of their own runs one without a second check. A part of another level is refused, so no stop's
         /// or resolution's check runs a forward step, and no read's runs a write.
-        pub fn hand<P: Command>(self, ctx: &mut Context<'_>, part: P) -> Result<ExitCode, Refusal> {
+        pub fn hand<P: Command>(
+            self,
+            ctx: &mut Context<'_>,
+            part: P,
+        ) -> Result<ExitCode, Refusal> {
             let level = part.queue();
             if level != self.level {
                 return Err(Refusal::new(format!(
@@ -289,7 +455,11 @@ mod gate {
         }
 
         /// [`Context::run`], the step waiting for the model's line no longer than `deadline`.
-        pub fn run_within<C: Command>(&mut self, command: C, deadline: Duration) -> Result<ExitCode, Refusal> {
+        pub fn run_within<C: Command>(
+            &mut self,
+            command: C,
+            deadline: Duration,
+        ) -> Result<ExitCode, Refusal> {
             let level = command.queue();
             // A store that holds nothing holds no item either, and its first write may come before its daemon.
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
@@ -327,7 +497,8 @@ mod gate {
                     continue;
                 };
                 let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
-                let passed = shown.is_ok_and(|received| !about.stopped_by(&received.message));
+                let passed =
+                    shown.is_ok_and(|received| !about.stopped_by(&received.message));
                 if !passed || reads != Reads::Nothing && self.show(*id, reads).is_err() {
                     held.push(item);
                 }
@@ -340,10 +511,12 @@ mod gate {
         fn held(&mut self, open: Vec<Item>) -> Held {
             let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).unwrap_or_else(|error| {
-                    tracing::warn!(%id, %error, "an unread message does not show");
-                    false
-                }),
+                Item::Unread { id, .. } if reads != Reads::Nothing => {
+                    self.show(*id, reads).unwrap_or_else(|error| {
+                        tracing::warn!(%id, %error, "an unread message does not show");
+                        false
+                    })
+                }
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
@@ -354,7 +527,9 @@ mod gate {
         fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
             let (daemon, home) = (self.company.daemon()?, self.company.home()?);
             match reads {
-                Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
+                Reads::Out | Reads::Nothing => {
+                    Show { id }.print(daemon, home, &mut *self.out)
+                }
                 Reads::Errors => {
                     Show { id }.tell(daemon, home, &mut std::io::stderr())?;
                     Ok(false)
@@ -376,8 +551,13 @@ mod gate {
         /// that declares `Read` skipped the check of its open messages, so it gets none.
         pub fn store<C>(&self, checked: &Checked<C>) -> Result<&Arc<Store>, Refusal> {
             match checked.level {
-                QueueCheck::Read => Err(Refusal::new("this command only reads, so nothing writes through it.")),
-                QueueCheck::Forward | QueueCheck::Stop(_) | QueueCheck::Resolve | QueueCheck::Upkeep => self.writer(),
+                QueueCheck::Read => Err(Refusal::new(
+                    "this command only reads, so nothing writes through it.",
+                )),
+                QueueCheck::Forward
+                | QueueCheck::Stop(_)
+                | QueueCheck::Resolve
+                | QueueCheck::Upkeep => self.writer(),
             }
         }
 
@@ -409,7 +589,11 @@ mod gate {
                     live: Some(live),
                 }) => Store::folder(folder).beside(live),
                 Some(Copied { folder, live: None }) => Store::folder(folder),
-                None => Store::company(&self.own_store()?, &self.config()?.approvals, System::default()),
+                None => Store::company(
+                    &self.own_store()?,
+                    &self.config()?.approvals,
+                    System::default(),
+                ),
             };
             store.start()?;
             // The publisher's log is named by the store's folder, which has to stand.
@@ -449,7 +633,10 @@ impl fmt::Display for Held {
             // The print may have gone to a file of the reader's own, so each is named here too.
             for item in &self.shown {
                 if let Item::Unread { id, from, at, .. } = item {
-                    write!(f, "\n- {id} from {from} at {at}: co msg show {id} prints it again")?;
+                    write!(
+                        f,
+                        "\n- {id} from {from} at {at}: co msg show {id} prints it again"
+                    )?;
                 }
             }
         }
@@ -468,7 +655,11 @@ struct Open<'a>(&'a [Item]);
 
 impl fmt::Display for Open<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "your queue has {} open item(s); resolve them first:", self.0.len())?;
+        write!(
+            f,
+            "your queue has {} open item(s); resolve them first:",
+            self.0.len()
+        )?;
         for item in self.0 {
             match item {
                 Item::Ask { id, from, at, .. } => write!(
@@ -478,9 +669,10 @@ impl fmt::Display for Open<'_> {
                      {id} --until \
                      <event> --reason <why>)",
                 )?,
-                Item::Unread { id, from, at, .. } => {
-                    write!(f, "\n- unread {id} from {from} at {at}: read it (co msg show {id})")?
-                }
+                Item::Unread { id, from, at, .. } => write!(
+                    f,
+                    "\n- unread {id} from {from} at {at}: read it (co msg show {id})"
+                )?,
                 Item::Learned { task } => write!(
                     f,
                     "\n- learned {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
@@ -507,7 +699,11 @@ pub struct Company<'a> {
 
 impl<'a> Company<'a> {
     /// The company `env` names, its build folder `build`, its time and its store's told by `clock`.
-    pub fn new(env: &'a Env, build: Build, clock: impl Clock + Send + Sync + 'static) -> Company<'a> {
+    pub fn new(
+        env: &'a Env,
+        build: Build,
+        clock: impl Clock + Send + Sync + 'static,
+    ) -> Company<'a> {
         Company {
             env,
             build,
@@ -590,7 +786,11 @@ impl<'a> Company<'a> {
     /// either is unknown, and then the writes wait for the next publisher.
     fn publish(&self, tasks: &Path) -> Option<Spawn> {
         let program = env::current_exe()
-            .inspect_err(|e| tracing::warn!("co: no publisher starts, as this binary's path is unknown: {e}"))
+            .inspect_err(|e| {
+                tracing::warn!(
+                    "co: no publisher starts, as this binary's path is unknown: {e}"
+                )
+            })
             .ok()?;
         let id = StoreId::of(tasks)
             .inspect_err(|e| tracing::warn!("co: no publisher starts: {e}"))
@@ -637,8 +837,11 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(false);
         }
-        Proc::nested(&Pid::own().ancestors())
-            .ok_or_else(|| Refusal::new("the environment that this session's claude started with does not read"))
+        Proc::nested(&Pid::own().ancestors()).ok_or_else(|| {
+            Refusal::new(
+                "the environment that this session's claude started with does not read",
+            )
+        })
     }
 
     /// Claude Code's records of its running sessions, under [`Company::user_home`].
@@ -678,7 +881,8 @@ impl<'a> Company<'a> {
         };
         let roster = Roster::of(&**self.reader()?)?;
         let member = roster.by_session(&session.id);
-        Ok(member.is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
+        Ok(member
+            .is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
     }
 
     /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody
@@ -835,8 +1039,12 @@ impl<'a> Company<'a> {
         let name = self.caller(self.reader()?)?;
         let folder = Profile::new(name.as_str(), RoleSettings::default()).folder(&home);
         Ok(Outbox {
-            folder: folder
-                .ok_or_else(|| Refusal::new(format!("{name} has no folder of its own in {}", home.work().display())))?,
+            folder: folder.ok_or_else(|| {
+                Refusal::new(format!(
+                    "{name} has no folder of its own in {}",
+                    home.work().display()
+                ))
+            })?,
             handing: Handing::of(&home, &id),
         })
     }
@@ -898,7 +1106,8 @@ impl Cli {
     pub fn timed() -> (Cli, Timed) {
         let began = Instant::now();
         let matches = Cli::command().get_matches();
-        let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
+        let cli = Cli::from_arg_matches(&matches)
+            .unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
         let mut name = Vec::new();
         let mut at = &matches;
         while let Some((word, below)) = at.subcommand() {
@@ -920,11 +1129,18 @@ impl Cli {
                 | Area::Page(_)
                 | Area::Update(_)
                 | Area::Version(_)
-                | Area::Run(RunCommand::Turn(_) | RunCommand::Call | RunCommand::Again(_) | RunCommand::Stop(_))
+                | Area::Run(
+                    RunCommand::Turn(_)
+                        | RunCommand::Call
+                        | RunCommand::Again(_)
+                        | RunCommand::Stop(_)
+                )
                 | Area::Start(_)
                 | Area::Agent(_)
                 | Area::Watch(WatchArgs::Webhook)
-                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
+                | Area::Msg(MsgArgs::Msg(
+                    MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))
+                ))
         )
     }
 
@@ -1149,7 +1365,11 @@ impl Command for Area {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             Area::Task(args) => checked.hand(ctx, args),
             Area::Ledger(args) => checked.hand(ctx, args),

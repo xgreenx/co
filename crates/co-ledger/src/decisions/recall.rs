@@ -1,25 +1,54 @@
 //! `co recall`: the record a bare id names, whole, then the records that answer a re-ask best: the owner's own words
 //! first, and one record without them. Then where the company's own texts come nearest.
 
-use co_core::company::OWNER;
-use co_core::{DecisionId, OneLine as _, Refusal, pattern};
+use co_core::{
+    DecisionId,
+    OneLine as _,
+    Refusal,
+    company::OWNER,
+    pattern,
+};
 use co_store::task::Tasks;
 use regex::Regex;
-use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
-use std::str::FromStr;
-use std::sync::LazyLock;
+use std::{
+    cmp::Ordering,
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    str::FromStr,
+    sync::LazyLock,
+};
 use thiserror::Error;
 
-use super::asker::{Asker, Nearness, Standing, State};
-use super::{Decision, Ledger, WORDS_DECIDE};
+use super::{
+    Decision,
+    Ledger,
+    WORDS_DECIDE,
+    asker::{
+        Asker,
+        Nearness,
+        Standing,
+        State,
+    },
+};
 
 mod unit;
 mod weigh;
 
-pub use unit::{Numbered, Tier, Unit};
-use weigh::{Answer, Asked, Looked, Matched, Shelf};
+pub use unit::{
+    Numbered,
+    Tier,
+    Unit,
+};
+use weigh::{
+    Answer,
+    Asked,
+    Looked,
+    Matched,
+    Shelf,
+};
 
 /// Of every five records this many carry the owner's words; the fifth is the best of the others.
 const SAID: usize = 4;
@@ -169,7 +198,10 @@ impl Hit {
     /// Writes as much of the record as it has room for, in lines of [`WIDTH`], and says whether it cut some.
     fn print(&self, of: Matched, f: &mut fmt::Formatter<'_>) -> Result<bool, fmt::Error> {
         let mut left = self.room;
-        let strength = Strength { held: self.held, of };
+        let strength = Strength {
+            held: self.held,
+            of,
+        };
         let (head, mut mark) = begun(&self.head, &mut left);
         wrapped(&format!("{head}{mark}{}{strength}", self.stands), "", f)?;
         for line in &self.lines {
@@ -192,7 +224,9 @@ fn begun<'t>(text: &'t str, left: &mut usize) -> (&'t str, String) {
         return (text, String::new());
     };
     *left = 0;
-    let dates = OWNER_DATE.captures_iter(text).filter_map(|dated| dated.get(1));
+    let dates = OWNER_DATE
+        .captures_iter(text)
+        .filter_map(|dated| dated.get(1));
     let behind: BTreeSet<&str> = dates
         .filter(|date| date.end() > end)
         .map(|date| date.as_str())
@@ -229,7 +263,9 @@ impl fmt::Display for Strength {
             _ if *held == Matched::default() => Ok(()),
             (1, 1) => write!(f, " [exact phrase]"),
             (1, _) => write!(f, " [{} of {} words]", held.words, of.words),
-            _ if of.words == 0 => write!(f, " [{} of {} terms]", held.phrases, of.phrases),
+            _ if of.words == 0 => {
+                write!(f, " [{} of {} terms]", held.phrases, of.phrases)
+            }
             _ => write!(
                 f,
                 " [{} of {} terms, {} of {} words]",
@@ -256,7 +292,12 @@ impl FromStr for Named {
 
 impl Named {
     /// The record this id names, whole, for `asker`; none when no record has the id.
-    fn hit(&self, ledger: &Ledger, units: &[Unit], asker: &Asker<'_, impl Tasks + ?Sized>) -> Option<Hit> {
+    fn hit(
+        &self,
+        ledger: &Ledger,
+        units: &[Unit],
+        asker: &Asker<'_, impl Tasks + ?Sized>,
+    ) -> Option<Hit> {
         match self {
             Named::Decision(id) => ledger.whole(*id, asker),
             Named::Entry(id) => units
@@ -270,9 +311,15 @@ impl Named {
     fn names(&self, record: &Record<'_>, ledger: &Ledger) -> bool {
         match (self, record) {
             (Named::Decision(id), Record::Decision(decision, _)) => {
-                decision.id == *id || ledger.replacing(*id).iter().any(|newer| newer.id == decision.id)
+                decision.id == *id
+                    || ledger
+                        .replacing(*id)
+                        .iter()
+                        .any(|newer| newer.id == decision.id)
             }
-            (Named::Entry(id), Record::Unit(unit, _)) => unit.entry() == Some(id.as_str()),
+            (Named::Entry(id), Record::Unit(unit, _)) => {
+                unit.entry() == Some(id.as_str())
+            }
             _ => false,
         }
     }
@@ -288,11 +335,18 @@ impl Ledger {
     /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words when they
     /// run past their first line; the decisions it superseded; then those that superseded it, nearest first, down to the
     /// current one. None when the ledger records no decision `id`.
-    fn whole(&self, id: DecisionId, asker: &Asker<'_, impl Tasks + ?Sized>) -> Option<Hit> {
+    fn whole(
+        &self,
+        id: DecisionId,
+        asker: &Asker<'_, impl Tasks + ?Sized>,
+    ) -> Option<Hit> {
         let decision = self.recorded(id)?;
         let standing = asker.standing(self, decision);
         let mut lines = Vec::new();
-        let said = decision.words.lines().filter(|line| !line.trim().is_empty());
+        let said = decision
+            .words
+            .lines()
+            .filter(|line| !line.trim().is_empty());
         if said.count() > 1 {
             lines.push(format!("words: \"{}\"", decision.words.one_line()));
         }
@@ -318,10 +372,14 @@ impl Unit {
     /// that names `id`, as one that amends or supersedes it does.
     fn whole(&self, id: &str, units: &[Unit]) -> Hit {
         #[expect(clippy::expect_used, reason = "an escaped id always makes a pattern")]
-        let named = Regex::new(&format!(r"\b{}\b", regex::escape(id))).expect("an escaped id is a valid regex");
+        let named = Regex::new(&format!(r"\b{}\b", regex::escape(id)))
+            .expect("an escaped id is a valid regex");
         let citing = units
             .iter()
-            .filter(|unit| unit.entry().is_some_and(|other| other != id) && named.is_match(&unit.text()))
+            .filter(|unit| {
+                unit.entry().is_some_and(|other| other != id)
+                    && named.is_match(&unit.text())
+            })
             .map(|unit| format!("named by {}", unit.head()));
         Hit {
             head: self.head(),
@@ -368,7 +426,9 @@ impl<'r> Found<'r> {
                 ledger.superseded(decision.id).collect(),
                 standing.state == State::Holds,
             ),
-            Record::Unit(unit, _) => (unit.head(), String::new(), vec![unit.numbered()], false),
+            Record::Unit(unit, _) => {
+                (unit.head(), String::new(), vec![unit.numbered()], false)
+            }
         };
         Hit {
             head,
@@ -406,7 +466,8 @@ impl Recall {
         if terms.is_empty() {
             return Err(Refusal::new("recall needs a term"));
         }
-        let named: Vec<Named> = terms.iter().filter_map(|term| term.parse().ok()).collect();
+        let named: Vec<Named> =
+            terms.iter().filter_map(|term| term.parse().ok()).collect();
         Ok(Recall {
             asked: Asked::of(&terms, |term| term.parse::<Named>().is_err()),
             named,
@@ -421,7 +482,10 @@ impl Recall {
     }
 
     /// Those of `units`, each with the quotes it holds, that answer the search, weighed among themselves, best first.
-    fn best<'r>(&self, units: Vec<(&'r Unit, Vec<String>)>) -> impl Iterator<Item = Found<'r>> {
+    fn best<'r>(
+        &self,
+        units: Vec<(&'r Unit, Vec<String>)>,
+    ) -> impl Iterator<Item = Found<'r>> {
         let answers = self.answers(units.iter().map(|(unit, _)| unit.text()));
         let mut found: Vec<Found<'r>> = units
             .into_iter()
@@ -447,21 +511,31 @@ impl Recall {
         limit: usize,
     ) -> Hits {
         let mut hits: Vec<Hit> = Vec::new();
-        for hit in self.named.iter().filter_map(|named| named.hit(ledger, units, asker)) {
+        for hit in self
+            .named
+            .iter()
+            .filter_map(|named| named.hit(ledger, units, asker))
+        {
             if !hits.contains(&hit) {
                 hits.push(hit);
             }
         }
         hits.truncate(limit);
-        let named = |record: &Record<'_>| self.named.iter().any(|named| named.names(record, ledger));
+        let named = |record: &Record<'_>| {
+            self.named.iter().any(|named| named.names(record, ledger))
+        };
 
         let decisions: Vec<&Decision> = ledger.current().collect();
         let quoted = units.iter().map(|unit| (unit, unit.quotes()));
-        let (guides, quoted): (Vec<_>, Vec<_>) = quoted.partition(|(unit, _)| unit.tier == Tier::Guides);
+        let (guides, quoted): (Vec<_>, Vec<_>) =
+            quoted.partition(|(unit, _)| unit.tier == Tier::Guides);
         let (said, rest): (Vec<_>, Vec<_>) = quoted
             .into_iter()
             .partition(|(unit, quotes)| unit.tier == Tier::Ledger || !quotes.is_empty());
-        let rest = rest.into_iter().filter(|(unit, _)| unit.tier != Tier::Relays).collect();
+        let rest = rest
+            .into_iter()
+            .filter(|(unit, _)| unit.tier != Tier::Relays)
+            .collect();
         let texts = decisions.iter().map(|decision| decision.sought(ledger));
         let mut own = self.answers(texts.chain(said.iter().map(|(unit, _)| unit.text())));
         let of_said = own.split_off(decisions.len());
@@ -469,8 +543,15 @@ impl Recall {
         let recorded = ledger.quotes();
         let mut copies: HashMap<DecisionId, Answer> = HashMap::new();
         let mut found: Vec<Found<'_>> = Vec::new();
-        for ((unit, quotes), answer) in said.into_iter().zip(of_said).filter(|(_, answer)| answer.matches()) {
-            let ids: Vec<Option<DecisionId>> = quotes.iter().map(|quote| recorded.get(quote).copied()).collect();
+        for ((unit, quotes), answer) in said
+            .into_iter()
+            .zip(of_said)
+            .filter(|(_, answer)| answer.matches())
+        {
+            let ids: Vec<Option<DecisionId>> = quotes
+                .iter()
+                .map(|quote| recorded.get(quote).copied())
+                .collect();
             if unit.tier == Tier::Ledger || ids.contains(&None) {
                 found.push(Found::of(unit, quotes, answer));
                 continue;
@@ -482,19 +563,24 @@ impl Recall {
                 }
             }
         }
-        let decided = decisions.into_iter().zip(own).filter_map(|(decision, own)| {
-            let copy = copies.get(&decision.id).filter(|copy| copy.total_cmp(&own).is_gt());
-            let answer = *copy.unwrap_or(&own);
-            answer.matches().then(|| {
-                let standing = asker.standing(ledger, decision);
-                Found {
-                    answer,
-                    over: standing.state.over().is_some(),
-                    near: standing.near,
-                    record: Record::Decision(decision, standing),
-                }
-            })
-        });
+        let decided = decisions
+            .into_iter()
+            .zip(own)
+            .filter_map(|(decision, own)| {
+                let copy = copies
+                    .get(&decision.id)
+                    .filter(|copy| copy.total_cmp(&own).is_gt());
+                let answer = *copy.unwrap_or(&own);
+                answer.matches().then(|| {
+                    let standing = asker.standing(ledger, decision);
+                    Found {
+                        answer,
+                        over: standing.state.over().is_some(),
+                        near: standing.near,
+                        record: Record::Decision(decision, standing),
+                    }
+                })
+            });
         found.splice(0..0, decided.collect::<Vec<_>>());
         found.sort_by(Found::better);
 
@@ -506,7 +592,10 @@ impl Recall {
                 let Record::Unit(unit, quotes) = &found.record else {
                     return true;
                 };
-                let new = quotes.iter().filter(|quote| printed.insert((*quote).clone())).count();
+                let new = quotes
+                    .iter()
+                    .filter(|quote| printed.insert((*quote).clone()))
+                    .count();
                 unit.tier == Tier::Ledger || new > 0
             });
         let mut others = self.best(rest);

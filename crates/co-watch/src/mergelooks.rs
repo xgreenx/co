@@ -1,23 +1,59 @@
 //! What would keep each pull request from merging by itself, as it was judged last. A member who asks is answered from it,
 //! and a merge never goes by it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::thread;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+        MutexGuard,
+    },
+    thread,
+};
 
-use co_core::{At, Clock, PullRequestRef, Refusal, Repo, Whole as _};
+use co_core::{
+    At,
+    Clock,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Whole as _,
+};
 use co_github::Part;
-use co_messages::answer::{Answer, Asking};
-use co_messages::members::KeptStaff;
-use co_messages::messages::room::Room;
-use co_messages::queue::{MergeLook, MergeLookRoute};
-use jiff::{SignedDuration, Timestamp};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+    },
+    members::KeptStaff,
+    messages::room::Room,
+    queue::{
+        MergeLook,
+        MergeLookRoute,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::event::{GitHubEvent, PrChange};
-use crate::hook::Kind;
-use crate::offers::Subject;
-use crate::prs::Hears;
+use crate::{
+    event::{
+        GitHubEvent,
+        PrChange,
+    },
+    hook::Kind,
+    offers::Subject,
+    prs::Hears,
+};
 
 /// How long a judgement stands without an event: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(10);
@@ -92,7 +128,12 @@ struct Begun {
 
 impl<J: LooksAtMerges> MergeLooks<J> {
     /// None yet, by `judge`.
-    pub fn of(judge: J, room: Arc<Room>, staff: Arc<KeptStaff>, clock: Arc<dyn Clock + Send + Sync>) -> MergeLooks<J> {
+    pub fn of(
+        judge: J,
+        room: Arc<Room>,
+        staff: Arc<KeptStaff>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> MergeLooks<J> {
         MergeLooks(Arc::new(Looks {
             judge,
             room,
@@ -128,7 +169,11 @@ impl<J: LooksAtMerges> MergeLooks<J> {
     }
 
     /// Begins to judge `pr` where what is kept of it `wants` that; none while somebody does.
-    fn begins(&self, pr: &PullRequestRef, wants: impl FnOnce(&Slot) -> bool) -> Result<Option<Begun>, Refusal> {
+    fn begins(
+        &self,
+        pr: &PullRequestRef,
+        wants: impl FnOnce(&Slot) -> bool,
+    ) -> Result<Option<Begun>, Refusal> {
         let says = self.says(pr)?;
         let mut slots = self.slots();
         let slot = slots.entry(pr.clone()).or_default();
@@ -216,7 +261,11 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
     /// Whether `made`, a judgement of `pr`, is old by now.
     fn is_old(&self, pr: &PullRequestRef, made: &Made) -> Result<bool, Refusal> {
-        let age = self.0.clock.now().duration_since(Timestamp::from(made.begun.at));
+        let age = self
+            .0
+            .clock
+            .now()
+            .duration_since(Timestamp::from(made.begun.at));
         Ok(made.moved || age >= STANDS || made.begun.says != self.says(pr)?)
     }
 
@@ -225,7 +274,9 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
             self.judges(pr, begun);
         }
-        let runs = |slots: &mut BTreeMap<PullRequestRef, Slot>| slots.get(pr).is_some_and(|slot| slot.runs.is_some());
+        let runs = |slots: &mut BTreeMap<PullRequestRef, Slot>| {
+            slots.get(pr).is_some_and(|slot| slot.runs.is_some())
+        };
         let slots = self.0.ended.wait_while(self.slots(), runs).whole();
         let slot = slots.get(pr);
         match slot.and_then(|slot| slot.made.clone()) {
@@ -266,7 +317,9 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
 impl<J: LooksAtMerges> HearsComplete for MergeLooks<J> {
     /// Its author asks next what keeps it, so it is judged now, unless that was done and nothing changed since.
     fn complete(&self, pr: &PullRequestRef) {
-        let old = self.made(pr).map_or(Ok(true), |made| self.is_old(pr, &made));
+        let old = self
+            .made(pr)
+            .map_or(Ok(true), |made| self.is_old(pr, &made));
         let judged = old.and_then(|old| match old {
             true => self.judges_beside(pr),
             false => Ok(()),
@@ -297,16 +350,25 @@ impl<J: LooksAtMerges> Hears for MergeLooks<J> {
                 .is_some_and(|branch| bases.contains(&base(branch)))
         };
         // A co command that merged one names no change.
-        let ends = event.kind == Kind::PullRequest && matches!(event.change, None | Some(PrChange::State));
-        let checks = matches!(event.kind, Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun);
+        let ends = event.kind == Kind::PullRequest
+            && matches!(event.change, None | Some(PrChange::State));
+        let checks = matches!(
+            event.kind,
+            Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun
+        );
         let of_all = ends || is_base || checks && event.number.is_none();
         for (pr, slot) in self.slots().iter_mut() {
             let here = pr.repo == event.repo && (of_all || request.as_ref() == Some(pr));
             let waits = |says: &Says| {
                 let mut lines = says.subject.line().into_iter();
-                ends && lines.any(|line| line.first().any(|first| Some(first) == request.as_ref()))
+                ends && lines
+                    .any(|line| line.first().any(|first| Some(first) == request.as_ref()))
             };
-            if let Some(made) = slot.made.as_mut().filter(|made| here || waits(&made.begun.says)) {
+            if let Some(made) = slot
+                .made
+                .as_mut()
+                .filter(|made| here || waits(&made.begun.says))
+            {
                 made.moved = true;
             }
             // What the line of one that is judged now waits for is not kept yet.

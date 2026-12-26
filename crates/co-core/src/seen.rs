@@ -1,7 +1,12 @@
 //! A text as a reader sees it, without the characters that show nothing themselves.
 
-use std::fmt::{self, Write as _};
-use std::sync::LazyLock;
+use std::{
+    fmt::{
+        self,
+        Write as _,
+    },
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -55,7 +60,8 @@ impl fmt::Display for WrittenOut<'_> {
 }
 
 /// A terminal's command, whole: a colour, a move of the cursor, a window's title.
-static COMMAND: LazyLock<Regex> = pattern!(r"(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)");
+static COMMAND: LazyLock<Regex> =
+    pattern!(r"(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)");
 
 /// What becomes of the characters a reader does not see.
 #[derive(Clone, Copy)]

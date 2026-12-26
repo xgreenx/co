@@ -1,9 +1,18 @@
 //! `HookFolder::lay`: a hook of co's is laid where none stands or one of co's, and somebody's own stays.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+};
 
-use co_store::hooks::{HookFolder, Laying, ReplaceAs as _};
+use co_store::hooks::{
+    HookFolder,
+    Laying,
+    ReplaceAs as _,
+};
 use tempfile::TempDir;
 
 /// The newest text of a hook co lays.
@@ -37,7 +46,11 @@ fn a_hook_without_the_mark_and_with_cos_lines_is_replaced() {
     let (_root, hooks) = folder();
     let path = hooks.path("post-merge");
     fs::create_dir_all(path.parent().expect("its folder")).expect("its folder");
-    fs::write(&path, "#!/bin/sh\n# An older word on it.\n\nexec co update\n").expect("the hook");
+    fs::write(
+        &path,
+        "#!/bin/sh\n# An older word on it.\n\nexec co update\n",
+    )
+    .expect("the hook");
     assert_eq!(hooks.lay("post-merge", TEXT).expect("laid"), Laying::Laid);
     assert_eq!(fs::read_to_string(&path).expect("the hook"), TEXT);
 }
@@ -63,7 +76,11 @@ fn an_older_marked_hook_is_replaced() {
     let (_root, hooks) = folder();
     let path = hooks.path("post-merge");
     fs::create_dir_all(path.parent().expect("its folder")).expect("its folder");
-    fs::write(&path, "#!/bin/sh\n# Laid by co: an older text.\nexec co build\n").expect("the hook");
+    fs::write(
+        &path,
+        "#!/bin/sh\n# Laid by co: an older text.\nexec co build\n",
+    )
+    .expect("the hook");
     fs::set_permissions(&path, Permissions::from_mode(0o644)).expect("its mode");
     assert_eq!(hooks.lay("post-merge", TEXT).expect("laid"), Laying::Laid);
     assert_eq!(fs::read_to_string(&path).expect("the hook"), TEXT);
@@ -76,7 +93,10 @@ fn a_file_replaced_with_a_mode_takes_it_and_never_one_others_write() {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("hook");
     path.replace_as(b"#!/bin/sh\n", 0o755).expect("replaced");
-    let mode = fs::metadata(&path).expect("the file's mode").permissions().mode();
+    let mode = fs::metadata(&path)
+        .expect("the file's mode")
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o755);
     path.replace_as(b"other", 0o775)
         .expect_err("a mode the group writes is refused");

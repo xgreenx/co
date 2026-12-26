@@ -1,13 +1,27 @@
 //! `[site.sign_in]` of `page.toml`: how many proofs the owner shows at the page's door, and who can vouch for them.
 
-use std::collections::BTreeMap;
-use std::ops::Deref;
+use std::{
+    collections::BTreeMap,
+    ops::Deref,
+};
 
-use co_core::{AccountNumber, ProviderId, checked_text};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    AccountNumber,
+    ProviderId,
+    checked_text,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::line::Line;
-use crate::page::{SiteError, SiteName};
+use crate::{
+    line::Line,
+    page::{
+        SiteError,
+        SiteName,
+    },
+};
 
 /// How the owner signs in at the page.
 ///
@@ -128,7 +142,10 @@ checked_text!(
     |text| {
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/:%".contains(&byte);
         let rest = text.strip_prefix("https://");
-        rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && rest.bytes().all(plain))
+        rest.is_some_and(|rest| {
+            rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && rest.bytes().all(plain)
+        })
     },
     SiteError,
     SiteError::Address

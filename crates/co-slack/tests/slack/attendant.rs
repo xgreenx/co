@@ -1,19 +1,53 @@
 //! What a message gets: an answer, a place at the team, one line, or silence; and nothing twice.
 
-use std::sync::mpsc::sync_channel;
-use std::thread;
+use std::{
+    sync::mpsc::sync_channel,
+    thread,
+};
 
 use co_core::ChatPerson;
 use co_reader::Ask;
 use co_slack::{
-    Attendant, Cancelled, ChatAsker, ChatStep, ChatTask, ChatWords, Handover, Heard, News, NewsId, NewsKind,
-    SlackPlace, SlackStanding, TaskNews, TaskNewsKind, Unsettled,
+    Attendant,
+    Cancelled,
+    ChatAsker,
+    ChatStep,
+    ChatTask,
+    ChatWords,
+    Handover,
+    Heard,
+    News,
+    NewsId,
+    NewsKind,
+    SlackPlace,
+    SlackStanding,
+    TaskNews,
+    TaskNewsKind,
+    Unsettled,
 };
 
-use crate::made_up::{MadeUp, Reply};
-use crate::office::{
-    ANSWERED, ASKED, DELETED, Did, FAILED, MEMBERS, Office, POSTED, Post, REPLIES, UNREADABLE, WITH_A_GUEST, at, heard,
-    slack,
+use crate::{
+    made_up::{
+        MadeUp,
+        Reply,
+    },
+    office::{
+        ANSWERED,
+        ASKED,
+        DELETED,
+        Did,
+        FAILED,
+        MEMBERS,
+        Office,
+        POSTED,
+        Post,
+        REPLIES,
+        UNREADABLE,
+        WITH_A_GUEST,
+        at,
+        heard,
+        slack,
+    },
 };
 
 fn asker(user: &str) -> ChatAsker {
@@ -57,14 +91,19 @@ impl MadeUp {
     /// How often an answer was taken out of the channel since the last look.
     fn unsaid(&self) -> usize {
         let calls = self.calls().into_iter();
-        calls.filter(|call| call.line == "POST /api/chat.delete").count()
+        calls
+            .filter(|call| call.line == "POST /api/chat.delete")
+            .count()
     }
 }
 
 /// What `heard` is told where the model reads it as `ask`, `seconds` after the first message.
 fn told(ask: Ask, heard: &Heard, seconds: i64) -> Vec<String> {
     let (slack, office) = (slack(&[]), Office::that_reads(ask));
-    slack.attendant(&office).settle_at(heard, seconds).expect("settled");
+    slack
+        .attendant(&office)
+        .settle_at(heard, seconds)
+        .expect("settled");
     slack.said()
 }
 
@@ -89,7 +128,10 @@ fn a_question_is_answered_once_in_its_thread() {
 fn a_task_goes_to_the_team_with_whoever_gave_it() {
     let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
     let task = heard("U0ADA", "Task: paint the door", 0);
-    slack.attendant(&office).settle_at(&task, 1).expect("settled");
+    slack
+        .attendant(&office)
+        .settle_at(&task, 1)
+        .expect("settled");
     assert_eq!(slack.said(), ["Taken as a task: “Task: paint the door”."]);
     let handed = ChatTask {
         message: task.message(),
@@ -123,7 +165,10 @@ fn a_post_that_fails_costs_no_second_answer() {
     let office = Office::that_reads(Ask::Question);
     let attendant = slack.attendant(&office);
     let question = heard("U0ADA", "When is it shut?", 0);
-    assert!(matches!(attendant.settle_at(&question, 1), Err(Unsettled::Slack(_))));
+    assert!(matches!(
+        attendant.settle_at(&question, 1),
+        Err(Unsettled::Slack(_))
+    ));
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(slack.said(), ["At six.", "At six."]);
     assert_eq!(office.did(), [Did::Sorted, Did::Replied]);
@@ -137,7 +182,10 @@ fn a_team_that_is_away_costs_no_second_reading() {
     let attendant = slack.attendant(&office);
     let question = heard("U0ADA", "When is it shut?", 0);
     for _ in 0..2 {
-        assert!(matches!(attendant.settle_at(&question, 1), Err(Unsettled::Team(_))));
+        assert!(matches!(
+            attendant.settle_at(&question, 1),
+            Err(Unsettled::Team(_))
+        ));
     }
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(slack.said(), ["At six."]);
@@ -149,7 +197,9 @@ fn a_team_that_is_away_costs_no_second_reading() {
 fn the_eleventh_message_within_a_minute_costs_no_call() {
     let (slack, office) = (slack(&[]), Office::that_reads(Ask::Question));
     let attendant = slack.attendant(&office);
-    let messages: Vec<Heard> = (0..12).map(|second| heard("U0GUS", "Hey", second)).collect();
+    let messages: Vec<Heard> = (0..12)
+        .map(|second| heard("U0GUS", "Hey", second))
+        .collect();
     for message in &messages {
         attendant.book().take(message, at(60)).expect("taken");
     }
@@ -168,14 +218,20 @@ fn the_eleventh_message_within_a_minute_costs_no_call() {
 /// A death between a post and the line that says so. Break: post without a look at the thread.
 #[test]
 fn an_answer_that_stands_in_the_thread_is_not_posted_again() {
-    let (slack, office) = (slack(&[(REPLIES, &[ANSWERED])]), Office::that_reads(Ask::Question));
+    let (slack, office) = (
+        slack(&[(REPLIES, &[ANSWERED])]),
+        Office::that_reads(Ask::Question),
+    );
     let attendant = slack.attendant(&office);
     let question = heard("U0ADA", "When is it shut?", 0);
     let says = ChatStep::Says {
         words: "At six.".to_owned(),
     };
     attendant.book().take(&question, at(1)).expect("taken");
-    attendant.book().step(&question.message(), says, at(1)).expect("a step");
+    attendant
+        .book()
+        .step(&question.message(), says, at(1))
+        .expect("a step");
     attendant.settle(&question, at(2)).expect("settled");
     assert_eq!(slack.said(), [""; 0]);
     assert_eq!(office.did(), []);
@@ -213,7 +269,12 @@ fn a_message_forgotten_while_its_answer_is_written_gets_none() {
     thread::scope(|scope| {
         let settled = scope.spawn(|| attendant.settle_at(&question, 1));
         begins.recv().expect("the reply began");
-        assert!(attendant.book().forget(&question.message()).expect("forgotten"));
+        assert!(
+            attendant
+                .book()
+                .forget(&question.message())
+                .expect("forgotten")
+        );
         go.send(()).expect("the reply waits");
         settled.join().expect("no panic").expect("settled");
     });
@@ -237,13 +298,17 @@ fn past_a_limit_one_line_an_hour_says_so_and_a_named_task_still_arrives() {
             .expect("settled");
         slack.said()
     };
-    let hourly = "That was the last question of yours for this hour. Please ask again later.";
+    let hourly =
+        "That was the last question of yours for this hour. Please ask again later.";
     let daily = "I have no more answers today. Please ask again tomorrow.";
     assert_eq!(ask("U0ADA", "One?", 1), ["At six."]);
     assert_eq!(ask("U0ADA", "Two?", 2), ["At six."]);
     assert_eq!(ask("U0ADA", "Three?", 3), [hourly]);
     assert_eq!(ask("U0ADA", "Four?", 4), [""; 0]);
-    assert_eq!(ask("U0ADA", "Task: paint", 5), ["Taken as a task: “Task: paint”."]);
+    assert_eq!(
+        ask("U0ADA", "Task: paint", 5),
+        ["Taken as a task: “Task: paint”."]
+    );
     // Three of five are for everybody; the other two are kept for those who give tasks.
     assert_eq!(ask("U0CAT", "One?", 6), ["At six."]);
     assert_eq!(ask("U0CAT", "Two?", 7), [daily]);
@@ -253,7 +318,10 @@ fn past_a_limit_one_line_an_hour_says_so_and_a_named_task_still_arrives() {
 /// Break: answer first and look at who reads along afterwards; or say the line each time.
 #[test]
 fn where_a_guest_reads_along_one_line_an_hour_says_no() {
-    let (slack, office) = (slack(&[(MEMBERS, &[WITH_A_GUEST])]), Office::that_reads(Ask::Question));
+    let (slack, office) = (
+        slack(&[(MEMBERS, &[WITH_A_GUEST])]),
+        Office::that_reads(Ask::Question),
+    );
     let attendant = slack.attendant(&office);
     let ask = |seconds| {
         attendant
@@ -274,7 +342,10 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
     let slack = slack(&[]);
     let mut office = Office::that_reads(Ask::Unclear);
     let task = heard("U0ADA", "Task: paint the door", 0);
-    slack.attendant(&office).settle_at(&task, 1).expect("settled");
+    slack
+        .attendant(&office)
+        .settle_at(&task, 1)
+        .expect("settled");
     office.handover = Handover::Added {
         id: Some("T-0071".parse().expect("a task")),
     };
@@ -282,19 +353,37 @@ fn a_reply_in_a_tasks_thread_goes_to_that_task() {
         thread: task.time,
         ..heard("U0ADA", "In blue, please", 2)
     };
-    slack.attendant(&office).settle_at(&reply, 3).expect("settled");
-    let Ok::<[Did; 3], _>([_, Did::Sorted, Did::Handed(handed)]) = office.did().try_into() else {
+    slack
+        .attendant(&office)
+        .settle_at(&reply, 3)
+        .expect("settled");
+    let Ok::<[Did; 3], _>([_, Did::Sorted, Did::Handed(handed)]) =
+        office.did().try_into()
+    else {
         panic!("the reply was not handed over");
     };
-    assert_eq!((handed.message, handed.thread), (reply.message(), task.message()));
-    assert_eq!(slack.said().last().map(String::as_str), Some("Passed on to T-0071."));
+    assert_eq!(
+        (handed.message, handed.thread),
+        (reply.message(), task.message())
+    );
+    assert_eq!(
+        slack.said().last().map(String::as_str),
+        Some("Passed on to T-0071.")
+    );
 }
 
 #[test]
 fn words_that_are_neither_get_the_question_back() {
-    let line = "A task or a question? Please write it again, and begin a task with \"Task:\".";
-    assert_eq!(told(Ask::Unclear, &heard("U0ADA", "The door", 0), 1), [line]);
-    assert_eq!(told(Ask::Unclear, &heard("U0CAT", "The door", 0), 1), ["At six."]);
+    let line =
+        "A task or a question? Please write it again, and begin a task with \"Task:\".";
+    assert_eq!(
+        told(Ask::Unclear, &heard("U0ADA", "The door", 0), 1),
+        [line]
+    );
+    assert_eq!(
+        told(Ask::Unclear, &heard("U0CAT", "The door", 0), 1),
+        ["At six."]
+    );
 }
 
 #[test]
@@ -304,7 +393,10 @@ fn what_is_too_old_is_asked_for_again() {
     let away = "I was away. Please ask again if you still want to know.";
     assert_eq!(told(Ask::Question, &question, 3_700), [away]);
     let task = heard("U0ADA", "Task: paint", 0);
-    assert_eq!(told(Ask::Task, &task, 86_000), ["Taken as a task: “Task: paint”."]);
+    assert_eq!(
+        told(Ask::Task, &task, 86_000),
+        ["Taken as a task: “Task: paint”."]
+    );
     let stale = "I was away. Is this task still wanted? Then please send it again.";
     assert_eq!(told(Ask::Task, &task, 87_000), [stale]);
 }
@@ -332,7 +424,10 @@ fn a_direct_message_answers_those_who_give_tasks_alone() {
         told(Ask::Task, &direct("U0ADA"), 1),
         ["Taken as a task: “Task: paint”."]
     );
-    assert_eq!(told(Ask::Task, &direct("U0CAT"), 1), ["Please ask me in a channel."]);
+    assert_eq!(
+        told(Ask::Task, &direct("U0CAT"), 1),
+        ["Please ask me in a channel."]
+    );
     assert_eq!(told(Ask::Task, &direct("U0GUS"), 1), [""; 0]);
 }
 
@@ -346,14 +441,20 @@ fn a_task_is_cancelled_from_its_thread() {
         thread: task.time,
         ..heard("U0CAT", "Forget it", seconds)
     };
-    slack.attendant(&office).settle_at(&cancel(1), 1).expect("settled");
+    slack
+        .attendant(&office)
+        .settle_at(&cancel(1), 1)
+        .expect("settled");
     assert_eq!(slack.said(), ["The task is cancelled."]);
     assert_eq!(
         office.did(),
         [Did::Sorted, Did::Cancelled(task.message(), asker("U0CAT"))]
     );
     office.cancelled = Cancelled::NotTheirs;
-    slack.attendant(&office).settle_at(&cancel(2), 2).expect("settled");
+    slack
+        .attendant(&office)
+        .settle_at(&cancel(2), 2)
+        .expect("settled");
     let line = "Only who gave this task, or who may give one here, can cancel it.";
     assert_eq!(slack.said(), [line]);
 }
@@ -387,16 +488,22 @@ fn a_message_is_forgotten_once_its_answer_is_gone() {
     let attendant = slack.attendant(&office);
     let question = heard("U0ADA", "When is it shut?", 0);
     attendant.settle_at(&question, 1).expect("settled");
-    attendant.tell(&forget(&question)).expect_err("Slack is down");
+    attendant
+        .tell(&forget(&question))
+        .expect_err("Slack is down");
     let last = |attendant: &Attendant<_, _>| {
         let book = attendant.book();
-        book.steps(&question.message()).last().map(|last| last.step.clone())
+        book.steps(&question.message())
+            .last()
+            .map(|last| last.step.clone())
     };
     assert!(matches!(last(&attendant), Some(ChatStep::Done { .. })));
     attendant.tell(&forget(&question)).expect("forgotten");
     assert_eq!(last(&attendant), Some(ChatStep::Forgotten));
     assert_eq!(slack.unsaid(), 2);
-    attendant.tell(&forget(&question)).expect("forgotten before");
+    attendant
+        .tell(&forget(&question))
+        .expect("forgotten before");
     assert_eq!(slack.unsaid(), 0);
 }
 
@@ -447,7 +554,9 @@ fn news_of_a_task_stands_in_its_thread_once() {
     let office = Office::that_reads(Ask::Question);
     let attendant = slack.attendant(&office);
     attendant.tell(&news(TaskNewsKind::Done)).expect("told");
-    attendant.tell(&news(TaskNewsKind::Done)).expect("told before");
+    attendant
+        .tell(&news(TaskNewsKind::Done))
+        .expect("told before");
     assert_eq!(slack.said(), ["It is done."]);
 }
 
@@ -477,7 +586,11 @@ fn news_whose_thread_a_guest_reads_or_nobody_goes_to_whoever_gave_the_task() {
 /// Break: hand on the last refusal, and later news waits behind this one for ever.
 #[test]
 fn news_that_reaches_nobody_any_more_is_passed_over() {
-    const GONE: Reply = Reply(200, "", r#"{"ok":false,"error":"restricted_action_thread_locked"}"#);
+    const GONE: Reply = Reply(
+        200,
+        "",
+        r#"{"ok":false,"error":"restricted_action_thread_locked"}"#,
+    );
     const SHUT: Reply = Reply(200, "", r#"{"ok":false,"error":"messages_tab_disabled"}"#);
     let slack = slack(&[("chat.postMessage", &[GONE, SHUT])]);
     let office = Office::that_reads(Ask::Question);
@@ -493,7 +606,9 @@ fn a_members_words_with_a_link_stay() {
     let attendant = slack.attendant(&office);
     let says = |words: &str| {
         let words = words.to_owned();
-        attendant.tell(&news(TaskNewsKind::Says { words })).expect("told");
+        attendant
+            .tell(&news(TaskNewsKind::Says { words }))
+            .expect("told");
         slack.said()
     };
     assert_eq!(says("Which blue do you want?"), ["Which blue do you want?"]);
@@ -522,12 +637,23 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         by: asker("U0ADA"),
         words: ChatWords::from("a\n\"b\"".to_owned()),
     };
-    assert_eq!(serde_json::from_str::<ChatTask>(&serde_json::to_string(&task)?)?, task);
+    assert_eq!(
+        serde_json::from_str::<ChatTask>(&serde_json::to_string(&task)?)?,
+        task
+    );
     let news = news(TaskNewsKind::RequestMerged {
-        request: "https://github.com/ada/shop/pull/7".parse().expect("a request"),
+        request: "https://github.com/ada/shop/pull/7"
+            .parse()
+            .expect("a request"),
     });
-    assert_eq!(serde_json::from_str::<News>(&serde_json::to_string(&news)?)?, news);
+    assert_eq!(
+        serde_json::from_str::<News>(&serde_json::to_string(&news)?)?,
+        news
+    );
     let forget = forget(&heard("U0ADA", "", 1));
-    assert_eq!(serde_json::from_str::<News>(&serde_json::to_string(&forget)?)?, forget);
+    assert_eq!(
+        serde_json::from_str::<News>(&serde_json::to_string(&forget)?)?,
+        forget
+    );
     Ok(())
 }

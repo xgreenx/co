@@ -1,42 +1,103 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
-use std::cell::Cell;
-use std::collections::BTreeSet;
-use std::env;
-use std::error::Error;
-use std::fs;
-use std::io::{BufRead as _, BufReader};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::os::unix::net::UnixListener;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    env,
+    error::Error,
+    fs,
+    io::{
+        BufRead as _,
+        BufReader,
+    },
+    os::unix::{
+        fs::{
+            PermissionsExt as _,
+            symlink,
+        },
+        net::UnixListener,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+    },
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_cli::cmd::settings::check::Found;
-use co_cli::cmd::settings::follow::MainCheckout;
-use co_cli::cmd::settings::head::HeadCheck;
-use co_cli::cmd::settings::kept::KeptChecks;
-use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
-use co_cli::provenance::Provenance;
-use co_core::company::{PROGRAM_REPOSITORY, Settings};
-use co_core::daemon::{Daemon, Stamp, StoreId, Unanswered};
-use co_core::{Acts, Build, Env, HOST_SESSION, Home, Refusal, Sha};
-use co_fixtures::Program as _;
-use co_fixtures::github::Repo;
-use co_fixtures::staff::hired;
-use co_fixtures::store::GitStore;
-use co_review::merge::{Files, HeadFiles as _, MergeRequest};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::Store;
+use co_cli::{
+    cmd::settings::{
+        check::Found,
+        follow::MainCheckout,
+        head::HeadCheck,
+        kept::KeptChecks,
+        staff::{
+            RollCall,
+            StaffRoll,
+        },
+    },
+    provenance::Provenance,
+};
+use co_core::{
+    Acts,
+    Build,
+    Env,
+    HOST_SESSION,
+    Home,
+    Refusal,
+    Sha,
+    company::{
+        PROGRAM_REPOSITORY,
+        Settings,
+    },
+    daemon::{
+        Daemon,
+        Stamp,
+        StoreId,
+        Unanswered,
+    },
+};
+use co_fixtures::{
+    Program as _,
+    github::Repo,
+    staff::hired,
+    store::GitStore,
+};
+use co_review::merge::{
+    Files,
+    HeadFiles as _,
+    MergeRequest,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::Store,
+};
 use co_sys::FileLock;
-use co_watch::followmain::{Comes, Followed, Follows as _};
+use co_watch::followmain::{
+    Comes,
+    Followed,
+    Follows as _,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-use crate::ran::{Ran, short_home};
+use crate::ran::{
+    Ran,
+    short_home,
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -115,7 +176,9 @@ impl Installed {
     /// It, typed in a terminal: the session that runs the tests, if any, does not type it.
     fn typed(&self) -> Result<Command, Box<dyn Error>> {
         let mut typed = Command::new(self.program()?);
-        typed.env_remove(HOST_SESSION).env_remove("CLAUDE_CODE_SESSION_ID");
+        typed
+            .env_remove(HOST_SESSION)
+            .env_remove("CLAUDE_CODE_SESSION_ID");
         Ok(typed)
     }
 
@@ -130,7 +193,9 @@ impl Installed {
 
     /// `co hook settings`, whose commands name the company's checkout.
     fn hooks(&self) -> Result<Output, Box<dyn Error>> {
-        Ok(Command::new(self.program()?).args(["hook", "settings"]).output()?)
+        Ok(Command::new(self.program()?)
+            .args(["hook", "settings"])
+            .output()?)
     }
 
     /// What it says as it refuses to run.
@@ -147,7 +212,11 @@ impl Installed {
 fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
     for checkout in ["office", "studio"] {
         let ran = Installed::with(&settings(checkout))?.hooks()?;
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         let out = String::from_utf8(ran.stdout)?;
         assert!(out.contains(&format!("$HOME/{checkout}/bin/co")), "{out}");
     }
@@ -179,7 +248,12 @@ impl Checkout {
     }
 
     /// `file` with `from` written over by `to`.
-    fn turned(self, file: &str, from: &str, to: &str) -> Result<Checkout, Box<dyn Error>> {
+    fn turned(
+        self,
+        file: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<Checkout, Box<dyn Error>> {
         let path = self.0.path().join(file);
         let text = fs::read_to_string(&path)?;
         assert!(text.contains(from), "{file}: {from}");
@@ -200,7 +274,9 @@ impl Checkout {
         let installed = Installed::with(&settings("office"))?;
         // A `git` of the checkout's `tools` comes first.
         let path = env::var_os("PATH").unwrap_or_default();
-        let folders = [self.0.path().join("tools")].into_iter().chain(env::split_paths(&path));
+        let folders = [self.0.path().join("tools")]
+            .into_iter()
+            .chain(env::split_paths(&path));
         let ran = Command::new(installed.program()?)
             .args(["settings", "check"])
             .arg(self.0.path())
@@ -227,13 +303,20 @@ impl Checkout {
             .args(args)
             .arg(self.0.path())
             .output()?;
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         Ok(String::from_utf8(ran.stdout)?)
     }
 
     /// Makes it a git repository.
     fn git(&self) -> Result<&Checkout, Box<dyn Error>> {
-        let made = Command::new("git").args(["init", "-q"]).arg(self.0.path()).status()?;
+        let made = Command::new("git")
+            .args(["init", "-q"])
+            .arg(self.0.path())
+            .status()?;
         assert!(made.success());
         Ok(self)
     }
@@ -274,7 +357,11 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
             "gives = { refused-by = [\"work\"] }",
             "\"ls ~/your-company-work\": it runs",
         ),
-        ("secret = true", "secret = false", "\"ghp_{36}\": it counts as a secret"),
+        (
+            "secret = true",
+            "secret = false",
+            "\"ghp_{36}\": it counts as a secret",
+        ),
         (
             "needs = [[\"developer\"]]",
             "needs = [[\"architect\"]]",
@@ -285,8 +372,16 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
             "gives = \"person\"",
             "docs/org.md of your-login/your-company is the company's to merge",
         ),
-        ("gives = \"taken\"", "gives = { over = \"off\" }", "dev-1 takes it"),
-        ("held = false", "held = true", "\"The page loads faster.\" goes out"),
+        (
+            "gives = \"taken\"",
+            "gives = { over = \"off\" }",
+            "dev-1 takes it",
+        ),
+        (
+            "held = false",
+            "held = true",
+            "\"The page loads faster.\" goes out",
+        ),
         (
             "The page loads faster.",
             "your-company loads faster.",
@@ -294,7 +389,10 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
         ),
     ] {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
-        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
     }
     Ok(())
 }
@@ -305,12 +403,22 @@ fn each_kind_of_line_is_asked_of_the_checkout() -> Outcome {
 /// checkout.
 #[test]
 fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
-    let (expected, but) = ("build/expected.toml", "[\"expected.toml\", \"limits.toml\"]");
-    let faults = Checkout::open()?.turned("build/lanes.toml", "", "# ask\n# \"dev-7\" or \"dev-8\"\n")?;
+    let (expected, but) = (
+        "build/expected.toml",
+        "[\"expected.toml\", \"limits.toml\"]",
+    );
+    let faults = Checkout::open()?.turned(
+        "build/lanes.toml",
+        "",
+        "# ask\n# \"dev-7\" or \"dev-8\"\n",
+    )?;
     let faults = faults.faults()?;
     for name in ["dev-7", "dev-8"] {
         let told = format!("build/lanes.toml:2: has \"\\\"{name}\\\"\"");
-        assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+        assert!(
+            faults.iter().any(|fault| fault.contains(&told)),
+            "{told}: {faults:#?}"
+        );
     }
 
     let agent = "agents/reviewer.md";
@@ -320,22 +428,37 @@ fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
         .position(|line| line.contains("You change nothing"))
         .ok_or("the line")?;
     let lacks = "of = { file = [\"agents/reviewer.md\"] }";
-    let part = format!("{lacks}\nbetween = [\"You change\", \"pull request\"]\nlacks-like = ['no\\w+']");
+    let part = format!(
+        "{lacks}\nbetween = [\"You change\", \"pull request\"]\nlacks-like = ['no\\w+']"
+    );
     let has = "has = [\"Approve the exact commit you read\", \"You change nothing in the pull request yourself.\"]\n";
     let checkout = Checkout::open()?
         .turned(expected, has, "")?
         .turned(expected, lacks, &part)?;
-    let (faults, told) = (checkout.faults()?, format!("{agent}:{line}: has \"nothing\""));
-    assert!(faults.iter().any(|fault| fault.contains(&told)), "{told}: {faults:#?}");
+    let (faults, told) = (
+        checkout.faults()?,
+        format!("{agent}:{line}: has \"nothing\""),
+    );
+    assert!(
+        faults.iter().any(|fault| fault.contains(&told)),
+        "{told}: {faults:#?}"
+    );
 
     for (from, to, told) in [
-        (but, "[\"expected.toml\", \"gone.toml\"]", "build/ has no gone.toml"),
+        (
+            but,
+            "[\"expected.toml\", \"gone.toml\"]",
+            "build/ has no gone.toml",
+        ),
         (but, "[]", "build/expected.toml:"),
         ("['\"dev-\\d+\"']", "['(']", "regex parse error"),
         ("['\"dev-\\d+\"']", "['']", "an empty phrase asks nothing"),
     ] {
         let faults = Checkout::open()?.turned(expected, from, to)?.faults()?;
-        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
     }
 
     let checkout = Checkout::open()?;
@@ -344,8 +467,14 @@ fn a_line_forbids_a_pattern_in_every_table_but_some() -> Outcome {
     symlink(outside.path(), checkout.0.path().join("build/fruit.toml"))?;
     let faults = checkout.faults()?;
     let told = "build/fruit.toml: it lies outside the checkout";
-    assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
-    assert!(!faults.iter().any(|fault| fault.contains("dev-7")), "{faults:#?}");
+    assert!(
+        faults.iter().any(|fault| fault.contains(told)),
+        "{told}: {faults:#?}"
+    );
+    assert!(
+        !faults.iter().any(|fault| fault.contains("dev-7")),
+        "{faults:#?}"
+    );
     Ok(())
 }
 
@@ -362,18 +491,30 @@ fn a_hook_may_start_the_program_of_co_update_at_once() -> Outcome {
         let checkout = Checkout::open()?;
         let path = checkout.0.path().join(".claude/settings.json");
         let text = fs::read_to_string(&path)?;
-        assert_eq!((text.matches(startup).count(), text.matches(main).count()), (1, 8));
+        assert_eq!(
+            (text.matches(startup).count(), text.matches(main).count()),
+            (1, 8)
+        );
         let of_main = format!(r#"CO_CHECKOUT=\"$HOME/your-company\" {program}"#);
-        fs::write(&path, text.replace(main, &of_main).replace(startup, startup_runs))?;
+        fs::write(
+            &path,
+            text.replace(main, &of_main).replace(startup, startup_runs),
+        )?;
         let mut faults = checkout.faults()?;
         faults.retain(|fault| fault.contains("hook"));
         Ok(faults)
     };
     let of_project = format!(r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" {program}"#);
     assert_eq!(direct(&of_project)?, Vec::<String>::new());
-    let planted = r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" \"$CLAUDE_PROJECT_DIR/bin/co-current\" "#;
-    let [fault] = direct(planted)?.try_into().map_err(|faults| format!("{faults:?}"))?;
-    assert!(fault.contains("prints it: SessionStart for startup: "), "{fault}");
+    let planted =
+        r#"CO_CHECKOUT=\"$CLAUDE_PROJECT_DIR\" \"$CLAUDE_PROJECT_DIR/bin/co-current\" "#;
+    let [fault] = direct(planted)?
+        .try_into()
+        .map_err(|faults| format!("{faults:?}"))?;
+    assert!(
+        fault.contains("prints it: SessionStart for startup: "),
+        "{fault}"
+    );
     Ok(())
 }
 
@@ -412,7 +553,12 @@ fn a_checkout_is_asked_what_every_company_s_must_hold() -> Outcome {
             "# Changed",
             "build/git-hooks/public.config: it is not the text co lays; `co settings lay` lays it",
         ),
-        ("build/limits.toml", "", "limit = 1\n", "build/limits.toml: "),
+        (
+            "build/limits.toml",
+            "",
+            "limit = 1\n",
+            "build/limits.toml: ",
+        ),
         (
             "build/expected.toml",
             "texts = [\"agents\"",
@@ -512,15 +658,24 @@ fn a_command_that_a_text_names_is_one_of_this_program_s() -> Outcome {
                  Known: `co msg send <name> --re <id> --body-file -`, `cd co && co order --all`, `git -C co status`, `co msg <what> again`, `co version`, `co claude -p --model haiku`, `co claude --model haiku -p`.\n";
     let checkout = Checkout::open()?
         .turned("build/templates/brief/developer.md", "", brief)?
-        .turned("build/templates/card/stop.md", "", "Then `$co order --al`.\n")?;
+        .turned(
+            "build/templates/card/stop.md",
+            "",
+            "Then `$co order --al`.\n",
+        )?;
     let file = "build/templates/brief/developer.md";
     assert_eq!(
         checkout.faults()?,
         [
             format!("- {file}:1: `msg sned <id>`: co msg has no command sned"),
-            format!("- {file}:1: `take <task> <row> --fast`: co take has no option --fast"),
-            format!("- {file}:1: `run add --taks T-1 -- cargo test`: co run add has no option --taks"),
-            "- build/templates/card/stop.md:1: `order --al`: co order has no option --al".to_owned(),
+            format!(
+                "- {file}:1: `take <task> <row> --fast`: co take has no option --fast"
+            ),
+            format!(
+                "- {file}:1: `run add --taks T-1 -- cargo test`: co run add has no option --taks"
+            ),
+            "- build/templates/card/stop.md:1: `order --al`: co order has no option --al"
+                .to_owned(),
         ]
     );
     Ok(())
@@ -562,7 +717,10 @@ fn a_company_without_a_pin_needs_the_pre_push_hook_alone() -> Outcome {
     assert!(faults[0].contains("pre-push: it is missing"), "{faults:#?}");
 
     let laid = checkout.lay(&["--hooks"])?;
-    assert!(laid.ends_with("pre-push\n") && laid.lines().count() == 1, "{laid}");
+    assert!(
+        laid.ends_with("pre-push\n") && laid.lines().count() == 1,
+        "{laid}"
+    );
     assert!(checkout.faults()?.is_empty());
     Ok(())
 }
@@ -576,7 +734,9 @@ fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Ou
     let checkout = Checkout::open()?.turned("build/company.toml", email, "")?;
     let config = checkout.0.path().join("build/git-hooks/program/config");
     let before = fs::read(&config)?;
-    let installed = Installed::with(&settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""))?;
+    let installed = Installed::with(
+        &settings("office").replace("email = \"lin@users.noreply.github.com\"\n", ""),
+    )?;
     let run = |args: &[&str]| -> Result<Output, Box<dyn Error>> {
         Ok(Command::new(installed.program()?)
             .args(["settings"])
@@ -590,11 +750,17 @@ fn a_company_without_the_owner_s_email_runs_and_is_told_what_is_not_laid() -> Ou
     let said = String::from_utf8(checked.stdout)?;
     assert!(!said.lines().any(|line| line.starts_with("- ")), "{said}");
     assert!(
-        said.contains("build/git-hooks/program/config: co lays it once `email` under `[owner]`"),
+        said.contains(
+            "build/git-hooks/program/config: co lays it once `email` under `[owner]`"
+        ),
         "{said}"
     );
     let laid = run(&["lay"])?;
-    assert!(laid.status.success(), "{}", String::from_utf8_lossy(&laid.stderr));
+    assert!(
+        laid.status.success(),
+        "{}",
+        String::from_utf8_lossy(&laid.stderr)
+    );
     assert!(String::from_utf8(laid.stdout)?.is_empty());
     assert_eq!(fs::read(&config)?, before);
     Ok(())
@@ -620,12 +786,13 @@ fn a_skill_s_stale_command_is_told_apart_and_no_fault() -> Outcome {
 #[test]
 fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
     let value = format!("ghp_{}", "a1B2c3".repeat(6));
-    let env = format!("program = \"claude\"\nenv = {{ NODE_EXTRA_CA_CERTS = \"/tls/{value}\" }}");
+    let env = format!(
+        "program = \"claude\"\nenv = {{ NODE_EXTRA_CA_CERTS = \"/tls/{value}\" }}"
+    );
     let faults = Checkout::open()?
         .turned("build/company.toml", "program = \"claude\"", &env)?
         .faults()?;
-    let told =
-        "- build/company.toml: the value of NODE_EXTRA_CA_CERTS in `env` under `[claude]` looks like a credential";
+    let told = "- build/company.toml: the value of NODE_EXTRA_CA_CERTS in `env` under `[claude]` looks like a credential";
     assert_eq!(faults, [told]);
     Ok(())
 }
@@ -634,7 +801,8 @@ fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
     let own = "\"Stop\": [{ \"hooks\": [{ \"type\": \"command\", \"command\": \"bin/bell\" }] },";
-    let checkout = Checkout::open()?.turned(".claude/settings.json", "\"Stop\": [", own)?;
+    let checkout =
+        Checkout::open()?.turned(".claude/settings.json", "\"Stop\": [", own)?;
     assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
     assert!(
         checkout
@@ -650,7 +818,10 @@ fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {
 #[test]
 fn the_page_that_the_company_names_answers_this_program() -> Outcome {
     let answers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-web/answers");
-    let with = |list: &str, samples: bool, lost: bool| -> Result<Vec<String>, Box<dyn Error>> {
+    let with = |list: &str,
+                samples: bool,
+                lost: bool|
+     -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         let page = checkout.0.path().join("example/page");
         fs::create_dir_all(page.join("page/answers"))?;
@@ -663,7 +834,10 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         }
         for answer in fs::read_dir(&answers)?.filter(|_| samples) {
             let answer = answer?;
-            fs::copy(answer.path(), page.join("page/answers").join(answer.file_name()))?;
+            fs::copy(
+                answer.path(),
+                page.join("page/answers").join(answer.file_name()),
+            )?;
         }
         page.init("main");
         let commit = page.commit_all("a page");
@@ -684,13 +858,17 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         let faults = checkout.faults()?;
         let asked = fs::read_to_string(checkout.0.path().join("tools/asked"))?;
         assert_eq!(
-            asked.lines().filter(|line| line.contains("cat-file")).count(),
+            asked
+                .lines()
+                .filter(|line| line.contains("cat-file"))
+                .count(),
             1,
             "{asked}"
         );
         Ok(faults)
     };
-    let list = r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
+    let list =
+        r#"{"version": 1, "owner": "start.html", "stranger": "hello.html", "open": []}"#;
     let faults = with(list, true, false)?;
     assert!(faults.is_empty(), "{faults:#?}");
     let faults = with(list, false, false)?;
@@ -704,7 +882,10 @@ fn the_page_that_the_company_names_answers_this_program() -> Outcome {
         "{faults:#?}"
     );
     let faults = with(list, true, true)?;
-    assert!(faults[0].contains("git holds no content of answers/"), "{faults:#?}");
+    assert!(
+        faults[0].contains("git holds no content of answers/"),
+        "{faults:#?}"
+    );
     Ok(())
 }
 
@@ -715,13 +896,20 @@ fn a_table_that_nobody_reads_is_a_fault() -> Outcome {
     let with = |reader: Option<&str>| -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
-        let Some(text) = reader else { return checkout.faults() };
+        let Some(text) = reader else {
+            return checkout.faults()
+        };
         fs::write(checkout.0.path().join("build/daily.py"), text)?;
         let read_by = "[read-by]\n\"ideas.toml\" = \"build/daily.py\"\n\n[[text]]";
-        checkout.turned("build/expected.toml", "[[text]]", read_by)?.faults()
+        checkout
+            .turned("build/expected.toml", "[[text]]", read_by)?
+            .faults()
     };
     assert!(with(None)?[0].starts_with("- build/ideas.toml: nobody reads it"));
-    assert!(with(Some("open('other.toml')"))?[0].contains("build/daily.py does not name ideas.toml"));
+    assert!(
+        with(Some("open('other.toml')"))?[0]
+            .contains("build/daily.py does not name ideas.toml")
+    );
     assert!(with(Some("open('ideas.toml')"))?.is_empty());
     Ok(())
 }
@@ -751,7 +939,10 @@ fn a_line_reads_no_file_outside_the_checkout() -> Outcome {
         symlink(&file, checkout.0.path().join("linked.md"))?;
         symlink(&file, checkout.0.path().join("l41"))?;
         for hop in 1..41 {
-            symlink(format!("l{}", hop + 1), checkout.0.path().join(format!("l{hop}")))?;
+            symlink(
+                format!("l{}", hop + 1),
+                checkout.0.path().join(format!("l{hop}")),
+            )?;
         }
         fs::write(checkout.0.path().join("build/ideas.toml"), "")?;
         let read_by = format!("[read-by]\n\"ideas.toml\" = {path:?}\n\n[[text]]");
@@ -777,9 +968,15 @@ fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
     let with = |file: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
         let checkout = Checkout::open()?;
         for (name, text) in [
-            ("docs/flow.md", "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n"),
+            (
+                "docs/flow.md",
+                "| 1 | **Intake** | a |\n| 2 | **Plan** | b |\n",
+            ),
             ("docs/flow-steps.md", "1. **Intake** a\n2. **Plan** b\n"),
-            ("docs/decisions.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
+            (
+                "docs/decisions.md",
+                "- **D-001 One** a\n- **D-002 Two** b\n",
+            ),
             ("docs/rules.md", "- **D-001 One** a\n- **D-002 Two** b\n"),
             ("build/recall.toml", "guides = [\"docs\"]\n"),
             (file, text),
@@ -816,16 +1013,27 @@ fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
             "- **D-001 One** a\n",
             "docs/rules.md: it differs from docs/decisions.md in D-002",
         ),
-        ("docs/rules.md", &long, "docs/rules.md: D-001 has 420 bytes or more"),
+        (
+            "docs/rules.md",
+            &long,
+            "docs/rules.md: D-001 has 420 bytes or more",
+        ),
         (
             "build/recall.toml",
             "guides = [\"docs\", \"notes\"]\n",
             "build/recall.toml: notes holds no text",
         ),
-        ("build/templates/agent.md", agent, "docs/other.md: No such file"),
+        (
+            "build/templates/agent.md",
+            agent,
+            "docs/other.md: No such file",
+        ),
     ] {
         let faults = with(file, text)?;
-        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
     }
     let checkout = Checkout::open()?;
     fs::write(
@@ -842,7 +1050,9 @@ fn a_short_text_lists_what_the_long_one_has_and_stays_short() -> Outcome {
     )?;
     let faults = checkout.faults()?;
     assert!(
-        faults.iter().any(|fault| fault.contains("19000 are too many")),
+        faults
+            .iter()
+            .any(|fault| fault.contains("19000 are too many")),
         "{faults:#?}"
     );
     Ok(())
@@ -875,14 +1085,27 @@ fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
             )?
             .faults()
     };
-    assert!(told("[\"listing\"]")?.is_empty(), "{:#?}", told("[\"listing\"]")?);
+    assert!(
+        told("[\"listing\"]")?.is_empty(),
+        "{:#?}",
+        told("[\"listing\"]")?
+    );
     let faults = told("[]")?;
-    assert!(faults[0].ends_with("fires listing, not nothing"), "{faults:#?}");
+    assert!(
+        faults[0].ends_with("fires listing, not nothing"),
+        "{faults:#?}"
+    );
     assert!(told("[\"listing\"]\nrole = \"developer\"")?.is_empty());
     let faults = told("[\"listing\"]\nrole = \"reviewer\"")?;
-    assert!(faults[0].ends_with("fires nothing, not listing"), "{faults:#?}");
+    assert!(
+        faults[0].ends_with("fires nothing, not listing"),
+        "{faults:#?}"
+    );
     let faults = told("[\"gone\"]")?;
-    assert!(faults[0].ends_with("triggers.toml has no rule gone"), "{faults:#?}");
+    assert!(
+        faults[0].ends_with("triggers.toml has no rule gone"),
+        "{faults:#?}"
+    );
     Ok(())
 }
 
@@ -899,7 +1122,11 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
             "held = false\nheld_by = \"us\"",
             "unknown field `held_by`",
         ),
-        ("in = \"note\"", "in = \"letter\"", "unknown variant `letter`"),
+        (
+            "in = \"note\"",
+            "in = \"letter\"",
+            "unknown variant `letter`",
+        ),
         (
             "texts = [\"The page loads faster.\"]",
             "texts = []",
@@ -911,8 +1138,13 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
             "nothing fills the blank {key}",
         ),
     ] {
-        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
-        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+        let faults = Checkout::open()?
+            .turned("build/expected.toml", from, to)?
+            .faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
     }
     let checkout = Checkout::open()?;
     let file = checkout.0.path().join("build/expected.toml");
@@ -920,7 +1152,9 @@ fn a_kind_without_a_line_and_an_unknown_word_are_refused() -> Outcome {
     fs::write(&file, format!("name = []\n{text}"))?;
     let faults = checkout.faults()?;
     assert!(
-        faults.iter().any(|fault| fault.contains("an empty list asks nothing")),
+        faults
+            .iter()
+            .any(|fault| fault.contains("an empty list asks nothing")),
         "{faults:#?}"
     );
     Ok(())
@@ -953,8 +1187,13 @@ fn a_line_that_asks_nothing_is_refused() -> Outcome {
         ),
         (call, "fires = []", "it names no call"),
     ] {
-        let faults = Checkout::open()?.turned("build/expected.toml", from, to)?.faults()?;
-        assert!(faults.iter().any(|fault| fault.contains(told)), "{told}: {faults:#?}");
+        let faults = Checkout::open()?
+            .turned("build/expected.toml", from, to)?
+            .faults()?;
+        assert!(
+            faults.iter().any(|fault| fault.contains(told)),
+            "{told}: {faults:#?}"
+        );
     }
     Ok(())
 }
@@ -1013,7 +1252,10 @@ fn a_claude_starts_with_a_proxy_s_variables_alone() -> Outcome {
         ("HTTPS_PROXY", ""),
     ] {
         let said = ran(name, &value.replace("{}", "hidden"))?.refusal()?;
-        assert!(said.contains(&format!("the value of {name} in `env` is not")), "{said}");
+        assert!(
+            said.contains(&format!("the value of {name} in `env` is not")),
+            "{said}"
+        );
         assert!(!said.contains("hidden"), "{said}");
     }
     Ok(())
@@ -1070,7 +1312,11 @@ fn a_copy_of_a_build_s_program_serves_the_sample_by_the_note_of_its_place() -> O
 
     fs::write(&note, env!("CARGO_BIN_EXE_co"))?;
     let ran = installed.hooks()?;
-    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert!(
+        ran.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
 
     fs::write(&note, "/another/target/debug/co")?;
     assert!(installed.refusal()?.contains("no settings yet"));
@@ -1098,7 +1344,10 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
         .output()?;
 
     let said = String::from_utf8(ran.stderr)?;
-    assert!(said.contains("the main checkout is on aside, not main"), "{said}");
+    assert!(
+        said.contains("the main checkout is on aside, not main"),
+        "{said}"
+    );
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
 
     fs::remove_file(installed.file()?)?;
@@ -1108,7 +1357,10 @@ fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
         .current_dir(&root)
         .output()?;
     let said = String::from_utf8(ran.stderr)?;
-    assert!(said.contains("no-program") && !said.contains("is on aside"), "{said}");
+    assert!(
+        said.contains("no-program") && !said.contains("is on aside"),
+        "{said}"
+    );
     assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
     Ok(())
 }
@@ -1129,12 +1381,16 @@ fn settings_that_cannot_be_read_are_named() -> Outcome {
 /// Break: take `deny_unknown_fields` from the settings' document.
 #[test]
 fn a_setting_no_program_knows_is_named() -> Outcome {
-    let installed = Installed::with(&format!("colour = \"red\"\n{}", settings("office")))?;
+    let installed =
+        Installed::with(&format!("colour = \"red\"\n{}", settings("office")))?;
 
     let said = installed.refusal()?;
 
     let named = format!("co: {} does not read: ", installed.file()?.display());
-    assert!(said.starts_with(&named) && said.contains("colour"), "{said}");
+    assert!(
+        said.starts_with(&named) && said.contains("colour"),
+        "{said}"
+    );
     Ok(())
 }
 
@@ -1148,9 +1404,16 @@ fn co_s_repository_is_public_without_a_word_of_the_settings() -> Outcome {
         let ran = Command::new(Installed::with(text)?.program()?)
             .args(["hook", "clones"])
             .output()?;
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         let out = String::from_utf8(ran.stdout)?;
-        let repos = out.lines().skip(1).filter_map(|line| line.strip_prefix("# "));
+        let repos = out
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.strip_prefix("# "));
         Ok(repos.map(str::to_owned).collect())
     };
     assert_eq!(clones(&text)?, ["ada/co"]);
@@ -1203,7 +1466,10 @@ fn a_program_names_its_build_to_the_daemon() -> Outcome {
     wait.kill()?;
     wait.wait()?;
 
-    assert_eq!(serde_json::from_str::<Stamp>(&line)?.build.as_deref(), Some(BUILD));
+    assert_eq!(
+        serde_json::from_str::<Stamp>(&line)?.build.as_deref(),
+        Some(BUILD)
+    );
     Ok(())
 }
 
@@ -1230,7 +1496,10 @@ impl Unread {
             }
         }
         fs::create_dir(main.join("docs"))?;
-        fs::copy(Build::compiled().path().join(Build::ORG), build.join(Build::ORG))?;
+        fs::copy(
+            Build::compiled().path().join(Build::ORG),
+            build.join(Build::ORG),
+        )?;
         fs::write(build.join("approvals.toml"), "")?;
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse()?,
@@ -1275,7 +1544,11 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     ] {
         let ran = company.run(stopped)?;
         assert_eq!(ran.code, Some(1), "{stopped:?}: {}", ran.out);
-        assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
+        assert!(
+            ran.err.contains("approvals.toml"),
+            "{stopped:?}: {}",
+            ran.err
+        );
     }
     assert!(!company.tasks().join("T-0001").exists());
     Ok(())
@@ -1292,23 +1565,35 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let home = tempfile::tempdir()?;
     fs::create_dir(home.path().join("shut"))?;
     let installed = Installed::with(&settings("office"))?;
-    let co = |args: &[&str], root: Option<&Path>| -> Result<(String, String), Box<dyn Error>> {
+    let co = |args: &[&str],
+              root: Option<&Path>|
+     -> Result<(String, String), Box<dyn Error>> {
         let ran = installed
             .typed()?
             .args(args)
             .args(root)
             .env("HOME", home.path())
             .output()?;
-        Ok((String::from_utf8(ran.stdout)?, String::from_utf8(ran.stderr)?))
+        Ok((
+            String::from_utf8(ran.stdout)?,
+            String::from_utf8(ran.stderr)?,
+        ))
     };
     let root = Some(checkout.0.path());
     let parts = home.path().canonicalize()?.join(".local/state/co/lock");
     let differs = "it is not as co lays it";
-    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+    assert_eq!(
+        co(&["settings", "check"], root)?.0.matches(differs).count(),
+        3
+    );
 
     let (script, open) = co(&["settings", "lay", "--lock"], root)?;
 
-    assert_eq!(script, format!("{}\n", parts.join("run").display()), "{open}");
+    assert_eq!(
+        script,
+        format!("{}\n", parts.join("run").display()),
+        "{open}"
+    );
     assert_eq!(
         open,
         "co settings lay: ~/gone is not there\nco settings lay: no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute\n"
@@ -1326,7 +1611,10 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let unlisted = r#"{"permissions": {"deny": "Read(~/shut/**)"},"#;
     fs::write(&rules, bare.replacen('{', unlisted, 1))?;
     let said = co(&["settings", "check"], root)?.0;
-    assert!(said.contains("- .claude/settings.json: invalid type: string"), "{said}");
+    assert!(
+        said.contains("- .claude/settings.json: invalid type: string"),
+        "{said}"
+    );
     let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
     fs::write(&rules, bare.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
@@ -1376,21 +1664,27 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     for (turn, off) in [("off", true), ("on", false)] {
         co(&["lock", turn], None)?;
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
-        assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
+        assert_eq!(
+            co(&["settings", "check"], root)?.0.contains("switched off"),
+            off
+        );
     }
     fs::remove_dir_all(home.path().join("shut"))?;
     let gone = "~/shut stood there and is gone";
     let checked = run(&["settings", "check"], root)?;
     assert!(String::from_utf8(checked.stdout)?.contains(gone));
     let laid = run(&["settings", "lay", "--lock"], root)?;
-    assert!(laid.status.code() == Some(1) && String::from_utf8(laid.stderr)?.contains(gone));
+    assert!(
+        laid.status.code() == Some(1) && String::from_utf8(laid.stderr)?.contains(gone)
+    );
     Ok(())
 }
 
 /// Breaks: go through the places without a word of a second name or of a link that leads out; leave the lock off where one
 /// is found; or go through them with nothing said where none is.
 #[test]
-fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() -> Outcome {
+fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() -> Outcome
+{
     let home = tempfile::tempdir()?;
     let shut = home.path().join("shut");
     fs::create_dir(&shut)?;
@@ -1415,7 +1709,9 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
 
     fs::hard_link(shut.join("word"), home.path().join("copy"))?;
     symlink("/", shut.join("out"))?;
-    let found = |said: &str| said.contains("word has a second name") && said.contains("out leads out of it");
+    let found = |said: &str| {
+        said.contains("word has a second name") && said.contains("out leads out of it")
+    };
     let (code, said) = co("check")?;
     assert!(code == Some(3) && found(&said), "{code:?}: {said}");
     co("off")?;
@@ -1442,18 +1738,26 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     let staff = tasks.path().join(FOLDER);
     fs::create_dir(&staff)?;
     let roles = ["developer", "team-lead", "manager"];
-    let hires = roles.map(|role| hired("2026-12-17T09:00:00+00:00", &format!("local_{role}"), role, role));
+    let hires = roles.map(|role| {
+        hired(
+            "2026-12-17T09:00:00+00:00",
+            &format!("local_{role}"),
+            role,
+            role,
+        )
+    });
     fs::write(staff.join("events.jsonl"), hires.join("\n") + "\n")?;
-    let co = |who: &str, args: &[&str]| -> Result<(Option<i32>, String), Box<dyn Error>> {
-        let ran = Command::new(installed.program()?)
-            .args(args)
-            .env("HOME", home.path())
-            .env("CO_STORE", tasks.path())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{who}"))
-            .output()?;
-        let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
-        Ok((ran.status.code(), said))
-    };
+    let co =
+        |who: &str, args: &[&str]| -> Result<(Option<i32>, String), Box<dyn Error>> {
+            let ran = Command::new(installed.program()?)
+                .args(args)
+                .env("HOME", home.path())
+                .env("CO_STORE", tasks.path())
+                .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{who}"))
+                .output()?;
+            let said = String::from_utf8([ran.stdout, ran.stderr].concat())?;
+            Ok((ran.status.code(), said))
+        };
     let named = |said: &str| said.contains("out leads out of it");
     let lay = ["settings", "lay", "--lock"];
 
@@ -1467,11 +1771,13 @@ fn the_look_names_places_to_a_lead_and_a_count_to_the_others() -> Outcome {
     }
     for other in ["developer", "nobody"] {
         let (code, said) = co(other, &["lock", "check"])?;
-        let refused = said.contains("ask a team lead to run it") && !said.contains("shut");
+        let refused =
+            said.contains("ask a team lead to run it") && !said.contains("shut");
         assert!(code == Some(1) && refused, "{other}, {code:?}: {said}");
         for args in [&["lock", "on"][..], &lay] {
             let said = co(other, args)?.1;
-            let counted = said.contains("1 way into closed places") && !said.contains("shut");
+            let counted =
+                said.contains("1 way into closed places") && !said.contains("shut");
             assert!(counted, "{other}, {args:?}: {said}");
         }
     }
@@ -1515,21 +1821,41 @@ impl Origin {
     /// Runs git with `words` in `folder`.
     fn git(folder: &Path, words: &[&str]) -> Result<String, Box<dyn Error>> {
         let ran = Command::new("git")
-            .args(["-c", "user.name=Lin", "-c", "user.email=lin@example.com", "-C"])
+            .args([
+                "-c",
+                "user.name=Lin",
+                "-c",
+                "user.email=lin@example.com",
+                "-C",
+            ])
             .arg(folder)
             .args(words)
             .output()?;
-        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
         Ok(String::from_utf8(ran.stdout)?.trim().to_owned())
     }
 
     /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
-    fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+    fn commit(
+        &self,
+        from: &str,
+        file: &str,
+        text: &str,
+    ) -> Result<String, Box<dyn Error>> {
         self.written(from, file, |was| format!("{text}{was}"))
     }
 
     /// The same, with `write` giving the whole new file from what it was.
-    fn written(&self, from: &str, file: &str, write: impl FnOnce(&str) -> String) -> Result<String, Box<dyn Error>> {
+    fn written(
+        &self,
+        from: &str,
+        file: &str,
+        write: impl FnOnce(&str) -> String,
+    ) -> Result<String, Box<dyn Error>> {
         let origin = self.sample.0.path();
         if from != "main" {
             Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
@@ -1576,7 +1902,11 @@ impl Origin {
         let followed = checkout.follow()?;
         let after = Origin::git(&folder, &["rev-parse", "HEAD"])?;
         let main = Origin::git(self.sample.0.path(), &["rev-parse", "main"])?;
-        let stands = if followed == Followed::AtMain { main } else { before };
+        let stands = if followed == Followed::AtMain {
+            main
+        } else {
+            before
+        };
         assert_eq!(after, stands, "{followed:?}");
         Ok(followed)
     }
@@ -1588,7 +1918,12 @@ impl Origin {
     }
 
     /// The same, with the members of `staff`.
-    fn lets_by(&self, pr: &str, sha: &str, staff: &dyn RollCall) -> Result<Result<Files, String>, Box<dyn Error>> {
+    fn lets_by(
+        &self,
+        pr: &str,
+        sha: &str,
+        staff: &dyn RollCall,
+    ) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
@@ -1646,7 +1981,8 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
 
     let faulty = origin.commit("main", brief, STALE.0)?;
     let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
-    let mended = fs::read_to_string(origin.sample.0.path().join(brief))?.replacen(STALE.0, "", 1);
+    let mended =
+        fs::read_to_string(origin.sample.0.path().join(brief))?.replacen(STALE.0, "", 1);
     fs::write(origin.sample.0.path().join(brief), mended)?;
     Origin::git(
         origin.sample.0.path(),
@@ -1655,8 +1991,11 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     assert!(passes(origin.lets(COMPANY, &behind)?));
 
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
-    let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
-    let refused = origin.lets(COMPANY, &ours)?.expect_err("a conflict stops the merge");
+    let ours =
+        origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
+    let refused = origin
+        .lets(COMPANY, &ours)?
+        .expect_err("a conflict stops the merge");
     assert!(
         refused.contains("conflicts with main") && refused.contains("docs/org.md"),
         "{refused}"
@@ -1675,22 +2014,35 @@ fn what_the_check_finds_at_a_merge_is_kept_while_the_commits_stand() -> Outcome 
     let checks = origin.checks();
     let stale: Sha = origin.commit("main~0", brief, STALE.0)?.parse()?;
     let asked = |pr: &str, sha: &Sha, path: &str| {
-        checks.at_merge(&pr.parse().expect("a request"), Some((sha, &[path.to_owned()])))
+        checks.at_merge(
+            &pr.parse().expect("a request"),
+            Some((sha, &[path.to_owned()])),
+        )
     };
     let away = sample.with_extension("away");
-    let unreachable = |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
-        fs::rename(sample, &away)?;
-        let told = ask();
-        fs::rename(&away, sample)?;
-        Ok(told)
-    };
+    let unreachable =
+        |ask: &dyn Fn() -> Result<Option<String>, Refusal>| -> Result<_, Box<dyn Error>> {
+            fs::rename(sample, &away)?;
+            let told = ask();
+            fs::rename(&away, sample)?;
+            Ok(told)
+        };
 
     assert_eq!(asked(COMPANY, &stale, "mods/board.tsx")?, None);
-    assert_eq!(asked("https://github.com/lin/other/pull/2", &stale, brief)?, None);
+    assert_eq!(
+        asked("https://github.com/lin/other/pull/2", &stale, brief)?,
+        None
+    );
     unreachable(&|| asked(COMPANY, &stale, brief))?.expect_err("nothing is kept yet");
     let found = asked(COMPANY, &stale, brief)?.ok_or("a file that the check reads")?;
-    assert!(found.contains(STALE.1) && found.contains(stale.as_str()), "{found}");
-    assert_eq!(unreachable(&|| asked(COMPANY, &stale, brief))??, Some(found));
+    assert!(
+        found.contains(STALE.1) && found.contains(stale.as_str()),
+        "{found}"
+    );
+    assert_eq!(
+        unreachable(&|| asked(COMPANY, &stale, brief))??,
+        Some(found)
+    );
 
     origin.commit("main", brief, STALE.0)?;
     Origin::git(&checks.checkout, &["fetch", "--quiet", "origin"])?;
@@ -1708,11 +2060,16 @@ fn a_check_waits_for_no_other_request_s() -> Outcome {
     let origin = Origin::open()?;
     let brief = "build/templates/brief/developer.md";
     let checks = origin.checks();
-    let [first, second] = ["one\n", "two\n"].map(|text| origin.commit("main~0", brief, text));
+    let [first, second] =
+        ["one\n", "two\n"].map(|text| origin.commit("main~0", brief, text));
     let (first, second): (Sha, Sha) = (first?.parse()?, second?.parse()?);
     let paths = [brief.to_owned()];
     let folder = origin.folder.path();
-    let (gate, begun, serves) = (folder.join("gate"), folder.join("begun"), folder.join("serves"));
+    let (gate, begun, serves) = (
+        folder.join("gate"),
+        folder.join("begun"),
+        folder.join("serves"),
+    );
     assert!(Command::new("mkfifo").arg(&gate).status()?.success());
     // The first fetch stands until the gate has been opened and closed; each later one goes through.
     let script = format!(
@@ -1723,12 +2080,17 @@ fn a_check_waits_for_no_other_request_s() -> Outcome {
     fs::write(&serves, script)?;
     fs::set_permissions(&serves, fs::Permissions::from_mode(0o755))?;
     let serves = serves.to_str().ok_or("a path in UTF-8")?;
-    Origin::git(&checks.checkout, &["config", "remote.origin.uploadpack", serves])?;
+    Origin::git(
+        &checks.checkout,
+        &["config", "remote.origin.uploadpack", serves],
+    )?;
 
     let other = "https://github.com/your-login/your-company/pull/6".parse()?;
     let (tell, told) = mpsc::channel();
     let (held, told) = thread::scope(|scope| -> Result<_, Box<dyn Error>> {
-        let held = scope.spawn(|| checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths))));
+        let held = scope.spawn(|| {
+            checks.at_merge(&COMPANY.parse().expect("a request"), Some((&first, &paths)))
+        });
         let gate = fs::File::options().write(true).open(&gate)?;
         scope.spawn(|| tell.send(checks.at_merge(&other, Some((&second, &paths)))));
         let told = told.recv_timeout(Duration::from_secs(30));
@@ -1760,7 +2122,12 @@ fn a_head_whose_files_are_not_read_is_told() -> Outcome {
 struct Busy;
 
 impl Daemon for Busy {
-    fn ask_line(&self, _: &str, _: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        _: &RawValue,
+        deadline: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Err(Unanswered::Late(deadline))
     }
 }
@@ -1769,7 +2136,9 @@ impl Daemon for Busy {
 #[test]
 fn a_check_that_takes_too_long_is_told() {
     let told = KeptChecks::told_by(&Busy, &COMPANY.parse().expect("a request"));
-    let words = format!("`co settings check` at the merge of {COMPANY} did not end within 10s: ask again");
+    let words = format!(
+        "`co settings check` at the merge of {COMPANY} did not end within 10s: ask again"
+    );
     assert_eq!(told, Some(words));
 }
 
@@ -1782,11 +2151,19 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     origin.commit("main", brief, STALE.0)?;
     origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
-    let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
+    let told = origin
+        .lets(COMPANY, &clean)?
+        .map_err(|why| format!("refused: {why}"))?;
     assert!(matches!(told, Files::Pass(told) if told.contains(STALE.1)));
 
-    let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
-    let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");
+    let added = origin.commit(
+        "main~0",
+        "build/templates/card/stop.md",
+        "Then `co order --al`.\n",
+    )?;
+    let refused = origin
+        .lets(COMPANY, &added)?
+        .expect_err("a new fault stops the merge");
     assert!(refused.contains("co order has no option --al"), "{refused}");
     let had = refused
         .split_once("Main has these already, which stop no merge:")
@@ -1804,11 +2181,15 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
     let hook = "build/git-hooks/company/pre-push";
     let stops = |told: Result<Files, String>| matches!(told, Err(why) if why.contains(&format!("{hook}: it is not the text co lays")));
     let alone = origin.commit("main~0", hook, "# another text\n")?;
-    assert!(stops(origin.lets(COMPANY, &alone)?), "nobody lays that text");
+    assert!(
+        stops(origin.lets(COMPANY, &alone)?),
+        "nobody lays that text"
+    );
 
     let rev = "f".repeat(40);
-    let pin =
-        format!("[dependencies]\nco-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n");
+    let pin = format!(
+        "[dependencies]\nco-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n"
+    );
     let version = origin.commit(&alone, "build/co/Cargo.toml", &pin)?;
     assert!(stops(origin.lets(COMPANY, &version)?), "no trial laid it");
 
@@ -1816,7 +2197,8 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
     let own = home.work().join("co-update/versions").join(&rev);
     fs::create_dir_all(&own)?;
     let tried = |head: &str, laid: &str| {
-        let record = format!("{{\"head\":\"{head}\",\"back\":false,\"laid\":[\"{laid}\"]}}");
+        let record =
+            format!("{{\"head\":\"{head}\",\"back\":false,\"laid\":[\"{laid}\"]}}");
         fs::write(own.join("tried.json"), record)
     };
     tried(&alone, hook)?;
@@ -1825,7 +2207,10 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
         "the trial was of another commit"
     );
     tried(&version, "bin/co")?;
-    assert!(stops(origin.lets(COMPANY, &version)?), "the trial laid another file");
+    assert!(
+        stops(origin.lets(COMPANY, &version)?),
+        "the trial laid another file"
+    );
     tried(&version, hook)?;
     let told = origin.lets(COMPANY, &version)?;
     assert!(
@@ -1845,7 +2230,11 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
 #[test]
 fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() -> Outcome {
     let origin = Origin::open()?;
-    let later = origin.commit("main~0", "build/company.toml", "\nof_a_later_version = true\n")?;
+    let later = origin.commit(
+        "main~0",
+        "build/company.toml",
+        "\nof_a_later_version = true\n",
+    )?;
     let refused = origin
         .lets(COMPANY, &later)?
         .expect_err("a key nobody reads stops the merge");
@@ -1854,7 +2243,13 @@ fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() ->
     assert!(refused.contains(&runs), "{refused}");
     Origin::git(
         origin.sample.0.path(),
-        &["commit", "--quiet", "--allow-empty", "--message", "main moves"],
+        &[
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message",
+            "main moves",
+        ],
     )?;
     let again = origin.lets(COMPANY, &later)?.expect_err("it still does");
     assert_eq!(again, refused, "the same fault is told once");
@@ -1867,11 +2262,15 @@ fn a_key_of_a_later_version_stops_its_merge_and_names_the_version_that_runs() ->
 fn a_head_hides_no_file_from_the_check() -> Outcome {
     let origin = Origin::open()?;
     let stale = origin.commit("main~0", "docs/stale.md", STALE.0)?;
-    let hidden = origin.commit(&stale, ".gitattributes", "docs/stale.md export-ignore\n")?;
+    let hidden =
+        origin.commit(&stale, ".gitattributes", "docs/stale.md export-ignore\n")?;
     let refused = origin
         .lets(COMPANY, &hidden)?
         .expect_err("a file kept from an archive is checked");
-    assert!(refused.contains("docs/stale.md:1: `msg sned <id>`"), "{refused}");
+    assert!(
+        refused.contains("docs/stale.md:1: `msg sned <id>`"),
+        "{refused}"
+    );
 
     let sample = origin.sample.0.path();
     Origin::git(sample, &["checkout", "--quiet", "--detach", "main"])?;
@@ -1880,10 +2279,15 @@ fn a_head_hides_no_file_from_the_check() -> Outcome {
         origin.folder.path().join("main/build/roles.toml"),
         sample.join("build/roles.toml"),
     )?;
-    Origin::git(sample, &["commit", "--quiet", "--all", "--message", "a link"])?;
+    Origin::git(
+        sample,
+        &["commit", "--quiet", "--all", "--message", "a link"],
+    )?;
     let linked = Origin::git(sample, &["rev-parse", "HEAD"])?;
     Origin::git(sample, &["checkout", "--quiet", "main"])?;
-    let refused = origin.lets(COMPANY, &linked)?.expect_err("a link leads to no file");
+    let refused = origin
+        .lets(COMPANY, &linked)?
+        .expect_err("a link leads to no file");
     assert!(refused.contains("roles.toml"), "{refused}");
     Ok(())
 }
@@ -1949,7 +2353,8 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         Followed::Held(why),
         "one fault, whatever merged since"
     );
-    let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?.replacen(STALE.0, "", 1);
+    let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?
+        .replacen(STALE.0, "", 1);
     fs::write(at.join("build/templates/brief/developer.md"), mended)?;
     Origin::git(at, &["commit", "--quiet", "--all", "--message", "mended"])?;
     assert_eq!(origin.follows()?, Followed::AtMain, "its mend merged");
@@ -1974,7 +2379,9 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     let text = fs::read_to_string(&limits)?;
     fs::write(
         &limits,
-        format!("{text}\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n"),
+        format!(
+            "{text}\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n"
+        ),
     )?;
     let (home, env) = (Home::at(checkout.1.path()), Env::current());
     let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
@@ -2007,15 +2414,21 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     }
     let left = found(&[], &["dev-1", "dev-9"])?;
     assert_eq!(members(&left), Vec::<String>::new());
-    assert!(!left.to_string().contains("no member of the staff"), "{left}");
     assert!(
-        left.to_string().contains("build/limits.toml: dev-9 has left the staff"),
+        !left.to_string().contains("no member of the staff"),
+        "{left}"
+    );
+    assert!(
+        left.to_string()
+            .contains("build/limits.toml: dev-9 has left the staff"),
         "{left}"
     );
     let unread = Found::at(root, &home, &env, &StaffRoll::Unread)?;
     assert_eq!(members(&unread), Vec::<String>::new());
     assert!(
-        unread.to_string().contains("are not asked: no company's staff is here"),
+        unread
+            .to_string()
+            .contains("are not asked: no company's staff is here"),
         "{unread}"
     );
     Ok(())
@@ -2034,13 +2447,16 @@ fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
     };
     for list in ["only", "all-but"] {
         let words = r#"["manager", "developer", "dev-1", "dev-2", "develper"]"#;
-        let table = format!("[lock]\non = false\nwho = {{ {list} = {words} }}\nplaces = []\n");
+        let table =
+            format!("[lock]\non = false\nwho = {{ {list} = {words} }}\nplaces = []\n");
         fs::write(root.join("build/shell.toml"), table)?;
         let found = Found::at(root, &home, &env, &staff)?;
         let lock = |fault: &&String| fault.contains("[lock]");
         assert_eq!(
             found.wrong().iter().filter(lock).collect::<Vec<_>>(),
-            ["build/shell.toml: [lock] names develper, neither a role nor a member of the staff"],
+            [
+                "build/shell.toml: [lock] names develper, neither a role nor a member of the staff"
+            ],
             "{list}"
         );
         let left = "build/shell.toml: [lock] names dev-2, who has left the staff";
@@ -2060,7 +2476,12 @@ fn a_store_without_a_staff_asks_no_member() -> Outcome {
     assert_eq!(StaffRoll::of(&store), StaffRoll::Unread);
     let staff = tasks.path().join(FOLDER);
     fs::create_dir(&staff)?;
-    let hire = hired("2026-12-17T09:00:00+00:00", "local_dev-1", "dev-1", "developer");
+    let hire = hired(
+        "2026-12-17T09:00:00+00:00",
+        "local_dev-1",
+        "dev-1",
+        "developer",
+    );
     fs::write(staff.join("events.jsonl"), hire + "\n")?;
     let StaffRoll::Known { now, .. } = StaffRoll::of(&Store::folder(tasks.path())) else {
         return Err("a staff of one".into());
@@ -2083,7 +2504,8 @@ impl RollCall for Counted {
 /// members asks no staff; one whose lock names nobody is refused. Breaks: refuse the stranger, tell nothing of it, read
 /// the staff at every merge, or not for the lock.
 #[test]
-fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody() -> Outcome {
+fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody() -> Outcome
+{
     let origin = Origin::open()?;
     let staff = Counted(
         StaffRoll::Known {
@@ -2093,13 +2515,15 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody()
         Cell::new(0),
     );
     let limit = "\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n";
-    let stranger = origin.written("main~0", "build/limits.toml", |was| format!("{was}{limit}"))?;
+    let stranger =
+        origin.written("main~0", "build/limits.toml", |was| format!("{was}{limit}"))?;
     let told = origin.lets_by(COMPANY, &stranger, &staff)?;
     let Ok(Files::Pass(told)) = told else {
         return Err(format!("told and let through: {told:?}").into());
     };
     assert!(
-        told.contains("build/limits.toml: dev-9 is no member of the staff") && told.contains("stop no merge"),
+        told.contains("build/limits.toml: dev-9 is no member of the staff")
+            && told.contains("stop no merge"),
         "{told}"
     );
     assert_eq!(staff.1.get(), 1);
@@ -2128,14 +2552,27 @@ impl Shop {
         let shop = Shop(Installed::with(&settings("office"))?);
         let office = shop.0.0.path();
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/.");
-        let copied = Command::new("cp").arg("-R").arg(&sample).arg(office).status()?;
+        let copied = Command::new("cp")
+            .arg("-R")
+            .arg(&sample)
+            .arg(office)
+            .status()?;
         assert!(copied.success());
         shop.git(office, &["init", "-q"])?;
         let clone = shop.clone();
         fs::create_dir(&clone)?;
         shop.git(&clone, &["init", "-q"])?;
-        shop.git(&clone, &["remote", "add", "origin", "https://github.com/acme/shop.git"])?;
-        let [head, trunk] = ["HEAD", "trunk"].map(|name| format!("refs/remotes/origin/{name}"));
+        shop.git(
+            &clone,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/acme/shop.git",
+            ],
+        )?;
+        let [head, trunk] =
+            ["HEAD", "trunk"].map(|name| format!("refs/remotes/origin/{name}"));
         shop.git(&clone, &["symbolic-ref", &head, &trunk])?;
         for file in files {
             let file = clone.join(file);
@@ -2151,7 +2588,11 @@ impl Shop {
     }
 
     fn git(&self, folder: &Path, args: &[&str]) -> Outcome {
-        let ran = Command::new("git").arg("-C").arg(folder).args(args).status()?;
+        let ran = Command::new("git")
+            .arg("-C")
+            .arg(folder)
+            .args(args)
+            .status()?;
         assert!(ran.success());
         Ok(())
     }
@@ -2192,7 +2633,10 @@ fn a_rust_project_is_set_up_by_one_command() -> Outcome {
     shop.setting("questions.toml", ASKS_WAYS)?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("callers.yml is laid; once it is on `trunk`"), "{said}");
+    assert!(
+        said.contains("callers.yml is laid; once it is on `trunk`"),
+        "{said}"
+    );
     let laid = fs::read_to_string(shop.workflow())?;
     assert!(laid.contains("branches: [\"trunk\"]"), "{laid}");
     assert!(
@@ -2220,7 +2664,10 @@ fn a_project_hears_what_it_lacks() -> Outcome {
     )?;
     let (code, said) = shop.set_up()?;
     assert_eq!(code, Some(3), "{said}");
-    assert!(said.contains("no installation of the App on `acme`"), "{said}");
+    assert!(
+        said.contains("no installation of the App on `acme`"),
+        "{said}"
+    );
     Ok(())
 }
 

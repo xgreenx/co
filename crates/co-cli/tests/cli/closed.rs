@@ -1,24 +1,58 @@
 //! `co hook write` over a Bash line that names a path the settings close: which lines are refused, which run, and what
 //! the member reads.
 
-use std::error::Error;
-use std::fs::{self, File, Permissions};
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
-use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime};
+use std::{
+    error::Error,
+    fs::{
+        self,
+        File,
+        Permissions,
+    },
+    os::unix::fs::{
+        MetadataExt as _,
+        PermissionsExt as _,
+        symlink,
+    },
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::{
+        Duration,
+        Instant,
+        SystemTime,
+    },
+};
 
-use co_cli::cmd::daemon::closedplaces::ClosedPlaces;
-use co_cli::cmd::hook::closed::{Closed, Places};
-use co_core::Home;
-use co_core::daemon::StoreId;
+use co_cli::cmd::{
+    daemon::closedplaces::ClosedPlaces,
+    hook::closed::{
+        Closed,
+        Places,
+    },
+};
+use co_core::{
+    Home,
+    daemon::StoreId,
+};
 use co_fixtures::tasks::TaskFolder;
 use co_watch::duty::Duty as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 #[cfg(target_os = "macos")]
-use rustix::fs::{CWD, CloneFlags, fclonefileat};
+use rustix::fs::{
+    CWD,
+    CloneFlags,
+    fclonefileat,
+};
 use serde::Deserialize;
 use tempfile::TempDir;
 
@@ -49,7 +83,10 @@ impl Desk {
         }
         fs::write(desk.main.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
         fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
-        fs::write(desk.main.path().join("build/memory.toml"), "only_way = true\n")?;
+        fs::write(
+            desk.main.path().join("build/memory.toml"),
+            "only_way = true\n",
+        )?;
         desk.switch("closed = true\n")?;
         desk.member().hired("dry-developer");
         Ok(desk)
@@ -72,7 +109,8 @@ impl Desk {
         let home = self.home.path();
         let state = Home::at(home).state_dir(&StoreId::of(self.tasks.root())?);
         fs::create_dir_all(&state)?;
-        let closed = Closed::of(self.main.path(), home)?.listed_in(Some(state.clone()), Timestamp::now());
+        let closed = Closed::of(self.main.path(), home)?
+            .listed_in(Some(state.clone()), Timestamp::now());
         closed.places(began)?.save(&state)?;
         Ok(state)
     }
@@ -83,7 +121,11 @@ impl Desk {
         self.answer_in(&self.main.path().canonicalize()?, line)
     }
 
-    fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+    fn answer_in(
+        &self,
+        cwd: &Path,
+        line: &str,
+    ) -> Result<Option<Decision>, Box<dyn Error>> {
         self.answer_to(
             "Bash",
             cwd,
@@ -92,21 +134,30 @@ impl Desk {
     }
 
     /// What the hook answers to a call of `tool` with `input` in a session that stands in `cwd`.
-    fn answer_to(&self, tool: &str, cwd: &Path, input: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+    fn answer_to(
+        &self,
+        tool: &str,
+        cwd: &Path,
+        input: &str,
+    ) -> Result<Option<Decision>, Box<dyn Error>> {
         let cwd = serde_json::to_string(cwd)?;
-        let input =
-            format!(r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#);
+        let input = format!(
+            r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#
+        );
         let out = self.member().hook(&self.main.path().join("build"), &input);
         if out.is_empty() {
             return Ok(None);
         }
-        Ok(Some(serde_json::from_slice::<Answer>(&out)?.hook_specific_output))
+        Ok(Some(
+            serde_json::from_slice::<Answer>(&out)?.hook_specific_output,
+        ))
     }
 
     /// Whether the hook refuses `line`.
     fn refuses(&self, line: &str) -> Result<bool, Box<dyn Error>> {
         let answer = self.answer(line)?;
-        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+        Ok(answer
+            .is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
     }
 }
 
@@ -138,7 +189,8 @@ fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
 #[test]
 fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
-    let made_up = |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
+    let made_up =
+        |many: usize| (0..many).map(|at| format!("D=/x{at} ")).collect::<String>();
     let twice = |names: &str| {
         names
             .chars()
@@ -148,7 +200,10 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     for line in [
         format!("a=(x {}); D=~; echo ' D=/y'; cat $D/.vault/a", made_up(100)),
         format!("a=(x {}); D=~; a=(x D=/y); cat $D/.vault/a", made_up(2)),
-        format!("D=~; echo ' D=/y'; echo {}; cat $D/.vault/a", "$D ".repeat(200_000)),
+        format!(
+            "D=~; echo ' D=/y'; echo {}; cat $D/.vault/a",
+            "$D ".repeat(200_000)
+        ),
         "A=~; B=/x; y=(A=/tmp); B=.vault; cat $A/$B/a".to_owned(),
         "E=x; D=~; echo ' D=/tmp'; E=.vault; cat $D/$E/a".to_owned(),
         "D=~; D=$D/.vault; echo ' D=/x'; cat $D/a".to_owned(),
@@ -157,8 +212,12 @@ fn a_line_that_sets_a_name_twice_is_judged_with_each_value() -> Outcome {
     ] {
         assert!(desk.refuses(&line)?, "{line:.60}");
     }
-    let marks = (0..400).map(|at| format!("<i x=\"{at}\">\n")).collect::<String>();
-    let calls = (0..70).map(|at| format!("N={at}; echo $N\n")).collect::<String>();
+    let marks = (0..400)
+        .map(|at| format!("<i x=\"{at}\">\n"))
+        .collect::<String>();
+    let calls = (0..70)
+        .map(|at| format!("N={at}; echo $N\n"))
+        .collect::<String>();
     for line in [
         "D=~/work; grep -rn key $D; D=~; ls $D".to_owned(),
         "D=~/work; cp -R $D /tmp/there; D=~; cd $D".to_owned(),
@@ -490,12 +549,19 @@ fn a_command_of_the_apps_terminal_is_judged_in_the_folder_it_names() -> Outcome 
     let desk = Desk::open(SETTINGS)?;
     let main = desk.main.path().canonicalize()?;
     let home = serde_json::to_string(desk.home.path())?;
-    let asked = |input: &str| desk.answer_to("mcp__terminal__run_in_terminal", &main, input);
-    let refused = |answer: Option<Decision>| answer.and_then(|answer| answer.permission_decision);
+    let asked =
+        |input: &str| desk.answer_to("mcp__terminal__run_in_terminal", &main, input);
+    let refused =
+        |answer: Option<Decision>| answer.and_then(|answer| answer.permission_decision);
     let deny = Some("deny".to_owned());
-    assert_eq!(refused(asked(r#"{"command":"cat ~/.vault/a","title":"a"}"#)?), deny);
     assert_eq!(
-        refused(asked(&format!(r#"{{"command":"cat .vault/a","cwd":{home}}}"#))?),
+        refused(asked(r#"{"command":"cat ~/.vault/a","title":"a"}"#)?),
+        deny
+    );
+    assert_eq!(
+        refused(asked(&format!(
+            r#"{{"command":"cat .vault/a","cwd":{home}}}"#
+        ))?),
         deny
     );
     assert_eq!(asked(r#"{"command":"cat .vault/a"}"#)?, None);
@@ -665,7 +731,8 @@ fn a_command_inside_a_line_runs_where_the_line_has_gone() -> Outcome {
     symlink(home, home.join("notes/up"))?;
     let refused = |line: &str| -> Result<bool, Box<dyn Error>> {
         let answer = desk.answer_in(home, line)?;
-        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+        Ok(answer
+            .is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
     };
     assert!(refused("a=$(cat .vault/a)")?);
     for line in [
@@ -715,7 +782,8 @@ fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcom
     let drafts = home.join("drafts").canonicalize()?;
     let decided = |folder: &Path, line: &str| -> Result<bool, Box<dyn Error>> {
         let answer = desk.answer_in(folder, line)?;
-        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+        Ok(answer
+            .is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
     };
     for inner in [
         "echo \"$(grep -r key .)\"",
@@ -764,7 +832,9 @@ fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcom
     }
     let line = "cd ~/notes; f=$(find . -type f | head -1); cd ~/drafts; cat \"$f\"";
     assert!(!decided(home, line)?, "refused: {line}");
-    let far = (0..40).map(|at| format!("cd ~/notes/{at}; ")).collect::<String>();
+    let far = (0..40)
+        .map(|at| format!("cd ~/notes/{at}; "))
+        .collect::<String>();
     let line = format!("{far}{}", "echo \"$(ls)\"; ".repeat(40));
     assert!(decided(home, &line)?, "a line too crowded to judge");
     Ok(())
@@ -776,7 +846,11 @@ fn a_command_inside_a_line_is_judged_in_each_folder_the_line_goes_to() -> Outcom
 #[test]
 fn a_long_line_is_judged_in_time() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
-    let deep = |inner: &str| (0..30).fold(inner.to_owned(), |inner, n| format!("cd d{n}; echo $({inner})"));
+    let deep = |inner: &str| {
+        (0..30).fold(inner.to_owned(), |inner, n| {
+            format!("cd d{n}; echo $({inner})")
+        })
+    };
     let started = Instant::now();
     assert!(desk.refuses(&deep("cat ~/.vault/a"))?);
     assert!(!desk.refuses(&deep("cat ~/notes"))?);
@@ -793,7 +867,10 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         format!("ls {}", "bash ".repeat(2_000)),
     ] {
         assert!(!desk.refuses(&line)?, "refused: {line:.80}");
-        assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
+        assert!(
+            desk.refuses(&format!("{line}; cat ~/.vault/a"))?,
+            "runs: {line:.80}"
+        );
     }
     // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
@@ -854,7 +931,8 @@ fn no_line_is_too_odd_to_be_judged() -> Outcome {
             PIECES[usize::from((seed >> 56) as u8) % PIECES.len()]
         });
         let line = line.collect::<String>();
-        let judged = panic::catch_unwind(AssertUnwindSafe(|| desk.refuses(&line).is_ok()));
+        let judged =
+            panic::catch_unwind(AssertUnwindSafe(|| desk.refuses(&line).is_ok()));
         assert!(matches!(judged, Ok(true)), "{line:?}");
     }
     Ok(())
@@ -911,7 +989,8 @@ fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Ou
         ("\\( ".repeat(150), "\\) ".repeat(150)),
         ("! ".repeat(150), String::new()),
     ] {
-        let line = format!("find ~ ! -name .keyrc {open}-true {close}-o -print | xargs cat");
+        let line =
+            format!("find ~ ! -name .keyrc {open}-true {close}-o -print | xargs cat");
         assert!(desk.refuses(&line)?, "runs: {line:.80}");
     }
     Ok(())
@@ -919,7 +998,8 @@ fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Ou
 
 /// Breaks: let `Find::shows_folder` say no always.
 #[test]
-fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -> Outcome {
+fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -> Outcome
+{
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/deep/.vault/**)"]}}"#)?;
     for line in [
         "find ~ -name .vault | xargs grep -r x",
@@ -1032,7 +1112,9 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
 /// Breaks: hold a pattern against the closed path in small letters.
 #[test]
 fn a_pattern_leaves_out_the_closed_path_in_its_own_letters_alone() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/a/.KeyRc)","Read(//Open/Safe/**)"]}}"#)?;
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/a/.KeyRc)","Read(//Open/Safe/**)"]}}"#,
+    )?;
     for line in [
         "find ~/a -name .keyrc -prune -o -type f -print | xargs cat",
         "find ~/a -type f ! -name .keyrc | xargs cat",
@@ -1104,8 +1186,13 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
         permission_decision_reason: Some(why),
         additional_context: None,
     };
-    assert_eq!(desk.answer("cat ~/.vault/a")?, Some(refused(text.to_owned())));
-    desk.switch("closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n")?;
+    assert_eq!(
+        desk.answer("cat ~/.vault/a")?,
+        Some(refused(text.to_owned()))
+    );
+    desk.switch(
+        "closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n",
+    )?;
     let expected = refused(format!("{text} A copy is in ~/notes."));
     assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
     Ok(())
@@ -1118,8 +1205,7 @@ fn a_line_with_several_searches_is_told_what_leaves_the_path_out_of_each() -> Ou
     let line = "grep -r key /open; find /open -type f -exec cat {} +";
     let answer = desk.answer(line)?.ok_or("runs")?;
     let why = answer.permission_decision_reason.ok_or("no reason")?;
-    let told =
-        "leave it out of each search of the line: `-not -path '*/safe/*'` in `find`, `--exclude-dir=safe` in `grep`. ";
+    let told = "leave it out of each search of the line: `-not -path '*/safe/*'` in `find`, `--exclude-dir=safe` in `grep`. ";
     assert!(why.contains(told), "{why}");
     let line = "grep -r --exclude-dir=safe key /open; find /open -not -path '*/safe/*' -type f -exec cat {} +";
     assert!(!desk.refuses(line)?);
@@ -1134,16 +1220,26 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
         let answer = desk.answer(line)?.ok_or(format!("runs: {line}"))?;
         let why = answer.permission_decision_reason.ok_or("no reason")?;
         let shown = why.split_once("This line leaves it out and runs:\n");
-        Ok(shown.and_then(|(_, rest)| Some(rest.split_once("\nWhat you need")?.0.to_owned())))
+        Ok(shown
+            .and_then(|(_, rest)| Some(rest.split_once("\nWhat you need")?.0.to_owned())))
     };
     for (line, runs) in [
-        ("grep -rn key ~", "grep --exclude=.keyrc --exclude-dir=.vault -rn key ~"),
-        ("cd /; rg key open | head", "cd /; rg -g '!safe' key open | head"),
+        (
+            "grep -rn key ~",
+            "grep --exclude=.keyrc --exclude-dir=.vault -rn key ~",
+        ),
+        (
+            "cd /; rg key open | head",
+            "cd /; rg -g '!safe' key open | head",
+        ),
         (
             "find /open -type f -exec cat {} +",
             "find /open -not -path '*/safe/*' -type f -exec cat {} +",
         ),
-        ("find /open | xargs cat", "find /open -not -path '*/safe/*' | xargs cat"),
+        (
+            "find /open | xargs cat",
+            "find /open -not -path '*/safe/*' | xargs cat",
+        ),
     ] {
         assert_eq!(shown(line)?.as_deref(), Some(runs), "{line}");
         assert!(!desk.refuses(runs)?, "is refused again: {runs}");
@@ -1168,8 +1264,11 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
 /// that cannot be read for a missing one; ask from a folder that the line may have left; or let a `find` by name go on
 /// without a look.
 #[test]
-fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
+fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome
+{
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#,
+    )?;
     let team = desk.home.path().join("team");
     for folder in ["vault/shut", "deep/a/b/one/two", "notes"] {
         fs::create_dir_all(team.join(folder))?;
@@ -1267,7 +1366,13 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
         r#"{"permissions":{"deny":["Read(~/work/**/.seal)","Read(~/.press/*.json)","Read(~/work/lab/**/*.wax)","Read(~/.store/*/one.json)","Read(~/work/**/.hid/key)"]}}"#,
     )?;
     let home = desk.home.path();
-    for folder in ["work/closed/src", "work/open/src", "work/lab/a", "work/lab/b", ".press"] {
+    for folder in [
+        "work/closed/src",
+        "work/open/src",
+        "work/lab/a",
+        "work/lab/b",
+        ".press",
+    ] {
         fs::create_dir_all(home.join(folder))?;
     }
     for file in [
@@ -1334,9 +1439,14 @@ fn a_rule_with_a_star_holds_for_searches_and_copies_too() -> Outcome {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
     let line = "grep -r key ~/work/closed";
-    let why = desk.answer(line)?.and_then(|answer| answer.permission_decision_reason);
+    let why = desk
+        .answer(line)?
+        .and_then(|answer| answer.permission_decision_reason);
     let mended = "grep --exclude=.seal -r key ~/work/closed";
-    assert!(why.as_ref().is_some_and(|why| why.contains(mended)), "{why:?}");
+    assert!(
+        why.as_ref().is_some_and(|why| why.contains(mended)),
+        "{why:?}"
+    );
     Ok(())
 }
 
@@ -1351,7 +1461,12 @@ fn a_rule_with_a_star_holds_for_what_find_hands_on_too() -> Outcome {
     for folder in ["shut/box", "open/src"] {
         fs::create_dir_all(work.join(folder))?;
     }
-    for file in ["shut/box/a.js", "shut/seal", "shut/one.json", "open/src/a.rs"] {
+    for file in [
+        "shut/box/a.js",
+        "shut/seal",
+        "shut/one.json",
+        "open/src/a.rs",
+    ] {
         fs::write(work.join(file), "made up")?;
     }
     for line in [
@@ -1385,7 +1500,13 @@ fn a_find_that_deletes_a_folder_is_judged_as_its_removal() -> Outcome {
         r#"{"permissions":{"deny":["Edit(~/work/**/.box/**)","Edit(~/notes/kept/**)","Read(~/lab/shut/**)"]}}"#,
     )?;
     let home = desk.home.path();
-    for folder in ["work/shut/.box", "work/open/src", "notes/kept", "notes/old", "lab/shut"] {
+    for folder in [
+        "work/shut/.box",
+        "work/open/src",
+        "notes/kept",
+        "notes/old",
+        "lab/shut",
+    ] {
         fs::create_dir_all(home.join(folder))?;
         fs::write(home.join(folder).join("a.md"), "made up")?;
     }
@@ -1527,7 +1648,9 @@ fn what_a_rule_with_a_star_closes_is_found_at_any_depth() -> Outcome {
 /// folder, or leaves the closed name out.
 #[test]
 fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> Outcome {
-    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/**/seal)"]}}"#)?;
+    let desk = Desk::open(
+        r#"{"permissions":{"deny":["Read(~/work/**/.box/**)","Read(~/work/**/seal)"]}}"#,
+    )?;
     let many = desk.home.path().join("work/a/many");
     fs::create_dir_all(&many)?;
     for name in 0..=40_000 {
@@ -1564,7 +1687,9 @@ fn where_the_disk_has_too_many_names_a_closed_folder_may_lie_at_any_depth() -> O
 /// it that is gone.
 #[test]
 fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
-    let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
+    let settings = |name: &str| {
+        format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#)
+    };
     let desk = Desk::open(&settings(".box"))?;
     let home = desk.home.path();
     let (many, place) = (home.join("work/a/many"), home.join("work/a/1/2/3/4/.box"));
@@ -1602,7 +1727,10 @@ fn the_daemon_s_list_says_what_lies_deeper_than_a_line_looks() -> Outcome {
 
     fs::write(&list, read)?;
     assert!(!desk.refuses(search)?);
-    fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
+    fs::write(
+        desk.main.path().join(".claude/settings.json"),
+        settings(".pail"),
+    )?;
     assert!(desk.refuses(search)?);
     Ok(())
 }
@@ -1666,7 +1794,10 @@ fn a_folder_moved_in_is_new_to_the_list() -> Outcome {
     desk.listed(fs::metadata(&clock)?.modified()?.try_into()?)?;
     fs::rename(&tree, home.join("work/kept"))?;
     fs::write(home.join("work/old/a"), "")?;
-    for line in ["grep -r key ~/work/kept", "cp -R ~/work/kept/1 ~/work/kept /tmp/there"] {
+    for line in [
+        "grep -r key ~/work/kept",
+        "cp -R ~/work/kept/1 ~/work/kept /tmp/there",
+    ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
     assert!(!desk.refuses("grep -r key ~/work/old")?);
@@ -1691,7 +1822,11 @@ fn a_copy_that_keeps_its_times_is_new_to_the_list() -> Outcome {
     let copies = [
         (
             "cp",
-            ["-pR".to_owned(), tree.clone(), work.join("kept").display().to_string()],
+            [
+                "-pR".to_owned(),
+                tree.clone(),
+                work.join("kept").display().to_string(),
+            ],
         ),
         (
             "rsync",
@@ -1759,7 +1894,8 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
     // The folders were made just now: a walk that begins as they change keeps none of them.
     let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
     let state = desk.listed(calm(10))?;
-    let closed = Closed::of(desk.main.path(), desk.home.path())?.listed_in(Some(state.clone()), Timestamp::now());
+    let closed = Closed::of(desk.main.path(), desk.home.path())?
+        .listed_in(Some(state.clone()), Timestamp::now());
     let found = |now: Timestamp| -> Result<_, Box<dyn Error>> {
         let mut walk = closed.places(now)?;
         walk.save(&state)?;
@@ -1801,14 +1937,24 @@ fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
     fs::create_dir_all(from.join(".box"))?;
     let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
     let state = desk.listed(calm(10))?;
-    let changed = |folder: PathBuf| fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()));
+    let changed = |folder: PathBuf| {
+        fs::metadata(folder).map(|stands| (stands.ctime(), stands.ctime_nsec()))
+    };
     let before = changed(work.join("a"))?;
-    fclonefileat(File::open(from)?, CWD, work.join("a/in"), CloneFlags::empty())?;
+    fclonefileat(
+        File::open(from)?,
+        CWD,
+        work.join("a/in"),
+        CloneFlags::empty(),
+    )?;
     assert_eq!(changed(work.join("a"))?, before);
 
     desk.listed(calm(20))?;
     let places = Places::read(&state, calm(20)).ok_or("no list")?;
-    assert_eq!(places.below(&work, ".box"), Some(vec![work.join("a/in/.box")]));
+    assert_eq!(
+        places.below(&work, ".box"),
+        Some(vec![work.join("a/in/.box")])
+    );
     Ok(())
 }
 
@@ -1816,7 +1962,9 @@ fn a_walk_finds_what_lies_in_a_folder_that_was_cloned_in() -> Outcome {
 /// one that the list names: one that somebody changed hides a folder.
 #[test]
 fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
-    let settings = |name: &str| format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#);
+    let settings = |name: &str| {
+        format!(r#"{{"permissions":{{"deny":["Read(~/work/**/{name}/**)"]}}}}"#)
+    };
     let desk = Desk::open(&settings(".box"))?;
     let home = desk.home.path();
     fs::create_dir_all(home.join("work/a/.pail"))?;
@@ -1832,7 +1980,10 @@ fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     assert_eq!(opened(10)?, 3);
     assert_eq!(opened(20)?, 0);
 
-    fs::write(desk.main.path().join(".claude/settings.json"), settings(".pail"))?;
+    fs::write(
+        desk.main.path().join(".claude/settings.json"),
+        settings(".pail"),
+    )?;
     assert_eq!(opened(30)?, 2);
     assert_eq!(opened(40)?, 0);
 
@@ -1857,15 +2008,19 @@ fn a_daemon_walks_only_once_the_last_ones_list_is_due() -> Outcome {
             walk: None,
         })
     };
-    let walks = |mut duty: ClosedPlaces, now: Timestamp| -> Result<bool, Box<dyn Error>> {
-        assert_eq!(duty.pass(&mut (), now)?, []);
-        let Some(walk) = duty.walk.take() else {
-            return Ok(false);
+    let walks =
+        |mut duty: ClosedPlaces, now: Timestamp| -> Result<bool, Box<dyn Error>> {
+            assert_eq!(duty.pass(&mut (), now)?, []);
+            let Some(walk) = duty.walk.take() else {
+                return Ok(false);
+            };
+            walk.join().map_err(|_| "it panicked")??;
+            Ok(true)
         };
-        walk.join().map_err(|_| "it panicked")??;
-        Ok(true)
-    };
-    let left = started(minutes(0))?.every(minutes(50)).as_secs().div_ceil(60);
+    let left = started(minutes(0))?
+        .every(minutes(50))
+        .as_secs()
+        .div_ceil(60);
     assert_eq!(left, 10);
     assert!(!walks(started(minutes(0))?, minutes(50))?);
     assert!(walks(started(minutes(0))?, minutes(61))?);
@@ -1876,7 +2031,8 @@ fn a_daemon_walks_only_once_the_last_ones_list_is_due() -> Outcome {
 
 /// Break: let a search pass that names the files it reads, and it reads such a file in the closed folder.
 #[test]
-fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names() -> Outcome {
+fn a_search_from_above_a_folder_closed_by_name_is_stopped_whatever_files_it_names()
+-> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.box/**)"]}}"#)?;
     let home = desk.home.path();
     fs::create_dir_all(home.join("work/tool/.box"))?;
@@ -2061,14 +2217,18 @@ fn a_search_for_files_of_a_kind_that_no_closed_folder_holds_passes() -> Outcome 
 
 /// Break: ask the disk for each folder that a wildcard stands for, and a line takes minutes where there are many.
 #[test]
-fn a_wildcard_over_more_folders_than_a_line_may_ask_for_is_judged_by_its_letters() -> Outcome {
+fn a_wildcard_over_more_folders_than_a_line_may_ask_for_is_judged_by_its_letters()
+-> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/work/**/.seal)"]}}"#)?;
     for folder in 0..4_100 {
         fs::create_dir_all(desk.home.path().join(format!("work/{folder}")))?;
     }
     assert!(desk.refuses("cat ~/work/*/.s*")?);
     assert!(!desk.refuses("cat ~/work/*/a*")?);
-    assert!(!desk.refuses("cat ~/work/1*1/.s*")?, "few folders are asked for");
+    assert!(
+        !desk.refuses("cat ~/work/1*1/.s*")?,
+        "few folders are asked for"
+    );
     Ok(())
 }
 
@@ -2089,7 +2249,10 @@ fn a_wildcard_over_many_files_asks_for_nothing_below_them() -> Outcome {
     assert!(!desk.refuses("grep -r word ~/work/many/*/plan")?);
     fs::create_dir_all(work.join("a/b.md"))?;
     fs::write(work.join("a/b.md/.seal"), "")?;
-    assert!(desk.refuses("grep -r word ~/work/*/*.md")?, "a folder of such a name");
+    assert!(
+        desk.refuses("grep -r word ~/work/*/*.md")?,
+        "a folder of such a name"
+    );
     Ok(())
 }
 
@@ -2111,7 +2274,10 @@ fn settings_that_do_not_read_are_told() -> Outcome {
     let answer = desk.answer("cat ~/.vault/a")?.ok_or("nothing said")?;
     assert_eq!(answer.permission_decision, None);
     let told = answer.additional_context.ok_or("no word to the member")?;
-    assert!(told.starts_with("No command is checked for closed paths: "), "{told}");
+    assert!(
+        told.starts_with("No command is checked for closed paths: "),
+        "{told}"
+    );
     assert!(told.contains("/.claude/settings.json: "), "{told}");
 
     desk.switch("closed = maybe")?;

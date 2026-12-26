@@ -1,14 +1,34 @@
 //! The settings a long-running job read, written down as it reads them, so an update starts anew only the jobs whose
 //! files changed.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Mutex,
+};
 
-use co_core::{Realpath as _, Replace as _, Seen, Whole as _, listen};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
+use co_core::{
+    Realpath as _,
+    Replace as _,
+    Seen,
+    Whole as _,
+    listen,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
 /// The notes of this process, once a job names their file: every read of a setting in the process reaches them.
 static NOTES: Mutex<Option<Noted>> = Mutex::new(None);
@@ -125,7 +145,9 @@ impl Noted {
             Source::Disk => &self.disk,
             Source::Main => &self.main,
         };
-        if read.get(path).is_some_and(|finds| finds.contains(&found)) || !self.is_own(path) {
+        if read.get(path).is_some_and(|finds| finds.contains(&found))
+            || !self.is_own(path)
+        {
             return Ok(());
         }
         let read = match source {
@@ -140,8 +162,11 @@ impl Noted {
     /// itself a link lies where the link does.
     fn is_own(&self, path: &Path) -> bool {
         let folder = |path: &Path| path.parent().map(Path::realpath);
-        let checkout = folder(&self.file).and_then(|bin| bin.parent().map(Path::to_owned));
-        checkout.is_some_and(|checkout| folder(path).is_some_and(|folder| folder.starts_with(checkout)))
+        let checkout =
+            folder(&self.file).and_then(|bin| bin.parent().map(Path::to_owned));
+        checkout.is_some_and(|checkout| {
+            folder(path).is_some_and(|folder| folder.starts_with(checkout))
+        })
     }
 
     /// Reads the notes in `file`; none where there are none or they do not read.

@@ -65,10 +65,13 @@ impl<'s> Occurrence<'s> {
     const DEFINITION: u64 = 1;
 
     fn read(bytes: &'s [u8]) -> Result<Self, NotScip> {
-        let (mut at, mut column, mut symbol, mut roles, mut whole) = (None, 0, "", 0, None);
+        let (mut at, mut column, mut symbol, mut roles, mut whole) =
+            (None, 0, "", 0, None);
         for field in Fields(bytes) {
             match field? {
-                (1, Value::Bytes(range)) => (at, column) = (Some(lines(range)?), self::column(range)?),
+                (1, Value::Bytes(range)) => {
+                    (at, column) = (Some(lines(range)?), self::column(range)?)
+                }
                 (2, Value::Bytes(name)) => symbol = text(name)?,
                 (3, Value::Number(set)) => roles = set,
                 (7, Value::Bytes(range)) => whole = Some(lines(range)?),

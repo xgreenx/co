@@ -1,14 +1,28 @@
 //! What the search for the company finds in a push, a text and a folder, on made-up names.
 
-use std::error::Error;
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    error::Error,
+    ffi::OsString,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
-use co_command::names::{Finds, Going, Names, NamesError};
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Build, Env, Home};
+use co_command::names::{
+    Finds,
+    Going,
+    Names,
+    NamesError,
+};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    company::PROGRAM_REPOSITORY,
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -22,7 +36,9 @@ const NONE: &str = "0000000000000000000000000000000000000000";
 
 /// The login that holds the public repository of the sample company.
 fn login() -> &'static str {
-    PROGRAM_REPOSITORY.split_once('/').map_or("", |(login, _)| login)
+    PROGRAM_REPOSITORY
+        .split_once('/')
+        .map_or("", |(login, _)| login)
 }
 
 /// A credential, in two parts, so that no search takes this file for a leak.
@@ -43,12 +59,21 @@ impl Company {
         for folder in ["build", "clone", ".claude/skills/tidy-prose"] {
             fs::create_dir_all(company.home.path().join(folder))?;
         }
-        company.setting("company.words", &format!("{OWNER}\\w*\n(?i:{})\\w*\n", login()))?;
+        company.setting(
+            "company.words",
+            &format!("{OWNER}\\w*\n(?i:{})\\w*\n", login()),
+        )?;
         company.setting(
             "approvals.toml",
             "[threads]\nrefuse = ['ghp_[A-Za-z0-9]{36,}']\n[notes]\nrefuse = ['(?i)token=(?P<mixed>\\w{8,})']\n",
         )?;
-        fs::write(company.home.path().join(".claude/skills/tidy-prose/SKILL.md"), "")?;
+        fs::write(
+            company
+                .home
+                .path()
+                .join(".claude/skills/tidy-prose/SKILL.md"),
+            "",
+        )?;
         fs::write(
             company.home.path().join(".gitconfig"),
             format!("[user]\n\tname = {OWNER}\n\temail = {ADDRESS}\n"),
@@ -75,7 +100,10 @@ impl Company {
             ("HOME", self.home.path().into()),
             ("GIT_CONFIG_NOSYSTEM", "1".into()),
         ];
-        Env(vars.into_iter().map(|(name, value)| (name.into(), value)).collect())
+        Env(vars
+            .into_iter()
+            .map(|(name, value)| (name.into(), value))
+            .collect())
     }
 
     fn names(&self) -> Result<Names, NamesError> {
@@ -108,7 +136,10 @@ impl Company {
 
     /// What a push of `HEAD` to `branch` would send, found as git's hook asks.
     fn finds(&self, branch: &str) -> Outcome<Finds> {
-        let (there, new) = (format!("refs/heads/{branch}"), self.git(&["rev-parse", "HEAD"])?);
+        let (there, new) = (
+            format!("refs/heads/{branch}"),
+            self.git(&["rev-parse", "HEAD"])?,
+        );
         let told = self.git(&["ls-remote", "origin", &there])?;
         let old = told.split_whitespace().next().unwrap_or(NONE);
         let line = format!("HEAD {new} {there} {old}\n");
@@ -144,7 +175,12 @@ fn a_name_an_id_or_a_credential_is_found_wherever_it_is_sent() -> Outcome {
     for (path, text, message, found) in [
         ("a.md", OWNER, "co: a file", format!("a.md:1: {OWNER}")),
         ("b.md", id.as_str(), "co: a file", format!("b.md:1: {id}")),
-        ("c.md", token.as_str(), "co: a file", "c.md:1: a credential".to_owned()),
+        (
+            "c.md",
+            token.as_str(),
+            "co: a file",
+            "c.md:1: a credential".to_owned(),
+        ),
         ("d.md", "x", OWNER, format!("its text:1: {OWNER}")),
         (
             "e.md",
@@ -158,19 +194,31 @@ fn a_name_an_id_or_a_credential_is_found_wherever_it_is_sent() -> Outcome {
             "co: a file",
             format!("{OWNER}.md: {OWNER}, in its name"),
         ),
-        ("tests/f.rs", OWNER, "co: a test", format!("tests/f.rs:1: {OWNER}")),
+        (
+            "tests/f.rs",
+            OWNER,
+            "co: a test",
+            format!("tests/f.rs:1: {OWNER}"),
+        ),
     ] {
         let company = Company::new()?;
         company.commit(path, text, message)?;
         company.refused("main", &found)?;
         assert!(!company.finds("main")?.to_string().contains(&token));
     }
-    company.commit("tests/g.rs", &format!("{id} and P-0001"), "co: a test\n\nLike P-0001.")?;
+    company.commit(
+        "tests/g.rs",
+        &format!("{id} and P-0001"),
+        "co: a test\n\nLike P-0001.",
+    )?;
     company.sent("main")?;
     company.git(&["tag", "-a", "v1", "-m", OWNER])?;
     let tag = company.git(&["rev-parse", "v1"])?;
     let line = format!("refs/tags/v1 {tag} refs/tags/v1 {NONE}\n");
-    let said = company.names()?.push(&company.clone(), "origin", &line)?.to_string();
+    let said = company
+        .names()?
+        .push(&company.clone(), "origin", &line)?
+        .to_string();
     assert!(said.contains(&format!("its text:1: {OWNER}")), "{said}");
     Ok(())
 }
@@ -182,7 +230,11 @@ fn a_loose_id_counts_in_a_title_and_a_branch_alone() -> Outcome {
     let company = Company::new()?;
     company.refused(&format!("{short}-methods"), &format!(":1: {short}"))?;
     company.refused(&format!("{short}_methods"), &format!(":1: {short}"))?;
-    company.commit("a.md", &long, &format!("co: P-256 and p384\n\nA {long} apart."))?;
+    company.commit(
+        "a.md",
+        &long,
+        &format!("co: P-256 and p384\n\nA {long} apart."),
+    )?;
     company.sent("main")?;
     company.commit("a.md", "x", &format!("co: {long}"))?;
     company.refused("next", &format!("its text:1: {long}"))
@@ -243,7 +295,15 @@ fn a_commit_is_made_and_signed_under_nobody_s_own_address() -> Outcome {
                     "its text:3"
                 }
                 false => {
-                    company.git(&["commit", "-q", "--allow-empty", "-m", "co: a change", "--author", &who])?;
+                    company.git(&[
+                        "commit",
+                        "-q",
+                        "--allow-empty",
+                        "-m",
+                        "co: a change",
+                        "--author",
+                        &who,
+                    ])?;
                     "its author"
                 }
             };
@@ -276,8 +336,14 @@ fn a_merge_s_title_may_name_the_owner_of_the_repository() -> Outcome {
     let login = login();
     let opening = format!("Merge pull request #12 from {login}/");
     for (message, found) in [
-        (format!("{opening}lighter-start\n\nThe page starts lighter."), None),
-        (format!("{opening}{OWNER}-words"), Some(format!("its text:1: {OWNER}"))),
+        (
+            format!("{opening}lighter-start\n\nThe page starts lighter."),
+            None,
+        ),
+        (
+            format!("{opening}{OWNER}-words"),
+            Some(format!("its text:1: {OWNER}")),
+        ),
         (
             format!("{opening}a-b\n\n{opening}a-b"),
             Some(format!("its text:3: {login}")),
@@ -307,7 +373,9 @@ fn what_follows_an_escape_is_found() -> Outcome {
         (r"\t", &id, &id),
         (r"\u000a", &token, "a credential"),
     ] {
-        let said = names.text(&format!(r#"{{"body":"Fixed.{escape}{word}"}}"#)).to_string();
+        let said = names
+            .text(&format!(r#"{{"body":"Fixed.{escape}{word}"}}"#))
+            .to_string();
         assert_eq!(said, format!("text:1: {found}\n"));
     }
     Ok(())
@@ -327,7 +395,10 @@ fn a_word_counts_beside_any_sign_that_is_no_letter_digit_or_underscore() -> Outc
             assert_eq!(said, format!("text:2: {word}\n"), "{sign:?}");
         }
     }
-    assert_eq!(names.text("Ada Adas").to_string(), "text:1: Ada\ntext:1: Adas\n");
+    assert_eq!(
+        names.text("Ada Adas").to_string(),
+        "text:1: Ada\ntext:1: Adas\n"
+    );
     for other in ["Adam", "xAda", "Ada_", "1Ada", "\u{e9}Ada"] {
         assert!(names.text(other).is_empty(), "{other}");
     }
@@ -375,8 +446,16 @@ fn a_file_of_others_keeps_its_own_words_and_nothing_else() -> Outcome {
     let (theirs, with_id) = (format!("a {OWNER}n hue"), format!("a {OWNER}n hue, {id}"));
     for (path, text, found) in [
         ("web/three.js", &theirs, None),
-        ("web/three.js", &with_id, Some(format!("web/three.js:1: {id}"))),
-        ("web/other.js", &theirs, Some(format!("web/other.js:1: {OWNER}n"))),
+        (
+            "web/three.js",
+            &with_id,
+            Some(format!("web/three.js:1: {id}")),
+        ),
+        (
+            "web/other.js",
+            &theirs,
+            Some(format!("web/other.js:1: {OWNER}n")),
+        ),
         (
             "web/three.js",
             &format!("{theirs}s"),
@@ -388,8 +467,14 @@ fn a_file_of_others_keeps_its_own_words_and_nothing_else() -> Outcome {
         for theirs in [&theirs, &with_id] {
             let file = company.home.path().join("theirs");
             fs::write(&file, format!("{theirs}\n"))?;
-            let blob = company.git(&["hash-object", "--no-filters", &file.display().to_string()])?;
-            listed.push_str(&format!("[[outside]]\npath = \"web/three.js\"\nblob = \"{blob}\"\n"));
+            let blob = company.git(&[
+                "hash-object",
+                "--no-filters",
+                &file.display().to_string(),
+            ])?;
+            listed.push_str(&format!(
+                "[[outside]]\npath = \"web/three.js\"\nblob = \"{blob}\"\n"
+            ));
         }
         company.setting("names.toml", &listed)?;
         company.commit(path, text, "co: a file of others")?;
@@ -418,10 +503,15 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     fs::create_dir_all(folder.join("web/node_modules/theirs"))?;
     fs::create_dir_all(folder.join("src/deep"))?;
     let home = format!("/Users/{}", "bo");
-    fs::write(folder.join(".git"), format!("gitdir: {home}/clone/.git/worktrees/a"))?;
+    fs::write(
+        folder.join(".git"),
+        format!("gitdir: {home}/clone/.git/worktrees/a"),
+    )?;
     fs::write(folder.join("target/out"), OWNER)?;
     fs::write(folder.join("web/node_modules/theirs/color.ts"), OWNER)?;
-    let pipe = Command::new("mkfifo").arg(folder.join("src/pipe")).status()?;
+    let pipe = Command::new("mkfifo")
+        .arg(folder.join("src/pipe"))
+        .status()?;
     assert!(pipe.success());
     fs::write(folder.join("src/deep/a.md"), "Read tidy-prose first.")?;
     let names = company.names()?;
@@ -431,7 +521,13 @@ fn a_folder_is_searched_without_what_git_never_sends() -> Outcome {
     let said = names.tree(&folder)?.to_string();
     let mut lines: Vec<&str> = said.lines().collect();
     lines.sort_unstable();
-    assert_eq!(lines, [format!("link:1: {home}"), format!("src/deep/a.md:1: {home}.")]);
+    assert_eq!(
+        lines,
+        [
+            format!("link:1: {home}"),
+            format!("src/deep/a.md:1: {home}.")
+        ]
+    );
     assert!(matches!(
         names.tree(Path::new("/no/such/folder")),
         Err(NamesError::Read { .. })
@@ -456,7 +552,10 @@ fn a_search_that_cannot_run_finds_no_text_clean() -> Outcome {
         format!("HEAD {gone} refs/heads/main {NONE}\n"),
         "HEAD main\n".to_owned(),
     ] {
-        assert!(names.push(&company.clone(), "origin", &lines).is_err(), "{lines}");
+        assert!(
+            names.push(&company.clone(), "origin", &lines).is_err(),
+            "{lines}"
+        );
     }
     let deleted = format!("(delete) {NONE} refs/heads/{OWNER} {gone}\n");
     assert!(names.push(&company.clone(), "origin", &deleted)?.is_empty());
@@ -467,7 +566,10 @@ fn a_search_that_cannot_run_finds_no_text_clean() -> Outcome {
 #[test]
 fn a_word_with_another_in_its_place_is_told() -> Outcome {
     let company = Company::new()?;
-    company.setting("names.toml", &format!("[instead]\n{OWNER} = \"`the owner`\"\n"))?;
+    company.setting(
+        "names.toml",
+        &format!("[instead]\n{OWNER} = \"`the owner`\"\n"),
+    )?;
     let names = company.names()?;
     let told = |text: &str| names.told(&names.text(text), Going::Said);
     let instead = format!("In place of `{OWNER}` write `the owner`.");
@@ -480,13 +582,20 @@ fn a_word_with_another_in_its_place_is_told() -> Outcome {
 #[test]
 fn a_public_repository_s_own_name_is_no_name() -> Outcome {
     let names = Company::new()?.names()?;
-    let link = |repo: &str| names.text(&format!("https://github.com/{repo}/pull/9")).to_string();
+    let link = |repo: &str| {
+        names
+            .text(&format!("https://github.com/{repo}/pull/9"))
+            .to_string()
+    };
     assert_eq!(link(&PROGRAM_REPOSITORY), "");
     assert_eq!(link(&PROGRAM_REPOSITORY.to_uppercase()), "");
     assert_eq!(
         link(&format!("{}-private", &*PROGRAM_REPOSITORY)),
         format!("text:1: {}\n", login())
     );
-    assert_eq!(link(&format!("{}/other", login())), format!("text:1: {}\n", login()));
+    assert_eq!(
+        link(&format!("{}/other", login())),
+        format!("text:1: {}\n", login())
+    );
     Ok(())
 }

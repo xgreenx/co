@@ -2,18 +2,36 @@
 //! change. The list that a daemon left serves the next one until then. A walk opens the folders that changed since the
 //! last one alone.
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::Duration,
+};
 
-use co_core::{Home, Refusal};
+use co_core::{
+    Home,
+    Refusal,
+};
 use co_github::Part;
 use co_sys::ThisThread;
-use co_watch::duty::{Duty, Tell};
+use co_watch::duty::{
+    Duty,
+    Tell,
+};
 use jiff::Timestamp;
 
-use crate::cmd::hook::closed::{Closed, Places, SETTINGS};
+use crate::cmd::hook::closed::{
+    Closed,
+    Places,
+    SETTINGS,
+};
 
 /// How long after a walk began the next one does.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -47,7 +65,8 @@ impl ClosedPlaces {
         let settings = || fs::read(main.join(SETTINGS)).map_err(Refusal::of);
         loop {
             let (began, read) = (Timestamp::now(), settings()?);
-            let closed = Closed::of(main, home.path())?.listed_in(Some(state.to_owned()), Timestamp::now());
+            let closed = Closed::of(main, home.path())?
+                .listed_in(Some(state.to_owned()), Timestamp::now());
             let mut walk = closed.places(began)?;
             walk.save(state)?;
             let (folders, opened) = walk.counts();
@@ -79,15 +98,16 @@ impl Duty for ClosedPlaces {
             return Ok(Vec::new());
         }
         let last = match self.walk.take() {
-            Some(walk) => walk
-                .join()
-                .unwrap_or_else(|_| Err(Refusal::new("the walk for the closed places panicked"))),
+            Some(walk) => walk.join().unwrap_or_else(|_| {
+                Err(Refusal::new("the walk for the closed places panicked"))
+            }),
             None => Ok(()),
         };
         if self.serves(now).is_some() {
             return last.map(|()| Vec::new());
         }
-        let (main, home, state) = (self.main.clone(), self.home.clone(), self.state.clone());
+        let (main, home, state) =
+            (self.main.clone(), self.home.clone(), self.state.clone());
         let walk = thread::Builder::new()
             .name("co closed places".to_owned())
             .spawn(move || Part::here().does(|| ClosedPlaces::list(&main, &home, &state)))

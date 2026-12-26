@@ -1,11 +1,30 @@
 //! What the application says: the form of a post, and who must not read along.
 
-use co_core::{Approvals, Build, ChatMessage, Config, SlackConversation, SlackPerson};
-use co_reader::{Leaving, Proof};
-use co_slack::{Slack, SlackCallError, Spot, Unsaid, Utterance};
+use co_core::{
+    Approvals,
+    Build,
+    ChatMessage,
+    Config,
+    SlackConversation,
+    SlackPerson,
+};
+use co_reader::{
+    Leaving,
+    Proof,
+};
+use co_slack::{
+    Slack,
+    SlackCallError,
+    Spot,
+    Unsaid,
+    Utterance,
+};
 use serde::Deserialize;
 
-use crate::made_up::{MadeUp, Reply};
+use crate::made_up::{
+    MadeUp,
+    Reply,
+};
 
 const INFO: (&str, &[Reply]) = (
     "conversations.info?channel=C0SHOP",
@@ -95,7 +114,9 @@ enum Text {
 }
 
 fn plain(text: &str) -> Text {
-    Text::PlainText { text: text.to_owned() }
+    Text::PlainText {
+        text: text.to_owned(),
+    }
 }
 
 /// What Slack gets once `say` ran against an application that is alone with the company.
@@ -112,7 +133,9 @@ fn sent(say: impl FnOnce(&Slack)) -> Post {
 
 #[test]
 fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
-    let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+    let approvals: Approvals = Config::load(&Build::compiled())
+        .expect("the build files")
+        .approvals;
     let proofs = vec![
         Proof::File {
             repo: "ada/shop".parse().expect("a repository"),
@@ -120,13 +143,19 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
             path: "docs/a|b>c.md".to_owned(),
             line: 12,
         },
-        Proof::Request("https://github.com/ada/shop/pull/7".parse().expect("a request")),
+        Proof::Request(
+            "https://github.com/ada/shop/pull/7"
+                .parse()
+                .expect("a request"),
+        ),
         Proof::Page("Known problems".to_owned()),
     ];
     let text = "A \"half\" \\ of <!channel> & more\nis shut.";
     let answer = Leaving::of(text, proofs, [], &approvals).expect("it leaves");
     let post = sent(|slack| {
-        let said = slack.say(&spot(), &Utterance::Answer(answer)).expect("said");
+        let said = slack
+            .say(&spot(), &Utterance::Answer(answer))
+            .expect("said");
         assert_eq!(said, posted("T0EXAMPLE/C0SHOP"));
     });
     let text = "A \"half\" \\ of &lt;!channel&gt; &amp; more\nis shut.";
@@ -141,7 +170,9 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
         },
         plain("Known problems"),
     ];
-    let notice = vec![plain("Written by an AI. Please check it before you rely on it.")];
+    let notice = vec![plain(
+        "Written by an AI. Please check it before you rely on it.",
+    )];
     let expected = Post {
         channel: "C0SHOP".to_owned(),
         thread_ts: Some("1760000000.000100".to_owned()),
@@ -164,10 +195,13 @@ fn an_answer_stands_in_its_thread_with_its_places_and_says_who_wrote_it() {
 
 #[test]
 fn a_long_text_parts_into_blocks_slack_takes_and_loses_nothing() {
-    let approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+    let approvals = Config::load(&Build::compiled())
+        .expect("the build files")
+        .approvals;
     let text = "a & ".repeat(740);
     let answer = Leaving::of(&text, Vec::new(), [], &approvals).expect("it leaves");
-    let post = sent(|slack| drop(slack.say(&spot(), &Utterance::Line(answer)).expect("said")));
+    let post =
+        sent(|slack| drop(slack.say(&spot(), &Utterance::Line(answer)).expect("said")));
     let parts: Vec<&str> = post
         .blocks
         .iter()
@@ -190,7 +224,11 @@ fn a_long_text_parts_into_blocks_slack_takes_and_loses_nothing() {
 fn a_text_stays_where_a_guest_came_in_and_the_guest_reads_one_line_alone() {
     let guest = &[
         OURS[0],
-        Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0BOT","U0GUS"]}"#),
+        Reply(
+            200,
+            "",
+            r#"{"ok":true,"members":["U0ADA","U0BOT","U0GUS"]}"#,
+        ),
     ];
     let slack = MadeUp::with(&[INFO, USERS, (MEMBERS, guest), POSTED]);
     let calls = slack.slack();
@@ -205,7 +243,10 @@ fn a_text_stays_where_a_guest_came_in_and_the_guest_reads_one_line_alone() {
         .map(|request| serde_json::from_str(&request.body).expect("a post"))
         .collect();
     let texts: Vec<&str> = posts.iter().map(|post| post.text.as_str()).collect();
-    assert_eq!(texts, ["It is so.", "I answer only in the company's own channels."]);
+    assert_eq!(
+        texts,
+        ["It is so.", "I answer only in the company's own channels."]
+    );
 }
 
 #[test]
@@ -236,7 +277,11 @@ fn a_post_is_taken_back_once_and_one_that_is_gone_is_no_fault() {
     let slack = MadeUp::with(&[(
         "chat.delete",
         &[
-            Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#),
+            Reply(
+                200,
+                "",
+                r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#,
+            ),
             Reply(200, "", r#"{"ok":false,"error":"message_not_found"}"#),
             Reply(200, "", r#"{"ok":false,"error":"cant_delete_message"}"#),
         ],
@@ -247,8 +292,14 @@ fn a_post_is_taken_back_once_and_one_that_is_gone_is_no_fault() {
             .unsay(&shop(), "1760000005.000100".parse().expect("a time"))
     };
     unsay().expect("gone");
-    assert_eq!(slack.heard().body, r#"{"channel":"C0SHOP","ts":"1760000005.000100"}"#);
+    assert_eq!(
+        slack.heard().body,
+        r#"{"channel":"C0SHOP","ts":"1760000005.000100"}"#
+    );
     unsay().expect("gone");
     let refused = unsay().expect_err("refused");
-    assert!(matches!(refused, SlackCallError::Refused { .. }), "{refused}");
+    assert!(
+        matches!(refused, SlackCallError::Refused { .. }),
+        "{refused}"
+    );
 }

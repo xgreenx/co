@@ -1,9 +1,22 @@
 //! The session running co, as a member id.
 
-use std::ffi::OsStr;
-use std::sync::Arc;
+use std::{
+    ffi::OsStr,
+    sync::Arc,
+};
 
-use co_core::{CompanySession, Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System, WATCHER};
+use co_core::{
+    CompanySession,
+    Env,
+    HOST_SESSION,
+    Home,
+    LauncherRoots,
+    Pid,
+    Refuses,
+    SessionRecords,
+    System,
+    WATCHER,
+};
 use thiserror::Error;
 
 use super::callers::Callers;
@@ -36,7 +49,8 @@ impl Refuses for SessionError {}
 
 impl Session {
     /// The forms [`Session::is_id`] takes, for a refusal to name.
-    pub const ID_FORMS: &str = "a local_… id from the desktop app or a headless Claude session's id";
+    pub const ID_FORMS: &str =
+        "a local_… id from the desktop app or a headless Claude session's id";
 
     /// The one under which the daemon writes what no member did.
     pub fn watcher() -> Session {
@@ -71,7 +85,11 @@ impl Session {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned)
         };
-        let claude = named(CLAUDE).or_else(|| claude.filter(|claude| !claude.is_empty()).map(str::to_owned));
+        let claude = named(CLAUDE).or_else(|| {
+            claude
+                .filter(|claude| !claude.is_empty())
+                .map(str::to_owned)
+        });
         let id = named(HOST_SESSION)
             .or_else(|| claude.clone())
             .ok_or(SessionError::Unnamed)?;
@@ -86,7 +104,9 @@ impl Session {
             records: SessionRecords(home.claude_sessions()),
             launchers: LauncherRoots::of(home, Arc::new(System::default())),
         };
-        let (id, claude) = callers.session(&Pid::own().ancestors()).ok_or(SessionError::NoClaude)?;
+        let (id, claude) = callers
+            .session(&Pid::own().ancestors())
+            .ok_or(SessionError::NoClaude)?;
         Ok(Session { id, claude })
     }
 }

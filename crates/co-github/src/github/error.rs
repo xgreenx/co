@@ -1,11 +1,24 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::{Refuses, Repo, RunError, Sha};
+use co_core::{
+    Refuses,
+    Repo,
+    RunError,
+    Sha,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use std::io::{self, ErrorKind};
-use std::sync::Arc;
-use std::time::Duration;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    io::{
+        self,
+        ErrorKind,
+    },
+    sync::Arc,
+    time::Duration,
+};
 use thiserror::Error;
 
 use crate::github::connection::ConnectionError;
@@ -80,7 +93,9 @@ pub enum GitHubError {
         answer: String,
     },
     /// A list at GitHub's cap, which may be cut short with no page to follow.
-    #[error("{what} lists {listed} files, and GitHub lists at most {cap}: the list may be cut short.")]
+    #[error(
+        "{what} lists {listed} files, and GitHub lists at most {cap}: the list may be cut short."
+    )]
     Capped {
         /// The list.
         what: String,
@@ -100,7 +115,9 @@ pub enum GitHubError {
         all: usize,
     },
     /// A merged PR's list whose length is not the count read with its head.
-    #[error("{url} at {head} changes {counted} files as GitHub counts them, and {source_list} lists {listed}.")]
+    #[error(
+        "{url} at {head} changes {counted} files as GitHub counts them, and {source_list} lists {listed}."
+    )]
     Miscounted {
         /// The PR's link.
         url: String,
@@ -198,7 +215,9 @@ impl GitHubError {
     /// made, and a call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
+            Self::Failed { .. } | Self::Refused { .. } => {
+                self.refused(|status| matches!(status, 404 | 410 | 422))
+            }
             Self::Kept(error) => error.answered(),
             Self::Told(cause) => cause.answered,
             Self::Run { .. }
@@ -225,11 +244,15 @@ impl GitHubError {
     pub(crate) fn refused(&self, statuses: impl Fn(u16) -> bool) -> bool {
         let stderr = match self {
             Self::Failed { stderr, .. } => stderr,
-            Self::Refused { status, .. } | Self::Limited { status, .. } => return statuses(*status),
+            Self::Refused { status, .. } | Self::Limited { status, .. } => {
+                return statuses(*status)
+            }
             _ => return false,
         };
         let named = stderr.split("(HTTP ").skip(1);
-        named.filter_map(|rest| rest.get(..3)?.parse().ok()).any(statuses)
+        named
+            .filter_map(|rest| rest.get(..3)?.parse().ok())
+            .any(statuses)
     }
 
     /// When GitHub said to ask again; none where it named no time.

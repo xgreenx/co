@@ -1,6 +1,9 @@
 //! The environment the shim runs gh with.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::{
+    OsStr,
+    OsString,
+};
 
 use co_core::Env;
 use co_github::LoginFile as _;

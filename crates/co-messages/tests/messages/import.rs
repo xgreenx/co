@@ -1,16 +1,42 @@
 //! The daemon's file beside Python's: each line Python's co logged, kept there as an imported record, folds in as
 //! Python's at every start, and the daemon's own ids start at its floor, each taken once.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::At;
 use co_fixtures::logs::Warnings;
-use co_messages::messages::mailroom::{History, Mailroom, MailroomError};
-use co_messages::messages::record::{Called, Decided, Genesis, Imported, MessageId, Read, Record, Sent};
-use co_messages::messages::room::Room;
-use sha2::{Digest, Sha256};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+        MailroomError,
+    },
+    record::{
+        Called,
+        Decided,
+        Genesis,
+        Imported,
+        MessageId,
+        Read,
+        Record,
+        Sent,
+    },
+    room::Room,
+};
+use sha2::{
+    Digest,
+    Sha256,
+};
 use tempfile::TempDir;
 
 use crate::messages::numbered as id;
@@ -78,7 +104,10 @@ impl Daemon {
             log: log.into_bytes(),
         };
         Mailroom::start(&folder, &history, at()).expect("a start");
-        Daemon { _home: home, folder }
+        Daemon {
+            _home: home,
+            folder,
+        }
     }
 
     /// The room over its mailroom, opened.
@@ -92,7 +121,10 @@ impl Daemon {
 
     /// `text` appended to the file at `path`.
     fn append(path: &Path, text: &str) {
-        let mut file = OpenOptions::new().append(true).open(path).expect("the file");
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(path)
+            .expect("the file");
         file.write_all(text.as_bytes()).expect("an append");
     }
 
@@ -112,7 +144,10 @@ impl Daemon {
         chain.update(hex::decode(previous).expect("a chain"));
         chain.update(open.as_bytes());
         chain.update(b"}");
-        let line = format!("{open}, \"chain\": \"{}\"}}\n", hex::encode(chain.finalize()));
+        let line = format!(
+            "{open}, \"chain\": \"{}\"}}\n",
+            hex::encode(chain.finalize())
+        );
         Daemon::append(&own, &line);
     }
 
@@ -150,7 +185,8 @@ fn an_imported_message_shows_and_lists_as_a_sent_one() {
     let daemon = Daemon::started();
     daemon.import(PYTHON);
     let room = daemon.room();
-    let (line, written) = room.read(|mailroom| (mailroom.line(id(4)), mailroom.written()));
+    let (line, written) =
+        room.read(|mailroom| (mailroom.line(id(4)), mailroom.written()));
     let shown = line.expect("its line").message().expect("a read");
     assert_eq!(
         (shown.sender, shown.text),
@@ -187,7 +223,8 @@ fn a_mailroom_whose_imported_line_holds_a_genesis_does_not_open() {
 /// A later co wrote kinds this one does not know. Break: refuse such a line, and one of them keeps every earlier co from
 /// the log; or leave it out of the chain, and the next append breaks it.
 #[test]
-fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_the_chain() {
+fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_the_chain()
+{
     let daemon = Daemon::started();
     let postcard = r#"{"v": 1, "kind": "postcard", "to": ["local_dev"], "at": 3}"#;
     daemon.chain_line(postcard);
@@ -197,10 +234,13 @@ fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_th
     let (room, logged) = Warnings::during(|| daemon.room());
     assert_eq!(logged.lines().count(), 1, "{logged}");
     assert!(logged.contains("kinds=postcard 2, stamp 1"), "{logged}");
-    room.add(vec![sent(200_003, LEAD, DEV, "three")]).expect("an append");
+    room.add(vec![sent(200_003, LEAD, DEV, "three")])
+        .expect("an append");
     drop(room);
 
-    let unread = daemon.room().read(|mailroom| mailroom.inbox(DEV).unread().count());
+    let unread = daemon
+        .room()
+        .read(|mailroom| mailroom.inbox(DEV).unread().count());
     assert_eq!(unread, 2, "two and three; one was read");
 }
 
@@ -209,7 +249,11 @@ fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_th
 fn a_line_of_a_kind_nobody_knows_ends_merging_by_itself() {
     let daemon = Daemon::started();
     daemon.chain_line(r#"{"v": 1, "kind": "self_merge_on", "by": "local_lead", "at": "2026-12-17T16:00:00+00:00"}"#);
-    let stands = |daemon: &Daemon| daemon.room().read(|mailroom| mailroom.self_merge().is_some());
+    let stands = |daemon: &Daemon| {
+        daemon
+            .room()
+            .read(|mailroom| mailroom.self_merge().is_some())
+    };
     assert!(stands(&daemon));
     daemon.chain_line(r#"{"v": 1, "kind": "postcard"}"#);
     assert!(!stands(&daemon));
@@ -260,7 +304,10 @@ fn a_kind_only_a_start_or_an_earlier_co_wrote_is_not_appended() {
             owner: DEV.into(),
         }),
     ];
-    for (record, refused) in records.into_iter().zip(["genesis", "imported", "meeting", "decided"]) {
+    for (record, refused) in records
+        .into_iter()
+        .zip(["genesis", "imported", "meeting", "decided"])
+    {
         let error = room.add(vec![record]).expect_err("a kind no append adds");
         assert!(
             matches!(error, MailroomError::NoAppend { kind } if kind == refused),
@@ -293,7 +340,10 @@ fn the_daemon_numbers_from_its_floor_and_refuses_an_id_below_it() {
     };
     let next = MessageId::DAEMON.next();
     assert!(
-        matches!(room.add(vec![own(next), own(next)]), Err(MailroomError::Taken { .. })),
+        matches!(
+            room.add(vec![own(next), own(next)]),
+            Err(MailroomError::Taken { .. })
+        ),
         "twice in one append"
     );
     room.add(vec![own(MessageId::DAEMON)]).expect("an append");
@@ -327,7 +377,10 @@ fn the_daemon_numbers_past_a_history_id_in_its_range() {
             tasks: "9a8b7c".into(),
             log: line(&sent(held, LEAD, DEV, "past the floor")).into_bytes(),
         };
-        let room = Room::of(Mailroom::start(&home.path().join("daemon"), &history, at()).expect("a start"));
+        let room = Room::of(
+            Mailroom::start(&home.path().join("daemon"), &history, at())
+                .expect("a start"),
+        );
         assert_eq!(room.read(Mailroom::next_id), id(next));
         let added = room.add(vec![sent(next, LEAD, DEV, "the daemon's")]);
         assert_eq!(added.is_ok(), next != held, "{added:?}");

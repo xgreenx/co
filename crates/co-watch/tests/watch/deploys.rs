@@ -1,29 +1,80 @@
 //! The ends of deployments: which task's log tells of one, and that it tells each attempt once.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef, StaffLimits};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::logs::Warnings;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{TaskFolder, URL, pull, session};
-use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::prompt::Starts as _;
-use co_messages::underway::{Running, Step, StepStands, Underway};
+use co_core::{
+    At,
+    Body,
+    Build,
+    Conclusion,
+    Deployed,
+    PrLinked,
+    RunRef,
+    StaffLimits,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    logs::Warnings,
+    settings::settings,
+    tasks::{
+        TaskFolder,
+        URL,
+        pull,
+        session,
+    },
+};
+use co_github::{
+    JobAttempt,
+    Landed,
+    RunStatus,
+    WorkflowRun,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::prompt::Starts as _,
+    underway::{
+        Running,
+        Step,
+        StepStands,
+        Underway,
+    },
+};
 use co_session::transcript::Transcript;
 use co_store::task::Tasks as _;
-use co_watch::deploys::{DeployRow, Deploys, DeploysTold, RunNews};
-use co_watch::duty::Duty as _;
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
-use co_watch::safeguards::{Row, Staffed};
+use co_watch::{
+    deploys::{
+        DeployRow,
+        Deploys,
+        DeploysTold,
+        RunNews,
+    },
+    duty::Duty as _,
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears as _,
+    safeguards::{
+        Row,
+        Staffed,
+    },
+};
 
 const NOW: &str = "2026-12-20T10:00:00Z";
 const REPO: &str = "acme/site";
@@ -86,10 +137,13 @@ impl Desk {
             log: Vec::new(),
         };
         let folder = tasks.suite().root().join("messages");
-        let mailroom = Mailroom::start(&folder, &history, at("2026-12-20T10:00:00+00:00")).expect("a mailroom");
+        let mailroom =
+            Mailroom::start(&folder, &history, at("2026-12-20T10:00:00+00:00"))
+                .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
-        let (news, heard) = RunNews::of(std::slice::from_ref(&row), Arc::clone(&underway));
+        let (news, heard) =
+            RunNews::of(std::slice::from_ref(&row), Arc::clone(&underway));
         // Two jobs, the second after a person's approval; run 7 was tried twice.
         let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
             id: 0,
@@ -136,12 +190,21 @@ impl Desk {
 
     fn look(&mut self) {
         let now = NOW.parse().expect("a moment");
-        let told = self.duty.pass(&mut self.told, now).unwrap_or_else(|e| match e {});
+        let told = self
+            .duty
+            .pass(&mut self.told, now)
+            .unwrap_or_else(|e| match e {});
         assert_eq!(told, []);
     }
 
     /// Run `id` of the workflow, started by `event`, of the commit `head` repeats.
-    fn run(&self, id: u64, event: &str, head: &str, conclusion: Option<Conclusion>) -> WorkflowRun {
+    fn run(
+        &self,
+        id: u64,
+        event: &str,
+        head: &str,
+        conclusion: Option<Conclusion>,
+    ) -> WorkflowRun {
         let run = WorkflowRun {
             id,
             workflow: "deploy.yml".to_owned(),
@@ -165,16 +228,23 @@ impl Desk {
     /// Has GitHub list `runs`, in place of what it listed for `event`.
     fn lists(&self, event: &str, runs: Vec<WorkflowRun>) {
         let asked = [REPO, "deploy.yml", event, ""].map(str::to_owned);
-        self.github.workflow_runs.lock().expect("the runs").insert(asked, runs);
+        self.github
+            .workflow_runs
+            .lock()
+            .expect("the runs")
+            .insert(asked, runs);
     }
 
     /// The deployments `task`'s log tells: the run, the attempt and how it ended.
     fn told(&self, task: &str) -> Vec<(u64, u64, Conclusion)> {
         let task = self.tasks.store().load(task).expect("the task");
-        let told = task.events.into_iter().filter_map(|event| match event.body {
-            Body::Deployed(told) => Some((told.run.id, told.attempt, told.how)),
-            _ => None,
-        });
+        let told = task
+            .events
+            .into_iter()
+            .filter_map(|event| match event.body {
+                Body::Deployed(told) => Some((told.run.id, told.attempt, told.how)),
+                _ => None,
+            });
         told.collect()
     }
 }
@@ -213,8 +283,13 @@ fn a_build_without_the_file_deploys_nothing() {
     let build = Build::at(folder.path());
     assert_eq!(DeployRow::all(&build).expect("no rows"), []);
     fs::write(folder.path().join("deploys.toml"), "deploy = 1").expect("the file");
-    let refused = DeployRow::all(&build).expect_err("no rows in it").to_string();
-    assert!(refused.starts_with("deploys.toml does not parse: "), "{refused}");
+    let refused = DeployRow::all(&build)
+        .expect_err("no rows in it")
+        .to_string();
+    assert!(
+        refused.starts_with("deploys.toml does not parse: "),
+        "{refused}"
+    );
 }
 
 /// Break: write at the first look, or write without a look at the log, and an attempt stands there twice.
@@ -266,7 +341,10 @@ fn the_line_holds_the_row_s_words_and_github_s_times() {
         started: at("2026-12-20T09:50:00+00:00"),
         ended: at("2026-12-20T09:58:00+00:00"),
     };
-    assert_eq!(task.events.last().map(|event| &event.body), Some(&line.into()));
+    assert_eq!(
+        task.events.last().map(|event| &event.body),
+        Some(&line.into())
+    );
 }
 
 /// Break: write what had ended before the workflow was followed.
@@ -290,8 +368,10 @@ fn a_workflow_whose_runs_do_not_read_is_tried_and_failed() {
             .map(|one| (one.what.clone(), one.failed.is_some()))
             .collect::<Vec<_>>()
     };
-    let both =
-        |ends| ["push", "workflow_dispatch"].map(|on| (format!("the {on} deployments of The site in {REPO}"), ends));
+    let both = |ends| {
+        ["push", "workflow_dispatch"]
+            .map(|on| (format!("the {on} deployments of The site in {REPO}"), ends))
+    };
     assert_eq!(failed(&desk), both(false));
     desk.github
         .gone_workflows
@@ -310,7 +390,9 @@ fn an_event_a_followed_row_gains_brings_no_old_run() {
     desk.told = DeploysTold::default();
     desk.look();
     desk.run(5, "workflow_dispatch", "a", Some(Conclusion::Success));
-    desk.duty.rows[0].events.push("workflow_dispatch".to_owned());
+    desk.duty.rows[0]
+        .events
+        .push("workflow_dispatch".to_owned());
     desk.look();
     desk.look();
     assert_eq!(desk.told(FIRST), []);
@@ -434,7 +516,10 @@ fn the_next_look_is_near_only_while_a_step_may_start_unseen() {
     assert!(near(&[]), "no job is listed yet");
     assert!(near(&[passed.clone(), StepStands::Queued]));
     assert!(near(&[StepStands::Goes, StepStands::Queued]));
-    assert!(near(std::slice::from_ref(&passed)), "the next job is not listed yet");
+    assert!(
+        near(std::slice::from_ref(&passed)),
+        "the next job is not listed yet"
+    );
     assert!(!near(&[passed.clone(), StepStands::Goes]));
     assert!(!near(&[passed, StepStands::Waits]));
 }
@@ -457,7 +542,13 @@ fn a_run_that_goes_on_shows_the_steps_of_its_latest_attempt_until_it_ends() {
     let steps: Vec<_> = running[0]
         .steps
         .iter()
-        .map(|step| (step.name.as_str(), step.stands.clone(), step.started.is_some()))
+        .map(|step| {
+            (
+                step.name.as_str(),
+                step.stands.clone(),
+                step.started.is_some(),
+            )
+        })
         .collect();
     assert_eq!(
         steps,
@@ -466,8 +557,14 @@ fn a_run_that_goes_on_shows_the_steps_of_its_latest_attempt_until_it_ends() {
             ("Apply", StepStands::Waits, false),
         ]
     );
-    assert_eq!(running[0].waits().map(|step| step.name.as_str()), Some("Apply"));
-    assert_eq!(desk.duty.underway.of_task(&SECOND.parse().expect("a task")), []);
+    assert_eq!(
+        running[0].waits().map(|step| step.name.as_str()),
+        Some("Apply")
+    );
+    assert_eq!(
+        desk.duty.underway.of_task(&SECOND.parse().expect("a task")),
+        []
+    );
     desk.list(
         "push",
         WorkflowRun {
@@ -526,7 +623,13 @@ fn a_run_that_left_the_list_is_followed_to_its_end() {
     };
     read_alone(&desk, going.clone());
     desk.look();
-    assert_eq!(desk.duty.underway.of_task(&FIRST.parse().expect("a task")).len(), 1);
+    assert_eq!(
+        desk.duty
+            .underway
+            .of_task(&FIRST.parse().expect("a task"))
+            .len(),
+        1
+    );
     read_alone(
         &desk,
         WorkflowRun {

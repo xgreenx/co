@@ -1,7 +1,9 @@
 //! gh's arguments as gh reads them: the `-R` it names, and whether a `gh api` call writes.
 
-use std::iter;
-use std::sync::LazyLock;
+use std::{
+    iter,
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use percent_encoding::percent_decode_str;
@@ -10,10 +12,12 @@ use regex::Regex;
 use crate::python::Pattern;
 
 /// The REST route that merges a pull request, whole.
-static MERGE_ROUTE: LazyLock<Regex> = pattern!(r"(?i)^repos/([\w.-]+/[\w.-]+)/pulls/[^/]+/merge$");
+static MERGE_ROUTE: LazyLock<Regex> =
+    pattern!(r"(?i)^repos/([\w.-]+/[\w.-]+)/pulls/[^/]+/merge$");
 
 /// The host and API prefix of a full `gh api` URL.
-static API_PREFIX: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"(?i)^https?://[^/]+/(?:api/v3/)?").plain(false));
+static API_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Pattern::new(r"(?i)^https?://[^/]+/(?:api/v3/)?").plain(false));
 
 /// `gh api`'s options that take a value.
 pub(crate) const API_VALUED: [&str; 17] = [
@@ -77,11 +81,17 @@ impl ApiArgs<'_> {
     /// step, escaped.
     pub(crate) fn route(self) -> Option<String> {
         let mut words = self.words();
-        let word = words.find_map(|Flag { name, .. }| (!name.starts_with('-') || name == "-").then_some(name))?;
+        let word = words.find_map(|Flag { name, .. }| {
+            (!name.starts_with('-') || name == "-").then_some(name)
+        })?;
         let path = API_PREFIX.replace(&word, "");
         let path = path.split(['?', '#']).next().unwrap_or_default();
         let steps = path.trim_matches('/').split('/');
-        let steps = steps.map(|step| percent_decode_str(step).decode_utf8_lossy().replace('/', "%2F"));
+        let steps = steps.map(|step| {
+            percent_decode_str(step)
+                .decode_utf8_lossy()
+                .replace('/', "%2F")
+        });
         Some(steps.collect::<Vec<_>>().join("/"))
     }
 
@@ -127,7 +137,9 @@ impl ApiArgs<'_> {
         let mut sends = false;
         for Flag { name, value } in self.words() {
             match name.as_str() {
-                "-X" | "--method" => method = Some(value.unwrap_or_default().to_uppercase()),
+                "-X" | "--method" => {
+                    method = Some(value.unwrap_or_default().to_uppercase())
+                }
                 "-f" | "--raw-field" | "-F" | "--field" | "--input" => sends = true,
                 _ => {}
             }

@@ -1,35 +1,121 @@
 //! `co pr merge`: who merges where, what stops a merge, what `--read` passes, and the head and method GitHub is asked
 //! for.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
-use std::mem;
-use std::path::Path;
-use std::slice;
-use std::sync::Mutex;
-use std::time::Duration;
-
-use co_core::company::OWNER;
-use co_core::daemon::{Daemon, Unanswered};
-use co_core::{
-    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrRow, PrState, PrTagged,
-    PullRequestRef, Sha, Verdict,
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        VecDeque,
+    },
+    mem,
+    path::Path,
+    slice,
+    sync::Mutex,
+    time::Duration,
 };
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at, opened};
-use co_fixtures::pr;
-use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
+
+use co_core::{
+    Account,
+    Acts,
+    AskedMethod,
+    At,
+    Decision,
+    Doer,
+    MergesWithoutOwner,
+    PrLinked,
+    PrRow,
+    PrState,
+    PrTagged,
+    PullRequestRef,
+    Sha,
+    Verdict,
+    company::OWNER,
+    daemon::{
+        Daemon,
+        Unanswered,
+    },
+};
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        FakeGitHub,
+        app,
+        ci_at,
+        opened,
+    },
+    pr,
+    tasks::{
+        AT,
+        HEAD,
+        REPO,
+        URL,
+        commit_id,
+        pull,
+        step,
+        subject,
+        verdict_of,
+    },
+};
 use co_github::{
-    Act, ActError, Acting, Activity, AskAgain, Association, Before, Carry, Ci, GitHubReview, Head, HeldBack, IssueText,
-    Lent, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState,
-    RollupState, Seen, Tips,
+    Act,
+    ActError,
+    Acting,
+    Activity,
+    AskAgain,
+    Association,
+    Before,
+    Carry,
+    Ci,
+    GitHubReview,
+    Head,
+    HeldBack,
+    IssueText,
+    Lent,
+    Login,
+    MergeMethod,
+    MergeMethods,
+    MergeState,
+    MergeStatus,
+    Note,
+    PR_FILES,
+    ReviewDecision,
+    ReviewState,
+    RollupState,
+    Seen,
+    Tips,
 };
 use co_messages::queue::HeldPr;
-use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind, Trunk};
-use co_store::roster::Change;
-use co_store::task::{Carries, CarryError, Step, Turn};
+use co_review::merge::{
+    Attempt,
+    MergeRequest,
+    Merging,
+    Reading,
+    StopKind,
+    Trunk,
+};
+use co_store::{
+    roster::Change,
+    task::{
+        Carries,
+        CarryError,
+        Step,
+        Turn,
+    },
+};
 use serde_json::value::RawValue;
 
-use crate::fixture::{Desk, LATER, Outcome, RUN, SECOND_REPO, Told, approve};
+use crate::fixture::{
+    Desk,
+    LATER,
+    Outcome,
+    RUN,
+    SECOND_REPO,
+    Told,
+    approve,
+};
 
 /// A head PR 9 was at before [`HEAD`].
 pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -101,7 +187,9 @@ impl Answers {
         let mut co = desk.co("manager");
         let mut attempts = co.merge(self.merging(), slice::from_ref(&request), |_, _| ());
         let merged = attempts.next().ok_or("the attempt")?.merged;
-        Ok(merged.map(|merged| merged.by).map_err(|why| why.to_string()))
+        Ok(merged
+            .map(|merged| merged.by)
+            .map_err(|why| why.to_string()))
     }
 }
 
@@ -208,11 +296,16 @@ pub(crate) fn github() -> FakeGitHub {
 }
 
 /// [`github`] with one thing about PR 9 changed.
-pub(crate) fn with(change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity)) -> Outcome<FakeGitHub> {
+pub(crate) fn with(
+    change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity),
+) -> Outcome<FakeGitHub> {
     let mut github = github();
     change(
         github.ci.get_mut(URL).ok_or("PR 9's checks")?,
-        github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?,
+        github
+            .merge_state
+            .get_mut(URL)
+            .ok_or("PR 9's merge state")?,
         github.activities.get_mut(URL).ok_or("PR 9's activity")?,
     );
     Ok(github)
@@ -276,7 +369,9 @@ impl Merge<'_> {
         let refused = attempt.merged.err().map(|refused| refused.to_string());
         let merges = github.merged.lock().map_err(|_| "the merges")?.clone();
         match (refused, merges.as_slice()) {
-            (None, [(url, head, method)]) if url == URL && head == HEAD => Ok(Ok(*method)),
+            (None, [(url, head, method)]) if url == URL && head == HEAD => {
+                Ok(Ok(*method))
+            }
             (Some(why), []) => Ok(Err(why)),
             (refused, merges) => Err(format!("{refused:?} with {merges:?}").into()),
         }
@@ -341,7 +436,10 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
         ],
     );
     for (github, says) in [
-        (with(|_, merge, _| merge.state = PrState::Merged)?, "is merged"),
+        (
+            with(|_, merge, _| merge.state = PrState::Merged)?,
+            "is merged",
+        ),
         (
             with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
             "read what changed first",
@@ -358,8 +456,14 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
             })?,
             "would merge into t010-merged",
         ),
-        (with(|_, merge, _| merge.status = MergeStatus::Unknown)?, "run it again"),
-        (with(|_, merge, _| merge.status = MergeStatus::Dirty)?, "conflicts"),
+        (
+            with(|_, merge, _| merge.status = MergeStatus::Unknown)?,
+            "run it again",
+        ),
+        (
+            with(|_, merge, _| merge.status = MergeStatus::Dirty)?,
+            "conflicts",
+        ),
         (vetoed, "bo asked for changes"),
     ] {
         let why = Merge {
@@ -398,10 +502,14 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         let [stop] = stops.as_slice() else {
             return Err(format!("{stops:?}").into());
         };
-        assert!(stop.kind == StopKind::Rule && stop.why.contains(says), "{stop:?}");
-        github
-            .posted
-            .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+        assert!(
+            stop.kind == StopKind::Rule && stop.why.contains(says),
+            "{stop:?}"
+        );
+        github.posted.insert(
+            URL.to_owned(),
+            vec![review(1, ReviewState::ChangesRequested)],
+        );
     }
     Ok(())
 }
@@ -414,7 +522,12 @@ fn a_block_that_the_checks_deny_leaves_the_merge_to_its_start() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
     let blocked = |passed: &[&str], required: &[&str]| {
         with(|ci, merge, _| {
-            let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+            let names = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>()
+            };
             ci.passed = names(passed);
             ci.required = names(required);
             merge.status = MergeStatus::Blocked;
@@ -432,7 +545,9 @@ fn a_block_that_the_checks_deny_leaves_the_merge_to_its_start() -> Outcome {
             reverts: None,
         };
         let mut co = desk.co("manager");
-        let attempt = co.merge(github.merging(), slice::from_ref(&request), |_, _| ()).next();
+        let attempt = co
+            .merge(github.merging(), slice::from_ref(&request), |_, _| ())
+            .next();
         let merged = attempt.ok_or("the attempt")?.merged;
         Ok(merged.map(|_| ()).map_err(|why| why.to_string()))
     };
@@ -443,7 +558,10 @@ fn a_block_that_the_checks_deny_leaves_the_merge_to_its_start() -> Outcome {
     }
     let mut denied = blocked(&["ci"], &["ci"])?;
     let why = merged(&denied)?.unwrap_err();
-    assert!(why.contains("a rule holds it back") && !why.contains(stopped), "{why}");
+    assert!(
+        why.contains("a rule holds it back") && !why.contains(stopped),
+        "{why}"
+    );
     denied.unblocked = true;
     assert_eq!(merged(&denied)?, Ok(()));
     Ok(())
@@ -473,7 +591,9 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
             reverts: None,
         };
         let mut co = desk.co("manager");
-        let attempt = co.merge(github.merging(), slice::from_ref(&request), |_, _| ()).next();
+        let attempt = co
+            .merge(github.merging(), slice::from_ref(&request), |_, _| ())
+            .next();
         let merged = attempt.ok_or("the attempt")?.merged?;
         match (merged.unnamed.as_slice(), told) {
             ([], None) => {}
@@ -495,9 +615,10 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         merge.status = MergeStatus::Blocked;
         merge.decision = Some(ReviewDecision::ReviewRequired);
     })?;
-    github
-        .posted
-        .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    github.posted.insert(
+        URL.to_owned(),
+        vec![review(1, ReviewState::ChangesRequested)],
+    );
     github
         .files
         .insert(URL.to_owned(), vec!["build/checks.toml".to_owned()]);
@@ -524,7 +645,10 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         let stops = co.stops(&github, &request, &state)?;
         assert_eq!(stops.len(), expected.len(), "{stops:?}");
         for (stop, (kind, says)) in stops.iter().zip(expected) {
-            assert!(stop.kind == *kind && stop.why.contains(says), "{says}: {stop:?}");
+            assert!(
+                stop.kind == *kind && stop.why.contains(says),
+                "{says}: {stop:?}"
+            );
         }
     }
     Ok(())
@@ -572,7 +696,8 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
     assert_eq!(merge(LONG_AGO, None)?, Ok(MergeMethod::Squash));
     let why = merge(BETWEEN, None)?.unwrap_err();
     assert!(
-        why.contains("> Please rename it") && why.ends_with(&format!("add --read {LATER}.")),
+        why.contains("> Please rename it")
+            && why.ends_with(&format!("add --read {LATER}.")),
         "{why}"
     );
     assert_eq!(merge(BETWEEN, Some(LATER))?, Ok(MergeMethod::Squash));
@@ -595,7 +720,11 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
             read: read.map(str::parse).transpose()?,
         }
         .by("manager")?;
-        assert_eq!(merged.is_ok(), merges, "edited at {edited}, read {read:?}: {merged:?}");
+        assert_eq!(
+            merged.is_ok(),
+            merges,
+            "edited at {edited}, read {read:?}: {merged:?}"
+        );
         assert!(
             merged
                 .err()
@@ -607,7 +736,8 @@ fn a_persons_point_newer_than_the_last_approval_stops_the_merge_until_read() -> 
 
 /// Breaks, each in turn: pass a check that failed after the look, or one that started after it.
 #[test]
-fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_does_not() -> Outcome {
+fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_does_not()
+-> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
     let red = |refused: bool, ended: Option<&str>| {
         let owed = ended.map(str::parse).transpose()?;
@@ -732,7 +862,8 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
 
 /// Break: let `State::counted` give every last verdict, and both cases turn.
 #[test]
-fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point() -> Outcome {
+fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point()
+-> Outcome {
     let mut merges = Vec::new();
     for (decision, notes) in [
         (Decision::Changes, Vec::new()),
@@ -760,10 +891,17 @@ fn a_verdict_beside_the_seats_neither_stops_a_merge_nor_answers_a_persons_point(
 
 /// Break: pass a reviewer's changes recorded after the look.
 #[test]
-fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {
+fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read()
+-> Outcome {
     let read = Some(LATER.parse()?);
     for (role, sha, since, read, says) in [
-        ("manager", HEAD, false, read, Some("the manager asked for changes on")),
+        (
+            "manager",
+            HEAD,
+            false,
+            read,
+            Some("the manager asked for changes on"),
+        ),
         ("manager", OLD, false, None, Some("at an older head")),
         ("manager", OLD, false, read, None),
         ("developer", HEAD, false, None, Some("at this head")),
@@ -820,7 +958,12 @@ impl Desk {
 pub(crate) struct Down;
 
 impl Daemon for Down {
-    fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        _: &str,
+        _: &RawValue,
+        _: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         Err(Unanswered::NotRunning)
     }
 }
@@ -828,7 +971,9 @@ impl Daemon for Down {
 impl Down {
     /// What an act on PR 9 that rests on an approval says without the daemon.
     pub(crate) fn unknown() -> String {
-        format!("which earlier verdicts count on {URL} at {HEAD} is not known: co's daemon did not tell it")
+        format!(
+            "which earlier verdicts count on {URL} at {HEAD} is not known: co's daemon did not tell it"
+        )
     }
 }
 
@@ -846,15 +991,29 @@ impl Carries for MainMerge {
         Ok(carried.then(|| commit_id(OLD)).into_iter().collect())
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(
+        &mut self,
+        _url: &PullRequestRef,
+        _sha: &Sha,
+        _verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(
+        &mut self,
+        _url: &PullRequestRef,
+        _verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         Ok(self.on_base)
     }
 
-    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(
+        &mut self,
+        _url: &PullRequestRef,
+        _before: &Verdict,
+        _after: &Verdict,
+    ) -> Result<bool, CarryError> {
         Ok(true)
     }
 
@@ -867,7 +1026,9 @@ impl Carries for MainMerge {
 
 /// Why PR 9 stops for the approves of `positions`.
 fn lacks(positions: &str) -> [String; 1] {
-    [format!("{URL} has no approval of its newest version by {positions}.")]
+    [format!(
+        "{URL} has no approval of its newest version by {positions}."
+    )]
 }
 
 /// Breaks, each in turn: refuse it, tell nothing, or name first what every PR needs.
@@ -877,7 +1038,9 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
     let needs = ["developer", "team-lead", "release-operator"];
     desk.write_as("peer", approve(URL, "developer", &needs))?;
     let mut github = github();
-    github.files.insert(URL.to_owned(), vec!["deploy/app.yaml".to_owned()]);
+    github
+        .files
+        .insert(URL.to_owned(), vec!["deploy/app.yaml".to_owned()]);
     let request = MergeRequest {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
@@ -926,9 +1089,11 @@ fn a_place_is_empty_until_another_member_approves_there() -> Outcome {
     let desk = Desk::open()?.on_own_checks(vec![&task])?;
     let needs = ["developer", "team-lead"];
     let empty = || -> Outcome<Option<String>> {
-        let empty = desk
-            .co("developer")
-            .empty_places(&github(), &URL.parse()?, &commit_id(HEAD))?;
+        let empty = desk.co("developer").empty_places(
+            &github(),
+            &URL.parse()?,
+            &commit_id(HEAD),
+        )?;
         Ok(empty.map(|groups| Turn::positions(&groups)))
     };
     assert_eq!(empty()?, None);
@@ -963,7 +1128,10 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     let mut co = desk.co("manager");
     co.carry = Box::new(MainMerge { on_base: true });
     let approved = co.state(&github(), &URL.parse()?)?.approved;
-    assert!(approved.said.holds("team-lead", "on-testnet") && !approved.said.holds("architect", "on-testnet"));
+    assert!(
+        approved.said.holds("team-lead", "on-testnet")
+            && !approved.said.holds("architect", "on-testnet")
+    );
     Ok(())
 }
 
@@ -985,7 +1153,8 @@ fn a_merge_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
 /// Breaks, each in turn: lift the reviews by any approve; in any task; lift every group; lift those a path
 /// or a tag asks for, or those alone that equal one of them.
 #[test]
-fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_names_its_task() -> Outcome {
+fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_names_its_task()
+-> Outcome {
     let every = ["developer", "team-lead"];
     let task = Desk::open()?.task;
     let docs = ["docs/flow.md"];
@@ -1029,12 +1198,9 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
 #[test]
 fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome {
     let task = Desk::open()?.task;
-    let desk = Desk::open()?.on_own_checks(vec![&task])?.with_a_line_pinned(
-        REPO,
-        "docs/site.toml",
-        SECOND_REPO,
-        &["team-lead"],
-    )?;
+    let desk = Desk::open()?
+        .on_own_checks(vec![&task])?
+        .with_a_line_pinned(REPO, "docs/site.toml", SECOND_REPO, &["team-lead"])?;
     desk.write_as("developer", approve(URL, "developer", &["team-lead"]))?;
     let unproven = "since its pinned line's fact fails: it changes more than the `commit` line of docs/site.toml";
     let [lacks] = lacks("team-lead");
@@ -1046,11 +1212,15 @@ fn the_authors_approve_never_stands_for_the_review_of_a_pinned_line() -> Outcome
 
 /// Break: ask the first task that links the PR alone, or take a closed one.
 #[test]
-fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_links_the_pr() -> Outcome {
+fn the_authors_approve_stands_for_no_review_once_its_task_closed_or_another_links_the_pr()
+-> Outcome {
     let task = Desk::open()?.task;
     let desk = || -> Outcome<Desk> {
         let desk = Desk::open()?.on_own_checks(vec![&task])?;
-        desk.write_as("developer", approve(URL, "developer", &["developer", "team-lead"]))?;
+        desk.write_as(
+            "developer",
+            approve(URL, "developer", &["developer", "team-lead"]),
+        )?;
         Ok(desk)
     };
     let docs = ["docs/flow.md"];
@@ -1075,7 +1245,9 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
     for (url, says) in [
         (
             format!("https://github.com/{SECOND_REPO}/pull/4"),
-            format!("{OWNER} merges https://github.com/{SECOND_REPO}/pull/4 (build/approvals.toml): alerts/a.yaml: "),
+            format!(
+                "{OWNER} merges https://github.com/{SECOND_REPO}/pull/4 (build/approvals.toml): alerts/a.yaml: "
+            ),
         ),
         (pr!(4).to_owned(), "no task links".to_owned()),
     ] {
@@ -1086,7 +1258,9 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         github.ci.insert(url.clone(), ci);
         github.merge_state.insert(url.clone(), merge);
         github.activities.insert(url.clone(), activity);
-        github.files.insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
+        github
+            .files
+            .insert(url.clone(), vec!["alerts/a.yaml".to_owned()]);
         let pr: PullRequestRef = url.parse()?;
         let mut co = desk.co("manager");
         let state = co.state(&github, &pr)?;
@@ -1099,7 +1273,10 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
             decision: None,
             reverts: None,
         };
-        let why = co.mergeable(&github, &request, &state).err().ok_or("a refusal")?;
+        let why = co
+            .mergeable(&github, &request, &state)
+            .err()
+            .ok_or("a refusal")?;
         assert!(why.to_string().contains(&says), "{why}");
         assert_eq!(
             co.stops(&github, &request, &state)?,
@@ -1114,7 +1291,8 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
 /// reviewer's last verdict approves this head and says so. Break: ask `merger_of` alone, take the check at any head or
 /// of any decision, keep an earlier verdict beside the last one, or judge a list GitHub may have cut short.
 #[test]
-fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is_said() -> Outcome {
+fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is_said()
+-> Outcome {
     let url = format!("https://github.com/{SECOND_REPO}/pull/4");
     let desk = Desk::open()?.with_second_repo()?;
     let linked = PrLinked {
@@ -1131,7 +1309,9 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
         github.ci.insert(url.clone(), ci);
         github.merge_state.insert(url.clone(), merge);
         github.activities.insert(url.clone(), activity);
-        github.files.insert(url.clone(), vec![path.to_owned(); listed]);
+        github
+            .files
+            .insert(url.clone(), vec![path.to_owned(); listed]);
         let request = MergeRequest {
             pr: url.parse()?,
             sha: HEAD.parse()?,
@@ -1148,7 +1328,10 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
     };
     assert_eq!(refusal("docs/flow.md", 1)?, None);
     let cut = refusal("docs/flow.md", PR_FILES)?.ok_or("a list at the cap merged")?;
-    assert!(cut.contains("GitHub does not list every file it changes"), "{cut}");
+    assert!(
+        cut.contains("GitHub does not list every file it changes"),
+        "{cut}"
+    );
     let live = "live/shop.yaml";
     let said = |role: &str, decision, sha: &str, check: &str| Verdict {
         subject: subject(&url),
@@ -1168,7 +1351,11 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
         match (refusal(live, 1)?, merges) {
             (None, true) => {}
             (Some(why), false) => assert!(why.contains("--checks on-testnet"), "{why}"),
-            (refused, _) => return Err(format!("{role} {decision:?} {sha} {check}: {refused:?}").into()),
+            (refused, _) => {
+                return Err(
+                    format!("{role} {decision:?} {sha} {check}: {refused:?}").into()
+                )
+            }
         }
     }
     Ok(())
@@ -1197,10 +1384,15 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
         let why = never.merged()?.expect_err("nobody knows");
         assert_eq!(
             why,
-            format!("whether {URL} merged is not known: GitHub did not answer. `co pr state {URL}` tells.")
+            format!(
+                "whether {URL} merged is not known: GitHub did not answer. `co pr state {URL}` tells."
+            )
         );
         assert_eq!(never.starts.get(), 1);
-        assert!(never.seen.borrow().is_empty(), "it was asked for less often");
+        assert!(
+            never.seen.borrow().is_empty(),
+            "it was asked for less often"
+        );
     }
 
     let nothing = Seen::Unknown {
@@ -1265,12 +1457,16 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
     };
     let requests = [request(pr!(4))?, request(URL)?];
     let mut co = desk.co("manager");
-    let attempts: Vec<Attempt<'_>> = co.merge(github.merging(), &requests, |_, _| ()).collect();
+    let attempts: Vec<Attempt<'_>> =
+        co.merge(github.merging(), &requests, |_, _| ()).collect();
     let [unread, merged] = attempts.as_slice() else {
         return Err(format!("{attempts:?}").into());
     };
     assert_eq!(unread.request, &requests[0]);
-    assert!(unread.state.is_none() && unread.merged.is_err(), "{unread:?}");
+    assert!(
+        unread.state.is_none() && unread.merged.is_err(),
+        "{unread:?}"
+    );
     assert!(merged.state.is_some(), "{merged:?}");
     let method = merged.merged.as_ref().map(|merged| merged.method);
     assert!(matches!(method, Ok(MergeMethod::Squash)), "{merged:?}");
@@ -1304,7 +1500,11 @@ impl Unsettled {
         let desk = desk.approved(Self::OTHER)?;
         let mut github = github();
         let ci = github.ci.get(URL).ok_or("PR 9's checks")?.clone();
-        let merge = github.merge_state.get(URL).ok_or("PR 9's merge state")?.clone();
+        let merge = github
+            .merge_state
+            .get(URL)
+            .ok_or("PR 9's merge state")?
+            .clone();
         let activity = github.activities.get(URL).ok_or("PR 9's activity")?.clone();
         let files = github.files.get(URL).ok_or("PR 9's files")?.clone();
         github.ci.insert(Self::OTHER.to_owned(), ci);
@@ -1314,8 +1514,13 @@ impl Unsettled {
             status: MergeStatus::Unknown,
             ..merge.clone()
         };
-        github.merge_state.insert(Self::OTHER.to_owned(), merge.clone());
-        let first = BTreeMap::from([(URL.to_owned(), unknown.clone()), (Self::OTHER.to_owned(), unknown)]);
+        github
+            .merge_state
+            .insert(Self::OTHER.to_owned(), merge.clone());
+        let first = BTreeMap::from([
+            (URL.to_owned(), unknown.clone()),
+            (Self::OTHER.to_owned(), unknown),
+        ]);
         let mut firsts = vec![first; reads];
         for asked in firsts.iter_mut().skip(2) {
             asked.insert(Self::OTHER.to_owned(), merge.clone());
@@ -1364,7 +1569,9 @@ fn a_pr_the_one_before_it_frees_merges_in_the_same_call() -> Outcome {
         let clean = unsettled.github.merge_state.clone();
         let other = |status| -> Outcome<BTreeMap<String, MergeState>> {
             let mut states = clean.clone();
-            let state = states.get_mut(Unsettled::OTHER).ok_or("the second PR's merge state")?;
+            let state = states
+                .get_mut(Unsettled::OTHER)
+                .ok_or("the second PR's merge state")?;
             state.status = status;
             Ok(states)
         };
@@ -1405,7 +1612,11 @@ fn a_push_while_github_works_it_out_stops_the_merge() -> Outcome {
 #[test]
 fn a_pr_github_never_works_out_stops_no_other() -> Outcome {
     let mut unsettled = Unsettled::open(0)?;
-    let merge = unsettled.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+    let merge = unsettled
+        .github
+        .merge_state
+        .get_mut(URL)
+        .ok_or("PR 9's merge state")?;
     merge.status = MergeStatus::Unknown;
     let refusals = unsettled.refusals()?;
     let [Some(why), None] = refusals.as_slice() else {
@@ -1505,14 +1716,19 @@ fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
     desk.write_to(&earlier, "manager", asks)?;
     let second = attempts.next().ok_or("the second")?.merged;
-    let says = format!("{OWNER} merges {URL}: {earlier} asks {OWNER} about each merge (co task merges). ");
+    let says = format!(
+        "{OWNER} merges {URL}: {earlier} asks {OWNER} about each merge (co task merges). "
+    );
     let second = second.err().ok_or("a merge")?.to_string();
     assert!(second.starts_with(&says), "{second}");
 
     desk.write_to(&earlier, "manager", step(Step::Done, "stopped: dry run"))?;
     let mut co = desk.co("team-lead");
     let state = co.state(&github, &request.pr)?;
-    let refused = co.mergeable(&github, &request, &state).err().ok_or("a merge")?;
+    let refused = co
+        .mergeable(&github, &request, &state)
+        .err()
+        .ok_or("a merge")?;
     let says = format!("{earlier} asks {OWNER} about each merge");
     assert!(refused.to_string().contains(&says), "{refused}");
     Ok(())
@@ -1537,7 +1753,9 @@ fn a_hold_set_during_the_last_look_stops_the_merge() -> Outcome {
         reverts: None,
     };
     let mut co = desk.co("team-lead");
-    let attempt = co.merge(doer.merging(), slice::from_ref(&request), |_, _| ()).next();
+    let attempt = co
+        .merge(doer.merging(), slice::from_ref(&request), |_, _| ())
+        .next();
     let refused = attempt
         .ok_or("the attempt")?
         .merged
@@ -1565,9 +1783,12 @@ fn a_hold_set_while_a_merge_is_announced_stops_it() -> Outcome {
         reverts: None,
     };
     let hold = Told::hold()?;
-    let holds = |_: &MergeRequest, _| drop(desk.holds.0.replace(Some(vec![hold.clone()])));
+    let holds =
+        |_: &MergeRequest, _| drop(desk.holds.0.replace(Some(vec![hold.clone()])));
     let mut co = desk.co("team-lead");
-    let attempt = co.merge(github.merging(), slice::from_ref(&request), holds).next();
+    let attempt = co
+        .merge(github.merging(), slice::from_ref(&request), holds)
+        .next();
     let refused = attempt
         .ok_or("the attempt")?
         .merged
@@ -1614,10 +1835,15 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         except: Default::default(),
     })?;
     let second = attempts.next().ok_or("the second")?.merged;
-    let refused = second.err().ok_or("a merge while all work is stopped")?.to_string();
+    let refused = second
+        .err()
+        .ok_or("a merge while all work is stopped")?
+        .to_string();
     assert_eq!(
         refused,
-        format!("{URL} is not merged, all work is held by {OWNER} since 2026-12-17 10:30 UTC: wait.")
+        format!(
+            "{URL} is not merged, all work is held by {OWNER} since 2026-12-17 10:30 UTC: wait."
+        )
     );
 
     let conflicted = with(|_, merge, _| merge.status = MergeStatus::Dirty)?;
@@ -1653,7 +1879,9 @@ fn a_hold_lets_a_request_merge_whose_rows_it_all_leaves_out() -> Outcome {
             at: BETWEEN.parse()?,
             entry: "p1".to_owned(),
             words: "stop all but two".to_owned(),
-            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+            except: ["Fee", "Page"]
+                .map(|row| format!("{}/{row}", desk.id()))
+                .into(),
         })?;
         let merge = Merge {
             desk: &desk,
@@ -1776,7 +2004,11 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     };
     let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
         let mut github = joining(&[])?;
-        github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods(merge);
+        github
+            .merge_state
+            .get_mut(URL)
+            .ok_or("the merge state")?
+            .methods = methods(merge);
         let mut co = desk.co("manager");
         let attempt = co
             .merge(github.merging(), slice::from_ref(&request), |_, _| ())
@@ -1816,7 +2048,9 @@ pub(crate) fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
             asked: Vec::new(),
         };
         github.head_states.insert((*part).to_owned(), head);
-        github.prs.insert((*part).to_owned(), opened(part.parse()?, OLD));
+        github
+            .prs
+            .insert((*part).to_owned(), opened(part.parse()?, OLD));
         let repo = part.parse::<PullRequestRef>()?.repo.to_string();
         github.holds.insert((repo, OLD.to_owned(), HEAD.to_owned()));
     }
@@ -1843,7 +2077,8 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
             reverts: None,
         };
         let mut co = desk.co("team-lead");
-        let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        let mut attempts =
+            co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
         let attempt = attempts.next().ok_or("the attempt")?;
         let method = attempt.merged.map(|merged| merged.method);
         Ok(method.map_err(|refused| refused.to_string()))
@@ -1859,12 +2094,24 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
     let repair = "c".repeat(40);
     github.older.insert(part.to_owned(), vec![commit_id(OLD)]);
     github.prs.get_mut(part).ok_or("the part")?.head_sha = commit_id(&repair);
-    github.head_states.get_mut(part).ok_or("the part's head")?.sha = commit_id(&repair);
+    github
+        .head_states
+        .get_mut(part)
+        .ok_or("the part's head")?
+        .sha = commit_id(&repair);
     let repo = part.parse::<PullRequestRef>()?.repo.to_string();
     github.lacks.insert((repo, repair, HEAD.to_owned()));
-    assert_eq!(merged(&github, true)?, Err(why), "pushed to after it was joined");
+    assert_eq!(
+        merged(&github, true)?,
+        Err(why),
+        "pushed to after it was joined"
+    );
 
-    github.head_states.get_mut(part).ok_or("the part's head")?.state = PrState::Merged;
+    github
+        .head_states
+        .get_mut(part)
+        .ok_or("the part's head")?
+        .state = PrState::Merged;
     assert!(merged(&github, true)?.is_ok(), "the part merged");
 
     let mut github = joining(&[part])?;
@@ -1886,7 +2133,10 @@ fn a_joint_request_stands_still_while_one_it_holds_is_held() -> Outcome {
 fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
     let part = pr!(10);
     let cases = [(Some("Page"), true), (Some("Docs"), false), (None, false)];
-    for ((row, merges), joint) in cases.into_iter().flat_map(|case| [(case, true), (case, false)]) {
+    for ((row, merges), joint) in cases
+        .into_iter()
+        .flat_map(|case| [(case, true), (case, false)])
+    {
         let desk = Desk::open()?.approved(URL)?;
         let named = |url: &str, row: &str| -> Outcome<PrRow> {
             Ok(PrRow {
@@ -1908,7 +2158,9 @@ fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
             at: BETWEEN.parse()?,
             entry: "p1".to_owned(),
             words: "stop all but two".to_owned(),
-            except: ["Fee", "Page"].map(|row| format!("{}/{row}", desk.id())).into(),
+            except: ["Fee", "Page"]
+                .map(|row| format!("{}/{row}", desk.id()))
+                .into(),
         })?;
         let request = MergeRequest {
             pr: URL.parse()?,
@@ -1921,11 +2173,18 @@ fn a_request_stands_still_while_the_stop_holds_a_row_of_a_part() -> Outcome {
         };
         let github = joining(&[part])?;
         let mut co = desk.co("team-lead");
-        let mut attempts = co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
+        let mut attempts =
+            co.merge(github.merging(), slice::from_ref(&request), |_, _| ());
         let merged = attempts.next().ok_or("the attempt")?.merged;
         let refused = merged.err().map(|why| why.to_string());
-        assert_eq!(refused.is_none(), merges, "{row:?}, joint {joint}: {refused:?}");
-        let says = format!("{URL} joins a stopped request: {part} is not merged, all work is held by");
+        assert_eq!(
+            refused.is_none(),
+            merges,
+            "{row:?}, joint {joint}: {refused:?}"
+        );
+        let says = format!(
+            "{URL} joins a stopped request: {part} is not merged, all work is held by"
+        );
         assert!(refused.is_none_or(|why| why.starts_with(&says)), "{row:?}");
     }
     Ok(())
@@ -1954,7 +2213,11 @@ fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
     let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
     desk.holds.0.replace(Some(vec![Told::hold_on(part)?]));
-    let refused = attempts.next().ok_or("the second")?.merged.expect_err("a held part");
+    let refused = attempts
+        .next()
+        .ok_or("the second")?
+        .merged
+        .expect_err("a held part");
     let refused = refused.to_string();
     assert!(
         refused.starts_with(&format!("Held while the merges ran: dev-1 holds {part}")),
@@ -1988,7 +2251,9 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
     };
     desk.write_to(&another, "manager", linked)?;
     let requests = [request(false)?, request(true)?];
-    let says = format!("{OWNER} merges {part}: {another} asks {OWNER} about each merge (co task merges)");
+    let says = format!(
+        "{OWNER} merges {part}: {another} asks {OWNER} about each merge (co task merges)"
+    );
     let mut co = desk.co("team-lead");
     let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
     assert!(attempts.next().ok_or("the first")?.merged.is_ok());
@@ -1998,13 +2263,21 @@ fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
         word: None,
     };
     desk.write_to(&another, "manager", asks)?;
-    let second = attempts.next().ok_or("the second")?.merged.expect_err("a part");
+    let second = attempts
+        .next()
+        .ok_or("the second")?
+        .merged
+        .expect_err("a part");
     let while_ran = format!("Held while the merges ran: {says}. ");
     assert!(second.to_string().starts_with(&while_ran), "{second}");
 
     let mut co = desk.co("team-lead");
     let mut attempts = co.merge(github.merging(), &requests[1..], |_, _| ());
-    let refused = attempts.next().ok_or("the attempt")?.merged.expect_err("a part");
+    let refused = attempts
+        .next()
+        .ok_or("the attempt")?
+        .merged
+        .expect_err("a part");
     let joins = format!("{URL} joins a request of {OWNER}'s: {says}.");
     assert!(refused.to_string().contains(&joins), "{refused}");
     Ok(())
@@ -2019,7 +2292,11 @@ fn a_repo_that_allows_no_squash_its_row_asks_for_is_refused() -> Outcome {
         merge: true,
         squash: false,
     };
-    github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods;
+    github
+        .merge_state
+        .get_mut(URL)
+        .ok_or("the merge state")?
+        .methods = methods;
     let why = Merge {
         desk: &desk,
         github: &github,

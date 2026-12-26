@@ -1,23 +1,43 @@
 //! Dated reminders for the owner, which the manager adds and marks done and the board shows; and the later looks at rows
 //! which their members add: whether what was seen working still does, or a first one once there is something to see. One log outside every task, `reminders/events.jsonl` on the tasks branch.
 
-use co_core::{At, Refusal, ReminderId, blank, pattern};
-use co_store::log::LogRow;
-use co_store::order::Subtask;
-use co_store::task::Tasks;
+use co_core::{
+    At,
+    Refusal,
+    ReminderId,
+    blank,
+    pattern,
+};
+use co_store::{
+    log::LogRow,
+    order::Subtask,
+    task::Tasks,
+};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
-use std::sync::LazyLock;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+    sync::LazyLock,
+};
 
-use crate::day::Day;
-use crate::log::{LogError, Rows, Version};
+use crate::{
+    day::Day,
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+};
 
 /// A link written into a reminder's text, as reminders written before they kept one apart carry it: "…: <url>" or
 /// "… (<url>)".
-static LINK_IN_TEXT: LazyLock<Regex> = pattern!(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$");
+static LINK_IN_TEXT: LazyLock<Regex> =
+    pattern!(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$");
 
 /// A reminder: when it is due, its short text, the link it is about, when it was added, and how often it was
 /// postponed.
@@ -216,21 +236,32 @@ impl Reminders {
     }
 
     /// The later looks at rows of `task` that were taken, each with what it found, the last first.
-    pub fn looked<'r>(&'r self, task: &'r str) -> impl Iterator<Item = (&'r Look, &'r Found)> {
+    pub fn looked<'r>(
+        &'r self,
+        task: &'r str,
+    ) -> impl Iterator<Item = (&'r Look, &'r Found)> {
         let looked = self.looked.iter().rev();
-        let looked = looked.filter_map(|(reminder, found)| Some((reminder.look.as_ref()?, found)));
+        let looked =
+            looked.filter_map(|(reminder, found)| Some((reminder.look.as_ref()?, found)));
         looked.filter(move |(look, _)| look.row.task.as_str() == task)
     }
 
     fn sorted(&self, of: impl Fn(&Reminder) -> bool) -> Vec<&Reminder> {
-        let mut due: Vec<&Reminder> = self.open.values().filter(|reminder| of(reminder)).collect();
+        let mut due: Vec<&Reminder> =
+            self.open.values().filter(|reminder| of(reminder)).collect();
         due.sort_by_key(|r| (r.due, r.id));
         due
     }
 
     /// A new reminder due on `due` about `link`, added `now`, and the line that records it; its id counts every
     /// reminder ever added, so a done one's id is never given again.
-    pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, Line), Refusal> {
+    pub fn add(
+        &self,
+        due: Day,
+        text: &str,
+        link: Option<&str>,
+        now: At,
+    ) -> Result<(Reminder, Line), Refusal> {
         Reminders::added(Reminder {
             id: ReminderId::after(self.added),
             due,
@@ -244,7 +275,13 @@ impl Reminders {
 
     /// A later look, as [`Reminders::add`] makes a reminder: `text` is what to see on `due`, and the number to compare it
     /// with.
-    pub fn add_look(&self, due: Day, text: &str, look: Look, now: At) -> Result<(Reminder, Line), Refusal> {
+    pub fn add_look(
+        &self,
+        due: Day,
+        text: &str,
+        look: Look,
+        now: At,
+    ) -> Result<(Reminder, Line), Refusal> {
         Reminders::added(Reminder {
             id: ReminderId::after(self.added),
             due,
@@ -287,7 +324,12 @@ impl Reminders {
 
     /// The open reminder `id` postponed to `due` at `now`, and the line that records it; the board counts how often
     /// it was postponed.
-    pub fn postpone(&self, id: ReminderId, due: Day, now: At) -> Result<(Reminder, Line), Refusal> {
+    pub fn postpone(
+        &self,
+        id: ReminderId,
+        due: Day,
+        now: At,
+    ) -> Result<(Reminder, Line), Refusal> {
         let mut moved = self.open(id)?.clone();
         moved.postpone(due);
         let line = Line {
@@ -299,7 +341,12 @@ impl Reminders {
 
     /// The open reminder `id`, marked done at `now`, and the line that records it. A later look ends with what it `found`,
     /// and nothing else does.
-    pub fn close(&self, id: ReminderId, found: Option<Found>, now: At) -> Result<(Reminder, Line), Refusal> {
+    pub fn close(
+        &self,
+        id: ReminderId,
+        found: Option<Found>,
+        now: At,
+    ) -> Result<(Reminder, Line), Refusal> {
         let closed = self.open(id)?.clone();
         match (&closed.look, &found) {
             (Some(look), None) => {
@@ -313,7 +360,9 @@ impl Reminders {
                     "{id} is no later look: it ends without a finding"
                 )));
             }
-            (Some(_), Some(Found::Works(said) | Found::Fails(said))) if said.trim().is_empty() => {
+            (Some(_), Some(Found::Works(said) | Found::Fails(said)))
+                if said.trim().is_empty() =>
+            {
                 return Err(Refusal::new("say what the look showed"));
             }
             _ => {}

@@ -1,14 +1,31 @@
 //! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
 
-use crate::place::SlackPlace;
-use crate::settings::{SlackGrant, SlackRight, SlackSettings, SlackStanding};
-use crate::words::ChatWords;
-use std::fmt;
-use std::sync::Arc;
+use crate::{
+    place::SlackPlace,
+    settings::{
+        SlackGrant,
+        SlackRight,
+        SlackSettings,
+        SlackStanding,
+    },
+    words::ChatWords,
+};
+use std::{
+    fmt,
+    sync::Arc,
+};
 
-use co_core::{ChatMessage, ChatPerson, PullRequestRef, TaskId};
+use co_core::{
+    ChatMessage,
+    ChatPerson,
+    PullRequestRef,
+    TaskId,
+};
 use co_reader::Shelf;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Somebody who wants something of the team, with what decides whether they may.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,8 +185,12 @@ impl TaskNewsKind {
     /// hears all the same.
     pub fn waits_for_release(&self) -> bool {
         match self {
-            TaskNewsKind::RequestOpened { .. } | TaskNewsKind::RequestMerged { .. } | TaskNewsKind::Says { .. } => true,
-            TaskNewsKind::Opened { .. } | TaskNewsKind::Done | TaskNewsKind::Dropped => false,
+            TaskNewsKind::RequestOpened { .. }
+            | TaskNewsKind::RequestMerged { .. }
+            | TaskNewsKind::Says { .. } => true,
+            TaskNewsKind::Opened { .. } | TaskNewsKind::Done | TaskNewsKind::Dropped => {
+                false
+            }
         }
     }
 }

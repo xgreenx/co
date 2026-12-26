@@ -1,15 +1,27 @@
 //! What the daemon itself costs, its memory and its processor time, against the bars the company sets.
 
-use std::fmt;
-use std::io;
-use std::process;
-use std::time::Duration;
+use std::{
+    fmt,
+    io,
+    process,
+    time::Duration,
+};
 
-use co_core::{Clock as _, Home, SystemClock};
+use co_core::{
+    Clock as _,
+    Home,
+    SystemClock,
+};
 use co_sys::Process;
-use jiff::{SignedDuration, Timestamp};
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
 use crate::costs::Hours;
 
@@ -51,7 +63,9 @@ pub enum NoBars {
     #[error("a daemon's bar of {0} MB has to be over 0")]
     Memory(f64),
     /// No bar of the work.
-    #[error("a daemon's bar of `thousand_commands`, as \"25s\", has to be there and over 0")]
+    #[error(
+        "a daemon's bar of `thousand_commands`, as \"25s\", has to be there and over 0"
+    )]
     Work,
 }
 
@@ -72,7 +86,10 @@ impl TryFrom<Bars> for DaemonCost {
             (None, Some(_)) => None,
             _ => return Err(NoBars::Work),
         };
-        Ok(DaemonCost { mb, thousand_commands })
+        Ok(DaemonCost {
+            mb,
+            thousand_commands,
+        })
     }
 }
 
@@ -116,7 +133,9 @@ pub struct OwnCosts {
 impl OwnCosts {
     /// Those of the daemon that keeps its hours under `home`.
     pub fn of(home: &Home) -> OwnCosts {
-        OwnCosts { hours: Hours::of(home) }
+        OwnCosts {
+            hours: Hours::of(home),
+        }
     }
 
     fn process() -> Process {
@@ -124,7 +143,9 @@ impl OwnCosts {
     }
 
     fn read<T>(what: &str, found: Option<T>) -> io::Result<T> {
-        found.ok_or_else(|| io::Error::other(format!("the system does not tell this process's {what}")))
+        found.ok_or_else(|| {
+            io::Error::other(format!("the system does not tell this process's {what}"))
+        })
     }
 }
 
@@ -195,7 +216,12 @@ impl DaemonCost {
     /// Judges the daemon by `costs` at `now`, after `last`: its memory, and its work in the hours that began since
     /// that was judged, or since its start. Too few commands since then leave the bar of its work as it was, and count at
     /// the next look too.
-    pub(crate) fn judged(self, costs: &dyn Costs, last: Option<Judged>, now: Timestamp) -> io::Result<Looked> {
+    pub(crate) fn judged(
+        self,
+        costs: &dyn Costs,
+        last: Option<Judged>,
+        now: Timestamp,
+    ) -> io::Result<Looked> {
         let started = costs.started()?;
         let up = Duration::try_from(now.duration_since(started)).unwrap_or_default();
         if let Some(left) = SETTLED.checked_sub(up).filter(|left| !left.is_zero()) {
@@ -230,10 +256,17 @@ impl DaemonCost {
             }
         }
         let told = |over: bool| -> String {
-            let new = bars.iter().filter(|bar| bar.over == over && bar.was_over != over);
-            new.map(|bar| bar.text.as_str()).collect::<Vec<_>>().join("; ")
+            let new = bars
+                .iter()
+                .filter(|bar| bar.over == over && bar.was_over != over);
+            new.map(|bar| bar.text.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
         };
-        let said = [("over its bar", told(true)), ("within its bar again", told(false))];
+        let said = [
+            ("over its bar", told(true)),
+            ("within its bar again", told(false)),
+        ];
         let said: Vec<String> = said
             .iter()
             .filter(|(_, bars)| !bars.is_empty())

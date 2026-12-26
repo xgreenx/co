@@ -1,19 +1,53 @@
 //! What an answer to somebody outside the team may draw on: listed files at one commit, pull requests and pages. What
 //! is not listed does not exist for its look-ups, and none of them asks the network.
 
-use std::fmt::{Display, Write as _};
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    fmt::{
+        Display,
+        Write as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+    time::Duration,
+};
 
-use crate::source::{SlackLevel, SlackSource};
-use co_core::{Approvals, At, Command, CommandRunner, Env, OneLine as _, PrState, PullRequestRef, Sha, pattern};
+use crate::source::{
+    SlackLevel,
+    SlackSource,
+};
+use co_core::{
+    Approvals,
+    At,
+    Command,
+    CommandRunner,
+    Env,
+    OneLine as _,
+    PrState,
+    PullRequestRef,
+    Sha,
+    pattern,
+};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::leaving::Proof;
-use crate::look::{ANSWER, FOUND, LINES, Lines, LookError, World};
-use crate::server::Looks;
+use crate::{
+    leaving::Proof,
+    look::{
+        ANSWER,
+        FOUND,
+        LINES,
+        Lines,
+        LookError,
+        World,
+    },
+    server::Looks,
+};
 
 /// Each look-up's name, description and arguments, as a tool list holds them.
 const LOOKS: &str = include_str!("sources.json");
@@ -111,12 +145,19 @@ impl Shelf {
             .cloned()
             .collect();
         let told = |request: &&Request| {
-            let of = |files: &Files| files.source.requests && files.source.repository == request.link.repo;
+            let of = |files: &Files| {
+                files.source.requests && files.source.repository == request.link.repo
+            };
             files.iter().any(of)
         };
         Shelf {
             requests: self.requests.iter().filter(told).cloned().collect(),
-            pages: self.pages.iter().filter(|page| page.level <= level).cloned().collect(),
+            pages: self
+                .pages
+                .iter()
+                .filter(|page| page.level <= level)
+                .cloned()
+                .collect(),
             files,
         }
     }
@@ -124,7 +165,8 @@ impl Shelf {
     fn of(&self, repository: &str) -> impl Iterator<Item = &Files> {
         self.files.iter().filter(move |files| {
             let repo = &files.source.repository;
-            repo.as_str().eq_ignore_ascii_case(repository) || repo.name().eq_ignore_ascii_case(repository)
+            repo.as_str().eq_ignore_ascii_case(repository)
+                || repo.name().eq_ignore_ascii_case(repository)
         })
     }
 
@@ -157,7 +199,9 @@ impl Shelf {
     }
 
     fn file(&self, repository: &str, path: &str, line: usize) -> Option<Proof> {
-        let files = self.of(repository).find(|files| files.source.holds(Path::new(path)))?;
+        let files = self
+            .of(repository)
+            .find(|files| files.source.holds(Path::new(path)))?;
         Some(Proof::File {
             repo: files.source.repository.clone(),
             at: files.commit.clone(),
@@ -231,7 +275,8 @@ impl Looks for ShelfLooks<'_> {
     }
 
     fn called(&self, params: &str) -> Result<String, LookError> {
-        let call = serde_json::from_str(params).map_err(|e| LookError::refused(e.to_string()))?;
+        let call = serde_json::from_str(params)
+            .map_err(|e| LookError::refused(e.to_string()))?;
         let text = match call {
             Call::Search(search) => self.search(&search),
             Call::Read(read) => self.read(&read),
@@ -244,8 +289,14 @@ impl Looks for ShelfLooks<'_> {
 
 impl ShelfLooks<'_> {
     /// `lines`, each behind its number, under a head of its `kind` and `name`.
-    fn numbered(kind: &str, name: &str, lines: impl Iterator<Item = (usize, impl Display)>, most: usize) -> String {
-        let shown = Lines(lines.map(|(number, line)| format!("{number}: {line}"))).cut("lines", most);
+    fn numbered(
+        kind: &str,
+        name: &str,
+        lines: impl Iterator<Item = (usize, impl Display)>,
+        most: usize,
+    ) -> String {
+        let shown = Lines(lines.map(|(number, line)| format!("{number}: {line}")))
+            .cut("lines", most);
         match name {
             "" => format!("{kind}\n{shown}"),
             name => format!("{kind} {name}\n{shown}"),
@@ -253,12 +304,25 @@ impl ShelfLooks<'_> {
     }
 
     /// What git prints of `files`; `fine` are the exit codes of an answer.
-    fn git(&self, files: &Files, args: &[&str], fine: &[i32]) -> Result<String, LookError> {
-        let program = [self.git.display().to_string(), "--literal-pathspecs".to_owned()];
+    fn git(
+        &self,
+        files: &Files,
+        args: &[&str],
+        fine: &[i32],
+    ) -> Result<String, LookError> {
+        let program = [
+            self.git.display().to_string(),
+            "--literal-pathspecs".to_owned(),
+        ];
         let folder = ["--git-dir".to_owned(), files.git_dir.display().to_string()];
         let settings = ["-c", "core.quotePath=false"].map(str::to_owned);
         let args = args.iter().map(|word| (*word).to_owned());
-        let argv: Vec<String> = program.into_iter().chain(folder).chain(settings).chain(args).collect();
+        let argv: Vec<String> = program
+            .into_iter()
+            .chain(folder)
+            .chain(settings)
+            .chain(args)
+            .collect();
         // A session hands its key to every program it starts; git is told none of it.
         let mut env = self.env.clone();
         env.0.retain(|name, _| name == "PATH" || name == "LANG");
@@ -305,11 +369,16 @@ impl ShelfLooks<'_> {
                 "--",
             ];
             // An open path of `.` is the whole commit, which git takes without a path.
-            args.extend(open.iter().map(String::as_str).filter(|open| !open.is_empty()));
+            args.extend(
+                open.iter()
+                    .map(String::as_str)
+                    .filter(|open| !open.is_empty()),
+            );
             let found = self.git(files, &args, &[0, 1])?;
             let repo = &files.source.repository;
             hits.extend(found.lines().filter_map(|line| {
-                let mut parts = line.strip_prefix(commit)?.strip_prefix(':')?.splitn(3, ':');
+                let mut parts =
+                    line.strip_prefix(commit)?.strip_prefix(':')?.splitn(3, ':');
                 let (path, line, text) = (parts.next()?, parts.next()?, parts.next()?);
                 let line: usize = line.parse().ok()?;
                 Some(format!("{repo} {path}:{line}: {}", text.trim()))
@@ -342,7 +411,8 @@ impl ShelfLooks<'_> {
                     let text = self.git(files, &["cat-file", "blob", &object], &[0])?;
                     let start = read.start.unwrap_or(1).max(1);
                     let lines = (1..).zip(text.lines()).skip(start - 1).take(LINES);
-                    let mut shown = Self::numbered(FILE, &format!("{repo} {path}"), lines, ANSWER);
+                    let mut shown =
+                        Self::numbered(FILE, &format!("{repo} {path}"), lines, ANSWER);
                     _ = write!(shown, "({} lines in all)", text.lines().count());
                     Ok(shown)
                 }
@@ -351,7 +421,10 @@ impl ShelfLooks<'_> {
         }
         match open.is_empty() {
             true => Ok(NONE.to_owned()),
-            false => Ok(format!("{FOLDER}\n{}", Lines(open.iter()).cut("entries", ANSWER))),
+            false => Ok(format!(
+                "{FOLDER}\n{}",
+                Lines(open.iter()).cut("entries", ANSWER)
+            )),
         }
     }
 
@@ -365,14 +438,21 @@ impl ShelfLooks<'_> {
     }
 
     fn pulls(&self, pulls: &Pulls) -> String {
-        let words: Vec<String> = pulls.words.split_whitespace().map(str::to_lowercase).collect();
+        let words: Vec<String> = pulls
+            .words
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
         let held = |request: &&Request| {
             let text = format!("{} {}", request.link.repo, request.title).to_lowercase();
             words.iter().all(|word| text.contains(word))
         };
         let lines = self.shelf.requests.iter().filter(held).map(|request| {
             let title = request.title.one_line();
-            format!("{} ({} since {}) {title}", request.link, request.state, request.since)
+            format!(
+                "{} ({} since {}) {title}",
+                request.link, request.state, request.since
+            )
         });
         Self::numbered(REQUESTS, "", (1..).zip(lines), ANSWER)
     }
@@ -383,7 +463,9 @@ impl ShelfLooks<'_> {
             .iter()
             .find(|page| page.name.eq_ignore_ascii_case(named.name.trim()))
         {
-            Some(page) => Self::numbered(PAGE, &page.name, (1..).zip(page.text.lines()), ANSWER),
+            Some(page) => {
+                Self::numbered(PAGE, &page.name, (1..).zip(page.text.lines()), ANSWER)
+            }
             None => NONE.to_owned(),
         }
     }

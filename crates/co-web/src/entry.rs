@@ -1,13 +1,31 @@
 //! Who gets in at the owner's page: it is asked as its owner, a stranger and the open internet would ask, without a
 //! cookie, so the owner gets the door and none of the data.
 
-use std::fmt;
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::net::UnixStream;
-use std::time::{Duration, Instant};
+use std::{
+    fmt,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::net::UnixStream,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Command, CommandRunner, Deadline as _, Env, Way};
-use co_shown::{ProxyHeaders, Site};
+use co_core::{
+    Command,
+    CommandRunner,
+    Deadline as _,
+    Env,
+    Way,
+};
+use co_shown::{
+    ProxyHeaders,
+    Site,
+};
 
 use crate::served::PageSocket;
 
@@ -32,7 +50,8 @@ struct Entry {
 
 impl Entry {
     fn of(who: &'static str, wanted: u16, headers: &[(&str, &str)]) -> Entry {
-        let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
+        let owned =
+            |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
         Entry {
             who,
             wanted,
@@ -56,7 +75,9 @@ impl Entry {
             Way::Inside => Entry::inside(site, proxy).into(),
             Way::Internet => {
                 let hosts = site.hosts();
-                let host = hosts.at(way).map(|host| Entry::over_the_internet(host, site, proxy));
+                let host = hosts
+                    .at(way)
+                    .map(|host| Entry::over_the_internet(host, site, proxy));
                 host.map(Vec::from).unwrap_or_default()
             }
         }
@@ -85,12 +106,17 @@ impl Entry {
 
     /// What it could hand on from the owner's own network.
     fn inside(site: &Site, proxy: &ProxyHeaders) -> [Entry; 6] {
-        let (asked, login) = ((&*proxy.asked, &*site.host), (&*proxy.login, &*site.owner));
+        let (asked, login) =
+            ((&*proxy.asked, &*site.host), (&*proxy.login, &*site.owner));
         [
             Entry::of("the owner", IN, &[asked, login]),
             Entry {
                 path: DATA,
-                ..Entry::of("the owner's data, for a browser not let in", REFUSED, &[asked, login])
+                ..Entry::of(
+                    "the owner's data, for a browser not let in",
+                    REFUSED,
+                    &[asked, login],
+                )
             },
             Entry::of("a request without a login", REFUSED, &[asked]),
             Entry::of("another login", REFUSED, &[asked, (&proxy.login, STRANGER)]),
@@ -111,8 +137,16 @@ impl Entry {
     fn at_the_address(proxy: &ProxyHeaders) -> [Entry; 4] {
         [
             Entry::of("the owner, through the proxy", IN, &[]),
-            Entry::of("the owner, who wrote another login", IN, &[(&proxy.login, STRANGER)]),
-            Entry::of("the owner, who wrote another address", IN, &[(&proxy.asked, STRANGER)]),
+            Entry::of(
+                "the owner, who wrote another login",
+                IN,
+                &[(&proxy.login, STRANGER)],
+            ),
+            Entry::of(
+                "the owner, who wrote another address",
+                IN,
+                &[(&proxy.asked, STRANGER)],
+            ),
             Entry::of(
                 "the owner, who wrote the internet's mark",
                 IN,
@@ -123,9 +157,15 @@ impl Entry {
 
     /// Its headers, a line each, with a `Host` where it names none.
     fn lines(&self) -> String {
-        let own = self.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("host"));
+        let own = self
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("host"));
         let host = if own { "" } else { "Host: localhost\r\n" };
-        let lines = self.headers.iter().map(|(name, value)| format!("{name}: {value}\r\n"));
+        let lines = self
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"));
         lines.fold(host.to_owned(), |all, line| all + &line)
     }
 }
@@ -161,7 +201,9 @@ impl PageSocket {
     /// What each who could come by `proxy` to `site` gets here, at the socket of `way`.
     pub fn entries(&self, way: Way, site: &Site, proxy: &ProxyHeaders) -> Vec<Tried> {
         let entries = Entry::by(way, site, proxy);
-        let tried = |entry: &Entry| entry.tried(self.status(entry).map_err(|error| error.to_string()));
+        let tried = |entry: &Entry| {
+            entry.tried(self.status(entry).map_err(|error| error.to_string()))
+        };
         entries.iter().map(tried).collect()
     }
 
@@ -171,19 +213,28 @@ impl PageSocket {
         let until = Instant::now() + DEADLINE;
         stream.set_write_timeout(Some(DEADLINE))?;
         let (path, headers) = (entry.path, entry.lines());
-        write!(stream, "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n")?;
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n"
+        )?;
         // The first line has the status, and all of it has to come before the deadline.
         let (mut answer, mut part) = (Vec::new(), [0; MOST]);
         while answer.len() < MOST && !answer.contains(&b'\n') {
-            stream.set_read_timeout(Some(until.left().ok_or(io::ErrorKind::TimedOut)?))?;
+            stream
+                .set_read_timeout(Some(until.left().ok_or(io::ErrorKind::TimedOut)?))?;
             match stream.read(&mut part)? {
                 0 => break,
                 read => answer.extend(part.iter().take(read)),
             }
         }
         let answer = String::from_utf8_lossy(&answer);
-        let status = answer.split(' ').nth(1).and_then(|status| status.parse().ok());
-        status.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "it is no answer of a page"))
+        let status = answer
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok());
+        status.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "it is no answer of a page")
+        })
     }
 }
 
@@ -201,7 +252,10 @@ impl PageAddress<'_> {
     /// What the owner gets there, whatever a program of theirs writes into the proxy's headers.
     pub fn entries(&self) -> Vec<Tried> {
         let entries = Entry::at_the_address(self.proxy);
-        entries.iter().map(|entry| entry.tried(self.status(entry))).collect()
+        entries
+            .iter()
+            .map(|entry| entry.tried(self.status(entry)))
+            .collect()
     }
 
     /// The status that `entry` gets.
@@ -225,15 +279,21 @@ impl PageAddress<'_> {
             "--write-out",
             "%{http_code}",
         ];
-        let headers = entry
-            .headers
-            .iter()
-            .flat_map(|(name, value)| ["--header".to_owned(), format!("{name}: {value}")]);
-        let argv = curl.into_iter().map(str::to_owned).chain(headers).chain([url]);
+        let headers = entry.headers.iter().flat_map(|(name, value)| {
+            ["--header".to_owned(), format!("{name}: {value}")]
+        });
+        let argv = curl
+            .into_iter()
+            .map(str::to_owned)
+            .chain(headers)
+            .chain([url]);
         let command = Command::new(argv, DEADLINE + SLACK).env(Env::default());
         let done = self.runner.run(&command).and_then(|done| done.checked());
         let done = done.map_err(|error| error.to_string())?;
         let status = String::from_utf8_lossy(&done.stdout);
-        status.trim().parse().map_err(|_| format!("curl said {status:?}"))
+        status
+            .trim()
+            .parse()
+            .map_err(|_| format!("curl said {status:?}"))
     }
 }

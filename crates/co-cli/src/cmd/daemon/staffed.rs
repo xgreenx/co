@@ -1,19 +1,33 @@
 //! The members the safeguard stops duty reads: each standing member and manager by name, in its current Claude
 //! session as the hearing finds it, and the open rows each owns in the open tasks' plans.
 
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::{Build, Home, MANAGER, SessionRecords};
+use co_core::{
+    Build,
+    Home,
+    MANAGER,
+    SessionRecords,
+};
 use co_messages::members::KeptStaff;
 use co_session::transcript::Transcript;
 use co_staff::servers::WakeServers;
-use co_store::Plan;
-use co_store::store::ReadStore;
-use co_watch::ring::RingState;
-use co_watch::safeguards::{Row, Staffed};
-use co_watch::toolless::Given;
+use co_store::{
+    Plan,
+    store::ReadStore,
+};
+use co_watch::{
+    ring::RingState,
+    safeguards::{
+        Row,
+        Staffed,
+    },
+    toolless::Given,
+};
 
 use crate::cmd::counted::Counted;
 
@@ -47,7 +61,9 @@ impl Staffed for StoreStaffed {
         let members = match self.staff.members() {
             Ok(members) => members,
             Err(why) => {
-                tracing::warn!("co daemon: safeguard stops are not read: the store does not read: {why}");
+                tracing::warn!(
+                    "co daemon: safeguard stops are not read: the store does not read: {why}"
+                );
                 return Vec::new();
             }
         };

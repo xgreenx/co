@@ -1,15 +1,26 @@
 //! The commands a Bash line runs, each a program and its arguments. It reads words, not a whole shell: quotes, escapes,
 //! comments and heredoc bodies are honoured, and a command inside a quoted substitution is not seen.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::iter;
-use std::mem;
-use std::ptr;
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+        HashSet,
+        VecDeque,
+    },
+    iter,
+    mem,
+    ptr,
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use co_shlex::Lexer;
-use regex::{Captures, Match, Regex};
+use regex::{
+    Captures,
+    Match,
+    Regex,
+};
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
@@ -28,7 +39,8 @@ const QUOTED: [(char, char); 5] = [
 const JOINS: char = '\u{F8FA}';
 /// The words that can stand before a command's program.
 const BEFORE: [&str; 13] = [
-    "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup", "command", "exec",
+    "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup",
+    "command", "exec",
 ];
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
@@ -49,15 +61,18 @@ static ASSIGNED: LazyLock<Regex> = pattern!(
 );
 /// A variable read, as `$NAME`, `${NAME}`, `${=NAME}`, or words of a list, as `${NAME[@]}` or `${NAME[1]}`: any reads
 /// as all, except `${=NAME}`, which reads a scalar alone when the line does not name `IFS`.
-static VARIABLE: LazyLock<Regex> = pattern!(r"\$(?:\{=(\w+)\}|\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?)");
+static VARIABLE: LazyLock<Regex> =
+    pattern!(r"\$(?:\{=(\w+)\}|\{?(\w+)(?:\[(?:@|\*|-?\d+)\]\})?\}?)");
 /// A `for` over words, with its name and the words.
 static LOOP: LazyLock<Regex> = pattern!(r"\bfor[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+)");
 /// A word of a loop that the line holds itself: plain or quoted, with the names of variables in it but
 /// between single quotes.
-static WORD: LazyLock<Regex> =
-    pattern!(r#"(?:'[^'$`\\*?,{}\n]+'|"(?:[^"$`\\*?,{}\n]|\$\w|\$\{\w+\})+"|[\w./~+@:=-]|\$\w|\$\{\w+\})+"#);
+static WORD: LazyLock<Regex> = pattern!(
+    r#"(?:'[^'$`\\*?,{}\n]+'|"(?:[^"$`\\*?,{}\n]|\$\w|\$\{\w+\})+"|[\w./~+@:=-]|\$\w|\$\{\w+\})+"#
+);
 /// Plain words that an `echo` prints into the line.
-static ECHOED: LazyLock<Regex> = pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
+static ECHOED: LazyLock<Regex> =
+    pattern!(r#"\$\(\s*echo\s+([^-\s()`$\\;|&<>"'*?\[{][^()`$\\;|&<>"'*?\[{\n]*)\)"#);
 /// All words of a list in quotes, each a word of its own there.
 static LISTED: LazyLock<Regex> = pattern!(r#""(\$\{\w+\[@\]\})""#);
 
@@ -176,12 +191,18 @@ impl Filler {
     }
 
     /// `text` with each variable `values` holds in place; none where that is longer than `self.left`, which it takes from.
-    fn filled_whole(&mut self, text: &str, values: &HashMap<String, Held>) -> Option<String> {
+    fn filled_whole(
+        &mut self,
+        text: &str,
+        values: &HashMap<String, Held>,
+    ) -> Option<String> {
         let held = VARIABLE.captures_iter(text).filter_map(|found| {
             let (name, kind) = Ran::variable(&found)?;
             values.get(name)?.read(kind, self.word_split)
         });
-        self.left = self.left.checked_sub(text.len() + held.map(str::len).sum::<usize>())?;
+        self.left = self
+            .left
+            .checked_sub(text.len() + held.map(str::len).sum::<usize>())?;
         let mut fresh = Filler {
             word_split: self.word_split,
             left: FILLED,
@@ -235,7 +256,8 @@ impl Held {
             (Held::Scalar(text), ReadKind::Plain, _) => Some(text),
             (Held::Scalar(text), ReadKind::Split, WordSplit::Expand) => Some(text),
             (Held::List(text), ReadKind::Plain, _) => Some(text),
-            (Held::Scalar(_), ReadKind::Split, WordSplit::Keep) | (Held::List(_), ReadKind::Split, _) => None,
+            (Held::Scalar(_), ReadKind::Split, WordSplit::Keep)
+            | (Held::List(_), ReadKind::Split, _) => None,
         }
     }
 
@@ -258,14 +280,16 @@ impl Ran {
         let mut words = Lexer::punctuated(&script, BETWEEN, " \t\r")
             .map_while(Result::ok)
             .peekable();
-        let between = |word: &String| !word.is_empty() && word.chars().all(|c| BETWEEN.contains(c));
+        let between =
+            |word: &String| !word.is_empty() && word.chars().all(|c| BETWEEN.contains(c));
         // Each command, whether a bracket opens behind it, and what it does with the next.
         let mut read: Vec<(Vec<String>, bool, Then)> = Vec::new();
         // The command that each open bracket stands among the words of, if any.
         let mut open = Vec::new();
         let mut around = None;
         while words.peek().is_some() {
-            let mut command: Vec<String> = iter::from_fn(|| words.next_if(|word| !between(word))).collect();
+            let mut command: Vec<String> =
+                iter::from_fn(|| words.next_if(|word| !between(word))).collect();
             let operators: String = iter::from_fn(|| words.next_if(between)).collect();
             let joined = command.first().is_some_and(|word| word.starts_with(JOINS));
             if joined {
@@ -295,7 +319,10 @@ impl Ran {
                 match operator {
                     '(' => {
                         let last = read[at].0.last().filter(|_| place == 0);
-                        open.push(last.is_some_and(|word| word.ends_with(['$', '<'])).then_some(at));
+                        open.push(
+                            last.is_some_and(|word| word.ends_with(['$', '<']))
+                                .then_some(at),
+                        );
                     }
                     ')' => around = open.pop().flatten(),
                     _ => {}
@@ -377,12 +404,18 @@ impl Ran {
                 set.push(Ran::unquoted(word));
             }
             run_by_another |= RUNNERS.contains(&word.as_str());
-            let option = word.starts_with('-') || word.bytes().all(|b| b.is_ascii_digit());
-            BEFORE.contains(&word.as_str()) || RUNNERS.contains(&word.as_str()) || sets || run_by_another && option
+            let option =
+                word.starts_with('-') || word.bytes().all(|b| b.is_ascii_digit());
+            BEFORE.contains(&word.as_str())
+                || RUNNERS.contains(&word.as_str())
+                || sets
+                || run_by_another && option
         });
         // A file can stand right on the program's name, as in `sort<notes`.
         let word = words.next();
-        let leads = word.zip(first).is_some_and(|(word, first)| ptr::eq(word, first));
+        let leads = word
+            .zip(first)
+            .is_some_and(|(word, first)| ptr::eq(word, first));
         let program = word.and_then(|word| word.split(OPENERS).next());
         let program = program.map(Ran::unquoted).unwrap_or_default();
         if program.is_empty() && into.is_empty() && from.is_empty() {
@@ -404,7 +437,9 @@ impl Ran {
     /// The files that stand after `sign` in `words`: each the rest of a word after it, or the next word.
     fn redirected(words: &[String], sign: char) -> Vec<String> {
         let after = |(at, word): (usize, &String)| {
-            let (_, file) = word.rsplit_once(sign).filter(|_| !word.contains(char::is_whitespace))?;
+            let (_, file) = word
+                .rsplit_once(sign)
+                .filter(|_| !word.contains(char::is_whitespace))?;
             if file.is_empty() {
                 words.get(at + 1).cloned()
             } else {
@@ -430,7 +465,11 @@ impl Ran {
     /// and `mv`.
     pub fn written(&self) -> Vec<&str> {
         let into = self.into.iter().map(String::as_str);
-        let named = self.args.iter().map(String::as_str).filter(|arg| !arg.starts_with('-'));
+        let named = self
+            .args
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| !arg.starts_with('-'));
         match self.program.as_str() {
             "tee" => into.chain(named).collect(),
             "cp" | "mv" => {
@@ -453,7 +492,8 @@ impl Ran {
     /// The same, where a variable that holds a list or what a command prints stays as it stands.
     pub fn with_known_variables(line: &str, home: &str) -> String {
         Ran::with(line, home, |value| {
-            let known = !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
+            let known =
+                !value.starts_with('(') && !value.contains("$(") && !value.contains('`');
             known.then(|| Held::Scalar(Ran::bare(value)))
         })
     }
@@ -467,10 +507,14 @@ impl Ran {
     /// words of a list stand without the quotes round them all, and what an `echo` prints into the line stands there.
     pub fn unfed(line: &str) -> String {
         let script = Ran::without_heredocs(line);
-        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| found[0].replacen("<<", " ", 1));
+        let script = HEREDOC.replace_all(&script, |found: &Captures<'_>| {
+            found[0].replacen("<<", " ", 1)
+        });
         let script = LISTED.replace_all(&script, "$1");
         ECHOED
-            .replace_all(&script, |found: &Captures<'_>| found[1].trim_end().to_owned())
+            .replace_all(&script, |found: &Captures<'_>| {
+                found[1].trim_end().to_owned()
+            })
             .into_owned()
     }
 
@@ -478,7 +522,8 @@ impl Ran {
     fn with(line: &str, home: &str, read: impl Fn(&str) -> Option<Held>) -> String {
         let script = Ran::unfed(line);
         let mut filler = Filler::of(line, &script);
-        let mut values = HashMap::from([("HOME".to_owned(), Held::Scalar(home.to_owned()))]);
+        let mut values =
+            HashMap::from([("HOME".to_owned(), Held::Scalar(home.to_owned()))]);
         let mut whole = String::new();
         let mut from = 0;
         while let Some((name, value, end)) = Ran::set_after(&script, from) {
@@ -513,7 +558,13 @@ impl Ran {
     pub fn with_loops(line: &str) -> Option<String> {
         let loops: Vec<(&str, &str, usize)> = LOOP
             .captures_iter(line)
-            .filter_map(|found| Some((found.get(1)?.as_str(), found.get(2)?.as_str(), found.get(0)?.end())))
+            .filter_map(|found| {
+                Some((
+                    found.get(1)?.as_str(),
+                    found.get(2)?.as_str(),
+                    found.get(0)?.end(),
+                ))
+            })
             .collect();
         let mut left = FILLED;
         let mut read = false;
@@ -526,9 +577,13 @@ impl Ran {
             let Some((read_name, _)) = Ran::variable(name) else {
                 return name[0].to_owned();
             };
-            let around = loops.iter().rfind(|(set, _, end)| *set == read_name && *end <= at);
+            let around = loops
+                .iter()
+                .rfind(|(set, _, end)| *set == read_name && *end <= at);
             let known = |words: &str| WORD.replace_all(words, "").trim().is_empty();
-            let Some((_, words, _)) = around.filter(|(_, words, _)| words.len() <= left && known(words)) else {
+            let Some((_, words, _)) =
+                around.filter(|(_, words, _)| words.len() <= left && known(words))
+            else {
                 return name[0].to_owned();
             };
             read = true;
@@ -670,8 +725,12 @@ pub struct Heredoc {
 impl Heredoc {
     /// Whether the shell runs what `$(…)` and backticks hold in its text: its end word stands without quotes.
     pub fn runs_inner(&self) -> bool {
-        let operator = self.line[self.at..].split_once("<<").map_or("", |(_, end)| end);
-        !operator.trim_start_matches(['-', ' ', '\t']).starts_with(['"', '\''])
+        let operator = self.line[self.at..]
+            .split_once("<<")
+            .map_or("", |(_, end)| end);
+        !operator
+            .trim_start_matches(['-', ' ', '\t'])
+            .starts_with(['"', '\''])
     }
 
     /// The commands that read it: the one it is opened on, and those its pipe leads to.
@@ -725,7 +784,9 @@ impl Quotes {
                 _ if comment => {}
                 _ if escaped => escaped = false,
                 (None | Some('"' | '$'), '\\') => escaped = true,
-                (None, '#') => comment = before.is_whitespace() || BETWEEN.contains(before),
+                (None, '#') => {
+                    comment = before.is_whitespace() || BETWEEN.contains(before)
+                }
                 (None, '\'') if before == '$' => self.open.push('$'),
                 (None, '\'' | '"' | '(') => self.open.push(c),
                 (Some('"'), '(') if before == '$' => self.open.push(c),
@@ -733,12 +794,17 @@ impl Quotes {
                 (Some(open), _) if open == c => _ = self.open.pop(),
                 _ => {}
             }
-            while brackets.last().is_some_and(|(open, _)| *open > self.open.len()) {
+            while brackets
+                .last()
+                .is_some_and(|(open, _)| *open > self.open.len())
+            {
                 brackets.pop();
             }
             if c == '('
                 && self.open.last() == Some(&c)
-                && brackets.last().is_none_or(|(open, _)| *open < self.open.len())
+                && brackets
+                    .last()
+                    .is_none_or(|(open, _)| *open < self.open.len())
             {
                 brackets.push((self.open.len(), read.len()));
             }
@@ -782,7 +848,9 @@ impl From<&str> for Script {
                     heredoc.body.push('\n');
                     continue;
                 }
-                script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
+                script
+                    .heredocs
+                    .extend(open.pop_front().map(|(_, heredoc)| heredoc));
                 continue;
             }
             if before.is_empty() && text.trim_start().starts_with('#') {
@@ -798,7 +866,8 @@ impl From<&str> for Script {
                 .filter_map(|found| Some((found.get(1)?.start(), found[2].to_owned())));
             let operators = operators.collect::<Vec<_>>();
             // One that stands before it, or waits for its text, belongs to the command around.
-            let apart = open.is_empty() && operators.first().is_none_or(|(at, _)| *at >= from);
+            let apart =
+                open.is_empty() && operators.first().is_none_or(|(at, _)| *at >= from);
             let from = if apart { from } else { 0 };
             if from > 0 {
                 before.clear();
@@ -820,7 +889,9 @@ impl From<&str> for Script {
                 continue;
             }
             let ended = script.heredocs.iter_mut().rev();
-            for heredoc in ended.take_while(|heredoc| heredoc.line.trim_end().ends_with('|')) {
+            for heredoc in
+                ended.take_while(|heredoc| heredoc.line.trim_end().ends_with('|'))
+            {
                 heredoc.line = format!("{} {before}", heredoc.line);
             }
             for (_, heredoc) in &mut open {
@@ -833,7 +904,9 @@ impl From<&str> for Script {
             heredoc.line.clone_from(&before);
         }
         script.unended = !open.is_empty();
-        script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));
+        script
+            .heredocs
+            .extend(open.into_iter().map(|(_, heredoc)| heredoc));
         script
     }
 }

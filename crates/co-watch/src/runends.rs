@@ -6,23 +6,58 @@
 //! wakes the member, but for passed runs while another run of its own is not over: that one's end wakes it. A team lead
 //! hears once of a compiler's cache on the slow cores.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, Refusal, TEAM_LEAD};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_run::{End, Entry, Lane, Runs, Seen, State};
+use co_core::{
+    At,
+    Refusal,
+    TEAM_LEAD,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
+    },
+};
+use co_run::{
+    End,
+    Entry,
+    Lane,
+    Runs,
+    Seen,
+    State,
+};
 use co_sys::Load;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, STORE_REST, Tell};
-use crate::listed::FirstFew;
-use crate::runwatch::JobLog;
+use crate::{
+    duty::{
+        Duty,
+        STORE_REST,
+        Tell,
+    },
+    listed::FirstFew,
+    runwatch::JobLog,
+};
 
 /// How long after a pass the next one looks for a run whose process died, which changes no file.
 const EVERY: Duration = Duration::from_secs(300);
@@ -85,7 +120,9 @@ struct Said {
 impl RunEnds {
     /// What the output of a run that passed, failed or fell silent says; nothing of any other, or where it does not read.
     fn said(&self, seen: &Seen) -> Said {
-        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) = &seen.state else {
+        let State::Ended(end @ (End::Passed | End::Failed(_) | End::Silent(_))) =
+            &seen.state
+        else {
             return Said::default();
         };
         let id = seen.entry.id;
@@ -180,15 +217,25 @@ impl RunEnds {
     /// How long `seen` has gone here by `now` at the class and with the jobs it was meant for; none before that is long.
     fn goes_on(seen: &Seen, now: Timestamp) -> Option<SignedDuration> {
         let entry = &seen.entry;
-        let here = entry.what.lane != Lane::Away && !entry.quiet && !entry.what.command.is_empty();
-        let started = entry.started.filter(|_| here && matches!(seen.state, State::Running))?;
+        let here = entry.what.lane != Lane::Away
+            && !entry.quiet
+            && !entry.what.command.is_empty();
+        let started = entry
+            .started
+            .filter(|_| here && matches!(seen.state, State::Running))?;
         let had = now.duration_since(Timestamp::from(started));
         (had >= SLOW_FROM).then_some(had)
     }
 
     /// What the owner of each run reads that takes [`SLOW_TIMES`] its usual time by `now`, once.
-    fn slow<'s>(&self, open: &'s [Seen], told: &mut RunEndsTold, now: Timestamp) -> Vec<(&'s String, String)> {
-        told.usual.retain(|id, _| open.iter().any(|seen| seen.entry.id == *id));
+    fn slow<'s>(
+        &self,
+        open: &'s [Seen],
+        told: &mut RunEndsTold,
+        now: Timestamp,
+    ) -> Vec<(&'s String, String)> {
+        told.usual
+            .retain(|id, _| open.iter().any(|seen| seen.entry.id == *id));
         let mut slow = Vec::new();
         for seen in open {
             let Some(had) = RunEnds::goes_on(seen, now) else {
@@ -203,7 +250,8 @@ impl RunEnds {
                 })
             });
             if let Some(time) = usual.take_if(|usual| had >= *usual * SLOW_TIMES) {
-                let load = Load::now().map(|load| format!(" The machine's load is {load}."));
+                let load =
+                    Load::now().map(|load| format!(" The machine's load is {load}."));
                 let text = format!(
                     "**Run {id} is slow:** it has gone for {} minutes, and the same command usually takes {} here.{} Its \
                      output: {}",
@@ -223,8 +271,13 @@ impl RunEnds {
     }
 
     /// What a lead reads of the newest cache on the slow cores that one of `runs` passed by, once.
-    fn slow_server<'s>(runs: impl Iterator<Item = &'s Seen>, told: &mut RunEndsTold) -> Option<Tell> {
-        let entry = runs.map(|seen| &seen.entry).filter(|entry| entry.slow_server.is_some());
+    fn slow_server<'s>(
+        runs: impl Iterator<Item = &'s Seen>,
+        told: &mut RunEndsTold,
+    ) -> Option<Tell> {
+        let entry = runs
+            .map(|seen| &seen.entry)
+            .filter(|entry| entry.slow_server.is_some());
         let entry = entry.max_by_key(|entry| entry.id)?;
         let server = entry.slow_server?;
         let named = Some((server.pid, server.since));
@@ -264,7 +317,9 @@ impl RunEnds {
         if programs.is_empty() {
             return String::new();
         }
-        let named = programs.iter().map(|program| format!("`{}`", program.display()));
+        let named = programs
+            .iter()
+            .map(|program| format!("`{}`", program.display()));
         format!("it built {}; ", FirstFew::<NAMED>::of(named))
     }
 
@@ -284,7 +339,9 @@ impl RunEnds {
             Some(tests) => format!(", {tests} tests ran"),
         };
         let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
-        let failed = failed.map(|failed| format!("{failed}; ")).unwrap_or_default();
+        let failed = failed
+            .map(|failed| format!("{failed}; "))
+            .unwrap_or_default();
         let output = format!(
             "{failed}{}its output: {}",
             self.built(seen),
@@ -292,7 +349,9 @@ impl RunEnds {
         );
         let command = entry.what.command.join(" ");
         Some(match command.split_once('\n') {
-            _ if command.is_empty() => format!("{ended}.** It was your hold of the queue."),
+            _ if command.is_empty() => {
+                format!("{ended}.** It was your hold of the queue.")
+            }
             // A script stands in the run's file; a message has room for its first line.
             Some((first, _)) => format!("{ended}:** `{first} …`; {output}"),
             None => format!("{ended}:** `{command}`; {output}"),
@@ -316,7 +375,11 @@ impl Duty for RunEnds {
         vec![self.runs.folder().to_owned()]
     }
 
-    fn pass(&mut self, told: &mut RunEndsTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut RunEndsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         self.room.moved(Part::Runs);
         // A run that was over at the last pass is over for good.
         let news = |id| told.open.contains(&id) || told.last.is_none_or(|last| id > last);
@@ -328,26 +391,46 @@ impl Duty for RunEnds {
             .into_iter()
             .partition(|seen| seen.state.open());
         // The first pass tells of nothing: what is over then ended before anybody asked.
-        let ended = if told.last.is_some() { over.as_slice() } else { &[] };
+        let ended = if told.last.is_some() {
+            over.as_slice()
+        } else {
+            &[]
+        };
         // Whoever is no member has no address.
-        let holds = open.iter().filter(|seen| seen.entry.what.command.is_empty());
+        let holds = open
+            .iter()
+            .filter(|seen| seen.entry.what.command.is_empty());
         let begun: BTreeMap<u64, (&Entry, At)> = holds
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, seen.entry.started?))))
             .collect();
         // A hold of the queue ends when its owner says so: nobody waits for its end.
-        let awaited = open.iter().filter(|seen| !seen.entry.what.command.is_empty());
+        let awaited = open
+            .iter()
+            .filter(|seen| !seen.entry.what.command.is_empty());
         let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
-        let awaiting: BTreeSet<&String> = awaited.iter().map(|(owner, _)| *owner).collect();
+        let awaiting: BTreeSet<&String> =
+            awaited.iter().map(|(owner, _)| *owner).collect();
         let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
-        let stopped: BTreeSet<_> = ended.iter().filter(|seen| !passed(seen)).map(RunEnds::place).collect();
-        let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) = ended.iter().partition(|seen| {
-            let place = RunEnds::place(seen);
-            passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
-        });
+        let stopped: BTreeSet<_> = ended
+            .iter()
+            .filter(|seen| !passed(seen))
+            .map(RunEnds::place)
+            .collect();
+        let (mut later, ended): (Vec<&Seen>, Vec<&Seen>) =
+            ended.iter().partition(|seen| {
+                let place = RunEnds::place(seen);
+                passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
+            });
         // When each owner with others open hears; a run that died has no end to count a minute from.
         let mut due: BTreeMap<&String, Timestamp> = BTreeMap::new();
-        for seen in ended.iter().filter(|seen| awaiting.contains(&seen.entry.what.owner)) {
-            let told = seen.entry.ended.map_or(now, |end| Timestamp::from(end) + TOGETHER);
+        for seen in ended
+            .iter()
+            .filter(|seen| awaiting.contains(&seen.entry.what.owner))
+        {
+            let told = seen
+                .entry
+                .ended
+                .map_or(now, |end| Timestamp::from(end) + TOGETHER);
             let first = due.entry(&seen.entry.what.owner).or_insert(told);
             *first = told.min(*first);
         }
@@ -359,23 +442,34 @@ impl Duty for RunEnds {
         self.due = due.into_values().min();
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
-            .filter_map(|seen| Some((seen.entry.id, (&seen.entry, RunEnds::long(seen, now)?))))
+            .filter_map(|seen| {
+                Some((seen.entry.id, (&seen.entry, RunEnds::long(seen, now)?)))
+            })
             .collect();
-        let short = open.iter().filter(|seen| seen.entry.what.lane == Lane::Short);
+        let short = open
+            .iter()
+            .filter(|seen| seen.entry.what.lane == Lane::Short);
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
         let slow = self.slow(&open, told, now);
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
-            let began = begun
-                .iter()
-                .filter(|(id, _)| !told.begun.contains(id))
-                .map(|(_, (entry, started))| (&entry.what.owner, RunEnds::began(entry, *started), Wake::Now));
+            let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
+                |(_, (entry, started))| {
+                    (
+                        &entry.what.owner,
+                        RunEnds::began(entry, *started),
+                        Wake::Now,
+                    )
+                },
+            );
             let hangs = long.iter().filter(|(id, _)| !told.long.contains(id));
             let hangs = hangs.map(|(_, (entry, minutes))| {
                 let text = RunEnds::hangs(entry, *minutes, behind);
                 (&entry.what.owner, text, Wake::Now)
             });
-            let slow = slow.into_iter().map(|(owner, text)| (owner, text, Wake::Now));
+            let slow = slow
+                .into_iter()
+                .map(|(owner, text)| (owner, text, Wake::Now));
             let over = ended.iter().filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
                 let wake = match passed(seen) && awaiting.contains(owner) {
@@ -391,7 +485,8 @@ impl Duty for RunEnds {
                 .chain(over)
                 .filter(|(owner, ..)| roster.member(owner).is_some())
             {
-                let (told, wakes) = texts.entry(owner).or_insert((Vec::new(), Wake::Ride));
+                let (told, wakes) =
+                    texts.entry(owner).or_insert((Vec::new(), Wake::Ride));
                 told.push(text);
                 if wake == Wake::Now {
                     *wakes = Wake::Now;
@@ -399,7 +494,9 @@ impl Duty for RunEnds {
             }
             let tells = texts.into_iter();
             tells
-                .map(|(owner, (texts, wake))| Tell::notice(owner, texts.join("\n\n"), wake))
+                .map(|(owner, (texts, wake))| {
+                    Tell::notice(owner, texts.join("\n\n"), wake)
+                })
                 .collect()
         })?;
         tells.extend(server);

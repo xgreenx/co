@@ -4,8 +4,13 @@
 use std::collections::BTreeMap;
 
 use co_core::Sha;
-use serde::Deserialize;
-use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{
+    Deserialize,
+    de::{
+        DeserializeOwned,
+        IgnoredAny,
+    },
+};
 
 use crate::github::reader::Reader;
 
@@ -28,24 +33,50 @@ mod squash;
 mod state;
 mod tips;
 
-pub(crate) use activity::{ActivityRaw, CommentRaw, GitActor, Post};
+pub(crate) use activity::{
+    ActivityRaw,
+    CommentRaw,
+    GitActor,
+    Post,
+};
 pub(crate) use annotated::Annotated;
-pub(crate) use author::{Author, Named};
+pub(crate) use author::{
+    Author,
+    Named,
+};
 pub(crate) use checks::ChecksRaw;
 pub(crate) use files::FilesAt;
 pub(crate) use head::HeadRaw;
 pub(crate) use look::LookRaw;
 pub(crate) use merge_state::MergeStateRaw;
-pub(crate) use merged::{HistoryAt, MERGED};
+pub(crate) use merged::{
+    HistoryAt,
+    MERGED,
+};
 pub(crate) use merged_below::MergedBelowRaw;
-pub(crate) use newest::{NEWEST, NewestRaw};
-pub(crate) use open::{OPEN, OpenRaw};
+pub(crate) use newest::{
+    NEWEST,
+    NewestRaw,
+};
+pub(crate) use open::{
+    OPEN,
+    OpenRaw,
+};
 pub(crate) use paths::PathsRaw;
-pub(crate) use release::{RELEASE, ReleaseAt};
+pub(crate) use release::{
+    RELEASE,
+    ReleaseAt,
+};
 pub(crate) use settled::SettledRaw;
-pub(crate) use squash::{SQUASH, SquashAt};
+pub(crate) use squash::{
+    SQUASH,
+    SquashAt,
+};
 pub(crate) use state::StateRaw;
-pub(crate) use tips::{Newest, TipsRaw};
+pub(crate) use tips::{
+    Newest,
+    TipsRaw,
+};
 
 /// A fragment on `PullRequest`, its text, and how many PRs one query asks it for: GitHub caps a query's cost.
 pub(crate) trait Fragment: DeserializeOwned + Send {

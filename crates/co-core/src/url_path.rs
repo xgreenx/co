@@ -2,7 +2,11 @@
 
 use std::fmt;
 
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{
+    AsciiSet,
+    NON_ALPHANUMERIC,
+    utf8_percent_encode,
+};
 
 /// Every ASCII character but letters, digits, `/` and `-._~`.
 const PATH: &AsciiSet = &NON_ALPHANUMERIC

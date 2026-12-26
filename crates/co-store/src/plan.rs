@@ -11,29 +11,78 @@ mod state;
 mod typed;
 mod waits;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
-use std::iter;
-use std::sync::{LazyLock, OnceLock};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+    iter,
+    sync::{
+        LazyLock,
+        OnceLock,
+    },
+};
 
-use co_core::{Beginning as _, Cell as _, PullRequestRef, pattern};
+use co_core::{
+    Beginning as _,
+    Cell as _,
+    PullRequestRef,
+    pattern,
+};
 use indexmap::IndexMap;
 use regex::Regex;
 
-pub use label::{Label, unmarked};
-pub use one_row::{NewCell, NewCellError, RowError};
+pub use label::{
+    Label,
+    unmarked,
+};
+pub use one_row::{
+    NewCell,
+    NewCellError,
+    RowError,
+};
 use owner::OwnPart as _;
-pub use owner::{NoOwner, OwnerCell};
+pub use owner::{
+    NoOwner,
+    OwnerCell,
+};
 pub use plain::Plain;
 pub use planned::LastPlanned;
-pub use points::{OffScale, Points};
-pub use stage::{Lacks, Next, OwnerWords, Requested, RowRequest, Served, Stage, Stood};
+pub use points::{
+    OffScale,
+    Points,
+};
+pub use stage::{
+    Lacks,
+    Next,
+    OwnerWords,
+    Requested,
+    RowRequest,
+    Served,
+    Stage,
+    Stood,
+};
 pub use state::RowState;
-pub use typed::{Typed, Untyped};
-pub use waits::{Need, Needed, Outside, Stands, Wait, Waits, What};
+pub use typed::{
+    Typed,
+    Untyped,
+};
+pub use waits::{
+    Need,
+    Needed,
+    Outside,
+    Stands,
+    Wait,
+    Waits,
+    What,
+};
 
-use crate::spec::FeatureName;
-use crate::task::Take;
+use crate::{
+    spec::FeatureName,
+    task::Take,
+};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -53,8 +102,9 @@ static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
 static PATHS: LazyLock<Regex> = pattern!(r"[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
 /// What a files cell names in turn: a repository before its colon, `owner/name: ` or `name: `, else a path of [`PATHS`].
-static IN_TURN: LazyLock<Regex> =
-    pattern!(r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*");
+static IN_TURN: LazyLock<Regex> = pattern!(
+    r"(?<repo>[\w.-]+(?:/[\w.-]+)?):(?:\s|$)|[\w.*-]+(?:/[\w.*-]+)+|[\w-]+\.[A-Za-z]\w*"
+);
 /// The end of the files cell of a row whose work is to read a request and to change nothing.
 static READS_ALONE: LazyLock<Regex> = pattern!(r"(?i)\bnone, a review\s*$");
 /// Parenthesised text in an owner cell, a note beside its owners.
@@ -73,8 +123,9 @@ const FILES: [&str; 2] = ["files it owns", "files"];
 static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open` or a word for work that goes on, alone
 /// or with the request's link.
-static AT_WORK: LazyLock<Regex> =
-    pattern!(r"(?i)^(?:(?:open|working|in work|in progress|(?:in )?review)(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
+static AT_WORK: LazyLock<Regex> = pattern!(
+    r"(?i)^(?:(?:open|working|in work|in progress|(?:in )?review)(?:\s*\(.*https?://\S+/pull/\d.*)?)?$"
+);
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
 
 /// A letter, digit or `_`, as a regex's `\w` reads one.
@@ -93,7 +144,9 @@ fn path_char(c: char) -> bool {
 /// Where `text` first holds `name` with no character of the kind `beside` on either side of it.
 fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
     text.match_indices(name)
-        .find(|(at, _)| !text[..*at].ends_with(beside) && !text[at + name.len()..].starts_with(beside))
+        .find(|(at, _)| {
+            !text[..*at].ends_with(beside) && !text[at + name.len()..].starts_with(beside)
+        })
         .map(|(at, _)| at)
 }
 
@@ -155,7 +208,8 @@ impl Row {
     /// `**alert: the fee page**`.
     pub fn called(&self, words: &[&str]) -> bool {
         let label: Vec<&str> = self.label.split_whitespace().map(Row::id_of).collect();
-        !words.is_empty() && label.starts_with(&words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>())
+        !words.is_empty()
+            && label.starts_with(&words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>())
     }
 
     /// The part of the owner cell that gives its owners: the text before its first `;`, or its first `:` that ends a
@@ -173,7 +227,11 @@ impl Row {
     /// Whether `other` says the same in its cells, but for the empty ones: a column its table got changes the line alone.
     pub(crate) fn says_as(&self, other: &Row) -> bool {
         let said = |row: &Row| -> Vec<String> {
-            let cells = row.line.split('|').map(str::trim).filter(|cell| !cell.is_empty());
+            let cells = row
+                .line
+                .split('|')
+                .map(str::trim)
+                .filter(|cell| !cell.is_empty());
             cells.map(str::to_owned).collect()
         };
         said(self) == said(other)
@@ -191,15 +249,17 @@ impl Row {
 
     /// Whether its `after` cell names `other`, a row of its plan.
     pub fn waits_for(&self, other: &Row) -> bool {
-        self.needs
-            .iter()
-            .any(|need| matches!(&need.what, What::Row { task: None, id } if id == other.id()))
+        self.needs.iter().any(
+            |need| matches!(&need.what, What::Row { task: None, id } if id == other.id()),
+        )
     }
 
     /// Whether its name, with or without its id, starts with `release` or `report`.
     fn comes_last(&self) -> bool {
         let named = self.label.trim_start();
-        let rest = named.split_once(char::is_whitespace).map_or("", |(_, rest)| rest);
+        let rest = named
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, rest)| rest);
         LAST.is_match(named) || LAST.is_match(rest)
     }
 
@@ -211,7 +271,10 @@ impl Row {
     /// Its state where that holds the row: `held (…)`, or any other word than those for work that goes on. Not
     /// `waiting`, which [`Row::held`] reads with what the row names.
     pub fn on_hold(&self) -> Option<&str> {
-        let state = self.state.as_deref().filter(|state| !AT_WORK.is_match(state));
+        let state = self
+            .state
+            .as_deref()
+            .filter(|state| !AT_WORK.is_match(state));
         state.filter(|_| !self.is_waiting())
     }
 
@@ -219,7 +282,9 @@ impl Row {
     /// `none, a review`.
     pub fn review_of(&self) -> Option<PullRequestRef> {
         let reads = READS_ALONE.is_match(&self.files);
-        reads.then(|| PullRequestRef::linked(&self.label).next()).flatten()
+        reads
+            .then(|| PullRequestRef::linked(&self.label).next())
+            .flatten()
     }
 
     /// Whether the files cell names the repository, in any case, by its `owner/name` or its name alone, though not as
@@ -238,7 +303,11 @@ impl Row {
     pub fn repos_in(&self, repos: &[String]) -> Vec<String> {
         match self.names_none_of(repos) {
             true => repos.to_vec(),
-            false => repos.iter().filter(|repo| self.names_repo(repo)).cloned().collect(),
+            false => repos
+                .iter()
+                .filter(|repo| self.names_repo(repo))
+                .cloned()
+                .collect(),
         }
     }
 
@@ -275,7 +344,10 @@ impl Row {
     /// The file paths and globs the files cell names, links left out, as review rules match them.
     pub fn paths(&self) -> Vec<String> {
         let files = LINK.replace_all(&self.files, "");
-        PATHS.find_iter(&files).map(|m| m.as_str().to_owned()).collect()
+        PATHS
+            .find_iter(&files)
+            .map(|m| m.as_str().to_owned())
+            .collect()
     }
 
     /// Those paths, each with the name of the repository that stands before it in the cell; the only one of `repos`, those
@@ -284,7 +356,9 @@ impl Row {
         let name = |repo: &str| repo.rsplit('/').next().unwrap_or(repo).to_lowercase();
         let known = |said: &str| {
             let mut repos = repos.iter();
-            repos.any(|repo| repo.eq_ignore_ascii_case(said) || name(repo) == said.to_lowercase())
+            repos.any(|repo| {
+                repo.eq_ignore_ascii_case(said) || name(repo) == said.to_lowercase()
+            })
         };
         let mut within = match repos {
             [only] => Some(name(only)),
@@ -314,7 +388,10 @@ impl Row {
     }
 
     /// Of `names`, the one the owner cell names first: the row's author, ahead of its peers and reviewers.
-    pub fn first_owner<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    pub fn first_owner<'a>(
+        &self,
+        names: impl IntoIterator<Item = &'a str>,
+    ) -> Option<&'a str> {
         names
             .into_iter()
             .filter(|n| !n.is_empty())
@@ -440,7 +517,9 @@ impl TableLine<'_> {
     fn unlike(&self, old: &TableLine<'_>) -> Vec<(String, String)> {
         let cells = self.table.header.iter().zip(&self.cells);
         cells
-            .filter(|(heading, cell)| old.cell(heading).unwrap_or_default() != cell.as_str())
+            .filter(|(heading, cell)| {
+                old.cell(heading).unwrap_or_default() != cell.as_str()
+            })
             .map(|(heading, cell)| (heading.clone(), cell.clone()))
             .collect()
     }
@@ -472,7 +551,11 @@ impl From<&str> for Plan {
     /// line; lines inside a fenced code block are text.
     fn from(text: &str) -> Plan {
         let lines: Vec<&str> = text.lines().collect();
-        let (mut tables, mut loose, mut fence): (Vec<Table>, Vec<String>, Option<String>) = (vec![], vec![], None);
+        let (mut tables, mut loose, mut fence): (
+            Vec<Table>,
+            Vec<String>,
+            Option<String>,
+        ) = (vec![], vec![], None);
         let mut i = 0;
         while i < lines.len() {
             let line = lines[i];
@@ -487,10 +570,15 @@ impl From<&str> for Plan {
                 {
                     fence = None
                 }
-                (None, None) if ROW.is_match(line) && lines.get(i + 1).is_some_and(|next| RULE.is_match(next)) => {
-                    let header = cells(line).into_iter().map(|c| c.to_lowercase()).collect();
+                (None, None)
+                    if ROW.is_match(line)
+                        && lines.get(i + 1).is_some_and(|next| RULE.is_match(next)) =>
+                {
+                    let header =
+                        cells(line).into_iter().map(|c| c.to_lowercase()).collect();
                     let (mut body, rule) = (Vec::new(), i + 1);
-                    let heading = lines[..i].iter().rev().find(|line| line.starts_with('#'));
+                    let heading =
+                        lines[..i].iter().rev().find(|line| line.starts_with('#'));
                     let under = heading.map(|line| line.trim_end().to_owned());
                     i += 2;
                     while i < lines.len() && ROW.is_match(lines[i]) {
@@ -548,7 +636,11 @@ impl Plan {
 
     fn build(&self) -> Vec<Row> {
         let mut found = Vec::new();
-        for table in self.tables.iter().filter(|t| t.header.iter().any(|h| h == "owner")) {
+        for table in self
+            .tables
+            .iter()
+            .filter(|t| t.header.iter().any(|h| h == "owner"))
+        {
             for (_, line) in &table.body {
                 let cells = cells(line);
                 let cell: HashMap<&str, &str> = table
@@ -558,7 +650,9 @@ impl Plan {
                     .zip(cells.iter().map(String::as_str))
                     .collect();
                 let get = |name: &str| cell.get(name).map(|c| (*c).to_owned());
-                let first = |names: &[&str]| names.iter().find_map(|name| get(name)).unwrap_or_default();
+                let first = |names: &[&str]| {
+                    names.iter().find_map(|name| get(name)).unwrap_or_default()
+                };
                 found.push(Row {
                     line: line.trim().to_owned(),
                     label: cells.first().cloned().unwrap_or_default(),
@@ -569,9 +663,13 @@ impl Plan {
                         .any(|h| h == "state")
                         .then(|| get("state").unwrap_or_default()),
                     files: first(&FILES),
-                    needs: get(NEEDS).map(|cell| Need::listed(&cell)).unwrap_or_default(),
+                    needs: get(NEEDS)
+                        .map(|cell| Need::listed(&cell))
+                        .unwrap_or_default(),
                     points: get(POINTS).and_then(|cell| cell.parse().ok()),
-                    features: get(FEATURE).map(|cell| FeatureName::listed(&cell)).unwrap_or_default(),
+                    features: get(FEATURE)
+                        .map(|cell| FeatureName::listed(&cell))
+                        .unwrap_or_default(),
                     plain: Plain::of(get),
                 });
             }
@@ -609,13 +707,18 @@ impl Plan {
     }
 
     fn picked(&self, picks: impl Fn(&Row) -> bool) -> Vec<Row> {
-        self.every().iter().filter(|row| picks(row)).cloned().collect()
+        self.every()
+            .iter()
+            .filter(|row| picks(row))
+            .cloned()
+            .collect()
     }
 
     /// Ids of the rows that read otherwise here than in `planned`: changed, added or removed.
     pub fn differing(&self, planned: &Plan) -> Vec<String> {
         let (mine, theirs) = (self.rows(), planned.rows());
-        let [ours, its] = [&mine, &theirs].map(|rows| rows.iter().map(|r| r.line.as_str()).collect::<Counts<'_>>());
+        let [ours, its] = [&mine, &theirs]
+            .map(|rows| rows.iter().map(|r| r.line.as_str()).collect::<Counts<'_>>());
         let ids: BTreeSet<String> = mine
             .iter()
             .chain(&theirs)
@@ -641,7 +744,10 @@ impl Plan {
     /// The text with the state cell of `row`, one of its rows, reading `state`; as it is where the row's table has no
     /// `state` column.
     pub fn with_state(&self, row: &Row, state: &str) -> String {
-        self.with_cells("state", &HashMap::from([(row.line.clone(), state.to_owned())]))
+        self.with_cells(
+            "state",
+            &HashMap::from([(row.line.clone(), state.to_owned())]),
+        )
     }
 
     /// The text with the cell under `heading` of the table line `line` reading `cell`; none where no table with that
@@ -661,7 +767,8 @@ impl Plan {
 
     /// The text with the cell under `heading` of each table row whose line is a key of `written` replaced by its value.
     fn with_cells(&self, heading: &str, written: &HashMap<String, String>) -> String {
-        let mut lines: Vec<String> = self.text.split_inclusive('\n').map(str::to_owned).collect();
+        let mut lines: Vec<String> =
+            self.text.split_inclusive('\n').map(str::to_owned).collect();
         for table in &self.tables {
             let Some(column) = table.header.iter().position(|h| h == heading) else {
                 continue;
@@ -683,7 +790,9 @@ impl Plan {
     /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
-        let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;
+        let same = |table: &&Table| {
+            table.under.as_deref() == Some(heading) && table.header == header
+        };
         match self.tables.iter().find(same) {
             Some(table) => self.with_line_in(table, cells),
             None => {
@@ -718,19 +827,31 @@ impl Plan {
     /// The text with a row more, `cells` by the headings they stand under and `label` in its first column: the last of
     /// the last table that has a column for each of them, or of one added at the end. `more` are cells that such a table
     /// may have no column for, which leaves them out. A column that neither names is empty.
-    pub fn with_new_row(&self, label: &str, cells: &[(&str, &str)], more: &[(&str, &str)]) -> String {
-        let heads = |name: &str, held: &str| name == held || [name, held].iter().all(|name| FILES.contains(name));
+    pub fn with_new_row(
+        &self,
+        label: &str,
+        cells: &[(&str, &str)],
+        more: &[(&str, &str)],
+    ) -> String {
+        let heads = |name: &str, held: &str| {
+            name == held || [name, held].iter().all(|name| FILES.contains(name))
+        };
         let has = |table: &&Table| {
             let mut names = cells.iter().map(|(name, _)| *name);
             names.all(|name| table.header.iter().any(|held| heads(name, held)))
         };
         let Some(table) = self.tables.iter().rfind(has) else {
             let all = || cells.iter().chain(more);
-            let header: Vec<&str> = iter::once("task").chain(all().map(|(name, _)| *name)).collect();
-            let row: Vec<&str> = iter::once(label).chain(all().map(|(_, cell)| *cell)).collect();
+            let header: Vec<&str> = iter::once("task")
+                .chain(all().map(|(name, _)| *name))
+                .collect();
+            let row: Vec<&str> = iter::once(label)
+                .chain(all().map(|(_, cell)| *cell))
+                .collect();
             return self.with_row("## Rows", &header, &row);
         };
-        let given = |held: &str| cells.iter().chain(more).find(|(name, _)| heads(name, held));
+        let given =
+            |held: &str| cells.iter().chain(more).find(|(name, _)| heads(name, held));
         let rest = table.header.iter().skip(1);
         let rest = rest.map(|held| given(held).map_or("", |(_, cell)| *cell));
         self.with_line_in(table, &iter::once(label).chain(rest).collect::<Vec<_>>())
@@ -787,7 +908,9 @@ impl Plan {
     pub fn unbare_free(&self) -> Vec<Row> {
         self.rows()
             .into_iter()
-            .filter(|r| r.open() && r.owner.starts_with("free (") && r.free_for().is_none())
+            .filter(|r| {
+                r.open() && r.owner.starts_with("free (") && r.free_for().is_none()
+            })
             .collect()
     }
 
@@ -801,7 +924,12 @@ impl Plan {
     pub(crate) fn loose_with(&self, heading: &str) -> impl Iterator<Item = String> {
         self.loose
             .iter()
-            .map(|line| cells(line).into_iter().map(|c| c.to_lowercase()).collect::<Vec<_>>())
+            .map(|line| {
+                cells(line)
+                    .into_iter()
+                    .map(|c| c.to_lowercase())
+                    .collect::<Vec<_>>()
+            })
             .filter(move |cells| cells.iter().any(|c| c == heading))
             .map(|cells| format!("\"{}\"", first_words(&cells)))
     }
@@ -832,9 +960,12 @@ impl Plan {
     /// each of those rows.
     pub fn repeated_since(&self, before: &Plan) -> Vec<String> {
         let (rows, held) = (self.rows(), before.rows());
-        let [Counts(ids), Counts(old)] = [&rows, &held].map(|rows| rows.iter().map(Row::id).collect());
+        let [Counts(ids), Counts(old)] =
+            [&rows, &held].map(|rows| rows.iter().map(Row::id).collect());
         ids.into_iter()
-            .filter(|(id, count)| *count > 1.max(old.get(id).copied().unwrap_or_default()))
+            .filter(|(id, count)| {
+                *count > 1.max(old.get(id).copied().unwrap_or_default())
+            })
             .filter_map(|(id, _)| {
                 let named: Vec<&Row> = rows.iter().filter(|row| row.id() == id).collect();
                 named.iter().any(|row| row.open()).then(|| {
@@ -858,9 +989,13 @@ impl Plan {
     pub fn split_since(&self, before: &Plan) -> Vec<Row> {
         let old = before.open_rows();
         let key = Key::of(before, self);
-        let held: BTreeMap<&str, &Row> = old.iter().map(|row| (key.row(row), row)).collect();
+        let held: BTreeMap<&str, &Row> =
+            old.iter().map(|row| (key.row(row), row)).collect();
         let mut rows = self.open_rows();
-        rows.retain(|row| held.get(key.row(row)).is_none_or(|old| row.split() != old.split()));
+        rows.retain(|row| {
+            held.get(key.row(row))
+                .is_none_or(|old| row.split() != old.split())
+        });
         rows
     }
 
@@ -879,7 +1014,9 @@ impl Plan {
                 let first = rows.iter().filter(|other| row.waits_for(other));
                 (
                     row.clone(),
-                    first.map(|other| other.id().to_owned()).collect::<BTreeSet<_>>(),
+                    first
+                        .map(|other| other.id().to_owned())
+                        .collect::<BTreeSet<_>>(),
                 )
             })
             .filter(|(_, first)| !first.is_empty())
@@ -891,7 +1028,8 @@ impl Plan {
     /// column that `before` lacks is no change.
     pub fn changed_since(&self, before: &Plan) -> Vec<RowChange> {
         let (key, held) = (Key::of(before, self), before.owned_lines());
-        let held: HashMap<&str, &(Row, TableLine<'_>)> = held.iter().map(|old| (key.row(&old.0), old)).collect();
+        let held: HashMap<&str, &(Row, TableLine<'_>)> =
+            held.iter().map(|old| (key.row(&old.0), old)).collect();
         let changed = self.owned_lines().into_iter().filter_map(|(row, line)| {
             let old = held.get(key.row(&row));
             if row.closed() && !old.is_some_and(|(old, _)| old.open()) {
@@ -906,8 +1044,13 @@ impl Plan {
 
     /// Each of its rows with its line.
     fn owned_lines(&self) -> Vec<(Row, TableLine<'_>)> {
-        let owned = |line: &TableLine<'_>| line.table.header.iter().any(|heading| heading == "owner");
-        self.rows().into_iter().zip(self.lines().filter(owned)).collect()
+        let owned = |line: &TableLine<'_>| {
+            line.table.header.iter().any(|heading| heading == "owner")
+        };
+        self.rows()
+            .into_iter()
+            .zip(self.lines().filter(owned))
+            .collect()
     }
 
     /// Whether an open row of `changed`, rows of this plan, names `name` in its owner cell where no open row of
@@ -916,12 +1059,23 @@ impl Plan {
     pub fn new_to(&self, before: &Plan, changed: &[Row], name: &str) -> bool {
         let old = before.open_rows();
         let key = Key::of(before, self);
-        let named: BTreeSet<&str> = old.iter().filter(|r| r.names(name)).map(|r| key.row(r)).collect();
-        let owned: BTreeSet<&str> = old.iter().filter(|r| r.owned_by(name)).map(|r| key.row(r)).collect();
+        let named: BTreeSet<&str> = old
+            .iter()
+            .filter(|r| r.names(name))
+            .map(|r| key.row(r))
+            .collect();
+        let owned: BTreeSet<&str> = old
+            .iter()
+            .filter(|r| r.owned_by(name))
+            .map(|r| key.row(r))
+            .collect();
         changed
             .iter()
             .filter(|r| r.open() && r.names(name))
-            .any(|r| !named.contains(key.row(r)) || r.owned_by(name) && !owned.contains(key.row(r)))
+            .any(|r| {
+                !named.contains(key.row(r))
+                    || r.owned_by(name) && !owned.contains(key.row(r))
+            })
     }
 }
 
@@ -955,7 +1109,13 @@ struct Key {
 
 impl Key {
     fn of(one: &Plan, other: &Plan) -> Key {
-        let twice = |plan: &Plan| plan.rows().iter().map(Row::id).collect::<Counts<'_>>().twice();
+        let twice = |plan: &Plan| {
+            plan.rows()
+                .iter()
+                .map(Row::id)
+                .collect::<Counts<'_>>()
+                .twice()
+        };
         Key {
             twice: twice(one).into_iter().chain(twice(other)).collect(),
         }

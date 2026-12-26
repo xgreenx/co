@@ -1,11 +1,19 @@
 //! `co git` and the shim before it, on the binary of a company that is not the sample: which calls go straight to git,
 //! which go to `co`, and what is refused.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::symlink,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Output,
+    },
+};
 
 use co_fixtures::Program as _;
 use tempfile::TempDir;
@@ -15,9 +23,15 @@ use crate::settings::settings;
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// The shim's text, as co lays it at `bin/shims/git`.
-const SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/git-shim.sh");
+const SHIM: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../co-command/src/laid/git-shim.sh"
+);
 /// The hook that checks a push's address, as co lays it at `build/git-hooks/company/pre-push`.
-const HOOK: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../co-command/src/laid/pre-push.sh");
+const HOOK: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../co-command/src/laid/pre-push.sh"
+);
 /// The repository that [`settings`] names.
 const REPOSITORY: &str = "lin/office";
 /// The author that the settings' App writes as.
@@ -49,14 +63,27 @@ impl Office {
             &["-C", "main", "config", "user.email", "bo@example.com"],
             &["-C", "main", "commit", "-q", "--allow-empty", "-m", "one"],
             &["-C", "main", "remote", "add", "origin", "../elsewhere.git"],
-            &["-C", "main", "worktree", "add", "-q", "../a worktree", "-b", "work"],
+            &[
+                "-C",
+                "main",
+                "worktree",
+                "add",
+                "-q",
+                "../a worktree",
+                "-b",
+                "work",
+            ],
             &["clone", "-q", "main", "clone"],
             &["-C", "clone", "config", "user.name", "Bo"],
             &["-C", "clone", "config", "user.email", "bo@example.com"],
             &["init", "-q", "--bare", "elsewhere.git"],
         ] {
             let out = office.command("git", ".", args).output()?;
-            assert!(out.status.success(), "{args:?}: {}", String::from_utf8(out.stderr)?);
+            assert!(
+                out.status.success(),
+                "{args:?}: {}",
+                String::from_utf8(out.stderr)?
+            );
         }
         Ok(office)
     }
@@ -67,23 +94,33 @@ impl Office {
 
     /// Puts the script `text` where the shim looks for `co`.
     fn co(&self, text: &str) -> Outcome {
-        Ok(self.path("main/bin/co").script(&format!("#!/bin/sh\n{text}\n"))?)
+        Ok(self
+            .path("main/bin/co")
+            .script(&format!("#!/bin/sh\n{text}\n"))?)
     }
 
     fn command(&self, git: impl AsRef<Path>, folder: &str, args: &[&str]) -> Command {
         let mut command = Command::new(git.as_ref());
         command.args(args).current_dir(self.path(folder));
-        command.env("HOME", self.0.path()).env("GIT_CONFIG_NOSYSTEM", "1");
+        command
+            .env("HOME", self.0.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
         command
     }
 
     /// git through the shim.
     fn git(&self, folder: &str, args: &[&str]) -> Result<Output, Box<dyn Error>> {
-        Ok(self.command(self.path("main/bin/shims/git"), folder, args).output()?)
+        Ok(self
+            .command(self.path("main/bin/shims/git"), folder, args)
+            .output()?)
     }
 
     /// What `co` says where it refuses, and none where git ran and did it.
-    fn refused(&self, folder: &str, args: &[&str]) -> Result<Option<String>, Box<dyn Error>> {
+    fn refused(
+        &self,
+        folder: &str,
+        args: &[&str],
+    ) -> Result<Option<String>, Box<dyn Error>> {
         let out = self.git(folder, args)?;
         let said = String::from_utf8(out.stderr)?;
         assert!(
@@ -103,7 +140,8 @@ impl Office {
     /// A folder whose `git` prints what it gets, for a PATH that begins with it.
     fn echoing(&self) -> Result<String, Box<dyn Error>> {
         fs::create_dir(self.path("echo"))?;
-        let git = "#!/bin/sh\necho \"git $GIT_ALLOW_PROTOCOL ${GIT_TRACE_REDACT-hidden} $*\"\n";
+        let git =
+            "#!/bin/sh\necho \"git $GIT_ALLOW_PROTOCOL ${GIT_TRACE_REDACT-hidden} $*\"\n";
         self.path("echo/git").script(git)?;
         Ok(format!("{}:/usr/bin:/bin", self.path("echo").display()))
     }
@@ -119,7 +157,10 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
     let path = office.echoing()?;
     let ran = |args: &[&str]| -> Result<(bool, String), Box<dyn Error>> {
         let shim = office.path("main/bin/shims/git");
-        let out = office.command(shim, "clone", args).env("PATH", &path).output()?;
+        let out = office
+            .command(shim, "clone", args)
+            .env("PATH", &path)
+            .output()?;
         Ok((out.status.success(), String::from_utf8(out.stdout)?))
     };
     let commands = [
@@ -146,11 +187,24 @@ fn reads_of_the_list_alone_go_past_co() -> Outcome {
                    --show-toplevel --after=1 --author=a --before=1 --date=iso --diff-filter=A --format=%h --grep=a \
                    --max-count=1 --path-format=absolute --pretty=%h --short=8 --since=1 --sort=a --until=1 \
                    --untracked-files=no";
-    let mut plain: Vec<Vec<&str>> = commands.iter().map(|command| vec![*command]).collect();
-    plain.extend(options.split_whitespace().map(|option| vec!["log", option, "a b"]));
+    let mut plain: Vec<Vec<&str>> =
+        commands.iter().map(|command| vec![*command]).collect();
+    plain.extend(
+        options
+            .split_whitespace()
+            .map(|option| vec!["log", option, "a b"]),
+    );
     plain.push(vec!["diff", "main", "--", "--output=x", "-O"]);
     plain.push(vec!["-C", "x", "status"]);
-    plain.push(vec!["-C", "x", "--no-replace-objects", "-C", "a b", "log", "-1"]);
+    plain.push(vec![
+        "-C",
+        "x",
+        "--no-replace-objects",
+        "-C",
+        "a b",
+        "log",
+        "-1",
+    ]);
     let judged = [
         &[][..],
         &["--version"],
@@ -223,7 +277,10 @@ fn git_runs_with_two_transports_and_traces_that_hide_credentials() -> Outcome {
     let office = Office::open()?;
     let path = office.echoing()?;
     for args in [&["status"][..], &["-c", "a.b=c", "status"], &["--", "x"]] {
-        for set in [&[("GIT_ALLOW_PROTOCOL", "ext:ssh"), ("GIT_TRACE_REDACT", "0")][..], &[]] {
+        for set in [
+            &[("GIT_ALLOW_PROTOCOL", "ext:ssh"), ("GIT_TRACE_REDACT", "0")][..],
+            &[],
+        ] {
             for program in ["main/bin/shims/git", "main/bin/co"] {
                 let words = match program {
                     "main/bin/co" => [&["git", "--"][..], args].concat(),
@@ -272,7 +329,11 @@ fn a_read_finds_the_real_git_behind_each_spelling_of_the_shims_folder() -> Outco
             .env("PATH", format!("{shims}{real}"))
             .output()?;
         let said = String::from_utf8(out.stdout)?;
-        assert_eq!(said, "git https:file hidden status\n", "{folders:?}: {}", out.status);
+        assert_eq!(
+            said, "git https:file hidden status\n",
+            "{folders:?}: {}",
+            out.status
+        );
     }
     Ok(())
 }
@@ -287,7 +348,11 @@ fn git_starts_without_the_system_s_stub() -> Outcome {
         true => selected,
         false => Path::new("/Applications/Xcode.app/Contents/Developer"),
     };
-    assert!(tools.join("usr/bin/git").is_file(), "no git in {}", tools.display());
+    assert!(
+        tools.join("usr/bin/git").is_file(),
+        "no git in {}",
+        tools.display()
+    );
     let office = Office::open()?;
     office
         .path("told")
@@ -320,7 +385,10 @@ fn git_gets_no_variable_of_this_call_and_ends_with_its_own_code() -> Outcome {
         .script("#!/bin/sh\necho \"${CO_CHECKOUT-none}\"\nexit 7\n")?;
     let out = office
         .command(office.path("main/bin/co"), "clone", &["git", "--", "fetch"])
-        .env("PATH", format!("{}:/usr/bin:/bin", office.path("real").display()))
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin", office.path("real").display()),
+        )
         .env("CO_CHECKOUT", office.path("main"))
         .output()?;
     assert_eq!(
@@ -351,13 +419,22 @@ fn a_commit_under_the_app_s_name_is_said() -> Outcome {
     assert_eq!(git(&commit)?, "");
     let app = format!("user.name={APP}");
     let said = git(&[&["-c", &app][..], &commit].concat())?;
-    assert!(said.starts_with("co: this commit's author is the App"), "{said}");
+    assert!(
+        said.starts_with("co: this commit's author is the App"),
+        "{said}"
+    );
     git(&["config", "user.name", APP])?;
     let said = git(&commit)?;
-    assert!(said.starts_with("co: this commit's author is the App"), "{said}");
+    assert!(
+        said.starts_with("co: this commit's author is the App"),
+        "{said}"
+    );
     assert_eq!(git(&["-C", ".", "status", "--short"])?, "");
     let subjects = office.git("clone", &["log", "-n", "3", "--format=%s"])?;
-    assert_eq!(String::from_utf8(subjects.stdout)?, "two  words *\n".repeat(3));
+    assert_eq!(
+        String::from_utf8(subjects.stdout)?,
+        "two  words *\n".repeat(3)
+    );
     Ok(())
 }
 
@@ -392,7 +469,10 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
         let args = [&["-C", &folder], words, &["to.git", "HEAD:refs/heads/new"]].concat();
         let said = office.refused(".", &args)?;
         if let Some(said) = &said {
-            assert!(said.contains("co: strangers read this repository"), "{said}");
+            assert!(
+                said.contains("co: strangers read this repository"),
+                "{said}"
+            );
         }
         Ok(said.is_some())
     };
@@ -403,7 +483,13 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
         &["-c", "alias.up=push -q", "up"],
         &["-c", "alias.up=push -q", "up", "--no-verify"],
         &["-c", "alias.past=push --no-'verify'", "past"],
-        &["-c", "alias.past=push --no-verify", "-c", "alias.other=past", "other"],
+        &[
+            "-c",
+            "alias.past=push --no-verify",
+            "-c",
+            "alias.other=past",
+            "other",
+        ],
         &["-c", "alias.past=-c a.b=c push --no-verify", "past"],
         &["-c", "alias.past=!git push -q --no-verify", "past"],
         &["send-pack", "-q"],
@@ -413,12 +499,18 @@ fn a_push_that_skips_the_search_is_refused() -> Outcome {
         assert!(refused("by a link", words)?, "{words:?}");
     }
     assert!(!refused("read by strangers", &["push", "--no-verbose"])?);
-    let said = office.refused("read by strangers", &["-c", "alias.up.command=push -q", "up", "to.git"])?;
+    let said = office.refused(
+        "read by strangers",
+        &["-c", "alias.up.command=push -q", "up", "to.git"],
+    )?;
     assert!(
         said.is_some_and(|said| said.contains("co: strangers read this repository")),
         "an alias of git's newer form"
     );
-    assert_eq!(office.refused("read by strangers", &["stash", "list"])?, None);
+    assert_eq!(
+        office.refused("read by strangers", &["stash", "list"])?,
+        None
+    );
     Ok(())
 }
 
@@ -437,7 +529,10 @@ fn no_call_takes_the_search_from_a_push() -> Outcome {
     fs::create_dir(office.path("none"))?;
     let none = office.path("none").display().to_string();
     let hooks = format!("core.hooksPath={none}");
-    fs::write(office.path("include"), format!("[core]\n\thooksPath = {none}\n"))?;
+    fs::write(
+        office.path("include"),
+        format!("[core]\n\thooksPath = {none}\n"),
+    )?;
     let include = format!("include.path={}", office.path("include").display());
     let to = ["push", "-q", "../elsewhere.git", "HEAD:refs/heads/new"];
     for file in ["clone/.git/config", "main/build/git-hooks/public.config"] {
@@ -456,7 +551,11 @@ fn no_call_takes_the_search_from_a_push() -> Outcome {
             &["-C", ".", "-c", &hooks, "--git-dir=.git"],
         ] {
             for given in [false, true] {
-                let mut git = office.command(office.path("main/bin/shims/git"), "clone", &[own, &to].concat());
+                let mut git = office.command(
+                    office.path("main/bin/shims/git"),
+                    "clone",
+                    &[own, &to].concat(),
+                );
                 git.env("NONE", &none);
                 if given {
                     git.envs([
@@ -478,7 +577,8 @@ fn no_call_takes_the_search_from_a_push() -> Outcome {
             [&["-c", &hooks], &to[..], &["--no-verify"]].concat(),
             [&["-c", "alias.up=push -q", "up"], &to[2..]].concat(),
         ] {
-            let mut git = office.command(office.path("main/bin/shims/git"), "clone", &skipping);
+            let mut git =
+                office.command(office.path("main/bin/shims/git"), "clone", &skipping);
             let out = git.env("GIT_CONFIG", "/dev/null").output()?;
             let said = String::from_utf8(out.stderr)?;
             assert!(
@@ -516,11 +616,24 @@ fn a_push_from_the_company_s_checkout_goes_to_its_repository_alone() -> Outcome 
             [&["-c", "core.hooksPath=/dev/null"][..], &push].concat(),
             [&["--config-env", "a.b=HOME"][..], &push].concat(),
             vec!["push", "-q", "--no-verify", "origin", "HEAD:refs/heads/new"],
-            vec!["-c", "alias.up=push -q", "up", "origin", "HEAD:refs/heads/new"],
-            vec!["-c", "alias.up=!git push -q origin HEAD:refs/heads/new", "up"],
+            vec![
+                "-c",
+                "alias.up=push -q",
+                "up",
+                "origin",
+                "HEAD:refs/heads/new",
+            ],
+            vec![
+                "-c",
+                "alias.up=!git push -q origin HEAD:refs/heads/new",
+                "up",
+            ],
             vec!["send-pack", &elsewhere, "HEAD:refs/heads/new"],
         ] {
-            assert!(office.refused(folder, &args)?.is_some(), "{folder}: {args:?}");
+            assert!(
+                office.refused(folder, &args)?.is_some(),
+                "{folder}: {args:?}"
+            );
         }
     }
     assert_eq!(office.arrived()?, "");
@@ -583,7 +696,14 @@ fn no_command_changes_the_settings_all_worktrees_share() -> Outcome {
         &["config", "--file", "../main/.git/config", "user.name", "Al"],
         &["-c", "a.b=c", "config", "--local", "user.name", "Al"],
         &["remote", "set-url", "origin", "../other.git"],
-        &["remote", "-v", "set-url", "--push", "origin", "../other.git"],
+        &[
+            "remote",
+            "-v",
+            "set-url",
+            "--push",
+            "origin",
+            "../other.git",
+        ],
         &["remote", "add", "second", "../other.git"],
         &["remote", "rename", "origin", "first"],
         &["remote", "remove", "first"],
@@ -591,13 +711,22 @@ fn no_command_changes_the_settings_all_worktrees_share() -> Outcome {
     for folder in ["main", "a worktree"] {
         for args in writes {
             let said = office.refused(folder, args)?.unwrap_or_default();
-            assert!(said.contains("in a clone of your own"), "{folder}: {args:?}: {said}");
+            assert!(
+                said.contains("in a clone of your own"),
+                "{folder}: {args:?}: {said}"
+            );
         }
         for args in [
             &["config", "user.name"][..],
             &["config", "get", "user.name"],
             &["config", "--type=path", "--get", "user.name"],
-            &["config", "--show-origin", "--get-regexp", "^remote", "elsewhere"],
+            &[
+                "config",
+                "--show-origin",
+                "--get-regexp",
+                "^remote",
+                "elsewhere",
+            ],
             &["config", "--file", "../main/.git/config", "--list"],
             &["remote", "-v"],
             &["remote", "get-url", "--push", "origin"],

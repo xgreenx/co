@@ -1,27 +1,82 @@
 //! `page.waits`: what waits on the owner as it stands now.
 
-use std::collections::{BTreeMap, HashMap};
-use std::ops::Not;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    ops::Not,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::details::{Details, His, Hold};
-use co_core::{At, Blocker, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
-use co_ledger::Projects;
-use co_ledger::decisions::{Decision, KeptLedger};
-use co_messages::awaited::{Item, Link};
-use co_messages::button::Mark;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Awaited;
-use co_messages::messages::room::Room;
-use co_messages::msg::buttons::{KeptButtons, Standing};
-use co_messages::word::{Answered, Words};
-use co_shown::{Held, Line, Screens};
-use co_store::task::{Recorded, Task};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Blocker,
+    Build,
+    Clock,
+    DecisionId,
+    MemberName,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+    details::{
+        Details,
+        His,
+        Hold,
+    },
+};
+use co_ledger::{
+    Projects,
+    decisions::{
+        Decision,
+        KeptLedger,
+    },
+};
+use co_messages::{
+    awaited::{
+        Item,
+        Link,
+    },
+    button::Mark,
+    members::KeptStaff,
+    messages::{
+        record::Awaited,
+        room::Room,
+    },
+    msg::buttons::{
+        KeptButtons,
+        Standing,
+    },
+    word::{
+        Answered,
+        Words,
+    },
+};
+use co_shown::{
+    Held,
+    Line,
+    Screens,
+};
+use co_store::task::{
+    Recorded,
+    Task,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::decisions::Places;
-use crate::reader::{Links as _, Reader};
+use crate::{
+    decisions::Places,
+    reader::{
+        Links as _,
+        Reader,
+    },
+};
 
 pub mod button;
 pub mod list;
@@ -276,7 +331,9 @@ impl Placed {
     /// task holds stays unnamed, and so does one that the decisions page hides.
     fn named_for(&self, task: Option<&TaskId>) -> Option<(&Decision, &[Repo])> {
         let Placed { decision, repos } = self;
-        let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
+        let mut tasks = [decision.task.as_deref(), decision.source.task()]
+            .into_iter()
+            .flatten();
         let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
         own.then_some((decision, repos.as_deref()?))
     }
@@ -288,14 +345,20 @@ type Named = BTreeMap<DecisionId, Placed>;
 impl OwnerWaits {
     /// The decisions that a choice of `awaited` ends, or that keep one of them for the owner.
     fn ended(&self, awaited: &[Marked]) -> Result<Settled, Refusal> {
-        let details = awaited.iter().filter_map(|marked| marked.awaited.details.as_ref());
+        let details = awaited
+            .iter()
+            .filter_map(|marked| marked.awaited.details.as_ref());
         let mut ids = details
             .flat_map(|details| {
                 let keeps = match details.his {
                     Some(His::Decision(id)) => Some(id),
                     Some(His::Topic(_) | His::Act(_)) | None => None,
                 };
-                details.choices.iter().filter_map(|choice| choice.replaces).chain(keeps)
+                details
+                    .choices
+                    .iter()
+                    .filter_map(|choice| choice.replaces)
+                    .chain(keeps)
             })
             .peekable();
         // Few items name a decision, and only those read the ledger.
@@ -303,7 +366,9 @@ impl OwnerWaits {
             return Ok(Settled::new());
         }
         let ledger = self.ledger.read()?.ledger;
-        Ok(ids.filter_map(|id| Some((id, ledger.recorded(id)?.clone()))).collect())
+        Ok(ids
+            .filter_map(|id| Some((id, ledger.recorded(id)?.clone())))
+            .collect())
     }
 }
 
@@ -327,17 +392,24 @@ impl Serves for OwnerWaits {
                 .map(|awaited| (awaited.clone(), mailroom.item(awaited)))
                 .collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
-            let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
+            let off: Vec<(At, u32)> =
+                off.filter_map(|item| Some((item.until?, item.n))).collect();
             let pressed: Vec<_> = mailroom.lists().cloned().collect();
             (awaited, off, pressed)
         });
         off.sort();
         // Where this daemon takes no press, none of them runs.
-        let pressed = if self.buttons.is_some() { pressed } else { Vec::new() };
+        let pressed = if self.buttons.is_some() {
+            pressed
+        } else {
+            Vec::new()
+        };
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()
-            .map(|(awaited, item)| Marked::of(awaited, &item, self.buttons.as_deref(), &mut answers))
+            .map(|(awaited, item)| {
+                Marked::of(awaited, &item, self.buttons.as_deref(), &mut answers)
+            })
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         let ended = self.ended(&awaited)?;
@@ -354,7 +426,9 @@ impl Serves for OwnerWaits {
                     (
                         id,
                         Placed {
-                            repos: places.as_ref().and_then(|places| reader.repos_of(&decision, places)),
+                            repos: places
+                                .as_ref()
+                                .and_then(|places| reader.repos_of(&decision, places)),
                             decision,
                         },
                     )
@@ -379,13 +453,18 @@ impl Serves for OwnerWaits {
                 .filter(|marked| off.iter().all(|(_, n)| *n != marked.awaited.n));
             // One that is answered and may not be shown is no more to count.
             let waiting = waiting.map(|marked| (marked, read(marked)));
-            let waiting = waiting.filter(|(marked, item)| marked.answered.is_none() || item.is_ok());
+            let waiting = waiting
+                .filter(|(marked, item)| marked.answered.is_none() || item.is_ok());
             let (items, hidden_items) = shown(waiting.map(|(_, item)| item));
             let (later, later_hidden) = shown(off.iter().filter_map(|(until, n)| {
                 let item = read(numbered(*n)?);
-                Some(item.map(|item| PutOff { item, until: *until }))
+                Some(item.map(|item| PutOff {
+                    item,
+                    until: *until,
+                }))
             }));
-            let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
+            let (blockers, hidden_blockers) =
+                shown(index.open().flat_map(|task| reader.to_owner(task)));
             let lists = pressed.iter().map(|kept| {
                 // Until GitHub is read, a stopped list says why it stopped.
                 let now = |n: u32| numbered(n)?.stand.as_ref().filter(|now| now.told);
@@ -470,7 +549,11 @@ impl Reader {
     }
 
     /// Held where `texts`, all those of one record, name what the page never shows.
-    fn nameless<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> Result<(), Held> {
+    fn nameless<'t>(
+        &self,
+        texts: impl IntoIterator<Item = &'t str>,
+        repos: &[Repo],
+    ) -> Result<(), Held> {
         match self.screen.names(texts, repos) {
             true => Err(Held::Unnamed),
             false => Ok(()),
@@ -479,7 +562,12 @@ impl Reader {
 
     /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what its
     /// button is about join `repos`.
-    pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
+    pub(crate) fn item(
+        &self,
+        item: &Awaited,
+        more: &[&str],
+        repos: &mut Vec<Repo>,
+    ) -> Result<(), Held> {
         let by = self.member(&item.by);
         let link = item.ends();
         let linked = link.as_ref().map(Link::to_string);
@@ -499,7 +587,12 @@ impl Reader {
 
     /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
     /// its button is about.
-    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Named) -> Result<WaitingItem, Held> {
+    fn awaited(
+        &self,
+        marked: &Marked,
+        mut repos: Vec<Repo>,
+        ended: &Named,
+    ) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
             question,
@@ -558,7 +651,12 @@ impl Reader {
     }
 
     /// The blocker `raised` in `task`, which has `repos`.
-    fn blocker(&self, task: &TaskId, raised: &Recorded<Blocker>, repos: &[Repo]) -> Result<WaitingBlocker, Held> {
+    fn blocker(
+        &self,
+        task: &TaskId,
+        raised: &Recorded<Blocker>,
+        repos: &[Repo],
+    ) -> Result<WaitingBlocker, Held> {
         let body = &raised.body;
         let by = self.member(&raised.session);
         let texts = [task.as_str()]
@@ -566,7 +664,8 @@ impl Reader {
             .chain(body.texts())
             .chain(by.as_ref().map(MemberName::as_str));
         self.nameless(texts, repos)?;
-        let recommend = Some(body.recommend.as_str()).filter(|text| !text.trim().is_empty());
+        let recommend =
+            Some(body.recommend.as_str()).filter(|text| !text.trim().is_empty());
         let details = body
             .details
             .as_ref()
@@ -619,7 +718,12 @@ impl Reader {
     }
 
     /// `details` as the page shows them, with those of the decisions `ended` that they name.
-    fn details(&self, details: &Details, repos: &[Repo], ended: &Named) -> Result<WaitingDetails, Held> {
+    fn details(
+        &self,
+        details: &Details,
+        repos: &[Repo],
+        ended: &Named,
+    ) -> Result<WaitingDetails, Held> {
         let line = |text: &str| self.shows(text, repos);
         let choices = details.choices.iter().map(|choice| {
             Ok(WaitingChoice {
@@ -651,7 +755,11 @@ impl Reader {
             task: details.task.clone(),
             step: line(&details.step)?,
             why: line(&details.why)?,
-            act: details.act.iter().map(|step| line(step)).collect::<Result<_, _>>()?,
+            act: details
+                .act
+                .iter()
+                .map(|step| line(step))
+                .collect::<Result<_, _>>()?,
             because: line(&details.because)?,
             choices: choices.collect::<Result<_, _>>()?,
             takes: line(&details.takes)?,

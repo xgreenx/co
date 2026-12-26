@@ -1,19 +1,38 @@
 //! `co memory learned`: what each member of a task says it learned on it, a note it wrote or nothing, before its close
 //! or after it, and who has not said it yet.
 
-use co_core::{Learned, NoteId, Refusal};
+use co_core::{
+    Learned,
+    NoteId,
+    Refusal,
+};
 use co_ledger::notes::Notes;
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Directory, Roster};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks};
+use co_store::{
+    raised::TaskQuestions,
+    roster::{
+        Directory,
+        Roster,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 impl Company<'_> {
     /// Records what this session's member `learned` on a task, open or closed. An answer holds for the task for good: a
     /// note named before is not recorded again, nor `nothing` after any answer.
-    pub fn learned(&mut self, task_id: &str, learned: Learned) -> Result<Task, CompanyError> {
+    pub fn learned(
+        &mut self,
+        task_id: &str,
+        learned: Learned,
+    ) -> Result<Task, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id)?;
@@ -45,7 +64,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let by = &notes.note(id)?.note.by;
         if by != directory.label(member) {
             let nothing = Learned::NOTHING;
-            return Err(Refusal::new(format!("{id} is {by}'s note: name one you wrote, or `{nothing}`.")).into());
+            return Err(Refusal::new(format!(
+                "{id} is {by}'s note: name one you wrote, or `{nothing}`."
+            ))
+            .into());
         }
         Ok(())
     }

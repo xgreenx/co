@@ -8,7 +8,11 @@ use crate::apart::Scripted;
 fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
     let files: Vec<Edited<'_>> = files
         .iter()
-        .map(|&(path, before, after)| Edited { path, before, after })
+        .map(|&(path, before, after)| Edited {
+            path,
+            before,
+            after,
+        })
         .collect();
     let added = Scripted::reader().added(&files).expect("they are read");
     let new = added.new.iter();
@@ -21,13 +25,20 @@ fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
 fn a_function_that_stood_is_not_new_and_one_beside_it_is() {
     let before = "fn old(row: &Row) {}";
     let after = "fn old(row: &Row) { row.open(); }\nfn next(row: &Row) {}";
-    assert_eq!(added(&[("a.rs", Some(before), Some(after))]), ["a.rs: next on Row"]);
+    assert_eq!(
+        added(&[("a.rs", Some(before), Some(after))]),
+        ["a.rs: next on Row"]
+    );
 }
 
 /// Break: match by the name and the type alone.
 #[test]
 fn a_function_whose_type_got_another_name_is_not_new() {
-    let change = [("a.rs", Some("fn old(row: &Row) {}"), Some("fn old(line: &Line) {}"))];
+    let change = [(
+        "a.rs",
+        Some("fn old(row: &Row) {}"),
+        Some("fn old(line: &Line) {}"),
+    )];
     assert_eq!(added(&change), [""; 0]);
 }
 
@@ -50,7 +61,11 @@ fn a_moved_function_is_not_new_and_one_of_its_name_on_another_type_is() {
 #[test]
 fn a_second_copy_of_a_function_is_new() {
     let change = [
-        ("a.rs", Some("fn old(row: &Row) {}"), Some("fn old(row: &Row) {}")),
+        (
+            "a.rs",
+            Some("fn old(row: &Row) {}"),
+            Some("fn old(row: &Row) {}"),
+        ),
         ("b.rs", None, Some("fn old(row: &Row) {}")),
     ];
     assert_eq!(added(&change), ["b.rs: old on Row"]);
@@ -59,7 +74,10 @@ fn a_second_copy_of_a_function_is_new() {
 /// Break: call the functions of a file new whose text before did not read, or say nothing of one that does not read now.
 #[test]
 fn a_file_that_does_not_read_is_told_and_adds_nothing() {
-    assert_eq!(added(&[("a.rs", Some("fn ("), Some("fn old(row: &Row) {}"))]), [""; 0]);
+    assert_eq!(
+        added(&[("a.rs", Some("fn ("), Some("fn old(row: &Row) {}"))]),
+        [""; 0]
+    );
     let broken = Scripted::reader()
         .added(&[Edited {
             path: "a.rs",

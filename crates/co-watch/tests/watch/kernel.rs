@@ -1,15 +1,38 @@
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
-use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixListener;
-use std::path::Path;
-use std::process::Command;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::{
+        ErrorKind,
+        Write,
+    },
+    os::unix::{
+        fs::symlink,
+        net::UnixListener,
+    },
+    path::Path,
+    process::Command,
+    sync::mpsc::{
+        self,
+        Receiver,
+        RecvTimeoutError,
+        TryRecvError,
+    },
+    time::Duration,
+};
 
-use co_watch::kernel::{FollowError, Kernel};
-use co_watch::watcher::Input;
-use jiff::{SignedDuration, Timestamp};
+use co_watch::{
+    kernel::{
+        FollowError,
+        Kernel,
+    },
+    watcher::Input,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 /// Long enough for a loaded Mac; the speed target (≤ 100 ms) is measured, not asserted here.
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
@@ -57,7 +80,10 @@ fn an_append_to_a_followed_file_is_heard() {
     let kernel = Kernel::start(sender).unwrap();
     kernel.follow(&log).unwrap();
     log.append("{}\n");
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(log));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Changed(log)
+    );
     drop(kernel);
 }
 
@@ -127,13 +153,22 @@ fn a_followed_file_renamed_away_is_heard_once_and_dropped() {
     let kernel = Kernel::start(sender).unwrap();
     kernel.follow(&log).unwrap();
     fs::rename(&log, &moved).unwrap();
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(log.clone()));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Changed(log.clone())
+    );
     moved.append("{}\n");
-    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
+    assert_eq!(
+        inputs.recv_timeout(UNHEARD_FOR),
+        Err(RecvTimeoutError::Timeout)
+    );
     fs::write(&log, "").unwrap();
     kernel.follow(&log).unwrap();
     log.append("{}\n");
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(log));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Changed(log)
+    );
     drop(kernel);
 }
 
@@ -191,7 +226,13 @@ fn a_socket_is_not_followed() {
 fn a_pipe_is_not_followed() {
     let folder = tempfile::tempdir().unwrap();
     let transcript = folder.path().join("session.jsonl");
-    assert!(Command::new("mkfifo").arg(&transcript).status().unwrap().success());
+    assert!(
+        Command::new("mkfifo")
+            .arg(&transcript)
+            .status()
+            .unwrap()
+            .success()
+    );
     let (sender, _inputs) = mpsc::channel();
     let kernel = Kernel::start(sender).unwrap();
     let followed = kernel.follow(&transcript);
@@ -213,7 +254,8 @@ fn a_followed_file_replaced_by_a_rename_is_followed_again() {
     let (sender, inputs) = mpsc::channel();
     let kernel = Kernel::start(sender).unwrap();
     kernel.follow(&plan).unwrap();
-    let [replaced, written] = ["replaced", "written"].map(|name| folder.path().join(name));
+    let [replaced, written] =
+        ["replaced", "written"].map(|name| folder.path().join(name));
     for after in [&replaced, &written] {
         fs::write(after, "").unwrap();
         kernel.follow(after).unwrap();
@@ -224,7 +266,11 @@ fn a_followed_file_replaced_by_a_rename_is_followed_again() {
     fs::rename(&new, &plan).unwrap();
     replaced.append("x");
     let heard = inputs.up_to(&Input::Changed(replaced));
-    assert_eq!(heard.first(), Some(&Input::Changed(plan.clone())), "{heard:?}");
+    assert_eq!(
+        heard.first(),
+        Some(&Input::Changed(plan.clone())),
+        "{heard:?}"
+    );
     (&held).write_all(b"| a row the old file took |\n").unwrap();
     written.append("x");
     let heard = inputs.up_to(&Input::Changed(written));
@@ -253,9 +299,16 @@ fn a_followed_file_replaced_by_a_link_is_dropped() {
     symlink(&key, &link).unwrap();
     fs::rename(&link, &transcript).unwrap();
     let heard = inputs.up_to(&Input::Dropped(transcript.clone()));
-    assert_eq!(heard.first(), Some(&Input::Changed(transcript)), "{heard:?}");
+    assert_eq!(
+        heard.first(),
+        Some(&Input::Changed(transcript)),
+        "{heard:?}"
+    );
     key.append(concat!("-----BEGIN ", "PRIVATE KEY-----\n"));
-    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
+    assert_eq!(
+        inputs.recv_timeout(UNHEARD_FOR),
+        Err(RecvTimeoutError::Timeout)
+    );
     drop(kernel);
 }
 
@@ -268,8 +321,14 @@ fn a_followed_process_s_exit_is_heard_once() {
     kernel.await_exit(child.id()).unwrap();
     child.kill().unwrap();
     child.wait().unwrap();
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Exited(child.id()));
-    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Exited(child.id())
+    );
+    assert_eq!(
+        inputs.recv_timeout(UNHEARD_FOR),
+        Err(RecvTimeoutError::Timeout)
+    );
     drop(kernel);
 }
 
@@ -285,18 +344,27 @@ fn an_await_beside_an_unread_exit_hears_each_exit_once() {
         kernel.await_exit(gone.id()).unwrap();
         gone.kill().unwrap();
         kernel.await_exit(live.id()).unwrap();
-        assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Exited(gone.id()));
+        assert_eq!(
+            inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+            Input::Exited(gone.id())
+        );
         assert_eq!(
             inputs.try_recv(),
             Err(TryRecvError::Empty),
             "a live process was taken for exited"
         );
         live.kill().unwrap();
-        assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Exited(live.id()));
+        assert_eq!(
+            inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+            Input::Exited(live.id())
+        );
         gone.wait().unwrap();
         live.wait().unwrap();
     }
-    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
+    assert_eq!(
+        inputs.recv_timeout(UNHEARD_FOR),
+        Err(RecvTimeoutError::Timeout)
+    );
     drop(kernel);
 }
 
@@ -316,7 +384,10 @@ fn a_process_already_gone_is_heard_as_exited_at_once() {
     let (sender, inputs) = mpsc::channel();
     let kernel = Kernel::start(sender).unwrap();
     kernel.await_exit(child.id()).unwrap();
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Exited(child.id()));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Exited(child.id())
+    );
     let log = tempfile::NamedTempFile::new().unwrap();
     kernel.follow(log.path()).unwrap();
     log.as_file().write_all(b"{}\n").unwrap();
@@ -339,7 +410,10 @@ fn a_followed_file_removed_while_held_open_is_heard() {
     let kernel = Kernel::start(sender).unwrap();
     kernel.follow(&log).unwrap();
     fs::remove_file(&log).unwrap();
-    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(log));
+    assert_eq!(
+        inputs.recv_timeout(HEARD_WITHIN).unwrap(),
+        Input::Changed(log)
+    );
     drop(held);
     drop(kernel);
 }
@@ -361,6 +435,9 @@ fn the_time_asked_for_last_is_heard_once_it_has_come() {
     assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Due);
     assert!(Timestamp::now() >= soon);
     kernel.wake_at(None).unwrap();
-    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
+    assert_eq!(
+        inputs.recv_timeout(UNHEARD_FOR),
+        Err(RecvTimeoutError::Timeout)
+    );
     drop(kernel);
 }

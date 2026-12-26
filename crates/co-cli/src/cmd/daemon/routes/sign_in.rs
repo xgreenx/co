@@ -2,13 +2,31 @@
 
 use std::sync::Arc;
 
-use co_core::{Refusal, System};
-use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
-use co_shown::{PageFile, Site};
+use co_core::{
+    Refusal,
+    System,
+};
+use co_messages::door::{
+    Company as SignInCompany,
+    DoorNews,
+    Passkeys,
+    Providers,
+    SignInDesk,
+    SignIns,
+    Turns,
+};
+use co_shown::{
+    PageFile,
+    Site,
+};
 
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::page::secret::PageSecretAt;
+use crate::cmd::{
+    daemon::{
+        Daemon,
+        common::Common,
+    },
+    page::secret::PageSecretAt,
+};
 
 impl Common<'_> {
     /// The owner's sign-in at the page, by the settings as origin's main holds them; none, with an error
@@ -20,7 +38,9 @@ impl Common<'_> {
     }
 
     fn sign_in_desk(&self) -> Result<Option<SignInDesk>, Refusal> {
-        let Daemon { build, home, id, .. } = self.daemon;
+        let Daemon {
+            build, home, id, ..
+        } = self.daemon;
         if !PageFile::path(build).exists() {
             return Ok(None);
         }
@@ -29,7 +49,9 @@ impl Common<'_> {
             return Ok(None);
         };
         let hosts = site.hosts();
-        let Some(sign_in) = site.sign_in else { return Ok(None) };
+        let Some(sign_in) = site.sign_in else {
+            return Ok(None)
+        };
         let passkeys = hosts
             .try_map(|host| Passkeys::new(host, self.clock.clone()))
             .map_err(|error| Refusal::new(format!("no random bytes: {error}")))?;
@@ -51,7 +73,12 @@ impl Common<'_> {
             staff: self.staff.clone(),
             clock: self.clock.clone(),
         };
-        let page = SignIns::open(home.state_dir(id).join(SignIns::FILE), sign_in, passkeys, company);
+        let page = SignIns::open(
+            home.state_dir(id).join(SignIns::FILE),
+            sign_in,
+            passkeys,
+            company,
+        );
         Ok(Some(SignInDesk::of(Arc::new(page), providers, news)))
     }
 }

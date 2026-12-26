@@ -1,12 +1,24 @@
 //! What `runs.toml` has watched, as the daemon goes by it: a change of the file is taken as it runs.
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, RwLock};
+use std::{
+    collections::BTreeSet,
+    sync::{
+        Arc,
+        RwLock,
+    },
+};
 
-use co_core::{Build, Repo, Whole as _};
+use co_core::{
+    Build,
+    Repo,
+    Whole as _,
+};
 use co_github::MainRow;
 
-use crate::runwatch::{RunsFileError, Watched};
+use crate::runwatch::{
+    RunsFileError,
+    Watched,
+};
 
 /// The rows of `runs.toml`, as they stood together.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

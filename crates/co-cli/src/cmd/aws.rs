@@ -1,16 +1,31 @@
 //! `aws`: a short session of an AWS account, from the daemon.
 
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    process::ExitCode,
+    time::Duration,
+};
 
-use clap::{Args, Subcommand};
-use co_command::aws::{SIGNED_IN, SessionRoute, Wanted};
-use co_core::Refusal;
-use co_core::daemon::ask;
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_command::aws::{
+    SIGNED_IN,
+    SessionRoute,
+    Wanted,
+};
+use co_core::{
+    Refusal,
+    daemon::ask,
+};
 use co_messages::queue::QueueCheck;
 
-use crate::main_head::FETCH;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    main_head::FETCH,
+};
 
 /// How long a call waits for a session: the daemon fetches the company's main, then signs in.
 const ANSWER: Duration = SIGNED_IN.saturating_add(FETCH);
@@ -38,12 +53,18 @@ impl Command for AwsArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let refused = |why: String| Refusal::new(format!("co aws: {why}"));
         let Act::Session { profile } = self.act;
-        let session = ask::<SessionRoute>(ctx.company.daemon()?, &Wanted { profile }, ANSWER)
+        let session =
+            ask::<SessionRoute>(ctx.company.daemon()?, &Wanted { profile }, ANSWER)
+                .map_err(|error| refused(error.to_string()))?;
+        let text = serde_json::to_string(&session)
             .map_err(|error| refused(error.to_string()))?;
-        let text = serde_json::to_string(&session).map_err(|error| refused(error.to_string()))?;
         writeln!(ctx.out, "{text}").map_err(|error| refused(error.to_string()))?;
         Ok(ExitCode::SUCCESS)
     }

@@ -1,23 +1,46 @@
 //! `co task move`, `co task repos`, `co task new` and `co task show` as `co` takes them on its command line: what each
 //! writes and prints, and who may run it.
 
-use std::ffi::OsStr;
-use std::process::Command;
+use std::{
+    ffi::OsStr,
+    process::Command,
+};
 
-use co_core::Body;
-use co_core::daemon::Request;
-use co_fixtures::tasks::{REPO, TaskFolder, session};
+use co_core::{
+    Body,
+    daemon::Request,
+};
+use co_fixtures::tasks::{
+    REPO,
+    TaskFolder,
+    session,
+};
 use co_messages::queue::Item;
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::StoreError;
-use co_store::task::Tasks;
-use serde::Serialize;
-use serde::de::IgnoredAny;
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::StoreError,
+    task::Tasks,
+};
+use serde::{
+    Serialize,
+    de::IgnoredAny,
+};
 use tempfile::TempDir;
 
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// A second repo the staffed task does not hold.
 const SECOND: &str = "acme/infra";
@@ -41,7 +64,11 @@ impl Case {
         let folder = TaskFolder::open();
         let staffed = folder.staffed().id;
         let home = short_home();
-        Case { folder, home, staffed }
+        Case {
+            folder,
+            home,
+            staffed,
+        }
     }
 
     /// A daemon at the store's socket that names an empty queue to every caller, for as long as the test runs.
@@ -60,7 +87,11 @@ impl Case {
 
     /// `co task repos <staffed task> <action> <repos>` run by the member `local_<key>`.
     fn repos(&self, key: &str, action: &str, repos: &[&str]) -> Ran {
-        self.co(key, &["task", "repos", self.staffed.as_str(), action], repos)
+        self.co(
+            key,
+            &["task", "repos", self.staffed.as_str(), action],
+            repos,
+        )
     }
 
     /// How many tasks the store holds.
@@ -100,7 +131,11 @@ impl Case {
 
     /// The staffed task's repos as the store folds them now.
     fn held(&self) -> Vec<String> {
-        self.folder.store().load(&self.staffed).expect("the task").repos
+        self.folder
+            .store()
+            .load(&self.staffed)
+            .expect("the task")
+            .repos
     }
 }
 
@@ -108,7 +143,9 @@ impl Case {
 #[test]
 fn a_member_has_the_owner_asked_about_each_merge() {
     let case = Case::new();
-    let merges = |key: &str, args: &[&str]| case.co(key, &["task", "merges", case.staffed.as_str()], args);
+    let merges = |key: &str, args: &[&str]| {
+        case.co(key, &["task", "merges", case.staffed.as_str()], args)
+    };
     let asked = merges("developer", &["off"]);
     let says = format!("{}: the owner is asked about each merge\n", case.staffed);
     assert_eq!((asked.code, asked.out), (Some(0), says), "{}", asked.err);
@@ -121,7 +158,11 @@ fn a_member_has_the_owner_asked_about_each_merge() {
         (Some(1), "co: --by goes with on alone\n")
     );
     let unknown = merges("manager", &["on", "--by", "P-0001"]);
-    assert!(unknown.err.contains("is no decision of the ledger"), "{}", unknown.err);
+    assert!(
+        unknown.err.contains("is no decision of the ledger"),
+        "{}",
+        unknown.err
+    );
     let task = case.folder.store().load(&case.staffed).expect("the task");
     assert_eq!(task.without_owner, Some(false));
 }
@@ -133,12 +174,25 @@ fn the_manager_adds_a_repo_and_takes_it_off() {
     let case = Case::new();
 
     let added = case.repos("manager", "add", &[SECOND]);
-    assert_eq!((added.code, added.err.as_str()), (Some(0), ""), "{}", added.err);
-    assert_eq!(added.out, format!("{} repos: {REPO}, {SECOND}\n", case.staffed));
+    assert_eq!(
+        (added.code, added.err.as_str()),
+        (Some(0), ""),
+        "{}",
+        added.err
+    );
+    assert_eq!(
+        added.out,
+        format!("{} repos: {REPO}, {SECOND}\n", case.staffed)
+    );
     assert_eq!(case.held(), [REPO, SECOND]);
 
     let removed = case.repos("manager", "remove", &[SECOND]);
-    assert_eq!((removed.code, removed.err.as_str()), (Some(0), ""), "{}", removed.err);
+    assert_eq!(
+        (removed.code, removed.err.as_str()),
+        (Some(0), ""),
+        "{}",
+        removed.err
+    );
     assert_eq!(removed.out, format!("{} repos: {REPO}\n", case.staffed));
     assert_eq!(case.held(), [REPO]);
 }
@@ -153,7 +207,11 @@ fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
         let ran = case.co("team-lead", &["task", command], &[&case.staffed]);
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.err);
         assert_eq!(ran.out, format!("{} is {said}\n", case.staffed));
-        assert!(screen().contains(&format!("\nin a chat: {said}\n")), "{}", screen());
+        assert!(
+            screen().contains(&format!("\nin a chat: {said}\n")),
+            "{}",
+            screen()
+        );
     }
 }
 
@@ -162,19 +220,34 @@ fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
 #[test]
 fn a_lead_says_whether_a_task_is_still_needed() {
     let case = Case::new();
-    let says = |key: &str, args: &[&str]| case.co(key, &["task", "needed", &case.staffed], args);
+    let says =
+        |key: &str, args: &[&str]| case.co(key, &["task", "needed", &case.staffed], args);
     let other = says("developer", &["--unsure"]);
-    assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
+    assert_eq!(
+        (other.code, other.out.as_str()),
+        (Some(1), ""),
+        "{}",
+        other.err
+    );
     assert!(other.err.contains("says whether"), "{}", other.err);
     assert_eq!(says("team-lead", &[]).code, Some(2));
     let key = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
     for (because, why) in [(" ", "say why"), (key.as_str(), "credential")] {
         let refused = says("team-lead", &["--because", because]);
-        assert!(refused.code == Some(1) && refused.err.contains(why), "{}", refused.err);
+        assert!(
+            refused.code == Some(1) && refused.err.contains(why),
+            "{}",
+            refused.err
+        );
     }
 
     let unsure = says("team-lead", &["--unsure"]);
-    assert_eq!((unsure.code, unsure.err.as_str()), (Some(0), ""), "{}", unsure.err);
+    assert_eq!(
+        (unsure.code, unsure.err.as_str()),
+        (Some(0), ""),
+        "{}",
+        unsure.err
+    );
     let needed = says("team-lead", &["--because", "the row Menu asks for it"]);
     assert_eq!(needed.out, format!("{} is needed\n", case.staffed));
     let task = case.folder.store().load(&case.staffed).expect("the task");
@@ -182,7 +255,10 @@ fn a_lead_says_whether_a_task_is_still_needed() {
         Body::Needed(needed) => Some(needed.because.as_deref()),
         _ => None,
     });
-    assert_eq!(said.collect::<Vec<_>>(), [None, Some("the row Menu asks for it")]);
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [None, Some("the row Menu asks for it")]
+    );
 }
 
 /// Breaks: let any member name a task; take a blank title, one of two lines or one for a closed task; or leave the title that
@@ -190,9 +266,16 @@ fn a_lead_says_whether_a_task_is_still_needed() {
 #[test]
 fn a_lead_gives_a_task_another_title() {
     let case = Case::new();
-    let names = |key: &str, title: &str| case.co(key, &["task", "title", &case.staffed], &[title]);
+    let names = |key: &str, title: &str| {
+        case.co(key, &["task", "title", &case.staffed], &[title])
+    };
     let other = names("developer", "Buy seeds");
-    assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
+    assert_eq!(
+        (other.code, other.out.as_str()),
+        (Some(1), ""),
+        "{}",
+        other.err
+    );
     for title in [" ", "Buy\nseeds"] {
         let refused = names("team-lead", title);
         assert!(
@@ -202,8 +285,19 @@ fn a_lead_gives_a_task_another_title() {
         );
     }
     let named = names("team-lead", "Buy seeds");
-    assert_eq!(named.out, format!("{}: Buy seeds\n", case.staffed), "{}", named.err);
-    let title = || case.folder.store().load(&case.staffed).expect("the task").title;
+    assert_eq!(
+        named.out,
+        format!("{}: Buy seeds\n", case.staffed),
+        "{}",
+        named.err
+    );
+    let title = || {
+        case.folder
+            .store()
+            .load(&case.staffed)
+            .expect("the task")
+            .title
+    };
     assert_eq!(title(), "Buy seeds");
 }
 
@@ -237,7 +331,8 @@ struct Ordered {
 #[test]
 fn the_daemon_s_page_and_orders_are_printed() {
     let case = Case::alone();
-    case.folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    case.folder
+        .create_up_to("T-0008", "Sealed", &session("local_manager"));
     case.answers(|route| match route {
         "tasks.page" => Answer::of(&"the kept page\n"),
         "tasks.order" => Answer::of(&Ordered {
@@ -254,10 +349,17 @@ fn the_daemon_s_page_and_orders_are_printed() {
         page.err
     );
     let order = case.co("developer", &["order"], &["--all"]);
-    assert_eq!((order.code, order.out.as_str()), (Some(0), "the kept order\n"));
+    assert_eq!(
+        (order.code, order.out.as_str()),
+        (Some(0), "the kept order\n")
+    );
     assert_eq!(order.err, "co order: as GitHub stood 7 min ago\n");
     let sealed = case.co("manager", &["task", "show"], &["T-0008"]);
-    assert!(sealed.out.starts_with("T-0008  intake  Sealed\n"), "{}", sealed.out);
+    assert!(
+        sealed.out.starts_with("T-0008  intake  Sealed\n"),
+        "{}",
+        sealed.out
+    );
 }
 
 /// Without a daemon, or with one that has no such route, both commands read the store themselves. Break: end with the
@@ -268,7 +370,13 @@ fn both_commands_read_the_store_where_no_daemon_answers() {
     let read = || {
         let page = case.co("developer", &["task", "show"], &[&case.staffed]);
         let order = case.co("developer", &["order"], &[] as &[&str]);
-        assert_eq!((page.code, order.code), (Some(0), Some(0)), "{}{}", page.err, order.err);
+        assert_eq!(
+            (page.code, order.code),
+            (Some(0), Some(0)),
+            "{}{}",
+            page.err,
+            order.err
+        );
         (page.out, order.out)
     };
     let alone = read();
@@ -291,11 +399,19 @@ fn a_task_that_stays_with_its_members_shows_to_them_alone() {
     let refused = case.co("developer", &["task", "show"], &["T-0008"]);
     assert_eq!(
         (refused.code, refused.err.as_str(), refused.out.as_str()),
-        (Some(1), "co: co task show: T-0008 stays with its members\n", "")
+        (
+            Some(1),
+            "co: co task show: T-0008 stays with its members\n",
+            ""
+        )
     );
     let shown = case.co("manager", &["task", "show"], &["T-0008"]);
     assert_eq!(shown.code, Some(0), "{}", shown.err);
-    assert!(shown.out.starts_with("T-0008  intake  Sealed\n"), "{}", shown.out);
+    assert!(
+        shown.out.starts_with("T-0008  intake  Sealed\n"),
+        "{}",
+        shown.out
+    );
 
     case.hire("local_manager", "boss");
     case.hire("local_heir", "boss");

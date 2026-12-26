@@ -1,11 +1,23 @@
 //! The pull requests of a repository that changed last.
 
-use co_core::{PrState, PullRequestRef, Repo};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Repo,
+};
 use serde::Deserialize;
 
-use crate::github::graphql::{Author, Nodes};
-use crate::github::pull_request::{Association, Headline};
-use crate::github::stamp::Stamp;
+use crate::github::{
+    graphql::{
+        Author,
+        Nodes,
+    },
+    pull_request::{
+        Association,
+        Headline,
+    },
+    stamp::Stamp,
+};
 
 /// The open and merged pull requests of a repository that changed last.
 pub(crate) const NEWEST: &str = include_str!("../../../graphql/newest.graphql");

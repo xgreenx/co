@@ -1,43 +1,136 @@
 //! `co pr link`, `merge`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::slice;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+};
 
 use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
-use co_command::ghapp::handed::{Handed, Secret, TokenRoute};
-use co_core::company::APP_LOGIN;
-use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
-use co_fixtures::github::Repo;
-use co_fixtures::store::{git, repository};
-use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
-use co_fixtures::{Program, account, name};
-use co_github::{Gh, GitHubReadRoute, Read};
-use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
-use co_messages::messages::record::MergeLine;
-use co_messages::queue::Item;
-use co_review::merge::{FilesRoute, MergeRequest};
-use co_review::state::{Head, Remembered, StateRoute};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::{StoreError, Writer};
-use co_store::task::{NoCarry, Task, Tasks};
-use co_watch::crowded::{CrowdAsk, CrowdRoute};
-use co_watch::lints::{LintAsk, LintRoute, Linted};
-use serde::Serialize;
-use serde::de::IgnoredAny;
+use co_command::ghapp::handed::{
+    Handed,
+    Secret,
+    TokenRoute,
+};
+use co_core::{
+    Assigned,
+    Body,
+    Build,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    company::APP_LOGIN,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    Program,
+    account,
+    github::Repo,
+    name,
+    store::{
+        git,
+        repository,
+    },
+    tasks::{
+        REPO,
+        TaskFolder,
+        URL,
+        pull,
+        session,
+    },
+};
+use co_github::{
+    Gh,
+    GitHubReadRoute,
+    Read,
+};
+use co_messages::{
+    envelope::{
+        Kind,
+        Outgoing,
+        SendRoute,
+        SentTo,
+    },
+    messages::record::MergeLine,
+    queue::Item,
+};
+use co_review::{
+    merge::{
+        FilesRoute,
+        MergeRequest,
+    },
+    state::{
+        Head,
+        Remembered,
+        StateRoute,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::{
+        StoreError,
+        Writer,
+    },
+    task::{
+        NoCarry,
+        Task,
+        Tasks,
+    },
+};
+use co_watch::{
+    crowded::{
+        CrowdAsk,
+        CrowdRoute,
+    },
+    lints::{
+        LintAsk,
+        LintRoute,
+        Linted,
+    },
+};
+use serde::{
+    Serialize,
+    de::IgnoredAny,
+};
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
@@ -348,7 +441,11 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
-    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    let ran = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW],
+        &checkout.path(),
+    );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert_eq!(
         case.task().prs.get(&pull(NEW)).map(String::as_str),
@@ -394,7 +491,10 @@ fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author(
     let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
     assert!(ran.out.contains(&mends), "{}", ran.out);
     assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
-    let told = [format!("{NEW} mends your {FIRST}, for Lights of {}.", case.task)];
+    let told = [format!(
+        "{NEW} mends your {FIRST}, for Lights of {}.",
+        case.task
+    )];
     assert_eq!(case.inbox("peer"), told);
     let again = case.co("developer", &words, &checkout.path());
     assert_eq!(again.code, Some(0), "{}", again.err);
@@ -414,7 +514,9 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     let opened = case
         .folder
         .store()
-        .write(|write| write.create("The shop", &["ada/shop".into()], writer, &Build::compiled()))
+        .write(|write| {
+            write.create("The shop", &["ada/shop".into()], writer, &Build::compiled())
+        })
         .expect("a task");
     let task = case.staffed(opened.id);
     let checkout = Checkout::on(BRANCH);
@@ -424,8 +526,15 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
     for link in ["the first", "the second"] {
         let ran = case.co("developer", &["pr", "link", &task, SHOP], &checkout.path());
 
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{link}: {}", ran.out);
-        let asks = format!("\n  co ask {task} \"May the shop's program carry code under Zlib\" ");
+        assert_eq!(
+            (ran.code, ran.err.as_str()),
+            (Some(0), ""),
+            "{link}: {}",
+            ran.out
+        );
+        let asks = format!(
+            "\n  co ask {task} \"May the shop's program carry code under Zlib\" "
+        );
         assert!(ran.out.contains(&asks), "{link}: {}", ran.out);
     }
 }
@@ -449,7 +558,10 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
     );
     assert!(ran.out.starts_with(&format!("{told}\n")), "{}", ran.out);
     assert_eq!(case.inbox("team-lead"), slice::from_ref(&told));
-    assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
+    assert_eq!(
+        (case.inbox("developer"), case.inbox("manager")),
+        (vec![], vec![])
+    );
     let ran = case.co("developer", &["pr", "link", &task, LATER], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(!ran.out.contains("routed it"), "{}", ran.out);
@@ -473,12 +585,17 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     store
         .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
         .expect("the staff's log");
-    let plan = "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
+    let plan =
+        "| task | owner | state |\n|---|---|---|\n| A. lock | dry-developer | open |\n";
     fs::write(store.root().join(&case.task).join("plan.md"), plan).expect("the plan");
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
-    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    let ran = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW],
+        &checkout.path(),
+    );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let took = format!("{}: dry-developer took row A.", case.task);
     let last = format!(
@@ -487,7 +604,10 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
         case.task
     );
     assert_eq!(case.inbox("team-lead"), [took, last]);
-    assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
+    assert_eq!(
+        (case.inbox("developer"), case.inbox("manager")),
+        (vec![], vec![])
+    );
     let none = format!(
         "{}: no other row of yours is left to work on. No row is free for you now.\n",
         case.task
@@ -521,7 +641,11 @@ fn a_member_linking_its_own_pr_again_is_told_it_is_linked() {
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
-    let ran = case.co("developer", &["pr", "link", &case.task, NEW], &checkout.path());
+    let ran = case.co(
+        "developer",
+        &["pr", "link", &case.task, NEW],
+        &checkout.path(),
+    );
     let told = format!("{NEW} is linked to {} already, by you.\n", case.task);
     assert_eq!(
         (ran.code, ran.out.as_str(), ran.err.as_str()),
@@ -540,7 +664,11 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
     let checkout = Checkout::on(BRANCH);
     let head = checkout.commit("a.txt", "one\n");
     case.gh(&head, &"b".repeat(40));
-    let ran = case.co("architect", &["pr", "link", &case.task, NEW], &checkout.path());
+    let ran = case.co(
+        "architect",
+        &["pr", "link", &case.task, NEW],
+        &checkout.path(),
+    );
     let told = format!(
         "{NEW} is linked to {} by you now, no longer by dry-developer: a verdict dry-developer gave there does not \
          count; it records its review again.\n",
@@ -555,7 +683,13 @@ fn a_pr_taken_from_a_member_is_told_to_both() {
     let sent = case.sent.lock().expect("the messages");
     let sent: Vec<(&str, Kind, &str)> = sent
         .iter()
-        .map(|message| (message.address.as_str(), message.kind, message.text.as_str()))
+        .map(|message| {
+            (
+                message.address.as_str(),
+                message.kind,
+                message.text.as_str(),
+            )
+        })
         .collect();
     let replaced = format!(
         "{task}: dry-architect is the author of {NEW} now, in your place, and a verdict you gave there does not count. \
@@ -576,7 +710,9 @@ fn a_link_takes_the_checkout_a_harness_member_names() {
     let elsewhere = TempDir::new().expect("a folder that is no checkout");
     let ran = case.co(
         "developer",
-        &["pr", "link", &case.task, NEW, "--head", &head, "--branch", BRANCH],
+        &[
+            "pr", "link", &case.task, NEW, "--head", &head, "--branch", BRANCH,
+        ],
         elsewhere.path(),
     );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
@@ -594,11 +730,22 @@ fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
         (&["security", "--off"], "design"),
         (&["design", "--off"], "none"),
     ] {
-        let ran = case.co("team-lead", &[&["pr", "tag", URL], tag].concat(), case.home.path());
+        let ran = case.co(
+            "team-lead",
+            &[&["pr", "tag", URL], tag].concat(),
+            case.home.path(),
+        );
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{tag:?}");
         assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{tag:?}");
     }
-    assert_eq!(case.task().tags.get(&pull(URL)).map(Vec::len).unwrap_or_default(), 0);
+    assert_eq!(
+        case.task()
+            .tags
+            .get(&pull(URL))
+            .map(Vec::len)
+            .unwrap_or_default(),
+        0
+    );
 }
 
 /// `diff` runs through the same `pr` arm: the PR's change read from its clone. Break: print nothing for `diff`.
@@ -610,9 +757,14 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     let head = checkout.commit("a.txt", "two\n");
     case.gh(&head, &base);
     let clone = checkout.path().display().to_string();
-    let ran = case.co("developer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+    let ran = case.co(
+        "developer",
+        &["pr", "diff", NEW, "--clone", &clone],
+        case.home.path(),
+    );
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    let read = format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
+    let read =
+        format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
@@ -628,7 +780,11 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     let clone = checkout.path().display().to_string();
     let read = |author: Author<'_>| {
         case.gh_by(&head, &base, &author);
-        let ran = case.co("developer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+        let ran = case.co(
+            "developer",
+            &["pr", "diff", NEW, "--clone", &clone],
+            case.home.path(),
+        );
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
         ran.out
     };
@@ -666,14 +822,26 @@ fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
         ("peer", &["pr", "diff", NEW, "--clone", &clone]),
         (
             "peer",
-            &["verdict", &case.task, NEW, "--sha", &head, "--findings", &review],
+            &[
+                "verdict",
+                &case.task,
+                NEW,
+                "--sha",
+                &head,
+                "--findings",
+                &review,
+            ],
         ),
     ];
     let mut said = String::new();
     for (key, call) in calls {
         let ran = case.co(key, call, &checkout.path());
         assert_eq!(ran.code, Some(0), "{call:?}: {}", ran.err);
-        assert!(!ran.err.contains("read configuration"), "{call:?}: {}", ran.err);
+        assert!(
+            !ran.err.contains("read configuration"),
+            "{call:?}: {}",
+            ran.err
+        );
         said = ran.out;
     }
     assert!(said.starts_with("recorded: developer approve"), "{said}");
@@ -690,18 +858,27 @@ fn a_reviewer_s_diff_starts_with_what_it_is_for_and_prints_without_it_too() {
     case.linked(NEW);
     let clone = checkout.path().display().to_string();
     let read = || {
-        let ran = case.co("peer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+        let ran = case.co(
+            "peer",
+            &["pr", "diff", NEW, "--clone", &clone],
+            case.home.path(),
+        );
         assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
         assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
         ran.out
     };
     let handed = read();
-    let size = "you read the whole of it as developer; files: 1, lines added: 1, removed: 1\n";
+    let size =
+        "you read the whole of it as developer; files: 1, lines added: 1, removed: 1\n";
     assert!(handed.contains(size), "{handed}");
     let plan = case.folder.root().join(&case.task).join("plan.md");
-    fs::set_permissions(&plan, Permissions::from_mode(0o000)).expect("a plan that nobody may read");
+    fs::set_permissions(&plan, Permissions::from_mode(0o000))
+        .expect("a plan that nobody may read");
     let bare = read();
-    assert!(bare.contains("what this change is for did not read: "), "{bare}");
+    assert!(
+        bare.contains("what this change is for did not read: "),
+        "{bare}"
+    );
 }
 
 /// `check` is another name of `state`: the same answer from the same calls, in any order: two go out at once. Break: drop
@@ -735,12 +912,12 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
             home: case.home.path(),
             tasks: case.folder.root(),
         };
-        stand_in.serve(
-            move |asked: Request<IgnoredAny>| match asked.route == StateRoute::NAME {
+        stand_in.serve(move |asked: Request<IgnoredAny>| {
+            match asked.route == StateRoute::NAME {
                 true => Answer::of(&kept),
                 false => Answer::of(&Vec::<Item>::new()),
-            },
-        );
+            }
+        });
         let ran = case.co("developer", &["pr", "state", NEW], case.home.path());
         (ran.out, case.gh_calls().is_empty())
     };
@@ -770,15 +947,21 @@ fn a_state_has_what_the_settings_check_finds_at_the_merge() {
             home: case.home.path(),
             tasks: case.folder.root(),
         };
-        stand_in.serve(move |asked: Request<IgnoredAny>| match asked.route.as_str() {
-            StateRoute::NAME => Answer::of(&kept),
-            FilesRoute::NAME => Answer::of(&found),
-            _ => Answer::of(&Vec::<Item>::new()),
-        });
-        case.co("developer", &["pr", "state", NEW], case.home.path()).out
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route.as_str() {
+                StateRoute::NAME => Answer::of(&kept),
+                FilesRoute::NAME => Answer::of(&found),
+                _ => Answer::of(&Vec::<Item>::new()),
+            },
+        );
+        case.co("developer", &["pr", "state", NEW], case.home.path())
+            .out
     };
     let bare = printed(None);
-    assert_eq!(printed(Some("a stale command")), format!("{bare}a stale command\n"));
+    assert_eq!(
+        printed(Some("a stale command")),
+        format!("{bare}a stale command\n")
+    );
 }
 
 /// Right after a push the daemon, and GitHub where the daemon keeps nothing, may still tell of the head before: the
@@ -815,17 +998,19 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
             home: case.home.path(),
             tasks: case.folder.root(),
         };
-        stand_in.serve(
-            move |asked: Request<IgnoredAny>| match asked.route == StateRoute::NAME {
+        stand_in.serve(move |asked: Request<IgnoredAny>| {
+            match asked.route == StateRoute::NAME {
                 true => Answer::of(&kept),
                 false => Answer::of(&Vec::<Item>::new()),
-            },
-        );
+            }
+        });
         let ran = case.co("developer", &["pr", "state", NEW], &clone);
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
     };
-    let new = format!("{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: ");
+    let new = format!(
+        "{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: "
+    );
     let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
     let asked = format!("{NEW}: open\nhead: {after} into main\n");
     for (keeps, told) in [(true, kept), (false, asked)] {
@@ -834,7 +1019,10 @@ fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
         let newest = printed(&after, &after, keeps);
         assert!(newest.starts_with(&told), "{newest}");
         let elsewhere = printed(&after, &before, keeps);
-        assert!(elsewhere.starts_with(&told), "somebody else pushed since: {elsewhere}");
+        assert!(
+            elsewhere.starts_with(&told),
+            "somebody else pushed since: {elsewhere}"
+        );
     }
 }
 
@@ -844,7 +1032,11 @@ fn a_merge_from_a_copy_of_the_store_asks_github_nothing() {
     let case = Case::new();
     case.gh(&"a".repeat(40), &"b".repeat(40));
     let head = "a".repeat(40);
-    let ran = case.co("manager", &["pr", "merge", URL, "--at", &head], case.tools.path());
+    let ran = case.co(
+        "manager",
+        &["pr", "merge", URL, "--at", &head],
+        case.tools.path(),
+    );
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("the company's own store"), "{}", ran.err);
     assert!(!case.tools.path().join("gh.calls").exists());
@@ -899,7 +1091,8 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         line("M-0003", URL, &head, false),
         line("M-0004", NEW, "abc1234", false),
     ];
-    let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"]).expect("merge lines");
+    let args = Merging::of(&["--re", "M-0009", "M-0001", "M-0002", "M-0003", "M-0004"])
+        .expect("merge lines");
     let (requests, refused) = args.requests(&lines);
     assert_eq!(requests, [request(URL, false), request(FIRST, true)]);
     let refused: Vec<String> = refused.iter().map(ToString::to_string).collect();
@@ -909,24 +1102,31 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
     assert!(unknown.starts_with("M-0009 is no merge line"), "{unknown}");
     assert!(short.starts_with("M-0004 names no full commit"), "{short}");
 
-    let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
+    let args =
+        Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
     assert_eq!(args.requests(&[]).0, [request(URL, true)]);
 
     let decision = "P-0003".parse().ok();
-    let args = Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
+    let args =
+        Merging::of(&["--re", "M-0001", "--decision", "P-0003"]).expect("a merge line");
     let said = MergeRequest {
         decision,
         ..request(URL, false)
     };
     assert_eq!(args.requests(&lines).0, slice::from_ref(&said));
-    let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"]).expect("a PR without a line");
+    let args = Merging::of(&[URL, "--at", &head, "--decision", "P-0003"])
+        .expect("a PR without a line");
     assert_eq!(args.requests(&[]).0, slice::from_ref(&said));
 
     let undone = ["--at", &head, "--reverts", FIRST];
-    let args = Merging::of(&[&[URL][..], &undone, &["--decision", "P-0003"]].concat()).expect("a revert");
+    let args = Merging::of(&[&[URL][..], &undone, &["--decision", "P-0003"]].concat())
+        .expect("a revert");
     let reverts = FIRST.parse().ok();
     assert_eq!(args.requests(&[]).0, [MergeRequest { reverts, ..said }]);
-    assert!(Merging::of(&[&[URL][..], &undone].concat()).is_err(), "nobody's word");
+    assert!(
+        Merging::of(&[&[URL][..], &undone].concat()).is_err(),
+        "nobody's word"
+    );
 }
 
 /// Breaks: merge a joint request named by its link as the repository's method has it; take the mark of a line at another
@@ -974,14 +1174,18 @@ fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
 #[test]
 fn a_joint_flag_beside_a_merge_line_is_refused_with_where_the_mark_goes() {
     let lines = [line("M-0001", URL, &"a".repeat(40), false)];
-    let args = Merging::of(&["--re", "M-0001", "--joint"]).expect("a merge line and the flag");
+    let args =
+        Merging::of(&["--re", "M-0001", "--joint"]).expect("a merge line and the flag");
     let (requests, refused) = args.requests(&lines);
     assert_eq!(requests, []);
     let [refusal] = refused.as_slice() else {
         panic!("{refused:?}");
     };
     let refusal = refusal.to_string();
-    assert!(refusal.contains("a merge line carries the mark itself"), "{refusal}");
+    assert!(
+        refusal.contains("a merge line carries the mark itself"),
+        "{refusal}"
+    );
     assert!(
         refusal.contains("`co pr merge <PR link> --at <head> --joint`"),
         "{refusal}"
@@ -1015,7 +1219,13 @@ fn a_link_beside_a_merge_line_is_refused_with_what_to_leave_out() {
 #[test]
 fn a_merge_names_its_lines_or_one_pr_at_its_head() {
     let head = "a".repeat(40);
-    for words in [&[][..], &[URL], &["--at", &head], &["--joint"], &["--re", "no-line"]] {
+    for words in [
+        &[][..],
+        &[URL],
+        &["--at", &head],
+        &["--joint"],
+        &["--re", "no-line"],
+    ] {
         assert!(Merging::of(words).is_err(), "{words:?}");
     }
 }
@@ -1104,7 +1314,9 @@ impl<'a> Listed<'a> {
             },
             commits: Nodes {
                 nodes: vec![Held {
-                    commit: Oid { oid: "c".repeat(40) },
+                    commit: Oid {
+                        oid: "c".repeat(40),
+                    },
                 }],
             },
         }
@@ -1124,14 +1336,24 @@ impl Joining {
 
     /// With `theirs` changing `their_file` and the checkout's branch `own_file`, and a stand-in `gh` that lists the open
     /// requests `listed`, tells [`URL`] as `state` and keeps the text of each it edits.
-    fn of(their_file: &str, own_file: &str, listed: &[Listed<'_>], state: &str) -> Joining {
+    fn of(
+        their_file: &str,
+        own_file: &str,
+        listed: &[Listed<'_>],
+        state: &str,
+    ) -> Joining {
         let case = Case::new();
         let origin = TempDir::new().expect("an origin");
         origin.path().run(&["init", "--quiet", "--bare"]);
         let checkout = Checkout::on("main");
         let folder = checkout.path();
         checkout.commit("a.txt", "one\n");
-        folder.run(&["remote", "add", "origin", &origin.path().display().to_string()]);
+        folder.run(&[
+            "remote",
+            "add",
+            "origin",
+            &origin.path().display().to_string(),
+        ]);
         folder.run(&["checkout", "--quiet", "-b", Self::THEIRS]);
         checkout.commit(their_file, "theirs\n");
         folder.run(&["checkout", "--quiet", "-b", BRANCH, "main"]);
@@ -1139,7 +1361,9 @@ impl Joining {
         folder.run(&["push", "--quiet", "origin", "main", Self::THEIRS]);
         let open = case.tools.path().join("open.json");
         let nodes = serde_json::to_string(listed).expect("the requests");
-        let answer = format!(r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#);
+        let answer = format!(
+            r#"{{"data":{{"repository":{{"pullRequests":{{"nodes":{nodes}}}}}}}}}"#
+        );
         fs::write(&open, answer).expect("the open requests");
         let head = folder.head();
         let viewed = Viewed {
@@ -1160,14 +1384,20 @@ impl Joining {
         };
         let script = [
             "#!/bin/sh".to_owned(),
-            format!("printf '%s\\n' \"$*\" | head -1 >> '{}'", case.calls().display()),
+            format!(
+                "printf '%s\\n' \"$*\" | head -1 >> '{}'",
+                case.calls().display()
+            ),
             "case \"$*\" in".to_owned(),
             format!(
                 "\"pr view \"*) echo '{}' ;;",
                 serde_json::to_string(&viewed).expect("a PR")
             ),
             format!("*headRefName*) cat '{}' ;;", open.display()),
-            format!("\"pr edit \"*) cat > '{}' ;;", case.tools.path().join("body").display()),
+            format!(
+                "\"pr edit \"*) cat > '{}' ;;",
+                case.tools.path().join("body").display()
+            ),
             "\"pr close \"*|\"pr create \"*) ;;".to_owned(),
             "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
             "esac\n".to_owned(),
@@ -1177,7 +1407,11 @@ impl Joining {
             .join("gh")
             .script(&script.join("\n"))
             .expect("the stand-in gh");
-        Joining { case, origin, checkout }
+        Joining {
+            case,
+            origin,
+            checkout,
+        }
     }
 
     /// The team lead linked `url` for the row `Bread`.
@@ -1193,7 +1427,10 @@ impl Joining {
             beside: Vec::new(),
         };
         for body in [Body::from(linked), row.into()] {
-            self.case.folder.append(task, &lead, body, None).expect("the link");
+            self.case
+                .folder
+                .append(task, &lead, body, None)
+                .expect("the link");
         }
     }
 
@@ -1202,7 +1439,15 @@ impl Joining {
         let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
                     | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n\
                     | Butter. churn | dry-developer (took; was free (developer)) | b.rs | | open |\n";
-        fs::write(self.case.folder.root().join(&self.case.task).join("plan.md"), plan).expect("the plan");
+        fs::write(
+            self.case
+                .folder
+                .root()
+                .join(&self.case.task)
+                .join("plan.md"),
+            plan,
+        )
+        .expect("the plan");
     }
 
     fn joins(&self) -> Ran {
@@ -1238,8 +1483,13 @@ fn a_join_names_no_commit_that_the_base_brought() {
     folder.run(&["rebase", "--quiet", "main"]);
     let ran = joining.joins_with(&["--row", "Bread"]);
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert!(ran.out.starts_with("1 commit put onto the branch of"), "{}", ran.out);
-    let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
+    assert!(
+        ran.out.starts_with("1 commit put onto the branch of"),
+        "{}",
+        ran.out
+    );
+    let body =
+        fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
     let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
     assert!(body.ends_with(&line), "{body}");
 }
@@ -1260,21 +1510,30 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(
-        ran.out.starts_with(&format!("1 commit put onto the branch of {URL}")),
+        ran.out
+            .starts_with(&format!("1 commit put onto the branch of {URL}")),
         "{}",
         ran.out
     );
     let mut theirs: Vec<String> = joining.theirs().lines().map(str::to_owned).collect();
     theirs.sort();
     assert_eq!(theirs, ["a.txt", "b.txt", "c.txt"]);
-    let body = fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
-    assert_eq!(body, format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n"));
+    let body =
+        fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
+    assert_eq!(
+        body,
+        format!("{why}\n\n**Joined**\n\n- Keep the order, from {NEW}\n")
+    );
     let told = joining.case.inbox("developer");
     assert!(
         matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
         "{told:?}"
     );
-    assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
+    assert!(
+        ran.out.contains(&format!("{URL} is for Bread too now")),
+        "{}",
+        ran.out
+    );
     let task = joining.case.task();
     assert_eq!(task.rows_of(&pull(URL)), ["Bread"]);
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
@@ -1290,38 +1549,60 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
 /// Break: start the gh that edits or closes a request without the empty settings.
 #[test]
 fn a_join_ends_the_own_request_while_gh_s_login_is_closed() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.case.login_closes();
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     let calls = joining.case.gh_calls();
-    assert!(calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+    assert!(
+        calls.iter().any(|call| call.starts_with("pr close")),
+        "{calls:?}"
+    );
 }
 
 /// Break: bring the row of a request alone, and the work of a branch without one is told of nowhere.
 #[test]
 fn a_branch_without_a_request_brings_its_row_along() {
-    let joining = Joining::of("b.txt", "c.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
+    let joining = Joining::of(
+        "b.txt",
+        "c.txt",
+        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "OPEN",
+    );
     let case = &joining.case;
     joining.plans();
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
-    assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
+    assert!(
+        ran.out.contains(&format!("{URL} is for Bread too now")),
+        "{}",
+        ran.out
+    );
     let calls = case.gh_calls();
-    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("pr close")),
+        "{calls:?}"
+    );
 }
 
 /// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
 #[test]
 fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.links_for_a_row(NEW);
     let ran = joining.joins_with(&["--row", "Butter"]);
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(
-        ran.err.contains(&format!("this one has {NEW}: it brings Bread.")),
+        ran.err
+            .contains(&format!("this one has {NEW}: it brings Bread.")),
         "{}",
         ran.err
     );
@@ -1345,10 +1626,16 @@ fn a_request_that_stands_alone_takes_nothing_in() {
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
 #[test]
 fn a_request_no_member_goes_on_with_takes_nothing_in() {
-    let joining = Joining::of("b.txt", "c.txt", &[Listed::of(31, "stranger", "b.txt")], "OPEN");
-    let ran = joining
-        .case
-        .co("team-lead", &["pr", "join", NEW], &joining.checkout.path());
+    let joining = Joining::of(
+        "b.txt",
+        "c.txt",
+        &[Listed::of(31, "stranger", "b.txt")],
+        "OPEN",
+    );
+    let ran =
+        joining
+            .case
+            .co("team-lead", &["pr", "join", NEW], &joining.checkout.path());
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("takes nothing in"), "{}", ran.err);
     assert_eq!(joining.theirs().lines().count(), 2);
@@ -1357,13 +1644,23 @@ fn a_request_no_member_goes_on_with_takes_nothing_in() {
 /// Break: close the own request without a look whether the other still takes commits in.
 #[test]
 fn a_join_into_a_request_that_merged_meanwhile_leaves_the_own_one_open() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "MERGED");
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
-    assert!(ran.err.contains("your own request stays as it was"), "{}", ran.err);
+    assert!(
+        ran.err.contains("your own request stays as it was"),
+        "{}",
+        ran.err
+    );
     let calls = joining.case.gh_calls();
-    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("pr close")),
+        "{calls:?}"
+    );
 }
 
 /// Breaks: refuse a merged request, or record nothing, and the row's owner stays at work on it for good; or push or write
@@ -1378,7 +1675,8 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
     assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
     let calls = joining.case.gh_calls();
-    let writes = |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    let writes =
+        |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
     assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
@@ -1394,7 +1692,12 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
             "Butter is no open row of yours",
         ),
         ("CLOSED", URL, &["--row", "Bread"], "is not open"),
-        ("MERGED", NEW, &["--row", "Bread"], "no open task of yours links"),
+        (
+            "MERGED",
+            NEW,
+            &["--row", "Bread"],
+            "no open task of yours links",
+        ),
         ("MERGED", URL, &[], "--row <row>"),
     ];
     for (state, url, more, says) in cases {
@@ -1402,17 +1705,26 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
         joining.plans();
         let before = joining.case.task().rows_of(&pull(url)).to_vec();
         let call = [&["pr", "join", url], more].concat();
-        let ran = joining.case.co("team-lead", &call, &joining.checkout.path());
+        let ran = joining
+            .case
+            .co("team-lead", &call, &joining.checkout.path());
         assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
         assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
-        assert_eq!(joining.case.task().rows_of(&pull(url)), before, "{state} {more:?}");
+        assert_eq!(
+            joining.case.task().rows_of(&pull(url)),
+            before,
+            "{state} {more:?}"
+        );
     }
 }
 
 /// Break: say GitHub's error alone, and nobody knows that the commits are there and what is left to do.
 #[test]
 fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "NO SUCH STATE");
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
@@ -1421,15 +1733,25 @@ fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
         format!("your commits stand on the branch of {URL}"),
         format!("the notice and the end of {NEW}"),
     ];
-    assert!(says.iter().all(|part| ran.err.contains(part)), "{}", ran.err);
+    assert!(
+        says.iter().all(|part| ran.err.contains(part)),
+        "{}",
+        ran.err
+    );
     let calls = joining.case.gh_calls();
-    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+    assert!(
+        !calls.iter().any(|call| call.starts_with("pr close")),
+        "{calls:?}"
+    );
 }
 
 /// Break: refuse the second run, as the other branch has the commits by then, and the own request stays open for good.
 #[test]
 fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
-    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let listed = [
+        Listed::of(9, Joining::THEIRS, "b.txt"),
+        Listed::of(31, BRANCH, "c.txt"),
+    ];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     let gh = joining.case.tools.path().join("gh");
     let script = fs::read_to_string(&gh).expect("the stand-in gh");
@@ -1451,7 +1773,12 @@ fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
 /// Breaks: push what conflicts, or leave the folder it was tried in behind.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
-    let joining = Joining::of("b.txt", "b.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
+    let joining = Joining::of(
+        "b.txt",
+        "b.txt",
+        &[Listed::of(9, Joining::THEIRS, "b.txt")],
+        "OPEN",
+    );
     let ran = joining.joins();
     assert_ne!(ran.code, Some(0), "{}", ran.out);
     assert!(ran.err.contains("the same lines of b.txt"), "{}", ran.err);
@@ -1467,7 +1794,14 @@ fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {
 fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     let joining = Joining::of("b.txt", "c.txt", &[], "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
-    let at = |name: &str| joining.checkout.path().run(&["rev-parse", name]).trim().to_owned();
+    let at = |name: &str| {
+        joining
+            .checkout
+            .path()
+            .run(&["rev-parse", name])
+            .trim()
+            .to_owned()
+    };
     let branch = joining.checkout.path().run(&["branch", "--show-current"]);
     let stands = (branch.trim().to_owned(), at("HEAD"));
     let home = short_home();
@@ -1478,21 +1812,37 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
     stand_in.serve(move |asked: Request<CrowdAsk>| {
         assert_eq!(asked.route, CrowdRoute::NAME);
         let CrowdAsk {
-            own, files, text, tip, ..
+            own,
+            files,
+            text,
+            tip,
+            ..
         } = asked.ask;
         assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
-        assert_eq!(tip.map(|tip| (tip.branch, tip.head.to_string())), Some(stands.clone()));
+        assert_eq!(
+            tip.map(|tip| (tip.branch, tip.head.to_string())),
+            Some(stands.clone())
+        );
         Answer::of(&(!text.contains("Alone:")).then_some("There are five."))
     });
-    let case = Case { home, ..joining.case };
+    let case = Case {
+        home,
+        ..joining.case
+    };
     let opens = |more: &[&str]| {
-        let call = ["gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body"];
+        let call = [
+            "gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body",
+        ];
         let call = [&call, more].concat();
         case.co("developer", &call, &joining.checkout.path())
     };
     for more in [&["Why it is."][..], &["Why it is.", "--draft"]] {
         let ran = opens(more);
-        assert!(ran.err.contains("nothing is opened. There are five."), "{}", ran.err);
+        assert!(
+            ran.err.contains("nothing is opened. There are five."),
+            "{}",
+            ran.err
+        );
     }
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
     let ran = opens(&["Alone: main is red"]);
@@ -1532,7 +1882,10 @@ fn a_request_that_adds_a_free_function_for_a_type_stays_a_draft() {
             .next()
             .map_or_else(|| Answer::refused("no word"), |answer| Answer::of(&answer))
     });
-    let case = Case { home, ..joining.case };
+    let case = Case {
+        home,
+        ..joining.case
+    };
     let ready = || {
         let call = ["gh-app", "gh", "pr", "ready", URL];
         case.co("developer", &call, &joining.checkout.path()).err

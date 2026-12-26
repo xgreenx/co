@@ -1,26 +1,83 @@
 //! `co staff card` over a task folder: the manager's whole text, kept in `tests/staff/` with `OWNER` for the owner's
 //! name, and the lines a member's card starts with.
 
-use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
-use co_cli::cmd::ledger::{Office, Pen};
-use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands, Start, StartInput};
-use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{At, Blocker, Config, Every, ForWhom, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
-use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, session, step};
-use co_messages::messages::record::Wake;
-use co_messages::queue::Item;
-use co_review::fresh::FreshStart;
-use co_review::new_features::Touches;
-use co_store::log::LogRow as _;
-use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
-use co_store::roster::{Began, Change, FOLDER, Roster, Session};
-use co_store::store::CURRENT;
-use co_store::task::Step;
-use std::cell::Cell;
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use co_cli::cmd::{
+    ledger::{
+        Office,
+        Pen,
+        decision::{
+            Added,
+            DecisionAdd,
+            ReachFlags,
+            Replaces,
+        },
+    },
+    staff::{
+        CardArgs,
+        CardText,
+        Desk,
+        Stands,
+        Start,
+        StartInput,
+    },
+};
+use co_core::{
+    At,
+    Blocker,
+    Config,
+    Every,
+    ForWhom,
+    Home,
+    HookRoom,
+    Joined,
+    MANAGER,
+    Refusal,
+    TaskId,
+    company::{
+        OWNER,
+        OWNER_WORD,
+    },
+};
+use co_fixtures::{
+    member_name,
+    tasks::{
+        TaskFolder,
+        session,
+        step,
+    },
+};
+use co_messages::{
+    messages::record::Wake,
+    queue::Item,
+};
+use co_review::{
+    fresh::FreshStart,
+    new_features::Touches,
+};
+use co_store::{
+    log::LogRow as _,
+    raised::{
+        self,
+        Raised,
+        RaisedId,
+        TaskQuestions,
+    },
+    roster::{
+        Began,
+        Change,
+        FOLDER,
+        Roster,
+        Session,
+    },
+    store::CURRENT,
+    task::Step,
+};
+use std::{
+    cell::Cell,
+    error::Error,
+    fs,
+    os::unix::fs::PermissionsExt,
+};
 
 use crate::msg::Scripted;
 
@@ -94,7 +151,9 @@ impl Hall {
     /// The hall whose daemon answers `msg.stands` with `answer`.
     fn saying(self, answer: Result<Option<&str>, &str>) -> Hall {
         let daemon = Said {
-            answer: answer.map(|line| line.map(str::to_owned)).map_err(str::to_owned),
+            answer: answer
+                .map(|line| line.map(str::to_owned))
+                .map_err(str::to_owned),
             items: Ok(Vec::new()),
             decided: Ok(None),
             questions: Ok(TaskQuestions::default()),
@@ -131,7 +190,12 @@ impl Hall {
     }
 
     /// As [`Hall::card_of`], for a start of the session that changed `start`.
-    fn started(&self, session: &Session, hook: bool, start: Start) -> Result<CardText, Refusal> {
+    fn started(
+        &self,
+        session: &Session,
+        hook: bool,
+        start: Start,
+    ) -> Result<CardText, Refusal> {
         let desk = Desk {
             store: self.folder.shared().reading(),
             session,
@@ -154,7 +218,11 @@ impl Hall {
     fn decision(&self, said: &str, words: &str) -> DecisionAdd {
         DecisionAdd {
             said: Some(said.parse().expect("a day")),
-            source: Some(format!("chat:{}", said.replace('-', "")).parse().expect("a place")),
+            source: Some(
+                format!("chat:{}", said.replace('-', ""))
+                    .parse()
+                    .expect("a place"),
+            ),
             settles: format!("{said} settles it"),
             task: self.task.parse().ok(),
             reach: ReachFlags {
@@ -189,7 +257,9 @@ impl Hall {
             store,
             config: &Config::load(self.folder.build())?,
         };
-        match add.run(&pen, &Scripted::new(), || Err(Refusal::new("no task is opened")))? {
+        match add.run(&pen, &Scripted::new(), || {
+            Err(Refusal::new("no task is opened"))
+        })? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }
@@ -212,8 +282,12 @@ impl Hall {
             recommend: String::new(),
             details: None,
         };
-        self.folder
-            .append(&self.task, &session("local_developer"), blocker.into(), None)?;
+        self.folder.append(
+            &self.task,
+            &session("local_developer"),
+            blocker.into(),
+            None,
+        )?;
         Ok(())
     }
 
@@ -273,20 +347,22 @@ fn a_manager_s_card_lists_the_questions_it_answers() -> Outcome {
         ("Q-0001", MANAGER, "which lamp"),
         ("Q-0002", "architect", "which shape"),
     ];
-    let raised = asked.into_iter().map(|(id, to, what)| -> Result<_, Box<dyn Error>> {
-        let raised = Raised {
-            id: RaisedId::Question(id.parse()?),
-            to: to.to_owned(),
-            since: "2026-12-18T02:00:00+00:00".parse()?,
-            blocks: true,
-            stands: raised::Stands::Open {
-                asker: "local_developer".to_owned(),
-                what: what.to_owned(),
-                beside: Vec::new(),
-            },
-        };
-        Ok((hall.task.parse()?, raised))
-    });
+    let raised = asked
+        .into_iter()
+        .map(|(id, to, what)| -> Result<_, Box<dyn Error>> {
+            let raised = Raised {
+                id: RaisedId::Question(id.parse()?),
+                to: to.to_owned(),
+                since: "2026-12-18T02:00:00+00:00".parse()?,
+                blocks: true,
+                stands: raised::Stands::Open {
+                    asker: "local_developer".to_owned(),
+                    what: what.to_owned(),
+                    beside: Vec::new(),
+                },
+            };
+            Ok((hall.task.parse()?, raised))
+        });
     hall.daemon.questions = Ok(raised.collect::<Result<_, Box<dyn Error>>>()?);
     let text = hall.card("manager", true)?.text;
     assert!(
@@ -319,8 +395,12 @@ fn a_manager_s_card_leaves_out_what_is_no_longer_in_force() -> Outcome {
         task: Some(closed.parse()?),
         ..hall.decision("2026-12-12", "ship the old page")
     })?;
-    hall.folder
-        .append(&closed, &manager, step(Step::Done, "stopped: not needed"), None)?;
+    hall.folder.append(
+        &closed,
+        &manager,
+        step(Step::Done, "stopped: not needed"),
+        None,
+    )?;
     let text = hall.card("manager", true)?.text;
     assert!(
         text.ends_with(&format!(
@@ -355,7 +435,11 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     const DECISIONS: usize = 12;
     let hall = Hall::open().saying(Ok(Some("a stop of yours stands")));
     for n in 0..BLOCKS {
-        hall.block(&format!("B{n}"), MANAGER, &format!("{} end-{n}", "word ".repeat(50)))?;
+        hall.block(
+            &format!("B{n}"),
+            MANAGER,
+            &format!("{} end-{n}", "word ".repeat(50)),
+        )?;
     }
     for n in 0..DECISIONS {
         hall.record(DecisionAdd {
@@ -383,10 +467,19 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     for line in shown.lines() {
         assert!(whole.lines().any(|every| every == line), "{line}");
     }
-    let blocks = shown.lines().filter(|line| line.contains("(waits on you ")).count();
-    let decisions = shown.lines().filter(|line| line.starts_with("  P-")).count();
+    let blocks = shown
+        .lines()
+        .filter(|line| line.contains("(waits on you "))
+        .count();
+    let decisions = shown
+        .lines()
+        .filter(|line| line.starts_with("  P-"))
+        .count();
     assert!(blocks > 0 && blocks < BLOCKS, "{blocks} blocks");
-    assert_eq!(decisions, DECISIONS, "every decision fits the half open items leave");
+    assert_eq!(
+        decisions, DECISIONS,
+        "every decision fits the half open items leave"
+    );
     assert_eq!(
         last,
         format!(
@@ -407,7 +500,11 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
     let at: At = "2026-12-17T10:00:00+00:00".parse()?;
     hall.hire(at)?;
     let card = hall.card("developer", true)?;
-    assert!(card.text.contains(&format!("`{CO} roles card`")), "{}", card.text);
+    assert!(
+        card.text.contains(&format!("`{CO} roles card`")),
+        "{}",
+        card.text
+    );
     let asked = hall.daemon.asked.get();
     let held = Change::Held {
         at,
@@ -417,12 +514,19 @@ fn a_member_reads_the_owners_hold_before_its_card() -> Outcome {
     };
     hall.staff(held, "staff hold")?;
     let held = CardText {
-        text: format!("held by {OWNER} since 2026-12-17 10:00 UTC: wait\n{}", card.text),
+        text: format!(
+            "held by {OWNER} since 2026-12-17 10:00 UTC: wait\n{}",
+            card.text
+        ),
         standing: true,
         role: Some("developer".to_owned()),
     };
     assert_eq!(hall.card("developer", true)?, held);
-    assert_eq!(hall.daemon.asked.get(), asked, "the hold is read from the store");
+    assert_eq!(
+        hall.daemon.asked.get(),
+        asked,
+        "the hold is read from the store"
+    );
     Ok(())
 }
 
@@ -459,7 +563,10 @@ fn a_start_counts_the_single_rows_that_go_on() -> Outcome {
     hall.staff(held, "staff hold")?;
     let card = hall.card("developer", true)?;
     let first = card.text.lines().next().unwrap_or_default();
-    assert!(first.contains(" but for T-0002/Row1: no other row "), "{first}");
+    assert!(
+        first.contains(" but for T-0002/Row1: no other row "),
+        "{first}"
+    );
     Ok(())
 }
 
@@ -469,9 +576,16 @@ fn a_member_reads_where_to_go_on_after_a_compaction_alone() -> Outcome {
     let hall = Hall::open();
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let bare = hall.card("developer", true)?.text;
-    let compacted = hall.started(&session("local_developer"), true, Start::Compacted)?.text;
-    let more = compacted.strip_prefix(&bare).ok_or("the card comes first")?;
-    assert!(more.starts_with("This conversation was compacted: "), "{more}");
+    let compacted = hall
+        .started(&session("local_developer"), true, Start::Compacted)?
+        .text;
+    let more = compacted
+        .strip_prefix(&bare)
+        .ok_or("the card comes first")?;
+    assert!(
+        more.starts_with("This conversation was compacted: "),
+        "{more}"
+    );
     assert_eq!(more.lines().count(), 1);
     Ok(())
 }
@@ -493,7 +607,8 @@ fn a_members_start_stays_short() -> Outcome {
 /// home's transcripts, which hold none.
 #[test]
 fn a_member_reads_the_daemons_stop_line_before_its_card() -> Outcome {
-    let stop = format!("a stop of yours at 2026-12-17 10:05 stands (alone): wait for {OWNER}");
+    let stop =
+        format!("a stop of yours at 2026-12-17 10:05 stands (alone): wait for {OWNER}");
     let hall = Hall::open().saying(Ok(Some(&stop)));
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let card = hall.card("developer", true)?;
@@ -541,7 +656,8 @@ fn a_member_reads_where_its_own_open_work_stands() -> Outcome {
 /// new conversation the staff log does not hold hears it, or nobody would know why no row reaches it.
 /// Breaks: name the note at every start, or one written before the last conversation; leave the failed write out.
 #[test]
-fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written() -> Outcome {
+fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_written()
+-> Outcome {
     let hall = Hall::open();
     hall.hire("2026-12-17T10:00:00+00:00".parse()?)?;
     let member = session("local_developer");
@@ -564,11 +680,23 @@ fn a_card_names_the_note_of_the_last_conversation_and_a_start_that_was_not_writt
         Start::Other,
         Start::Empty("2999-01-01T00:00:00+00:00".parse()?),
     ] {
-        assert_eq!(hall.started(&member, true, start.clone())?.text, bare, "{start:?}");
+        assert_eq!(
+            hall.started(&member, true, start.clone())?.text,
+            bare,
+            "{start:?}"
+        );
     }
 
-    let failed = hall.started(&member, true, Start::Unwritten("the disk is full".to_owned()))?;
-    assert!(failed.text.contains("began: the disk is full."), "{}", failed.text);
+    let failed = hall.started(
+        &member,
+        true,
+        Start::Unwritten("the disk is full".to_owned()),
+    )?;
+    assert!(
+        failed.text.contains("began: the disk is full."),
+        "{}",
+        failed.text
+    );
     Ok(())
 }
 
@@ -609,7 +737,11 @@ fn a_session_s_start_tells_which_conversation_began() -> Outcome {
         ("another", None),
     ] {
         let json = format!(r#"{{"session_id": "c-2", "source": "{source}"}}"#);
-        assert_eq!(start(&json, &all)?, empty.map(|empty| began("c-2", empty)), "{source}");
+        assert_eq!(
+            start(&json, &all)?,
+            empty.map(|empty| began("c-2", empty)),
+            "{source}"
+        );
     }
     assert_eq!(start(r#"{"session_id": "c-2"}"#, &all)?, None, "no source");
     assert_eq!(
@@ -652,7 +784,10 @@ fn a_manager_on_the_staff_manages_and_is_no_standing_member() -> Outcome {
     let hall = Hall::open();
     hall.hire_as("boss", MANAGER, "2026-12-17T10:00:00+00:00".parse()?)?;
     let card = hall.card(MANAGER, true)?;
-    assert!(card.role.as_deref() == Some(MANAGER) && !card.standing, "{card:?}");
+    assert!(
+        card.role.as_deref() == Some(MANAGER) && !card.standing,
+        "{card:?}"
+    );
     Ok(())
 }
 
@@ -685,10 +820,15 @@ fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Ou
         role: None,
     };
     assert_eq!(hall.card("developer", true)?, card);
-    let refused = hall.card("developer", false).err().map(|r| r.reason().to_owned());
+    let refused = hall
+        .card("developer", false)
+        .err()
+        .map(|r| r.reason().to_owned());
     assert_eq!(
         refused.as_deref(),
-        Some("this session is not on the staff: its manager puts it there with `co staff hire`")
+        Some(
+            "this session is not on the staff: its manager puts it there with `co staff hire`"
+        )
     );
     Ok(())
 }
@@ -701,7 +841,10 @@ fn a_member_s_card_ends_with_the_decisions_for_its_rows() -> Outcome {
     let before = hall.card("developer", true)?.text;
     let decided = "1 decision holds:\n- the page is blue";
     hall.daemon.decided = Ok(Some(decided.to_owned()));
-    assert_eq!(hall.card("developer", true)?.text, format!("{before}\n\n{decided}\n"));
+    assert_eq!(
+        hall.card("developer", true)?.text,
+        format!("{before}\n\n{decided}\n")
+    );
     hall.daemon.decided = Err("no daemon".to_owned());
     let text = hall.card("developer", true)?.text;
     assert!(
