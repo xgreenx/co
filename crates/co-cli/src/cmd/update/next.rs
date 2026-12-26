@@ -276,11 +276,11 @@ impl Way<'_> {
         }
     }
 
-    /// The notes that came between `from` and `to`, those that a release took away again too.
-    fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
+    /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
+    pub(super) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
         let history = self.folder().join(HISTORY);
         let main = self.main();
-        let address = main.git(&["ls-remote", "--get-url", &from.url()])?;
+        let address = main.git(&["ls-remote", "--get-url", &of.url()])?;
         if !history.exists() {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
@@ -289,6 +289,16 @@ impl Way<'_> {
             env: self.update.env,
         };
         there.git(&["fetch", "--quiet", address.trim(), "+refs/heads/main:refs/heads/main"])?;
+        Ok(history)
+    }
+
+    /// The notes that came between `from` and `to`, those that a release took away again too.
+    fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
+        let history = self.history(from)?;
+        let there = MainGit {
+            main: &history,
+            env: self.update.env,
+        };
         let range = format!("{}..{}", from.rev, to.rev);
         let log = [
             "log",

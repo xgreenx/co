@@ -55,6 +55,7 @@ mod stopped;
 mod swapped;
 pub mod trial;
 pub mod version;
+pub mod waited;
 pub(crate) mod web;
 
 /// The symlink that names the binary serving now.

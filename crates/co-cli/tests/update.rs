@@ -29,6 +29,7 @@ use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
 use co_cli::cmd::update::trial::{Candidate, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
+use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Found, Job, Noted, Only, Page, Source, Step, Tell, Told, Tree,
     Update, UpdateArgs,
@@ -4146,6 +4147,32 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
 
     assert!(refused.contains("the step `merge`"), "{refused}");
     assert_eq!(versions.branches(), "co-0.3.0");
+}
+
+/// Breaks: take the first change for the middle one; count from the version that main named, whatever passed a look.
+#[test]
+fn a_version_says_how_long_its_changes_waited() {
+    let at = |minute: i64| Timestamp::from_second(1_800_000_000 + 60 * minute).expect("a moment");
+    let waited = Waited::of(at(100), [at(90), at(10), at(80)])
+        .expect("three changes")
+        .to_string();
+    assert_eq!(
+        waited,
+        "changes: 3; from a merge to serving: 20 min in the middle, 90 min at worst"
+    );
+    assert_eq!(Waited::of(at(100), []), None);
+
+    let mut versions = Versions::open("");
+    versions.draft = "";
+    versions.approved = true;
+    let answers = [&[RELEASED; 3][..], &[WRONG; 4]].concat();
+    versions.server = Releases::open(answers.into_iter().map(Releases::holds).collect());
+    versions.go("0.3.0").expect("a request");
+    let first = versions.go("0.3.0").expect("live");
+    versions.go("0.4.0").expect("a request");
+    let second = versions.go("0.4.0").expect("live");
+    assert!(!first.contains("changes: "), "nothing passed before: {first}");
+    assert!(second.contains("changes: 1; from a merge to serving: "), "{second}");
 }
 
 /// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
