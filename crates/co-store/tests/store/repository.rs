@@ -349,6 +349,61 @@ fn the_fetch_under_the_lock_has_a_minute_and_no_publisher() {
     }
 }
 
+/// Writes a line once the first fetch is through, and lets every later one end well with nothing brought.
+struct Bringless {
+    beside: Store,
+    fetches: AtomicUsize,
+}
+
+impl CommandRunner for Bringless {
+    fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
+        if !command.argv().iter().any(|word| word == "fetch") {
+            return System::default().run(command);
+        }
+        if self.fetches.fetch_add(1, Ordering::SeqCst) > 0 {
+            let nothing = ["--version".to_owned()];
+            return System::default().run(&Command::git(nothing, command.deadline()));
+        }
+        let fetched = System::default().run(command)?;
+        self.beside.add("beside").expect("a write after the fetch");
+        Ok(fetched)
+    }
+}
+
+/// A git that answers well is not believed: before the two change places, each ref is compared, both ways. Break: leave the
+/// comparison out, and the repository that serves then lacks the last write.
+#[test]
+fn a_fetch_that_brought_nothing_moves_nothing() {
+    for own in [true, false] {
+        let office = Office::open();
+        if !own {
+            office.store.own_repository().expect("the store's own");
+        }
+        let bringless = Bringless {
+            beside: office.clones.store(&office.main, Writers::Any),
+            fetches: AtomicUsize::new(0),
+        };
+        let store = Store::branch(office.root(), Writers::Any, bringless);
+
+        let moved = if own {
+            store.own_repository()
+        } else {
+            store.shared_repository()
+        };
+
+        assert!(
+            matches!(moved, Err(StoreError::NotBrought { .. })),
+            "{moved:?}"
+        );
+        assert_eq!(office.root().join(".git").is_file(), own);
+        office.write("after");
+        assert_eq!(
+            office.store.read_log("reminders").expect("the log"),
+            "one\ntwo\nthree\nbeside\nafter\n"
+        );
+    }
+}
+
 /// Break: leave the checkout's setting out, and its next fetch brings the store's branch back into the file that each
 /// deleted branch writes anew.
 #[test]
