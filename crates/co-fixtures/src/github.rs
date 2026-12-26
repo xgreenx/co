@@ -796,6 +796,53 @@ impl Acting for FakeGitHub {
     }
 }
 
+impl FakeGitHub {
+    /// The request at `url` stands as the one at `other`: its checks, its merge, its files and who touched it.
+    pub fn stands_as(&mut self, other: &str, url: &str) {
+        fn same<T: Clone>(told: &mut BTreeMap<String, T>, other: &str, url: &str) {
+            if let Some(stands) = told.get(other).cloned() {
+                told.insert(url.to_owned(), stands);
+            }
+        }
+        same(&mut self.ci, other, url);
+        same(&mut self.merge_state, other, url);
+        same(&mut self.activities, other, url);
+        same(&mut self.files, other, url);
+        same(&mut self.touched, other, url);
+    }
+
+    /// `pr` as the look number `nth` shows it.
+    fn look(&self, nth: usize, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let (asked, url) = (slice::from_ref(pr), pr.to_string());
+        let (mut merges, mut activities) = (
+            self.merge_state_of(asked)?,
+            self.by_pr(Batch::Activity, &self.activities, asked)?,
+        );
+        let (Some(merge), Some(activity), Some(ci)) =
+            (merges.remove(pr), activities.remove(pr), self.ci_at(nth).get(&url))
+        else {
+            return Ok(None);
+        };
+        let pushed = self
+            .since
+            .lock()
+            .whole()
+            .as_ref()
+            .and_then(|since| since.pushed.clone());
+        let head = pushed.unwrap_or_else(|| self.looked_heads.get(nth).unwrap_or(&ci.head).clone());
+        let base = self.prs.get(&url).map_or_else(
+            || Base {
+                branch: ci.base.clone(),
+                tip: commit_id(BASE_TIP),
+            },
+            |pr| self.base(pr),
+        );
+        let parents = self.parents_at(&head)?;
+        let tips = Tips { base, head, parents };
+        Ok(Some(Look { merge, activity, tips }))
+    }
+}
+
 impl GitHub for FakeGitHub {
     fn pull_request(&self, pr: Option<&str>, _repo: Option<&RepoName>, _cwd: &Path) -> Result<PullRequest> {
         self.called("pull_request", 1);
@@ -877,36 +924,14 @@ impl GitHub for FakeGitHub {
         self.by_pr(Batch::PrStates, &self.states, prs)
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        self.called("look", 1);
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Look>> {
+        self.called("looks", prs.len());
         let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
-        let (asked, url) = (slice::from_ref(pr), pr.to_string());
-        let (mut merges, mut activities) = (
-            self.merge_state_of(asked)?,
-            self.by_pr(Batch::Activity, &self.activities, asked)?,
-        );
-        let (Some(merge), Some(activity), Some(ci)) =
-            (merges.remove(pr), activities.remove(pr), self.ci_at(nth).get(&url))
-        else {
-            return Ok(None);
-        };
-        let pushed = self
-            .since
-            .lock()
-            .whole()
-            .as_ref()
-            .and_then(|since| since.pushed.clone());
-        let head = pushed.unwrap_or_else(|| self.looked_heads.get(nth).unwrap_or(&ci.head).clone());
-        let base = self.prs.get(&url).map_or_else(
-            || Base {
-                branch: ci.base.clone(),
-                tip: commit_id(BASE_TIP),
-            },
-            |pr| self.base(pr),
-        );
-        let parents = self.parents_at(&head)?;
-        let tips = Tips { base, head, parents };
-        Ok(Some(Look { merge, activity, tips }))
+        let mut looks = ByPr::new();
+        for pr in prs {
+            looks.extend(self.look(nth, pr)?.map(|look| (pr.clone(), look)));
+        }
+        Ok(looks)
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {

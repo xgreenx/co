@@ -8,7 +8,7 @@ use co_fixtures::orders::Orders as _;
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_messages::msg::press::routes::KeepsSeen as _;
 use co_messages::word::Word;
-use co_page::table::{Plain, RequestState, Sum, Table, WorkTable};
+use co_page::table::{Plain, RequestState, Sum, Table, TableRoute, WorkTable};
 use co_shown::Line;
 use co_store::{Points, Stage};
 
@@ -34,23 +34,30 @@ impl Serves for Told {
 
 impl Desk {
     fn table(&self, stages: Result<Stages, &'static str>) -> Table {
-        let route = WorkTable {
+        self.work_table(stages).serve(()).expect("a table")
+    }
+
+    /// The route over this company, whose rows stand at `stages`.
+    pub(crate) fn work_table(
+        &self,
+        stages: Result<Stages, &'static str>,
+    ) -> impl Serves<Route = TableRoute, Error = Refusal> + use<> {
+        WorkTable {
             talk: Arc::new(self.said.route()),
             seen: Arc::clone(&self.seen),
             stages: Arc::new(Told(stages)),
-        };
-        route.serve(()).expect("a table")
+        }
     }
 }
 
 /// A plan of `rows`, each `task | owner | after | points | what | why | gives | state`.
-fn plan(rows: &[&str]) -> String {
+pub(crate) fn plan(rows: &[&str]) -> String {
     let head = "| task | owner | after | points | what | why | gives | state |\n|---|---|---|---|---|---|---|---|\n";
     let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
     format!("# Plan\n\n{head}{rows}")
 }
 
-fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
+pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
     let requests = requests.iter().map(|pr| pr.parse().expect("a request"));
     Standing {
         writes: None,
@@ -107,7 +114,7 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
     let epics: Vec<_> = table
         .epics
         .iter()
-        .map(|epic| (epic.id.as_str(), epic.place, epic.rows.len()))
+        .map(|epic| (epic.facts.id.as_str(), epic.place, epic.rows.len()))
         .collect();
     assert_eq!(epics, [("T-0002", Some(1), 0), ("T-0001", Some(2), 2)]);
     let sum = Sum {
@@ -125,27 +132,45 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         panic!("two rows: {:?}", table.epics[1].rows)
     };
     assert_eq!(
-        (till.key.to_string().as_str(), till.place, till.global, till.set),
+        (
+            till.facts.key.to_string().as_str(),
+            till.place,
+            till.global,
+            till.facts.set
+        ),
         ("T-0001/Till", Some(1), Some(2), false)
     );
     assert_eq!(
-        (menu.key.to_string().as_str(), menu.place, menu.global, menu.set),
+        (
+            menu.facts.key.to_string().as_str(),
+            menu.place,
+            menu.global,
+            menu.facts.set
+        ),
         ("T-0001/Menu", Some(2), Some(1), true)
     );
-    assert_eq!(till.points.map(u8::from), Some(5));
-    assert_eq!(menu.points, None::<Points>);
-    assert_eq!(menu.label, Some(text("What we sell")));
+    assert_eq!(till.facts.points.map(u8::from), Some(5));
+    assert_eq!(menu.facts.points, None::<Points>);
+    assert_eq!(menu.facts.label, Some(text("What we sell")));
     assert_eq!(
-        (&menu.after[..], &menu.free_for),
+        (&menu.facts.after[..], &menu.facts.free_for),
         (&[text("Till")][..], &Some(text("developer")))
     );
-    assert_eq!((menu.stage, &menu.next, &menu.plain), (None, &None, &None));
     assert_eq!(
-        (till.stage, &till.next),
+        (menu.facts.stage, &menu.facts.next, &menu.facts.plain),
+        (None, &None, &None)
+    );
+    assert_eq!(
+        (till.facts.stage, &till.facts.next),
         (Some(Stage::InReview), &Some(text("approves by architect")))
     );
-    assert_eq!(till.moved, Some(at(60)));
-    let requests: Vec<_> = till.requests.iter().map(|one| (one.link.number, one.state)).collect();
+    assert_eq!(till.facts.moved, Some(at(60)));
+    let requests: Vec<_> = till
+        .facts
+        .requests
+        .iter()
+        .map(|one| (one.link.number, one.state))
+        .collect();
     assert_eq!(
         requests,
         [
@@ -159,7 +184,7 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
         why: Some(text("Coins ran out.")),
         gives: Some(text("Shorter queues.")),
     };
-    assert_eq!(till.plain, Some(plain));
+    assert_eq!(till.facts.plain, Some(plain));
 }
 
 /// Break: refuse the table where the stages are refused.
@@ -171,7 +196,7 @@ fn the_table_stands_while_nobody_tells_the_stages() {
 
     let table = desk.table(Err("GitHub is still being read"));
 
-    assert_eq!((table.sum.rows, table.epics[0].rows[0].stage), (1, None));
+    assert_eq!((table.sum.rows, table.epics[0].rows[0].facts.stage), (1, None));
     assert_eq!(table.stages_at, None);
     assert_eq!(table.stages_missing, Some(text("GitHub is still being read")));
 }
@@ -189,7 +214,8 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
     let said = || {
         let table = desk.table(Err("GitHub is still being read"));
         let rows = table.epics[0].rows.iter();
-        rows.map(|row| (row.said.comments, row.said.unseen)).collect::<Vec<_>>()
+        rows.map(|row| (row.facts.said.comments, row.facts.said.unseen))
+            .collect::<Vec<_>>()
     };
     assert_eq!(said(), [(0, 0), (0, 0)]);
     desk.answered_at(None, 1, "It is.");
@@ -231,8 +257,8 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
 
     let epic = table();
     assert_eq!((epic.sum.rows, epic.sum.points), (1, 5));
-    let [menu] = &epic.cancelled[..] else {
-        panic!("one row: {:?}", epic.cancelled)
+    let [menu] = &epic.facts.cancelled[..] else {
+        panic!("one row: {:?}", epic.facts.cancelled)
     };
     assert_eq!(menu.key.to_string(), "T-0001/Menu");
     assert_eq!((&menu.label, menu.at), (&Some(text("What we sell")), at(60)));
@@ -245,13 +271,13 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
     ];
     page.write("T-0001", "plan.md", &plan(&again));
     assert_eq!(
-        (table().cancelled, table().sum.rows),
+        (table().facts.cancelled, table().sum.rows),
         (Vec::new(), 2),
         "somebody opened it again"
     );
     page.write("T-0001", "plan.md", &plan(&rows));
-    assert_eq!(table().cancelled.len(), 1);
+    assert_eq!(table().facts.cancelled.len(), 1);
 
     page.log("T-0001", 120, "owner", cancelled(None).into());
-    assert_eq!(table().cancelled, []);
+    assert_eq!(table().facts.cancelled, []);
 }
