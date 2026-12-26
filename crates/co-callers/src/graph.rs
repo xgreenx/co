@@ -216,6 +216,8 @@ impl<'i> Graph<'i> {
         }
         // After those that the index is sure of: a caller named twice counts by the first.
         callers.names.extend(self.calls.get(&number).into_iter().flatten());
+        let Callers { names, gone } = &mut callers;
+        gone.retain(|by| !names.iter().any(|name| name.by == *by));
         callers
     }
 

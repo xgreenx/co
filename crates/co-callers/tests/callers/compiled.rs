@@ -291,6 +291,37 @@ pub fn least(one: u8) -> u8 {
 pub fn leftmost() -> u8 {
     left::Kept(1).read()
 }
+
+pub fn depth() -> u8 {
+    240
+}
+
+pub fn unrelated(one: Option<u8>) -> u8 {
+    let depth = 3;
+    if let Some(depth) = one {
+        return depth;
+    }
+    depth
+}
+
+#[path = \"other/named.rs\"]
+pub mod placed;
+
+pub fn asks() -> u8 {
+    placed::below::deep()
+}
+
+pub fn lowest(one: u8) -> u8 {
+    one.min(130)
+}
+
+pub fn twice() -> u8 {
+    let first = lowest(1);
+    drop(first);
+    drop(7);
+    drop(8);
+    lowest(2)
+}
 ";
 
 const MAIN: &str = "fn main() {
@@ -326,7 +357,7 @@ fn a_plain_one_is_told() {
 }
 ";
 
-const FILES: [(&str, &str); 8] = [
+const FILES: [(&str, &str); 10] = [
     (
         "Cargo.toml",
         "[workspace]\nmembers = [\"lend\", \"shop\"]\nresolver = \"3\"\n",
@@ -342,6 +373,8 @@ const FILES: [(&str, &str); 8] = [
     ("lend/src/lib.rs", LEND),
     ("lend/src/inner.rs", INNER),
     ("shop/src/lib.rs", SHOP),
+    ("shop/src/other/named.rs", "pub mod below;\n"),
+    ("shop/src/other/below.rs", "pub fn deep() -> u8 {\n    250\n}\n"),
     ("shop/src/main.rs", MAIN),
     ("shop/tests/plain.rs", TEST),
 ];
@@ -656,6 +689,45 @@ fn a_constant_reaches_who_reads_it() -> Outcome {
         };
         assert_eq!(found, is(name, &format!("Command shop: {reads} < main")));
     }
+    Ok(())
+}
+
+/// The callers of the one changed name.
+fn callers(reaches: &Reaches) -> Vec<&str> {
+    let callers = reaches.changed.iter().flat_map(|one| &one.callers);
+    callers.map(|caller| caller.step.name.as_str()).collect()
+}
+
+/// Break: take a variable for the function that has its name.
+#[test]
+fn a_variable_calls_no_function() -> Outcome {
+    let found = reaches("shop/src/lib.rs", "    240\n", "    241\n")?;
+    assert_eq!(callers(&found), Vec::<&str>::new());
+    assert_eq!(found.changed.len(), 1);
+    Ok(())
+}
+
+/// Break: look for the modules of a file with a `path` below the module's name; or leave out one that is not there
+/// without a word.
+#[test]
+fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
+    let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
+    assert_eq!(callers(&found), ["asks"]);
+    assert_eq!(found.gaps, Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: keep the first line alone at which a function calls another.
+#[test]
+fn a_second_call_stays_where_the_first_goes() -> Outcome {
+    let other = (
+        "shop/src/lib.rs",
+        "    let first = lowest(1);\n    drop(first);\n",
+        "    drop(6);\n",
+    );
+    let found = since(&[other], &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")])?;
+    assert_eq!(callers(&found), ["twice"]);
+    assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
 }
 

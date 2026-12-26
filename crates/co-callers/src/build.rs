@@ -318,11 +318,14 @@ impl<'c, 's> Items<'c, 's> {
         self.code.symbols.get(self.symbols.get(item as usize)?)
     }
 
-    /// Notes that `by` calls `item`, once for each caller.
+    /// Notes that `by` calls `item`, once for each line: of two calls one may go.
     fn call(&mut self, item: u32, by: u32, line: u32, how: How) {
         if item != by
             && let Some(item) = self.items.get_mut(item as usize)
-            && !item.callers.iter().any(|known| known.by == by && known.how == how)
+            && !item
+                .callers
+                .iter()
+                .any(|known| (known.by, known.line, known.how) == (by, line, how))
         {
             item.callers.push(Call { by, line, how });
         }

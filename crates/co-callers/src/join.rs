@@ -162,7 +162,9 @@ impl Joined {
                 }
                 continue;
             }
-            for symbol in code.items(number, &written.module, &written.path) {
+            let meant = code.items(number, &written.module, &written.path).into_iter();
+            // A bare name in a pattern may be a new one, which a function or a macro only shares its name with.
+            for symbol in meant.filter(|symbol| symbol.ends_with('!') == written.called && !symbol.ends_with("().")) {
                 self.name(&written.at, symbol, true);
             }
         }
