@@ -12,8 +12,6 @@ enum What {
     Queries,
 }
 
-const SIZES: Sizes = Sizes { few: 10, many: 300 };
-
 /// One call for all at the first run, a query for each at both.
 const PRICES: Line<What> = Line {
     of: "prices",
@@ -41,7 +39,7 @@ fn counts(calls: u64, queries: u64) -> Counts<What> {
 
 fn faults(few: [(u64, u64); 2], many: [(u64, u64); 2]) -> Vec<String> {
     let of = |runs: [(u64, u64); 2]| runs.map(|(calls, queries)| counts(calls, queries));
-    PRICES.broken(SIZES, &of(few), &of(many))
+    PRICES.broken(Sizes::DEFAULT, &of(few), &of(many))
 }
 
 /// Break: let a kind grow by less than its line says, and a mend leaves the old number standing.
@@ -80,7 +78,7 @@ fn a_kind_that_a_line_names_has_to_be_counted() {
 #[test]
 #[should_panic(expected = "prices")]
 fn a_broken_line_fails_the_test_by_its_piece() {
-    PRICES.holds_first(SIZES, &counts(1, 1), &counts(1, 1));
+    PRICES.holds_first(Sizes::DEFAULT, &counts(1, 1), &counts(1, 1));
 }
 
 /// Calls of the server at `at`, one after the other.

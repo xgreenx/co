@@ -14,12 +14,12 @@ mod lines;
 
 pub use lines::{line, unlisted};
 
-/// The smaller size.
-pub const FEW: usize = 10;
-/// The larger size.
-pub const MANY: usize = 300;
-/// Both.
-pub const SIZES: Sizes = Sizes { few: FEW, many: MANY };
+/// The two sizes that each piece is run at.
+pub const SIZES: Sizes = Sizes::DEFAULT;
+/// The smaller one.
+pub const FEW: usize = SIZES.few;
+/// The larger one.
+pub const MANY: usize = SIZES.many;
 
 /// What a piece of `co` may ask for.
 pub type Line = co_growth::Line<What>;

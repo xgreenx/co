@@ -14,10 +14,14 @@ pub struct Sizes {
     pub many: usize,
 }
 
-impl Default for Sizes {
+impl Sizes {
     /// Far enough apart that one thing asked for in pages of a hundred still shows.
+    pub const DEFAULT: Sizes = Sizes { few: 10, many: 300 };
+}
+
+impl Default for Sizes {
     fn default() -> Sizes {
-        Sizes { few: 10, many: 300 }
+        Sizes::DEFAULT
     }
 }
 
