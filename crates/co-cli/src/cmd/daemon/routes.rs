@@ -174,7 +174,7 @@ impl Common<'_> {
             self.merges(),
             self.prompts(),
             self.questions(),
-            self.sends(),
+            self.sends()?,
             self.tasks(buttons),
             self.work(),
         ] {

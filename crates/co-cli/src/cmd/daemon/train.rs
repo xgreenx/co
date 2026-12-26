@@ -1,12 +1,10 @@
 //! What brings the versions of `co` by itself does in the company: it starts `co version next`, and offers the request
 //! of a version in the daemon's own name.
 
-use std::fs::File;
-use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
-use std::process::{Command as Process, Stdio};
+use std::process::Command as Process;
 use std::sync::Arc;
-use std::{env, fs, io, thread};
+use std::{env, io};
 
 use co_core::{Env, MergeTable, Refusal};
 use co_github::{Gh, GitHub as _};
@@ -17,6 +15,7 @@ use co_store::order::Subtask;
 use co_watch::train::{Drives, Opened, Train};
 
 use super::Daemon;
+use super::apart::Apart as _;
 use super::common::Common;
 use super::pressing::LiveLooks;
 use super::serves::Serves;
@@ -50,25 +49,12 @@ pub struct LiveDrives {
 }
 
 impl Drives for LiveDrives {
-    /// In a group of its own, since the update that it brings starts the daemon anew.
+    /// Apart, since the update that it brings starts the daemon anew.
     fn start(&self) -> io::Result<()> {
-        if let Some(folder) = self.log.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let says = File::create(&self.log)?;
-        let mut call = Process::new(env::current_exe()?);
-        call.args(["version", "next", "--by-itself"])
+        Process::new(env::current_exe()?)
+            .args(["version", "next", "--by-itself"])
             .current_dir(&self.main)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(says.try_clone()?)
-            .stderr(says);
-        let mut call = call.spawn()?;
-        // Read once it ends, so that it leaves no dead entry while the daemon lives.
-        thread::Builder::new()
-            .name("co version next".to_owned())
-            .spawn(move || call.wait())
-            .map(drop)
+            .start_apart(&self.log, || ())
     }
 
     fn offer(&self, Opened { pr, head, passed }: &Opened) -> Result<(), Refusal> {

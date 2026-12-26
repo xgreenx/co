@@ -1,5 +1,6 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod apart;
 pub mod closedplaces;
 pub mod common;
 pub mod deciding;
@@ -19,6 +20,7 @@ pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod rehearsals;
 pub mod rests;
 pub mod routes;
 pub mod serves;

@@ -212,6 +212,37 @@ impl Route for RehearsedRoute {
     type Answer = ();
 }
 
+/// The version that a rehearsal is asked for.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Rehearse {
+    /// Its number.
+    pub version: Version,
+    /// The commit it was built of, by which its program is found.
+    pub commit: Sha,
+}
+
+/// `version.rehearse`: has the daemon rehearse the duties of a version that lies tried on this machine.
+pub struct RehearseRoute;
+
+impl Route for RehearseRoute {
+    const NAME: &'static str = "version.rehearse";
+    type Ask = Rehearse;
+    type Answer = ();
+}
+
+/// Who rehearses the duties of a version.
+pub trait Rehearses {
+    /// Starts it; it goes on beside the version.
+    fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal>;
+}
+
+impl Rehearses for CompanyDaemon {
+    fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal> {
+        let socket = Socket::of(&StoreId::of(&self.tasks)?, StoreKind::Company)?;
+        Ok(ask::<RehearseRoute>(&socket, asked, ANSWER)?)
+    }
+}
+
 /// Where a team lead is told of what a rehearsal found.
 pub trait TellLead {
     /// Tells one of `rehearsed`.

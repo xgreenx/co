@@ -29,13 +29,14 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
+use super::duties::{Rehearse, Rehearses};
 use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
 use super::main_git::MainGit;
 use super::pin::{FOLDER, LOCKED, PIN, Pin};
-use super::proofs::{Proofs, Tried};
-use super::trial::{Candidate, Trial, Tries};
+use super::proofs::{CHECKOUT, Proofs, Tried};
+use super::trial::{Trial, Tries};
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -284,6 +285,8 @@ pub struct Way<'a> {
     pub requests: &'a dyn Requests,
     /// Who tries its program.
     pub trial: &'a dyn Tries,
+    /// Who rehearses its duties.
+    pub rehearses: &'a dyn Rehearses,
     /// The members' work folder, which holds the log.
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
@@ -323,6 +326,7 @@ impl CliCommand for VersionArgs {
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,
+            rehearses: &tell,
             work: &work,
             up_within: UP_WITHIN,
         };
@@ -539,7 +543,7 @@ impl Way<'_> {
     fn offered(&self, next: &Next, out: &mut dyn Write) -> Result<Opened, Halt> {
         let own = self.proofs().own(&next.commit);
         let main = self.main();
-        let checkout = own.join("checkout");
+        let checkout = own.join(CHECKOUT);
         let bin = checkout.join("bin");
         fs::create_dir_all(&own).at(Stage::Pin)?;
         self.leave(&checkout).at(Stage::Pin)?;
@@ -653,13 +657,12 @@ impl Way<'_> {
         };
         self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
         if let Made::Release(version) = &next.made {
-            let candidate = Candidate {
-                version,
-                commit: &next.commit.rev,
-                program: &program,
+            let asked = Rehearse {
+                version: version.clone(),
+                commit: next.commit.rev.clone(),
             };
-            let log = own.join(REHEARSED);
-            self.trial.rehearse(&candidate, &log).at(Stage::Trial)?;
+            self.rehearses.rehearse(&asked).at(Stage::Trial)?;
+            let log = Way::report(&self.update.builds, &asked.commit);
             let log = log.display();
             out.print(format_args!(
                 "its duties are rehearsed beside it, for about 13 minutes: {log}\n"
@@ -725,7 +728,7 @@ impl Way<'_> {
             .map_err(|_| String::from_utf8_lossy(&said).trim().to_owned())
             .at(Stage::Install)?;
         out.print(format_args!("installed {version}\n"))?;
-        self.leave(&self.proofs().own(version).join("checkout"))?;
+        self.leave(&self.proofs().own(version).join(CHECKOUT))?;
         self.look(version, to, out)
     }
 

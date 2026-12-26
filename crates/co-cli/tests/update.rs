@@ -22,12 +22,13 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::daemon::managers::{Leads, Managers};
+use co_cli::cmd::daemon::rehearsals::Rehearsals;
 use co_cli::cmd::settings::Setting;
-use co_cli::cmd::update::duties::{Fault, Rehearsed};
+use co_cli::cmd::update::duties::{Fault, Rehearse, Rehearsed, Rehearses};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::{Candidate, Tries};
+use co_cli::cmd::update::trial::Tries;
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -3633,7 +3634,7 @@ struct Versions {
     /// The programs that were tried.
     tried: Mutex<Vec<PathBuf>>,
     /// Each commit whose duties were rehearsed, with its program.
-    rehearsed: Mutex<Vec<(String, PathBuf)>>,
+    rehearsed: Mutex<Vec<String>>,
     /// Whether a trial fails.
     faulty: bool,
     /// Whether no link succeeds.
@@ -3857,6 +3858,7 @@ impl Versions {
             },
             requests: self,
             trial: self,
+            rehearses: self,
             work,
             up_within: Duration::from_secs(3),
         };
@@ -3907,14 +3909,12 @@ impl Tries for Versions {
             false => Ok(()),
         }
     }
+}
 
+impl Rehearses for Versions {
     /// Notes the version whose duties are rehearsed.
-    fn rehearse(&self, candidate: &Candidate<'_>, _log: &Path) -> Result<(), Refusal> {
-        let commit = candidate.commit.to_string();
-        self.rehearsed
-            .lock()
-            .whole()
-            .push((commit, candidate.program.to_owned()));
+    fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal> {
+        self.rehearsed.lock().whole().push(asked.commit.to_string());
         Ok(())
     }
 }
@@ -3980,7 +3980,51 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     let tried = versions.tried.lock().whole().clone();
     assert_eq!(tried.len(), 1);
     let rehearsed = versions.rehearsed.lock().whole().clone();
-    assert_eq!(rehearsed, [(versions.commits[1].clone(), tried[0].clone())]);
+    assert_eq!(rehearsed, [versions.commits[1].clone()]);
+}
+
+/// The daemon starts the rehearsal of a version that lies tried, by the program that it finds from the commit. Breaks: start
+/// one beside another of the same version; keep one that did not start for one under way; take a commit that was never
+/// tried.
+#[test]
+fn the_daemon_rehearses_a_version_that_lies_tried_once_at_a_time() {
+    let versions = Versions::open("");
+    versions.go("next").expect("a request");
+    let work = versions.checkout._folder.path();
+    let (says, co) = (work.join("says"), work.join("rehearses"));
+    assert!(Command::new("mkfifo").arg(&says).status().expect("mkfifo").success());
+    fs::write(&co, format!("#!/bin/sh\necho \"$@\" > '{}'\n", says.display())).expect("a program");
+    fs::set_permissions(&co, Permissions::from_mode(0o755)).expect("its mode");
+    let by = |co: &Path| Rehearsals {
+        co: co.to_owned(),
+        main: versions.checkout.root.clone(),
+        builds: work.join("co-update"),
+        under_way: Arc::default(),
+    };
+    let asked = Rehearse {
+        version: "0.3.0".parse().expect("a version"),
+        commit: versions.commits[1].parse().expect("a commit"),
+    };
+
+    by(&co).serve(asked.clone()).expect("it starts");
+    let said = fs::read_to_string(&says).expect("its words");
+    let program = versions.tried.lock().whole()[0].clone();
+    assert_eq!(
+        said.trim_end(),
+        format!("update duties 0.3.0 {} {}", asked.commit, program.display())
+    );
+
+    let broken = by(&work.join("missing"));
+    broken.serve(asked.clone()).expect_err("no such program");
+    assert!(broken.under_way.lock().whole().is_empty());
+    broken.under_way.lock().whole().insert(asked.commit.clone());
+    broken.serve(asked.clone()).expect("one is under way");
+
+    let untried = Rehearse {
+        commit: "a".repeat(40).parse().expect("a commit"),
+        ..asked
+    };
+    by(&co).serve(untried).expect_err("it was never tried");
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.

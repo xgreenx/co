@@ -8,9 +8,12 @@ use co_github::{Commit, GitHub};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use super::Tree;
 use super::main_git::MainGit;
 use super::pin::{LOCKED, PIN, Pin};
 
+/// The checkout of a trial, in the folder of its version.
+pub(crate) const CHECKOUT: &str = "checkout";
 /// What a trial passed on, in the folder of its version.
 const TRIAL: &str = "tried.json";
 /// The program of a version as it is laid again before its merge, beside it.
@@ -88,6 +91,16 @@ impl Proofs<'_> {
     /// The folder of the trials, in the update's folder `builds`.
     pub(crate) fn folder_in(builds: &Path) -> PathBuf {
         builds.join("versions")
+    }
+
+    /// The program of the version of `commit` that lies for its trial, in the update's folder `builds`.
+    pub(crate) fn program(builds: &Path, commit: &Sha) -> Result<PathBuf, Refusal> {
+        let checkout = Proofs::folder_in(builds).join(commit.as_str()).join(CHECKOUT);
+        let program = checkout.join("bin").join(Tree::in_files(&checkout)?.binary());
+        match program.is_file() {
+            true => Ok(program),
+            false => Err(Refusal::new(format!("no program lies tried at {}", program.display()))),
+        }
     }
 
     /// The folder of the trial of `version`.

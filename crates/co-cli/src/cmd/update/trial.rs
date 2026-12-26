@@ -2,11 +2,9 @@
 //! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
 //! ticks. It starts no claude and reaches neither GitHub nor the company's store.
 
-use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Process, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -14,14 +12,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::Settings;
-use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, Sha, System};
+use co_core::{At, Command, CommandRunner as _, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System};
 use co_store::log::LogRow as _;
 use co_store::roster::{self, Change};
 use co_sys::FileLock;
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
-use super::fetch::Version;
 use super::version::Tail;
 use crate::unwound::Unwound;
 
@@ -52,19 +49,6 @@ const THREAD: &str = "threads/trial-trial-1.md";
 pub trait Tries {
     /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
     fn run(&self, program: &Path) -> Result<(), Refusal>;
-
-    /// Starts the rehearsal of the watcher's duties by `candidate`, which goes on beside the version, its words in `log`.
-    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal>;
-}
-
-/// A version under trial.
-pub struct Candidate<'a> {
-    /// Its number.
-    pub version: &'a Version,
-    /// The commit it was built of.
-    pub commit: &'a Sha,
-    /// Its program, which reads its settings beside it.
-    pub program: &'a Path,
 }
 
 /// The trial in a folder of its own under a home, which holds the last one that failed until the next.
@@ -94,28 +78,6 @@ impl Tries for Trial {
             .steps()
             .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
         fs::remove_dir_all(&folder).map_err(at)
-    }
-
-    /// Calls `co update duties` of the program that runs, in a group of its own: the end of this command, or of the
-    /// session that called it, does not reach it.
-    fn rehearse(&self, candidate: &Candidate<'_>, log: &Path) -> Result<(), Refusal> {
-        let started = || -> io::Result<()> {
-            let says = File::create(log)?;
-            let mut call = Process::new(env::current_exe()?);
-            call.args([
-                "update",
-                "duties",
-                &candidate.version.to_string(),
-                candidate.commit.as_str(),
-            ])
-            .arg(candidate.program)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(says.try_clone()?)
-            .stderr(says);
-            call.spawn().map(drop)
-        };
-        started().map_err(|e| Refusal::new(format!("the rehearsal of the duties did not start: {e}")))
     }
 }
 
