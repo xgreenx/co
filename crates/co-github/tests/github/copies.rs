@@ -1,0 +1,270 @@
+//! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
+
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use co_core::{Decision, Repo as Name, Sha, Verdict};
+use co_fixtures::github::{FakeGitHub, REPO, Repo as _, TRUNK};
+use co_fixtures::tasks::{URL, commit_id, pull, verdict_of};
+use co_github::carry::KEPT_PATCHES;
+use co_github::{
+    Carry, Compare, Copies, FetchLogin, FileDiff, GitHub, GitHubError, Known, Mirrors, Source, TellsCompares,
+};
+use tempfile::TempDir;
+
+use crate::repo;
+
+/// A repository as GitHub serves it, and the folder of the copies.
+struct Shelf {
+    root: TempDir,
+}
+
+impl Shelf {
+    fn open() -> Shelf {
+        let shelf = Shelf {
+            root: TempDir::new().expect("a folder"),
+        };
+        fs::create_dir_all(shelf.origin()).expect("the repository");
+        shelf.origin().init(TRUNK);
+        shelf
+    }
+
+    fn origin(&self) -> PathBuf {
+        self.root.path().join("origin").join(format!("{REPO}.git"))
+    }
+
+    fn copy(&self) -> PathBuf {
+        self.root.path().join("copies").join(format!("{REPO}.git"))
+    }
+
+    fn write(&self, path: &str, bytes: impl AsRef<[u8]>) {
+        let at = self.origin().join(path);
+        fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
+        fs::write(at, bytes).expect("a file");
+    }
+
+    fn commit(&self, message: &str) -> Sha {
+        commit_id(&self.origin().commit_all(message))
+    }
+
+    /// The copies, as a daemon that starts now has them.
+    fn copies(&self) -> Copies {
+        Copies::of(Mirrors {
+            folder: self.root.path().join("copies"),
+            source: Source {
+                address: format!("file://{}/", self.root.path().join("origin").display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
+        })
+    }
+
+    fn compared(&self, base: &Sha, head: &Sha) -> Result<Compare, GitHubError> {
+        self.copies().compared(&repo(REPO), (base, head))
+    }
+}
+
+/// `text` numbered from one, `lines` lines of it.
+fn numbered(text: &str, lines: usize) -> String {
+    (1..=lines).map(|n| format!("{text} {n}\n")).collect()
+}
+
+/// Each kind of change reads as GitHub has it. Breaks, each in turn: decode a patch that is no text, and two binary files
+/// that differ read alike; give a file whose mode changes its patch, and the mode is hidden; take the raw list's first path
+/// of a rename for the new one; or let a repository's own attributes say what is binary.
+#[test]
+fn a_copy_tells_each_kind_of_change() {
+    let shelf = Shelf::open();
+    shelf.write("edited.txt", numbered("line", 20));
+    shelf.write("gone.txt", "gone\n");
+    shelf.write("moved.txt", numbered("moved", 20));
+    shelf.write("moved and edited.txt", numbered("both", 20));
+    shelf.write("picture.png", [0x89, b'P', 0, 0xff]);
+    shelf.write("run.sh", "echo one\n");
+    shelf.write("link", "target");
+    shelf.write("hidden.txt", "one\n");
+    let base = shelf.commit("start");
+    let at = shelf.origin();
+    shelf.write("edited.txt", numbered("line", 20).replace("line 9\n", "nine\n"));
+    fs::remove_file(at.join("gone.txt")).expect("it goes");
+    fs::rename(at.join("moved.txt"), at.join("a new\nplace.txt")).expect("it moves");
+    fs::rename(at.join("moved and edited.txt"), at.join("both.txt")).expect("it moves");
+    shelf.write("both.txt", numbered("both", 20).replace("both 9\n", "nine\n"));
+    shelf.write("picture.png", [0x89, b'P', 0, 0xfe]);
+    shelf.write("run.sh", "echo two\n");
+    fs::set_permissions(at.join("run.sh"), Permissions::from_mode(0o755)).expect("it runs");
+    fs::remove_file(at.join("link")).expect("it goes");
+    symlink("target", at.join("link")).expect("a link");
+    shelf.write("hidden.txt", "two");
+    shelf.write(".gitattributes", "hidden.txt binary\n");
+    shelf.write("diff --git a.txt", "diff --git a/x b/x\n@@ -1 +1 @@\n");
+    let head = shelf.commit("the change");
+
+    let compare = shelf.compared(&base, &head).expect("the copy tells");
+    assert_eq!(compare.merge_base, base.as_str());
+    let file = |name: &str| -> &FileDiff {
+        let found = compare.files.iter().find(|file| file.filename == name);
+        found.unwrap_or_else(|| panic!("no {name}: {compare:?}"))
+    };
+    let told = |name: &str| {
+        let FileDiff {
+            status,
+            previous_filename,
+            changes,
+            patch,
+            ..
+        } = file(name);
+        (status.as_str(), previous_filename.as_deref(), *changes, patch.is_some())
+    };
+    assert_eq!(compare.files.len(), 10, "{compare:?}");
+    assert_eq!(told("edited.txt"), ("modified", None, 2, true));
+    assert_eq!(
+        file("edited.txt").patch.as_deref(),
+        Some("@@ -6,7 +6,7 @@ line 5\n line 6\n line 7\n line 8\n-line 9\n+nine\n line 10\n line 11\n line 12")
+    );
+    assert_eq!(told("gone.txt"), ("removed", None, 1, true));
+    assert_eq!(told("a new\nplace.txt"), ("renamed", Some("moved.txt"), 0, false));
+    assert!(file("a new\nplace.txt").moved().is_some());
+    assert_eq!(told("both.txt"), ("renamed", Some("moved and edited.txt"), 2, true));
+    assert_eq!(told("picture.png"), ("modified", None, 0, false));
+    assert_eq!(told("run.sh"), ("changed", None, 0, false));
+    assert_eq!(told("link"), ("changed", None, 0, false));
+    assert_eq!(told("hidden.txt"), ("modified", None, 2, true));
+    assert!(
+        file("hidden.txt")
+            .patch
+            .as_deref()
+            .is_some_and(|patch| patch.ends_with("+two\n\\ No newline at end of file"))
+    );
+    assert_eq!(told("diff --git a.txt"), ("added", None, 2, true));
+
+    let same = shelf.compared(&head, &head).expect("the copy tells");
+    assert_eq!((same.files.len(), same.merge_base.as_str()), (0, head.as_str()));
+}
+
+/// Breaks: fetch at each question, and a GitHub that is away stops what the copy holds; take a commit that GitHub has not
+/// for a call that failed, and each look asks again as if it might come; or read a copy that borrows, and whoever writes
+/// one line points it at other objects.
+#[test]
+fn a_copy_fetches_what_it_lacks_and_nothing_else() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("one");
+    shelf.write("a.txt", "two\n");
+    let head = shelf.commit("two");
+    shelf.compared(&base, &head).expect("one fetch");
+    shelf.write("a.txt", "three\n");
+    let later = shelf.commit("three");
+
+    let nowhere = commit_id(&"f".repeat(40));
+    let unknown = shelf.compared(&base, &nowhere).expect_err("no such commit");
+    assert!(unknown.answered(), "{unknown}");
+
+    let (origin, away) = (shelf.root.path().join("origin"), shelf.root.path().join("away"));
+    fs::rename(&origin, &away).expect("GitHub is away");
+    shelf.compared(&base, &head).expect("the copy holds both");
+    let failed = shelf.compared(&base, &later).expect_err("GitHub is away");
+    assert!(!failed.answered(), "{failed}");
+    fs::rename(&away, &origin).expect("GitHub is back");
+    let brought = shelf.compared(&base, &later).expect("the next question brings it");
+    assert_eq!(brought.files.len(), 1);
+
+    fs::write(shelf.copy().join("objects/info/alternates"), "/elsewhere/objects\n").expect("a line");
+    let borrowed = shelf.compared(&base, &head).expect_err("it borrows");
+    assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
+}
+
+/// An approve on a request of more files than GitHub lists counts at the merge of the base after it, and at none that
+/// changes a line of it. Break: compare by GitHub, whose list is cut short, and its reviewer reads all of it again.
+#[test]
+fn a_review_of_more_files_than_github_lists_counts_at_the_next_commit() {
+    let shelf = Shelf::open();
+    let at = shelf.origin();
+    shelf.write("README.md", "one\n");
+    let tip = shelf.commit("start");
+    at.run(&["checkout", "-q", "-b", "feature"]);
+    for n in 0..320 {
+        shelf.write(&format!("files/{n}.txt"), format!("file {n}\n"));
+    }
+    let read = shelf.commit("many files");
+    at.run(&["checkout", "-q", TRUNK]);
+    shelf.write("README.md", "two\n");
+    let moved = shelf.commit("main moved");
+    at.run(&["checkout", "-q", "feature"]);
+    at.run(&["merge", "-q", "--no-edit", TRUNK]);
+    let merged = commit_id(&at.head());
+    shelf.write("files/7.txt", "another\n");
+    let edited = shelf.commit("one line more");
+
+    let approve = Verdict {
+        sha: Some(read),
+        base_sha: Some(tip),
+        ..verdict_of("reviewer", Decision::Approve)
+    };
+    let mut github = FakeGitHub::cloned(&at);
+    github.add(URL, edited.as_str(), &["files/7.txt"]);
+    github.prs.get_mut(URL).expect("the request").base_sha = Some(moved);
+    let kept = |known: Known, sha: &Sha| {
+        let mut carry = Carry::new(&github, known, Carry::monotonic());
+        carry.kept(&pull(URL), sha, &approve).expect("an answer")
+    };
+    let cache = TempDir::new().expect("a folder");
+    let by_github = || Known::new(cache.path());
+    let by_copy = || by_github().compared_by(Arc::new(shelf.copies()));
+    assert!(!kept(by_github(), &merged), "GitHub's list is cut short");
+    assert!(kept(by_copy(), &merged));
+    assert!(!kept(by_copy(), &edited));
+}
+
+/// Tells of each pair one file whose patch is `0` bytes long, and counts the questions.
+#[derive(Debug)]
+struct Long(usize, AtomicUsize);
+
+impl TellsCompares for Long {
+    fn compare(&self, _: &dyn GitHub, _: &Name, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        let file = FileDiff {
+            filename: "a.txt".to_owned(),
+            status: "modified".to_owned(),
+            previous_filename: None,
+            blob: None,
+            patch: Some(" ".repeat(self.0)),
+            changes: 0,
+        };
+        Ok(Compare {
+            files: vec![file],
+            merge_base: base.to_string(),
+        })
+    }
+}
+
+/// Break: count no bytes, and long patches fill the memory of a program that runs for days.
+#[test]
+fn the_kept_compares_hold_so_many_bytes_at_most() {
+    let github = FakeGitHub::cloned(Path::new("."));
+    let cache = TempDir::new().expect("a folder");
+    let ids: Vec<Sha> = ["a", "b", "c", "d"].map(|one| commit_id(&one.repeat(40))).to_vec();
+    for (bytes, asked) in [(KEPT_PATCHES / 8, 2), (KEPT_PATCHES * 2 / 3, 4)] {
+        let long = Arc::new(Long(bytes, AtomicUsize::new(0)));
+        let known = Known::new(cache.path()).compared_by(long.clone());
+        let mut carry = Carry::new(&github, known, Carry::monotonic());
+        for _ in 0..2 {
+            for [base, head] in [[&ids[0], &ids[1]], [&ids[2], &ids[3]]] {
+                let verdict = Verdict {
+                    sha: Some(head.clone()),
+                    base_sha: Some(base.clone()),
+                    ..verdict_of("reviewer", Decision::Approve)
+                };
+                assert!(
+                    carry
+                        .same(&repo(REPO), base, head, &verdict)
+                        .expect("the same pair twice")
+                );
+            }
+        }
+        assert_eq!(long.1.load(Ordering::Relaxed), asked, "{bytes} bytes a compare");
+    }
+}

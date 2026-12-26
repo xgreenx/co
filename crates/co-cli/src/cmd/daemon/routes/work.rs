@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use co_github::CompareRoute;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::state::StateRoute;
@@ -11,6 +12,7 @@ use co_watch::next::{NextRoute, Nexts};
 
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::compares::Compared;
 use crate::cmd::daemon::fresh::Freshness;
 use crate::cmd::daemon::moving::Moving;
 use crate::cmd::daemon::news::News;
@@ -85,6 +87,10 @@ impl Common<'_> {
         let tokens = self.daemon.tokens(identify.clone());
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
+            Arc::new(Served::<CompareRoute, _>::of(
+                Compared(Arc::clone(&self.daemon.copies)),
+                identify.clone(),
+            )),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(rests),

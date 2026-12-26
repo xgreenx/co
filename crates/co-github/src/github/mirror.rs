@@ -14,11 +14,12 @@ use crate::act::TakenBack;
 use crate::github::Result;
 use crate::github::actions::Landed;
 use crate::github::ancestry::{Ancestry, Fork};
+use crate::github::copied::DIFF;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::merging::Merging;
 use crate::github::process::{Run, Tool};
-use crate::github::pull_request::MergeMethod;
+use crate::github::pull_request::{Compare, MergeMethod};
 use crate::github::stamp::Stamp;
 
 /// How long one fetch may take, the first of a repository included.
@@ -31,6 +32,8 @@ const FIRST: &str = "first-size";
 const HEADS: &str = "refs/requests/";
 /// A commit's id, the moment it was committed, and what a copy of it keeps: its author, their moment and its subject.
 const WRITTEN: &str = "--format=%H %ct %ae %at %s";
+/// Where a commit is kept that was asked for by its id.
+const COMMITS: &str = "refs/commits/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 /// A fetch of what is named and nothing beside it.
@@ -103,6 +106,7 @@ impl Source {
         settings.extend([
             "http.followRedirects=false",
             "fetch.fsckObjects=true",
+            "core.hooksPath=/dev/null",
             "gc.autoDetach=false",
             "maintenance.autoDetach=false",
             // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
@@ -265,11 +269,60 @@ impl Mirror<'_> {
             self.keep(&wanted)?;
             self.bring(&wanted)?;
         }
-        let first = self.path.join(FIRST);
-        if !wanted.is_empty() && !first.exists() {
-            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        if !wanted.is_empty() {
+            self.weighed()?;
         }
         Ok(gone)
+    }
+
+    /// Keeps what it weighs after its first fetch.
+    fn weighed(&self) -> Result<()> {
+        let first = self.path.join(FIRST);
+        match first.exists() {
+            true => Ok(()),
+            false => fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error)),
+        }
+    }
+
+    /// Fetches `commits` by their ids and holds them beside what it holds.
+    pub fn hold(&self, commits: &[&Sha]) -> Result<()> {
+        self.open()?;
+        let refs: Vec<String> = commits.iter().map(|one| format!("+{one}:{COMMITS}{one}")).collect();
+        match self.asks(&FETCH, &refs) {
+            Err(GitHubError::Failed { stderr, .. }) if stderr.contains("not our ref") => Err(GitHubError::Shape {
+                what: format!("a fetch from {}", self.repo),
+                answer: stderr,
+            }),
+            fetched => fetched.map(drop),
+        }?;
+        self.weighed()
+    }
+
+    /// What `head` changes since it left `base`; none where it lacks one of them.
+    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        if !self.made() {
+            return Ok(None);
+        }
+        if self.path.join("objects/info/alternates").exists() {
+            return Err(self.unmade(&io::Error::other("it borrows from another repository")));
+        }
+        let failed = |command: String| move |source| GitHubError::Run { command, source };
+        let odd = |answer: &str| GitHubError::Shape {
+            what: format!("the copy of {} for {base} and {head}", self.repo),
+            answer: answer.to_owned(),
+        };
+        let fork = Ancestry::fork(self, base.as_str(), head.as_str());
+        let start = match fork.map_err(failed(format!("git merge-base {base} {head}")))? {
+            Fork::At(commit) => self.sha(&commit)?,
+            Fork::Apart => return Err(odd("they share no commit")),
+            Fork::NotHere => return Ok(None),
+        };
+        let done = self.ran(&[&DIFF[..], &[start.as_str(), head.as_str()]].concat());
+        let done = done
+            .and_then(Done::checked)
+            .map_err(failed(format!("git diff-tree {start} {head}")))?;
+        let compare = Compare::printed(&start, &done.stdout).ok_or_else(|| odd("git's diff does not read"))?;
+        Ok(Some(compare))
     }
 
     /// Lets go what it holds beside `wanted`.
@@ -472,10 +525,14 @@ impl Mirror<'_> {
         })
     }
 
+    /// Whether the copy stands. The file is written last, so one whose making was cut short is made again.
+    fn made(&self) -> bool {
+        self.path.join("info/attributes").exists()
+    }
+
     /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
     fn open(&self) -> Result<()> {
-        // Written last, so a copy whose making was cut short is made again.
-        if self.path.join("info/attributes").exists() {
+        if self.made() {
             let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
             if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
