@@ -67,6 +67,9 @@ pub enum GitHubError {
         /// How long the pause lasts from here.
         left: Duration,
     },
+    /// Not asked yet: whoever answers from what it keeps has no word on it.
+    #[error("GitHub has not told it yet")]
+    Unasked,
     /// GitHub answered with a shape this crate does not read.
     #[error("{what} read as {answer:?}")]
     Shape {

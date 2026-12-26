@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::company::APP_LOGIN;
-use co_core::{Build, Config, PrState};
+use co_core::{Body, Build, Config, Decision, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_fixtures::pr;
-use co_fixtures::tasks::{AT, TaskFolder, commit_id, pull};
+use co_fixtures::tasks::{AT, TaskFolder, commit_id, linked, pull, session, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{Association, Login, MergeState, MergeStatus, ReviewDecision, SearchHit, SearchKind};
 use co_ledger::needs::NeedsError;
@@ -24,6 +24,8 @@ const APPROVED: &str = pr!(40);
 
 struct Case {
     folder: TaskFolder,
+    /// The id of its one task.
+    task: String,
     config: Config,
     github: FakeGitHub,
     waiting: Waiting,
@@ -32,7 +34,7 @@ struct Case {
 impl Case {
     fn new() -> Case {
         let folder = TaskFolder::open();
-        folder.staffed();
+        let task = folder.staffed().id;
         let mut github = FakeGitHub::new();
         for flag in [format!("--author={APP_LOGIN}"), "--review=approved".to_owned()] {
             let at = AT.parse().expect("a time");
@@ -54,9 +56,10 @@ impl Case {
         let room = Arc::new(Room::opening());
         Case {
             folder,
+            task,
             config: Config::load(&Build::compiled()).expect("the build's tables"),
             github,
-            waiting: Waiting::of(Arc::clone(&room), Arc::new(OpenRequests::of(room))),
+            waiting: Waiting::of(&["ada"], Arc::clone(&room), Arc::new(OpenRequests::of(room))),
         }
     }
 
@@ -65,7 +68,6 @@ impl Case {
             store: self.folder.store().reading(),
             merge: &self.config.approvals.merge,
             github: &self.github,
-            accounts: &["acme-labs"],
         })
     }
 
@@ -223,4 +225,51 @@ fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
     case.github.failing.clear();
     case.look();
     assert_eq!(merge(&case).expect("the board"), before);
+}
+
+/// Break: search again for an event of an account that no search reads.
+#[test]
+fn an_event_elsewhere_brings_no_search() {
+    let case = Case::new();
+    case.look();
+    let elsewhere = pull("https://github.com/acme-labs/lamps/pull/3");
+    let mut event = GitHubEvent::merged(&elsewhere, &commit_id("aa"));
+    event.kind = Kind::PullRequestReview;
+    case.waiting.hear(&event);
+    case.passes(60);
+    assert_eq!(case.look(), BTreeMap::new());
+}
+
+/// Break: leave out, without its name, a request that came to its merge turn since the last look.
+#[test]
+fn a_request_approved_since_the_last_look_is_named_as_unread() {
+    let case = Case::new();
+    let write = |key: &str, body: Body, text| {
+        let member = session(&format!("local_{key}"));
+        case.folder.append(&case.task, &member, body, text).expect("an entry");
+    };
+    write("developer", linked(APPROVED), None);
+    case.look();
+    let unread = || {
+        let board = case.waiting.needs(case.folder.store().reading());
+        board.expect("the board").unread
+    };
+    assert_eq!(unread(), [].into());
+
+    for (key, role) in [
+        ("developer", "developer"),
+        ("peer", "developer"),
+        ("security-auditor", "security-auditor"),
+        ("team-lead", "team-lead"),
+    ] {
+        let verdict = Verdict {
+            subject: subject(APPROVED),
+            required: vec![vec!["developer".to_owned()]],
+            ..verdict_of(role, Decision::Approve)
+        };
+        write(key, verdict.into(), Some("verdict"));
+    }
+    assert_eq!(unread(), [pull(APPROVED)].into());
+    case.look();
+    assert_eq!(unread(), [].into());
 }

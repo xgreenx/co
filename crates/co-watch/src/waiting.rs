@@ -84,6 +84,8 @@ struct Moved {
 
 /// What the daemon keeps of GitHub for `co needs`.
 pub struct Waiting {
+    /// The accounts searched.
+    accounts: &'static [&'static str],
     room: Arc<Room>,
     requests: Arc<OpenRequests>,
     /// What the looks read, some of it taken out to be read again.
@@ -104,8 +106,6 @@ pub struct WaitingSources {
     pub settings: Settings,
     /// GitHub.
     pub github: Arc<dyn GitHub + Send + Sync>,
-    /// The accounts searched.
-    pub accounts: &'static [&'static str],
 }
 
 /// What a look reads.
@@ -117,14 +117,14 @@ pub struct Outside<'r> {
     pub merge: &'r MergeTable,
     /// GitHub.
     pub github: &'r (dyn GitHub + Sync),
-    /// The accounts searched.
-    pub accounts: &'r [&'r str],
 }
 
 impl Waiting {
-    /// Nothing told yet; `room` tells of the store's changes, `requests` what is known of the open tasks' requests.
-    pub fn of(room: Arc<Room>, requests: Arc<OpenRequests>) -> Waiting {
+    /// Nothing told yet, of the repositories of `accounts`; `room` tells of the store's changes, `requests` what is
+    /// known of the open tasks' requests.
+    pub fn of(accounts: &'static [&'static str], room: Arc<Room>, requests: Arc<OpenRequests>) -> Waiting {
         Waiting {
+            accounts,
             room,
             requests,
             memory: Mutex::default(),
@@ -160,7 +160,6 @@ impl Waiting {
                     store: &sources.store,
                     merge: &set.config.approvals.merge,
                     github: &*sources.github,
-                    accounts: sources.accounts,
                 };
                 let looked = panic::catch_unwind(AssertUnwindSafe(|| self.look(outside)));
                 match &looked {
@@ -238,10 +237,12 @@ impl Hears for Waiting {
         let mut moved = self.moved.lock().whole();
         moved.repos.insert(event.repo.clone());
         moved.named.extend(event.request());
-        moved.found |= !matches!(
-            event.kind,
-            Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun | Kind::Push
-        );
+        let searched = |account: &&str| account.eq_ignore_ascii_case(event.repo.owner());
+        moved.found |= self.accounts.iter().any(searched)
+            && !matches!(
+                event.kind,
+                Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun | Kind::Push
+            );
         drop(moved);
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
@@ -316,6 +317,9 @@ impl Look<'_> {
                     Heard::Unread(error) if asks.is_none() => {
                         unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Kept(error)));
                     }
+                    Heard::Unasked if asks.is_none() => {
+                        unread.extend(Unread::all(slice::from_ref(pr), GitHubError::Unasked));
+                    }
                     Heard::Unread(_) | Heard::Unasked => missing.push(pr.clone()),
                 }
             }
@@ -355,7 +359,7 @@ impl Tells for Look<'_> {
         if let Some((searches, _)) = held.filter(|(_, read)| young(read)) {
             return Ok(searches);
         }
-        let searches = Searches::of(outside.github, outside.accounts)?;
+        let searches = Searches::of(outside.github, self.kept.accounts)?;
         self.kept.memory().searches = Some((searches.clone(), self.now));
         Ok(searches)
     }
@@ -407,7 +411,7 @@ impl Tells for Look<'_> {
         )
     }
 
-    /// From memory a request whose merger nobody worked out yet is not the owner's: the next look, seconds away, tells.
+    /// From memory a request whose merger nobody worked out yet is untold: the next look, seconds away, tells.
     fn owner_merges(&self, pr: &PullRequestRef, said: &Said) -> Result<bool, GitHubError> {
         let held = self.remembers(|memory| {
             let mut owners = memory.requests.get(pr)?.owners.iter();
@@ -415,7 +419,8 @@ impl Tells for Look<'_> {
         });
         let outside = match (self.asks(), held) {
             (_, Some(Ok(owners))) => return Ok(owners),
-            (None, held) => return held.unwrap_or(Ok(false)).map_err(GitHubError::Kept),
+            (None, None) => return Err(GitHubError::Unasked),
+            (None, Some(held)) => return held.map_err(GitHubError::Kept),
             (Some(outside), _) => outside,
         };
         let judge = Judge {

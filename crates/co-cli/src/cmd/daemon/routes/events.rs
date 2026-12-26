@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
-use co_core::company::BOARD_ACCOUNTS;
 use co_core::{At, Clock, PullRequestRef, Refusal};
 use co_github::Gh;
 use co_messages::msg::buttons::KeptButtons;
@@ -216,7 +215,6 @@ impl Common<'_> {
             store: Arc::clone(self.daemon.store.reading()),
             settings: self.daemon.settings.clone(),
             github: self.github.clone(),
-            accounts: &BOARD_ACCOUNTS,
         };
         let started = Arc::clone(&self.waiting).follow(sources);
         started.map_err(|error| {

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
+use co_core::company::{BOARD_ACCOUNTS, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, LauncherRoots, Refusal, SessionRecords, System, SystemClock};
 use co_github::{Gh, KeptCarry};
 use co_messages::answer::Identify;
@@ -208,7 +208,7 @@ impl<'d> Common<'d> {
             });
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Ok(Common {
-            waiting: Arc::new(Waiting::of(Arc::clone(&room), Arc::clone(&standings))),
+            waiting: Arc::new(Waiting::of(&BOARD_ACCOUNTS, Arc::clone(&room), Arc::clone(&standings))),
             program: built.transpose()?,
             versions: Arc::new(versions),
             carried: Arc::new(carried),

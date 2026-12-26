@@ -258,13 +258,12 @@ impl Desk {
     /// What the daemon keeps for `co needs` once it looked at GitHub.
     fn kept_needs(&self) -> Result<KeptNeeds, Refusal> {
         let room = Arc::new(Room::opening());
-        let waiting = Waiting::of(Arc::clone(&room), Arc::new(OpenRequests::of(room)));
+        let waiting = Waiting::of(&BOARD_ACCOUNTS, Arc::clone(&room), Arc::new(OpenRequests::of(room)));
         let store = self.folder.store();
         waiting.look(Outside {
             store: store.reading(),
             merge: &self.config.approvals.merge,
             github: &self.github,
-            accounts: &BOARD_ACCOUNTS,
         })?;
         Ok(KeptNeeds {
             waiting: Arc::new(waiting),
