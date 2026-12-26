@@ -122,6 +122,49 @@ fn a_bond_of_a_task_that_stays_with_its_members_is_told_there_alone() -> Outcome
     Ok(())
 }
 
+/// The page's texts stay with its members, and a writer of another task learns nothing of its plan. Breaks: refuse a row
+/// that it has not in other words than one that it has; or say of a cell that stood that its row is gone.
+#[test]
+fn what_the_plan_of_a_closed_task_holds_is_told_to_no_other_writer() -> Outcome {
+    let desk = Desk::open()?.with_second_repo()?;
+    let page: TaskId = desk.open_task("The page")?.parse()?;
+    let of_page = |desk: &Desk, row: &str| -> Outcome {
+        let text = plan(&[(row, REPO, "–", "open")]);
+        let mut other = desk.rewrite(HandFile::Plan, &text, None);
+        other.task_id = &page;
+        desk.co("manager").plan(&other)?;
+        Ok(())
+    };
+    let marks = |row: &str| {
+        let shares = format!("{page}/{row}: the marks");
+        plan(&[("Marks", SECOND_REPO, &shares, "open")])
+    };
+    of_page(&desk, "Stream")?;
+    let stood = marks("Stream");
+    desk.co("team-lead")
+        .plan(&desk.rewrite(HandFile::Plan, &stood, None))?;
+
+    let at = tempfile::tempdir()?;
+    let kept = format!("task = \"\"\nclosed = [\"{page}\"]\n");
+    let desk = desk.with_settings(at.path(), "notes.toml", &kept)?;
+    of_page(&desk, "Flow")?;
+    assert_eq!(
+        desk.bonds(desk.id(), "Marks")?,
+        [format!("shares the marks with {page}/Stream")]
+    );
+    for row in ["Flow", "Guess"] {
+        let refusal = desk
+            .co("team-lead")
+            .plan(&desk.rewrite(HandFile::Plan, &marks(row), None))
+            .refused();
+        let words = format!(
+            "- Marks shares with {page}/{row}, which is of a task whose texts stay with its members"
+        );
+        assert!(refusal.contains(&words), "{refusal}");
+    }
+    Ok(())
+}
+
 /// Breaks, each in turn: take a row that no plan has, of this plan or of another; an empty part; two rows of one
 /// repository.
 #[test]

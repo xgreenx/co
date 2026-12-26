@@ -83,6 +83,8 @@ impl Bonds {
 enum Unbound {
     /// It names its own row.
     Itself,
+    /// The texts of the other row's task stay with its members, so nothing is said of what its plan holds.
+    Closed,
     /// No plan has the row it names.
     Nowhere,
     /// Both rows work in this repository alone, where one request can hold them.
@@ -93,6 +95,9 @@ impl fmt::Display for Unbound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Unbound::Itself => f.write_str("which is the row itself"),
+            Unbound::Closed => {
+                f.write_str("which is of a task whose texts stay with its members")
+            }
             Unbound::Nowhere => f.write_str("which no plan has"),
             Unbound::Together(repo) => write!(
                 f,
@@ -167,16 +172,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let mut bonds = Bonds::default();
         for (one, other, what) in shared {
-            // The other row may be of a task that ended.
-            let plan = match plans.get(&other.task) {
-                Some(plan) => Arc::clone(plan),
-                None => store.plan(other.task.as_str())?,
-            };
-            let there = plan.every().iter().find(|row| row.id() == other.row);
-            if there.is_some_and(Row::dropped) {
-                continue;
-            }
-            let gone = there.is_none();
+            let gone =
+                if other.task != *task && closed.named(other.task.as_str()).is_some() {
+                    // What that task's plan holds stays with its members.
+                    false
+                } else {
+                    // The other row may be of a task that ended.
+                    let plan = match plans.get(&other.task) {
+                        Some(plan) => Arc::clone(plan),
+                        None => store.plan(other.task.as_str())?,
+                    };
+                    let there = plan.every().iter().find(|row| row.id() == other.row);
+                    if there.is_some_and(Row::dropped) {
+                        continue;
+                    }
+                    there.is_none()
+                };
             for (here, with) in [(&one, &other), (&other, &one)] {
                 if here.task == *task {
                     let bond = Bond {
@@ -220,7 +231,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_> {
     /// Why the plan `rewrite` of `task` is not written for what its `shares` cells say: one that `write` adds or changes does
-    /// not read, names a row that no plan has, or one that works in the same repository alone. A cell that stood is asked
+    /// not read, names a row that no plan has, one of a task whose texts stay with its members, or one that works in the same
+    /// repository alone. A cell that stood is asked
     /// for the rows of this plan, which the write may take away.
     pub(crate) fn unbound(
         &self,
@@ -233,6 +245,7 @@ impl Company<'_> {
         }
         let plan = Arc::new(Plan::from(rewrite.text));
         let held = Plan::from(write.text(&task.id, rewrite.file.file())?.as_str());
+        let closed = self.build.closed_tasks()?;
         let mut faults = Vec::new();
         for row in plan.every().iter().filter(|row| row.unfinished()) {
             let stood = held.every().iter().any(|old| old.line == row.line);
@@ -253,6 +266,11 @@ impl Company<'_> {
                     continue;
                 }
                 if stood && !own {
+                    continue;
+                }
+                if !own && closed.named(other.task.as_str()).is_some() {
+                    let closed = Unbound::Closed;
+                    faults.push(format!("- {} shares with {other}, {closed}", row.id()));
                     continue;
                 }
                 let there = match own {
