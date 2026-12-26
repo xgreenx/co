@@ -6,6 +6,7 @@ use co_github::{GitHub, MainRow};
 use co_store::store::Store;
 use co_store::task::Tasks as _;
 
+use crate::ahead::Ahead;
 use crate::by_itself::Leaves;
 use crate::company::{Company, CompanyError};
 use crate::merge::MergeRequest;
@@ -30,7 +31,7 @@ impl Trunk<'_> {
         if rows.is_empty() {
             return Ok(None);
         }
-        let stands = match Leaves::red(github, &pr.repo, &rows, |_| false) {
+        let stands = match Leaves::red(github, &Ahead::default(), (&pr.repo, &rows), |_| false) {
             Ok(found) => match found.iter().find(|found| matches!(found, Leaves::Red { .. })) {
                 Some(red) => return self.mended(pr, red).map(Some),
                 None => found.first().map(Leaves::to_string),
