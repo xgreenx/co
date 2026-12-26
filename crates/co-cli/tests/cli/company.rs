@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::Read as _;
-use std::os::unix::fs::symlink;
+use std::iter;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
@@ -806,6 +807,48 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
         gripes,
         "G-0001: waits in the queue of runs\n  named once by co; 6 min lost\n"
     );
+}
+
+/// Breaks: have one of them start `git` or `gh`, whose answer the daemon keeps.
+#[test]
+fn a_command_that_shows_starts_neither_git_nor_gh() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let programs = TempDir::new().expect("a folder");
+    let started = programs.path().join("started");
+    for program in ["git", "gh"] {
+        let script = format!("#!/bin/sh\necho \"{program} $*\" >> '{}'\nexit 1\n", started.display());
+        let file = programs.path().join(program);
+        fs::write(&file, script).expect("a program");
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).expect("one that runs");
+    }
+    let real = std::env::var_os("PATH").unwrap_or_default();
+    let paths = iter::once(programs.path().to_owned()).chain(std::env::split_paths(&real));
+    let path = std::env::join_paths(paths).expect("a path");
+    let member = Member {
+        home: case.home.path(),
+        store: case.folder.root(),
+        session: "local_dev-9",
+    };
+    for line in [
+        "decision list TASK",
+        "gripes",
+        "order",
+        "order TASK",
+        "order --all",
+        "recall which door stands open",
+        "run list",
+        "task quiet",
+        "task show TASK",
+    ] {
+        let line = line.replace("TASK", &case.task);
+        let args: Vec<&str> = line.split(' ').collect();
+        let ran = member.co_on(&path, "claude-dev-9", &args, "");
+        assert_eq!(ran.code, Some(0), "co {line}: {}", ran.err);
+        let started = fs::read_to_string(&started).unwrap_or_default();
+        assert_eq!(started, "", "co {line}");
+    }
 }
 
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
