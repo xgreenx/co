@@ -82,7 +82,7 @@ impl AskedHere {
     /// `asked` with what the lints find after its other places, whose numbers stay: what the head was asked before, in
     /// `here`, and the finds in `linted` of the lints that had not looked then. Where nothing new is asked, `here` takes
     /// those; none where there are none.
-    pub(super) fn linted(
+    pub(crate) fn linted(
         asked: Option<AskedHere>,
         here: Option<&AskedHere>,
         linted: Option<&Linted>,

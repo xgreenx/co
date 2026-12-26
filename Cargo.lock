@@ -668,6 +668,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syn 3.0.10",
+ "tempfile",
  "thiserror 2.0.21",
  "toml",
 ]
@@ -774,6 +775,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-ledger",
+ "co-lints",
  "co-messages",
  "co-store",
  "co-sys",

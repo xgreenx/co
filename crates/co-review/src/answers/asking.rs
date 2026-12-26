@@ -252,6 +252,10 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         reaches: Option<&Reaches>,
     ) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere::default();
+        if !questions.by_files() {
+            asked.scopes = Some(Vec::new());
+            return Ok(asked);
+        }
         let Some(files) = self.files(questions)? else {
             asked
                 .unread

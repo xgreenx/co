@@ -41,8 +41,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 9,
-                why: "nine duties ask for the time of each task's log once each",
+                each: 10,
+                why: "ten duties ask for the time of each task's log once each",
             },
         ],
         again: &[],
