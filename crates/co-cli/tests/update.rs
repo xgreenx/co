@@ -137,6 +137,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ReleaseRef,
+    Repo,
     SET_FILES,
     Sha,
     ShortSha as _,
@@ -161,7 +162,7 @@ use co_fixtures::{
     daemon::Played,
     github::{
         FakeGitHub,
-        Repo,
+        Repo as _,
         opened,
     },
     settings::settings,

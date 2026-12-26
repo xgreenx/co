@@ -68,6 +68,11 @@ use co_messages::{
     doubles::Planted,
     members::KeptStaff,
 };
+use co_run::{
+    Lane,
+    Runs,
+    What,
+};
 use co_store::task::KeptFiles;
 use co_watch::{
     calls::{
@@ -192,6 +197,7 @@ impl Judge {
             ),
             secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
+            runs: Some(Runs::at(desk.tasks.root().join("queue")).expect("a queue")),
         }))
     }
 
@@ -722,6 +728,9 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         room: false,
         first: None,
         works: None,
+        moved: None,
+        warned: false,
+        ran_out: false,
         files: Vec::new(),
         alone: false,
         took: 0,
@@ -875,6 +884,163 @@ fn a_group_has_three_at_most_that_share_no_file_and_have_no_order() {
             into("wall", Some("same")),
         ]
     );
+}
+
+impl Crowding {
+    /// The draft of `change-9` has a place since 10:00, and `late`, which changes the same file, waits for the next one.
+    fn with_a_place() -> Crowding {
+        let mut crowding = Crowding::full(vec![
+            waits(None, "change-9"),
+            changes("peer", "late", &["c.rs"]),
+        ]);
+        let draft = OpenPull {
+            draft: true,
+            ..open(9, "c.rs")
+        };
+        crowding.has(vec![open(5, "a.rs"), draft]);
+        assert_eq!(crowding.who_hears("10:00"), ["change-9 has one"]);
+        crowding
+    }
+
+    /// What a look at `time` of the day tells: whose place is free, or runs out.
+    fn who_hears(&mut self, time: &str) -> Vec<&'static str> {
+        self.desk.at(&format!("2026-12-17T{time}:00Z"));
+        let told = self.told();
+        let said = told.iter().map(|(to, text)| {
+            match (to.as_str(), text.contains("runs out within 5 minutes")) {
+                ("local_peer", false) => "late has one",
+                (_, true) => "change-9 runs out",
+                (_, false) => "change-9 has one",
+            }
+        });
+        said.collect()
+    }
+
+    /// Somebody pushes to `branch`.
+    fn pushes(&self, branch: &str) {
+        self.judge.0.line.hear(&GitHubEvent {
+            branch: Some(branch.to_owned()),
+            head: Some("c".repeat(40).parse::<Sha>().expect("a commit")),
+            ..event(Kind::Push, None)
+        });
+    }
+}
+
+/// `co pr join` pushes to the draft's branch. Breaks: count the time from the first word alone; end a place without a word
+/// before; or say that word again at each look.
+#[test]
+fn a_place_is_kept_for_as_long_as_its_draft_is_pushed_to() {
+    let mut crowding = Crowding::with_a_place();
+    assert_eq!(crowding.who_hears("10:09"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:10"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:11"), [""; 0]);
+    crowding.desk.at("2026-12-17T10:12:00Z");
+    crowding.pushes("change-9");
+    assert_eq!(crowding.who_hears("10:16"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:22"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:27"), ["late has one"]);
+}
+
+/// Break: count the pushes to a branch that has no draft, and somebody who opens none keeps the place.
+#[test]
+fn a_place_without_a_draft_ends_though_its_branch_is_pushed_to() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "late", &["c.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs")]);
+    crowding.told();
+    crowding.desk.at("2026-12-17T10:12:00Z");
+    crowding.pushes("oven");
+    assert_eq!(crowding.who_hears("10:20"), ["late has one"]);
+}
+
+/// Break: leave those that were to go into a request whose place ran out to wait for its author.
+#[test]
+fn a_group_ends_with_the_place_of_its_opener() {
+    let mut crowding = Crowding::full(vec![
+        waits(None, "change-9"),
+        changes("peer", "late", &["d.rs"]),
+    ]);
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft.clone()]);
+    crowding.told();
+    assert_eq!(crowding.groups()[1], into("late", Some("change-9")));
+    crowding.has(vec![open(5, "a.rs"), draft]);
+    assert_eq!(crowding.who_hears("10:05"), ["change-9 has one"]);
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    let told = crowding.told();
+    assert!(told.iter().all(|(to, _)| to == "local_peer"), "{told:?}");
+    for said in ["waits by itself again", "is free for your branch `late`"] {
+        assert!(
+            told.iter().any(|(_, text)| text.contains(said)),
+            "{said}: {told:?}"
+        );
+    }
+}
+
+/// Break: let a place run out while its draft is tested; or keep it for a run of another commit.
+#[test]
+fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
+    let mut crowding = Crowding::with_a_place();
+    let tested = |commit: &str| What {
+        owner: "local_developer".to_owned(),
+        task: None,
+        row: None,
+        repo: Some(REPO.parse().expect("a repository")),
+        clone: "/work/oven".into(),
+        folder: "".into(),
+        commit: Some(commit.repeat(40).parse().expect("a commit")),
+        tree: None,
+        command: vec!["cargo".to_owned(), "test".to_owned()],
+        lane: Lane::Main,
+        front: None,
+        alone: false,
+        mac: None,
+        server: None,
+        public: false,
+        part: None,
+        in_turn: None,
+    };
+    let add = |crowding: &Crowding, commit: &str, at: &str| {
+        let at = format!("2026-12-17T{at}:00+00:00").parse().expect("a time");
+        let runs = crowding.judge.0.runs.as_ref().expect("the queue");
+        runs.add(tested(commit), at).expect("a run")
+    };
+    let goes = add(&crowding, "a", "10:05");
+    assert_eq!(crowding.who_hears("10:14"), [""; 0]);
+    assert_eq!(crowding.who_hears("10:30"), [""; 0]);
+    drop(goes);
+    let _other = add(&crowding, "b", "10:31");
+    assert_eq!(crowding.who_hears("10:40"), ["change-9 runs out"]);
+    assert_eq!(crowding.who_hears("10:45"), ["late has one"]);
+}
+
+/// Breaks: put a branch whose place ran out at the end of the line; call it again before its author asks; or let a push take
+/// it out.
+#[test]
+fn a_branch_whose_place_ran_out_stands_first_once_its_author_asks_again() {
+    let mut crowding = Crowding::full(vec![
+        changes("developer", "oven", &["c.rs"]),
+        changes("peer", "door", &["c.rs"]),
+        changes("peer", "sign", &["c.rs"]),
+    ]);
+    crowding.has(vec![open(5, "a.rs")]);
+    crowding.told();
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+    assert_eq!(crowding.in_line(), ["sign"]);
+    crowding.pushes("oven");
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("developer", "oven", &["c.rs"]));
+    assert_eq!(crowding.in_line(), ["oven", "sign"]);
 }
 
 /// Break: leave the drafts that waited before their files were kept to go in one by one.

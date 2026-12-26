@@ -236,7 +236,8 @@ impl Gh {
         self.api.app(repo.owner()).map(|_| copies)
     }
 
-    /// What `copy` reads of the copy of `repo`; where there is none, or it does not tell, what `github` reads.
+    /// What `copy` reads of the copy of `repo`; where there is none, or it does not tell, what `github` reads. That there are
+    /// too many commits for a list is an answer.
     pub(crate) fn held<T>(
         &self,
         repo: &Repo,
@@ -246,6 +247,8 @@ impl Gh {
         if let Some(copies) = self.copy_of(repo) {
             match copy(copies) {
                 Ok(told) => return Ok(told),
+                // GitHub would list the first of them and not say so.
+                Err(why @ GitHubError::TooMany { .. }) => return Err(why),
                 Err(why) => {
                     tracing::warn!(%repo, %why, "co: GitHub is asked for what the copy does not tell");
                 }

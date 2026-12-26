@@ -19,6 +19,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Build,
     Clock,
     Decision,
@@ -26,6 +27,7 @@ use co_core::{
     Refusal,
     Repo,
     Routing,
+    Sha,
     ShortSha as _,
     Subject,
     TEAM_LEAD,
@@ -57,6 +59,7 @@ use co_messages::{
     messages::record::Wake,
     send::Secrets,
 };
+use co_run::Runs;
 use co_store::{
     Row,
     called::called,
@@ -273,6 +276,8 @@ pub struct Crowd<G> {
     pub secrets: Arc<dyn Secrets>,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// The queue, whose runs of a draft keep its place; none where it does not open.
+    pub runs: Option<Runs>,
 }
 
 /// The open requests of a repository beside who works on them.
@@ -640,6 +645,9 @@ impl<G: GitHub> Crowd<G> {
             mends,
             room: false,
             works: None,
+            moved: None,
+            warned: false,
+            ran_out: false,
             first: None,
             files: change.files.to_vec(),
             alone: change.alone(),
@@ -873,6 +881,23 @@ impl<G: GitHub> Crowd<G> {
         })?)
     }
 
+    /// When the last run at `head` of `repo` that was added at `since` or later ended, `now` for one that waits or goes on;
+    /// none where there is none.
+    fn last_run(&self, repo: &Repo, head: &Sha, since: At, now: Timestamp) -> Option<At> {
+        let runs = self.runs.as_ref()?;
+        let added = runs.added_since(since).inspect_err(|error| {
+            tracing::warn!(%error, "crowded: which runs keep a place did not read");
+        });
+        let own = added.ok()?.into_iter().filter(|run| {
+            run.what.repo.as_ref() == Some(repo) && run.what.commit.as_ref() == Some(head)
+        });
+        own.filter_map(|run| {
+            let goes = || runs.one(run.id).is_ok_and(|seen| seen.state.open());
+            run.ended.or_else(|| goes().then(|| now.into()))
+        })
+        .max()
+    }
+
     /// Whom of those in line a place is free for at `now`.
     fn call(&self, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let rows = MainRow::all(&self.build)?;
@@ -891,6 +916,8 @@ impl<G: GitHub> Crowd<G> {
                 self.line.still_mends(&repo, red.as_deref());
             }
             self.let_go(&repo, &open)?;
+            self.line
+                .runs_move(&repo, |head, since| self.last_run(&repo, head, since, now));
             let most = Few::of(&rows, repo.as_str()).most;
             tells.extend(self.staff.read(|index, roster| {
                 let look = Look::of((index, roster), &self.board, &open, now);
@@ -986,6 +1013,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     const EVERY: Duration = PACE;
     type Told = CrowdedTold;
     type Error = PassError;
+
+    /// A place runs out, and its author hears of that before.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        self.0.line.next(now)
+    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(self.0.line.news())

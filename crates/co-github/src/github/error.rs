@@ -102,6 +102,14 @@ pub enum GitHubError {
         /// How many one read gives.
         most: u64,
     },
+    /// More commits than a list of them holds.
+    #[error("{what} has more than {most} commits, and a list holds that many at most")]
+    TooMany {
+        /// The range.
+        what: String,
+        /// How many a list holds.
+        most: usize,
+    },
     /// A list at GitHub's cap, which may be cut short with no page to follow.
     #[error(
         "{what} lists {listed} files, and GitHub lists at most {cap}: the list may be cut short."

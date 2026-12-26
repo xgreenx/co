@@ -73,6 +73,9 @@ const DEADLINE: Duration = Duration::from_secs(300);
 const LONGEST: u64 = 16 * 1024 * 1024;
 /// How many bytes of files a compare reads at most to tell their lines: whoever writes a change says how large they are.
 const COMPARED: u64 = 128 * 1024 * 1024;
+/// How many commits a list of them holds at most, as many as GitHub lists of a pull request: whoever pushes says how many
+/// there are.
+pub(crate) const MOST_COMMITS: usize = 250;
 /// How much a copy grows, in KiB, before it is made anew.
 const GROWN: u64 = 1024 * 1024;
 /// The file in a copy that holds its size after its first fetch, in KiB.
@@ -93,6 +96,15 @@ const FETCH: [&str; 5] = [
     "--no-recurse-submodules",
     "--no-write-fetch-head",
 ];
+
+/// The commits that one commit holds and another lacks.
+#[derive(Clone, Debug)]
+pub(crate) enum Commits {
+    /// All of them, the oldest first.
+    Listed(Vec<Sha>),
+    /// More than [`MOST_COMMITS`].
+    TooMany,
+}
 
 /// Who signs in for a fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -658,17 +670,39 @@ impl Mirror<'_> {
 
     /// The commits that `head` holds and `base` lacks, the oldest first, as GitHub lists those of a request; none where it
     /// lacks one of the two.
-    pub fn commits(&self, base: &Sha, head: &Sha) -> Result<Option<Vec<Sha>>> {
+    pub(crate) fn commits(&self, base: &Sha, head: &Sha) -> Result<Option<Commits>> {
+        if !self.has(&[base, head])? {
+            return Ok(None);
+        }
+        // One more than a list holds tells that there are too many.
+        let most = format!("--max-count={}", MOST_COMMITS + 1);
+        let printed = self.git(&[
+            "rev-list",
+            "--reverse",
+            &most,
+            head.as_str(),
+            &format!("^{base}"),
+        ])?;
+        if printed.lines().count() > MOST_COMMITS {
+            return Ok(Some(Commits::TooMany));
+        }
+        let listed = printed.lines().map(|commit| self.sha(commit));
+        listed
+            .collect::<Result<_>>()
+            .map(|listed| Some(Commits::Listed(listed)))
+    }
+
+    /// How many commits `head` holds that `base` lacks; none where it lacks one of the two.
+    pub(crate) fn ahead(&self, base: &Sha, head: &Sha) -> Result<Option<u64>> {
         if !self.has(&[base, head])? {
             return Ok(None);
         }
         let printed =
-            self.git(&["rev-list", "--reverse", head.as_str(), &format!("^{base}")])?;
-        printed
-            .lines()
-            .map(|commit| self.sha(commit))
-            .collect::<Result<_>>()
+            self.git(&["rev-list", "--count", head.as_str(), &format!("^{base}")])?;
+        let count = printed.trim().parse();
+        count
             .map(Some)
+            .map_err(|_| self.odd(base, head, printed.trim()))
     }
 
     /// What `head` changes since it left `base`; none where it lacks one of them.

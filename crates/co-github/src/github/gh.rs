@@ -669,7 +669,7 @@ impl GitHub for Gh {
         self.held_between(
             repo,
             (base.as_str(), head),
-            |copy, ends| Ok(copy.commits(repo, ends)?.len() as u64),
+            |copy, ends| copy.ahead(repo, ends),
             |github| Ok(github.compared::<Ahead>(base.as_str(), head)?.ahead_by),
         )
     }
