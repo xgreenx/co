@@ -140,7 +140,9 @@ impl Traced {
     /// points reach.
     pub(crate) fn all(reaches: &Reaches, stricter: &[String]) -> Traced {
         let Entries { of, wide, elsewhere: _ } = reaches.entries(stricter);
-        let traces: Vec<Trace> = of.iter().flat_map(|one| &one.traces).map(Trace::of).collect();
+        let mut traces: Vec<&co_callers::Trace<'_>> = of.iter().flat_map(|one| &one.traces).collect();
+        traces.sort_by_key(|one| one.order());
+        let traces: Vec<Trace> = traces.into_iter().map(Trace::of).collect();
         let from: IndexSet<&String> = traces.iter().map(|one| &one.id.changed).collect();
         let wide = wide.into_iter().map(|(changed, entries)| Reached {
             name: changed.name.clone(),

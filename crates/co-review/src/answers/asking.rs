@@ -48,7 +48,7 @@ pub struct AskedAt<'a> {
 }
 
 /// The files of a pull request at its head, each read from GitHub once.
-struct HeadTexts<'a, G> {
+pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
     read: HashMap<String, Option<String>>,
