@@ -534,7 +534,8 @@ fn told(desk: &Desk, writes: bool) -> Outcome<Stages> {
 }
 
 /// A member with a piece in work takes no other, whatever its points. Breaks: ask the allowance alone; go by the log where
-/// the daemon tells more; pass over a mend; or count a row that is only meant for the member against another of its own.
+/// the daemon tells more; pass over a mend; leave out what a member does whose
+/// piece merged inside another's request; or count a row that is only meant for the member against another of its own.
 #[test]
 fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
     let rows = [
@@ -562,6 +563,7 @@ fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
             refused.contains("nothing to write") && refused.contains("--mend"),
             "{refused}"
         );
+        assert!(refused.contains("`co pr join <its link> --row A`"), "{refused}");
     }
     assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
 
