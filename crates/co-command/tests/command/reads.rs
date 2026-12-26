@@ -174,6 +174,9 @@ fn no_other_call_is_a_read() {
         "api repos//r/s",
         "api repos/o/r/branches/{branch}",
         "api repos/o/r#x",
+        "api repos/o/r/zipball",
+        "api repos/o/r/tarball/main",
+        "api repos/o/r/releases/assets/1 -H Accept:application/octet-stream",
     ] {
         assert!(
             read(asked).is_err(),
@@ -460,6 +463,12 @@ fn a_long_list_counts_its_pages() {
     for _ in 0..STOPS.an_hour {
         reads.read("dev-2", &list(100), STOPS, on_ada).expect("an answer");
     }
+    // gh takes the last of several.
+    let twice = read(&format!("pr list --limit 1 --limit {MOST}")).expect("a read");
+    for _ in 0..STOPS.an_hour / 10 {
+        reads.read("dev-3", &twice, STOPS, on_ada).expect("an answer");
+    }
+    assert!(reads.read("dev-3", &twice, STOPS, on_ada).is_err());
 }
 
 /// GitHub's list of so many pages, one after the other, each as gh prints it with its heads.
