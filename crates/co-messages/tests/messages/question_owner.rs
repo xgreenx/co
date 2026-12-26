@@ -1730,7 +1730,9 @@ fn the_count_of_the_questions_moves_with_what_they_tell_and_with_nothing_else() 
         assert_ne!(told, told_after, "{what}");
         assert_ne!(changes, changes_after, "{what}");
     };
-    step("one is asked", &|| drop(office.kitchen.asked()));
+    step("one is asked", &|| {
+        office.kitchen.asked();
+    });
     let id = office.kitchen.open()[0];
     step("it goes up", &|| {
         office.kitchen.act(LEAD, id, up("Wait.")).expect("it goes up");
