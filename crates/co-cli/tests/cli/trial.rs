@@ -6,6 +6,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
+use std::process::Command as Process;
 
 use co_cli::cmd::update::trial::{Trial, Tries as _};
 use co_core::Home;
@@ -70,14 +71,27 @@ impl Tried {
     }
 }
 
-/// Break: leave the folder of a trial that passed.
+/// Breaks: leave the folder of a trial that passed; try the program that runs the command in place of the one it names.
 #[test]
 fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     let tried = Tried::open();
+    let program = tried.company.at("bin/co");
+    let command = |named: &str| {
+        Process::new(&program)
+            .args(["update", "try", named])
+            .current_dir(tried.company.at("bin"))
+            .env("HOME", tried.home.path())
+            .output()
+            .expect("the command")
+    };
 
-    tried.run().expect("the trial");
-
+    let ran = command("co");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.ends_with("/bin/co passed its trial\n"), "{said}{why}");
     assert!(!tried.folder().exists());
+
+    assert!(!command("another").status.success());
 }
 
 /// Fails the trial of a program that runs `instead` for each `call` at the step that `told` begins with, and keeps the
