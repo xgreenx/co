@@ -1,6 +1,7 @@
 //! `page.stream`: the whole state at first, then each change alone, and nothing that the page hides.
 
 use std::{
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -750,8 +751,8 @@ fn a_review_that_moves_no_request_on_sends_the_time_of_the_last_event_alone() {
         };
         let line = event.to_json().expect("a line");
         let store = page.desk.said.page.store();
-        let written: Result<(), StoreError> =
-            store.write(|write| write.add_lines("T-0001", &[line], "verdict"));
+        let written: Result<(), StoreError> = store
+            .write(|write| write.add_lines("T-0001", slice::from_ref(&line), "verdict"));
         written.expect("a review");
         page.desk.said.mail.room.moved(Part::Store);
     };
