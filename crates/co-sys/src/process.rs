@@ -231,12 +231,18 @@ impl Process {
     }
 
     /// The process that connected `socket`, and its pid version. The kernel's handle on it, `SO_PEERPIDFD`, shows that
-    /// it still runs once its version is read, so the version is no later process's. An error where it exited, or where
-    /// the kernel is older than Linux 6.5 and gives no handle.
+    /// it still runs once its version is read, so the version is no later process's. An error where it exited, and
+    /// [`io::ErrorKind::Unsupported`] where the kernel is older than Linux 6.5 and gives no handle.
     #[cfg(target_os = "linux")]
     pub fn connected(socket: BorrowedFd<'_>) -> io::Result<(Process, i32)> {
         let peer: libc::ucred = peer_option(socket, libc::SO_PEERCRED)?;
-        let handle: libc::c_int = peer_option(socket, libc::SO_PEERPIDFD)?;
+        let handle = peer_option::<libc::c_int>(socket, libc::SO_PEERPIDFD).map_err(|error| {
+            if error.raw_os_error() == Some(libc::ENOPROTOOPT) {
+                let needs = "this kernel does not tell which process connected: co needs Linux 6.5 or later";
+                return io::Error::new(io::ErrorKind::Unsupported, needs);
+            }
+            error
+        })?;
         // SAFETY: the kernel opened `handle` for this call, and nothing else holds it.
         let handle = unsafe { OwnedFd::from_raw_fd(handle) };
         let process = Process(peer.pid);
