@@ -289,6 +289,8 @@ fn a_row_let_go_before_it_was_begun_ends_no_conversation() -> Outcome {
                 known: "said".to_owned(),
                 changes: "said".to_owned(),
                 because: None,
+                back: None,
+                handed_on: BTreeMap::new(),
             },
         )?;
         Ok(desk.awaiting()?.len())
