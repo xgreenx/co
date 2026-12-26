@@ -107,6 +107,7 @@ fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
     WorkflowRun {
         id: i,
         head: "a".repeat(40).parse().expect("a sha"),
+        head_repo: REPO.to_owned(),
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -601,6 +602,7 @@ mod held {
             listed.push(WorkflowRun {
                 id: i,
                 head: "a".repeat(40).parse().expect("a sha"),
+                head_repo: SITE.to_owned(),
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
@@ -802,6 +804,7 @@ mod held {
             run: WorkflowRun {
                 id: 20,
                 head: "a".repeat(40).parse().expect("a sha"),
+                head_repo: REPO.to_owned(),
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),

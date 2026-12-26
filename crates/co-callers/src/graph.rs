@@ -7,7 +7,7 @@ use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place};
 use co_core::Sha;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// The code at the head of a change: the items of the index by their numbers, then those that the change adds.
@@ -22,7 +22,7 @@ pub(crate) struct Graph<'i> {
     changed: BTreeMap<u32, Place>,
     /// What serves tests alone at the head.
     tests: TestCode<'i>,
-    /// Who names a changed or added item on a new line.
+    /// Who names an item on a new line.
     calls: HashMap<u32, Vec<Names>>,
 }
 
@@ -170,7 +170,7 @@ impl<'i> Graph<'i> {
 
     /// Who names the item at the head, tests left out.
     pub(crate) fn callers(&self, number: u32) -> Vec<Names> {
-        let mut callers = self.calls.get(&number).cloned().unwrap_or_default();
+        let mut callers = Vec::new();
         if let Some(item) = self.item(number) {
             for call in &item.callers {
                 let Some(by) = self.item(call.by).filter(|by| !by.test) else {
@@ -185,6 +185,8 @@ impl<'i> Graph<'i> {
                 }
             }
         }
+        // After those that the index is sure of: a caller named twice counts by the first.
+        callers.extend(self.calls.get(&number).into_iter().flatten());
         callers
     }
 
@@ -199,6 +201,8 @@ impl<'i> Graph<'i> {
     /// another has moved.
     fn find_changed(&mut self, touched: &Touched<'i>) {
         let mut gone: HashMap<&str, u32> = HashMap::new();
+        // Those whose first line goes though the rest stays, as when another function takes over what they held.
+        let mut beheaded: Vec<(&str, u32)> = Vec::new();
         let mut new: Vec<(&str, &str, u32)> = Vec::new();
         for (file, hunks) in &self.change.0 {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
@@ -214,6 +218,9 @@ impl<'i> Graph<'i> {
                         gone.insert(own, number);
                         continue;
                     }
+                    if hunk.old.contains(&item.at.line) && !stays() {
+                        beheaded.push((file, number));
+                    }
                     here.insert(own);
                     let line = hunks.moved(item.at.line);
                     let file = (*file).to_owned();
@@ -221,7 +228,7 @@ impl<'i> Graph<'i> {
                 }
                 let begin = (hunk.new.start..).zip(&hunk.added);
                 let begin = begin.filter_map(|(line, text)| Some((*file, defines(text)?, line)));
-                new.extend(begin.filter(|(_, name, _)| !here.contains(name)));
+                new.extend(begin.filter(|(_, name, line)| !here.contains(name) && !hunk.others.contains(line)));
             }
         }
         for (file, name, line) in new {
@@ -231,21 +238,44 @@ impl<'i> Graph<'i> {
             if let Some(number) = gone.get(name) {
                 let file = file.to_owned();
                 self.changed.entry(*number).or_insert(Place { file, line });
-            } else if let Some(lines) = self.lines.get(file) {
-                self.added.extend(Added::read(file, lines, line));
+            } else if let Some(added) = self.lines.get(file).and_then(|lines| Added::read(file, lines, line)) {
+                let same = |(old, number): &(&str, u32)| *old == file && self.name(*number) == added.name;
+                match beheaded.iter().position(same) {
+                    Some(at) => {
+                        let (_, number) = beheaded.swap_remove(at);
+                        self.changed.insert(number, added.at);
+                    }
+                    None => self.added.push(added),
+                }
             }
         }
     }
 
-    /// Finds who names a changed or added item on a new line.
+    /// Finds who names an item on a new line: one that stays as it is too, since what changed may lie below it.
     fn join_new_lines(&mut self, touched: &Touched<'i>) {
+        let new = self.change.0.values().flat_map(|hunks| &hunks.0);
+        let said: HashSet<&str> = new
+            .flat_map(|hunk| &hunk.added)
+            .flat_map(|text| text.words())
+            .map(|(_, word)| word)
+            .collect();
         let mut wanted: HashMap<&str, Vec<Meant<'_>>> = HashMap::new();
-        for number in self.starts() {
-            let file = match (self.added(number), self.changed.get(&number)) {
-                (Some(Added { at, .. }), _) | (None, Some(at)) => at.file.as_str(),
-                (None, None) => continue,
+        let mut shared: HashSet<&str> = HashSet::new();
+        let added = u32::try_from(self.added.len()).unwrap_or(u32::MAX);
+        for number in 0..self.known().saturating_add(added) {
+            let name = own(self.name(number));
+            if !said.contains(name) {
+                continue;
+            }
+            if self.item(number).is_some_and(|item| item.test) {
+                shared.insert(name);
+                continue;
+            }
+            let file = match (self.changed.get(&number), self.item(number), self.added(number)) {
+                (Some(at), ..) | (None, Some(Item { at, .. }), _) | (None, None, Some(Added { at, .. })) => &at.file,
+                (None, None, None) => continue,
             };
-            wanted.entry(own(self.name(number))).or_default().push(Meant {
+            wanted.entry(name).or_default().push(Meant {
                 number,
                 of: self.type_of(number),
                 is_type: self.is_type(number),
@@ -253,13 +283,10 @@ impl<'i> Graph<'i> {
                 alone: true,
             });
         }
-        for item in &self.index.items {
-            for meant in wanted.get_mut(own(&item.name)).into_iter().flatten() {
-                meant.alone &= self.name(meant.number) == item.name;
+        for (name, meant) in &mut wanted {
+            if meant.len() > 1 || shared.contains(name) {
+                meant.iter_mut().for_each(|meant| meant.alone = false);
             }
-        }
-        for meant in wanted.values_mut().filter(|meant| meant.len() > 1) {
-            meant.iter_mut().for_each(|meant| meant.alone = false);
         }
         let mut found = Vec::new();
         for (file, hunks) in self.change.0.iter().filter(|(file, _)| !self.tests.is_file(file)) {
