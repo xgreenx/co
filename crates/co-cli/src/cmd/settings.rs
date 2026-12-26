@@ -7,6 +7,7 @@ mod commands;
 mod expected;
 pub mod follow;
 pub mod head;
+pub mod kept;
 pub mod staff;
 
 use std::collections::BTreeMap;

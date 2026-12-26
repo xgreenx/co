@@ -114,7 +114,6 @@ impl Common<'_> {
             seen: Arc::clone(&self.seen),
             stages: stages.clone(),
         });
-        let streams = Streams::of(Arc::clone(&table), self.room.clone(), self.clock.now().into());
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
@@ -160,6 +159,12 @@ impl Common<'_> {
             titles: Arc::new(OwnTitles(prs.clone())),
         };
         let runs = Arc::new(runs);
+        let crews = Arc::new(self.crews(Arc::clone(&runs)));
+        let streams = Streams::of(
+            vec![table.clone(), crews.clone()],
+            self.room.clone(),
+            self.clock.now().into(),
+        );
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
@@ -173,7 +178,7 @@ impl Common<'_> {
             self.versions.clone(),
             Arc::new(wakes),
             Arc::new(titles),
-            Arc::new(self.crews(Arc::clone(&runs))),
+            crews,
             runs,
         ])
     }

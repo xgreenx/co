@@ -1166,6 +1166,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr join https://github.com/ada/company/pull/9",
                 "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
                 "pr merge --re M-0001 M-0002",
+                "pr push push:ada/company@fix --sha 0123456789abcdef0123456789abcdef01234567 --from .",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
                 "pr unhold https://github.com/ada/company/pull/9",
