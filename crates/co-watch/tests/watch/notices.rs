@@ -3404,8 +3404,9 @@ fn the_last_review_is_told_at_a_head_that_runs_no_check_and_at_no_red_or_unteste
     }
 }
 
-/// Breaks: take the head's CI, told while it was a draft, for all there is to tell; or leave the change to ready unread,
-/// and a head that runs no new check tells nothing.
+/// The change to ready comes while the worker still tells that the PR is a draft. Breaks: take the head's CI, told while
+/// it was a draft, for all there is to tell; leave the change to ready unread, and a head that runs no new check tells
+/// nothing; or read a draft's checks again after the word that it is one, and that word is followed at once.
 #[test]
 fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
     for runs_again in [true, false] {
@@ -3414,7 +3415,7 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
             draft: true,
             ..passed.clone()
         };
-        let watched = Watched::with(turning(draft, passed), false, |folder, task| {
+        let watched = Watched::with(turning(draft, passed), true, |folder, task| {
             for by in [PEER, LEAD] {
                 decided(folder, &task.id, by, Decision::Approve);
             }
@@ -3423,6 +3424,7 @@ fn a_draft_made_ready_tells_the_author_once_that_every_review_is_in() {
         assert_eq!(watched.next(), is_draft(&watched));
 
         assert_eq!(watched.ask(&changed(9, PrChange::Ready, HEAD)), Reply::Answer(()));
+        (0..4).for_each(|_| watched.release());
         if runs_again {
             watched.event(Kind::CheckSuite, Some(9));
             assert_eq!(watched.next(), complete(&watched));
