@@ -25,8 +25,8 @@ use crate::github::record::HeadRecord;
 use crate::github::touched::Touched;
 use crate::github::{GitHub, Result};
 
-/// How long a command waits for the daemon's answer: it looks at the login's limit and at who may read the repository
-/// before the read, which takes several calls of GitHub.
+/// How long a command waits for the daemon's answer: it looks at who may read the repository before the read, which
+/// takes several calls of GitHub.
 const ANSWERS: Duration = Duration::from_secs(185);
 
 /// How long a read waits before it asks the daemon again for one of the member's places.

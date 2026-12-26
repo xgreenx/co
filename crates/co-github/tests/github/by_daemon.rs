@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::path::Path;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use co_core::daemon::{Daemon, Route as _, Unanswered};
