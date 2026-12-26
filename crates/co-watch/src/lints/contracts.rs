@@ -190,7 +190,12 @@ impl Contracts<'_> {
             runner: self.runner,
         };
         let paths = files.paths()?;
-        files.texts(paths.lines().filter(|path| Solidity::reads(path)))
+        files.texts(
+            paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| Solidity::reads(path)),
+        )
     }
 
     fn git(&self, args: &[&str]) -> Result<String, RunError> {

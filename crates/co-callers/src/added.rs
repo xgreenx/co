@@ -34,6 +34,8 @@ pub(crate) struct Added {
     pub(crate) of: Option<String>,
     /// The trait of that `impl`.
     pub(crate) implements: Option<String>,
+    /// Whether a trait declares it.
+    pub(crate) is_declared: bool,
 }
 
 /// The name of the function, the constant or the type that begins on `line` of `file`.
@@ -68,6 +70,11 @@ impl Added {
             .rev()
             .find(|line| !line.trim().is_empty() && self::indent(line) < indent);
         let (of, implements) = around.and_then(|line| header(line)).unzip();
+        let is_declared = of.is_some()
+            && around.is_some_and(|line| {
+                let line = line.trim_start();
+                !line.trim_start_matches("unsafe ").starts_with("impl")
+            });
         let mut name = module(file);
         name.extend(of.clone());
         name.push(own.to_owned());
@@ -83,7 +90,13 @@ impl Added {
             is_offered: is_public(text) && text.contains("fn "),
             of,
             implements: implements.flatten(),
+            is_declared,
         })
+    }
+
+    /// Whether it is a trait's function, in the trait or in its `impl`: the one is called by the other.
+    pub(crate) fn is_of_trait(&self) -> bool {
+        self.is_declared || self.implements.is_some()
     }
 
     /// The same in a script.
@@ -105,6 +118,7 @@ impl Added {
             is_offered: false,
             of: None,
             implements: None,
+            is_declared: false,
         })
     }
 }
