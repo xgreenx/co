@@ -108,6 +108,7 @@ use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
+use co_watch::train::TrainNews;
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
@@ -192,6 +193,8 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// What hears of a release's workflow and of a push that may name another version.
+    pub train: Arc<TrainNews>,
     /// What hears of a pull request with a merge line.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -825,6 +828,7 @@ impl<'d> Routes<'d> {
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
+            self.followed.train.clone(),
             Arc::new(self.followed.offers.clone()),
             Arc::new(self.followed.merges.clone()),
             Arc::new(self.followed.calls.clone()),

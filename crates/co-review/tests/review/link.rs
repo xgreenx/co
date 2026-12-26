@@ -7,7 +7,7 @@ use std::fs;
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
     Assigned, Build, Config, Decision, GateName, Paused, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded,
-    Scope, TaskId, Verdict,
+    Scope, TaskId, Verdict, WATCHER,
 };
 use co_fixtures::github::opened;
 use co_fixtures::pr;
@@ -16,7 +16,8 @@ use co_github::Login;
 use co_review::company::CompanyError;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::pr_row::{RowLine, RowOfPr};
-use co_store::roster::Change;
+use co_store::order::Subtask;
+use co_store::roster::{Change, Session};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -600,6 +601,44 @@ impl Desk {
         self.write_to(&later, "manager", assigned)?;
         Ok(later)
     }
+}
+
+/// Breaks: record no author of its own, and a member's review counts as the author's; write a link twice; take a request
+/// that a member linked.
+#[test]
+fn the_daemons_own_request_has_no_member_as_its_author() -> Outcome {
+    let desk = Desk::open()?;
+    let head = "| row | owner | files | state |\n|---|---|---|---|\n";
+    fs::write(
+        desk.path("plan.md"),
+        format!("{head}| A. work | free | a.rs | open |\n"),
+    )?;
+    let mut daemon = desk.co("developer");
+    daemon.session = Session {
+        id: WATCHER.to_owned(),
+        claude: None,
+    };
+    let row = |row: &str| -> Outcome<Subtask> { Ok(format!("{}/{row}", desk.task).parse()?) };
+    let unknown = daemon.link_own(&row("B")?, &pull(OTHER)).refused();
+    assert_eq!(unknown, format!("{} has no open row B.", desk.task));
+
+    daemon.link_own(&row("A")?, &pull(OTHER))?;
+    let events = desk.store().load(&desk.task)?.events.len();
+    daemon.link_own(&row("A")?, &pull(OTHER))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.events.len(), events, "linked once");
+    assert_eq!(task.prs[&pull(OTHER)], WATCHER);
+    assert_eq!(task.self_reviewer(&pull(OTHER)), None);
+    assert_eq!(task.rows_of(&pull(OTHER)), ["A"]);
+    let lead = task.lead(&BTreeSet::new());
+    assert!(lead.is_some());
+    assert_eq!(task.developer(&pull(OTHER), &BTreeSet::new()), lead, "who fixes it");
+
+    let link = Pr::on(STRAY, "feature", &[])?;
+    desk.co("developer").link(&desk.task, &link)?;
+    let taken = daemon.link_own(&row("A")?, &pull(STRAY)).refused();
+    assert!(taken.contains("is already linked to"), "{taken}");
+    Ok(())
 }
 
 /// Breaks: leave the row untaken or give one another member took, let a refused take end the link, take the first of

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
 use super::main_git::MainGit;
+use super::proofs::Proofs;
 use super::version::{At as _, BRANCH, Halt, Next, Stage, Stands, To, VersionArgs, Way};
 use crate::cmd::msg::Print as _;
 
@@ -148,7 +149,7 @@ impl Way<'_> {
 
     /// Where a call writes how far it came, in the update's folder `builds`.
     pub(crate) fn last_call(builds: &Path) -> PathBuf {
-        Way::folder_in(builds).join(LAST_CALL)
+        Proofs::folder_in(builds).join(LAST_CALL)
     }
 
     /// What is begun and not over: an open request, or the version that main names while it has not passed its look.

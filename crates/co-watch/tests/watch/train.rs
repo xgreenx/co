@@ -123,7 +123,6 @@ fn a_request_that_was_opened_is_offered_once() {
     let link = "https://github.com/acme/company/pull/7";
     let opened = Opened {
         pr: link.parse().expect("a request"),
-        branch: "co-0.3.0".to_owned(),
         head: "a".repeat(40).parse().expect("a commit"),
     };
 

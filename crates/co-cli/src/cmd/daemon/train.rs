@@ -1,0 +1,127 @@
+//! What brings the versions of `co` by itself does in the company: it starts `co version next`, and offers the request
+//! of a version in the daemon's own name.
+
+use std::fs::File;
+use std::os::unix::process::CommandExt as _;
+use std::path::PathBuf;
+use std::process::{Command as Process, Stdio};
+use std::sync::Arc;
+use std::{env, fs, io, thread};
+
+use co_core::{Env, Refusal};
+use co_github::{Gh, GitHub as _};
+use co_messages::envelope::MergeAsk;
+use co_messages::messages::record::ByItself;
+use co_messages::messages::room::Room;
+use co_messages::msg::notices::WatcherSends;
+use co_store::order::Subtask;
+use co_watch::train::{Drives, Opened, Train, TrainBell};
+
+use super::Daemon;
+use super::pressing::LiveLooks;
+use super::serves::Serves;
+use crate::cmd::update::BUILDS;
+use crate::cmd::update::live::CompanyRequests;
+use crate::cmd::update::proofs::Proofs;
+use crate::cmd::update::version::{Trials, Way};
+
+/// What the last call said, in the folder of the trials.
+const LOG: &str = "next.log";
+/// The branch that each request goes into.
+const MAIN: &str = "main";
+
+/// What the duty over the versions does, by the daemon's own means.
+pub struct LiveDrives {
+    /// The row of a task that each request is for.
+    pub row: Subtask,
+    /// The company, whose tasks link the request.
+    pub looks: LiveLooks,
+    /// Where the commit is read that a request was tried on.
+    pub github: Arc<Gh>,
+    /// What sends its merge line.
+    pub sends: WatcherSends,
+    /// The main checkout.
+    pub main: PathBuf,
+    /// The log of the last call.
+    pub log: PathBuf,
+}
+
+impl Drives for LiveDrives {
+    /// In a group of its own, since the update that it brings starts the daemon anew.
+    fn start(&self) -> io::Result<()> {
+        if let Some(folder) = self.log.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let says = File::create(&self.log)?;
+        let mut call = Process::new(env::current_exe()?);
+        call.args(["version", "next", "--by-itself"])
+            .current_dir(&self.main)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(says.try_clone()?)
+            .stderr(says);
+        let mut call = call.spawn()?;
+        // Read once it ends, so that it leaves no dead entry while the daemon lives.
+        thread::Builder::new()
+            .name("co version next".to_owned())
+            .spawn(move || call.wait())
+            .map(drop)
+    }
+
+    fn offer(&self, Opened { pr, head }: &Opened) -> Result<(), Refusal> {
+        self.looks.company().link_own(&self.row, pr)?;
+        let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
+        let line = MergeAsk {
+            pr: pr.clone(),
+            sha: head.to_string(),
+            tested_on: tested_on.map_err(Refusal::of)?.to_string(),
+            joint: false,
+            unnamed: None,
+            by_itself: Some(ByItself { after: Vec::new() }),
+        };
+        let text = format!(
+            "**The next version of co waits for its reviews:** {pr}\nWhat: every member works with the newest version of \
+             co.\nIt merges by itself once every review is in; `co pr hold {pr}` keeps it from that."
+        );
+        self.sends.merge_line(&line, &text).map_err(Refusal::of)?;
+        let env = Env::current();
+        CompanyRequests {
+            main: &self.main,
+            env: &env,
+        }
+        .ready(pr)
+    }
+}
+
+impl Daemon {
+    /// The duty that brings the versions, which `bell` rings; none over a copy of the store, nor where `version.toml`
+    /// leaves them to the members.
+    pub(super) fn train(
+        &self,
+        room: &Arc<Room>,
+        sends: WatcherSends,
+        bell: TrainBell,
+    ) -> Result<Option<Train<LiveDrives>>, Refusal> {
+        if self.serves != Serves::Company {
+            return Ok(None);
+        }
+        let Some(next) = Trials::of(&self.build)?.next else {
+            return Ok(None);
+        };
+        let builds = self.home.work().join(BUILDS);
+        let github = self.github();
+        Ok(Some(Train {
+            drives: LiveDrives {
+                row: next.row,
+                looks: self.looks(room, &github),
+                github,
+                sends,
+                main: self.main.clone(),
+                log: Proofs::folder_in(&builds).join(LOG),
+            },
+            last_call: Way::last_call(&builds),
+            bell,
+            started: false,
+        }))
+    }
+}

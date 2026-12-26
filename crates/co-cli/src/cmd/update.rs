@@ -50,6 +50,7 @@ mod main_git;
 mod next;
 mod noted;
 mod pin;
+pub mod proofs;
 mod stopped;
 mod swapped;
 pub mod trial;

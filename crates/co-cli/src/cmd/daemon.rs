@@ -23,6 +23,7 @@ pub mod serves;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod train;
 pub mod untaken;
 
 use std::env;
@@ -40,7 +41,7 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
-use co_core::company::LAUNCHD_PREFIX;
+use co_core::company::{LAUNCHD_PREFIX, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
@@ -119,6 +120,7 @@ use co_watch::stillneeded::StillNeeded;
 use co_watch::storelink::StoreLink;
 use co_watch::stuck::Stuck;
 use co_watch::toolless::{Read, Toolless};
+use co_watch::train::{Train, TrainBell, TrainNews};
 use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unjudged::Unjudged;
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -430,6 +432,8 @@ struct Shared {
     underway: Arc<Underway>,
     /// What the routes heard of the requests and their bases.
     conflicts: ConflictsHeard,
+    /// What the routes heard that may bring the next version.
+    train: TrainBell,
     /// What the routes heard of the pull requests with a merge line, and what puts a merge on the owner's list.
     offers: OfferNews,
     /// The same for the lines that merge by themselves.
@@ -573,6 +577,7 @@ impl Daemon {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (train, train_bell) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, REPOSITORY.parse()?);
         let offers = OfferNews::of(Arc::clone(&room));
         let merges = OfferNews::of(Arc::clone(&room));
         let calls = CallNews::of(Arc::clone(&room));
@@ -582,6 +587,7 @@ impl Daemon {
             runs: Arc::new(news),
             underway: Arc::clone(&underway),
             conflicts: Arc::new(conflicts),
+            train: Arc::new(train),
             offers: offers.clone(),
             merges: merges.clone(),
             calls: calls.clone(),
@@ -604,6 +610,7 @@ impl Daemon {
             runs,
             underway,
             conflicts: conflicts_heard,
+            train: train_bell,
             offers,
             merges,
             calls,
@@ -958,6 +965,7 @@ impl Daemon {
             conflicts,
             offers,
             merges,
+            train,
             calls,
             board,
             sending,
@@ -1187,6 +1195,9 @@ impl Daemon {
                 };
                 running.start(&duties, unmerged).map_err(started)?;
             }
+        }
+        if let Some(train) = self.train(room, duties.sends.clone(), train)? {
+            running.start(&duties, train).map_err(started)?;
         }
         if self.serves == Serves::Company {
             match self.left_approvals() {

@@ -30,8 +30,6 @@ const PACE: Duration = Duration::from_secs(60 * 60);
 pub struct Opened {
     /// The request.
     pub pr: PullRequestRef,
-    /// Its branch.
-    pub branch: String,
     /// Its head.
     pub head: Sha,
 }

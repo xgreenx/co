@@ -287,6 +287,13 @@ impl Found {
         }
     }
 
+    /// The same of a request that the daemon opened: what the settings leave to a person, by its repository or its paths,
+    /// does not keep it. Everything else does.
+    pub fn of_the_daemon(mut self) -> Found {
+        self.leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
+        self
+    }
+
     /// What becomes of the line. What passes by itself is told of nobody, and what else there is once it has passed.
     pub fn standing(self) -> Standing {
         let Found { leaves, merge, .. } = self;

@@ -700,6 +700,31 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     Ok(())
 }
 
+/// Breaks: keep the daemon's request for its repository or a path of it; let it past anything else, such as a `changes`.
+#[test]
+fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outcome {
+    let mut unlisted = Complete::open()?;
+    unlisted.desk = Desk::open()?.approved(URL)?;
+    let mut locked = Complete::open()?;
+    locked.changes("build/co/Cargo.lock");
+    for request in [unlisted, locked] {
+        let standing = request.found()?.of_the_daemon().standing();
+        assert!(matches!(&standing, Standing::Merges(_)), "{standing:?}");
+    }
+
+    let mut refused = Complete::open()?;
+    refused.ask_changes()?;
+    let mut held = Complete::open()?;
+    held.hold()?;
+    let mut stopped = Complete::open()?;
+    stopped.stop_all_work()?;
+    for request in [refused, held, stopped] {
+        let standing = request.found()?.of_the_daemon().standing();
+        assert!(!matches!(&standing, Standing::Merges(_)), "{standing:?}");
+    }
+    Ok(())
+}
+
 /// Breaks: leave out any one of these reads at the last look.
 #[test]
 fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcome {

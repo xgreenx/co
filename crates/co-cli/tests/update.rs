@@ -26,6 +26,7 @@ use co_cli::cmd::settings::Setting;
 use co_cli::cmd::update::duties::{Fault, Rehearsed};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
+use co_cli::cmd::update::proofs::Proofs;
 use co_cli::cmd::update::trial::{Candidate, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::{
@@ -3745,8 +3746,15 @@ impl Versions {
         self.called("next", None, Some(done))
     }
 
-    /// `co version <to>` with what `--seen` and `--done` say.
-    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+    /// Whether `head` may merge by itself.
+    fn merges(&self, head: &str) -> Result<(), Refusal> {
+        let (github, env) = self.world();
+        let builds = self.checkout._folder.path().join("co-update");
+        Proofs::of(&self.checkout.root, &env, &github, &builds).merges(&sha(head))
+    }
+
+    /// GitHub as it stands, and the environment that a call runs with.
+    fn world(&self) -> (FakeGitHub, Env) {
         let there = if self.gone {
             &self.commits[..1]
         } else {
@@ -3800,6 +3808,12 @@ impl Versions {
         ] {
             env.0.insert(OsString::from(name), OsString::from(value));
         }
+        (github, env)
+    }
+
+    /// `co version <to>` with what `--seen` and `--done` say.
+    fn called(&self, to: &str, seen: Option<&str>, done: Option<&str>) -> Result<String, Refusal> {
+        let (github, env) = self.world();
         let heard = Heard {
             launches: self.checkout.launches.clone(),
             deaf: false,
@@ -4062,7 +4076,7 @@ fn a_call_of_the_daemon_merges_nothing_and_writes_how_far_it_came() {
     let newest = ends(&versions);
 
     assert!(
-        matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1) && opened.branch == "co-0.3.0"),
+        matches!(&opened, End::Opened(opened) if opened.pr == Origin::link(1)),
         "{opened:?}"
     );
     assert_eq!((waits, stood.as_str()), (End::Waits, "co-0.3.0"));
@@ -4123,6 +4137,60 @@ fn a_version_merges_only_while_its_program_is_the_pinned_one() {
 
     assert!(refused.contains("the step `merge`"), "{refused}");
     assert_eq!(versions.branches(), "co-0.3.0");
+}
+
+/// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
+/// program of the pinned checksum.
+#[test]
+fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone() {
+    let mut versions = Versions::open("");
+    versions.go("0.3.0").expect("a request");
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    versions.merges(&head).expect("it passed");
+
+    let made = |tree: &str| {
+        let commit = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit-tree",
+            tree,
+            "-m",
+            "more",
+        ];
+        let made = versions
+            .checkout
+            .git(&[&commit[..], &["-p", &format!("{head}^")]].concat());
+        made.trim().to_owned()
+    };
+    let same = made(&format!("{head}^{{tree}}"));
+    let untried = versions.merges(&same).expect_err("another commit").to_string();
+    assert_eq!(untried, format!("no trial of this machine passed {same}"));
+
+    let blob = versions.checkout.git(&["hash-object", "-w", "build/version.toml"]);
+    let more = format!("100644,{},more.txt", blob.trim());
+    versions.checkout.git(&["read-tree", &head]);
+    versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
+    let wider = made(versions.checkout.git(&["write-tree"]).trim());
+    versions.checkout.git(&["read-tree", "HEAD"]);
+    let own = versions
+        .checkout
+        ._folder
+        .path()
+        .join("co-update/versions")
+        .join(&versions.commits[1]);
+    let tried = fs::read_to_string(own.join("tried.json")).expect("the trial's record");
+    fs::write(own.join("tried.json"), tried.replace(&head, &wider)).expect("a record");
+    let refused = versions.merges(&wider).expect_err("another file").to_string();
+    assert_eq!(
+        refused,
+        format!("{wider} changes more.txt, which is no part of the pin")
+    );
+
+    fs::write(own.join("tried.json"), tried).expect("a record");
+    versions.server = Releases::open(vec![Releases::holds(WRONG); 4]);
+    versions.merges(&head).expect_err("another program");
 }
 
 /// A state of `main` goes live by its name as a numbered version does. Break: fetch a state that no
