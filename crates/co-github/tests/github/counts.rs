@@ -57,7 +57,7 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
             "the login gh holds: actions/jobs/N/logs 2 0",
             "the login gh holds: commits/heads 2 0",
             "the login gh holds: compare 2 0",
-            "the login gh holds: graphql File 2 0",
+            "the login gh holds: graphql Files 2 0",
             "the login gh holds: graphql Head 2 0",
             "the login gh holds: pulls/N/reviews 2 0",
             "the login gh holds: repository 2 0",

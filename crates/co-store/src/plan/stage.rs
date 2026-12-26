@@ -261,7 +261,7 @@ impl fmt::Display for Next {
         match self {
             Next::Lift(next) => write!(f, "the owner lifts the stop; it stood at: {}: {next}", next.stage()),
             Next::Come(wait) if wait.is_followed() => write!(f, "{wait}"),
-            Next::Come(wait) => write!(f, "{wait}; co cannot follow that"),
+            Next::Come(wait) => write!(f, "{wait}; {}", wait.ended_by()),
             Next::Begin(ready) => f.write_str(ready),
             Next::Write => f.write_str("its member opens a request"),
             Next::Build(step) => write!(f, "its member's next step: {step}"),

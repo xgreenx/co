@@ -6,18 +6,23 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER;
 use co_core::{Command as Run, CommandRunner, Done, RunError, System};
 use co_fixtures::Program;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::store::{Clones, command, git};
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
-use co_store::publish::{AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall};
+use co_store::publish::{
+    AT_ONCE, AppLogin, LOG, LoginError, Pause, PublishError, Publisher, Push, Spawn, Stall, TOGETHER, UNPUBLISHED, Woke,
+};
 use co_store::store::{Store, StoreError, Writers};
+use jiff::Timestamp;
 use serde::Deserialize;
 
 /// The App's helper as `.claude/settings.json` names it: a program the shell runs, under the home.
@@ -162,19 +167,35 @@ impl Filters {
 struct Never;
 
 impl Pause for Never {
-    fn until_change(&mut self, _until: Option<Instant>) -> io::Result<()> {
+    fn until_change(&mut self, _until: Option<Instant>) -> io::Result<Woke> {
         panic!("the publisher paused")
     }
 }
 
-/// A pause that ends the run: what it was asked for, and the branches as they stood then.
+/// A pause whose time comes at once, and which is never without one.
+struct Due;
+
+impl Pause for Due {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        until.expect("a time");
+        Ok(Woke::Due)
+    }
+}
+
+/// A pause that ends the run at the first wait without a time: how often it was asked for each kind.
+#[derive(Default)]
 struct Stop {
-    asked: Vec<Option<Instant>>,
+    timed: usize,
+    untimed: usize,
 }
 
 impl Pause for Stop {
-    fn until_change(&mut self, until: Option<Instant>) -> io::Result<()> {
-        self.asked.push(until);
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        if until.is_some() {
+            self.timed += 1;
+            return Ok(Woke::Due);
+        }
+        self.untimed += 1;
         Err(io::Error::other("the test stops the run here"))
     }
 }
@@ -287,6 +308,75 @@ impl CommandRunner for WritesDuringPush {
     }
 }
 
+/// The system's git, which counts the pushes and the writes of the commit-graph.
+#[derive(Clone, Default)]
+struct Counts {
+    pushes: Arc<AtomicUsize>,
+    graphs: Arc<AtomicUsize>,
+}
+
+impl CommandRunner for Counts {
+    fn run(&self, command: &Run) -> Result<Done, RunError> {
+        for (word, count) in [("push", &self.pushes), ("commit-graph", &self.graphs)] {
+            if command.argv().iter().any(|arg| arg == word) {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        System::default().run(command)
+    }
+}
+
+/// A pause in which one more write lands, as another session's would, before its time comes.
+struct WritesMeanwhile<'s> {
+    store: &'s Store,
+    waits: Vec<Duration>,
+}
+
+impl Pause for WritesMeanwhile<'_> {
+    fn until_change(&mut self, until: Option<Instant>) -> io::Result<Woke> {
+        self.waits.push(until.expect("a time").duration_since(Instant::now()));
+        if self.waits.len() > 1 {
+            return Ok(Woke::Due);
+        }
+        Main::write(self.store, "{\"n\": 3}");
+        Ok(Woke::Changed)
+    }
+}
+
+/// Breaks: push at each change; push what stood before the pause alone; do the upkeep at each push; or wait with nothing
+/// to push.
+#[test]
+fn the_writes_after_a_push_go_together_in_the_next() {
+    let main = Main::open();
+    let counts = Counts::default();
+    let store = Store::branch(main.checkout.join(".tasks"), Writers::Any, counts.clone());
+    Main::write(&store, "{}");
+    let publish = |pause: &mut dyn Pause| {
+        Publisher::new(&store, main.login(), main.address())
+            .run(pause, &mut |stall| panic!("{stall:?}"))
+            .expect("the run");
+    };
+    publish(&mut Never);
+    publish(&mut Never);
+    Main::write(&store, "{\"n\": 2}");
+    let mut meanwhile = WritesMeanwhile {
+        store: &store,
+        waits: Vec::new(),
+    };
+
+    publish(&mut meanwhile);
+
+    assert_eq!(main.origin(), main.heads(), "the last write went too");
+    assert_eq!(counts.pushes.load(Ordering::Relaxed), 2);
+    assert_eq!(counts.graphs.load(Ordering::Relaxed), 1);
+    assert_eq!(meanwhile.waits.len(), 2);
+    assert!(
+        meanwhile.waits.iter().all(|wait| *wait <= TOGETHER),
+        "{:?}",
+        meanwhile.waits
+    );
+}
+
 /// Break: push the branch by its name and set origin's branch after it by that name, and a write that lands during the
 /// push counts as published: the next turn finds nothing to push.
 #[test]
@@ -384,15 +474,15 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     let local = main.heads();
     let mut publisher = Publisher::new(&store, main.login(), main.address());
     let mut told = Vec::new();
-    let mut stop = Stop { asked: Vec::new() };
+    let mut stop = Stop::default();
 
     let stopped = publisher.run(&mut stop, &mut |stall| told.push(stall));
 
     assert!(stopped.is_err(), "the run ended at the test's pause");
     assert_eq!(told, [Stall::Refused]);
     assert_eq!(
-        stop.asked,
-        [None],
+        (stop.timed, stop.untimed),
+        (1, 1),
         "a refused push waits for a hand merge, with no deadline"
     );
     assert_eq!(main.origin(), foreign);
@@ -413,7 +503,7 @@ fn a_refused_push_stops_tells_once_and_changes_nothing_locally() {
     );
     let mut told = Vec::new();
     publisher
-        .run(&mut Never, &mut |stall| told.push(stall))
+        .run(&mut Due, &mut |stall| told.push(stall))
         .expect("the run after the merge");
 
     assert!(told.is_empty(), "{told:?}");
@@ -648,18 +738,42 @@ fn a_started_publisher_is_detached_and_logs_to_its_file() {
     assert_eq!(lines[2], "stdin ", "its standard input is empty");
 }
 
-/// `co task list`'s line for commits origin lacks names `co publish` and the log it writes.
+/// Breaks: start a publisher at each write; or look at the lock and keep it, so that the one started leaves at once.
 #[test]
-fn the_table_names_co_publish_and_its_log_while_commits_wait() {
+fn a_write_starts_a_publisher_only_while_none_is_at_work() {
     let main = Main::open();
-    let store = main.store();
-    Main::write(&store, "{}");
+    Main::write(&main.store(), "{}");
+    let log = main.clones.dir().join("publish.log");
+    // Its log is made before the start returns.
+    let store = main
+        .store()
+        .publishing(Spawn::new(PathBuf::from("/usr/bin/true"), log.clone()));
+    let publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+    Main::write(&store, "{\"n\": 2}");
+    assert!(!log.exists(), "one is at work");
+    drop(held);
+    Main::write(&store, "{\"n\": 3}");
+    assert!(log.exists());
+    assert!(publisher.lock().expect("the lock").is_some(), "the look let it go");
+}
+
+/// `co task list`'s line for commits that origin lacks names `co publish` and the log it writes, once they waited longer
+/// than the pause between two pushes makes them. Break: print it at once.
+#[test]
+fn the_table_names_co_publish_and_its_log_once_commits_wait_too_long() {
+    let main = Main::open();
+    Main::write(&main.store(), "{}");
     let log = main.home.join(LOG);
+    let table = |later: Duration| {
+        let now = Timestamp::now() + later;
+        let store = main.store().with_clock(StoppedAt(now));
+        let table = Table::of(&store, &log, &BTreeMap::new());
+        table.expect("the table").to_string()
+    };
 
-    let table = Table::of(&store, &log, &BTreeMap::new())
-        .expect("the table")
-        .to_string();
-
+    assert_eq!(table(TOGETHER), "");
+    let table = table(2 * UNPUBLISHED);
     let last = table.lines().last().expect("a line");
     assert!(last.contains(" unpublished since "), "{table}");
     assert!(

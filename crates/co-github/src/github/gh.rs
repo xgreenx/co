@@ -23,7 +23,7 @@ use crate::github::commit::{Commit, MAIN};
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FilesAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
     NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
@@ -619,24 +619,38 @@ impl GitHub for Gh {
 
     /// GitHub answers null both for a commit without the file and for a ref it cannot resolve, so the commit is asked
     /// too.
-    fn file_text(&self, repo: &Repo, path: &str, git_ref: &str) -> Result<Option<String>> {
-        let at = format!("{git_ref}:{path}");
-        let found: FileAt = self.api.repository(repo, FILE, &[("ref", git_ref), ("at", &at)])?;
-        if found.commit.is_none() {
-            return Err(GitHubError::NoRef {
-                repo: repo.to_owned(),
-                refs: git_ref.to_owned(),
-            });
-        }
-        found
-            .file
-            .map(|blob| {
-                blob.text.ok_or_else(|| GitHubError::NoText {
+    fn file_texts(&self, repo: &Repo, paths: &[&str], git_ref: &str) -> Result<HashMap<String, Option<String>>> {
+        let mut texts = HashMap::new();
+        for paths in paths.chunks(FilesAt::BATCH) {
+            let fields = FilesAt::fields(git_ref, paths);
+            let fields: Vec<(&str, &str)> = fields.iter().map(|(name, at)| (name.as_str(), at.as_str())).collect();
+            let query = FilesAt::query(paths.len());
+            let mut found: FilesAt = self
+                .api
+                .repository(repo, &query, &[&[("ref", git_ref)], &fields[..]].concat())?;
+            if found.commit.is_none() {
+                return Err(GitHubError::NoRef {
                     repo: repo.to_owned(),
-                    path: path.to_owned(),
-                })
-            })
-            .transpose()
+                    refs: git_ref.to_owned(),
+                });
+            }
+            for ((name, _), path) in fields.iter().zip(paths) {
+                // GitHub names each file it was asked for, null for one that is not there.
+                let file = found.files.remove(*name).ok_or_else(|| GitHubError::Shape {
+                    what: format!("{path} of {repo} at {git_ref}"),
+                    answer: "no answer for this file".to_owned(),
+                })?;
+                let text = match file {
+                    Some(blob) => Some(blob.text.ok_or_else(|| GitHubError::NoText {
+                        repo: repo.to_owned(),
+                        path: (*path).to_owned(),
+                    })?),
+                    None => None,
+                };
+                texts.insert((*path).to_owned(), text);
+            }
+        }
+        Ok(texts)
     }
 
     fn published(&self, release: &ReleaseRef) -> Result<bool> {

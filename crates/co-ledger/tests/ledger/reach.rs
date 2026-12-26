@@ -16,7 +16,7 @@ use co_ledger::decisions::{
 use co_ledger::{Day, Projects, Signature};
 use co_store::Plan;
 use co_store::log::LogRow as _;
-use co_store::store::CURRENT;
+use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{Step, Task};
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -286,11 +286,12 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     let rows = office.add("s", "w", Some(office.reach(&["B", "C"], Ends::Rows)?))?;
     let ledger = office.ledger()?;
     let own = office.folder.root().join(&office.task.id);
-    let hold = |decision: &Decision, open| -> Result<Hold, Box<dyn Error>> {
+    let hold_in = |store: &ReadStore, decision: &Decision, open| -> Result<Hold, Box<dyn Error>> {
         let known = [(office.task.id.clone(), open)];
-        let moment = Moment::at(office.folder.store(), TODAY.parse()?).knowing(known);
+        let moment = Moment::at(store, TODAY.parse()?).knowing(known);
         Ok(ledger.hold(ledger.recorded(decision.id).ok_or("no such decision")?, &moment))
     };
+    let hold = |decision: &Decision, open| hold_in(office.folder.store(), decision, open);
     let (held, log) = Warnings::during(|| -> Outcome {
         fs::write(own.join(CURRENT), "no event\n")?;
         assert_eq!(hold(&task, true)?, Hold::Holds);
@@ -302,7 +303,9 @@ fn a_moment_that_knows_the_tasks_opens_no_log_of_theirs() -> Outcome {
     });
     held?;
     assert_eq!(log, "", "neither the log nor the plan was asked for");
-    let (held, log) = Warnings::during(|| hold(&rows, true));
+    // The store above keeps the plan that it read, whose file did not change; this one never read it.
+    let anew = ReadStore::folder(office.folder.root());
+    let (held, log) = Warnings::during(|| hold_in(&anew, &rows, true));
     assert_eq!(held?, Hold::Holds, "a plan that cannot be read ends nothing");
     assert!(log.contains("the plan cannot be read"), "{log}");
     Ok(())

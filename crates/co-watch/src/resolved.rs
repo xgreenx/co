@@ -218,7 +218,7 @@ impl Look {
             .collect();
         let questions = room.of(&open).map_err(ResolvedError::Questions)?;
         let needs: Vec<Need> = room.read(|mailroom| mailroom.needs().cloned().collect());
-        let waits = Waits::with(&tasks, |id| store.text(id, TaskFile::Plan), &questions, &needs)?;
+        let waits = Waits::with(&tasks, |id| store.plan(id), &questions, &needs)?;
         Ok(Look {
             parked: needs.into_iter().map(|need| waits.alone(need)).collect(),
             orders: Orders::of(store)?,

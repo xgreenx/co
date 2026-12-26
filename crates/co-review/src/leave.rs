@@ -142,7 +142,7 @@ impl Company<'_> {
     pub fn may_leave(&self, task_id: &TaskId, named: &str) -> Result<(), CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let task = self.store.load(task_id.as_str())?;
-        let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
+        let plan = self.store.plan(&task.id)?;
         let name = self.name_in(&task)?;
         Company::taken(task_id, &plan, &words, &name)?;
         Ok(())
@@ -199,7 +199,7 @@ impl Company<'_> {
                 because: None,
             };
             let words: Vec<&str> = left.row.split_whitespace().collect();
-            let plan = Plan::from(write.text(task_id.as_str(), TaskFile::Plan)?.as_str());
+            let plan = write.plan(task_id.as_str())?;
             let (going, _) = Company::taken(task_id, &plan, &words, &left.name)?;
             let shared = task.unsettled_links().map(|(pr, _)| (pr, task.rows_of(pr)));
             let shared = shared.filter(|(_, rows)| rows.len() > 1 && rows.iter().any(|one| one == going.id()));

@@ -5,10 +5,9 @@
 use co_core::company::OWNER;
 use co_core::{At, Refusal, TaskId};
 use co_run::{Out, What};
-use co_store::Plan;
 use co_store::roster::{Hold, Roster};
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 
 /// The owner's stop as it stands for the runs of one member.
 pub(crate) struct Stopped {
@@ -39,8 +38,7 @@ impl Stopped {
     fn with(store: &ReadStore, owner: &str, hold: Hold) -> Result<Stopped, Refusal> {
         let mut owned = Vec::new();
         for task in store.tasks()?.tasks.into_iter().filter(|task| task.open()) {
-            let plan = store.text(&task.id, TaskFile::Plan)?;
-            let rows = Plan::from(plan.as_str()).open_rows().into_iter();
+            let rows = store.plan(&task.id)?.open_rows().into_iter();
             owned.extend(
                 rows.filter(|row| row.owned_by(owner))
                     .map(|row| (task.id.clone(), row.id().to_owned())),

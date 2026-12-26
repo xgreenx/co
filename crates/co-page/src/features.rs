@@ -85,7 +85,7 @@ impl Specs {
         };
         let specs: Vec<(String, Told<Spec>)> = of.filter_map(read).collect();
         let named: BTreeSet<&str> = specs.iter().map(|(task, _)| task.as_str()).collect();
-        let building = Building::of(&named, tasks, |id| store.text(id, TaskFile::Plan))?;
+        let building = Building::of(&named, tasks, |id| store.plan(id))?;
         Ok(Specs { specs, building })
     }
 

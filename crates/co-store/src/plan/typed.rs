@@ -7,6 +7,7 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::LazyLock;
 
 use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
@@ -195,7 +196,7 @@ impl Plan {
         &self,
         before: &Plan,
         task: &str,
-        plans: impl Fn(&str) -> Result<Plan, E>,
+        plans: impl Fn(&str) -> Result<Arc<Plan>, E>,
     ) -> Result<Vec<Typed>, E> {
         let rows = self.rows();
         let lines: BTreeSet<&str> = rows.iter().map(|row| row.line.as_str()).collect();
@@ -419,7 +420,7 @@ impl Plan {
     fn read<'r, E>(
         read: &'r mut BTreeMap<String, Vec<Row>>,
         task: &str,
-        plans: &impl Fn(&str) -> Result<Plan, E>,
+        plans: &impl Fn(&str) -> Result<Arc<Plan>, E>,
     ) -> Result<&'r [Row], E> {
         Ok(match read.entry(task.to_owned()) {
             Entry::Occupied(rows) => rows.into_mut(),
@@ -447,7 +448,7 @@ impl Plan {
         task: &str,
         row: &Row,
         read: &mut BTreeMap<String, Vec<Row>>,
-        plans: &impl Fn(&str) -> Result<Plan, E>,
+        plans: &impl Fn(&str) -> Result<Arc<Plan>, E>,
     ) -> Result<Option<Vec<String>>, E> {
         let start = (task.to_owned(), row.id().to_owned());
         let named = |(of, id): &(String, String)| match of == task {
