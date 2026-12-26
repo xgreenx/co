@@ -27,7 +27,7 @@ mod silent;
 mod tree;
 mod turn;
 
-pub use away::{Away, GITHUB, Goes, JOB, Job, Leaves, Machine, Parcel, Reach, Relayed, Search, Sends, Stays};
+pub use away::{Away, GITHUB, Goes, JOB, Job, Leaves, Look, Machine, Parcel, Reach, Relayed, Search, Sends, Stays};
 pub use builds::PastBuilds;
 pub use cache::{CachePort, Listener, SlowServer};
 pub use copies::{Copies, CopyError};

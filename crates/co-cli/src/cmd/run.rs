@@ -14,12 +14,12 @@ use std::sync::mpsc;
 use clap::{Args, Subcommand};
 use co_command::names::{Going, Names};
 use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, GitDir, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::msg::order::OnRun;
 use co_messages::queue::QueueCheck;
 use co_run::{
-    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Machine, Out, Parts, Place, Places, Quiet, Runs,
-    RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
+    Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Look, Machine, Out, Parts, Place, Places, Quiet,
+    Runs, RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
 use co_shown::PageFile;
 use co_store::called::called;
@@ -348,6 +348,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// Refuses a run over files of a public repository that name this company: the push would refuse them after the wait.
+    /// What its `main` holds as it is here went through a push.
     /// Tests called by name, the step between two changes, go all the same.
     fn unnamed(&self, files: &Files, command: &[String]) -> Result<(), Refusal> {
         let public = |repo: &Repo| PUBLIC_REPOSITORIES.iter().any(|public| repo.to_string() == *public);
@@ -355,11 +356,24 @@ impl<'c, 'e> Queue<'c, 'e> {
             return Ok(());
         }
         let names = Names::of(self.company.build(), self.company.home()?, self.company.env().clone())?;
-        let finds = names.files(&files.clone, files.paths()?)?;
+        let finds = names.files(&files.clone, files.changed()?)?;
         if finds.is_empty() {
             return Ok(());
         }
         Err(Refusal::new(format!("not queued: {}", names.told(&finds, Going::Kept))))
+    }
+
+    /// What GitHub shows of the repository of `folder`, asked for at once: its answer takes the longest of all that a run
+    /// for the other machine needs.
+    fn look(&self, folder: &Path, lanes: &Lanes) -> Result<Option<Look>, Refusal> {
+        let Some(git) = GitDir::of(folder) else { return Ok(None) };
+        let Some(repo) = git.origin().filter(|repo| lanes.sends(repo).is_some()) else {
+            return Ok(None);
+        };
+        Ok(match self.starts(Some(&repo), Lane::Away, lanes)? {
+            Starts::There(sends) => sends.look(git.checkout(), &repo),
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => None,
+        })
     }
 
     /// Where the runs of `repo` start in `lane`.
@@ -376,7 +390,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 leaves: leaves.clone(),
                 github: GITHUB,
                 search: self,
-                runner: Box::new(System::default()),
+                runner: Arc::new(System::default()),
                 machine,
             })));
         }
@@ -456,6 +470,10 @@ impl AddArgs {
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
         self.mac.as_deref().map(|reason| lanes.stays(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
+        let look = match self.mac {
+            None => queue.look(&folder, &lanes)?,
+            Some(_) => None,
+        };
         let files = Files::of(&folder)?;
         // One sent back by the other machine runs in the main lane.
         let back = queue.starts(files.repo.as_ref(), Lane::Main, &lanes)?;
@@ -535,7 +553,7 @@ impl AddArgs {
             false => format!("git does not know {} yet; it goes with the run\n", new.join(", ")),
         };
         let goes = match &first {
-            Starts::There(sends) => sends.goes(&what, SystemClock.now().into()),
+            Starts::There(sends) => sends.goes(&what, SystemClock.now().into(), look),
             _ => queue.goes(&what, &lanes),
         };
         let here = match goes {
