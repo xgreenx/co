@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::Read as _;
-use std::os::unix::fs::symlink;
+use std::iter;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
@@ -808,6 +809,48 @@ fn a_finish_asks_about_the_red_runs_of_its_row_and_counts_what_its_runs_waited()
     );
 }
 
+/// Breaks: have one of them start `git` or `gh`, whose answer the daemon keeps.
+#[test]
+fn a_command_that_shows_starts_neither_git_nor_gh() {
+    let case = Case::new();
+    let _post = case.daemon();
+    case.hire("dev-9", "developer");
+    let programs = TempDir::new().expect("a folder");
+    let started = programs.path().join("started");
+    for program in ["git", "gh"] {
+        let script = format!("#!/bin/sh\necho \"{program} $*\" >> '{}'\nexit 1\n", started.display());
+        let file = programs.path().join(program);
+        fs::write(&file, script).expect("a program");
+        fs::set_permissions(&file, Permissions::from_mode(0o755)).expect("one that runs");
+    }
+    let real = std::env::var_os("PATH").unwrap_or_default();
+    let paths = iter::once(programs.path().to_owned()).chain(std::env::split_paths(&real));
+    let path = std::env::join_paths(paths).expect("a path");
+    let member = Member {
+        home: case.home.path(),
+        store: case.folder.root(),
+        session: "local_dev-9",
+    };
+    for line in [
+        "decision list TASK",
+        "gripes",
+        "order",
+        "order TASK",
+        "order --all",
+        "recall which door stands open",
+        "run list",
+        "task quiet",
+        "task show TASK",
+    ] {
+        let line = line.replace("TASK", &case.task);
+        let args: Vec<&str> = line.split(' ').collect();
+        let ran = member.co_on(&path, "claude-dev-9", &args, "");
+        assert_eq!(ran.code, Some(0), "co {line}: {}", ran.err);
+        let started = fs::read_to_string(&started).unwrap_or_default();
+        assert_eq!(started, "", "co {line}");
+    }
+}
+
 /// Break: write the plan before the rows it adds are read, and a typed `waiting` stands where `co` alone says it.
 #[test]
 fn a_plan_that_types_a_row_s_state_is_refused_with_the_line_as_it_should_read() {
@@ -1206,12 +1249,36 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     let noted = "| A. `next_owners` (the wake keeps its order) | dry-developer | `build/co/task.py` | open |";
     case.plan(&OWNED.replace(ROW_A, noted));
     let plan = case.folder.root().join(&case.task).join("plan.md");
-    let changed = format!("{}: your rows of {} changed:\n{noted}\n", case.task, plan.display());
+    let label = "A, task: A. `next_owners` (the wake keeps its order)";
+    let changed = format!("{}: your rows of {} changed:\n{label}\n", case.task, plan.display());
     assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
     let own = "| D. replay | dry-team-lead | `build/tests/test_turnwatch_replay.py` | open |";
     let ran = case.plan_as("team-lead", &format!("{}{own}\n", OWNED.replace(ROW_A, noted)));
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+}
+
+/// Breaks: tell a row whole, and a column added to the plan sends each member every word of its rows again; tell of
+/// closed rows too, and it sends all it ever closed; tell of open rows alone, and nobody hears that its row was dropped.
+#[test]
+fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
+    let case = Case::new();
+    let post = case.daemon();
+    let plan = case.folder.root().join(&case.task).join("plan.md");
+    let told = |cell: &str| {
+        let text = format!("{}: your rows of {} changed:\n{cell}\n", case.task, plan.display());
+        [(Kind::Notice, text)]
+    };
+    case.plan(OWNED);
+    post.mail("developer");
+    case.plan(&POINTED.replace("| 5 |", "|  |"));
+    assert_eq!(post.waiting(), 0, "an empty column says nothing");
+    case.plan(POINTED);
+    assert_eq!(post.mail("developer"), told("A, points: 5"));
+    case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
+    assert_eq!(post.mail("developer"), told("A, points: (empty)\nA, state: dropped"));
+    case.plan(&POINTED.replace("open", "dropped"));
+    assert_eq!(post.waiting(), 0, "the row was closed before its points came back");
 }
 
 /// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it

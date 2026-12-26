@@ -55,7 +55,7 @@ impl Reading {
 
     /// `sent` as its recipients receive it, each labelled as `reach` names it.
     fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
-        Received::of(sent, |member| reach.directory.label(member).to_owned())
+        Received::of(sent, &reach.directory)
             .map_err(|e| Refusal::new(format!("message {} cannot be shown: {e}", sent.id)))
     }
 }
@@ -159,8 +159,7 @@ impl Answer<ShowRoute> for Reading {
             .message(id)?
             .filter(|sent| sent.opens_to(member))
             .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
-        Received::of(&found, |to| reach.directory.label(to).to_owned())
-            .map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
+        Received::of(&found, &reach.directory).map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
     }
 }
 

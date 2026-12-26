@@ -451,7 +451,7 @@ pub(crate) struct Judge<'j> {
 impl Judge<'_> {
     /// What the owner typed as `said`, or the sentence of a form without text; none where a file's name may not show
     /// either.
-    fn word(&self, said: &Said) -> Option<Passage> {
+    pub(crate) fn word(&self, said: &Said) -> Option<Passage> {
         for file in &said.files {
             self.passage(&file.name.to_string(), &[], self.repos)?;
         }

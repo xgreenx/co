@@ -33,6 +33,8 @@ use shapes::Shape;
 const WORDS: &str = "company.words";
 /// The files of others whose own words may read as a name, and what to write in place of a word.
 const SETTINGS: &str = "names.toml";
+/// The folders a build fills, which git never sends.
+const BUILT: [&str; 2] = ["target", "node_modules"];
 /// GitHub's own address, and what each private one there ends with.
 const GITHUB: &str = "noreply@github.com";
 const PRIVATE: &str = "@users.noreply.github.com";
@@ -342,8 +344,8 @@ impl Names {
         finds
     }
 
-    /// What the files below `root` hold, but for a build's folder and git's own. A skill's name counts in none: an older
-    /// branch still holds one that the main branch has lost, and has to build.
+    /// What the files below `root` hold, but for a build's folder, the packages a build brings and git's own. A skill's
+    /// name counts in none: an older branch still holds one that the main branch has lost, and has to build.
     pub fn tree(&self, root: &Path) -> Result<Finds, NamesError> {
         let mut finds = Finds::default();
         let mut folders = vec![root.to_owned()];
@@ -358,7 +360,7 @@ impl Names {
                 let kind = entry.file_type().map_err(NamesError::read(&path))?;
                 if !kind.is_dir() {
                     self.read_kept(root, &path, kind, &mut finds)?;
-                } else if name != OsStr::new("target") {
+                } else if !BUILT.iter().any(|built| name == OsStr::new(built)) {
                     folders.push(path);
                 }
             }

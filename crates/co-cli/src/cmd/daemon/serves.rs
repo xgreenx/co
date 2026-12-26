@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use co_core::{Build, Env, Home, Refusal};
 use co_github::{FetchLogin, Gh, Source};
+use co_watch::ownlogin::Refused;
 
 use super::BUILD;
 use crate::cmd::reading::AppReads;
@@ -38,11 +39,15 @@ impl Serves {
     }
 
     /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
-    /// for a rehearsal a `gh` that never starts.
-    pub fn github(&self, main: &Path) -> Arc<Gh> {
+    /// for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for.
+    pub fn github(&self, main: &Path, refused: &Refused) -> Arc<Gh> {
         Arc::new(match self {
             Serves::Company | Serves::Copy(_) => {
-                AppReads(Build::at(main.join(BUILD))).github(Env::current().real_tool("gh", main))
+                let reads = AppReads {
+                    build: Build::at(main.join(BUILD)),
+                    refused: refused.clone(),
+                };
+                reads.github(Env::current().real_tool("gh", main))
             }
             Serves::Rehearsal(_) => Gh::new(NO_GH),
         })
