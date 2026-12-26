@@ -12,12 +12,12 @@ use co_core::{
     At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
     Sha, StaffLimits, TaskId, Verdict,
 };
-use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, app, ci_at};
 use co_fixtures::member_name;
 use co_fixtures::staff::{fired, hired};
 use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::{
-    Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
+    Activity, Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState, Tips,
 };
 use co_ledger::decisions::{KeptLedger, Ledger};
 use co_messages::answer::{Answer, Asking};
@@ -1137,6 +1137,51 @@ fn a_merge_state_is_asked_again_only_where_it_may_have_moved() {
     assert_eq!(asked(&desk, &clean(), &told, &none).0, 1, "another head");
 }
 
+/// What people wrote on a request is asked again once an event names it, or five minutes later, and is told no longer than
+/// that. Breaks, each in turn: ask at each look; pass over a comment; ask after the end of a run too; tell it when it is
+/// too old, or date it by the newer of its parts; rest longer than the oldest part lasts.
+#[test]
+fn what_was_written_on_a_request_is_told_for_five_minutes() {
+    let mut desk = Desk::open();
+    let spoken = || {
+        let quiet = Activity {
+            pushed: None,
+            notes: Vec::new(),
+            opener: app(),
+        };
+        FakeGitHub {
+            activities: [(URL.to_owned(), quiet)].into(),
+            ..github(ci(HEAD, RollupState::Success, &[]))
+        }
+    };
+    let asked = |desk: &Desk, last: &Told, moved: &MovedRepos| {
+        let github = spoken();
+        let told = desk.look(&github, &mut NoCarry, last, moved);
+        (github.batched(Batch::Activity).len(), told)
+    };
+    let (none, minute) = (MovedRepos::default(), Duration::from_secs(60));
+    let since = |told: &Told, now| told.fresh(&pull(URL), now).map(|(_, since)| since);
+    let began = desk.now;
+    let (times, first) = asked(&desk, &Told::default(), &none);
+    assert_eq!((times, since(&first, began)), (1, Some(began)));
+    assert_eq!(asked(&desk, &first, &none).0, 0, "nothing moved");
+
+    desk.now = began + minute;
+    let (times, ran) = asked(&desk, &first, &moved(Kind::CheckSuite));
+    assert_eq!((times, since(&ran, desk.now)), (0, Some(began)), "a run ended");
+    assert_eq!(ran.rest(), 4 * minute);
+    let (times, written) = asked(&desk, &ran, &moved(Kind::IssueComment));
+    assert_eq!(
+        (times, since(&written, desk.now)),
+        (1, Some(desk.now)),
+        "a comment came"
+    );
+
+    assert_eq!(since(&ran, began + 5 * minute), None, "it is too old");
+    desk.now = began + 5 * minute;
+    assert_eq!(asked(&desk, &ran, &none).0, 1, "an event may be lost");
+}
+
 /// A carry that counts what it is asked.
 #[derive(Default)]
 struct Counted(usize);
@@ -1304,8 +1349,8 @@ fn a_requests_files_are_read_once_whoever_asks() {
 }
 
 /// An event of GitHub has the thread look again, and so does the start of checks that had ended. Breaks, each in turn:
-/// leave the events out of what it waits for; pass over each run that goes on; list the files outside the guard, and the
-/// thread ends with the first listing that panics.
+/// leave the events out of what it waits for; pass over each run that goes on; say that events come before one did; list
+/// the files outside the guard, and the thread ends with the first listing that panics.
 #[test]
 fn an_event_has_the_thread_look_again() {
     let desk = Desk::open();
@@ -1336,7 +1381,9 @@ fn an_event_has_the_thread_look_again() {
         })
     };
     assert_eq!(looked(1), Some(()));
+    assert!(!standings.hears());
     standings.hear(&event(Kind::PullRequest));
+    assert!(standings.hears());
     assert_eq!(looked(2), Some(()));
     standings.hear(&GitHubEvent {
         head: Some(commit_id(HEAD)),

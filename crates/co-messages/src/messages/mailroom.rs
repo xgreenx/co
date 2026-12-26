@@ -542,7 +542,7 @@ impl Mailroom {
     pub fn waited(&self) -> Vec<PullRequestRef> {
         let parked = self.index.waiting.keys().filter_map(|until| match until {
             Until::Settled(pr) => Some(pr),
-            Until::Answer(_) | Until::Time(_) | Until::Need(_) => None,
+            Until::Answer(_) | Until::Past(_) | Until::Need(_) => None,
         });
         let merging = self
             .index
@@ -624,7 +624,7 @@ impl Mailroom {
     pub fn needs(&self) -> impl Iterator<Item = &Need> {
         self.index.waiting.keys().filter_map(|until| match until {
             Until::Need(need) => Some(need),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => None,
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => None,
         })
     }
 
@@ -963,13 +963,13 @@ impl Mailroom {
         records
     }
 
-    /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
-    pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
+    /// Each member with asks in its queue, and those asks in the order logged, by member.
+    pub fn queues(&self) -> Vec<(&str, Vec<&Sent>)> {
         let mut queues: Vec<(&str, Vec<&Sent>)> = self
             .index
             .inboxes
             .iter()
-            .map(|(member, inbox)| (member.as_str(), inbox.queue(now).collect::<Vec<&Sent>>()))
+            .map(|(member, inbox)| (member.as_str(), inbox.queue().collect::<Vec<&Sent>>()))
             .filter(|(_, asks)| !asks.is_empty())
             .collect();
         queues.sort_by_key(|(member, _)| *member);
@@ -996,6 +996,12 @@ impl Mailroom {
             .collect();
         asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
         asks
+    }
+
+    /// Each ask that is in a member's hands, with the member and since when, by member and the time it was sent.
+    pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
+        let open = self.open_asks().into_iter();
+        open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
     }
 
     /// The messages at `since` or later, in the order logged, as far back as
@@ -1034,14 +1040,14 @@ impl Mailroom {
         Ok(vec![Record::Ungated(Switch { by: by.to_owned(), at })])
     }
 
-    /// The member of a role a new message goes to at `now`: a free one (nothing unread that prompts, nothing read in
+    /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
     /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
     /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
+    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str> {
         let load = |member: &'a str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(now), inbox.place()))
+            (member, (inbox.load(), inbox.place()))
         };
         let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
         let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
@@ -1433,18 +1439,19 @@ impl Index {
                 }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
+            Record::Parked(parked) | Record::ParkedNeed(parked) => {
+                let Parked { id, by, until, at, .. } = parked;
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
-                    Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),
+                    Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
-                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
+                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until, *at),
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
-                    Until::Time(_) => {}
+                    Until::Past(_) => {}
                 }
             }
             Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),
@@ -1602,8 +1609,8 @@ impl Index {
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
             Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
         }
-        for (came, _) in comes {
-            self.came(&came.until());
+        for (came, at) in comes {
+            self.came(&came.until(), at);
         }
     }
 
@@ -1680,10 +1687,10 @@ impl Index {
         }
     }
 
-    /// Returns each ask parked until `event` to its member's queue.
-    fn came(&mut self, event: &Until) {
+    /// Returns each ask parked until `event`, which came at `at`, to its member's queue.
+    fn came(&mut self, event: &Until, at: At) {
         for member in self.waiting.remove(event).unwrap_or_default() {
-            self.inbox(&member).returned(event);
+            self.inbox(&member).returned(event, at);
         }
     }
 

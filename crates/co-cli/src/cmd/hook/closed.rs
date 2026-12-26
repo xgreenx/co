@@ -1162,16 +1162,14 @@ impl Look<'_> {
         let around = (self.hands_on, self.takers.clone(), self.deletes);
         self.hands_on = all.iter().any(opens_named);
         let reads = all.iter().any(|ran| ran.program == "read");
-        // The names it gets may be all it goes through, as those of `xargs rm -r`.
-        let through = |ran: &Ran| Search::of(&on_folder(ran, "."), Beside::default()).is_some();
         let mut takers = all
             .iter()
             .flat_map(started_on_names)
-            .filter(through)
+            .filter(goes_through)
             .collect::<Vec<_>>();
         takers.extend(around.1.iter().cloned());
         let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
-        let mut outer = all.iter().map(itself).filter(through).collect::<Vec<_>>();
+        let mut outer = all.iter().map(itself).filter(goes_through).collect::<Vec<_>>();
         outer.extend(takers.iter().cloned());
         self.takers = match reads {
             true => outer.clone(),
@@ -1482,7 +1480,14 @@ impl Look<'_> {
 
     /// The closed path in a folder that `ran`, a `find`, shows to a command that goes through folders.
     fn shown(&self, ran: &Ran) -> Option<Named> {
-        if ran.program != "find" || self.takers.is_empty() || !self.goes_on(ran) {
+        if ran.program != "find" {
+            return None;
+        }
+        let own = started_on_found(ran);
+        let piped = self.takers.iter().filter(|_| self.goes_on(ran));
+        let takers = piped.chain(own.iter().filter(|ran| goes_through(ran)));
+        let takers = takers.cloned().collect::<Vec<_>>();
+        if takers.is_empty() {
             return None;
         }
         let args = ran.args.iter().map(String::as_str).collect::<Vec<_>>();
@@ -1498,7 +1503,7 @@ impl Look<'_> {
                 rule.anywhere(&folder, self.disk).into_iter().find_map(|(above, rule)| {
                     let own = [rule];
                     let above = above.to_string_lossy();
-                    let mut takers = self.takers.iter().map(|taker| on_folder(taker, &above));
+                    let mut takers = takers.iter().map(|taker| on_folder(taker, &above));
                     let handed = find.shows_folders() && takers.any(|taker| self.above_of(&taker, &own).is_some());
                     let [rule] = own;
                     let itself = rule.folder && find.shows_folder(&rule.path.to_string_lossy());
@@ -1519,11 +1524,7 @@ impl Look<'_> {
                         if parts.len() == 0 && rule.folder {
                             return Some(rule.named());
                         }
-                        if let Some(named) = self
-                            .takers
-                            .iter()
-                            .find_map(|taker| self.above(&on_folder(taker, &shown)))
-                        {
+                        if let Some(named) = takers.iter().find_map(|taker| self.above(&on_folder(taker, &shown))) {
                             return Some(named);
                         }
                     }
@@ -1533,7 +1534,11 @@ impl Look<'_> {
                     shown = format!("{shown}/{}", parts.next()?);
                 }
             };
-            let mut rules = self.closed.rules.iter().filter(|rule| rule.reads || self.deletes);
+            let mut rules = self
+                .closed
+                .rules
+                .iter()
+                .filter(|rule| rule.reads || self.deletes || own.iter().any(deletes));
             rules.find_map(|rule| {
                 if rule.whole {
                     return listed(rule);
@@ -2194,6 +2199,27 @@ fn started_on_names(ran: &Ran) -> Vec<Ran> {
         Some(script) => Ran::all(&started.args[script]),
         None => in_quotes(&started).map_or_else(|| vec![started], |line| Ran::all(&line)),
     }
+}
+
+/// The commands that `ran`, a `find`, starts itself on what it finds, as an `xargs` starts one on the names it gets.
+fn started_on_found(ran: &Ran) -> Vec<Ran> {
+    let runs = |at: &usize| RUNNERS.contains(&ran.args[*at].as_str());
+    let started = (0..ran.args.len()).filter(runs).flat_map(|at| {
+        let words = ran.args[at + 1..].iter();
+        let words = words.take_while(|word| !matches!(word.as_str(), ";" | "+"));
+        started_on_names(&Ran {
+            program: "xargs".to_owned(),
+            args: words.filter(|word| *word != "{}").cloned().collect(),
+            ..ran.clone()
+        })
+    });
+    started.collect()
+}
+
+/// Whether `ran` goes through the folders among its arguments. The names it gets may be all of them, as those of
+/// `xargs rm -r`.
+fn goes_through(ran: &Ran) -> bool {
+    Search::of(&on_folder(ran, "."), Beside::default()).is_some()
 }
 
 /// `ran` with the folder `path` among its arguments: twice, since the last one of a copy is where it goes.

@@ -265,22 +265,13 @@ impl<A: Attendance> Unbegun<A> {
     }
 
     /// The word to a review's reader, and to the asker of any ask, that `over` waits unbegun.
-    fn tells(
-        &self,
-        over: &Over,
-        review: Option<&Review>,
-        Between { reader, asker }: &Between<'_>,
-        now: Timestamp,
-    ) -> Vec<Tell> {
+    fn tells(&self, over: &Over, review: Option<&Review>, Between { reader, asker }: &Between<'_>) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
         let Some(Review { pr, .. }) = review else {
             let text = format!("{first} has not answered {asked} after ten minutes and is {doing}.");
             return vec![Tell::notice(&asker.session, text, Wake::Ride)];
         };
-        let load = self
-            .sends
-            .room
-            .read(|mailroom| mailroom.inbox(&asker.session).load(now.into()));
+        let load = self.sends.room.read(|mailroom| mailroom.inbox(&asker.session).load());
         let blocked = match asker.state != Presence::Working && load == 0 {
             true => format!("; {} has nothing else to do", asker.name),
             false => String::new(),
@@ -313,7 +304,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
 
     fn pass(&mut self, told: &mut UnbegunTold, now: Timestamp) -> Result<Vec<Tell>, UnbegunError> {
         let open: BTreeSet<Held> = self.sends.room.read(|mailroom| {
-            let queues = mailroom.queues(now.into()).into_iter();
+            let queues = mailroom.queues().into_iter();
             let open = queues
                 .flat_map(|(member, asks)| asks.into_iter().map(|ask| (member.to_owned(), ask.id)))
                 .collect();
@@ -383,7 +374,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &between, now));
+                tells.extend(self.tells(&over, review.as_ref(), &between));
             }
         }
         Ok(tells)

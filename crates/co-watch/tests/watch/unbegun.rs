@@ -175,9 +175,8 @@ impl Asks {
 
     /// Every ask in a queue, by member.
     fn queues(&self) -> Vec<Holding> {
-        let now = self.desk.duties.clock.now().into();
         self.desk.duties.sends.room.read(|mailroom| {
-            let queues = mailroom.queues(now).into_iter();
+            let queues = mailroom.queues().into_iter();
             queues
                 .flat_map(|(member, asks)| {
                     asks.into_iter()
@@ -258,10 +257,12 @@ fn a_read_after_the_readers_own_verdict_stays_and_both_are_told_once() {
     asks.ask(AUTHOR, &[FIRST], &review());
     asks.told("2026-12-18T10:00:00Z");
     let told = asks.turn("2026-12-18T10:10:00Z");
-    let id = asks.desk.duties.sends.room.read(|mailroom| {
-        let now = asks.desk.duties.clock.now().into();
-        mailroom.inbox(FIRST).queue(now).next().expect("the ask").id
-    });
+    let id = asks
+        .desk
+        .duties
+        .sends
+        .room
+        .read(|mailroom| mailroom.inbox(FIRST).queue().next().expect("the ask").id);
     let words = [
         (FIRST, Wake::Now, format!("{id} waits unbegun for ten minutes: {URL}.")),
         (

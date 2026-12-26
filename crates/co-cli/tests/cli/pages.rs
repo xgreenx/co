@@ -1,5 +1,7 @@
 //! What the daemon answers `co task show` and `co order`, asked of its handlers over a store in a folder.
 
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -11,6 +13,7 @@ use co_fixtures::tasks::{TaskFolder, session};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
+use co_store::task::TaskFile;
 use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
@@ -31,6 +34,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
         github: Arc::new(FakeGitHub::new()),
         config: config.clone(),
+        build: build.clone(),
         limits: Arc::new(StaffLimits::default()),
         room: Arc::clone(&room),
         built: None,
@@ -76,4 +80,20 @@ fn a_task_that_stays_with_its_members_has_no_page_there() {
     let pages = TellsPages(kept(&folder, mail.path()));
     let refused = pages.serve("T-0008".parse().expect("a task")).expect_err("no page");
     assert_eq!(refused.to_string(), "co task show: T-0008 stays with its members");
+}
+
+/// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:
+/// load the task from its log for its page.
+#[test]
+fn a_page_stands_while_its_log_is_written() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let mail = tempfile::tempdir().expect("a folder");
+    let kept = kept(&folder, mail.path());
+    let log = folder.root().join(&task).join(TaskFile::Log.to_string());
+    let mut log = OpenOptions::new().append(true).open(log).expect("the log");
+    log.write_all(br#"{"at":"2026-12-"#).expect("the start of a line");
+
+    let page = TellsPages(kept).serve(task.parse().expect("a task"));
+    assert!(page.expect("a page").starts_with(&task));
 }

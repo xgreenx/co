@@ -88,7 +88,16 @@ impl Pages<'_> {
             questions,
             ..
         } = &self.company;
-        let task = store.load(id.as_str()).map_err(|e| refused(&e))?;
+        let index = store.index().map_err(|e| refused(&e))?;
+        let read;
+        let task = match index.task(id) {
+            Some(kept) => kept,
+            // The load says why there is none.
+            None => {
+                read = store.load(id.as_str()).map_err(|e| refused(&e))?;
+                &read
+            }
+        };
         let questions = questions.of(std::slice::from_ref(id));
         let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
         let stages = (self.stages)(Ask { task: Some(id.clone()) });
@@ -103,9 +112,9 @@ impl Pages<'_> {
                 .map(|(key, row)| (key.row.clone(), row.to_string()))
                 .collect(),
         });
-        let page = Page::of(store, &task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
+        let page = Page::of(store, task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
-        let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
+        let decided = store.whole_task(task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
             Some(last) => {
                 let plan = store.text(id.as_str(), TaskFile::Plan).map_err(|e| refused(&e))?;

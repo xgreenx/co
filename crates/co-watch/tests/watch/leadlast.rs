@@ -168,10 +168,9 @@ impl Asks {
 
     /// How many asks about PR 9 `member` has open and how many messages unread.
     fn open(&self, member: &str) -> (usize, usize) {
-        let now = NOW.parse::<jiff::Timestamp>().unwrap().into();
         self.desk.room.read(|mailroom| {
             let inbox = mailroom.inbox(member);
-            (inbox.queue(now).count(), inbox.unread().count())
+            (inbox.queue().count(), inbox.unread().count())
         })
     }
 }

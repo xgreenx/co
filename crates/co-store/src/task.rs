@@ -10,6 +10,7 @@ mod missing;
 mod owners;
 mod pins;
 mod read;
+mod recall;
 mod status;
 mod turn;
 
@@ -42,6 +43,7 @@ pub(crate) use judged::Judged;
 pub use missing::{ChangedPaths, MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
+pub use recall::{Look, Recall};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
 
 /// A task's step in the company's flow (docs/flow.md).

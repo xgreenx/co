@@ -24,7 +24,7 @@ use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
-use co_github::{MainRow, Runnable as _};
+use co_github::{MainRow, Runnable as _, SecondLook};
 use co_ledger::times::Times;
 use co_ledger::{Consent, Guide, Projects};
 use co_memory::config::MemoryToml;
@@ -318,6 +318,8 @@ pub enum Setting {
     Recall,
     /// The task that takes the review requests.
     Reviews,
+    /// Who reads a request again after a push.
+    SecondLook,
     /// The roles, for their weekly runs.
     Roles,
     /// The task routes, read with the approvals.
@@ -342,7 +344,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 37] = [
+    pub const ALL: [Setting; 38] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -374,6 +376,7 @@ impl Setting {
         Setting::Routing,
         Setting::Runs,
         Setting::Scopes,
+        Setting::SecondLook,
         Setting::Shell,
         Setting::Slack,
         Setting::Times,
@@ -412,6 +415,7 @@ impl Setting {
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
             Setting::Reviews => "reviews.toml",
+            Setting::SecondLook => SecondLook::FILE,
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
@@ -525,6 +529,7 @@ impl Setting {
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
+            Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
