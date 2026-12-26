@@ -118,9 +118,6 @@ pub(crate) struct Followed {
     /// The ways that a test goes through.
     #[serde(default)]
     pub(crate) tested: usize,
-    /// The changed names there was no time for.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) left_out: Vec<String>,
     /// The changed functions that an entry point leads to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) reached: Vec<Reached>,
@@ -146,7 +143,6 @@ impl Followed {
         let followed = Followed {
             past: asked.map_or(0, |_| open.len().saturating_sub(most)),
             tested: tested.len(),
-            left_out: reaches.left_out.clone(),
             reached: Reached::all(reaches),
         };
         (points.collect(), followed)
@@ -161,9 +157,6 @@ impl fmt::Display for Followed {
                 "{} more ways up have no test, and nobody is asked about them.",
                 self.past
             )?;
-        }
-        if !self.left_out.is_empty() {
-            writeln!(f, "not followed for want of time: {}", self.left_out.join(", "))?;
         }
         Ok(())
     }

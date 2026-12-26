@@ -39,8 +39,6 @@ pub struct Reaches {
     pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
-    /// The changed names there was no time for.
-    pub left_out: Vec<String>,
 }
 
 /// A changed name that reaches more entry points than this has no trace of its own: it tells nothing of any one.

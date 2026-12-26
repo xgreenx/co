@@ -6,10 +6,11 @@ use std::ffi::OsString;
 use std::fs;
 use std::process::Command;
 
-use co_callers::Answer;
+use co_callers::{Answer, TraceShelf, Traces};
 use co_cli::Company;
 use co_cli::cmd::callers::InClone;
-use co_core::{Build, Env, SystemClock};
+use co_core::daemon::StoreId;
+use co_core::{Build, Env, Home, SystemClock};
 use co_fixtures::github::{Repo as _, opened};
 use co_fixtures::tasks::commit_id;
 use co_github::{FetchLogin, PullRequest, Source};
@@ -136,6 +137,59 @@ fn a_change_that_the_reader_s_clone_lacks_is_followed_from_its_own_base() -> Out
     };
     let changed: Vec<&str> = reaches.changed.iter().map(|one| one.name.as_str()).collect();
     assert_eq!(changed, ["fresh"]);
+    Ok(())
+}
+
+#[test]
+fn every_trace_is_printed_on_its_own_line() -> Outcome {
+    let world = World::new()?;
+    let (clone, pr) = (
+        world.folder.path().join("station"),
+        "https://github.com/acme/station/pull/7",
+    );
+    fs::write(
+        clone.join("src/main.rs"),
+        format!("{CODE}\nfn fresh() {{\n    1;\n}}\n"),
+    )?;
+    let head = clone.commit_all("a function");
+    fs::write(world.folder.path().join("empty.scip"), "")?;
+    world.co(&["keep", "../empty.scip", &world.base])?;
+    let short = &world.base[..7];
+
+    let answered = world.co(&["traces"])?;
+    let expected = format!("fresh, src/main.rs:3: no entry point known\nBy the index of {short}.\n");
+    assert_eq!(answered.stdout, expected, "{answered}");
+    let other = world.co(&["traces", "--name", "other"])?;
+    assert!(other.stdout.starts_with("It changes no such function"), "{other}");
+    let refused = world.co(&["traces", pr])?;
+    assert_eq!(refused.code, Some(1), "{refused}");
+    assert!(refused.stderr.contains("no traces of"), "{refused}");
+
+    // Twelve ways up from `fresh`, each by a caller of its own to the command `go`.
+    let step =
+        |n| format!(r#"{{"name":"by{n}","at":{{"file":"src/main.rs","line":{n}}},"body":{{"start":1,"end":2}}}}"#);
+    let items: Vec<String> = (2..14).map(step).collect();
+    let calls = (1..13).map(|n| format!(r#"{{"to":0,"by":{n},"line":{n}}},{{"to":{n},"by":13,"line":20}}"#));
+    let calls: Vec<String> = calls.collect();
+    let place = r#""at":{"file":"src/main.rs","line":3},"body":{"start":3,"end":6}"#;
+    let text = format!(
+        r#"{{"form":1,"head":"{head}","index":"{head}","behind":0,"items":[{{"name":"fresh",{place},"changed":true}},{},
+        {{"name":"main",{place},"entry":{{"kind":"command","name":"go","tested":true}}}}],"calls":[{}]}}"#,
+        items.join(","),
+        calls.join(",")
+    );
+    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
+    TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
+    let few = world.co(&["traces", pr])?;
+    let shortest = "fresh, src/main.rs:3: 12 traces\n  the shortest from 1 of 1 entry points:\n  command `go`: main, src/main.rs:20 > ";
+    assert!(few.stdout.starts_with(shortest), "{few}");
+    assert!(
+        few.stdout
+            .contains(&format!("`co callers traces {pr} --name 'fresh' --all`")),
+        "{few}"
+    );
+    let all = world.co(&["traces", pr, "--name", "fresh", "--all"])?;
+    assert_eq!(all.stdout.matches("command `go`: ").count(), 12, "{all}");
     Ok(())
 }
 

@@ -48,7 +48,7 @@ impl fmt::Display for Put<'_> {
         if self.traced.past > 0 {
             writeln!(
                 f,
-                "{} more traces are not put to you: `co callers of` in a clone at this head prints all.",
+                "{} more traces are not put to you: `co callers traces --all` in a clone at this head prints all.",
                 self.traced.past
             )?;
         }

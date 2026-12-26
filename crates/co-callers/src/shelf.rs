@@ -1,8 +1,8 @@
 //! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
 use crate::index::FORM;
-use crate::{Answer, Asked, Index};
-use co_core::{Command, CommandRunner, IfThere as _, Refuses, Replace as _, Repo, RunError, Sha};
+use crate::{Answer, Asked, Index, Traces};
+use co_core::{Command, CommandRunner, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -22,6 +22,8 @@ const MOST: u64 = 256 * 1024 * 1024;
 const BEHIND: &str = "--max-count=4000";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
+/// The ending of a file of traces.
+const TRACES: &str = ".json.gz";
 /// The ending of every index's file, whatever its form.
 const ENDING: &str = ".gz";
 
@@ -120,32 +122,32 @@ impl Shelf {
 
     fn put(&self, index: &Index) -> Result<(), ShelfError> {
         self.0.make_own().map_err(failed(&self.0))?;
-        let path = self.path(index.commit());
-        let bytes = index.written().map_err(|source| ShelfError::Garbled {
-            path: path.clone(),
-            source,
-        })?;
-        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
-        let packed = packed.write_all(&bytes).and_then(|()| packed.finish());
-        path.replace_with(&packed.map_err(failed(&path))?)
-            .map_err(failed(&path))
+        self.path(index.commit()).pack(index.written())
     }
 
     /// What `asked` reaches, by the index of its head, else of its base or of the nearest commit before that has one.
     pub fn reaches(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Answer, ShelfError> {
-        if let Some(index) = self.branches().read(&asked.head)? {
-            return Ok(index.reaches(asked, runner)?);
-        }
-        let index = match self.read(&asked.base)? {
-            Some(index) => Some(index),
-            None => self.before(asked, runner)?,
-        };
-        match index {
-            Some(index) => Ok(index.reaches(asked, runner)?),
-            None => Ok(Answer::NoIndex {
+        Ok(match self.nearest(asked, runner)? {
+            Some(index) => Answer::Reaches(index.reaches(asked, runner)?),
+            None => Answer::NoIndex {
                 base: asked.base.clone(),
-            }),
+            },
+        })
+    }
+
+    /// Every way between what `asked` changes and the entry points, by the same index; none without one.
+    pub fn traces(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Traces>, ShelfError> {
+        let index = self.nearest(asked, runner)?;
+        Ok(index.map(|index| index.traces(asked, runner)).transpose()?)
+    }
+
+    fn nearest(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
+        for index in [self.branches().read(&asked.head)?, self.read(&asked.base)?] {
+            if index.is_some() {
+                return Ok(index);
+            }
         }
+        self.before(asked, runner)
     }
 
     /// The index of the nearest commit before the base that has one.
@@ -167,15 +169,7 @@ impl Shelf {
     /// The index of `commit`; none where it is not kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
         let path = self.path(commit);
-        let Some(file) = File::open(&path).if_there().map_err(failed(&path))? else {
-            return Ok(None);
-        };
-        let mut bytes = Vec::new();
-        GzDecoder::new(BufReader::new(file))
-            .read_to_end(&mut bytes)
-            .map_err(failed(&path))?;
-        let index = Index::read(&bytes);
-        index.map(Some).map_err(|source| ShelfError::Garbled { path, source })
+        path.unpack(Index::read)
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
@@ -189,7 +183,7 @@ impl Shelf {
 
     /// Lets go of the files that a program with another form of the index wrote.
     fn drop_other_forms(&self) -> Result<(), ShelfError> {
-        for (name, path) in self.files()? {
+        for (name, path) in self.0.files()? {
             if name.ends_with(ENDING) && !name.ends_with(&Shelf::ending()) {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
@@ -197,23 +191,10 @@ impl Shelf {
         Ok(())
     }
 
-    /// What the folder holds, each with its name.
-    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
-        let Some(files) = fs::read_dir(&self.0).if_there().map_err(failed(&self.0))? else {
-            return Ok(Vec::new());
-        };
-        files
-            .map(|file| {
-                let file = file.map_err(failed(&self.0))?;
-                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
-            })
-            .collect()
-    }
-
     /// The files of the indexes by their commits.
     fn kept(&self) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
         let mut kept = BTreeMap::new();
-        for (name, path) in self.files()? {
+        for (name, path) in self.0.files()? {
             let commit = name
                 .strip_suffix(&Shelf::ending())
                 .and_then(|commit| commit.parse::<Sha>().ok());
@@ -229,6 +210,108 @@ impl Shelf {
             }
         }
         Ok(kept)
+    }
+}
+
+/// The traces of a pull request, one file for each head it had. They stay once it is merged, so that a later fault can be
+/// held against them.
+#[derive(Clone, Debug)]
+pub struct TraceShelf(PathBuf);
+
+impl TraceShelf {
+    /// Those of `pr` below `state`, the folder of what co keeps between runs.
+    pub fn of(state: &Path, pr: &PullRequestRef) -> TraceShelf {
+        TraceShelf(
+            state
+                .join("traces")
+                .join(pr.repo.to_string())
+                .join(pr.number.to_string()),
+        )
+    }
+
+    /// Keeps `traces` for good.
+    pub fn keep(&self, traces: &Traces) -> Result<(), ShelfError> {
+        self.0.make_own().map_err(failed(&self.0))?;
+        self.path(&traces.head).pack(traces.written())
+    }
+
+    /// Whether those of `head` are kept.
+    pub fn holds(&self, head: &Sha) -> Result<bool, ShelfError> {
+        let path = self.path(head);
+        path.try_exists().map_err(failed(&path))
+    }
+
+    /// Those of `head`; none where they are not kept.
+    pub fn read(&self, head: &Sha) -> Result<Option<Traces>, ShelfError> {
+        self.path(head).unpack(Traces::read)
+    }
+
+    /// Those kept last; none where none are.
+    pub fn newest(&self) -> Result<Option<Traces>, ShelfError> {
+        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        for (name, path) in self.0.files()? {
+            if name.ends_with(TRACES)
+                && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
+            {
+                let written = about.modified().map_err(failed(&path))?;
+                newest = newest.max(Some((written, path)));
+            }
+        }
+        Ok(newest.map(|(_, path)| path.unpack(Traces::read)).transpose()?.flatten())
+    }
+
+    fn path(&self, head: &Sha) -> PathBuf {
+        self.0.join(format!("{head}{TRACES}"))
+    }
+}
+
+/// A folder of packed files, or one of them.
+trait Packed {
+    /// What the folder holds, each with its name; nothing where there is no folder.
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
+
+    /// Writes what `bytes` hold.
+    fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError>;
+
+    /// What `read` reads there; none where there is no file.
+    fn unpack<T>(&self, read: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<Option<T>, ShelfError>;
+}
+
+impl Packed for PathBuf {
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
+        let Some(files) = fs::read_dir(self).if_there().map_err(failed(self))? else {
+            return Ok(Vec::new());
+        };
+        files
+            .map(|file| {
+                let file = file.map_err(failed(self))?;
+                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
+            })
+            .collect()
+    }
+
+    fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError> {
+        let bytes = bytes.map_err(|source| ShelfError::Garbled {
+            path: self.clone(),
+            source,
+        })?;
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        let packed = packed.write_all(&bytes).and_then(|()| packed.finish());
+        self.replace_with(&packed.map_err(failed(self))?).map_err(failed(self))
+    }
+
+    fn unpack<T>(&self, read: impl FnOnce(&[u8]) -> serde_json::Result<T>) -> Result<Option<T>, ShelfError> {
+        let Some(file) = File::open(self).if_there().map_err(failed(self))? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        GzDecoder::new(BufReader::new(file))
+            .read_to_end(&mut bytes)
+            .map_err(failed(self))?;
+        read(&bytes).map(Some).map_err(|source| ShelfError::Garbled {
+            path: self.clone(),
+            source,
+        })
     }
 }
 

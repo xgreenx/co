@@ -87,7 +87,6 @@ fn index(ways: Vec<Way>) -> Index {
             above: ways.len(),
             ways,
         }],
-        left_out: Vec::new(),
     }))
 }
 
@@ -201,7 +200,6 @@ fn reaches(changed: &[(&str, &[Way])]) -> Index {
         index: commit_id(HEAD),
         behind: 0,
         changed: changed.collect(),
-        left_out: Vec::new(),
     }))
 }
 

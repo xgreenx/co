@@ -119,6 +119,8 @@ pub struct WorkflowRun {
     pub workflow: String,
     /// Its commit.
     pub head: Sha,
+    /// The repo it ran from, lowercase; empty once that is gone.
+    pub head_repo: String,
     /// Its page.
     pub url: String,
     /// When its latest attempt started.
