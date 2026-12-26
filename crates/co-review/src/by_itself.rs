@@ -1,7 +1,6 @@
 //! Whether a merge line merges by itself: the judge of `co pr merge`, and what leaves a request to a person.
 
 use co_store::store::ReadStore;
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
@@ -257,34 +256,24 @@ impl Leaves {
         }
         let mut leaves = Vec::new();
         for (workflow, gate) in workflows {
-            let mut runs = ahead.runs(github, (repo, &branch), workflow)?;
-            runs.sort_by_key(|run| Reverse(run.id));
-            let mut said = Some(Leaves::Unsaid {
-                branch: branch.clone(),
-                workflow: workflow.clone(),
-            });
-            for run in runs {
-                let job = match Gate(gate).ended(&run, || ahead.jobs(github, repo, run.id))? {
-                    Ended::Passed => None,
-                    Ended::Broken(name) => Some(name),
-                    Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
-                        Some(job) => Some(job.name),
-                        None if unsaid.iter().all(|job| spared(&job.name)) => None,
-                        None => continue,
-                    },
-                    Ended::NoMachine | Ended::Silent => continue,
-                };
-                said = job.map(|job| Leaves::Red {
-                    branch: branch.clone(),
-                    job,
-                    run: RunRef {
-                        repo: repo.clone(),
-                        id: run.id,
-                    },
-                });
-                break;
-            }
-            leaves.extend(said);
+            let runs = ahead.runs(github, (repo, &branch), workflow)?;
+            let red = |ended: Ended| ended.red(&spared);
+            leaves.extend(
+                match Gate(gate).newest(runs, |run| ahead.jobs(github, repo, run), red)? {
+                    None => Some(Leaves::Unsaid {
+                        branch: branch.clone(),
+                        workflow: workflow.clone(),
+                    }),
+                    Some((run, job)) => job.map(|job| Leaves::Red {
+                        branch: branch.clone(),
+                        job,
+                        run: RunRef {
+                            repo: repo.clone(),
+                            id: run.id,
+                        },
+                    }),
+                },
+            );
         }
         Ok(leaves)
     }

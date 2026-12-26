@@ -1,5 +1,7 @@
 //! What a workflow run says of the files it tested, read from its jobs.
 
+use std::cmp::Reverse;
+
 use co_core::Conclusion;
 
 use super::actions::{JobAttempt, WorkflowRun};
@@ -46,6 +48,23 @@ pub enum Ended {
     Silent,
 }
 
+impl Ended {
+    /// The job that is red, or none where it passed; nothing where it says nothing of its files. A job that is `spared`
+    /// makes no run red, and one that says nothing beside it hides no older run.
+    pub fn red(self, spared: impl Fn(&str) -> bool) -> Option<Option<String>> {
+        match self {
+            Ended::Passed => Some(None),
+            Ended::Broken(name) => Some(Some(name)),
+            Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
+                Some(job) => Some(Some(job.name)),
+                None if unsaid.iter().all(|job| spared(&job.name)) => Some(None),
+                None => None,
+            },
+            Ended::NoMachine | Ended::Silent => None,
+        }
+    }
+}
+
 impl Gate<'_> {
     /// How `run` ended. `jobs` reads its jobs at every attempt, and is asked only where its conclusion does not tell.
     pub fn ended<E>(self, run: &WorkflowRun, jobs: impl FnOnce() -> Result<Vec<JobAttempt>, E>) -> Result<Ended, E> {
@@ -79,6 +98,22 @@ impl Gate<'_> {
             Tested::Open if jobs.is_empty() => Ended::Broken(run.workflow.clone()),
             Tested::Open => Ended::NoMachine,
         })
+    }
+
+    /// The newest of `runs` whose end `tells` something, with that. `jobs` reads the jobs of a run by its number.
+    pub fn newest<T, E>(
+        self,
+        mut runs: Vec<WorkflowRun>,
+        jobs: impl Fn(u64) -> Result<Vec<JobAttempt>, E>,
+        tells: impl Fn(Ended) -> Option<T>,
+    ) -> Result<Option<(WorkflowRun, T)>, E> {
+        runs.sort_by_key(|run| Reverse(run.id));
+        for run in runs {
+            if let Some(told) = tells(self.ended(&run, || jobs(run.id))?) {
+                return Ok(Some((run, told)));
+            }
+        }
+        Ok(None)
     }
 
     /// Whether a job of `attempt` was cancelled on its machine, by a person or for a newer run.

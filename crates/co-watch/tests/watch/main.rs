@@ -35,6 +35,7 @@ mod leadless;
 mod leftapprovals;
 mod leftrows;
 mod mcpserver;
+mod mergelooks;
 mod moves;
 mod next;
 mod notesources;

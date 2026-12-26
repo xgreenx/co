@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::Path;
 
+use co_command::reads::ReadLimits;
 use co_core::{Build, ConfigError, MANAGER, Refusal};
 use co_messages::messages::record::Wake;
 use co_usage::Document;
@@ -182,5 +183,13 @@ fn the_settings_name_the_file_or_none() {
     let listed = desk.budget("accounts = \"a\"\ncounted = \"b\"").expect("the settings");
     assert_eq!(listed.counted.as_deref(), Some(Path::new("b")));
     assert_eq!(desk.budget("# none").expect("the settings").accounts, None);
+    let stops = desk.budget("[reads]\nleft = 9\nstops = true").expect("the settings");
+    let limits = ReadLimits {
+        an_hour: 1000,
+        left: 9,
+        stops: true,
+    };
+    assert_eq!(stops.reads, limits);
+    assert!(!missing.reads.stops, "without a word a read past a limit runs");
     assert!(matches!(desk.budget("file = \"a\""), Err(ConfigError::Toml { .. })));
 }

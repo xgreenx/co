@@ -15,13 +15,14 @@ impl Starting<'_> {
             room,
             staff,
             merges,
+            merge_looks,
             ..
         } = common;
         // A rehearsal merges nothing, and that is no news.
         if matches!(daemon.serves, Serves::Rehearsal(_)) {
             return Ok(());
         }
-        match daemon.self_merging(room, staff, common.sending(), merges.clone()) {
+        match daemon.self_merging(room, staff, common.sending(), (merges.clone(), merge_looks.clone())) {
             Ok(merging) => self.start(merging)?,
             Err(error) => {
                 tracing::error!(%error, "co daemon: no merge line merges by itself");

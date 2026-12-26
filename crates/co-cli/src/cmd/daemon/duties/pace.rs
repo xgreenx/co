@@ -14,6 +14,7 @@ impl Starting<'_> {
         if let Budget {
             accounts: Some(file),
             counted,
+            ..
         } = daemon.parts.budget.clone()
         {
             let spending = TallySpending {
