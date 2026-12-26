@@ -1,8 +1,5 @@
-# Whether a PR is open, merged or closed, whether it is a draft, and who opened it. `co task list` asks it once for the
-# PRs of every open task, one aliased `repository` per PR, `co task sync` for the PRs of one task, and a row's offers
-# for the PRs that keep their authors busy.
+# Whether a PR is open, merged or closed, one aliased `repository` per PR. `co task sync` asks it for the PRs of one task,
+# and a row's offers for the PRs that keep their authors busy.
 fragment State on PullRequest {
   state
-  isDraft
-  author { login __typename }
 }

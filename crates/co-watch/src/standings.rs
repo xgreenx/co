@@ -3,7 +3,7 @@
 //! it, after an event of GitHub and after a change of the store, so a command answers from memory and waits for no
 //! network. It tells and decides nothing: the gate of a merge reads GitHub itself.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
-use co_github::{Activity, ByPr, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Step, Tips};
+use co_core::{MergeTable, PrState, PullRequestRef, Repo, Ruling, Sha, Whole as _};
+use co_github::{Activity, ByPr, Carried, Ci, FileDiff, GitHub, GitHubError, KeptCarry, MergeStatus, Recorder};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::requests::Stood;
@@ -23,7 +23,6 @@ use co_store::task::{
     Tasks as _, Who,
 };
 use jiff::Timestamp;
-use thiserror::Error;
 
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
@@ -55,7 +54,7 @@ pub struct Told {
     folds: BTreeMap<String, Fold>,
 }
 
-/// What was read of an open task. It stands until the task, a request of it or its repository's commits move.
+/// What was read of an open task. It stands until the task, a request of it or the branch of its merge moves.
 #[derive(Clone, Debug)]
 struct Fold {
     read: Timestamp,
@@ -82,8 +81,8 @@ pub struct MovedRepos {
     heads: BTreeSet<(Repo, Sha)>,
     /// The branches that were pushed to.
     pushed: BTreeSet<(Repo, String)>,
-    /// Those where a branch or a pull request moved, on which hangs which earlier verdicts count.
-    commits: BTreeSet<Repo>,
+    /// The requests that an event of their own moved, on which hangs which earlier verdicts count.
+    changed: BTreeSet<PullRequestRef>,
     /// The requests somebody may have written on or pushed to.
     spoken: BTreeSet<PullRequestRef>,
 }
@@ -101,8 +100,8 @@ impl MovedRepos {
             .extend(event.branch.clone().map(|branch| (event.repo.clone(), branch)));
         self.named.extend(request.clone());
         self.heads.extend(head);
-        if matches!(event.kind, Kind::PullRequest | Kind::Push) {
-            self.commits.insert(event.repo.clone());
+        if event.kind == Kind::PullRequest {
+            self.changed.extend(request.clone());
         }
         if !matches!(event.kind, Kind::CheckRun | Kind::CheckSuite | Kind::WorkflowRun) {
             self.spoken.extend(request);
@@ -117,12 +116,15 @@ impl MovedRepos {
 
     /// Whether an event may have moved the merge state of `pr`, whose checks are `ci`.
     fn moves(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
-        let by_commit = |ci: &Ci| {
-            let at = |named: &(Repo, Sha)| named.0 == pr.repo && named.1 == ci.head;
-            let into = |pushed: &(Repo, String)| pushed.0 == pr.repo && pushed.1 == ci.base;
-            self.heads.iter().any(at) || self.pushed.iter().any(into)
-        };
-        self.any.contains(&pr.repo) || self.named.contains(pr) || ci.is_some_and(by_commit)
+        let at = |ci: &Ci| self.heads.contains(&(pr.repo.clone(), ci.head.clone()));
+        self.any.contains(&pr.repo) || self.named.contains(pr) || self.shifts(pr, ci) || ci.is_some_and(at)
+    }
+
+    /// Whether `pr`, whose checks are `ci`, or the branch it merges into moved: any of its repository while `ci` is
+    /// untold.
+    fn shifts(&self, pr: &PullRequestRef, ci: Option<&Ci>) -> bool {
+        let under = |(repo, branch): &(Repo, String)| *repo == pr.repo && ci.is_none_or(|ci| ci.base == *branch);
+        self.changed.contains(pr) || self.pushed.iter().any(under)
     }
 
     fn add(&mut self, others: &MovedRepos) {
@@ -130,7 +132,7 @@ impl MovedRepos {
         self.named.extend(others.named.iter().cloned());
         self.heads.extend(others.heads.iter().cloned());
         self.pushed.extend(others.pushed.iter().cloned());
-        self.commits.extend(others.commits.iter().cloned());
+        self.changed.extend(others.changed.iter().cloned());
         self.spoken.extend(others.spoken.iter().cloned());
     }
 }
@@ -479,7 +481,7 @@ impl Look<'_> {
         self.outside.now.duration_since(fold.read).unsigned_abs() < PERIOD
             && task
                 .unsettled()
-                .all(|pr| !stale.contains(pr) && !self.moved.commits.contains(&pr.repo) && same(pr))
+                .all(|pr| !stale.contains(pr) && !self.moved.shifts(pr, checks.get(pr)) && same(pr))
     }
 
     /// Asks `recorder` all that tells whose move `task` is and what its requests lack: the reviews at the head its
@@ -633,202 +635,6 @@ impl Look<'_> {
             merges.insert(pr.clone(), merge);
         }
         merges
-    }
-}
-
-/// What a carry was asked and answered in one look. It answers the same again and reads nothing.
-#[derive(Clone, Debug, Default)]
-pub struct Carried {
-    heads: HashMap<(PullRequestRef, Sha), Option<Vec<Sha>>>,
-    counts: HashMap<(PullRequestRef, Question), Option<bool>>,
-    /// What each request changes otherwise since a verdict, by the question whether it counts.
-    steps: HashMap<(PullRequestRef, Question), Option<Option<Step>>>,
-}
-
-/// A yes or no a carry gives on a verdict, by the commits that decide it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-enum Question {
-    /// Whether a verdict given at `given` on `base` counts at `at`.
-    Kept {
-        at: Sha,
-        given: Option<Sha>,
-        base: Option<Sha>,
-    },
-    /// Whether the base branch holds `base`; whether the verdict names its commit counts too.
-    OnBase { named: bool, base: Option<Sha> },
-    /// Whether `after` holds `before`, both bases of verdicts; whether the later one names its commit counts too.
-    ReadsOn {
-        named: bool,
-        before: Option<Sha>,
-        after: Option<Sha>,
-    },
-}
-
-impl Question {
-    fn kept(at: &Sha, verdict: &Verdict) -> Question {
-        Question::Kept {
-            at: at.clone(),
-            given: verdict.sha.clone(),
-            base: verdict.base_sha.clone(),
-        }
-    }
-
-    fn on_base(verdict: &Verdict) -> Question {
-        Question::OnBase {
-            named: verdict.sha.is_some(),
-            base: verdict.base_sha.clone(),
-        }
-    }
-
-    fn reads_on(before: &Verdict, after: &Verdict) -> Question {
-        Question::ReadsOn {
-            named: after.sha.is_some(),
-            before: before.base_sha.clone(),
-            after: after.base_sha.clone(),
-        }
-    }
-}
-
-/// No look has told it, or GitHub did not answer the last one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
-#[error("GitHub did not tell it yet")]
-pub struct Untold;
-
-impl Carried {
-    /// The requests a question of which GitHub did not answer.
-    fn untold(&self) -> impl Iterator<Item = &PullRequestRef> {
-        let heads = self
-            .heads
-            .iter()
-            .filter(|(_, told)| told.is_none())
-            .map(|((pr, _), _)| pr);
-        let counts = self
-            .counts
-            .iter()
-            .filter(|(_, told)| told.is_none())
-            .map(|((pr, _), _)| pr);
-        let steps = self
-            .steps
-            .iter()
-            .filter(|(_, told)| told.is_none())
-            .map(|((pr, _), _)| pr);
-        heads.chain(counts).chain(steps)
-    }
-
-    /// Drops what it holds of each request that is not to `keep`.
-    fn keep(&mut self, keep: impl Fn(&PullRequestRef) -> bool) {
-        self.heads.retain(|(pr, _), _| keep(pr));
-        self.counts.retain(|(pr, _), _| keep(pr));
-        self.steps.retain(|(pr, _), _| keep(pr));
-    }
-
-    fn counts(&self, pr: &PullRequestRef, question: Question) -> Result<bool, Untold> {
-        self.counts
-            .get(&(pr.clone(), question))
-            .copied()
-            .flatten()
-            .ok_or(Untold)
-    }
-}
-
-impl Carries for &Carried {
-    type Error = Untold;
-
-    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Untold> {
-        let told = self.heads.get(&(pr.clone(), sha.clone()));
-        told.cloned().flatten().ok_or(Untold)
-    }
-
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Untold> {
-        self.counts(pr, Question::kept(sha, verdict))
-    }
-
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, Untold> {
-        let told = self.steps.get(&(pr.clone(), Question::kept(sha, verdict)));
-        told.cloned().flatten().ok_or(Untold)
-    }
-
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Untold> {
-        self.counts(pr, Question::on_base(verdict))
-    }
-
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Untold> {
-        self.counts(pr, Question::reads_on(before, after))
-    }
-
-    /// Every answer is held.
-    fn hold(&mut self, _held: bool) {}
-
-    /// It asks GitHub nothing.
-    fn expect(&mut self, _prs: &[&PullRequestRef]) {}
-
-    /// It compares nothing.
-    fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
-}
-
-/// A carry that keeps each answer it passes on; a failed one as untold.
-struct Recorder<'c, C: ?Sized> {
-    carry: &'c mut C,
-    carried: Carried,
-}
-
-impl<C: Carries + ?Sized> Recorder<'_, C> {
-    fn count(
-        &mut self,
-        pr: &PullRequestRef,
-        question: Question,
-        answer: impl FnOnce(&mut C) -> Result<bool, C::Error>,
-    ) -> Result<bool, C::Error> {
-        let answer = answer(self.carry);
-        let kept = answer.as_ref().ok().copied();
-        self.carried.counts.insert((pr.clone(), question), kept);
-        answer
-    }
-}
-
-impl<C: Carries + ?Sized> Carries for Recorder<'_, C> {
-    type Error = C::Error;
-
-    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, C::Error> {
-        let answer = self.carry.heads(pr, sha);
-        let kept = answer.as_ref().ok().cloned();
-        self.carried.heads.insert((pr.clone(), sha.clone()), kept);
-        answer
-    }
-
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.count(pr, Question::kept(sha, verdict), |carry| carry.kept(pr, sha, verdict))
-    }
-
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
-        let answer = self.carry.step(pr, sha, verdict);
-        let kept = answer.as_ref().ok().cloned();
-        self.carried
-            .steps
-            .insert((pr.clone(), Question::kept(sha, verdict)), kept);
-        answer
-    }
-
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.count(pr, Question::on_base(verdict), |carry| carry.on_base(pr, verdict))
-    }
-
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
-        self.count(pr, Question::reads_on(before, after), |carry| {
-            carry.reads_on(pr, before, after)
-        })
-    }
-
-    fn hold(&mut self, held: bool) {
-        self.carry.hold(held);
-    }
-
-    fn expect(&mut self, prs: &[&PullRequestRef]) {
-        self.carry.expect(prs);
-    }
-
-    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
-        self.carry.told(pr, tips, age);
     }
 }
 
