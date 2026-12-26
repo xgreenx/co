@@ -11,16 +11,13 @@ use std::fmt;
 
 use co_core::Env;
 use co_core::company::{CHECKOUT, PUBLIC_REPOSITORIES};
+use co_store::publish::{CONFIG_COUNT, CONFIG_KEY, CONFIG_VALUE};
 
 pub use call::GitCall;
 pub use shim::{GitShim, GitShimError};
 
 /// The variable that stops git asking at a terminal.
 const TERMINAL_PROMPT: (&str, &str) = ("GIT_TERMINAL_PROMPT", "0");
-/// The variables that set git's config, as git reads them: the count, then each key and value by its number.
-const CONFIG_COUNT: &str = "GIT_CONFIG_COUNT";
-const CONFIG_KEY: &str = "GIT_CONFIG_KEY_";
-const CONFIG_VALUE: &str = "GIT_CONFIG_VALUE_";
 /// The prefix every variable of these settings carries.
 const CONFIG: &str = "GIT_CONFIG_";
 
