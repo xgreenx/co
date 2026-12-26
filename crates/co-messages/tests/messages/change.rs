@@ -402,7 +402,7 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
         let said = desk.words.press("this Mac, Safari", form, word).expect("a word");
         desk.applied(&said).map_err(|why| why.to_string())
     };
-    let closed = format!("{} has no open row D", desk.task);
+    let closed = format!("{}/D is no open row", desk.task);
     assert_eq!(place(1, "D"), Err(closed));
     assert_eq!(place(2, "B"), Ok(Applied::Order));
     let old = "the order changed since you read it; the list shows it as it is now".to_owned();
@@ -820,7 +820,7 @@ fn a_row_that_is_not_open_is_not_moved() {
         let refused = desk
             .press(form, desk.row_orbit(row, Orbit::Now))
             .expect_err("a refusal");
-        assert_eq!(refused.to_string(), format!("{} has no open row {row}", desk.task));
+        assert_eq!(refused.to_string(), format!("{}/{row} is no open row", desk.task));
     }
     assert!(desk.stands().row_places.is_empty());
 }
