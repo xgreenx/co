@@ -51,7 +51,7 @@ const FAULTS: &str = "faults.json";
 /// Where a way that is under way is to.
 const UNDER_WAY: &str = "under-way";
 /// When it passed its look, beside it.
-pub(super) const LIVE: &str = "live.json";
+pub(crate) const LIVE: &str = "live.json";
 /// How long one command of a trial or a look may take.
 const TRIED: Duration = Duration::from_secs(60 * 60);
 /// How long the services of a new program may take to answer a look, and the wait between two tries.
@@ -257,9 +257,9 @@ impl Trials {
 
 /// That a version passed its look.
 #[derive(Serialize, Deserialize)]
-pub(super) struct Passed {
+pub(crate) struct Passed {
     /// When.
-    pub(super) at: Timestamp,
+    pub(crate) at: Timestamp,
 }
 
 /// Where the main checkout stands.
@@ -793,7 +793,7 @@ impl Way<'_> {
     }
 
     /// When the program that serves took its place: the time of its link.
-    pub(super) fn serves_since(&self) -> Result<Timestamp, Refusal> {
+    pub(crate) fn serves_since(&self) -> Result<Timestamp, Refusal> {
         let link = self.update.checkout.join("bin").join(CURRENT);
         let unread = |why: String| Refusal::new(format!("{}: {why}", link.display()));
         let laid = fs::symlink_metadata(&link).and_then(|link| link.modified());

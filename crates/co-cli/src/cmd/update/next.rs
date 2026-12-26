@@ -300,7 +300,7 @@ impl Way<'_> {
     }
 
     /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
-    pub(super) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
+    pub(crate) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
         let history = self.folder().join(HISTORY);
         let main = self.main();
         let address = main.git(&["ls-remote", "--get-url", &of.url()])?;

@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::fs;
+use std::io;
 use std::str::FromStr as _;
 
 use co_core::{IfThere as _, Refusal, Sha};
@@ -41,7 +42,7 @@ impl fmt::Display for Waited {
 impl Way<'_> {
     /// How long the changes of `version` waited that the last version that passed its look had not; none where it passed
     /// one before, or where nothing came with it.
-    pub(super) fn waited(&self, version: &Commit) -> Result<Option<Waited>, Refusal> {
+    pub(crate) fn waited(&self, version: &Commit) -> Result<Option<Waited>, Refusal> {
         if self.passed(version)? {
             return Ok(None);
         }
@@ -66,7 +67,7 @@ impl Way<'_> {
     /// The version of the repository of `like` that passed its look last.
     fn last_live(&self, like: &Commit) -> Result<Option<Commit>, Refusal> {
         let folder = self.folder();
-        let unread = |e: std::io::Error| Refusal::new(format!("{}: {e}", folder.display()));
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let mut last: Option<(Timestamp, Commit)> = None;
         for entry in fs::read_dir(&folder).if_there().map_err(unread)?.into_iter().flatten() {
             let name = entry.map_err(unread)?.file_name();

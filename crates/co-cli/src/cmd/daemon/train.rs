@@ -103,7 +103,7 @@ impl Drives for LiveDrives {
 impl Daemon {
     /// The duty that brings the versions, which what the routes heard rings; none over a copy of the store, nor where `version.toml`
     /// leaves them to the members.
-    pub(super) fn train(&self, common: &Common<'_>, sends: WatcherSends) -> Result<Option<Train<LiveDrives>>, Refusal> {
+    pub(crate) fn train(&self, common: &Common<'_>, sends: WatcherSends) -> Result<Option<Train<LiveDrives>>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }
