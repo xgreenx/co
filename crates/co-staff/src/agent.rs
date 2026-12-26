@@ -43,25 +43,25 @@ const READ: [&str; 3] = ["Read", "Grep", "Glob"];
 /// The tool a web job gets instead of [`READ`], so a page it finds cannot steer it to read a file and send it out. It
 /// is allowed outright: claude asks before each search, and `-p` has no one to ask.
 const WEB: [&str; 1] = ["WebSearch"];
-/// The model a job runs on: a cheaper one than the members' Opus.
+/// The model a job runs on, by what the job is: `models` under `[claude]` says which it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Model {
-    /// Sonnet, for reading, summarising and research.
+    /// Reading, summarising and research.
     #[default]
-    Sonnet,
-    /// Haiku, for a plain search.
-    Haiku,
-    /// Opus, for the judge of a reply; no caller of `co agent` picks it.
-    Opus,
+    Read,
+    /// A plain search.
+    Search,
+    /// The judge of a reply; no caller of `co agent` picks it.
+    Judge,
 }
 
 impl Model {
     /// Its id in a model call, as `models` under `[claude]` sets it.
     pub fn id(self) -> &'static str {
         match self {
-            Model::Sonnet => &READ_MODEL,
-            Model::Haiku => &SEARCH_MODEL,
-            Model::Opus => &JUDGE_MODEL,
+            Model::Read => &READ_MODEL,
+            Model::Search => &SEARCH_MODEL,
+            Model::Judge => &JUDGE_MODEL,
         }
     }
 
@@ -97,26 +97,28 @@ impl Model {
 impl fmt::Display for Model {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Model::Sonnet => "sonnet",
-            Model::Haiku => "haiku",
-            Model::Opus => "opus",
+            Model::Read => "read",
+            Model::Search => "search",
+            Model::Judge => "judge",
         })
     }
 }
 
-/// A model name that is neither `sonnet` nor `haiku`.
+/// A word that names no model of `co agent`.
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("no model {0}: sonnet or haiku")]
+#[error("no model {0}: read or search")]
 pub struct UnknownModel(String);
 
 impl FromStr for Model {
     type Err = UnknownModel;
 
     fn from_str(name: &str) -> Result<Model, UnknownModel> {
-        [Model::Sonnet, Model::Haiku]
-            .into_iter()
-            .find(|model| model.to_string() == name)
-            .ok_or_else(|| UnknownModel(name.to_owned()))
+        match name {
+            // The second word of each is the one that callers of an earlier version pass.
+            "read" | "sonnet" => Ok(Model::Read),
+            "search" | "haiku" => Ok(Model::Search),
+            _ => Err(UnknownModel(name.to_owned())),
+        }
     }
 }
 
@@ -210,7 +212,8 @@ impl fmt::Display for Spent {
             f,
             "{}: {input} input, {cache_write} cache write, {cache_read} cache read, {output} output tokens, {} web \
              searches, ${usd:.4} at list price",
-            self.model, self.searches
+            self.model.id(),
+            self.searches
         )
     }
 }
