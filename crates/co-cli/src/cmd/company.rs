@@ -10,6 +10,7 @@ mod first;
 mod handover;
 mod hold;
 mod join;
+mod judged_by;
 mod leave;
 mod link;
 mod merge;
@@ -37,21 +38,12 @@ use std::{
         self,
         Write,
     },
-    path::PathBuf,
     process::ExitCode,
     str::FromStr,
-    sync::Arc,
-    time::Duration,
 };
 
 use clap::Subcommand;
-use co_command::ghapp::{
-    AppConfig,
-    handed::ByDaemon,
-};
 use co_core::{
-    Build,
-    Config,
     Decision,
     MANAGER,
     PullRequestRef,
@@ -60,29 +52,10 @@ use co_core::{
     TaskId,
     Verdict,
     WATCHER,
-    daemon::{
-        Socket,
-        ask,
-    },
+    daemon::ask,
 };
-use co_github::{
-    Carry,
-    DaemonReads,
-    Gh,
-    Git,
-    Lent,
-    LoginFile as _,
-    MainRow,
-    PullRequest,
-};
-use co_ledger::{
-    ConsentError,
-    stages::{
-        self,
-        Stages,
-        StagesRoute,
-    },
-};
+use co_github::PullRequest;
+use co_ledger::ConsentError;
 use co_messages::{
     envelope::{
         Kind,
@@ -91,10 +64,7 @@ use co_messages::{
         SentTo,
     },
     msg::taken::TakenRoute,
-    question,
     queue::{
-        HeldPr,
-        HoldsRoute,
         Item,
         QueueCheck,
         Resolve,
@@ -110,10 +80,6 @@ use co_review::{
         Took,
     },
     finish::Closed,
-    holds::{
-        Holds,
-        TellsStages,
-    },
     last_row::{
         AfterEnded,
         LastRow,
@@ -136,29 +102,19 @@ use co_review::{
 };
 use co_store::{
     called::called,
-    raised::{
-        TaskQuestions,
-        TellsQuestions,
-    },
     roster::{
         Roster,
         Session,
     },
     spec::Spec,
-    store::{
-        ReadStore,
-        Store,
-    },
+    store::Store,
     task::{
         Task,
         TaskFile,
         Tasks as _,
     },
 };
-use co_watch::{
-    event::ApprovedRoute,
-    ownlogin::Refused,
-};
+use co_watch::event::ApprovedRoute;
 
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
@@ -202,9 +158,7 @@ use crate::{
             Sent,
         },
         question::BlockArgs,
-        reading::AppReads,
     },
-    main_head::MainHead,
 };
 
 handed! {
@@ -271,182 +225,6 @@ handed! {
         First(FirstArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
-    }
-}
-
-/// How long a command waits for the stages, which it prints beside its own lines: the daemon has them at once, unless it
-/// hangs.
-const STAGES: Duration = Duration::from_secs(1);
-
-/// The holds as the daemon tells them.
-struct Told<'c, 'a>(&'c crate::Company<'a>);
-
-impl Holds for Told<'_, '_> {
-    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
-        let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
-        asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
-    }
-}
-
-impl TellsQuestions for crate::Company<'_> {
-    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
-        asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
-    }
-}
-
-impl TellsStages for &crate::Company<'_> {
-    fn stages(&self) -> Option<Stages> {
-        crate::Company::stages(self, None).ok()
-    }
-}
-
-impl crate::Company<'_> {
-    /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
-    /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
-    /// about none.
-    pub(crate) fn acting<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
-        self.over(store)
-    }
-
-    /// How far each open row of `task` is, or of every open task without one, as the daemon tells it.
-    pub(crate) fn stages(&self, task: Option<&TaskId>) -> Result<Stages, Refusal> {
-        let asked = ask::<StagesRoute>(
-            self.daemon()?,
-            &stages::Ask {
-                task: task.cloned(),
-            },
-            STAGES,
-        );
-        asked.map_err(|e| {
-            Refusal::new(format!(
-                "how far the subtasks are is not known yet, so ask again in a minute: {e}"
-            ))
-        })
-    }
-
-    /// [`crate::Company::acting`] with the verdicts that count, for a record that a merge judges again.
-    pub(crate) fn judging<'s>(
-        &'s self,
-        store: &'s Store,
-    ) -> Result<Company<'s>, Refusal> {
-        Ok(Company {
-            carry: Box::new(self.carry()?.map(Lent::lenient)),
-            ..self.acting(store)?
-        })
-    }
-
-    /// [`Company::acting`] for who only looks.
-    pub(crate) fn looking(&self) -> Result<Company<'_, ReadStore>, Refusal> {
-        self.over(&**self.reader()?)
-    }
-
-    /// [`crate::Company::looking`] for a look that decides nothing: without the daemon's answer it is shown all the same,
-    /// under a line that says which earlier verdicts are not known.
-    pub(crate) fn showing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
-        Ok(Company {
-            carry: Box::new(self.carry()?.map(Lent::lenient)),
-            ..self.looking()?
-        })
-    }
-
-    /// [`crate::Company::looking`] with the verdicts that count.
-    pub(crate) fn reviewing(&self) -> Result<Company<'_, ReadStore>, Refusal> {
-        Ok(Company {
-            carry: Box::new(self.carry()?),
-            ..self.looking()?
-        })
-    }
-
-    fn over<'s, S>(&'s self, store: &'s S) -> Result<Company<'s, S>, Refusal> {
-        Ok(Company {
-            config: self.config()?,
-            build: self.build(),
-            store,
-            session: self.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-            holds: Box::new(Told(self)),
-            questions: Box::new(self),
-            stages: Box::new(self),
-        })
-    }
-
-    /// This call's config with the merge gate as origin/main holds it: what decides a merge.
-    pub(crate) fn gated(&self) -> Result<Config, Refusal> {
-        MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
-    }
-
-    /// The main branches whose checks are watched, as origin/main holds them.
-    fn mains(&self) -> Result<Vec<MainRow>, Refusal> {
-        let checkout = self.main_checkout()?;
-        let main = MainHead::of(self.env(), &checkout);
-        main.mains(&main.pin()?)
-    }
-
-    /// The company's App: the daemon hands out its tokens.
-    pub(crate) fn app(&self) -> ByDaemon<Socket, Build> {
-        let socket = self.socket().inspect_err(
-            |error| tracing::debug!(%error, "co: no daemon to ask for a token"),
-        );
-        ByDaemon {
-            daemon: socket.ok().cloned(),
-            own: self.build().clone(),
-        }
-    }
-
-    /// GitHub for a member's command: read as the App where that shows all, else by the daemon, which holds the owner's
-    /// login.
-    pub(crate) fn github(&self) -> Result<DaemonReads<Socket, Gh>, Refusal> {
-        let named = AppConfig::named(self.build());
-        let daemon = self
-            .socket()
-            .inspect_err(|error| tracing::debug!(%error, "co: no daemon to read GitHub"));
-        Ok(DaemonReads {
-            app: self.owners_github()?.app_alone(),
-            // A company without an App has no accounts whose repositories the daemon could read for a member.
-            daemon: daemon.ok().filter(|_| named).cloned(),
-            open: (!self.env().login_closed())
-                .then(|| self.owners_github())
-                .transpose()?,
-        })
-    }
-
-    /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed and on
-    /// the owner's login for the rest: for what acts on that login, and for what no member's session starts.
-    pub(crate) fn owners_github(&self) -> Result<Gh, Refusal> {
-        let reads = AppReads {
-            build: self.build().clone(),
-            app: Arc::new(self.app()),
-            refused: Refused::default(),
-        };
-        Ok(reads.github(self.real_tool("gh")?))
-    }
-
-    /// A checkout through the main checkout's own `git`, never a member's shim.
-    pub(crate) fn git(&self) -> Result<Git, Refusal> {
-        Ok(Git::new(self.real_tool("git")?))
-    }
-
-    /// The program `name` the main checkout finds past the company's shims.
-    fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
-        Ok(self.env().real_tool(name, &self.main_checkout()?))
-    }
-
-    /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
-    pub(crate) fn pr_states(&self) -> Result<Option<DaemonReads<Socket, Gh>>, Refusal> {
-        match self.copy_folder() {
-            Some(_) => Ok(None),
-            None => self.github().map(Some),
-        }
-    }
-
-    /// Which earlier verdicts count at a PR's commit, as the daemon tells it; none on a `CO_STORE` folder, whose PRs
-    /// GitHub does not hold.
-    pub(crate) fn carry(&self) -> Result<Option<Lent<'_>>, Refusal> {
-        Ok(match self.copy_folder() {
-            Some(_) => None,
-            None => Some(Lent::new(self.daemon()?, Carry::monotonic())),
-        })
     }
 }
 

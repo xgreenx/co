@@ -70,12 +70,15 @@ pub use co_watch;
 pub use co_web;
 
 pub mod about;
+mod caller;
+mod gate;
 mod git_in;
 mod landing;
 pub mod main_head;
 pub mod piped;
 pub mod provenance;
 mod row_runs;
+mod served;
 pub mod unwound;
 pub mod wake;
 
@@ -88,7 +91,6 @@ use std::{
     },
     fmt,
     path::{
-        Component,
         Path,
         PathBuf,
     },
@@ -131,7 +133,6 @@ use cmd::{
     lock::LockArgs,
     memory::MemoryArgs,
     msg::{
-        Desk,
         Msg,
         MsgArgs,
         MsgCommand,
@@ -173,23 +174,16 @@ use co_core::{
     EachWay,
     Env,
     Home,
-    MANAGER,
-    Pid,
-    Proc,
     Refusal,
     RoleSettings,
-    SessionRecords,
     SettingsReader,
     System,
     SystemClock,
-    TEAM_LEAD,
     company::{
         Settings,
         SettingsError,
     },
     daemon::{
-        self,
-        Daemon,
         NoSocket,
         Socket,
         StoreId,
@@ -204,7 +198,6 @@ use co_messages::{
     members::KeptStaff,
     queue::{
         Item,
-        OpenRoute,
         QueueCheck,
     },
 };
@@ -214,23 +207,16 @@ use co_store::{
         Logs,
         Spawn,
     },
-    roster::{
-        Directory,
-        Member,
-        Roster,
-        Session,
-        SessionError,
-    },
+    roster::Session,
     store::{
         LiveStore,
         ReadStore,
-        Store,
     },
 };
 use co_sys::Used;
 use co_watch::costs::Ran;
 use jiff::Timestamp;
-use landing::Landing;
+
 use piped::{
     Output,
     Piped,
@@ -259,9 +245,6 @@ struct Copied<'a> {
     folder: &'a Path,
     live: Option<LiveStore>,
 }
-
-/// How long a forward step waits for the daemon to name its caller's open items.
-const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// A `co` command: how it meets its caller's queue, and what it does.
 ///
@@ -338,281 +321,6 @@ impl Clock for Shared {
 }
 
 pub use gate::Checked;
-
-/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run_within`] makes a
-/// [`Checked`], and only a check that is no read opens the company's store to write.
-mod gate {
-    use super::{
-        About,
-        Command,
-        Company,
-        Context,
-        Copied,
-        ExitCode,
-        Held,
-        Landing,
-        QueueCheck,
-        Refusal,
-        Shared,
-    };
-    use crate::cmd::msg::{
-        ANSWER,
-        Reads,
-        Show,
-    };
-    use co_core::{
-        System,
-        daemon::ask,
-    };
-    use co_messages::{
-        envelope::{
-            MessageId,
-            ShowRoute,
-        },
-        queue::Item,
-    };
-    use co_store::store::{
-        ReadStore,
-        Store,
-    };
-    use std::{
-        cell::OnceCell,
-        marker::PhantomData,
-        path::PathBuf,
-        sync::Arc,
-        time::Duration,
-    };
-
-    /// Proof that [`Context::run_within`] checked the command `C` against its caller's queue, at the level `C` declared,
-    /// and let it run. Only `Context::run_within` makes one, and [`Checked::hand`] passes it on only at the same level.
-    ///
-    /// No other code makes one:
-    ///
-    /// ```compile_fail,E0451
-    /// fn forge<C>() -> co_cli::Checked<C> {
-    ///     co_cli::Checked { level: todo!(), command: std::marker::PhantomData }
-    /// }
-    /// ```
-    ///
-    /// nor copies one:
-    ///
-    /// ```compile_fail,E0599
-    /// fn twice<C>(checked: co_cli::Checked<C>) -> (co_cli::Checked<C>, co_cli::Checked<C>) {
-    ///     (checked.clone(), checked)
-    /// }
-    /// ```
-    ///
-    /// and a stop's check runs no forward step's body:
-    ///
-    /// ```compile_fail,E0308
-    /// use co_cli::cmd::{company::ForwardArgs, question::BlockArgs};
-    /// use co_cli::{Checked, Command, Context};
-    ///
-    /// fn reuse(ctx: &mut Context<'_>, checked: Checked<BlockArgs>, step: ForwardArgs) {
-    ///     step.run(ctx, checked).ok();
-    /// }
-    /// ```
-    pub struct Checked<C> {
-        level: QueueCheck,
-        command: PhantomData<fn() -> C>,
-    }
-
-    impl<C> Checked<C> {
-        /// Runs `part` on this check, when `part` declares the level it passed at: how a command whose variants are
-        /// commands of their own runs one without a second check. A part of another level is refused, so no stop's
-        /// or resolution's check runs a forward step, and no read's runs a write.
-        pub fn hand<P: Command>(
-            self,
-            ctx: &mut Context<'_>,
-            part: P,
-        ) -> Result<ExitCode, Refusal> {
-            let level = part.queue();
-            if level != self.level {
-                return Err(Refusal::new(format!(
-                    "a command checked as {:?} cannot run one that declares {level:?}",
-                    self.level
-                )));
-            }
-            part.run(ctx, Checked::at(level))
-        }
-
-        /// The proof of a check passed at `level`.
-        fn at(level: QueueCheck) -> Checked<C> {
-            Checked {
-                level,
-                command: PhantomData,
-            }
-        }
-    }
-
-    impl Context<'_> {
-        /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
-        /// the caller's that holds a step but those it passes, and refused when the daemon cannot say; the first
-        /// write of a new store, a stop, a resolution or a read at once. While only messages its transcript holds are
-        /// open, the step waits for the model's line there.
-        pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
-            self.run_within(command, Landing::DEADLINE)
-        }
-
-        /// [`Context::run`], the step waiting for the model's line no longer than `deadline`.
-        pub fn run_within<C: Command>(
-            &mut self,
-            command: C,
-            deadline: Duration,
-        ) -> Result<ExitCode, Refusal> {
-            let level = command.queue();
-            // A store that holds nothing holds no item either, and its first write may come before its daemon.
-            if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
-                let look = || -> Result<Vec<Item>, Refusal> {
-                    let mut open = self.company.queue()?;
-                    open.retain(|item| item.holds_a_step() && !command.passes(item));
-                    Ok(open)
-                };
-                let mut open = look()?;
-                if let Some(landing) = Landing::of(&open) {
-                    open = landing.wait(deadline, look)?;
-                }
-                if let Some(about) = command.about() {
-                    open = self.over(about, open)?;
-                }
-                if !open.is_empty() {
-                    return Err(Refusal::of(self.held(open)));
-                }
-            }
-            command.run(self, Checked::at(level))
-        }
-
-        /// What of `open` still holds a step on `about`. Each unread message about something else is printed, and marked
-        /// read where the caller reads the command's output; else it comes with its next call.
-        fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
-            if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
-                return Ok(open);
-            }
-            let about = about.whole(&self.company)?;
-            let reads = self.company.reads();
-            let mut held = Vec::new();
-            for item in open {
-                let Item::Unread { id, .. } = &item else {
-                    held.push(item);
-                    continue;
-                };
-                let shown = ask::<ShowRoute>(self.company.daemon()?, id, ANSWER);
-                let passed =
-                    shown.is_ok_and(|received| !about.stopped_by(&received.message));
-                if !passed || reads != Reads::Nothing && self.show(*id, reads).is_err() {
-                    held.push(item);
-                }
-            }
-            Ok(held)
-        }
-
-        /// What `open` refuses a step with: each unread message is printed, unless the caller reads nothing of that, and
-        /// marked read where it reads the command's output. The refusal names one that stays unread.
-        fn held(&mut self, open: Vec<Item>) -> Held {
-            let reads = self.company.reads();
-            let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if reads != Reads::Nothing => {
-                    self.show(*id, reads).unwrap_or_else(|error| {
-                        tracing::warn!(%id, %error, "an unread message does not show");
-                        false
-                    })
-                }
-                Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
-            });
-            Held { shown, open }
-        }
-
-        /// Prints the caller's message `id` where it `reads` it, and marks it read: whether it did. One printed to the
-        /// errors stays unread, since those may go to a file that nobody opens, and so does one whose reader left.
-        fn show(&mut self, id: MessageId, reads: Reads) -> Result<bool, Refusal> {
-            let (daemon, home) = (self.company.daemon()?, self.company.home()?);
-            match reads {
-                Reads::Out | Reads::Nothing => {
-                    Show { id }.print(daemon, home, &mut *self.out)
-                }
-                Reads::Errors => {
-                    Show { id }.tell(daemon, home, &mut std::io::stderr())?;
-                    Ok(false)
-                }
-            }
-        }
-    }
-
-    /// The company's store, opened on first use in each of its two modes, which stay apart: a read run inside a
-    /// writing command, or after one, still gets the store open to read.
-    #[derive(Default)]
-    pub(crate) struct Stores {
-        writer: OnceCell<Arc<Store>>,
-        reader: OnceCell<Arc<ReadStore>>,
-    }
-
-    impl Company<'_> {
-        /// The company's store to write, for `checked`'s command: a forward step, a stop, a resolution or the store's upkeep. A command
-        /// that declares `Read` skipped the check of its open messages, so it gets none.
-        pub fn store<C>(&self, checked: &Checked<C>) -> Result<&Arc<Store>, Refusal> {
-            match checked.level {
-                QueueCheck::Read => Err(Refusal::new(
-                    "this command only reads, so nothing writes through it.",
-                )),
-                QueueCheck::Forward
-                | QueueCheck::Stop(_)
-                | QueueCheck::Resolve
-                | QueueCheck::Upkeep => self.writer(),
-            }
-        }
-
-        /// The company's store to read, which any code may do. It loads no settings, so a settings file that does not
-        /// read stops no command that only reads.
-        pub fn reader(&self) -> Result<&Arc<ReadStore>, Refusal> {
-            if let Some(store) = self.stores.reader.get() {
-                return Ok(store);
-            }
-            let store = match self.copy()? {
-                Some(Copied { folder, .. }) => ReadStore::folder(folder),
-                None => ReadStore::company(&self.own_store()?, System::default()),
-            };
-            let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
-            Ok(self.stores.reader.get_or_init(|| store))
-        }
-
-        /// The company's store, writable, its folder made when it is missing, starting `co publish` after each write
-        /// that leaves commits unpublished.
-        fn writer(&self) -> Result<&Arc<Store>, Refusal> {
-            if let Some(store) = self.stores.writer.get() {
-                return Ok(store);
-            }
-            let copy = self.copy()?;
-            let own = copy.is_none();
-            let store = match copy {
-                Some(Copied {
-                    folder,
-                    live: Some(live),
-                }) => Store::folder(folder).beside(live),
-                Some(Copied { folder, live: None }) => Store::folder(folder),
-                None => Store::company(
-                    &self.own_store()?,
-                    &self.config()?.approvals,
-                    System::default(),
-                ),
-            };
-            store.start()?;
-            // The publisher's log is named by the store's folder, which has to stand.
-            let store = match own.then(|| self.publish(store.root())).flatten() {
-                Some(publish) => store.publishing(publish),
-                None => store,
-            };
-            let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
-            Ok(self.stores.writer.get_or_init(|| store))
-        }
-
-        /// The main checkout, whose store this build may open.
-        fn own_store(&self) -> Result<PathBuf, Refusal> {
-            let main = self.main_checkout()?;
-            Company::serves_one()?;
-            Ok(main)
-        }
-    }
-}
 
 /// What refuses a caller's forward step.
 struct Held {
@@ -749,39 +457,6 @@ impl<'a> Company<'a> {
         Ok(self.home.get_or_init(|| home))
     }
 
-    /// The home the user database names, whatever `HOME` says.
-    pub(crate) fn user_home() -> Result<Home, Refusal> {
-        Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))
-    }
-
-    /// The main checkout, whose `.tasks` is the company's store: found once per call.
-    pub fn main_checkout(&self) -> Result<PathBuf, Refusal> {
-        if let Some(main) = self.main.get() {
-            return Ok(main.clone());
-        }
-        let main = Company::main_checkout_of(&self.build)?;
-        Ok(self.main.get_or_init(|| main).clone())
-    }
-
-    /// The main checkout `build` lies in.
-    pub(crate) fn main_checkout_of(build: &Build) -> Result<PathBuf, Refusal> {
-        build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))
-    }
-
-    /// Whether this binary may open a company's own store. One that serves the sample is refused: its owner is no word
-    /// of that store, so it would read the company's rows wrongly and write wrong ones.
-    pub fn serves_one() -> Result<(), Refusal> {
-        match Settings::sample() {
-            true => Err(Refusal::new(
-                "this co is built with the sample's settings and opens no company's store: name a copy in CO_STORE, \
-                 or run the co that `co update` installed",
-            )),
-            false => Ok(()),
-        }
-    }
-
     /// This binary's `publish`, its log beside the daemon's folder of the store at `tasks`; none, with a warning, when
     /// either is unknown, and then the writes wait for the next publisher.
     fn publish(&self, tasks: &Path) -> Option<Spawn> {
@@ -800,115 +475,6 @@ impl<'a> Company<'a> {
             .inspect_err(|e| tracing::warn!("co: no publisher starts: {e}"))
             .ok()?;
         Some(Spawn::new(program, Logs::of(&home, &id).commands))
-    }
-
-    /// The session running the command: the one the environment names beside a `CO_STORE` folder, else the
-    /// Claude Code process above, which a command cannot pose as by setting its variables. Its record is read under
-    /// the home the user database names, never `HOME`: a headless claude is named by its record, so a home the
-    /// command chose would name any session.
-    pub fn session(&self) -> Result<&Session, Refusal> {
-        if let Some(session) = self.session.get() {
-            return Ok(session);
-        }
-        let session = match self.copy()? {
-            Some(_) => Session::from_env(self.env, None),
-            None => {
-                let user = Company::user_home()?;
-                Session::of_process(&user)
-            }
-        }?;
-        Ok(self.session.get_or_init(|| session))
-    }
-
-    /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
-    /// the one the Claude Code process above runs, started, resumed or cleared, as `store`'s staff log knows it; none
-    /// outside one.
-    pub fn conversation(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
-        if self.copy()?.is_some() {
-            return Ok(self.session()?.claude.clone());
-        }
-        let records = Company::user_records()?;
-        Ok(Roster::of(store)?.conversation(&records, &Pid::own().ancestors()))
-    }
-
-    /// Whether the claude that runs the command was started inside another one; beside a `CO_STORE` folder, which the
-    /// environment names the session of, never.
-    pub(crate) fn nested(&self) -> Result<bool, Refusal> {
-        if self.copy()?.is_some() {
-            return Ok(false);
-        }
-        Proc::nested(&Pid::own().ancestors()).ok_or_else(|| {
-            Refusal::new(
-                "the environment that this session's claude started with does not read",
-            )
-        })
-    }
-
-    /// Claude Code's records of its running sessions, under [`Company::user_home`].
-    pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
-        Ok(SessionRecords(Company::user_home()?.claude_sessions()))
-    }
-
-    /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
-    pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
-        Ok(Directory::caller(store, self.session()?)?)
-    }
-
-    /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
-    /// not read.
-    pub fn staff_member(&self, store: &ReadStore) -> Option<Member> {
-        let session = self
-            .session()
-            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
-            .ok()?;
-        let roster = Roster::of(store)
-            .inspect_err(|error| tracing::warn!(%error, "co: the roster did not read"))
-            .ok()?;
-        roster.by_session(&session.id).cloned()
-    }
-
-    /// Whether the manager or a team lead types the command, or somebody in a terminal outside every session. Beside a
-    /// `CO_STORE` folder a Claude Code session is neither.
-    pub(crate) fn is_lead_or_terminal(&self) -> Result<bool, Refusal> {
-        let session = match Session::of_process(&Company::user_home()?) {
-            Ok(_) if self.copy_folder().is_some() => return Ok(false),
-            Ok(session) => session,
-            Err(SessionError::NoClaude) => match Session::from_env(self.env, None) {
-                Ok(session) => session,
-                Err(_) => return Ok(true),
-            },
-            Err(error) => return Err(Refusal::of(error)),
-        };
-        let roster = Roster::of(&**self.reader()?)?;
-        let member = roster.by_session(&session.id);
-        Ok(member
-            .is_some_and(|member| [MANAGER, TEAM_LEAD].contains(&member.role.as_str())))
-    }
-
-    /// The name of the manager whose session runs the command, as `store`'s tasks and staff give it; none for anybody
-    /// else, and logged where no session is known.
-    pub(crate) fn manager(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
-        let Ok(session) = self
-            .session()
-            .inspect_err(|error| tracing::warn!(%error, "co: no session names a member"))
-        else {
-            return Ok(None);
-        };
-        let directory = Directory::load(store)?;
-        Ok(directory
-            .member(session)
-            .filter(|member| directory.is_manager(member))
-            .map(|member| directory.label(member).to_owned()))
-    }
-
-    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
-    /// `HOME`'s beside a `CO_STORE` folder, else the user database's, which a command cannot redirect by setting
-    /// `HOME`.
-    pub fn records_home(&self) -> Result<Home, Refusal> {
-        match self.copy()? {
-            Some(_) => Ok(self.home()?.clone()),
-            None => Company::user_home(),
-        }
     }
 
     /// The folder the store's daemon keeps its own files in, under [`Company::records_home`].
@@ -933,66 +499,6 @@ impl<'a> Company<'a> {
         ))
     }
 
-    /// The folder `CO_STORE` names; none where it is unset or empty.
-    pub(crate) fn copy_folder(&self) -> Option<&OsString> {
-        Desk::copy(self.env)
-    }
-
-    /// The copy of the store `CO_STORE` names, on which the environment names the session; none without it.
-    /// Refused when it is the company's own store, the main checkout's `.tasks`, or a folder inside it, whose writes
-    /// the store's next commit could take ([`LiveStore::holds`]), or when it climbs by `..`. The copy keeps its own
-    /// writes out of the company's store too, through a link inside it ([`Store::beside`]). A build in no checkout
-    /// has no company store, which a command without the variable refuses.
-    fn copy(&self) -> Result<Option<Copied<'_>>, Refusal> {
-        let Some(folder) = self.copy_folder().map(Path::new) else {
-            Desk::renamed(self.env)?;
-            return Ok(None);
-        };
-        if folder.components().any(|part| part == Component::ParentDir) {
-            return Err(Refusal::new(format!(
-                "CO_STORE {}: name the folder without `..`",
-                folder.display()
-            )));
-        }
-        let Ok(main) = self.main_checkout() else {
-            return Ok(Some(Copied { folder, live: None }));
-        };
-        let store = Store::company_folder(&main);
-        let live = LiveStore::at(&store);
-        match live.is_some_and(|live| live.holds(folder)) {
-            true => Err(Refusal::new(format!(
-                "CO_STORE names the company's store, {}, or a folder in it: it takes a copy",
-                store.display()
-            ))),
-            false => Ok(Some(Copied { folder, live })),
-        }
-    }
-
-    /// The company's config, from the build folder.
-    pub fn config(&self) -> Result<&Config, Refusal> {
-        if let Some(config) = self.config.get() {
-            return Ok(config);
-        }
-        let config = Config::load(&self.build)?;
-        Ok(self.config.get_or_init(|| config))
-    }
-
-    /// The co daemon serving the store.
-    pub fn daemon(&self) -> Result<&dyn Daemon, Refusal> {
-        Ok(self.socket()?)
-    }
-
-    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `CO_STORE` copy's under the
-    /// home `HOME` names, the company's under the user database's.
-    pub fn socket(&self) -> Result<&Socket, Refusal> {
-        if let Some(socket) = self.daemon.get() {
-            return Ok(socket);
-        }
-        let (id, kind) = self.served()?;
-        let socket = Socket::of(&id, kind)?;
-        Ok(self.daemon.get_or_init(|| socket))
-    }
-
     /// The daemon's door to the other machine; none where the store is a copy, or the daemon has none.
     pub fn calls(&self) -> Result<Option<PathBuf>, Refusal> {
         let (id, kind) = self.served()?;
@@ -1003,16 +509,6 @@ impl<'a> Company<'a> {
             .home()
             .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
         Ok(Some(Calls::socket(&home, &id)).filter(|door| door.exists()))
-    }
-
-    /// The store the servers serve, and which one it is.
-    fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
-        let id = StoreId::of(self.reader()?.root())?;
-        let kind = match self.copy()? {
-            Some(_) => StoreKind::Copy(self.home()?),
-            None => StoreKind::Company,
-        };
-        Ok((id, kind))
     }
 
     /// The sockets of the owner's page, under the same home as the daemon's.
@@ -1047,12 +543,6 @@ impl<'a> Company<'a> {
             })?,
             handing: Handing::of(&home, &id),
         })
-    }
-
-    /// The caller's open items, as the daemon names them.
-    pub fn queue(&self) -> Result<Vec<Item>, Refusal> {
-        daemon::ask::<OpenRoute>(self.daemon()?, &(), QUEUE_DEADLINE)
-            .map_err(|e| Refusal::new(format!("cannot read your queue: {e}")))
     }
 
     /// A variable of the environment as the OS holds it, none when unset or empty.
