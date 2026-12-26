@@ -29,6 +29,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use super::beside::ACTS;
+use super::cargo::FindsCargo as _;
 use super::faults::Faults;
 use super::fetch::{Release, Version};
 use super::live::{CompanyRequests, Offer, Offered, Requests};
@@ -817,7 +818,7 @@ impl Way<'_> {
 
     /// Runs `command` in `folder` with `vars`; its words where it fails.
     pub(crate) fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
-        let mut env = self.update.env.clone().real();
+        let mut env = self.update.env.clone().real().with_cargo();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }
