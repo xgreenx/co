@@ -18,6 +18,7 @@ use std::{
 };
 
 use co_core::{
+    FileStamp,
     Repo,
     Sha,
     Whole as _,
@@ -123,6 +124,8 @@ pub struct Copies {
     late: Mutex<HashMap<Repo, Instant>>,
     /// Each compare with its lines.
     compares: Mutex<Compares>,
+    /// When the copy was made that held both commits of a compare: they stay in it until it is made anew.
+    held: Mutex<LruCache<(Repo, Sha, Sha), FileStamp>>,
     /// Each without them.
     lists: Kept<Arc<Compare>>,
     /// Whether the first holds the second.
@@ -144,6 +147,7 @@ impl Copies {
             fetch: FETCH,
             late: Mutex::default(),
             compares: Mutex::new(Compares::of(KEPT, KEPT_PATCHES)),
+            held: Mutex::new(LruCache::new(KEPT)),
             lists: Kept::new(),
             holds: Kept::new(),
             forks: Kept::new(),
@@ -176,11 +180,35 @@ impl Copies {
         if let Some(kept) = self.kept(repo, (base, head)) {
             return Ok(kept);
         }
-        let told = self.told(repo, &[base, head], |copy| copy.compare(base, head))?;
-        let told = Arc::new(told);
+        self.told(repo, &[base, head], |copy| {
+            self.compared_in(copy, repo, (base, head))
+        })
+    }
+
+    /// The compare of `pair` in `copy`, that of `repo`; none where it lacks one of the two. git starts only for a pair that
+    /// is not kept, or that this copy was not seen to hold since it was made.
+    fn compared_in(
+        &self,
+        copy: &Mirror<'_>,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+    ) -> Result<Option<Arc<Compare>>> {
         let pair = (repo.clone(), base.clone(), head.clone());
+        let made = copy.made_at()?;
+        if made.is_some()
+            && self.held.enter().get(&pair) == made.as_ref()
+            && let Some(kept) = self.kept(repo, (base, head))
+        {
+            return Ok(Some(kept));
+        }
+        let Some(told) = copy.compare(base, head)?.map(Arc::new) else {
+            return Ok(None);
+        };
+        if let Some(made) = made {
+            self.held.enter().put(pair.clone(), made);
+        }
         self.compares.enter().put(pair, Ok(Arc::clone(&told)));
-        Ok(told)
+        Ok(Some(told))
     }
 
     /// The compare that is kept of `pair` in `repo`.
@@ -198,7 +226,7 @@ impl Copies {
         read: impl Fn(&Path, &Sha, &Compare) -> T,
     ) -> Result<T> {
         self.told(repo, &[base, head], |copy| {
-            let Some(compare) = copy.compare(base, head)? else {
+            let Some(compare) = self.compared_in(copy, repo, (base, head))? else {
                 return Ok(None);
             };
             let start = compare.merge_base.parse().map_err(|_| GitHubError::Shape {

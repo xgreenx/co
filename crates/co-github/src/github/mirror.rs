@@ -23,6 +23,7 @@ use co_core::{
     Command,
     CommandRunner as _,
     Done,
+    FileStamp,
     IfThere as _,
     PrState,
     PullRequestRef,
@@ -1041,6 +1042,11 @@ impl Mirror<'_> {
     /// cut short is made again.
     fn stands(&self) -> PathBuf {
         self.path.join("info/attributes")
+    }
+
+    /// The file that says that the copy stands, as it was written when the copy was made; none where there is no copy.
+    pub(crate) fn made_at(&self) -> Result<Option<FileStamp>> {
+        FileStamp::of(&self.stands()).map_err(|error| self.unmade(&error))
     }
 
     /// Whether the copy stands.
