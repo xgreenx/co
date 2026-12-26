@@ -1,13 +1,21 @@
 //! What GitHub's jobs say of a command that the machine's queue was asked for.
 
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    fs,
+};
 
 use co_core::{
+    Build,
     Repo,
     RunRef,
     Sha,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{
+    self,
+    FakeGitHub,
+    ScriptedGh,
+};
 use co_github::{
     ActionsRun,
     Conclusion,
@@ -17,7 +25,9 @@ use co_github::{
 };
 use co_run::{
     Ci,
+    Host,
     Hosted,
+    Lanes,
 };
 use co_watch::{
     runners::Runners,
@@ -453,4 +463,59 @@ fn tests_that_several_jobs_share_are_read_from_all_of_them() {
     case.run(10, RunEvent::PullRequest, &jobs);
     case.log(10, LOG);
     assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
+}
+
+/// What GitHub said on 26 December 2026 of a commit whose tests three jobs shared: its workflow runs, the jobs of the first
+/// two, cut to the fields that are read, and of each log the lines of a few tests as they came.
+const PARTS: [&str; 6] = [
+    include_str!("parts/runs.json"),
+    include_str!("parts/joined.json"),
+    include_str!("parts/ci.json"),
+    include_str!("parts/1.log"),
+    include_str!("parts/2.log"),
+    include_str!("parts/3.log"),
+];
+
+/// Breaks: look for the parts by another name than GitHub gives them; or read a line of their logs otherwise than it is.
+#[test]
+fn three_jobs_of_github_answer_for_a_whole_run() {
+    let build = tempfile::tempdir().expect("a folder");
+    let settings = "programs = [\"cargo test\"]\n[leaves]\nprograms = [\"cargo test\"]\nunseen = []\nthreads = 4\n\
+                    [leaves.whole.\"xgreenx/co\"]\nbranch = \"linux/\"\ntests = \"Tests on Linux\"\n";
+    fs::write(build.path().join("lanes.toml"), settings).expect("the settings");
+    let lanes = Lanes::of(&Build::at(build.path())).expect("the settings");
+    let repo: Repo = "xgreenx/co".parse().expect("a repository");
+    let commit: Sha = "f77ad504d8f051647a0d212bae114783dab2a4ec"
+        .parse()
+        .expect("a commit");
+    let whole = lanes.leaving().and_then(|leaves| leaves.whole(&repo));
+    let command = ["cargo", "test", "--workspace"].map(str::to_owned);
+    let script = ScriptedGh::new(&PARTS.map(github::Answer::ok));
+    let said = Said::of_whole(
+        whole.expect("its machines"),
+        (&repo, &commit),
+        &command,
+        &script.gh(),
+    )
+    .expect("an answer");
+    let Said::Answered(Answer {
+        run,
+        tests: Some(tests),
+    }) = &said
+    else {
+        panic!("{said:?}");
+    };
+    assert_eq!(run.id, 52014817701);
+    let passed = [
+        "co-adapters::adapters antigravity::a_line_that_is_no_json_is_unread_and_a_blank_one_ignored",
+        "co-adapters::adapters antigravity::a_new_conversation_reads_the_prompt_as_one_stream_json_line",
+        "co-adapters::adapters antigravity::a_turn_names_its_conversation_first_and_ends_as_its_result_says",
+        "co-review::review change::a_step_shows_a_line_the_merge_commit_added",
+        "co-review::review change::no_attribute_of_the_clone_hides_a_file_s_text",
+        "co-review::review change::the_tree_diff_holds_each_changed_file",
+    ];
+    assert_eq!(tests.passed, passed.map(str::to_owned).into());
+    assert!(tests.failed.is_empty(), "{tests:?}");
+    let end = said.ends(Host::Linux).expect("an end");
+    assert!(end.passed, "{}", end.says);
 }
