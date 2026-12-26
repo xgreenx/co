@@ -5,7 +5,7 @@ use crate::lists::{COMPILER, ENDING, FOLDER, List};
 use crate::source::Target;
 use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,6 +49,7 @@ impl Refuses for CompileError {}
 struct Message {
     reason: String,
     package_id: Option<String>,
+    manifest_path: Option<PathBuf>,
     target: Option<Built>,
     #[serde(default)]
     filenames: Vec<PathBuf>,
@@ -105,8 +106,8 @@ pub struct Compiled {
     pub(crate) lists: BTreeMap<Target, Vec<String>>,
     /// The package of each crate without a list, by the crate's name: most are another repository's.
     pub(crate) packages: BTreeMap<String, String>,
-    /// The packages in the repository that are no members of its workspace, so their crates have no list.
-    pub(crate) outside: BTreeSet<String>,
+    /// The packages in the repository that are no members of its workspace, by their folders: their crates have no list.
+    pub(crate) outside: BTreeMap<String, String>,
     /// Why no test was read; none where they compiled too.
     pub(crate) no_tests: Option<String>,
 }
@@ -169,8 +170,10 @@ impl Build<'_> {
         let root = workspace.within(&built.src_path);
         let Some(root) = root.filter(|_| workspace.members.contains(&id)) else {
             // A registry's package may lie in the repository too, copied by `cargo vendor`.
-            if root.is_some() && id.starts_with("path+") {
-                into.outside.insert(package.clone());
+            let manifest = message.manifest_path.filter(|_| id.starts_with("path+"));
+            let folder = manifest.as_deref().and_then(Path::parent);
+            if let Some(folder) = folder.and_then(|folder| workspace.within(folder)) {
+                into.outside.insert(folder.to_owned(), package.clone());
             }
             into.packages.insert(name, package);
             return Ok(());

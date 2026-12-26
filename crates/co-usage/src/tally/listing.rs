@@ -104,7 +104,13 @@ impl Listing {
                 }
             }
         }
-        for log in listing.entries(places.jobs.folder()) {
+        for log in places
+            .jobs
+            .folders()
+            .into_iter()
+            .flat_map(|folder| listing.entries(folder))
+            .collect::<Vec<_>>()
+        {
             if log.ends_in(".jsonl") {
                 listing.log(log, Kind::Jobs);
             }

@@ -433,7 +433,7 @@ impl Company {
             projects: root.join("projects"),
             sessions: SessionRecords(root.join("sessions")),
             harness: root.join("co-harness"),
-            jobs: Jobs::of(root),
+            jobs: Jobs::of(&root.join("members"), root),
             messages: root.join("messages"),
             build: Build::at(root.join("build")),
             history: root.join("api-history.jsonl"),

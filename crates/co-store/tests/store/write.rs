@@ -25,6 +25,7 @@ use co_store::publish::Spawn;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MARK, MESSAGES, ROTATE_AT, Store, StoreError, Write, Writers};
 use co_store::task::{TaskFile, Tasks};
+use co_sys::Used;
 use serde::ser::Error as _;
 use serde::{Serialize, Serializer};
 use tempfile::TempDir;
@@ -678,6 +679,53 @@ fn a_log_flagged_just_before_the_commit_is_committed_with_the_write() {
     fixture.assert_only_the_write();
 }
 
+/// The status that is asked beside the flags doesn't see the change. Break: take that status though a flag was found.
+#[test]
+fn a_change_that_a_flag_hides_is_dropped_before_the_write_decides() {
+    for flag in ["--skip-worktree", "--assume-unchanged"] {
+        let fixture = GitStore::opened();
+        fixture.git(&["update-index", flag, LOG]);
+        forge(&fixture.root().join(LOG));
+        let (written, _) = Warnings::during(|| {
+            fixture.store().write(|write| {
+                assert!(!write.read_log(TASK)?.contains("forged"), "{flag}");
+                write.add_lines(TASK, &[VERDICT.to_owned()], "verdict")
+            })
+        });
+        written.expect("the write");
+        fixture.assert_only_the_write();
+    }
+}
+
+/// A git that reads can outlive a killed writer and write the index beside the next one. The three meet, so none waits
+/// for another. Breaks: start them on threads of their own without the lock; ask them in turn.
+#[test]
+fn the_questions_before_a_write_are_asked_at_once_and_each_holds_the_lock() {
+    let fixture = GitStore::opened();
+    let (meet, met) = mpsc::channel();
+    let gates = Mutex::new(Vec::new());
+    let store = fixture.store_with(Watched::new(move |call| {
+        if ["for-each-ref", "ls-files", "status"].contains(&call.sub) {
+            let asked = format!("{:?}", call.command);
+            assert!(!asked.contains("held: None"), "{asked}");
+            let (opens, gate) = mpsc::channel::<()>();
+            let mut open = gates.lock().expect("the gates");
+            open.push(opens);
+            if open.len() == 3 {
+                open.clear();
+            }
+            drop(open);
+            // It ends once the third is here and lets every gate go.
+            let alone = gate.recv_timeout(Duration::from_secs(20)) == Err(mpsc::RecvTimeoutError::Timeout);
+            meet.send(!alone).expect("the test listens");
+        }
+        call.run()
+    }));
+    store.send_back().expect("the write");
+    drop(store);
+    assert_eq!(met.iter().collect::<Vec<_>>(), [true; 3]);
+}
+
 #[test]
 fn a_forged_file_staged_just_before_the_commit_is_no_part_of_it() {
     let fixture = GitStore::opened();
@@ -1223,7 +1271,8 @@ fn a_write_leaves_what_it_left_with_a_reset_before_each() {
     }
 }
 
-/// Break: lay the guard at each write, or read the branch against the mark more than once, and each write starts more.
+/// Break: lay the guard at each write, or read the branch against the mark more than once, and each write starts more; or
+/// leave the gits that run beside each other out of the writer's own count.
 #[test]
 fn a_write_with_nothing_staged_starts_seven_gits() {
     let fixture = GitStore::opened();
@@ -1240,8 +1289,13 @@ fn a_write_with_nothing_staged_starts_seven_gits() {
     };
     write();
     ran.lock().expect("the gits").clear();
+    System::tell_ended(Used::ended);
+    let before = Used::so_far();
     write();
-    let ran = ran.lock().expect("the gits").clone();
+    let mut ran = ran.lock().expect("the gits").clone();
+    assert_eq!((Used::so_far() - before).programs, ran.len() as u64);
+    // The first three run at the same time.
+    ran[..3].sort();
     assert_eq!(
         ran[..7],
         [

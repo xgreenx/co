@@ -10,6 +10,7 @@ use indexmap::IndexMap;
 use super::reviewing::{Asker, Open, Part};
 use super::{AskedAt, HeadTexts};
 use crate::answers::traces::{Trace, TraceAnswered, Traced};
+use crate::answers::ways::Lacks;
 use crate::answers::{AddAnswers as _, AnswerLog, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::sets::Questions;
@@ -38,6 +39,14 @@ impl Put<'_> {
     pub(crate) fn is_empty(&self) -> bool {
         self.open().next().is_none()
     }
+
+    /// Why no trace was put, where one may be missing; empty otherwise.
+    pub(crate) fn untold(&self) -> String {
+        match self.traced.traces.is_empty() {
+            true => Lacks(&self.traced.lacks).to_string(),
+            false => String::new(),
+        }
+    }
 }
 
 impl fmt::Display for Put<'_> {
@@ -59,6 +68,7 @@ impl fmt::Display for Put<'_> {
                 wide.name, wide.entries
             )?;
         }
+        Lacks(&self.traced.lacks).fmt(f)?;
         writeln!(f, "{HOW}")
     }
 }

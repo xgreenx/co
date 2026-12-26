@@ -12,7 +12,7 @@ use co_core::daemon::StoreId;
 use co_core::{Build, Home, Presence, StaffRow};
 use co_fixtures::Program as _;
 use co_store::store::ReadStore;
-use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
+use co_usage::{Ask, Document, JobSpend, Places, Tally, Tokens};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -79,25 +79,25 @@ impl Desk {
         Ok(child.wait_with_output()?)
     }
 
-    /// The folder the store's daemon keeps its own files in.
-    fn state(&self) -> Outcome<PathBuf> {
-        let id = StoreId::of(&self.folder("tasks"))?;
-        Ok(Home::at(self.folder("home")).state_dir(&id))
+    /// The places the store's daemon reads.
+    fn places(&self) -> Outcome<Places> {
+        let (home, id) = (Home::at(self.folder("home")), StoreId::of(&self.folder("tasks"))?);
+        let places = Places::of(
+            &home,
+            Path::new("/nonexistent"),
+            self.folder("messages"),
+            &home.state_dir(&id),
+            &home.members_dir(&id),
+        );
+        Ok(Places {
+            build: Build::at("/nonexistent/build"),
+            ..places
+        })
     }
 
     /// What `co usage` counts for the session, on the staff as dev-1, from the folders the store's daemon reads.
     fn usage(&self) -> Outcome<Document> {
-        let places = Places::of(
-            &Home::at(self.folder("home")),
-            Path::new("/nonexistent"),
-            self.folder("messages"),
-            &self.state()?,
-        );
-        let places = Places {
-            build: Build::at("/nonexistent/build"),
-            ..places
-        };
-        let tally = Tally::new(places, Arc::new(ReadStore::folder(self.folder("tasks"))));
+        let tally = Tally::new(self.places()?, Arc::new(ReadStore::folder(self.folder("tasks"))));
         tally.first_pass();
         let staff = StaffRow {
             session: SESSION.to_owned(),
@@ -128,7 +128,7 @@ fn a_job_counts_for_the_session_that_ran_it() -> Outcome {
 
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     assert_eq!(String::from_utf8(done.stdout)?, "the answer\n");
-    let line = fs::read(Jobs::of(&desk.state()?).log(SESSION))?;
+    let line = fs::read(desk.places()?.jobs.log(SESSION))?;
     let job: JobSpend = serde_json::from_slice(&line)?;
     assert!((started..=Timestamp::now()).contains(&job.at), "{job:?}");
     assert_eq!(
@@ -172,9 +172,10 @@ fn a_job_run_from_no_session_answers_and_says_it_is_not_counted() -> Outcome {
 #[test]
 fn a_job_whose_log_cannot_be_written_still_answers_and_says_it_is_not_counted() -> Outcome {
     let desk = Desk::open()?;
-    let state = desk.state()?;
-    fs::create_dir_all(&state)?;
-    fs::write(Jobs::of(&state).folder(), "a file where the folder belongs")?;
+    let log = desk.places()?.jobs.log(SESSION);
+    let folder = log.parent().ok_or("no folder")?;
+    fs::create_dir_all(folder.parent().ok_or("no members' folder")?)?;
+    fs::write(folder, "a file where the folder belongs")?;
 
     let done = desk.run(Some(SESSION), &printed(false))?;
 
