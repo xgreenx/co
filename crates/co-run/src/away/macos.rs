@@ -28,6 +28,9 @@ const MAC: &str = r#"target_os *= *"macos"|target_vendor *= *"apple""#;
 static MAC_ITEM: LazyLock<Regex> = pattern!(&format!(
     r"#\[cfg\([^\]]*(?:{MAC})[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([a-z]+\))?\s+)?(?:async\s+)?(mod|fn)\s+(\w+)"
 ));
+/// A test, with its name.
+static TEST: LazyLock<Regex> =
+    pattern!(r"#\[test\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([a-z]+\))?\s+)?fn\s+(\w+)");
 /// A line that starts an attribute, with what it asks.
 static ASKS: LazyLock<Regex> = pattern!(r"^\s*#!?\[cfg\((.*)");
 static NAMED: LazyLock<Regex> = pattern!(MAC);
@@ -56,7 +59,7 @@ const OF_RUST: [&str; 15] = [
 /// What a file holds that macOS alone compiles.
 #[derive(Debug, Default)]
 struct Held {
-    /// The names of its modules and functions.
+    /// The names of its modules and functions; of a module for macOS as a whole, those of its tests.
     names: BTreeSet<String>,
     /// The numbers of its lines, from 1 on.
     lines: BTreeSet<usize>,
@@ -92,6 +95,7 @@ impl MacCode {
         let files = git.files(commit)?;
         let ids = named.iter().filter_map(|file| files.get(*file));
         let texts = git.held(ids.map(String::as_str))?;
+        let mut whole = BTreeMap::new();
         for (file, text) in named.into_iter().zip(texts) {
             let text = String::from_utf8_lossy(&text).into_owned();
             let rows = Text::of(&text);
@@ -111,12 +115,18 @@ impl MacCode {
             for module in modules {
                 let places = [format!("{module}.rs"), format!("{module}/")];
                 let own = files
-                    .keys()
-                    .filter(|own| **own == places[0] || own.starts_with(&places[1]));
-                for own in own {
-                    code.0.entry(own.clone()).or_default().whole = true;
-                }
+                    .iter()
+                    .filter(|(own, _)| **own == places[0] || own.starts_with(&places[1]));
+                whole.extend(own.map(|(own, id)| (own, id.as_str())));
             }
+        }
+        let texts = git.held(whole.values().copied())?;
+        for (file, text) in whole.into_keys().zip(texts) {
+            let text = String::from_utf8_lossy(&text);
+            let held = code.0.entry(file.clone()).or_default();
+            held.whole = true;
+            let tests = TEST.captures_iter(&text);
+            held.names.extend(tests.map(|test| test[1].to_owned()));
         }
         Ok(code)
     }

@@ -691,7 +691,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
+/// Breaks: leave out the names a run picks tests by, or those in a module for macOS as a whole; count a function that is no
+/// test, a test of another program, or a part of
 /// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
 /// count what `cfg!` alone tells apart.
 #[test]
@@ -699,7 +700,10 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
     bench.commit(&[
         ("tests/main.rs", &format!("{MAC}mod launch;\nmod plain;\n")),
-        ("tests/launch.rs", "fn starts() {}\n"),
+        (
+            "tests/launch.rs",
+            "fn helps() {}\n\n#[test]\nfn starts() {}\n",
+        ),
         ("tests/plain.rs", "fn adds() {}\n"),
         (
             "tests/power.rs",
@@ -718,6 +722,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     for command in [
         &["cargo", "test"][..],
         &["cargo", "test", "--test", "launch", "adds"],
+        &["cargo", "test", "--test", "launch", "helps"],
         &["cargo", "test", "file"],
         &["cargo", "test", "-p=launch", "--test=launch", "adds"],
         &["cargo", "test", "--test", "main", "lid"],
@@ -730,6 +735,7 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     for command in [
         &["cargo", "test", "--workspace", "launch"][..],
         &["cargo", "test", "--workspace", "launch::starts"],
+        &["cargo", "test", "--test", "launch", "starts"],
         &["cargo", "test", "--workspace", "lid"],
         &["cargo", "test", "--test", "power", "lid"],
         &["cargo", "test", "--test", "power", "a_lid"],
