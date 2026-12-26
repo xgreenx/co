@@ -69,6 +69,7 @@ mod resumer;
 mod ring;
 mod roles;
 mod run;
+mod sessions;
 mod settings;
 mod shelf;
 mod shims;

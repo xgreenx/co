@@ -287,6 +287,7 @@ pub(super) const ASKS: &[Asks] = &[
     ),
     asks("manager", "page list", &["sign_in.list"]),
     asks("developer", "docker done $TASK", &["docker.done"]),
+    asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
     asks("developer", "pr state $PR", &["pr.state", "calls.read"]),
     asks("developer", "prs --json", &["prs.read"]).given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),

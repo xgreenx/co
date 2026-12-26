@@ -91,6 +91,7 @@ impl Common<'_> {
             mirrors: self.daemon.mirrors(MIRRORS),
         };
         let tokens = self.daemon.tokens(identify.clone());
+        let sessions = self.daemon.aws_sessions(identify.clone());
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
@@ -102,6 +103,7 @@ impl Common<'_> {
             Arc::new(pieces),
             Arc::new(news),
             Arc::new(tokens),
+            Arc::new(sessions),
         ]
     }
 }

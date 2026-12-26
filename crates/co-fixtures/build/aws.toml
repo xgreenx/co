@@ -1,0 +1,19 @@
+# The AWS accounts a member gets sessions of: `co aws session <profile>` prints one that lasts 15 minutes, and a profile
+# in `~/.aws/config` with `credential_process = <the company's folder>/bin/co aws session <profile>` signs `aws` in with
+# it. The daemon signs in, so the key can stay closed to every other program. Without this file it hands out none.
+region = "us-east-1"
+
+# The programs that sign in, each with its arguments. It prints a session as a `credential_process` does.
+[sign_in]
+company = ["~/.config/company/signs-in", "--certificate", "~/.config/company/aws.pem"]
+
+# What a member gets: the role, cut to what one of the policies allows as well, and no object of the closed buckets.
+[profile.test]
+sign_in = "company"
+role = "arn:aws:iam::123456789012:role/company"
+policies = ["arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"]
+closed_buckets = ["acme-state"]
+
+# The profiles nobody gets a session of, and what to do instead.
+[refused]
+billing = "a team lead looks there"
