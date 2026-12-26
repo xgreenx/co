@@ -150,7 +150,7 @@ fn each_call_is_counted_for_the_member() {
     let member = || "member without a session".to_owned();
     assert_eq!(
         told,
-        [(member(), "pulls/N".to_owned(), 1), (member(), "pr view".to_owned(), 2)]
+        [(member(), "pr view".to_owned(), 2), (member(), "pulls/N".to_owned(), 1)]
     );
     assert!(counted.keys().all(|asked| asked.payer == Payer::Holder));
 }
