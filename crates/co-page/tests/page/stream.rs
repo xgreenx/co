@@ -265,7 +265,8 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
     let stages = Stages {
         rows: [("T-0001/Till".parse().expect("a key"), till)].into(),
         failed: Some("T-0008 is not read yet".to_owned()),
-        at: at(90),
+        before: [].into(),
+        at: Some(at(90)),
     };
     let rows = [
         "Lamp of T-0008 | dev-1 | any | 8 | A lamp. | | | open",

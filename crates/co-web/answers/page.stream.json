@@ -94,6 +94,7 @@
         "free_for": null,
         "after": [],
         "stage": "working",
+        "last_known": false,
         "next": "is being written",
         "waits": null,
         "steps": null,
@@ -122,6 +123,7 @@
         "free_for": null,
         "after": [],
         "stage": "in_review",
+        "last_known": false,
         "next": "waits for the approval of architect",
         "waits": null,
         "steps": {
@@ -160,6 +162,7 @@
         "free_for": null,
         "after": [],
         "stage": "working",
+        "last_known": false,
         "next": "is a draft that its member finishes",
         "waits": null,
         "steps": null,
@@ -189,6 +192,7 @@
         "free_for": "developer",
         "after": [],
         "stage": "not_started",
+        "last_known": false,
         "next": "any free developer may begin it",
         "waits": null,
         "steps": null,
@@ -213,6 +217,7 @@
           "Routes"
         ],
         "stage": "waiting",
+        "last_known": false,
         "next": "waits for",
         "waits": [
           {
@@ -244,6 +249,7 @@
         "free_for": null,
         "after": [],
         "stage": null,
+        "last_known": false,
         "next": null,
         "waits": null,
         "steps": null,
@@ -268,6 +274,7 @@
         "free_for": null,
         "after": [],
         "stage": "stopped",
+        "last_known": false,
         "next": "goes on once the owner lifts the stop; it stood at: working: is being written",
         "waits": null,
         "steps": null,
@@ -292,6 +299,7 @@
         "free_for": null,
         "after": [],
         "stage": "ready_to_merge",
+        "last_known": false,
         "next": "is approved, is merged next",
         "waits": null,
         "steps": null,

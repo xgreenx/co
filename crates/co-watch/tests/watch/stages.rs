@@ -18,11 +18,12 @@ use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::Part;
 use co_store::Stage;
+use co_store::order::Subtask;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
-use co_watch::stages::{Learned, StageReads};
+use co_watch::stages::{LastTold, Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -138,7 +139,9 @@ impl Epic {
     /// The route before anything of `github`, in GitHub's place, was read.
     fn unread(&self, github: FakeGitHub) -> StageReads<FakeGitHub> {
         let github = Arc::new(github);
-        let room = room(self._kept.path());
+        // A log of messages begins once in a folder, and each daemon of a test begins one.
+        let mail = TempDir::new_in(self._kept.path()).expect("a folder").keep();
+        let room = room(&mail);
         let store = Arc::clone(self.folder.shared().reading());
         let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
         StageReads {
@@ -152,6 +155,7 @@ impl Epic {
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
             line: Arc::new(line),
+            last: LastTold::open(self._kept.path().join(LastTold::FILE)),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -654,14 +658,14 @@ fn what_was_learned_before_a_failure_is_told() {
 }
 
 /// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer
-/// says why; the others stand. Breaks: answer before a look; leave such a row out without a word.
+/// says why; the others stand. Breaks: say nothing before a look; leave such a row out without a word.
 #[test]
 fn a_row_nobody_told_of_is_left_out() {
-    let refused = Epic::open()
-        .unread(github())
-        .serve(Ask::default())
-        .expect_err("no look yet");
-    assert!(refused.to_string().contains("still being read"), "{refused}");
+    let early = Epic::open().unread(github()).serve(Ask::default());
+    let early = early.expect("the store reads");
+    assert_eq!((stage(&early, "Oven"), early.at), (None, None));
+    assert_eq!(early.before, [].into());
+    assert_eq!(early.failed.as_deref(), Some("GitHub is still being read"));
 
     let stages = Epic::open().reads(FakeGitHub::default()).serve(Ask::default());
     let stages = stages.expect("the store reads");
@@ -669,6 +673,63 @@ fn a_row_nobody_told_of_is_left_out() {
     assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
     let why = stages.failed.expect("why Oven is left out");
     assert_eq!(why, format!("GitHub tells nothing of the checks of {URL}"));
+}
+
+/// A new daemon over the same folder, before its first look and after it. Breaks: forget at a start how far the rows were;
+/// give what was last known as told; give it still once the row is told of anew.
+#[test]
+fn a_start_knows_how_far_each_row_was() {
+    let epic = Epic::open();
+    let oven = Subtask {
+        task: epic.task.parse().expect("a task"),
+        row: "Oven".to_owned(),
+    };
+    let told = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let stood = &told.rows[&oven];
+    assert_eq!(told.before, [].into());
+
+    let started = epic.unread(github());
+    let early = started.serve(Ask::default()).expect("the store reads");
+    assert!(!early.rows.contains_key(&oven), "{early:#?}");
+    assert_eq!(early.before.keys().collect::<Vec<_>>(), [&oven]);
+    let shown = early.shown(&oven).expect("how far it was");
+    assert_eq!((shown.standing.stage, shown.last_known), (stood.stage, true));
+    assert_eq!(shown.stage(), format!("as last known: {}", stood.stage));
+
+    epic.look(&started);
+    let after = started.serve(Ask::default()).expect("the store reads");
+    assert_eq!((&after.rows[&oven], &after.before), (stood, &[].into()));
+}
+
+/// Breaks: forget the rows of the other tasks at an ask about one; keep a row that is not open any more.
+#[test]
+fn what_was_last_known_goes_with_its_row_alone() {
+    let epic = Epic::open();
+    epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let started = epic.unread(github());
+    let other = Ask {
+        task: Some("T-0999".parse().expect("a task")),
+    };
+    assert_eq!(started.serve(other).expect("the store reads").before, [].into());
+    assert_eq!(started.serve(Ask::default()).expect("the store reads").before.len(), 1);
+
+    let plan = epic.folder.root().join(&epic.task).join(TaskFile::Plan.to_string());
+    let open = fs::read_to_string(&plan).expect("a plan");
+    fs::write(&plan, open.replacen("| | open |", "| | done |", 1)).expect("a plan");
+    epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    fs::write(&plan, open).expect("a plan");
+    let reopened = epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    assert_eq!(reopened.before, [].into());
+}
+
+/// Break: refuse to start, or to answer, over a file that somebody damaged.
+#[test]
+fn a_damaged_file_of_the_last_stages_is_written_anew() {
+    let epic = Epic::open();
+    fs::write(epic._kept.path().join(LastTold::FILE), "{half").expect("a file");
+    epic.reads(github()).serve(Ask::default()).expect("the store reads");
+    let early = epic.unread(github()).serve(Ask::default()).expect("the store reads");
+    assert_eq!(early.before.len(), 1);
 }
 
 /// An ask reads nothing of GitHub: the stage follows a verdict once a look read it, and the counts of what GitHub was
@@ -707,7 +768,7 @@ fn an_ask_reads_nothing_of_github() {
 fn an_answer_says_how_old_it_is() {
     let stages = Epic::open().reads(github()).serve(Ask::default());
     let stages = stages.expect("the store reads");
-    let read: Timestamp = stages.at.into();
+    let read: Timestamp = stages.at.expect("a look").into();
     assert_eq!(stages.old(read + Duration::from_secs(359)), None);
     let old = stages.old(read + Duration::from_secs(360)).expect("its age");
     assert_eq!(old, "as GitHub stood 6 min ago");
