@@ -62,14 +62,19 @@ impl ReadTokens for Installed {
     }
 }
 
-/// The reads of a command that the owner's login is closed to, where no App reads.
-fn closed<D: Daemon>(gh: &ScriptedGh, daemon: D) -> DaemonReads<D, Gh> {
-    DaemonReads {
-        app: gh.gh().app_alone(),
-        daemon: Some(daemon),
-        open: None,
+/// The daemon as a command asks it.
+trait Asked: Daemon + Sized {
+    /// The reads of a command that the owner's login is closed to, where no App reads.
+    fn closed(self, gh: &ScriptedGh) -> DaemonReads<Self, Gh> {
+        DaemonReads {
+            app: gh.gh().app_alone(),
+            daemon: Some(self),
+            open: None,
+        }
     }
 }
+
+impl<D: Daemon> Asked for D {}
 
 fn pr() -> PullRequestRef {
     URL.parse().expect("a link")
@@ -266,54 +271,60 @@ fn full() -> FakeGitHub {
     github
 }
 
-/// `read` gives the same of `reads` as of `held`, and something.
-fn same<D: Daemon + Sync, T: Debug>(
-    reads: &DaemonReads<D, Gh>,
-    held: &FakeGitHub,
-    read: impl Fn(&dyn GitHub) -> Result<T, GitHubError>,
-) {
-    let (told, held) = (read(reads), read(held));
-    assert!(held.is_ok(), "{held:?}");
-    assert_eq!(format!("{told:?}"), format!("{held:?}"));
+/// A command's reads, beside the GitHub that its daemon reads.
+struct Beside {
+    reads: DaemonReads<Reads, Gh>,
+    held: FakeGitHub,
+}
+
+impl Beside {
+    /// `read` gives the same of both, and something.
+    fn same<T: Debug>(&self, read: impl Fn(&dyn GitHub) -> Result<T, GitHubError>) {
+        let (told, held) = (read(&self.reads), read(&self.held));
+        assert!(held.is_ok(), "{held:?}");
+        assert_eq!(format!("{told:?}"), format!("{held:?}"));
+    }
 }
 
 /// Break: leave a field out of an answer, or take one of these reads on the owner's login.
 #[test]
 fn each_read_comes_back_whole_and_starts_no_gh() {
     let gh = ScriptedGh::new(&[Answer::failed("asked")]);
-    let reads = closed(&gh, Reads(full()));
-    let held = full();
+    let both = Beside {
+        reads: Reads(full()).closed(&gh),
+        held: full(),
+    };
     let (pr, r) = (pr(), repo("acme/r"));
     let prs = slice::from_ref(&pr);
     let anywhere = Path::new("/");
 
-    same(&reads, &held, |github| github.pull_request(Some(URL), None, anywhere));
-    same(&reads, &held, |github| github.touched(&pr));
-    same(&reads, &held, |github| github.checks(prs));
-    same(&reads, &held, |github| github.merge_states(prs));
-    same(&reads, &held, |github| github.heads(prs));
-    same(&reads, &held, |github| github.pr_states(prs));
-    same(&reads, &held, |github| github.looks(prs));
-    same(&reads, &held, |github| github.settlements(prs));
-    let pull = held.pull_request(Some(URL), None, anywhere).expect("the request");
-    same(&reads, &held, |github| github.changed_files(&pull));
-    same(&reads, &held, |github| github.pr_files(&pr));
-    same(&reads, &held, |github| github.compare(&r, "main", HEAD));
-    same(&reads, &held, |github| github.pr_commits(&pr));
-    same(&reads, &held, |github| github.merged_below(&pr));
-    same(&reads, &held, |github| github.reviews(&pr));
-    same(&reads, &held, |github| github.conversation(&pr));
-    same(&reads, &held, |github| github.by_insider(&pr, PostId::Review(9)));
-    same(&reads, &held, |github| github.pr_text(&pr));
-    same(&reads, &held, |github| github.repo_default_branch(&r));
-    same(&reads, &held, |github| github.open_pr(&r, "b/c"));
-    same(&reads, &held, |github| github.open_pulls(&r));
-    same(&reads, &held, |github| github.annotations(&r, 3));
-    same(&reads, &held, |github| {
+    both.same(|github| github.pull_request(Some(URL), None, anywhere));
+    both.same(|github| github.touched(&pr));
+    both.same(|github| github.checks(prs));
+    both.same(|github| github.merge_states(prs));
+    both.same(|github| github.heads(prs));
+    both.same(|github| github.pr_states(prs));
+    both.same(|github| github.looks(prs));
+    both.same(|github| github.settlements(prs));
+    let pull = both.held.pull_request(Some(URL), None, anywhere).expect("the request");
+    both.same(|github| github.changed_files(&pull));
+    both.same(|github| github.pr_files(&pr));
+    both.same(|github| github.compare(&r, "main", HEAD));
+    both.same(|github| github.pr_commits(&pr));
+    both.same(|github| github.merged_below(&pr));
+    both.same(|github| github.reviews(&pr));
+    both.same(|github| github.conversation(&pr));
+    both.same(|github| github.by_insider(&pr, PostId::Review(9)));
+    both.same(|github| github.pr_text(&pr));
+    both.same(|github| github.repo_default_branch(&r));
+    both.same(|github| github.open_pr(&r, "b/c"));
+    both.same(|github| github.open_pulls(&r));
+    both.same(|github| github.annotations(&r, 3));
+    both.same(|github| {
         let texts = github.file_texts(&r, &["a.md", "none.md"], HEAD)?;
         Ok(texts.into_iter().collect::<BTreeMap<_, _>>())
     });
-    same(&reads, &held, |github| github.issue_text(&pr));
+    both.same(|github| github.issue_text(&pr));
     assert_eq!(gh.tokens(), Vec::<String>::new());
 }
 
@@ -321,7 +332,7 @@ fn each_read_comes_back_whole_and_starts_no_gh() {
 #[test]
 fn a_request_is_found_by_its_number_and_by_its_branch() {
     let gh = ScriptedGh::new(&[Answer::failed("asked")]);
-    let reads = closed(&gh, Reads(full()));
+    let reads = Reads(full()).closed(&gh);
     let r = repo("acme/r");
     for named in ["7", "b/c"] {
         let found = reads.pull_request(Some(named), Some(&r), Path::new("/"));
@@ -336,13 +347,13 @@ fn a_request_is_found_by_its_number_and_by_its_branch() {
 #[test]
 fn a_closed_login_and_no_daemon_refuse_in_one_line() {
     let gh = ScriptedGh::new(&[Answer::ok("[]")]);
-    let refused = closed(&gh, Down).reviews(&pr()).expect_err("nobody reads");
+    let refused = Down.closed(&gh).reviews(&pr()).expect_err("nobody reads");
     let why = refused.to_string();
     assert!(
         why.contains("co daemon not answering") && why.lines().count() == 1,
         "{why}"
     );
-    let search = closed(&gh, Down).search(co_github::SearchKind::Prs, &["acme"], &[]);
+    let search = Down.closed(&gh).search(co_github::SearchKind::Prs, &["acme"], &[]);
     assert!(matches!(search, Err(GitHubError::OwnersLogin)), "{search:?}");
     assert_eq!(gh.tokens(), Vec::<String>::new());
 }
@@ -393,8 +404,8 @@ fn a_failure_keeps_what_its_caller_goes_by() {
             cap: 3000,
         })
     });
-    assert_eq!(closed(&gh, cut).whole_files(&pr()).expect("no failure"), None);
-    let reads = closed(&gh, Reads(FakeGitHub::new()));
+    assert_eq!(cut.closed(&gh).whole_files(&pr()).expect("no failure"), None);
+    let reads = Reads(FakeGitHub::new()).closed(&gh);
     let gone = reads
         .by_insider(&pr(), PostId::Comment(1))
         .expect_err("no such comment");
@@ -461,7 +472,7 @@ fn a_caller_names_neither_the_base_of_a_request_nor_a_head_it_left() {
     );
     let mut pull = opened(pr(), HEAD);
     pull.base = "main...other:main".to_owned();
-    let files = closed(&gh, Reads(full())).changed_files(&pull);
+    let files = Reads(full()).closed(&gh).changed_files(&pull);
     assert_eq!(files.expect("the files on its own base"), ["src/a.rs"]);
 }
 
