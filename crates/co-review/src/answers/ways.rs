@@ -8,6 +8,7 @@ use co_callers::{Answer, Changed, Kind, Reaches, Way};
 use co_core::{PullRequestRef, Sha};
 use serde::{Deserialize, Serialize};
 
+use super::traces::Reached;
 use super::{AskedLine, AskedPlace, AskedPoint, SetName};
 use crate::outside::{CallId, CallKind};
 use crate::sets::WaysAsked;
@@ -96,7 +97,7 @@ impl fmt::Display for AskedWay {
 
 impl CallKind {
     /// The kind of an entry point.
-    fn entry(kind: Kind) -> CallKind {
+    pub(super) fn entry(kind: Kind) -> CallKind {
         CallKind::fixed(match kind {
             Kind::Command => "command",
             Kind::Hook => "hook",
@@ -120,27 +121,33 @@ pub(super) struct Followed {
     /// The changed names there was no time for.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) left_out: Vec<String>,
+    /// The changed functions that an entry point leads to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reached: Vec<Reached>,
 }
 
 impl Followed {
     /// What `reaches` asks of the change's author by the settings `asked`, and what it leaves. A way that two changed names
     /// share is asked about once, with the name nearest to its entry point.
-    pub(super) fn of(reaches: &Reaches, asked: &WaysAsked) -> (Vec<AskedPoint>, Followed) {
+    pub(super) fn of(reaches: &Reaches, asked: Option<&WaysAsked>) -> (Vec<AskedPoint>, Followed) {
+        let most = asked.map_or(0, |asked| asked.most);
         let all = reaches.changed.iter();
         let mut ways: Vec<(&Changed, &Way)> = all.flat_map(|one| one.ways.iter().map(move |way| (one, way))).collect();
         ways.sort_by_key(|(_, way)| way.through.len());
         let mut entries = HashSet::new();
         ways.retain(|(_, way)| entries.insert((way.entry.kind, &way.entry.name, &way.entry.at.file)));
         let (tested, open): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| way.tested);
-        let points = open.iter().take(asked.most).map(|(changed, way)| AskedPoint {
+        let points = open.iter().take(most).zip(asked.into_iter().cycle());
+        let points = points.map(|((changed, way), asked)| AskedPoint {
             set: SetName::ways(),
             place: AskedPlace::Way(AskedWay::of(changed, way)),
             questions: vec![asked.question.name.clone()],
         });
         let followed = Followed {
-            past: open.len().saturating_sub(asked.most),
+            past: asked.map_or(0, |_| open.len().saturating_sub(most)),
             tested: tested.len(),
             left_out: reaches.left_out.clone(),
+            reached: Reached::all(reaches),
         };
         (points.collect(), followed)
     }

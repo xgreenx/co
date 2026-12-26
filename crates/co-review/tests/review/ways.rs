@@ -1,11 +1,11 @@
-//! What an author is asked about the ways from its change up to where a person or a program comes in.
+//! What an author and a reviewer are asked about the ways from a change up to where a person or a program comes in.
 
 use co_callers::{Answer, Changed, Entry, Kind, Place, Reaches, Step, Way};
 use co_core::{PullRequestRef, Sha};
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull};
 use co_review::answers::{AskedAt, Callers, GivenAnswers};
 
-use crate::answers::Case;
+use crate::answers::{Case, Place as Number, TraceEntry};
 use crate::fixture::Outcome;
 
 /// One question about each of at most two ways.
@@ -17,6 +17,18 @@ most = 2
 [ways.question]
 name = "tested"
 text = "Which test goes through it?"
+card = "cards/developer.md:4"
+"#;
+/// The word on stricter functions, and one question about each of at most two traces for a reviewer.
+const TRACES: &str = r#"
+author = "Show each."
+reviewer = "Read each trace."
+asked_at_once = { small = 1, large = 1, lines = 10 }
+[traces]
+most = 2
+[traces.question]
+name = "handed"
+text = "`{entry}` now meets the rule of `{changed}`: is what it hands down still accepted?"
 card = "cards/developer.md:4"
 "#;
 /// The head after a push.
@@ -47,6 +59,7 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
     let step = |name: &&str| Step {
         name: (*name).to_owned(),
         at: at(70),
+        body: 60..80,
         unsure: false,
     };
     Way {
@@ -64,9 +77,13 @@ fn way(name: &str, line: u32, callers: &[&str]) -> Way {
 fn index(ways: Vec<Way>) -> Index {
     Index(Answer::Reaches(Reaches {
         index: commit_id(HEAD),
+        behind: 0,
         changed: vec![Changed {
             name: "net::go".to_owned(),
             at: at(1),
+            body: 1..9,
+            callers: Vec::new(),
+            above: ways.len(),
             ways,
         }],
         left_out: Vec::new(),
@@ -165,5 +182,129 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
         places(&said),
         ["1. `net::go` → command `co near` at src/cmd.rs:10: tested"]
     );
+    Ok(())
+}
+
+/// What a change of the functions `changed` reaches, each by its ways.
+fn reaches(changed: &[(&str, &[Way])]) -> Index {
+    let changed = changed.iter().map(|(name, ways)| Changed {
+        name: (*name).to_owned(),
+        at: at(1),
+        body: 1..9,
+        callers: Vec::new(),
+        above: ways.len(),
+        ways: ways.to_vec(),
+    });
+    Index(Answer::Reaches(Reaches {
+        index: commit_id(HEAD),
+        behind: 0,
+        changed: changed.collect(),
+        left_out: Vec::new(),
+    }))
+}
+
+impl Case {
+    /// PR 9 where a reviewer is asked about traces.
+    fn of_traces() -> Outcome<Case> {
+        let mut case = Case::by_role()?;
+        case.set("questions.toml", TRACES)?;
+        case.push(HEAD, FILE);
+        Ok(case)
+    }
+}
+
+/// Breaks: put the traces of the function that nearly everything uses first; give two reviewers the same ones while others are
+/// left; ask without the trace's own names; pick anew each time.
+#[test]
+fn each_reviewer_is_asked_about_traces_of_its_own() -> Outcome {
+    let case = Case::of_traces()?;
+    let far = way("co far", 30, &["a::b"]);
+    let index = reaches(&[
+        (
+            "used::everywhere",
+            &[way("co one", 10, &[]), way("co two", 20, &[]), far.clone()],
+        ),
+        ("rule::typed", &[far]),
+    ]);
+    let peer = case.before_by("peer", &index)?.ok_or("asked nothing")?;
+    let first = "1. command `co far` at src/cmd.rs:30\n   `rule::typed`, changed\n   ← `a::b` at src/cmd.rs:70\n   \
+                 ← `co far` at src/cmd.rs:70\n   `co far` now meets the rule of `rule::typed`: is what it hands down \
+                 still accepted?\n2. command `co one`";
+    assert!(peer.starts_with(first), "{peer}");
+    assert!(peer.contains("\n2 more traces are not put to you: "), "{peer}");
+    assert_eq!(case.before_by("peer", &index)?, Some(peer));
+    let auditor = case.before_by("security-auditor", &index)?.ok_or("asked nothing")?;
+    assert!(
+        auditor.contains("`co two`") && auditor.contains("`used::everywhere`: is"),
+        "{auditor}"
+    );
+    assert!(
+        !auditor.contains("`co one`") && !auditor.contains("rule::typed"),
+        "{auditor}"
+    );
+    assert_eq!(case.recorded("traces-put")?.len(), 2, "once for each reviewer");
+    Ok(())
+}
+
+/// Breaks: ask the author again once it named them, or take a name that is none of the change; follow the other functions
+/// beside the named one.
+#[test]
+fn the_traces_start_from_the_functions_the_author_names() -> Outcome {
+    let case = Case::of_traces()?;
+    let index = reaches(&[
+        ("a::moved", &[way("co one", 10, &[])]),
+        ("rule::typed", &[way("co one", 10, &[]), way("co two", 20, &[])]),
+    ]);
+    let asked = case.follow(&index, None)?;
+    assert!(asked.contains("\n`a::moved` (1), `rule::typed` (2)\n"), "{asked}");
+    let stray = case.follow(&index, Some(r#"{"stricter": ["b::none"]}"#));
+    let stray = stray.err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(stray.contains("b::none is no changed function"), "{stray}");
+    assert_eq!(case.follow(&index, Some(r#"{"stricter": ["rule::typed"]}"#))?, "");
+    assert_eq!(case.follow(&index, None)?, "");
+    let peer = case.before_by("peer", &index)?.ok_or("asked nothing")?;
+    assert_eq!(
+        places(&peer),
+        [
+            "1. command `co one` at src/cmd.rs:10",
+            "2. command `co two` at src/cmd.rs:20"
+        ]
+    );
+    assert!(!peer.contains("a::moved"), "{peer}");
+    Ok(())
+}
+
+/// Breaks: let a verdict through with a trace open; lose the answers of a refused one; ask again after a push what was
+/// answered, or leave out a function that the push changed first.
+#[test]
+fn a_verdict_answers_each_trace_once() -> Outcome {
+    let mut case = Case::of_traces()?;
+    let ways = [way("co one", 10, &[]), way("co two", 20, &[])];
+    let index = reaches(&[("rule::typed", &ways)]);
+    case.before_by("peer", &index)?;
+    let answer = |number| TraceEntry {
+        trace: Number::One(number),
+        cannot: "it hands down nothing",
+    };
+    let refused = case.traces_weighed("peer", &[], &[], &[answer(1)])?.refused;
+    let refused = refused.ok_or("went through")?.to_string();
+    assert!(
+        refused.starts_with("no verdict is recorded: 1 trace(s) of the change have no answer."),
+        "{refused}"
+    );
+    assert_eq!(places(&refused), ["2. command `co two` at src/cmd.rs:20"]);
+    let stray = case.traces_weighed("peer", &[], &[], &[answer(2), answer(3)])?;
+    assert!(stray.refused.is_none(), "{stray:?}");
+    assert!(stray.said.contains("trace 3: none of that number"), "{}", stray.said);
+    assert_eq!(case.recorded("traces-answered")?.len(), 2);
+
+    case.push(LATER, FILE);
+    let same = case.before_by("peer", &index)?.unwrap_or_default();
+    assert_eq!(places(&same), [""; 0], "{same}");
+    case.push(&"d".repeat(40), FILE);
+    let more = reaches(&[("rule::typed", &ways), ("new::rule", &ways[..1])]);
+    let more = case.before_by("peer", &more)?.ok_or("asked nothing")?;
+    assert_eq!(places(&more), ["1. command `co one` at src/cmd.rs:10"]);
+    assert!(more.contains("`new::rule`, changed"), "{more}");
     Ok(())
 }

@@ -13,7 +13,7 @@ use indexmap::IndexMap;
 
 use super::pick::{Past, Picked};
 use super::{AskedAt, HeadTexts};
-use crate::answers::{AnswerLog, AnswerRow, NoCallers, Own, OwnAnswered, RowBody};
+use crate::answers::{AnswerLog, AnswerRow, Callers, NoCallers, Own, OwnAnswered, RowBody};
 use crate::company::{Company, CompanyError};
 use crate::outside::QuestionName;
 use crate::scope::InScope;
@@ -35,10 +35,30 @@ pub(crate) struct Owned {
     pub(crate) refused: Option<Refusal>,
 }
 
+/// The questions or the traces of one verdict: what it answers and what it leaves open.
+#[derive(Debug, Default)]
+pub(super) struct Part {
+    /// What the reviewer reads beside its verdict; empty for nothing.
+    pub(super) said: String,
+    /// The answers' lines.
+    pub(super) rows: Vec<AnswerRow>,
+    /// What stays open; none for nothing.
+    pub(super) open: Option<Open>,
+}
+
+/// What a verdict left without an answer.
+#[derive(Debug)]
+pub(super) struct Open {
+    /// Its number and name.
+    pub(super) what: String,
+    /// Each of it, and how it is answered.
+    pub(super) list: String,
+}
+
 /// A reviewer of a change that is not its author.
-struct Asker {
+pub(super) struct Asker {
     task: Task,
-    role: RoleKey,
+    pub(super) role: RoleKey,
     /// The scopes the change is in.
     scopes: Vec<InScope>,
 }
@@ -59,7 +79,8 @@ impl Company<'_, Store> {
         let Some(questions) = questions.filter(Questions::asks_reviewers) else {
             return Ok(None);
         };
-        let Some(asker) = self.asker(&mut HeadTexts::new(github, at), &questions, on_behalf)? else {
+        let mut texts = HeadTexts::new(github, at);
+        let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
             return Err(Refusal::new(format!(
                 "you wrote {}: a reviewer is asked the questions of its role, its author by co pr link.",
                 at.pr
@@ -70,6 +91,13 @@ impl Company<'_, Store> {
         let role = &asker.role;
         let fitting = !asked.is_empty();
         self.keep_open(at, &mut asked)?;
+        let traces = self.traces_open(&mut texts, &questions, &asker);
+        if let Some(traces) = traces {
+            return Ok(Some(format!(
+                "{}{traces}\nNo verdict is recorded yet.\n",
+                questions.listed(&asked)
+            )));
+        }
         if fitting && asked.is_empty() {
             return Ok(Some(format!(
                 "you answered each question of the {} about {} at {}; no verdict is recorded.\n",
@@ -87,19 +115,20 @@ impl Company<'_, Store> {
             )));
         }
         Ok(Some(format!(
-            "{}\n{}{HOW}\nNo verdict is recorded yet.\n",
-            questions.reviewer(),
-            Listed(&asked)
+            "{}No verdict is recorded yet.\n",
+            questions.listed(&asked)
         )))
     }
 
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
-    /// recorded as asked: its verdict then answers them at the first try. None once each is answered, for its author, for
+    /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
+    /// try. None once each is answered, for its author, for
     /// who has no role in its task, and once the request is merged or closed.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,
         pr: &PullRequest,
+        callers: &dyn Callers,
         on_behalf: Option<&str>,
     ) -> Result<Option<String>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
@@ -118,15 +147,34 @@ impl Company<'_, Store> {
             task_id: &task.id,
             pr: &pr.reference,
             sha: &pr.head_sha,
-            callers: &NoCallers,
+            callers,
         };
-        let Some(asker) = self.asker(&mut HeadTexts::new(github, at), &questions, on_behalf)? else {
+        let mut texts = HeadTexts::new(github, at);
+        let Some(asker) = self.asker(&mut texts, &questions, on_behalf)? else {
             return Ok(None);
         };
         let mut asked = self.put(at, &questions, &asker)?;
         self.keep_open(at, &mut asked)?;
-        let listed = || format!("{}\n{}{HOW}\n", questions.reviewer(), Listed(&asked));
-        Ok((!asked.is_empty()).then(listed))
+        let traces = self.traces_open(&mut texts, &questions, &asker);
+        let put = questions.listed(&asked) + &traces.unwrap_or_default();
+        Ok((!put.is_empty()).then_some(put))
+    }
+
+    /// The traces that this session has still to answer about; none where there is none. A change that can't be followed
+    /// is reviewed all the same.
+    fn traces_open<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        questions: &Questions,
+        asker: &Asker,
+    ) -> Option<String> {
+        match self.put_traces(texts, questions, asker) {
+            Ok(put) => put.filter(|put| !put.is_empty()).map(|put| put.to_string()),
+            Err(why) => {
+                tracing::warn!(%why, "co-review: the traces of a change were not put, and its verdict waits for none");
+                None
+            }
+        }
     }
 
     /// Leaves of `asked` what this session has not answered at `at`.
@@ -137,15 +185,17 @@ impl Company<'_, Store> {
         Ok(())
     }
 
-    /// The answers of the verdict `asked` to the questions of its reviewer's role: what the reviewer reads of them, the
-    /// lines that go into the record with the verdict, and why it is refused while a question stays open. Where the
-    /// questions can't be put, the verdict goes through with that said and logged.
-    pub(crate) fn weigh_own(&self, github: &impl GitHub, asked: &Judgment<'_>, questions: &Questions) -> Owned {
-        let own = asked.typed.map_or(&[][..], |typed| typed.own());
-        if own.is_empty() && !questions.asks_reviewers() {
+    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the traces put to it: what the
+    /// reviewer reads of them, the lines that go into the record with the verdict, and why it is refused while one stays
+    /// open. Where they can't be put, the verdict goes through with that said and logged.
+    pub(crate) fn weigh_reviewer(&self, github: &impl GitHub, asked: &Judgment<'_>, questions: &Questions) -> Owned {
+        let given = asked
+            .typed
+            .is_some_and(|typed| !typed.own().is_empty() || !typed.traces().is_empty());
+        if !given && !questions.asks_reviewers() {
             return Owned::default();
         }
-        self.weighed_own(github, asked, questions, own).unwrap_or_else(|why| {
+        self.weighed_reviewer(github, asked, questions).unwrap_or_else(|why| {
             tracing::warn!(%why, "co-review: a reviewer's questions were not put, and its verdict waits for none");
             Owned {
                 said: format!("no question of your role is asked, and no answer to one is recorded: {why}\n"),
@@ -154,12 +204,11 @@ impl Company<'_, Store> {
         })
     }
 
-    fn weighed_own(
+    fn weighed_reviewer(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
         questions: &Questions,
-        own: &[Own],
     ) -> Result<Owned, CompanyError> {
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
             return Ok(Owned::default());
@@ -177,15 +226,62 @@ impl Company<'_, Store> {
         let Some(asker) = self.asker(&mut texts, questions, asked.on_behalf)? else {
             return Ok(Owned::default());
         };
-        let asked_here = self.put(at, questions, &asker)?;
+        let parts = [
+            self.weighed_own(&mut texts, asked, questions, &asker)?,
+            self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
+        ];
+        let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());
+        for part in parts {
+            said.push_str(&part.said);
+            rows.extend(part.rows);
+            open.extend(part.open);
+        }
+        // Without a decision nothing is recorded, and the verdict says to name one.
+        let decided = asked.typed.map(|typed| typed.decision()).or(asked.decision).is_some();
+        if open.is_empty() || !decided {
+            return Ok(Owned {
+                said,
+                rows,
+                refused: None,
+            });
+        }
+        // The answers it gave stand for the verdict given anew, which then needs only the open ones.
+        if !rows.is_empty() {
+            self.store
+                .write(|write| Ok::<_, CompanyError>(write.add_task_rows(at.task_id, &rows, "review-answered")?))?;
+        }
+        let (what, lists): (Vec<String>, Vec<String>) = open.into_iter().map(|open| (open.what, open.list)).unzip();
+        let refused = format!(
+            "{said}no verdict is recorded: {} have no answer. \"cannot\" with its reason is an answer.\n{}Then give the same \
+             verdict again with that findings file: `co verdict {} {pr} --sha {sha} --findings <file>`.",
+            what.join(" and "),
+            lists.concat(),
+            at.task_id
+        );
+        Ok(Owned {
+            refused: Some(Refusal::new(refused)),
+            ..Owned::default()
+        })
+    }
+
+    fn weighed_own<G: GitHub>(
+        &self,
+        texts: &mut HeadTexts<'_, G>,
+        asked: &Judgment<'_>,
+        questions: &Questions,
+        asker: &Asker,
+    ) -> Result<Part, CompanyError> {
+        let at = texts.at;
+        let own = asked.typed.map_or(&[][..], |typed| typed.own());
+        let asked_here = self.put(at, questions, asker)?;
         let mut rows: Vec<AnswerRow> = Vec::new();
-        let log = AnswerLog::of(self.store, at.task_id, pr)?;
+        let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
         let before = log.own(&self.session.id);
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         let mut said = String::new();
         let mut answers: IndexMap<&QuestionName, OwnAnswered> = IndexMap::new();
         for given in own {
-            match self.answered(&mut texts, given, &asked_here, findings) {
+            match self.answered(texts, given, &asked_here, findings) {
                 Ok(answer) => drop(answers.insert(&given.question, answer)),
                 Err(why) => said.push_str(&format!("your answer is not recorded: {why}\n")),
             }
@@ -210,31 +306,13 @@ impl Company<'_, Store> {
                 },
             ));
         }
-        // Without a decision nothing is recorded, and the verdict says to name one.
-        let decided = asked.typed.map(|typed| typed.decision()).or(asked.decision).is_some();
-        if open.is_empty() || !decided {
-            return Ok(Owned {
-                said,
-                rows,
-                refused: None,
-            });
-        }
-        // The answers it gave stand for the verdict given anew, which then needs only the open ones.
-        if !rows.is_empty() {
-            self.store
-                .write(|write| Ok::<_, CompanyError>(write.add_task_rows(at.task_id, &rows, "review-answered")?))?;
-        }
-        let refused = format!(
-            "{said}no verdict is recorded: {} question(s) of your role have no answer. \"cannot\" with its reason is \
-             an answer.\n{}{HOW}\nThen give the same verdict again with that findings file: `co verdict {} {pr} \
-             --sha {sha} --findings <file>`.",
-            open.len(),
-            Listed(&open),
-            at.task_id
-        );
-        Ok(Owned {
-            refused: Some(Refusal::new(refused)),
-            ..Owned::default()
+        Ok(Part {
+            said,
+            rows,
+            open: (!open.is_empty()).then(|| Open {
+                what: format!("{} question(s) of your role", open.len()),
+                list: format!("{}{HOW}\n", Listed(&open)),
+            }),
         })
     }
 
@@ -321,6 +399,16 @@ impl Company<'_, Store> {
             grounds,
             finding: given.finding,
         })
+    }
+}
+
+impl Questions {
+    /// What a reviewer reads of the questions `asked`; empty for none.
+    fn listed(&self, asked: &[Picked<'_>]) -> String {
+        match asked {
+            [] => String::new(),
+            _ => format!("{}\n{}{HOW}\n", self.reviewer(), Listed(asked)),
+        }
     }
 }
 

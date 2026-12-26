@@ -18,13 +18,15 @@ use crate::scope::{InScope, ScopeName};
 mod asking;
 mod given;
 mod lot;
+mod traces;
 mod ways;
 
 pub use asking::{AskedAt, AskedTask, Ring, Weighed};
 pub(crate) use given::Entry;
-pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, Own};
+pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds, GivenTrace, Own};
 pub(crate) use lot::Half;
 pub use lot::Halves;
+use traces::{TraceAnswered, Traced};
 use ways::Followed;
 pub use ways::{AskedWay, Callers, NoCallers};
 
@@ -59,6 +61,11 @@ impl SetName {
     /// The set asked once for each way up from the change that no test goes through.
     pub(crate) fn ways() -> SetName {
         SetName("ways".to_owned())
+    }
+
+    /// The set asked once for each trace of the change.
+    pub(crate) fn traces() -> SetName {
+        SetName("traces".to_owned())
     }
 
     /// The name that the settings keep for the question which ends every review.
@@ -103,6 +110,18 @@ enum RowBody {
     /// The reviewer's answers to them, given with its verdict.
     #[serde(rename = "review-answered")]
     ReviewAnswered { role: RoleKey, answers: Vec<OwnAnswered> },
+    /// The changed functions whose rule got stricter or whose answer is another one, by their author's word.
+    Stricter { functions: Vec<String> },
+    /// The traces of the change put to a reviewer, once per head.
+    #[serde(rename = "traces-put")]
+    TracesPut {
+        role: RoleKey,
+        #[serde(flatten)]
+        traced: Traced,
+    },
+    /// The reviewer's answers about them, given with its verdict.
+    #[serde(rename = "traces-answered")]
+    TracesAnswered { role: RoleKey, answers: Vec<TraceAnswered> },
     /// A kind of a later version.
     #[serde(other)]
     Unknown,
@@ -413,6 +432,9 @@ impl AnswerLog {
                 RowBody::Refused(_)
                 | RowBody::ReviewAsked { .. }
                 | RowBody::ReviewAnswered { .. }
+                | RowBody::Stricter { .. }
+                | RowBody::TracesPut { .. }
+                | RowBody::TracesAnswered { .. }
                 | RowBody::Unknown => {}
             }
         }
@@ -451,6 +473,7 @@ impl AnswerLog {
             later: later.cloned().collect(),
             unread: asked.unread.clone(),
             followed: asked.followed.clone(),
+            marked: self.stricter().is_some(),
         })
     }
 
@@ -463,6 +486,22 @@ impl AnswerLog {
             _ => None,
         });
         answers.flatten().map(|answer| (&answer.question, answer)).collect()
+    }
+
+    /// The functions its author named as stricter, by its newest word; none where it said nothing.
+    fn stricter(&self) -> Option<&[String]> {
+        self.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::Stricter { functions } => Some(functions.as_slice()),
+            _ => None,
+        })
+    }
+
+    /// The traces put to `session` at `sha`; none where nobody put them yet.
+    fn traced(&self, session: &str, sha: &Sha) -> Option<&Traced> {
+        self.0.iter().rev().find_map(|row| match &row.body {
+            RowBody::TracesPut { traced, .. } if row.session == session && row.sha == *sha => Some(traced),
+            _ => None,
+        })
     }
 
     /// The lines that put the change in the scopes of `set` at any head it was asked at.
@@ -498,6 +537,8 @@ struct AskedHead {
     later: Vec<QuestionName>,
     unread: Vec<String>,
     followed: Option<Followed>,
+    /// Whether the author said which functions got stricter.
+    marked: bool,
 }
 
 impl AskedHead {

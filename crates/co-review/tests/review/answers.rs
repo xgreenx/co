@@ -7,7 +7,7 @@ use co_core::{Decision, PrLinked, PrState, PullRequestRef, Sha, Subject, Verdict
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
-use co_review::answers::{AskedAt, AskedTask, GivenAnswers, NoCallers, Weighed};
+use co_review::answers::{AskedAt, AskedTask, Callers, GivenAnswers, NoCallers, Weighed};
 use co_review::findings::Findings;
 use co_review::live::{Live, Reads};
 use co_review::merge::MergeRequest;
@@ -207,6 +207,14 @@ struct Own<'e> {
     #[serde(flatten)]
     doc: Doc<'e>,
     own: &'e [OwnEntry<'e>],
+    traces: &'e [TraceEntry],
+}
+
+/// An answer about traces of the change.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct TraceEntry {
+    pub(crate) trace: Place,
+    pub(crate) cannot: &'static str,
 }
 
 /// One of them.
@@ -285,11 +293,16 @@ impl Case {
 
     /// What `co verdict` without a decision prints for `key`.
     pub(crate) fn before(&self, key: &str) -> Outcome<Option<String>> {
+        self.before_by(key, &NoCallers)
+    }
+
+    /// The same where `callers` follows the change.
+    pub(crate) fn before_by(&self, key: &str, callers: &dyn Callers) -> Outcome<Option<String>> {
         let at = AskedAt {
             task_id: &self.desk.task,
             pr: &pull(URL),
             sha: &self.head,
-            callers: &NoCallers,
+            callers,
         };
         Ok(self.desk.co(key).ask_reviewer(&self.github, at, None)?)
     }
@@ -310,9 +323,21 @@ impl Case {
     }
 
     fn own_weighed(&self, key: &str, findings: &[Found<'_>], own: &[OwnEntry<'_>]) -> Outcome<Weighed> {
+        self.traces_weighed(key, findings, own, &[])
+    }
+
+    /// The approve of `key` with answers of both kinds, weighed.
+    pub(crate) fn traces_weighed(
+        &self,
+        key: &str,
+        findings: &[Found<'_>],
+        own: &[OwnEntry<'_>],
+        traces: &[TraceEntry],
+    ) -> Outcome<Weighed> {
         let review = Own {
             doc: Doc::of("approve", findings),
             own,
+            traces,
         };
         let path = self.suite.root().join("review.json");
         std::fs::write(&path, serde_json::to_string(&review)?)?;
@@ -1033,7 +1058,7 @@ fn a_reader_of_the_change_is_put_what_its_verdict_answers() -> Outcome {
     case.link("developer", None)?;
     let read = |case: &Case, key: &str| -> Outcome<Option<String>> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
-        Ok(case.desk.co(key).ask_reader(&case.github, pr, None)?)
+        Ok(case.desk.co(key).ask_reader(&case.github, pr, &NoCallers, None)?)
     };
     let put = read(&case, "peer")?.ok_or("asked nothing")?;
     let before = case.before("peer")?.ok_or("asked nothing")?;

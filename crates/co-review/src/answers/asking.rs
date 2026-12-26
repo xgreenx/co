@@ -15,16 +15,19 @@ use indexmap::IndexSet;
 use serde::Serialize;
 
 use super::given::Says;
+use super::traces::Reached;
 use super::{
     AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, Callers, Followed, GivenAnswers, GivenGrounds,
     Grounds, Half, Judged, Judgement, NoCallers, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
+use crate::findings::Line;
 use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
 use crate::scope::InScope;
 use crate::sets::Questions;
 use crate::verdict::Judgment;
 
+mod by_trace;
 mod early;
 mod pick;
 mod reviewing;
@@ -51,6 +54,8 @@ struct HeadTexts<'a, G> {
     read: HashMap<String, Option<String>>,
     /// The base that has no index, where the change can't be followed for want of one.
     unindexed: Option<Sha>,
+    /// What the change reaches, once it is followed.
+    followed: Option<Option<Reaches>>,
 }
 
 impl<'a, G: GitHub> HeadTexts<'a, G> {
@@ -60,6 +65,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             at,
             read: HashMap::new(),
             unindexed: None,
+            followed: None,
         }
     }
 
@@ -72,16 +78,21 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(self.read.get(file).and_then(Option::as_deref))
     }
 
-    /// What the change reaches, where its author is asked about that.
-    fn reaches(&mut self, questions: &Questions) -> Option<Reaches> {
-        questions.ways()?;
-        match self.at.callers.reaches(self.at.pr, self.at.sha)? {
-            Answer::Reaches(reaches) => Some(reaches),
-            Answer::NoIndex { base } => {
-                self.unindexed = Some(base);
-                None
-            }
+    /// What the change reaches, where its author or a reviewer is asked about that.
+    fn reaches(&mut self, questions: &Questions) -> Option<&Reaches> {
+        questions.ways().or(questions.traces())?;
+        if self.followed.is_none() {
+            let reaches = match self.at.callers.reaches(self.at.pr, self.at.sha) {
+                Some(Answer::Reaches(reaches)) => Some(reaches),
+                Some(Answer::NoIndex { base }) => {
+                    self.unindexed = Some(base);
+                    None
+                }
+                None => None,
+            };
+            self.followed = Some(reaches);
         }
+        self.followed.as_ref()?.as_ref()
     }
 
     /// What the change asks at the head, with the answers of `log` that end there; `reaches` is what it reaches.
@@ -124,8 +135,8 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             .collect();
         let touched = questions.touched(&read);
         asked.points = questions.points(&read, &touched, asked.half);
-        if let Some((ways, reaches)) = questions.ways().zip(reaches) {
-            let (points, followed) = Followed::of(reaches, ways);
+        if let Some(reaches) = reaches {
+            let (points, followed) = Followed::of(reaches, questions.ways());
             asked.points.extend(points);
             asked.followed = Some(followed);
         }
@@ -204,7 +215,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let log = AnswerLog::of(self.store.as_ref(), task_id, pr)?;
         let here = log.here(sha);
         let followed = here.is_some_and(|here| here.followed.is_some());
-        let reaches = if followed { None } else { texts.reaches(questions) };
+        let reaches = if followed {
+            None
+        } else {
+            texts.reaches(questions).cloned()
+        };
         let asked = match (here, &reaches) {
             (Some(_), None) => None,
             _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
@@ -339,7 +354,12 @@ impl Company<'_, Store> {
                     mended: given.mended.as_ref().map(|named| named.of(github, at.pr)).transpose()?,
                 });
             }
-            self.log(at, RowBody::Answered { answers }, "answered")?;
+            if let Some(named) = &given.stricter {
+                self.log(at, head.stricter(named)?, "stricter")?;
+            }
+            if !answers.is_empty() {
+                self.log(at, RowBody::Answered { answers }, "answered")?;
+            }
             head = self.head(at, &[])?;
         }
         let asked = AskedOfAuthor {
@@ -363,7 +383,7 @@ impl Company<'_, Store> {
             Some(questions) => {
                 let mut weighed = self.weigh_by(github, asked, &questions)?;
                 if weighed.refused.is_none() {
-                    let owned = self.weigh_own(github, asked, &questions);
+                    let owned = self.weigh_reviewer(github, asked, &questions);
                     weighed.said.push_str(&owned.said);
                     weighed.judged.extend(owned.rows);
                     weighed.refused = owned.refused;
@@ -556,6 +576,19 @@ impl AskedHead {
     fn unread(&self) -> Unread<'_> {
         Unread(&self.unread)
     }
+
+    /// The author's word that the functions `named` got stricter; refused for one that is none of those it was shown.
+    fn stricter(&self, named: &[Line]) -> Result<RowBody, Refusal> {
+        let functions: Vec<String> = named.iter().map(Line::to_string).collect();
+        let reached = self.followed.as_ref().map_or(&[][..], |followed| &followed.reached);
+        let known = |name: &&String| reached.iter().any(|reached| reached.name == **name);
+        match functions.iter().find(|name| !known(name)) {
+            Some(unknown) => Err(Refusal::new(format!(
+                "stricter: {unknown} is no changed function that callers reach"
+            ))),
+            None => Ok(RowBody::Stricter { functions }),
+        }
+    }
 }
 
 /// What a reviewer reads of an approve that waits.
@@ -685,6 +718,9 @@ impl fmt::Display for AskedOfAuthor<'_> {
         if let Some(followed) = &self.head.followed {
             followed.fmt(f)?;
         }
+        if self.questions.traces().is_some() {
+            Unmarked(self).fmt(f)?;
+        }
         let open = self.head.questions(|standing| *standing == Standing::Open);
         let (later, open): (Vec<_>, Vec<_>) = open
             .into_iter()
@@ -760,6 +796,30 @@ impl fmt::Display for AskedOfAuthor<'_> {
             blanks.join(",\n")
         )?;
         later.fmt(f)
+    }
+}
+
+/// The changed functions that callers reach, for their author to name those that got stricter; nothing once it did.
+struct Unmarked<'a, 'h>(&'a AskedOfAuthor<'h>);
+
+impl fmt::Display for Unmarked<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unmarked(AskedOfAuthor { task_id, pr, head, .. }) = self;
+        let reached = head.followed.as_ref().map_or(&[][..], |followed| &followed.reached);
+        if head.marked || reached.is_empty() {
+            return Ok(());
+        }
+        let reached: Vec<String> = reached
+            .iter()
+            .map(|Reached { name, entries }| format!("`{name}` ({entries})"))
+            .collect();
+        writeln!(
+            f,
+            "Which of these functions refuses more than before, or answers otherwise? The reviewers follow its callers. In \
+             brackets: how many entry points lead to it.\n{}\n`co pr link {task_id} {pr} --answers -` takes \
+             {{\"stricter\": [\"<name>\"]}}, with an empty list for none of them.\n",
+            reached.join(", ")
+        )
     }
 }
 

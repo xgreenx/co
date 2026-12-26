@@ -14,7 +14,7 @@ use co_core::{
 use co_github::{Carry, GitHub, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
-use co_review::answers::{AskedAt, NoCallers, Ring};
+use co_review::answers::{AskedAt, Callers, NoCallers, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
@@ -31,6 +31,7 @@ use co_store::task::{Carries, CarryError, Task, Who};
 
 use super::{Asked, Keys, Post, Recorded};
 use crate::about::About;
+use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::{ANSWER, BodyFile, Print};
 use crate::{Checked, Command, Context};
@@ -174,11 +175,13 @@ impl VerdictArgs {
         if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
+        let followed = InClone::now(place);
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let at = AskedAt {
             task_id: self.id.as_str(),
             pr,
             sha: &head,
-            callers: &NoCallers,
+            callers,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
         // The questions stand without the words of before.

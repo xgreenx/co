@@ -3,7 +3,7 @@
 use std::env;
 use std::fmt::{self, Write as _};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -62,7 +62,12 @@ pub struct InClone {
 impl InClone {
     /// The working folder's clone; none where that is no clone of a repository.
     pub fn now(company: &Company<'_>) -> Option<InClone> {
-        let here = Here::now().ok()?;
+        InClone::at(company, &env::current_dir().ok()?)
+    }
+
+    /// The clone that holds `folder`; none where it is in no clone of a repository.
+    pub fn at(company: &Company<'_>, folder: &Path) -> Option<InClone> {
+        let here = Here::of(folder).ok()?;
         let state = company.state_dir().ok()?;
         let shelf = Shelf::of(&state, &here.repo);
         Some(InClone { here, shelf })
@@ -99,8 +104,11 @@ struct Here {
 
 impl Here {
     fn now() -> Result<Here, Refusal> {
-        let folder = env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?;
-        let git = GitDir::of(&folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
+        Here::of(&env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?)
+    }
+
+    fn of(folder: &Path) -> Result<Here, Refusal> {
+        let git = GitDir::of(folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
         let repo = git
             .origin()
             .ok_or_else(|| Refusal::new("co callers: this clone's origin is no repository of GitHub"))?;

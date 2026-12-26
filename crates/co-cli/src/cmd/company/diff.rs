@@ -8,11 +8,13 @@ use clap::Args;
 use co_core::{PullRequestRef, Refusal, Sha};
 use co_github::{GitHub, Source};
 use co_messages::queue::QueueCheck;
+use co_review::answers::{Callers, NoCallers};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::Company;
 use co_review::diff::DiffAsk;
 use co_store::store::ReadStore;
 
+use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
@@ -50,7 +52,10 @@ impl Command for DiffArgs {
         let co = place.reviewing(&github)?;
         let acting = || place.judging(place.store(&checked)?, &github);
         let source = Source::github(place.build().fetches_as());
-        ctx.out.print(self.diff(&co, acting, (&github, &source), &cwd)?)?;
+        let followed = InClone::at(place, &cwd.join(&self.clone));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
+        ctx.out
+            .print(self.diff(&co, acting, (&github, &source), callers, &cwd)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -64,6 +69,7 @@ impl DiffArgs {
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
         (github, source): (&impl GitHub, &Source),
+        callers: &dyn Callers,
         cwd: &Path,
     ) -> Result<String, Refusal> {
         let DiffArgs {
@@ -88,7 +94,7 @@ impl DiffArgs {
             Ok(None) => change,
             Err(why) => format!("what this change is for did not read: {why}\n{change}"),
         };
-        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
+        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?));
         Ok(match put {
             Ok(None) => change,
             // Whoever sees the top of a long change alone knows of them too.
