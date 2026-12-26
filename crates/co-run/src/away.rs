@@ -17,6 +17,7 @@ use std::{
 use co_core::{
     At,
     CommandRunner,
+    Refuses,
     Repo,
     Sha,
 };
@@ -164,6 +165,8 @@ pub enum Stays {
     #[error("{0}")]
     Shut(String),
 }
+
+impl Refuses for Stays {}
 
 impl Stays {
     fn here(why: impl Into<String>) -> Stays {

@@ -40,10 +40,10 @@ const BACK: SignedDuration = SignedDuration::from_hours(48);
 const TESTS: [&str; 2] = ["forge", "test"];
 
 /// The guards of a change, in the clone that holds it.
-pub(super) struct Guards<'c, 'e> {
-    pub(super) company: &'c Company<'e>,
-    pub(super) clone: &'c Path,
-    pub(super) runner: &'c dyn CommandRunner,
+pub(crate) struct Guards<'c, 'e> {
+    pub(crate) company: &'c Company<'e>,
+    pub(crate) clone: &'c Path,
+    pub(crate) runner: &'c dyn CommandRunner,
 }
 
 /// What is known of the guards of one project.
@@ -66,7 +66,7 @@ impl Tried {
 impl Guards<'_, '_> {
     /// The guards of `switched` that no test misses. The lint has looked once the runs for all of them have ended, where
     /// `whole` says that each project was read.
-    pub(super) fn linted(
+    pub(crate) fn linted(
         &self,
         change: &LintAsk,
         switched: &[Switched],
@@ -113,8 +113,7 @@ impl Guards<'_, '_> {
         let mut words = project.words();
         words.truncate(MOST);
         let (head, tree) =
-            InTurn::trees(self.runner, self.clone, &change.head, &project.files)
-                .map_err(|why| Refusal::new(why.to_string()))?;
+            InTurn::trees(self.runner, self.clone, &change.head, &project.files)?;
         let turn = InTurn {
             tree,
             option: Switched::OPTION.to_owned(),

@@ -74,15 +74,15 @@ enum Off {
 
 /// The guards of a compile, in the order of its files.
 #[derive(Debug, Default)]
-pub(super) struct Guards(Vec<Guard>);
+pub(crate) struct Guards(Vec<Guard>);
 
 /// The path and the text of each file of a compile, by the number that a place gives.
 #[derive(Default)]
-pub(super) struct Sources(BTreeMap<i64, (String, String)>);
+pub(crate) struct Sources(BTreeMap<i64, (String, String)>);
 
 impl Sources {
     /// Those of `trees`: the files of `side`, and the libraries as `project` has them on the disk.
-    pub(super) fn of(
+    pub(crate) fn of(
         project: &Project<'_>,
         trees: &BTreeMap<String, Compiled>,
         side: &Side<'_>,
@@ -115,7 +115,7 @@ pub struct Switched {
 
 impl Switched {
     /// The project in `folder` with a switch at each of `guards`; none without a guard.
-    pub(super) fn of(
+    pub(crate) fn of(
         folder: &str,
         guards: Guards,
         sources: &Sources,
@@ -168,7 +168,7 @@ impl Switched {
 
 impl Guards {
     /// Those in the files of `side`. What `trees` hold beside them are libraries, whose files can't be changed.
-    pub(super) fn of(
+    pub(crate) fn of(
         trees: &BTreeMap<String, Compiled>,
         sources: &Sources,
         side: &Side<'_>,
@@ -210,7 +210,7 @@ impl Guards {
     }
 
     /// These without those that stood `before` in the same function and words.
-    pub(super) fn since(self, before: &Guards) -> Guards {
+    pub(crate) fn since(self, before: &Guards) -> Guards {
         let mut stood: HashMap<&str, HashMap<&str, usize>> = HashMap::new();
         for Guard { file, find, .. } in &before.0 {
             let keys = stood.entry(file).or_default();
