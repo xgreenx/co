@@ -27,10 +27,12 @@ fn plan(rows: &[Line<'_>]) -> String {
     plan
 }
 
-/// Its bonds, read by the developer: each row of `task` with the other end of each.
-fn bonds(desk: &Desk, task: &TaskId, row: &str) -> Outcome<Vec<String>> {
-    let bonds = desk.co("developer").bonds_of(task)?;
-    Ok(bonds.of(row).iter().map(ToString::to_string).collect())
+impl Desk {
+    /// The bonds of `row` of `task`, as the developer reads them.
+    fn bonds(&self, task: &TaskId, row: &str) -> Outcome<Vec<String>> {
+        let bonds = self.co("developer").bonds_of(task)?;
+        Ok(bonds.of(row).iter().map(ToString::to_string).collect())
+    }
 }
 
 /// Breaks: read the end that names the other alone; or show a row that was dropped.
@@ -50,11 +52,11 @@ fn a_bond_stands_at_both_ends_though_one_row_names_it() -> Outcome {
 
     let id = desk.id();
     assert_eq!(
-        bonds(&desk, id, "Marks")?,
+        desk.bonds(id, "Marks")?,
         [format!("shares the marks with {id}/Stream")]
     );
     assert_eq!(
-        bonds(&desk, id, "Stream")?,
+        desk.bonds(id, "Stream")?,
         [format!("shares the marks with {id}/Marks")]
     );
     assert_eq!(
@@ -69,7 +71,7 @@ fn a_bond_stands_at_both_ends_though_one_row_names_it() -> Outcome {
     let text = rows("dropped");
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, &text, None))?;
-    assert_eq!(bonds(&desk, id, "Marks")?, [] as [&str; 0]);
+    assert_eq!(desk.bonds(id, "Marks")?, [] as [&str; 0]);
     Ok(())
 }
 
@@ -92,7 +94,7 @@ fn a_bond_of_another_task_stands_at_its_other_end_too() -> Outcome {
         .plan(&desk.rewrite(HandFile::Plan, &marks, None))?;
 
     assert_eq!(
-        bonds(&desk, &page, "Stream")?,
+        desk.bonds(&page, "Stream")?,
         [format!("shares the marks with {}/Marks", desk.id())]
     );
     Ok(())
@@ -115,8 +117,8 @@ fn a_bond_of_a_task_that_stays_with_its_members_is_told_there_alone() -> Outcome
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, &marks, None))?;
 
-    assert_eq!(bonds(&desk, &page, "Stream")?, [] as [&str; 0]);
-    assert_eq!(bonds(&desk, desk.id(), "Marks")?.len(), 1);
+    assert_eq!(desk.bonds(&page, "Stream")?, [] as [&str; 0]);
+    assert_eq!(desk.bonds(desk.id(), "Marks")?.len(), 1);
     Ok(())
 }
 
