@@ -12,6 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::daemon::copies::CopyUse;
 use co_cli::unwound::Unwound;
 use co_command::ghapp::Scope;
 use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
@@ -164,7 +165,7 @@ fn a_rehearsal_asks_no_gh_and_fetches_from_nowhere() {
     let repo = "acme/app".parse().expect("a repository");
     let read = daemon.github().pull_request(Some("1"), Some(&repo), lab.home.path());
     let read = read.expect_err("no gh").to_string();
-    let mirrors = daemon.mirrors("mirrors");
+    let mirrors = daemon.mirrors(CopyUse::Conflicts);
     let mirror = mirrors.of(&repo);
     let fetched = mirror.fetch(&BTreeSet::from(["main".to_owned()]), &BTreeSet::new());
 

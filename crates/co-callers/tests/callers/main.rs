@@ -464,29 +464,19 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
     assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
 }
 
-/// Break: keep both at one place, and the one that came last serves; or let a member's stand for a run's, and the daemon
-/// never fetches that.
+/// Break: answer by an index that a member made as by one of a run.
 #[test]
-fn the_index_of_a_run_goes_before_a_member_s() {
+fn an_answer_says_who_made_its_index() {
     let post = Post::new();
     let head = post.change(&[("    1;", "    4;")]);
-    let source = |shelf: &Shelf| match shelf.reaches(&post.asked(&post.base, &head), &System::default()) {
-        Ok(Answer::Reaches(reaches)) => reaches.source,
-        other => panic!("no answer: {other:?}"),
-    };
-    for run_first in [true, false] {
-        let state = tempfile::tempdir().expect("a folder");
-        let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
-        if run_first {
-            shelf.keep(&post.index).expect("kept");
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    shelf.keep(&post.index).expect("kept");
+    for (shelf, source) in [(shelf.clone(), Source::Run), (shelf.by_hand(), Source::Member)] {
+        match shelf.reaches(&post.asked(&post.base, &head), &System::default()) {
+            Ok(Answer::Reaches(reaches)) => assert_eq!(reaches.source, source),
+            other => panic!("no answer: {other:?}"),
         }
-        shelf.keep_own(&post.index).expect("kept");
-        if !run_first {
-            assert!(!shelf.holds(&post.base).expect("a look"), "no run made one");
-            assert_eq!(source(&shelf), Source::Member);
-            shelf.keep(&post.index).expect("kept");
-        }
-        assert_eq!(source(&shelf), Source::Run);
     }
 }
 
@@ -503,7 +493,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
             .keep(&post.indexed(commit, &scip()).expect("an index"))
             .expect("kept");
     }
-    let folder = state.path().join("callers/a/post");
+    let folder = state.path().join("indexes/a/post");
     let file = |commit: &Sha| {
         let path = folder.join(format!("{commit}.2.gz"));
         std::fs::File::options().write(true).open(path).expect("it is kept")
