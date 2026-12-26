@@ -741,6 +741,7 @@ fn a_started_publisher_is_detached_and_logs_to_its_file() {
 #[test]
 fn a_write_starts_a_publisher_only_while_none_is_at_work() {
     let main = Main::open();
+    Main::write(&main.store(), "{}");
     let log = main.clones.dir().join("publish.log");
     // Its log is made before the start returns.
     let store = main
@@ -748,10 +749,10 @@ fn a_write_starts_a_publisher_only_while_none_is_at_work() {
         .publishing(Spawn::new(PathBuf::from("/usr/bin/true"), log.clone()));
     let publisher = Publisher::new(&store, main.login(), main.address());
     let held = publisher.lock().expect("the lock").expect("free");
-    Main::write(&store, "{}");
+    Main::write(&store, "{\"n\": 2}");
     assert!(!log.exists(), "one is at work");
     drop(held);
-    Main::write(&store, "{\"n\": 2}");
+    Main::write(&store, "{\"n\": 3}");
     assert!(log.exists());
     assert!(publisher.lock().expect("the lock").is_some(), "the look let it go");
 }
