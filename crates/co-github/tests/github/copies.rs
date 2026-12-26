@@ -133,8 +133,8 @@ fn a_copy_tells_each_kind_of_change() {
     assert!(file("a new\nplace.txt").moved().is_some());
     assert_eq!(told("both.txt"), ("renamed", Some("moved and edited.txt"), 2, true));
     assert_eq!(told("picture.png"), ("modified", None, 0, false));
-    assert_eq!(told("run.sh"), ("changed", None, 0, false));
-    assert_eq!(told("link"), ("changed", None, 0, false));
+    assert_eq!(told("run.sh"), ("changed to 100755", None, 0, false));
+    assert_eq!(told("link"), ("changed to 120000", None, 0, false));
     assert_eq!(told("hidden.txt"), ("modified", None, 2, true));
     assert!(
         file("hidden.txt")
@@ -279,5 +279,83 @@ fn the_kept_compares_hold_so_many_bytes_at_most() {
             }
         }
         assert_eq!(long.1.load(Ordering::Relaxed), asked, "{bytes} bytes a compare");
+    }
+}
+
+/// What stands at a path: a plain file, a program or a link, each with the same content.
+#[derive(Clone, Copy, Debug)]
+enum Stands {
+    Plain,
+    Program,
+    Link,
+}
+
+impl Shelf {
+    fn stands(&self, path: &str, as_what: Stands) -> Sha {
+        let at = self.origin().join(path);
+        fs::remove_file(&at).ok();
+        match as_what {
+            Stands::Link => symlink("target", &at).expect("a link"),
+            Stands::Plain | Stands::Program => {
+                self.write(path, "target");
+                let mode = if matches!(as_what, Stands::Program) {
+                    0o755
+                } else {
+                    0o644
+                };
+                fs::set_permissions(&at, Permissions::from_mode(mode)).expect("its mode");
+            }
+        }
+        self.commit(&format!("{as_what:?}"))
+    }
+}
+
+/// A change of a file's kind calls its reviewers again. Break: name each change of kind alike, and the file that was approved
+/// as one kind and stands as another is in no step.
+#[test]
+fn a_file_approved_as_one_kind_is_read_again_as_another() {
+    use Stands::{Link, Plain, Program};
+    for [start, approved, now] in [
+        [Plain, Program, Link],
+        [Link, Plain, Program],
+        [Program, Plain, Link],
+        [Program, Link, Plain],
+    ] {
+        let shelf = Shelf::open();
+        let tip = shelf.stands("run", start);
+        shelf.origin().run(&["checkout", "-q", "-b", "feature"]);
+        let read = shelf.stands("run", approved);
+        shelf.write("beside.txt", "more\n");
+        let kept = shelf.commit("beside it");
+        let head = shelf.stands("run", now);
+        let approve = Verdict {
+            sha: Some(read),
+            base_sha: Some(tip.clone()),
+            ..verdict_of("reviewer", Decision::Approve)
+        };
+        let brought = |sha: &Sha| {
+            let mut github = FakeGitHub::cloned(&shelf.origin());
+            github.add(URL, sha.as_str(), &["run"]);
+            github.prs.get_mut(URL).expect("the request").base_sha = Some(tip.clone());
+            let cache = TempDir::new().expect("a folder");
+            let known = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+            let mut carry = Carry::new(&github, known, Carry::monotonic());
+            let step = carry
+                .step(&pull(URL), sha, &approve)
+                .expect("an answer")
+                .expect("a step");
+            (step.changed, step.new)
+        };
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        assert_eq!(
+            brought(&kept),
+            (names(&[]), names(&["beside.txt"])),
+            "{approved:?} stays"
+        );
+        assert_eq!(
+            brought(&head),
+            (names(&["run"]), names(&["beside.txt"])),
+            "{approved:?}, then {now:?}"
+        );
     }
 }

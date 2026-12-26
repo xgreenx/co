@@ -81,8 +81,8 @@ impl<'p> Patch<'p> {
 
 impl FileDiff {
     /// The file of `entry`, git's line for it, whose paths come next in `fields` and its patch next in `patches`. One whose
-    /// mode or type changes has no patch: its lines alone would hide that. An added one that is a link or a program says so
-    /// in its status, as its lines would be those of a plain file.
+    /// mode or type changes has no patch: its lines alone would hide that, and its status names the new mode. So does that of
+    /// an added one that is a link or a program, as its lines would be those of a plain file.
     fn printed<'p>(
         entry: &[u8],
         fields: &mut impl Iterator<Item = &'p [u8]>,
@@ -118,7 +118,8 @@ impl FileDiff {
         Some(FileDiff {
             filename,
             status: match (status, is) {
-                _ if !same_mode => "changed".to_owned(),
+                ("changed", mode) => format!("changed to {mode}"),
+                (_, mode) if !same_mode => format!("changed to {mode}"),
                 ("added", mode) if mode != PLAIN => format!("added as {mode}"),
                 _ => status.to_owned(),
             },
