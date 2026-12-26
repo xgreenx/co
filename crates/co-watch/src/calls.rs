@@ -212,6 +212,8 @@ impl Looked {
 #[derive(Debug, Clone)]
 struct Live {
     sha: Sha,
+    /// Whether our App or the owner opened it.
+    ours: bool,
     /// Whether it is open and no draft.
     ready: bool,
     draft: bool,
@@ -380,6 +382,8 @@ struct Round<'a> {
     draft: bool,
     /// Whether it was a draft at the last pass and is ready now, or the other way round: who has an ask of then has none.
     turned: bool,
+    /// Whether our App or the owner opened it.
+    ours: bool,
     members: &'a Members,
     rows: &'a [StaffRow],
     /// The sessions that worked on it beside its author.
@@ -444,6 +448,7 @@ impl Words {
             open,
             sha,
             draft,
+            ours,
             members,
             ..
         } = round;
@@ -458,8 +463,11 @@ impl Words {
         } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = match outside {
-            Some(login) => format!("{login}'s, from outside the company"),
-            None => format!("{}'s", members.directory.label(author)),
+            // The program names itself where it links a request of its own, and a stranger may have the same name.
+            Some(login) if !ours => {
+                format!("{login}'s, from outside the company")
+            }
+            _ => format!("{}'s", members.directory.label(author)),
         };
         let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
         if let Some(merged) = mends {
@@ -637,6 +645,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             let live = Live {
                 sha: head.sha,
+                ours: head.author.opened_by_us(),
                 ready,
                 draft: head.state == PrState::Open && head.draft,
                 files,
@@ -1231,8 +1240,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 continue;
             }
             let live = self.looked.live.get(&one.pr);
-            let Some((sha, draft)) = live.map(|live| (live.sha.clone(), live.draft))
-            else {
+            let told = live.map(|live| (live.sha.clone(), live.draft, live.ours));
+            let Some((sha, draft, ours)) = told else {
                 continue;
             };
             let rows = match &mut rows {
@@ -1244,6 +1253,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 sha: &sha,
                 draft,
                 turned: before.iter().any(|call| call.draft != draft),
+                ours,
                 members: &members,
                 rows,
                 helpers: self.helpers(one, &members.roster),
