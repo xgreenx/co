@@ -1478,6 +1478,7 @@ impl Origin {
         }
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(&path, format!("{text}{was}"))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
