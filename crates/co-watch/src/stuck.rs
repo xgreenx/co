@@ -1,6 +1,6 @@
 //! Members stuck at a question: a call that needs a person's yes, or a question to one, stands in the window of a
 //! member's session and holds its turn up until somebody answers it there. Once it stood five minutes, who runs the
-//! member's open rows and the manager hear of it, once for each question, with the known programs the call runs and no
+//! member's open rows and the manager hear of it, once for each question, with the known programs the call names and no
 //! other word of it.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,7 +13,6 @@ use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_session::call::Call;
-use co_usage::shell::Ran;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +26,7 @@ pub const LONG: SignedDuration = SignedDuration::from_mins(5);
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 /// The most programs of a call a note names.
 const MOST: usize = 5;
-/// The programs a note names. Where a line holds a list or a pattern in parentheses, a word of it stands where a program
-/// would, so any other word is left out.
+/// The programs a note names, each where it stands as a word of the call's command line. Any other word is left out.
 const KNOWN: &[&str] = &[
     "awk",
     "aws",
@@ -152,23 +150,24 @@ impl<A: Attendance, S: Staffed> Stuck<A, S> {
     }
 }
 
-/// A call as a note names it: its tool, and the [`KNOWN`] programs its command line runs.
+/// A call as a note names it: its tool, and the [`KNOWN`] programs its command line names.
 struct Named<'a>(&'a Call);
 
 impl fmt::Display for Named<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Named(Call { tool, command }) = self;
         write!(f, "a call of {tool}")?;
-        let ran = command.as_deref().map(Ran::all).unwrap_or_default();
+        let words = command.as_deref().unwrap_or_default();
+        let words = words.split(|c: char| c.is_whitespace() || ";|&()<>'\"`$/".contains(c));
         let mut named: Vec<&str> = Vec::new();
-        for program in ran.iter().map(|ran| ran.program.as_str()) {
+        for program in words {
             if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program) {
                 named.push(program);
             }
         }
         match named.is_empty() {
             true => Ok(()),
-            false => write!(f, " that runs `{}`", named.join("`, `")),
+            false => write!(f, " that names `{}`", named.join("`, `")),
         }
     }
 }

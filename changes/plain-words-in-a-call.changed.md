@@ -1,0 +1,1 @@
+- **Notes and hints look for plain words in a command.** Words count where they stand on a line, quoted or not. A file counts as written when Claude's own tool wrote it. In `triggers.toml` the kinds `command` and `hidden_exit` are gone: write a `call` pattern. The cost of a review comes from the verdict that was recorded.
