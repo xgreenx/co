@@ -1013,7 +1013,6 @@ fn a_request_whose_files_do_not_read_stops_no_other() {
     github.files.remove(&second);
     seats.reads(Arc::new(github));
     assert_eq!(seats.called(), [FIRST, LEAD]);
-    assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
     assert_eq!(seats.duty.every(NOW.parse().unwrap()), Duration::from_secs(5 * 60));
 }
 

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
@@ -334,8 +334,10 @@ fn a_pr_pushed_since_its_approve_is_not_told() {
 #[test]
 fn a_pr_whose_carry_github_does_not_tell_is_told_at_a_later_turn() {
     let mut merges = Merges::approved();
+    merges.github().failing.insert(Batch::Tips);
     merges.github().parents_fail = true;
     assert_eq!(merges.told(DUE), vec![]);
+    merges.github().failing.clear();
     merges.github().parents_fail = false;
     assert_eq!(merges.told(DUE).len(), 1);
 }

@@ -783,8 +783,9 @@ impl<'a> Carry<'a> {
     fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
         let repo = &pr.repo;
         if self.known.parents(repo, merge).is_none() && self.expected.contains(pr) {
-            // One question for all of the expected PRs tells the parents of their heads too.
-            self.base(pr)?;
+            // One question for all of the expected PRs keeps the parents of their heads too. What it does not tell is asked
+            // for below, and a failure stands for whoever needs the base.
+            drop(self.base(pr));
         }
         let parents = self.parents(repo, merge)?;
         let [head, merged] = parents.as_slice() else {
