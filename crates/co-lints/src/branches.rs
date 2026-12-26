@@ -1,6 +1,9 @@
 //! Three branches or more on one value: a table or a `switch` shows all its cases at one look.
 
-use std::collections::HashMap;
+use std::{
+    cmp::Reverse,
+    collections::HashMap,
+};
 
 use tree_sitter::Node;
 
@@ -151,24 +154,29 @@ impl<'t> Script<'t> {
         chains
     }
 
-    /// The chains that this file holds and `before` did not. One that has grown is new.
+    /// The chains that this file holds and `before` did not. One that has grown is new, and one that lost a branch is not.
     fn new_chains(&self, before: Option<&Script<'_>>) -> Vec<Find> {
-        let mut stood: HashMap<(&str, usize), usize> = HashMap::new();
+        let mut stood: HashMap<&str, Vec<usize>> = HashMap::new();
         for chain in before.iter().flat_map(|before| before.chains()) {
-            *stood.entry((chain.on, chain.branches)).or_default() += 1;
+            stood.entry(chain.on).or_default().push(chain.branches);
         }
-        let mut finds = Vec::new();
-        for Chain { on, branches, line } in self.chains() {
-            match stood.get_mut(&(on, branches)).filter(|left| **left > 0) {
-                Some(left) => *left -= 1,
-                None => finds.push(Find {
-                    line,
-                    key: format!("{on}:{branches}"),
-                    says: format!("{branches} branches on `{}`", Find::short(on)),
-                }),
-            }
-        }
-        finds
+        let mut chains = self.chains();
+        // The longest first: a shorter one must not take the place of one that stood as it is.
+        chains.sort_by_key(|chain| Reverse(chain.branches));
+        chains.retain(|chain| {
+            let stood = stood.entry(chain.on).or_default();
+            let same = stood
+                .iter()
+                .position(|branches| *branches >= chain.branches);
+            same.map(|at| stood.swap_remove(at)).is_none()
+        });
+        chains.sort_by_key(|chain| chain.line);
+        let find = |Chain { on, branches, line }| Find {
+            line,
+            key: format!("{on}:{branches}"),
+            says: format!("{branches} branches on `{}`", Find::short(on)),
+        };
+        chains.into_iter().map(find).collect()
     }
 
     /// The chains that the change of `file` adds, or why the file does not read.

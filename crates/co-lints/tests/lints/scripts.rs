@@ -118,6 +118,16 @@ fn a_chain_that_stood_is_not_asked_about_until_it_grows() {
     assert_eq!(chains(Some(three), &four), ["1 4 branches on `k`"]);
 }
 
+/// Breaks: ask about a chain that lost a branch; or let a new short one stand for the long one that stood.
+#[test]
+fn a_chain_that_lost_a_branch_is_not_asked_about() {
+    let three = "if (k === 1) go(1);\nif (k === 2) go(2);\nif (k === 3) go(3);";
+    let four = format!("{three}\nif (k === 4) go(4);");
+    assert_eq!(chains(Some(&four), three), Vec::<String>::new());
+    let both = format!("{three}\nstart();\n{four}");
+    assert_eq!(chains(Some(&four), &both), ["1 3 branches on `k`"]);
+}
+
 /// Break: leave the parser's own stack to the text, or drop the whole file for one mistake in it.
 #[test]
 fn a_text_that_nests_deep_ends_nothing_and_a_broken_one_gives_the_rest() {
