@@ -822,6 +822,9 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
+    /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<At>,
 }
 
 impl Verdict {

@@ -71,10 +71,7 @@ use co_store::{
     Waits,
     order::Subtask,
     raised::TellsQuestions as _,
-    roster::{
-        Hold,
-        Roster,
-    },
+    roster::Hold,
     settings::Settings,
     steps::RowSteps,
     store::{
@@ -82,6 +79,7 @@ use co_store::{
         StoreError,
     },
     task::{
+        Helped,
         Task,
         Tasks as _,
     },
@@ -102,7 +100,10 @@ use crate::{
         OpenRequests,
         Told as Kept,
     },
-    taken::Taken,
+    taken::{
+        Rests,
+        Taken,
+    },
 };
 
 mod last;
@@ -301,7 +302,7 @@ impl OpenRow<'_> {
         &self,
         times: &Times,
         plan: &[Row],
-        roster: &Roster,
+        rests: Rests<'_>,
         now: Timestamp,
     ) -> Option<TimeUsed> {
         let taken = Taken::of(self.task, self.row.id())?;
@@ -314,7 +315,7 @@ impl OpenRow<'_> {
         let merges: Option<Vec<Timestamp>> = merges.collect();
         let last = merges.and_then(|merges| merges.into_iter().max());
         let until = last.map_or(now, |last| last.max(since));
-        let clock = taken.clock(self.row, roster, Vec::new(), until);
+        let clock = taken.clock(self.row, rests, Vec::new(), until);
         let since_merge = last.map(|last| now.duration_since(last).into());
         let parts = TimeParts::of(&clock, since_merge);
         Some(TimeUsed {
@@ -529,9 +530,18 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             None
         });
         let now = self.clock.now();
+        let takes = rows
+            .iter()
+            .filter_map(|one| one.task.row_takes.get(one.row.id()));
+        let first = takes.map(|take| Timestamp::from(take.at)).min();
+        let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
         let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
+            let rests = Rests {
+                roster,
+                helped: &helped,
+            };
             let used = |one: &OpenRow| {
-                one.time(times.as_ref()?, waits.rows(&one.task.id), roster, now)
+                one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
             };
             rows.iter().map(used).collect()
         })?;

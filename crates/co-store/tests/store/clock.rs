@@ -10,6 +10,7 @@ use co_store::task::{
     Beside,
     Clock,
     Ended,
+    Helped,
     Task,
 };
 use jiff::{
@@ -204,11 +205,57 @@ fn the_waits_of_runs_count_once_and_behind_the_reviews() -> Outcome {
         &(at("10:00")?..at("11:07")?),
         &Beside {
             turns,
-            held: Vec::new(),
+            ..Beside::default()
         },
     );
 
     assert_eq!(clock.minutes(), [28, 20, 19, 0]);
+    Ok(())
+}
+
+/// Ada reviews a request of another task twice, and Bob does it once. Breaks: count her time on it as work on her own row;
+/// take the review of another member for hers; or let a call that she answered hours later take all of those.
+#[test]
+fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
+    let own = task([takes("10:00")])?;
+    let read = |clock: &str, who: &str, taken: Option<&str>| {
+        let verdict = judges(clock, who, "developer", "approve", "a");
+        let taken = taken.map(|at| format!(r#","taken":"2026-12-17T{at}:00+00:00"}}"#));
+        let end = taken.unwrap_or_else(|| "}".to_owned());
+        format!("{}{end}", verdict.trim_end_matches('}'))
+    };
+    let other = task([
+        read("09:55", "ada", Some("09:50")),
+        read("10:20", "ada", Some("10:10")),
+        read("10:30", "bob", Some("10:22")),
+        read("10:35", "ada", None),
+        read("14:00", "ada", Some("11:00")),
+    ])?;
+
+    let helped = Helped::of([&own, &other], at("10:00")?);
+    let beside = Beside {
+        helped: helped.beside(&own, "Oven"),
+        ..Beside::default()
+    };
+    let clock = own.clock("Oven", &(at("10:00")?..at("15:00")?), &beside);
+
+    assert_eq!(clock.minutes(), [260, 0, 0, 40]);
+    assert_eq!(clock.used().as_mins(), 260);
+    Ok(())
+}
+
+/// Ada reviews for another while her own request waits for its reviews, then for its merge. Break: let her review stand before
+/// those waits, which then look shorter than they were.
+#[test]
+fn a_review_for_another_rests_the_work_and_leaves_the_waits() -> Outcome {
+    let beside = Beside {
+        helped: vec![at("10:15")?..at("10:25")?, at("10:55")?..at("11:05")?],
+        ..Beside::default()
+    };
+
+    let clock = task(rounds())?.clock("Oven", &(at("10:00")?..at("11:07")?), &beside);
+
+    assert_eq!(clock.minutes(), [35, 20, 7, 5]);
     Ok(())
 }
 

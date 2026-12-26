@@ -283,3 +283,14 @@ fn a_changes_on_a_merged_pr_asks_for_no_push() {
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
     assert_eq!(desk.inbox("developer"), Vec::<String>::new());
 }
+
+/// Break: record the verdict without it, and the own rows of whoever reviewed run on.
+#[test]
+fn a_verdict_keeps_since_when_its_writer_had_the_review() {
+    let desk = Desk::new();
+    desk.judge("peer", &["changes", "--note", "a race"]);
+    let task = desk.case.folder.store().load(&desk.case.task).expect("it");
+    let given = task.verdicts().next_back().expect("a verdict").body;
+    let taken = given.taken.map(|at| at.to_string());
+    assert_eq!(taken.as_deref(), Some(READ_SINCE));
+}

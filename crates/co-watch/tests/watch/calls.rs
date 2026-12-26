@@ -13,6 +13,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Body,
     Build,
     Config,
@@ -95,6 +96,7 @@ use co_watch::{
         Calls,
         HearRoute,
         Looked,
+        ReadingRoute,
         SeatTakes,
         TakeRoute,
     },
@@ -357,6 +359,11 @@ impl Seats {
         let taken =
             Answer::<TakeRoute>::answer(&self.takes(), &asking(member), url.map(pull));
         taken.map_err(|refusal| refusal.to_string())
+    }
+
+    /// Since when `member` has the review.
+    fn reading(&self, member: &str) -> Option<At> {
+        Answer::<ReadingRoute>::answer(&self.takes(), &asking(member), pull(URL)).unwrap()
     }
 
     /// What `member` hears as its turn ends.
@@ -768,7 +775,12 @@ fn the_first_take_gets_the_seat() {
     let nothing = "no review waits that you can take: you hear of the next one";
     assert_eq!(seats.take(ARCHITECT, None).unwrap_err(), nothing);
     assert_eq!(seats.take(AUTHOR, None).unwrap_err(), nothing);
+    assert_eq!(seats.reading(FIRST), None, "nobody has it");
     let ask = seats.take(FIRST, Some(URL)).unwrap();
+    let since = seats.duty.board.seats(&pull(URL)).unwrap().seats;
+    let since = since.iter().find(|seat| seat.name.is_some()).unwrap().since;
+    assert_eq!(seats.reading(FIRST), Some(since));
+    assert_eq!(seats.reading(SECOND), None, "it is another's");
     assert!(
         ask.contains("waits for your review, as developer")
             && ask.contains("co verdict T-0001"),

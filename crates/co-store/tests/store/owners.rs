@@ -125,6 +125,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         beside: None,
         lifts: BTreeMap::new(),
         back: Vec::new(),
+        taken: None,
     }
 }
 
