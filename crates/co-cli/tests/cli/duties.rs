@@ -190,8 +190,11 @@ mod sandboxed {
 
     /// Whether `program` with `args` passes in the sandbox of a rehearsal whose home is `home`.
     fn passes(home: &Path, program: &str, args: &[&str]) -> bool {
+        let owner = home.parent().expect("whose home it lies in");
         let set = [
             format!("HOME={}", home.display()),
+            format!("OWNER={}", owner.display()),
+            format!("CHECKOUT={}", home.display()),
             format!("PROGRAM={program}"),
             format!("MEMBER={program}"),
             "GIT=/usr/bin/git".to_owned(),
@@ -206,10 +209,12 @@ mod sandboxed {
         call.status().expect("a sandbox").success()
     }
 
-    /// Breaks: leave out one of the profile's four `deny` lines.
+    /// Breaks: leave out one of the profile's five `deny` lines.
     #[test]
     fn a_program_in_the_sandbox_reaches_nothing_outside_its_home() {
-        let (home, outside) = (TempDir::new().expect("a home"), TempDir::new().expect("a folder"));
+        let owner = TempDir::new().expect("a home");
+        let below = || TempDir::new_in(owner.path()).expect("a folder");
+        let (home, outside) = (below(), below());
         let real = |folder: &TempDir| folder.path().canonicalize().expect("its path");
         let (home, outside) = (real(&home), real(&outside));
         let file = |folder: &Path| folder.join("file").display().to_string();
@@ -219,13 +224,18 @@ mod sandboxed {
         let pid = other.id().to_string();
 
         let wrote = [home.as_path(), &outside].map(|folder| passes(&home, "/usr/bin/touch", &[&file(folder)]));
+        for folder in [home.as_path(), &outside] {
+            fs::write(file(folder), "x").expect("a file");
+        }
+        let read = [home.as_path(), &outside].map(|folder| passes(&home, "/bin/cat", &[&file(folder)]));
+        let listed = passes(&home, "/bin/ls", &[&outside.display().to_string()]);
         let connected = passes(&home, "/usr/bin/nc", &["-z", "127.0.0.1", &port]);
         let signalled = passes(&home, "/bin/kill", &["-0", &pid]);
         let started = passes(&home, "/usr/bin/env", &["/bin/echo"]);
         other.kill().expect("its end");
         other.wait().expect("its end");
 
-        assert_eq!(wrote, [true, false]);
+        assert_eq!((wrote, read, listed), ([true, false], [true, false], false));
         assert_eq!((connected, signalled, started), (false, false, false));
     }
 

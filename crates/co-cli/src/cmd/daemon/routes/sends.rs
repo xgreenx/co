@@ -61,6 +61,7 @@ impl Common<'_> {
         let managers = Arc::new(Managers::of(&sending, home, &state));
         let co = env::current_exe().map_err(|e| Refusal::new(format!("the program of co: {e}")))?;
         let rehearsals = Rehearsals {
+            github: self.github.clone(),
             co,
             main: self.daemon.main.clone(),
             builds: home.work().join(BUILDS),

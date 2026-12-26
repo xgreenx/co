@@ -237,9 +237,10 @@ pub trait Rehearses {
 }
 
 impl Rehearses for CompanyDaemon {
+    /// It waits for GitHub's word on the program too.
     fn rehearse(&self, asked: &Rehearse) -> Result<(), Refusal> {
         let socket = Socket::of(&StoreId::of(&self.tasks)?, StoreKind::Company)?;
-        Ok(ask::<RehearseRoute>(&socket, asked, ANSWER)?)
+        Ok(ask::<RehearseRoute>(&socket, asked, CALL)?)
     }
 }
 
@@ -330,6 +331,8 @@ struct Copy {
     git: PathBuf,
     /// The folder of the programs that git starts.
     core: PathBuf,
+    /// The home of whoever rehearses, none of which the sandbox reads but the copy.
+    owner: PathBuf,
     /// The copy's store, by which its daemon names its own folder.
     id: StoreId,
     /// The signals that end the rehearsal, so that none of its processes outlives it.
@@ -360,6 +363,7 @@ impl Copy {
         let copy = Copy {
             git: core.join("git").canonicalize().map_err(at)?,
             core,
+            owner: company.home.path().canonicalize().map_err(at)?,
             id: StoreId::of(&store)?,
             folder,
             unwound,
@@ -478,6 +482,8 @@ impl Copy {
     fn sandboxed(&self, program: &Path) -> Vec<String> {
         let set = [
             ("HOME", self.home().path().to_owned()),
+            ("OWNER", self.owner.clone()),
+            ("CHECKOUT", self.checkout()),
             ("PROGRAM", self.program()),
             ("MEMBER", self.member()),
             ("GIT", self.git.clone()),

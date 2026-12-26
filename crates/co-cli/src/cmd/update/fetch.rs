@@ -26,7 +26,7 @@ const FETCH: Duration = Duration::from_secs(10 * 60);
 /// The most bytes a program has.
 const LARGEST: u64 = 500_000_000;
 /// The workflow file that builds the program of each release.
-const WORKFLOW: &str = ".github/workflows/release.yml";
+pub(crate) const WORKFLOW: &str = ".github/workflows/release.yml";
 
 /// The pin's table that names a release.
 const TABLE: &str = "[package.metadata.co]";

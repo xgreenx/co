@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use co_core::{Env, IfThere as _, Refusal, Replace as _, Sha};
+use co_core::{Env, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha};
 use co_github::{Commit, GitHub};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -59,7 +59,7 @@ impl Proofs<'_> {
         }
         let changed = self
             .main
-            .git(&["diff", "--name-only", &format!("{head}^"), head.as_str()])?;
+            .git(&["diff", "--name-only", &format!("{ORIGIN_MAIN}...{head}")])?;
         if let Some(other) = changed.lines().find(|path| ![PIN, LOCKED].contains(path)) {
             return Err(Refusal::new(format!(
                 "{head} changes {other}, which is no part of the pin"

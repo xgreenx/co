@@ -3985,7 +3985,7 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
 
 /// The daemon starts the rehearsal of a version that lies tried, by the program that it finds from the commit. Breaks: start
 /// one beside another of the same version; keep one that did not start for one under way; take a commit that was never
-/// tried.
+/// tried; start a program without a signed record.
 #[test]
 fn the_daemon_rehearses_a_version_that_lies_tried_once_at_a_time() {
     let versions = Versions::open("");
@@ -3996,6 +3996,7 @@ fn the_daemon_rehearses_a_version_that_lies_tried_once_at_a_time() {
     fs::write(&co, format!("#!/bin/sh\necho \"$@\" > '{}'\n", says.display())).expect("a program");
     fs::set_permissions(&co, Permissions::from_mode(0o755)).expect("its mode");
     let by = |co: &Path| Rehearsals {
+        github: Arc::new(versions.world().0),
         co: co.to_owned(),
         main: versions.checkout.root.clone(),
         builds: work.join("co-update"),
@@ -4022,9 +4023,12 @@ fn the_daemon_rehearses_a_version_that_lies_tried_once_at_a_time() {
 
     let untried = Rehearse {
         commit: "a".repeat(40).parse().expect("a commit"),
-        ..asked
+        ..asked.clone()
     };
     by(&co).serve(untried).expect_err("it was never tried");
+    fs::write(&program, "another").expect("a program in its place");
+    let another = by(&co).serve(asked).expect_err("no record of it").to_string();
+    assert!(another.contains("no record"), "{another}");
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.
@@ -4274,7 +4278,7 @@ fn a_version_says_how_long_its_changes_waited() {
 }
 
 /// What the daemon reads again right before it merges a version. Breaks: leave out the trial's record, the files, or the
-/// program of the pinned checksum.
+/// program of the pinned checksum; look at the files of the last commit alone.
 #[test]
 fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone() {
     let mut versions = Versions::open("");
@@ -4282,7 +4286,7 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
     let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
     versions.merges(&head).expect("it passed");
 
-    let made = |tree: &str| {
+    let made = |tree: &str, parent: &str| {
         let commit = [
             "-c",
             "user.name=t",
@@ -4293,20 +4297,23 @@ fn the_daemon_merges_the_commit_that_passed_its_trial_and_changes_the_pin_alone(
             "-m",
             "more",
         ];
-        let made = versions
-            .checkout
-            .git(&[&commit[..], &["-p", &format!("{head}^")]].concat());
+        let made = versions.checkout.git(&[&commit[..], &["-p", parent]].concat());
         made.trim().to_owned()
     };
-    let same = made(&format!("{head}^{{tree}}"));
+    let before = format!("{head}^");
+    let same = made(&format!("{head}^{{tree}}"), &before);
     let untried = versions.merges(&same).expect_err("another commit").to_string();
     assert_eq!(untried, format!("no trial of this machine passed {same}"));
 
     let blob = versions.checkout.git(&["hash-object", "-w", "build/version.toml"]);
     let more = format!("100644,{},more.txt", blob.trim());
-    versions.checkout.git(&["read-tree", &head]);
-    versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
-    let wider = made(versions.checkout.git(&["write-tree"]).trim());
+    let with_more = |of: &str| {
+        versions.checkout.git(&["read-tree", of]);
+        versions.checkout.git(&["update-index", "--add", "--cacheinfo", &more]);
+        versions.checkout.git(&["write-tree"]).trim().to_owned()
+    };
+    // The file came with the commit before the last, which changes the pin alone.
+    let wider = made(&with_more(&head), &made(&with_more(&before), &before));
     versions.checkout.git(&["read-tree", "HEAD"]);
     let own = versions
         .checkout
