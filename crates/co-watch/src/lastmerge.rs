@@ -28,8 +28,8 @@ use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
-use crate::leadlast::TaskNews;
 use crate::program::Program;
 
 /// How the question to a row's owner begins; its row and task follow, then ` is merged`.
@@ -267,7 +267,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
     type Error = PassError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(TaskNews::of(&self.sends.room))))
+        Ok(Some(Box::new(CountNews::of_the_store(&self.sends.room))))
     }
 
     fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {

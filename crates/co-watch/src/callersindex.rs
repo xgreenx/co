@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::mem;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -68,7 +68,7 @@ impl Reviewed for OpenRequests {
 
 /// What tells the duty of a run of the workflow that ended.
 pub struct IndexNews {
-    bell: SyncSender<()>,
+    bell: Bell,
     /// The repositories of those runs.
     of: Arc<Mutex<BTreeSet<Repo>>>,
     pushed: Arc<Mutex<BTreeSet<(Repo, String)>>>,
@@ -77,7 +77,7 @@ pub struct IndexNews {
 /// Where the duty hears it.
 #[derive(Clone)]
 pub struct IndexHeard {
-    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    rung: BellNews,
     /// The repositories whose runs ended since the last look, and those at which that look failed.
     of: Arc<Mutex<BTreeSet<Repo>>>,
     /// The branches pushed to since the last look.
@@ -87,11 +87,10 @@ pub struct IndexHeard {
 impl IndexNews {
     /// What hears, and what the duty takes from it.
     pub fn of() -> (IndexNews, IndexHeard) {
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let (of, pushed) = (Arc::new(Mutex::default()), Arc::new(Mutex::default()));
         let heard = IndexHeard {
-            bell: Arc::new(Mutex::new(Some(rung))),
+            rung,
             of: Arc::clone(&of),
             pushed: Arc::clone(&pushed),
         };
@@ -103,8 +102,7 @@ impl Hears for IndexNews {
     fn hear(&self, event: &GitHubEvent) {
         if event.kind == Kind::WorkflowRun && !event.going && event.workflow.as_deref() == Some(WORKFLOW) {
             self.of.lock().whole().insert(event.repo.clone());
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
         // The next look is soon enough.
         if let (Kind::Push, Some(branch)) = (event.kind, &event.branch) {
@@ -190,8 +188,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     type Error = CallersIndexError;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.heard.rung.taken())
     }
 
     /// It looks at the repositories whose runs ended, and at all of them once in [`EVERY`]. One index that does not come

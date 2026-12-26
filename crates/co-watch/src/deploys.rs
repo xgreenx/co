@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::io;
 use std::mem;
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,6 +25,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -97,14 +97,14 @@ pub struct RunNews {
     workflows: BTreeMap<Repo, BTreeSet<String>>,
     underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
 
 /// What [`RunNews`] heard and the duty has not taken yet.
 #[derive(Clone)]
 pub struct Heard {
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
-    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    rung: BellNews,
 }
 
 impl RunNews {
@@ -112,8 +112,7 @@ impl RunNews {
     /// takes from it.
     pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let mut workflows: BTreeMap<Repo, BTreeSet<String>> = BTreeMap::new();
         for row in rows {
             workflows
@@ -127,10 +126,7 @@ impl RunNews {
             started: Arc::clone(&started),
             bell,
         };
-        let heard = Heard {
-            started,
-            bell: Arc::new(Mutex::new(Some(rung))),
-        };
+        let heard = Heard { started, rung };
         (news, heard)
     }
 }
@@ -151,8 +147,7 @@ impl Hears for RunNews {
             _ => false,
         };
         if ours {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
     }
 }
@@ -171,13 +166,7 @@ impl Starts for RunNews {
             started.entry(run.clone()).or_insert_with(|| member.clone());
         }
         drop(started);
-        let _ = self.bell.try_send(());
-    }
-}
-
-impl News for Receiver<()> {
-    fn wait(&mut self) -> io::Result<()> {
-        self.recv().map_err(io::Error::other)
+        self.bell.ring();
     }
 }
 
@@ -437,10 +426,8 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
         self.underway.starts_unseen().then(|| now + STEPS)
     }
 
-    /// The first call takes the bell.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.heard.rung.taken())
     }
 
     /// A workflow whose runs do not read keeps its record for the next pass.
