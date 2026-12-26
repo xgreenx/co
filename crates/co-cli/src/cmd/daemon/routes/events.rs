@@ -193,7 +193,6 @@ impl Common<'_> {
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
-        let hosted = queue.clone();
         let runs = RecentRuns::of(
             Arc::new(LastChecks(checks)),
             queue.map(|queue| Arc::new(queue) as Arc<dyn RunQueue>),
@@ -230,7 +229,7 @@ impl Common<'_> {
             self.crowd.line.clone(),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
-        hears.extend(hosted.map(|runs| Arc::new(runs) as Arc<dyn Hears>));
+        hears.extend(self.hosted.clone().map(|runs| runs as Arc<dyn Hears>));
         let approves = route.approves();
         let arrivals = Arrivals {
             route,

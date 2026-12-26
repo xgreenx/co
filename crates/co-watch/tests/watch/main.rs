@@ -29,6 +29,7 @@ mod githubcalls;
 mod gripes;
 mod headchecks;
 mod hook;
+mod hostedends;
 mod judge;
 mod kernel;
 mod lastmerge;
