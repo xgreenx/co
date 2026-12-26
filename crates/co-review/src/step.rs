@@ -14,6 +14,10 @@ use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
 
 use crate::company::{Company, CompanyError};
 
+/// What the note of a step begins with that co takes because the task's events already decided it.
+const AUTO: &str = "auto:";
+/// What the closing note of a task begins with whose work merged before its steps caught up.
+const FINISHED: &str = "finished:";
 /// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
 pub const STOPPED: &str = "stopped:";
 
@@ -69,13 +73,11 @@ impl Company<'_> {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER])?;
             let here = task.step();
-            let replaces_auto =
-                task.route_note.starts_with(StepTaken::AUTO) && matches!(here, Step::Execution | Step::Knowledge);
+            let replaces_auto = task.route_note.starts_with(AUTO) && matches!(here, Step::Execution | Step::Knowledge);
             if here != Step::Triage && !replaces_auto {
-                let auto = StepTaken::AUTO;
                 return Err(Refusal::new(format!(
                     "{task_id} is at {here}; the route is written at triage (co step {task_id} triage), or replaces \
-                     co's own `{auto}` route before learning."
+                     co's own `{AUTO}` route before learning."
                 ))
                 .into());
             }
@@ -113,8 +115,7 @@ impl Company<'_> {
             if !task.open() {
                 return Err(Refusal::new(format!("{task_id} is at done; the next step is none, not {step}.")).into());
             }
-            let closing_early =
-                step == Step::Done && (note.starts_with(STOPPED) || note.starts_with(StepTaken::FINISHED));
+            let closing_early = step == Step::Done && (note.starts_with(STOPPED) || note.starts_with(FINISHED));
             let ahead = task.ahead();
             if !closing_early && ahead != Some(step) {
                 if task.route.is_none() && task.step() == Step::Triage {
@@ -242,7 +243,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let taken = |step: Step, why: &str| {
             let step = StepTaken {
                 step: step.name().to_owned(),
-                note: format!("{} {why}", StepTaken::AUTO),
+                note: format!("{AUTO} {why}"),
             };
             Some(Body::from(step))
         };
@@ -262,7 +263,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     route: route.name,
                     answers: route.answers,
                     agree: route.agree,
-                    note: format!("{} {linked}", StepTaken::AUTO),
+                    note: format!("{AUTO} {linked}"),
                 };
                 Some(routed.into())
             }

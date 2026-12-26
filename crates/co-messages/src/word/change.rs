@@ -9,7 +9,7 @@ use co_core::{
 };
 use co_github::NoCarry;
 use co_ledger::decisions::RowName;
-use co_store::order::{Base, OrderError, Orders, Put, PutError, Stamp, Subtask};
+use co_store::order::{Base, OrderError, Orders, Put, PutError, Stamp, Subtask, Work};
 use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
@@ -48,6 +48,8 @@ pub enum Applied {
         task: Box<Task>,
         /// The row, as the plan has it then; none where it closed since the word.
         row: Option<Box<Row>>,
+        /// The open rows that wait for one that the word cancelled.
+        waiting: Vec<Subtask>,
     },
     /// An order of the work.
     Order,
@@ -412,9 +414,39 @@ impl Changes<'_> {
         })?;
         let task = Box::new(task);
         Ok(match thing {
-            Thing::Row(_) | Thing::Cancel(_) => Applied::Row { task, row },
+            Thing::Cancel(name) if undone.is_none() => Applied::Row {
+                task,
+                row,
+                waiting: self.waiting(id, name)?,
+            },
+            Thing::Row(_) | Thing::Cancel(_) => Applied::Row {
+                task,
+                row,
+                waiting: Vec::new(),
+            },
             Thing::Orbit | Thing::Free | Thing::Pause => Applied::Task(task),
         })
+    }
+
+    /// The open rows of all tasks that wait for `row` of `task`.
+    fn waiting(&self, task: &TaskId, row: &RowName) -> Result<Vec<Subtask>, NotChanged> {
+        let Work(open) = Work::of(&**self.store.reading())?;
+        let (task, row) = (task.to_string(), row.to_string());
+        let mut waiting = Vec::new();
+        for (of, rows) in &open {
+            let Ok(id) = of.id.parse::<TaskId>() else { continue };
+            let names = |one: &&Row| one.needs.iter().any(|need| need.row(&of.id) == Some((&task, &row)));
+            waiting.extend(
+                rows.iter()
+                    .filter(|one| one.unfinished())
+                    .filter(names)
+                    .map(|one| Subtask {
+                        task: id.clone(),
+                        row: one.id().to_owned(),
+                    }),
+            );
+        }
+        Ok(waiting)
     }
 
     /// Drops `row` in the plan of `task`, or gives it the state again that it had before the cancel that `cancelled` takes

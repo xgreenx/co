@@ -352,6 +352,7 @@ impl Reader {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::RowCancelled(_)
+            | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
             | Body::KeptBack(_)
