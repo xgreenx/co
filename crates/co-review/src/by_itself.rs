@@ -283,10 +283,11 @@ impl Leaves {
         Ok(leaves)
     }
 
-    /// What `files` finds faulty in the merge that `request` makes.
-    fn faulty(files: &impl HeadFiles, request: &MergeRequest) -> Result<Option<Leaves>, Refusal> {
+    /// What `files` leaves of the merge that `request` makes, where its pass may be the `only` check of it.
+    fn files(files: &impl HeadFiles, request: &MergeRequest, only: bool) -> Result<Option<Leaves>, Refusal> {
         Ok(match files.lets(request)? {
             Files::Pass(_) => None,
+            Files::Elsewhere => only.then_some(Leaves::Unchecked),
             Files::Faulty(why) => Some(Leaves::Faulty(why)),
         })
     }
@@ -444,7 +445,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let (judged, act) = self.judged(github, mains, &request, &state)?;
         leaves.extend(judged);
         if leaves.is_empty() {
-            leaves.extend(Leaves::faulty(files, &request)?);
+            leaves.extend(Leaves::files(files, &request, self.only_settings(pr, &state))?);
         }
         let subject = pr.into();
         let thread = task.thread(&subject);
@@ -494,7 +495,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reverts: None,
         };
         leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
-        leaves.extend(Leaves::faulty(by.files, &request)?);
+        leaves.extend(Leaves::files(by.files, &request, self.only_settings(pr, &state))?);
         Ok(Found::short(None, leaves))
     }
 
@@ -514,6 +515,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         self.unstopped_since(github, &Self::request(line, act.head().clone()))
             .map(drop)
+    }
+
+    /// Whether the settings check is the only check of `pr`, which stands as `state` has it: GitHub requires none, and the
+    /// settings take this one for its repository.
+    fn only_settings(&self, pr: &PullRequestRef, state: &State) -> bool {
+        state.standing.ci.required.is_empty() && self.config.approvals.merge.takes_settings_check(&pr.repo)
     }
 
     /// The merge at `sha` that `line` asks for.
@@ -575,7 +582,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             leaves.push(Leaves::Running);
         }
-        if ci.required.is_empty() || matches!(ci.required_checks(), RequiredChecks::Absent(_)) {
+        let only_settings = self.only_settings(pr, state);
+        if !only_settings && (ci.required.is_empty() || matches!(ci.required_checks(), RequiredChecks::Absent(_))) {
             leaves.push(Leaves::Unchecked);
         }
         if ci.cross {
@@ -585,7 +593,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
-        leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
+        let red = Leaves::red(github, &pr.repo, mains, spared)?.into_iter();
+        // Where no job tests a request, none tests the branch.
+        leaves.extend(red.filter(|why| !(only_settings && matches!(why, Leaves::Unwatched(_)))));
         let listing = self.store.as_ref().tasks()?;
         let tags = listing.task_of(&pr.into()).and_then(|task| task.tags.get(pr));
         let tags = tags.map(Vec::as_slice).unwrap_or_default();

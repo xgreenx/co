@@ -1304,7 +1304,7 @@ impl Origin {
 
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
-    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Option<String>, String>, Box<dyn Error>> {
+    fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
@@ -1322,8 +1322,8 @@ impl Origin {
             reverts: None,
         };
         Ok(match check.lets(&request) {
-            Ok(Files::Pass(told)) => Ok(told),
             Ok(Files::Faulty(faults)) => Err(faults),
+            Ok(lets) => Ok(lets),
             Err(why) => Err(why.to_string()),
         })
     }
@@ -1346,7 +1346,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
     let brief = "build/templates/brief/developer.md";
     assert_eq!(
         origin.lets(COMPANY, &Origin::git(origin.sample.0.path(), &["rev-parse", "main"])?,)?,
-        Ok(None)
+        Ok(Files::Pass(None))
     );
 
     let stale = origin.commit("main~0", brief, STALE.0)?;
@@ -1354,7 +1354,10 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         .lets(COMPANY, &stale)?
         .expect_err("a stale command stops the merge");
     assert!(refused.contains(STALE.1), "{refused}");
-    assert_eq!(origin.lets("https://github.com/lin/other/pull/2", &stale)?, Ok(None));
+    assert_eq!(
+        origin.lets("https://github.com/lin/other/pull/2", &stale)?,
+        Ok(Files::Elsewhere)
+    );
 
     let faulty = origin.commit("main", brief, STALE.0)?;
     let behind = origin.commit(&faulty, "docs/org.md", "A line.\n")?;
@@ -1364,7 +1367,7 @@ fn a_merge_into_the_company_checks_what_it_makes() -> Outcome {
         origin.sample.0.path(),
         &["commit", "--quiet", "--all", "--message", "mended"],
     )?;
-    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(None));
+    assert_eq!(origin.lets(COMPANY, &behind)?, Ok(Files::Pass(None)));
 
     let theirs = origin.commit("main", "docs/org.md", "Main's line.\n")?;
     let ours = origin.commit(&format!("{theirs}~1"), "docs/org.md", "The head's line.\n")?;
@@ -1386,7 +1389,7 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     origin.commit("main", "build/company.toml", "= a line toml doesn't read\n")?;
     let clean = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let told = origin.lets(COMPANY, &clean)?.map_err(|why| format!("refused: {why}"))?;
-    assert!(told.is_some_and(|told| told.contains(STALE.1)));
+    assert!(matches!(told, Files::Pass(Some(told)) if told.contains(STALE.1)));
 
     let added = origin.commit("main~0", "build/templates/card/stop.md", "Then `co order --al`.\n")?;
     let refused = origin.lets(COMPANY, &added)?.expect_err("a new fault stops the merge");

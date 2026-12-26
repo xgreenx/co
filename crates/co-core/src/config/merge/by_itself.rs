@@ -15,6 +15,9 @@ use crate::subject::Repo;
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelfMerges {
     repos: Vec<Repo>,
+    /// Those of `repos` in which the settings check of the merge stands for a check on GitHub, where GitHub requires none.
+    #[serde(default)]
+    settings_check: Vec<Repo>,
     /// The importances of routing.toml that a person merges.
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
@@ -69,8 +72,18 @@ pub enum ByHand {
 }
 
 impl SelfMerges {
-    /// The path rules of its importances, from `routing`. An error for an importance that is not there.
+    /// The path rules of its importances, from `routing`. An error for an importance that is not there, and for a
+    /// repository of `settings_check` that merges nothing by itself.
     fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
+        let idle = self.settings_check.iter().filter(|repo| !self.repos.contains(repo));
+        let idle: Vec<String> = idle.map(ToString::to_string).collect();
+        if !idle.is_empty() {
+            return Err(ConfigError::Unknown {
+                what: "[gate.merge.self] settings_check repository",
+                named: idle,
+                known: self.repos.iter().map(ToString::to_string).collect(),
+            });
+        }
         let unknown = self
             .by_hand
             .iter()
@@ -134,6 +147,12 @@ impl MergeTable {
     /// The repositories whose complete merge lines may merge by themselves.
     pub fn by_itself(&self) -> &[Repo] {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
+    }
+
+    /// Whether the settings check of a merge into `repo` stands for a check on GitHub, where GitHub requires none.
+    pub fn takes_settings_check(&self, repo: &Repo) -> bool {
+        let table = self.by_itself.as_ref();
+        table.is_some_and(|table| table.settings_check.contains(repo))
     }
 
     /// How long after its line, and after the last verdict on it, a request merges by itself at the earliest.

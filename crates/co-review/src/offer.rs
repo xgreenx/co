@@ -95,6 +95,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let told = match files.lets(&request) {
             Ok(Files::Pass(told)) => told,
+            Ok(Files::Elsewhere) => None,
             Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
             Err(error) => {
                 tracing::warn!(%error, %pr, "co_review::offer: the files of its merge are not checked");

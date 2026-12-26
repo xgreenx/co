@@ -844,6 +844,10 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
     assert_eq!(config.approvals.merge.wait_by_itself(), SignedDuration::ZERO);
     let waits = with(&format!("{table}wait = \"5m\"\n")).expect("the table loads");
     assert_eq!(waits.approvals.merge.wait_by_itself(), SignedDuration::from_mins(5));
+    assert!(!config.approvals.merge.takes_settings_check(&app));
+    let settings = with(&format!("{table}settings_check = [\"acme/app\"]\n")).expect("the table loads");
+    assert!(settings.approvals.merge.takes_settings_check(&app));
+    assert!(!settings.approvals.merge.takes_settings_check(&site));
     assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
     assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
     assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
@@ -879,6 +883,10 @@ fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
         ),
         (table.replace("\"gate\"", "\"gates\""), "gates"),
         (format!("{table}by_hands = []\n"), "unknown field"),
+        (
+            format!("{table}settings_check = [\"acme/site\"]\n"),
+            "[gate.merge.self] settings_check repository",
+        ),
     ] {
         let refused = with(&wrong).expect_err(why).to_string();
         assert!(refused.contains(why), "{refused}");
