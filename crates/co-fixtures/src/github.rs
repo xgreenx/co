@@ -94,6 +94,8 @@ pub type Meanwhile = Box<dyn FnOnce() + Send>;
 pub struct FakeGitHub {
     /// Each PR by its link.
     pub prs: BTreeMap<String, PullRequest>,
+    /// The branches a ruleset or a protection guards.
+    pub guarded: BTreeSet<String>,
     /// Each PR's changed paths by its link.
     pub files: BTreeMap<String, Vec<String>>,
     /// The old path of each renamed path, as a PR's own file list gives it.
@@ -1103,6 +1105,11 @@ impl GitHub for FakeGitHub {
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {
         self.called("repo_default_branch", 1);
         Ok(TRUNK.into())
+    }
+
+    fn guarded(&self, _repo: &RepoName, branch: &str) -> Result<bool> {
+        self.called("guarded", 1);
+        Ok(self.guarded.contains(branch))
     }
 
     fn open_pr(&self, repo: &RepoName, branch: &str) -> Result<Option<PullRequestRef>> {

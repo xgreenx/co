@@ -14,6 +14,7 @@ mod leave;
 mod link;
 mod merge;
 mod plan;
+mod push;
 mod resolve;
 mod route;
 mod seat;
@@ -72,6 +73,7 @@ pub use leave::LeaveArgs;
 pub use link::LinkArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
+pub use push::PushArgs;
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
@@ -147,6 +149,7 @@ handed! {
         State(StateArgs),
         Halves(HalvesArgs),
         Merge(MergeArgs),
+        Push(PushArgs),
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),

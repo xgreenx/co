@@ -290,6 +290,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "pr halves",
     "pr join",
     "pr merge",
+    "pr push",
     "pr state",
     "pr take",
     "prs",

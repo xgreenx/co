@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{At, DecisionId, PullRequestRef, Refusal, Repo};
+use co_core::{At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, Sha};
 use co_ledger::Projects;
 use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
 use co_store::log::LogRow as _;
@@ -239,6 +239,44 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 pr: pr.clone(),
                 links,
             }),
+            false => Err(refused("it holds for something else".to_owned()).into()),
+        }
+    }
+
+    /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its
+    /// repository, a project that has it, or the company. One for a single act counts where its words name `sha`.
+    pub(crate) fn yes_to_push(
+        &self,
+        id: DecisionId,
+        task: &str,
+        push: &PushRef,
+        sha: &Sha,
+    ) -> Result<(), CompanyError> {
+        let refused = |why: String| Refusal::new(format!("{push} is not pushed by {id}: {why}."));
+        let store = self.store.as_ref();
+        let ledger = Ledger::of(store)?;
+        let decision = ledger
+            .recorded(id)
+            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let commit = sha.to_string();
+        let names = [&decision.words, &decision.settles]
+            .iter()
+            .any(|text| text.contains(&commit));
+        match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
+            Hold::Holds => {}
+            Hold::Over(Over::Used) if names => {}
+            Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
+            Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
+        }
+        let reached = match decision.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task: of, .. }) => of.as_str() == task,
+            Some(Level::Repository(repo)) => *repo == push.repo,
+            Some(Level::Project(name)) => Projects::of(self.build)?.of_repo(&push.repo).any(|of| of == name),
+            Some(Level::Company) => true,
+            None => false,
+        };
+        match reached {
+            true => Ok(()),
             false => Err(refused("it holds for something else".to_owned()).into()),
         }
     }

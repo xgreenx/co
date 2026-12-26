@@ -36,8 +36,8 @@ use crate::github::pull_request::{
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
-    self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
-    Repository, Review, Runs, Side, Standing, Written,
+    self, Ahead, Approval, Branch, BranchRule, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue,
+    MergeBase, Pull, Pulled, Repository, Review, Runs, Side, Standing, Written,
 };
 use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
@@ -467,6 +467,22 @@ impl GitHub for Gh {
             .of(repo)
             .rest::<Repository>(&format!("repos/{repo}"))?
             .default_branch)
+    }
+
+    fn guarded(&self, repo: &Repo, branch: &str) -> Result<bool> {
+        let api = self.api.of(repo);
+        let named = UrlWord(branch);
+        if !api
+            .rest::<Vec<BranchRule>>(&format!("repos/{repo}/rules/branches/{named}"))?
+            .is_empty()
+        {
+            return Ok(true);
+        }
+        match api.rest::<Branch>(&format!("repos/{repo}/branches/{named}")) {
+            Ok(branch) => Ok(branch.protected),
+            Err(error) if error.refused(|status| status == 404) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn open_pr(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {

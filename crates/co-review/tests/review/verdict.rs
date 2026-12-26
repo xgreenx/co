@@ -1168,6 +1168,46 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
     Ok(())
 }
 
+/// A manager pushes a commit once its author and a security auditor approved it there and no reviewer's last verdict at
+/// it asks for changes; its author never does.
+///
+/// Break: let the push go without the auditor's approve, past a changes, by its author, or by a decision nobody
+/// recorded.
+#[test]
+fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Outcome {
+    let bench = Bench::seated(&[])?;
+    let text = format!("push:{REPO}@t9");
+    let on = subject(&text);
+    let Subject::Push(push) = &on else { panic!("{on:?}") };
+    let judged = |key: &str, decision: Decision| {
+        bench.co(key).verdict(&Judgment {
+            subject: &on,
+            decision: Some(decision),
+            note: "read",
+            ..bench.ask()
+        })
+    };
+    let pushable = |key: &str| bench.co(key).pushable(push, &AT_HEAD, None);
+    judged("developer", Decision::Approve)?;
+    let unaudited = pushable("manager").refused();
+    assert!(
+        unaudited.contains(&format!("approves {} of {text} first", *AT_HEAD)),
+        "{unaudited}"
+    );
+    judged("security-auditor", Decision::Changes)?;
+    let changes = pushable("manager").refused();
+    assert!(changes.contains("asks for changes"), "{changes}");
+    judged("security-auditor", Decision::Approve)?;
+    assert_eq!(pushable("manager")?, "local_developer");
+    assert!(pushable("developer").refused().starts_with("this belongs to"));
+    let unrecorded = bench
+        .co("manager")
+        .pushable(push, &AT_HEAD, Some("P-9999".parse()?))
+        .refused();
+    assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
+    Ok(())
+}
+
 // NoPass, LiveHead and VerdictWithMessage: a plain review, at the live head, with its message.
 
 #[test]
