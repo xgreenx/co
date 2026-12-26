@@ -35,6 +35,8 @@ use co_watch::lints::{
     NoClone,
 };
 
+/// Settings that let the empty file start which stands for a compiler, by its sha256.
+const SOLC: &str = "[solc]\n\"0.8.33\" = [\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"]\n";
 const FORGE: &str = r#"{"src":".","remappings":[],"solc":"0.8.33","evm_version":null}"#;
 /// What solc prints of a file `End.sol` whose one function, on its second line, ends the contract.
 const ENDS: &str = r#"{"sources":{"End.sol":{"id":0,"ast":{"nodeType":"SourceUnit","nodes":[{"nodeType":"ContractDefinition","id":1,"name":"End","src":"0:9:0","abstract":false,"contractKind":"contract","linearizedBaseContracts":[1],"nodes":[{"nodeType":"FunctionDefinition","id":2,"name":"end","src":"0:9:0","kind":"function","visibility":"external","parameters":{"parameters":[]},"body":{"statements":[{"nodeType":"ExpressionStatement","expression":{"nodeType":"FunctionCall","src":"4:5:0","kind":"functionCall","arguments":[],"expression":{"nodeType":"Identifier","name":"selfdestruct","typeDescriptions":{"typeIdentifier":"t_function_selfdestruct_nonpayable$_t_address_payable_$returns$__$"}}}}]}}]}]}}}}"#;
@@ -103,6 +105,7 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
 
     let settings = |text: &str| {
         let build = tempfile::tempdir().expect("a folder");
+        let text = format!("{text}{SOLC}");
         fs::write(build.path().join("lints.toml"), text).expect("the settings");
         LintRules::of(&Build::at(build.path())).expect("they read")
     };
@@ -167,7 +170,7 @@ fn no_compiler_starts_on_what_others_wrote_before_the_default_branch_holds_it() 
     let main = commit(clone, "foundry.toml", "\n");
     of_ours(clone, &main);
     let build = tempfile::tempdir().expect("a folder");
-    fs::write(build.path().join("lints.toml"), "").expect("the settings");
+    fs::write(build.path().join("lints.toml"), SOLC).expect("the settings");
     let rules = LintRules::of(&Build::at(build.path())).expect("they read");
     // Why nothing was read; none where it was.
     let unread = |base: &Sha, head: &Sha| {

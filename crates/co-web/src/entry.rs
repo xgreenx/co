@@ -21,16 +21,20 @@ use co_core::{
     Deadline as _,
     Env,
     Way,
+    daemon::Route as _,
 };
+use co_page::gripes::GripesRoute;
 use co_shown::{
     ProxyHeaders,
     Site,
 };
 
-use crate::served::PageSocket;
+use crate::{
+    served::PageSocket,
+    server::ANSWERS,
+};
 
 const STRANGER: &str = "a-stranger";
-const DATA: &str = "/answers/page.tasks";
 const IN: u16 = 200;
 const REFUSED: u16 = 403;
 /// How long a whole answer may take.
@@ -44,7 +48,7 @@ const MOST: usize = 64;
 struct Entry {
     who: &'static str,
     wanted: u16,
-    path: &'static str,
+    path: String,
     headers: Vec<(String, String)>,
 }
 
@@ -55,9 +59,14 @@ impl Entry {
         Entry {
             who,
             wanted,
-            path: "/",
+            path: "/".to_owned(),
             headers: headers.iter().map(owned).collect(),
         }
+    }
+
+    /// Where some of the owner's data lies.
+    fn data_path() -> String {
+        format!("{ANSWERS}{}", GripesRoute::NAME)
     }
 
     /// Itself with what it got.
@@ -87,7 +96,7 @@ impl Entry {
     fn over_the_internet(host: &str, site: &Site, proxy: &ProxyHeaders) -> [Entry; 3] {
         let (asked, outside) = ((&*proxy.asked, host), (&*proxy.outside, "?1"));
         let data = |who, headers: &[(&str, &str)]| Entry {
-            path: DATA,
+            path: Entry::data_path(),
             ..Entry::of(who, REFUSED, headers)
         };
         [
@@ -111,7 +120,7 @@ impl Entry {
         [
             Entry::of("the owner", IN, &[asked, login]),
             Entry {
-                path: DATA,
+                path: Entry::data_path(),
                 ..Entry::of(
                     "the owner's data, for a browser not let in",
                     REFUSED,
@@ -212,7 +221,7 @@ impl PageSocket {
         let mut stream = UnixStream::connect(&self.0)?;
         let until = Instant::now() + DEADLINE;
         stream.set_write_timeout(Some(DEADLINE))?;
-        let (path, headers) = (entry.path, entry.lines());
+        let (path, headers) = (&entry.path, entry.lines());
         write!(
             stream,
             "GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n"
@@ -260,7 +269,7 @@ impl PageAddress<'_> {
 
     /// The status that `entry` gets.
     fn status(&self, entry: &Entry) -> Result<u16, String> {
-        let url = self.site.host.origin() + entry.path;
+        let url = self.site.host.origin() + &entry.path;
         let seconds = DEADLINE.as_secs().to_string();
         // `-q` first, or curl reads the account's own settings.
         let curl = [

@@ -82,7 +82,7 @@ const BODY_MAX: usize = 4 * 1024;
 /// with it, and the fields around them.
 const PRESS_MAX: usize = 4 * LONGEST + MOST * 1024 + BODY_MAX;
 /// Where the daemon's routes stand among the paths.
-const ANSWERS: &str = "/answers/";
+pub(crate) const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 /// How long an answer may take to write, over a slow phone too.

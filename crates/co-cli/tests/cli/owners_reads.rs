@@ -81,14 +81,22 @@ impl Identify for Nobody {
 struct Alike;
 
 impl TellsCompares for Alike {
-    fn compare(&self, _: &Repo, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
-        Ok(Compare {
+    fn compare(
+        &self,
+        _: &Repo,
+        (base, _): (&Sha, &Sha),
+    ) -> Result<Arc<Compare>, GitHubError> {
+        Ok(Arc::new(Compare {
             files: Vec::new(),
             merge_base: base.to_string(),
-        })
+        }))
     }
 
-    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+    fn listed(
+        &self,
+        repo: &Repo,
+        pair: (&Sha, &Sha),
+    ) -> Result<Arc<Compare>, GitHubError> {
         self.compare(repo, pair)
     }
 
