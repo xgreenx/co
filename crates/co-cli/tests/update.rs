@@ -27,6 +27,7 @@ use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
 use co_cli::cmd::update::trial::{Passed, Tries};
+use co_cli::cmd::update::turn::Turn;
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -4787,6 +4788,22 @@ fn a_second_call_says_which_version_is_under_way() {
 
         assert_eq!(second, "`co version 0.3.0` is under way");
         first.join().expect("the first one").expect("a request");
+    });
+}
+
+/// Nothing would start it again soon. Break: refuse it there as beside another version.
+#[test]
+fn a_version_waits_until_the_main_checkout_has_moved() {
+    let versions = Versions::open("");
+    let folder = versions.checkout._folder.path().join("co-update/versions");
+    let moves = Turn::of_a_move(&folder).expect("the folder").expect("its turn");
+    thread::scope(|scope| {
+        let version = scope.spawn(|| versions.go("0.3.0").map_err(|e| e.to_string()));
+        // Long enough to be refused in; one that starts later finds the move over.
+        thread::sleep(Duration::from_millis(300));
+        assert!(!version.is_finished(), "it ended beside the move");
+        drop(moves);
+        version.join().expect("the version").expect("a request");
     });
 }
 
