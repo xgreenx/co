@@ -410,7 +410,7 @@ fn github_says_where_a_branch_stands_and_the_copy_what_it_holds() {
     assert_eq!(calls.len(), 6, "one question each: where the branch stands");
     for call in calls {
         let named = format!("ref={branch}");
-        assert!(call.iter().any(|word| *word == named), "{call:?}");
+        assert!(call.contains(&named), "{call:?}");
         assert!(!call.iter().any(|word| word.contains("text")), "{call:?}");
     }
 }
