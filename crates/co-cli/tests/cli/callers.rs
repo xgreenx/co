@@ -204,7 +204,7 @@ fn the_command_for_the_rest_starts_where_this_one_did() -> Outcome {
     let main = r#"{"name":"main","at":{"file":"src/main.rs","line":1},"first":1,"last":1,"is_type":false,"test":false,
         "entry":["command","go"],"tested":true,"callers":[]}"#;
     let index = format!(
-        r#"{{"commit":"{}","items":[{main}],"traits":[],"test_modules":[]}}"#,
+        r#"{{"commit":"{}","items":[{main}],"traits":[],"used":[],"test_modules":[]}}"#,
         world.base
     );
     let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
