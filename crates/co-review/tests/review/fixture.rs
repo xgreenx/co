@@ -22,6 +22,7 @@ use co_review::company::{Company, CompanyError};
 use co_review::holds::{Holds, TellsStages};
 use co_review::plan::{HandFile, Rewrite};
 use co_review::split::SplitAnswer;
+use co_review::wanted::Wanted;
 use co_store::log::LogRow as _;
 use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
@@ -108,6 +109,13 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<Vec<(QuestionId, Answer)>>,
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
 );
+
+/// `wanted` by a member that has another row in work: the mend of what it broke.
+pub(crate) fn also(wanted: impl Into<Wanted>) -> Wanted {
+    let mut wanted = wanted.into();
+    wanted.said.mend = Some("the bell".to_owned());
+    wanted
+}
 
 /// How far the rows are, as a test sets it.
 #[derive(Default)]

@@ -20,7 +20,7 @@ use co_store::page::Page;
 use co_store::task::{Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 
-use crate::fixture::{Desk, Outcome, Refused, approve};
+use crate::fixture::{Desk, Outcome, Refused, also, approve};
 
 /// The pull request that a row of these tests leaves.
 const ONE: &str = pr!(21);
@@ -565,7 +565,7 @@ fn hard() -> Outcome<Desk> {
         "| A. one | free (developer) | | open |",
         "| B. two | dev-row | | open |",
     ])?;
-    desk.co("dev-row").take(desk.id(), "A")?;
+    desk.co("dev-row").take(desk.id(), also("A"))?;
     desk.linked_by("dev-row", ONE)?;
     desk.write_as(
         "dev-row",
@@ -756,7 +756,7 @@ fn co_counts_what_the_runs_of_every_row_waited_on_one_gripe() -> Outcome {
     let rows = ["A. one", "B. two", "C. three"].map(|row| format!("| {row} | dev-row | | open |"));
     let desk = desk(&rows.each_ref().map(String::as_str))?;
     for row in ["A", "B", "C"] {
-        desk.co("dev-row").take(desk.id(), row)?;
+        desk.co("dev-row").take(desk.id(), also(row))?;
     }
     let page = [Proof::Link("https://example.org/run/7".into())];
     let end = |row: &str| {
@@ -823,7 +823,7 @@ impl TellsRuns for Asked {
 fn a_row_counts_no_run_of_the_row_before_and_stores_no_credential() -> Outcome {
     let desk = desk(&["| A. one | dev-row | | open |", "| B. two | dev-row | | open |"])?;
     desk.co("dev-row").take(desk.id(), "A")?;
-    desk.co("dev-row").take(desk.id(), "B")?;
+    desk.co("dev-row").take(desk.id(), also("B"))?;
     let desk = desk.later();
     let runs = Asked {
         command: format!("cargo test --token ghp_{}", "a1B2".repeat(9)),

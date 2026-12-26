@@ -412,6 +412,9 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
         )
     };
     let write = |text: &str| desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None));
+    let spec =
+        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    fs::write(desk.path("spec.md"), spec)?;
     let cart = ("Cart", "Buy", "dev-9 (took; was free (developer))");
     fs::write(desk.path("plan.md"), plan(&[cart]))?;
 

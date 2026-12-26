@@ -14,7 +14,7 @@ use co_store::roster::Roster;
 use co_store::task::Tasks as _;
 use co_store::{Next, Stood};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, also};
 
 /// A row of a plan: its id, its owner, its points and its state.
 type Line<'a> = (&'a str, &'a str, &'a str, &'a str);
@@ -206,7 +206,7 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
     ];
     for (what, rows, asked) in cases {
         let desk = spread(rows)?;
-        let took = desk.co("dev-a").take(desk.id(), "B");
+        let took = desk.co("dev-a").take(desk.id(), also("B"));
         if asked.is_empty() {
             assert_eq!(took?.row.id(), "B", "{what}");
             continue;
@@ -216,7 +216,7 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
         let flags: String = asked.iter().map(|flag| format!(" --{flag} \"<why>\"")).collect();
         assert_eq!(
             command,
-            format!("Run: `co take {} B{flags}`", desk.task),
+            format!("Run: `co take {} B{flags} --mend 'the bell'`", desk.task),
             "{what}: {said}"
         );
     }
@@ -232,7 +232,7 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
     let task = &desk.task;
     let refused = desk
         .co("dev-a")
-        .take(desk.id(), "B")
+        .take(desk.id(), also("B"))
         .err()
         .ok_or("B was given")?
         .to_string();
@@ -242,15 +242,15 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
 
     let half = desk
         .co("dev-a")
-        .take(desk.id(), wanted(&["B"], None, Some("it's the oven")));
+        .take(desk.id(), also(wanted(&["B"], None, Some("it's the oven"))));
     let half = half.err().ok_or("B was given")?.to_string();
-    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\"`");
+    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\" --mend 'the bell'`");
     assert_eq!(half.lines().last(), Some(command.as_str()));
 
-    let empty = desk.co("dev-a").take(desk.id(), wanted(&["B"], None, Some(" ")));
+    let empty = desk.co("dev-a").take(desk.id(), also(wanted(&["B"], None, Some(" "))));
     assert!(empty.err().ok_or("an empty reason")?.to_string().contains("say why"));
 
-    let mut answered = wanted(&["B"], Some("not asked"), Some("both are the oven"));
+    let mut answered = also(wanted(&["B"], Some("not asked"), Some("both are the oven")));
     answered.said.whole = Some("one mould".to_owned());
     desk.co("dev-a").take(desk.id(), answered)?;
     let events = desk.store().events(task)?;
@@ -261,6 +261,7 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
     let said = TakeSaid {
         because: Some("both are the oven".to_owned()),
         whole: Some("one mould".to_owned()),
+        mend: Some("the bell".to_owned()),
         ..TakeSaid::default()
     };
     assert_eq!(kept, Some(said));
@@ -360,7 +361,7 @@ fn a_row_whose_id_another_shares_goes_beside_none() -> Outcome {
     let desk = spread(&[
         ("A", FREE, "a.rs", "1"),
         ("B", FREE, "a.rs", "1"),
-        ("B", OWN, "b.rs", "1"),
+        ("B", "dev-b (took; was free (developer))", "b.rs", "1"),
         ("C", FREE, "c.rs", "1"),
     ])?;
     let roster = Roster::of(desk.store())?;
@@ -391,15 +392,18 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
     };
     assert!(gone.reason().starts_with("row A of"), "{gone}");
 
-    let asked = desk.co("dev-a").take(desk.id(), wanted(&["A", "D"], None, None));
+    let asked = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "D"], None, None)));
     let asked = asked.err().ok_or("D was given")?.to_string();
     assert!(asked.contains("\nLeft out: row A of"), "{asked}");
     assert!(
-        asked.ends_with(&format!("`co take {} D --because \"<why>\"`", desk.task)),
+        asked.ends_with(&format!(
+            "`co take {} D --because \"<why>\" --mend 'the bell'`",
+            desk.task
+        )),
         "{asked}"
     );
 
-    let again = desk.co("dev-a").take(desk.id(), wanted(&["A", "Z"], None, None));
+    let again = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "Z"], None, None)));
     assert!(again.err().ok_or("no row Z")?.to_string().contains("0 rows named 'Z'"));
     Ok(())
 }

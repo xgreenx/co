@@ -10,7 +10,7 @@ use co_fixtures::{account, name, pr};
 use co_review::plan::HandFile;
 use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused, member};
+use crate::fixture::{Desk, Outcome, Refused, also, member};
 
 /// An unassigned member leaves the task by name and by its joined conversation. Break: drop the append, and the
 /// architect still holds its role.
@@ -210,7 +210,7 @@ fn taken() -> Outcome<Desk> {
 fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
     let desk = taken()?;
     desk.co("dev-9").take(desk.id(), "A")?;
-    desk.co("dev-9").take(desk.id(), "B")?;
+    desk.co("dev-9").take(desk.id(), also("B"))?;
     let done = desk.file("plan.md").replace(
         concat!(
             "| B. the docs | dev-9 (took; was free (developer)) | ",

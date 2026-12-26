@@ -125,8 +125,8 @@ impl<'m> Idle<'m> {
         })
     }
 
-    /// Whether an offer of `row` reaches `member`.
-    pub fn hears(&self, member: &Member, row: &Row) -> bool {
+    /// Whether an offer reaches `member`.
+    pub fn hears(&self, member: &Member) -> bool {
         let running = |session: CompanySession| !self.cuts.cut(&session);
         let fits = self
             .in_work
@@ -200,7 +200,7 @@ impl Round<'_> {
         let key = (member.session.clone(), (one.task.id.clone(), one.row.id().to_owned()));
         let heard = self.given.contains(&key) || one.heard.contains(&member.session);
         let full = self.heard.get(&member.session).is_some_and(|rows| *rows >= AT_ONCE);
-        !heard && !full && self.idle.hears(member, one.row)
+        !heard && !full && self.idle.hears(member)
     }
 }
 

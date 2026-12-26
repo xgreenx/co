@@ -214,11 +214,6 @@ pub struct Rewrite<'a> {
 }
 
 impl Rewrite<'_> {
-    /// Whether it can give a member a row.
-    pub(crate) fn hands(&self) -> bool {
-        self.file == HandFile::Plan
-    }
-
     /// Why the text is no hand file, read before the file it replaces: empty, or a plan with a row whose cells differ
     /// from its header's or an owner table that reads as text.
     pub fn refusal(&self) -> Option<Refusal> {

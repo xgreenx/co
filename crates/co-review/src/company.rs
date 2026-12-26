@@ -406,7 +406,7 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        let known = rewrite.hands().then(|| self.known_now()).transpose()?;
+        let known = self.known_for(rewrite)?;
         let planned = store.write(|write| self.written(write, rewrite, known));
         planned.map_err(|error| self.counted(error))
     }

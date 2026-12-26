@@ -16,7 +16,7 @@ use crate::allowance::InWork;
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 use crate::last_row::Board;
-use crate::plan::Rewrite;
+use crate::plan::{HandFile, Rewrite};
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.
 pub(crate) struct Known {
@@ -123,6 +123,18 @@ impl Company<'_> {
             questions: self.questions_of(&self.store.tasks()?.tasks)?,
             stages: self.stages.stages(),
         })
+    }
+
+    /// [`Company::known_now`] for `rewrite`, where it gives a member a row; nothing else of a plan needs the daemon.
+    pub(crate) fn known_for(&self, rewrite: &Rewrite<'_>) -> Result<Option<Known>, CompanyError> {
+        if rewrite.file != HandFile::Plan {
+            return Ok(None);
+        }
+        let held = self.store.text(rewrite.task_id.as_str(), TaskFile::Plan)?;
+        let roster = self.staff()?;
+        let names = roster.members().iter().map(|member| &member.name).collect();
+        let hands = !rewrite.handed(&held, &names).is_empty();
+        hands.then(|| self.known_now()).transpose()
     }
 
     /// Why `rewrite` is not written over the plan as `write` holds it: it gives a row to a member with a piece in work.

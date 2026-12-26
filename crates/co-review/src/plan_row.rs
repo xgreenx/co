@@ -60,27 +60,27 @@ impl Company<'_> {
         split: SplitAnswer<'_>,
     ) -> Result<Planned, CompanyError> {
         let store = self.store;
-        let known = self.known_now()?;
         let steps = row.steps.map(|steps| RowList {
             row: row.row.to_owned(),
             steps: steps.clone(),
         });
+        fn over<'t>(task: &'t TaskId, text: &'t str, split: SplitAnswer<'t>, steps: &'t [RowList]) -> Rewrite<'t> {
+            Rewrite {
+                task_id: task,
+                file: HandFile::Plan,
+                text,
+                base: None,
+                same: &[],
+                split,
+                steps,
+            }
+        }
+        let steps = steps.as_slice();
+        let text = row.over(&store.text(task.as_str(), HandFile::Plan.file())?)?;
+        let known = self.known_for(&over(task, &text, split, steps))?;
         let planned = store.write(|write| {
             let held = write.text(task.as_str(), HandFile::Plan.file())?;
-            let text = row.over(&held)?;
-            self.written(
-                write,
-                &Rewrite {
-                    task_id: task,
-                    file: HandFile::Plan,
-                    text: &text,
-                    base: None,
-                    same: &[],
-                    split,
-                    steps: steps.as_slice(),
-                },
-                Some(known),
-            )
+            self.written(write, &over(task, &row.over(&held)?, split, steps), known)
         });
         planned.map_err(|error| self.counted(error))
     }
