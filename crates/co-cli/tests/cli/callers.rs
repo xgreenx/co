@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 use co_callers::{Answer, Index, Shelf, TraceShelf, Traces};
@@ -66,19 +67,23 @@ impl World {
         Done::of(command.output()?)
     }
 
+    /// The daemon's folder.
+    fn state(&self) -> Outcome<PathBuf> {
+        let id = StoreId::of(&self.folder.path().join("tasks"))?;
+        Ok(Home::at(self.folder.path()).state_dir(&id))
+    }
+
     /// Keeps an index with `items` of the base, as the daemon does.
     fn indexed(&self, items: &str) -> Outcome {
-        let tasks = self.folder.path().join("tasks");
-        let state = Home::at(self.folder.path()).state_dir(&StoreId::of(&tasks)?);
         let index = format!(
             r#"{{"commit":"{}","items":[{items}],"traits":[],"test_modules":[]}}"#,
             self.base
         );
-        Ok(Shelf::of(&state, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?)
+        Ok(Shelf::of(&self.state()?, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?)
     }
 }
 
-/// Break: keep an index by hand where another session reads it.
+/// Breaks: keep an index by hand where another session reads it, or in the daemon's folder, which a lock closes.
 #[test]
 fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     let world = World::new()?;
@@ -97,6 +102,8 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
     fs::write(world.folder.path().join("empty.scip"), "")?;
     let kept = world.co(&["keep", "../empty.scip", &world.base])?;
     assert_eq!(kept.code, Some(0), "{kept}");
+
+    assert!(!world.state()?.exists(), "nothing is written in the daemon's folder");
 
     let answered = world.co(&["of"])?;
     let short = &world.base[..7];
@@ -205,8 +212,7 @@ fn every_trace_is_printed_on_its_own_line() -> Outcome {
         items.join(","),
         calls.join(",")
     );
-    let state = Home::at(world.folder.path()).state_dir(&StoreId::of(&world.folder.path().join("tasks"))?);
-    TraceShelf::of(&state, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
+    TraceShelf::of(&world.state()?, &pr.parse()?).keep(&Traces::read(text.as_bytes())?)?;
     let few = world.co(&["traces", pr])?;
     let shortest = "The traces of its commit @HEAD@, the last one that has them.\nfresh, src/main.rs:3: 12 traces\n  the shortest from 1 of 1 entry points:\n  command `go`: main, src/main.rs:20 > ";
     let shortest = shortest.replace("@HEAD@", &head[..7]);
