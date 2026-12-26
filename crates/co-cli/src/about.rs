@@ -86,8 +86,8 @@ impl About {
         Ok(self)
     }
 
-    /// Whether the owner's stop that stands, as the staff's log has it, lets each row go on that the step names or that its
-    /// requests are for. False where no stop stands, and where a row of it is not known.
+    /// Whether the owner's stop that stands, as the staff's log has it, lets each row go on that the step names or that
+    /// its requests are for. False where no stop stands, and where a row of it is not known.
     fn lets_go(&self, company: &Company<'_>) -> Result<bool, Refusal> {
         let store = company.reader()?;
         let Standing::Held(hold) = Standing::of(&**store) else {
@@ -110,8 +110,8 @@ impl About {
     }
 
     /// Whether the unread `message` stops the step: it names a request or a row of the step's; it names none at all, so
-    /// it may be about any; it is the owner's, or of a member the step heeds; or it tells the owner's hold, but for `co`'s own word of a stop that
-    /// lets the step's rows go on.
+    /// it may be about any; it is the owner's, or of a member the step heeds; or it tells the owner's hold, but for
+    /// `co`'s own word of a stop that lets the step's rows go on.
     pub fn stopped_by(&self, message: &Message) -> bool {
         let text = &message.text;
         let heeded = match &message.envelope.sender {
