@@ -8,12 +8,16 @@ use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
 use co_core::{Refusal, TaskId};
 use co_docker::{
-    AskExtend, AskHold, Because, DockerRules, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Mount,
-    Power, Stands,
+    AskExtend, AskHold, Because, DockerRules, DockerWords, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder,
+    LookRoute, Mount, Power, Stands,
 };
 use co_messages::queue::QueueCheck;
 use jiff::{SignedDuration, Timestamp};
 
+mod started;
+
+use self::started::Started;
+pub(crate) use self::started::Taker;
 use super::msg::Print as _;
 use crate::{Checked, Command, Context};
 
@@ -23,11 +27,16 @@ pub(crate) const LOOK: Duration = Duration::from_secs(30);
 /// How long a hold waits: a stop on its way may take 13 minutes and the start after it 5.
 const TURN: Duration = Duration::from_secs(20 * 60);
 
-/// `co docker`.
+/// `co docker`: how the machine stands, or docker with its own words. Behind `run` and `create` stand the name and the
+/// labels of the member and its task, where the words give no others; all else is docker's as it is typed.
 #[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct DockerArgs {
     #[command(subcommand)]
     act: Option<DockerAct>,
+    /// Docker's own words, such as `run --rm postgres:18`.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "DOCKER'S WORDS")]
+    words: Vec<String>,
 }
 
 /// What a member does with its hold.
@@ -218,6 +227,13 @@ impl Command for DockerArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        if !self.words.is_empty() {
+            let started = Started {
+                words: DockerWords(self.words),
+                company: &ctx.company,
+            };
+            return Err(started.go());
+        }
         if DockerRules::of(ctx.company.build())?.is_none() {
             return Err(Refusal::new(
                 "no `docker.toml` describes a machine, so co neither starts nor stops one",

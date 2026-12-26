@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::company::OWNER;
+use co_core::daemon::{Daemon, Unanswered};
 use co_core::{
     Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrRow, PrState, PrTagged,
     PullRequestRef, Sha, Verdict,
@@ -18,14 +19,15 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, REPO, URL, commit_id, pull, step, subject, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, HeldBack, IssueText, Login,
-    MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
-    Tips,
+    Act, ActError, Acting, Activity, AskAgain, Association, Before, Carry, Ci, GitHubReview, Head, HeldBack, IssueText,
+    Lent, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState,
+    RollupState, Seen, Tips,
 };
 use co_messages::queue::HeldPr;
 use co_review::merge::{Attempt, MergeRequest, Merging, Reading, StopKind, Trunk};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
+use serde_json::value::RawValue;
 
 use crate::fixture::{Desk, LATER, Outcome, RUN, SECOND_REPO, Told, approve};
 
@@ -771,6 +773,22 @@ impl Desk {
     }
 }
 
+/// A daemon that is down.
+pub(crate) struct Down;
+
+impl Daemon for Down {
+    fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        Err(Unanswered::NotRunning)
+    }
+}
+
+impl Down {
+    /// What an act on PR 9 that rests on an approval says without the daemon.
+    pub(crate) fn unknown() -> String {
+        format!("which earlier verdicts count on {URL} at {HEAD} is not known: co's daemon did not tell it")
+    }
+}
+
 /// The carry of a merge of main: [`HEAD`] of PR 9 carries [`OLD`]. `on_base`: its base holds the one that each verdict was
 /// given on.
 pub(crate) struct MainMerge {
@@ -903,6 +921,21 @@ fn approves_a_merge_of_main_carries_count_with_the_checks_they_say() -> Outcome 
     co.carry = Box::new(MainMerge { on_base: true });
     let approved = co.state(&github(), &URL.parse()?)?.approved;
     assert!(approved.said.holds("team-lead", "on-testnet") && !approved.said.holds("architect", "on-testnet"));
+    Ok(())
+}
+
+/// Break: count no earlier approval in place of the refusal, and the merge asks for reviews that were given.
+#[test]
+fn a_merge_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("team-lead", approve(URL, "team-lead", &["team-lead"]))?;
+    let mut co = desk.co("manager");
+    co.carry = Box::new(Lent::new(&Down, Carry::monotonic()).anew());
+    let why = co
+        .state(&github(), &URL.parse()?)
+        .expect_err("no answer came")
+        .to_string();
+    assert!(why.contains(&Down::unknown()), "{why}");
     Ok(())
 }
 

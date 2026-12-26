@@ -136,6 +136,7 @@ impl Company {
         let labels = Labels {
             test_of: "test-of".to_owned(),
             keep: "keep".to_owned(),
+            member: None,
         };
         self.looks_by(Some(labels), hours, removes)
     }
@@ -337,6 +338,7 @@ fn labels_given_later_count_from_the_next_look() {
     let labels = Labels {
         test_of: "test-of".to_owned(),
         keep: "keep".to_owned(),
+        member: None,
     };
     let given = Arc::new(Mutex::new(None));
     let read = Arc::clone(&given);

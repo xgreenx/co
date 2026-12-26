@@ -44,6 +44,8 @@ pub struct RunOrders {
     pub acts: Arc<Acts>,
     /// The workflows that deploy, by repository and file name, whose runs no order touches.
     pub deploys: BTreeSet<(Repo, String)>,
+    /// The repositories where a stop ends a run, as the company names them.
+    pub stops: BTreeSet<Repo>,
     /// How GitHub is asked again for an end it doesn't show yet.
     pub again: AskAgain,
     /// The copies of the repositories, in which a start again reads the workflows at the run's head.
@@ -209,6 +211,12 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
         if !matches!(doer, Doer::Account(_)) {
             return Err(Refusal::new(format!(
                 "{} merges by {doer}: an order acts by an account alone",
+                run.repo
+            )));
+        }
+        if order.does == OnRun::Stop && !self.stops.contains(&run.repo) {
+            return Err(Refusal::new(format!(
+                "a run of {} is stopped only where `stops` in runs.toml names its repository",
                 run.repo
             )));
         }

@@ -3,7 +3,6 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
-mod compares;
 pub mod deciding;
 pub mod duties;
 pub mod fresh;
@@ -35,6 +34,7 @@ pub mod train;
 pub mod untaken;
 
 use std::env;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -53,8 +53,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords, System,
-    SystemClock, Wakes,
+    At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
+    SessionRecords, System, SystemClock, Wakes,
 };
 use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::answer::Identify;
@@ -183,6 +183,13 @@ impl CliCommand for DaemonArgs {
     /// Runs the daemon; it returns when its socket fails or its log does not open, or on SIGTERM or SIGHUP with the
     /// signal's exit status.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        // What the company's daemon keeps decides which approvals count.
+        if self.tasks.is_none() && ctx.company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {
+            return Err(Refusal::new(
+                "co daemon: launchd starts the company's daemon, no session. For a trial, name a copy of the store: \
+                 `co daemon --tasks <folder>`",
+            ));
+        }
         let unwound = Unwound::hold().map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
         if self.tasks.is_none() {
             Job::Daemon.begin(ctx.company.build());
@@ -396,8 +403,6 @@ impl Started {
 pub struct Daemon {
     /// Where it keeps its state and reads what Claude Code records of each session.
     home: Home,
-    /// The copies that commits are compared in, for its own parts and for the commands that ask it.
-    copies: Arc<Copies>,
     /// What it read of commits, for each of its parts that judges a pull request.
     known: Known,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
@@ -482,17 +487,17 @@ impl Daemon {
         } else {
             store
         });
-        let copies = Arc::new(Copies::of(Mirrors {
-            folder: home.state_dir(&id).join(COMPARED),
+        let state = home.state_dir(&id);
+        let copies = Copies::of(Mirrors {
+            folder: state.join(COMPARED),
             source: serves.source(build.fetches_as()),
-        }));
-        let known = Known::home(&home).compared_by(copies.clone());
+        });
+        let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::default(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
-            copies,
             known,
             refused,
             asked,
