@@ -133,7 +133,7 @@ impl Complete {
         let mut request = Complete::open()?;
         request.desk = Desk::open()?
             .approved(URL)?
-            .with_merge_table(&Complete::table(&format!("settings_check = [{REPO:?}]"), ""))?;
+            .with_merge_table(&Complete::table("settings_check = true", ""))?;
         let ci = request.ci()?;
         ci.required.clear();
         ci.state = None;

@@ -445,7 +445,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let (judged, act) = self.judged(github, mains, &request, &state)?;
         leaves.extend(judged);
         if leaves.is_empty() {
-            leaves.extend(Leaves::files(files, &request, self.only_settings(pr, &state))?);
+            leaves.extend(Leaves::files(files, &request, self.only_settings(&state))?);
         }
         let subject = pr.into();
         let thread = task.thread(&subject);
@@ -495,7 +495,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             reverts: None,
         };
         leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
-        leaves.extend(Leaves::files(by.files, &request, self.only_settings(pr, &state))?);
+        leaves.extend(Leaves::files(by.files, &request, self.only_settings(&state))?);
         Ok(Found::short(None, leaves))
     }
 
@@ -517,10 +517,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .map(drop)
     }
 
-    /// Whether the settings check is the only check of `pr`, which stands as `state` has it: GitHub requires none, and the
-    /// settings take this one for its repository.
-    fn only_settings(&self, pr: &PullRequestRef, state: &State) -> bool {
-        state.standing.ci.required.is_empty() && self.config.approvals.merge.takes_settings_check(&pr.repo)
+    /// Whether the settings check is the only check of a request that stands as `state` has it: GitHub requires none, and
+    /// the settings take this one.
+    fn only_settings(&self, state: &State) -> bool {
+        state.standing.ci.required.is_empty() && self.config.approvals.merge.takes_settings_check()
     }
 
     /// The merge at `sha` that `line` asks for.
@@ -582,7 +582,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             leaves.push(Leaves::Running);
         }
-        let only_settings = self.only_settings(pr, state);
+        let only_settings = self.only_settings(state);
         if !only_settings && (ci.required.is_empty() || matches!(ci.required_checks(), RequiredChecks::Absent(_))) {
             leaves.push(Leaves::Unchecked);
         }
