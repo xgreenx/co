@@ -23,8 +23,8 @@ use co_roles::roles::Catalog;
 use co_session::session::SessionId;
 use co_session::transcript::Transcript;
 use co_store::store::Store;
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 pub use answers::{Answers, Field, When, Wrong};
 pub use log::{Call, Outcome};
@@ -335,7 +335,7 @@ impl Proposal<'_> {
             // A note is for every member, so the decisions beside it are those that anybody may read.
             let decisions = checks.sources.decisions.clone();
             let decisions = decisions.shown(|task| desk.screen.closed.named(task).is_none());
-            let moment = Moment::at(desk.store, Timestamp::from(desk.now).to_zoned(TimeZone::UTC).date());
+            let moment = Moment::at(desk.store, Timestamp::from(desk.now).utc_day());
             desk.log(Outcome::Asked);
             return Ok(Questions {
                 note: answers.note(),

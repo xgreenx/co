@@ -34,10 +34,10 @@ use co_store::order::Subtask;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
+use co_usage::stamp::UtcDay as _;
 use co_watch::waiting::Waiting;
 use jiff::Timestamp;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -435,7 +435,7 @@ impl Office<'_> {
 
     /// Today in UTC, against which each end of a decision is held.
     fn today(&self) -> Date {
-        Timestamp::from(self.now).to_zoned(TimeZone::UTC).date()
+        Timestamp::from(self.now).utc_day()
     }
 
     /// Refuses a caller that manages no open task and is no standing manager: `what` belongs to the manager.
