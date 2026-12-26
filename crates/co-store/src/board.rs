@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::order::{Base, OrderError, Orders};
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
-use crate::roster::{Roster, RosterError, Seating};
+use crate::roster::{RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
 
@@ -320,7 +320,7 @@ impl Board {
         limits: &StaffLimits,
         questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
     ) -> Result<Board, BoardError> {
-        let standing = Roster::of(store)?.seating(limits);
+        let standing = store.roster()?.seating(limits);
         let lineup = Lineup::of(store)?;
         let ids: Vec<TaskId> = lineup.tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
         let questions = questions(&ids)?;

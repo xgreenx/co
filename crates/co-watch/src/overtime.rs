@@ -140,7 +140,7 @@ impl fmt::Display for AsksOver<'_> {
 
 /// What a pass reads once for all rows.
 struct Look {
-    roster: Roster,
+    roster: Arc<Roster>,
     waits: Waits,
     questions: TaskQuestions,
 }
@@ -191,7 +191,7 @@ impl Duty for Overtime {
         let questions = self.room.of(&ids)?;
         let waits = Waits::of(&all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let look = Look {
-            roster: Roster::of(&*self.store)?,
+            roster: self.store.roster()?,
             waits,
             questions,
         };
