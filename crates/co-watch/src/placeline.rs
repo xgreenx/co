@@ -77,6 +77,14 @@ impl Finished {
         }
     }
 
+    /// Whether another of the `open` requests of its repository brings all its commits.
+    fn is_brought(&self, open: &[OpenPull]) -> bool {
+        let others = open
+            .iter()
+            .filter(|one| Some(&one.pr) != self.own.as_ref() && (one.fork || one.branch != self.tip.branch));
+        others.flat_map(|one| &one.commits).any(|held| *held == self.tip.head)
+    }
+
     /// Whether its author heard of a place and let it go by.
     fn missed(&self, now: Timestamp) -> bool {
         self.told.is_some_and(|told| now.duration_since(told.into()) >= KEPT)
@@ -278,6 +286,14 @@ impl PlaceLine {
         self.change(|line| line.retain(|one| !one.is(repo, branch)));
     }
 
+    /// Takes out what another of the `open` requests of `repo` brings: no place is kept for it.
+    pub(crate) fn let_go(&self, repo: &Repo, open: &[OpenPull]) {
+        let brought = |one: &Finished| one.repo == *repo && one.is_brought(open);
+        if self.line.lock().whole().state().iter().any(brought) {
+            self.change(|line| line.retain(|one| !brought(one)));
+        }
+    }
+
     /// Those that wait and whose author has not heard of a place.
     pub fn waiting(&self) -> Vec<Finished> {
         let line = self.line.lock().whole();
@@ -303,6 +319,7 @@ impl PlaceLine {
 
     /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
     pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
+        self.let_go(places.repo, open);
         self.change(|line| {
             for one in line
                 .iter_mut()

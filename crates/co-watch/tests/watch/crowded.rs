@@ -50,6 +50,7 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
         fork: false,
         lines: 1,
         files: vec![file.to_owned()],
+        commits: Vec::new(),
         passed: None,
     }
 }
@@ -373,6 +374,58 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
     let told = crowding.told();
     assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
     assert_eq!(in_line(&crowding), ["sign"]);
+}
+
+/// Breaks: call a branch whose commits another request brings; keep the place it was called for from that request; or let go
+/// one whose last commit no request has, or its own draft alone.
+#[test]
+fn a_branch_that_another_request_holds_leaves_the_line() {
+    let brings = OpenPull {
+        draft: true,
+        commits: vec![
+            "b".repeat(40).parse().expect("a commit"),
+            "a".repeat(40).parse().expect("a commit"),
+        ],
+        ..open(9, "a.rs")
+    };
+    let own = OpenPull {
+        commits: vec!["c".repeat(40).parse().expect("a commit")],
+        draft: true,
+        ..open(12, "c.rs")
+    };
+    let mut crowding = Crowding::new(Vec::new());
+    let line = |crowding: &Crowding| {
+        let own = own.pr.to_string();
+        for (own, branch, letter) in [
+            (None, "oven", "a"),
+            (Some(own.as_str()), "change-12", "c"),
+            (None, "door", "d"),
+        ] {
+            crowding.judge.0.line.join(Finished {
+                tip: tip(branch, letter).expect("a branch"),
+                ..waits(own, branch)
+            });
+        }
+    };
+    line(&crowding);
+    // Both places are free, and the first two in line hear of them.
+    assert_eq!(crowding.told().len(), 2);
+    crowding.has(vec![brings.clone(), own.clone()]);
+    let asks = |crowding: &Crowding| {
+        crowding
+            .judge
+            .refused_at(Some(URL), &["a.rs"], "", tip("change-9", "a"))
+    };
+    assert_eq!(asks(&crowding), None, "one place is kept for `change-12` alone");
+
+    let mut crowding = Crowding::new(Vec::new());
+    crowding.has(vec![brings, own.clone()]);
+    line(&crowding);
+    let told = crowding.told();
+    assert!(
+        told.len() == 2 && told[0].1.contains(&own.pr.to_string()) && told[1].1.contains("`door`"),
+        "{told:?}"
+    );
 }
 
 /// The change on `branch`, whose draft is `own`, as it waits in line.

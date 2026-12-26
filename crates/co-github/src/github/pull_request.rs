@@ -997,6 +997,8 @@ pub struct OpenPull {
     pub lines: u64,
     /// The paths it changes, the first hundred.
     pub files: Vec<String>,
+    /// Its commits, the last hundred.
+    pub commits: Vec<Sha>,
     /// When its last commit was made, where every check of it passed.
     pub passed: Option<At>,
 }

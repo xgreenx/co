@@ -288,6 +288,7 @@ impl<G: GitHub> Crowd<G> {
             self.pulls.moves(&ask.repo);
         }
         let open = self.pulls.at(&ask.repo, now)?;
+        self.line.let_go(&ask.repo, &open);
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
         let change = own.map_or(
             Change {
