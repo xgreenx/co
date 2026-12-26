@@ -69,7 +69,7 @@ use crate::cmd::daemon::pressing::ReadStages;
 
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
-/// How many later looks that ended a task's page shows, the last ones.
+/// How many looks that ended a task's page shows of each kind, the last ones.
 const LOOKED_SHOWN: usize = 5;
 
 /// `tasks.page`: the page of one task whose texts anybody may read.
@@ -200,6 +200,13 @@ impl Pages<'_> {
             }
             None => String::new(),
         };
+        let closing = task.closing_looks().into_iter().take(LOOKED_SHOWN);
+        let mut closed: String = closing
+            .map(|(row, look)| format!("  {row}: {look}\n"))
+            .collect();
+        if !closed.is_empty() {
+            closed.insert_str(0, "Last looks that closed a row:\n");
+        }
         let reminders = Reminders::of(*store).map_err(|e| refused(&e))?;
         let mut looks = String::new();
         for (reminder, look) in reminders.looks() {
@@ -220,7 +227,7 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!("{page}{looks}{split}{}", decided.page()))
+        Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
     }
 
     /// The order `which`, each row with how far it is.

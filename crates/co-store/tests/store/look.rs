@@ -157,3 +157,44 @@ fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
         None
     );
 }
+
+/// Breaks: forget what a look saw once somebody mends the row; call it unmended beside a new request, or one that nobody
+/// found broken; or name among the closed rows one that was mended.
+#[test]
+fn what_a_look_saw_stands_after_it() {
+    let case = Case::new();
+    let task = case.opened(&[ONE]);
+    assert!(!task.is_unmended("Menu", &about(&[ONE])), "nobody looked");
+    let looks = LookTaken {
+        row: "Menu".into(),
+        name: "rel-1".into(),
+    };
+    case.after("local_other", looks);
+    case.ended(Found::Fails("the second is missing".into()));
+
+    let task = case.taken("local_third", "dev-3");
+    let tells = task.look_tells("Menu").expect("the last look");
+    assert!(tells.starts_with("rel-1 saw at "), "{tells}");
+    let fails = "that it does not work: the second is missing";
+    assert!(tells.ends_with(fails), "{tells}");
+    assert!(task.is_unmended("Menu", &about(&[ONE])));
+    assert!(!task.is_unmended("Menu", &about(&[ONE, TWO])), "a mend");
+    assert_eq!(task.closing_looks(), []);
+
+    case.opened(&[ONE, TWO]);
+    let task = case.ended(Found::Works("both rows show".into()));
+    assert!(!task.is_unmended("Menu", &about(&[ONE, TWO])));
+    let closed: Vec<String> = task
+        .closing_looks()
+        .into_iter()
+        .map(|(row, look)| format!("{row}: {look}"))
+        .collect();
+    let [closed] = closed.as_slice() else {
+        panic!("one row: {closed:?}");
+    };
+    assert!(closed.starts_with("Menu: somebody saw at "), "{closed}");
+    assert!(
+        closed.ends_with("that it works: both rows show"),
+        "{closed}"
+    );
+}

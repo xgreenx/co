@@ -56,6 +56,7 @@ impl InWork {
         self.rows.extend(rows.into_iter().map(|row| FreeRow {
             task: task.to_owned(),
             row: row.clone(),
+            reopened: None,
         }));
         self
     }

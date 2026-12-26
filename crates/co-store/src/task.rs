@@ -116,7 +116,7 @@ pub use judge::{
 };
 pub(crate) use judged::Judged;
 pub use last_look::{
-    FailedLook,
+    EndedLook,
     LastLook,
     Later,
     Looker,
