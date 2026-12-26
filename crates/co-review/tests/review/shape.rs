@@ -284,14 +284,12 @@ fn who_asks_an_architect_hears_of_its_row_without_a_request() -> Outcome {
     let beside = |key: &str| -> Outcome<String> { Ok(desk.co(key).asks_beside()?) };
     assert!(beside("dev-9")?.contains("`co shape ask T-0001 "));
     assert_eq!(beside("dev-3")?, "", "it has no row");
-    for row in ["Door", "Roof"] {
-        let row = PrRow {
-            url: pull(ONE),
-            row: row.into(),
-            beside: Vec::new(),
-        };
-        desk.write_as("dev-9", row)?;
-    }
+    let linked = PrRow {
+        url: pull(ONE),
+        row: "Door".into(),
+        beside: vec!["Roof".into()],
+    };
+    desk.write_as("dev-9", linked)?;
     assert!(beside("dev-9")?.contains("`co shape ask T-0001 Oven "));
     desk.answered(None, Some(ANOTHER))?;
     assert_eq!(beside("dev-9")?, "");
