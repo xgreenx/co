@@ -8,7 +8,6 @@ use co_github::{Commit, GitHub};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::Tree;
 use super::main_git::MainGit;
 use super::pin::{LOCKED, PIN, Pin};
 
