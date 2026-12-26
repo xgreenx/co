@@ -6,6 +6,7 @@ mod clock;
 mod file;
 mod judge;
 mod judged;
+mod last_look;
 mod missing;
 mod owners;
 mod pins;
@@ -109,6 +110,13 @@ pub use judge::{
     Said,
 };
 pub(crate) use judged::Judged;
+pub use last_look::{
+    FailedLook,
+    LastLook,
+    Later,
+    Looker,
+    RowLook,
+};
 pub use missing::{
     ChangedPaths,
     MissingError,
@@ -376,6 +384,10 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// The last look at each plan row whose work merged, by row id.
+    pub row_looks: BTreeMap<String, RowLook>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -820,6 +832,11 @@ impl Task {
             | Body::PrHeld(_)
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
             | Body::PushLetGo(_)
@@ -837,6 +854,8 @@ impl Task {
                 }
             }
         }
+        let member = self.member_id(&event.session).to_owned();
+        self.hears_of_look(&event, &member);
         let row = match &event.body {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),
