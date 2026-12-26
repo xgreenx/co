@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, ConfigError, Env, Home, MANAGER, Refusal, System};
+use co_core::{Build, ConfigError, Env, Home, MANAGER, OneLine as _, Refusal, System};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::question::{Mine, MineRoute};
 use co_staff::agent::{AgentError, Spent};
@@ -138,6 +138,9 @@ pub struct JudgedReply {
     pub went: Went,
     /// How many sentences stood on no item.
     pub sentences: usize,
+    /// The number or id of each open item that a sentence stood on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listed: Vec<String>,
     /// What the judge spent, in dollars at list price.
     pub usd: f64,
 }
@@ -159,6 +162,8 @@ pub struct Outcome {
     pub went: Went,
     /// The sentences that stand on no item.
     pub sentences: Vec<String>,
+    /// Those that stand on one, each behind its number or id.
+    pub listed: Vec<(String, String)>,
     /// What the judge spent; none where it was not asked.
     pub spent: Option<Spent>,
 }
@@ -190,11 +195,16 @@ impl Unlisted {
             .state_dir()
             .map_err(Unjudged::from)
             .and_then(|state| self.judged(daemon, ctx.company.env(), &state.join(ROOM)));
-        let (went, sentences, spent) = match &outcome {
-            Ok(outcome) => (outcome.went, outcome.sentences.as_slice(), outcome.spent.as_ref()),
+        let (went, sentences, listed, spent) = match &outcome {
+            Ok(outcome) => (
+                outcome.went,
+                outcome.sentences.as_slice(),
+                outcome.listed.as_slice(),
+                outcome.spent.as_ref(),
+            ),
             Err(error) => {
                 tracing::warn!(%error, "co hook stop: the reply was not judged");
-                (Went::Failed, [].as_slice(), error.spent())
+                (Went::Failed, [].as_slice(), [].as_slice(), error.spent())
             }
         };
         if let Some(Err(error)) = spent.map(|spent| ctx.company.add_job(&spent.job(ctx.company.now()))) {
@@ -204,18 +214,21 @@ impl Unlisted {
             at: ctx.company.now(),
             went,
             sentences: sentences.len(),
+            listed: listed.iter().map(|(item, _)| item.clone()).collect(),
             usd: spent.map_or(0.0, |spent| spent.tokens.usd),
         };
         if let Err(error) = self.log(ctx, &line) {
             tracing::warn!(%error, "co hook stop: the judged reply is not in the log");
         }
-        self.goes_on(went, sentences)
+        self.goes_on(went, sentences, listed)
     }
 
-    /// What a turn that went so goes on with, for `sentences` that stand on no item; none where it ended.
-    pub fn goes_on(&self, went: Went, sentences: &[String]) -> Option<String> {
+    /// What a turn that went so goes on with, for `sentences` that stand on no item, beside those `listed` on one; none
+    /// where it ended.
+    pub fn goes_on(&self, went: Went, sentences: &[String], listed: &[(String, String)]) -> Option<String> {
         let open = Open {
             sentences,
+            listed,
             lists: self.lists,
         };
         (went == Went::Held).then(|| open.to_string())
@@ -237,11 +250,12 @@ impl Unlisted {
                     false => Went::Repeated,
                 },
                 sentences: before.sentences,
+                listed: Vec::new(),
                 spent: None,
             });
         }
         let items: Vec<Item> = ask::<ListRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
-        let mut open: Vec<String> = items.iter().map(|item| format!("{}: {}", item.n, item.what)).collect();
+        let mut open: Vec<String> = items.iter().map(|item| Stood(item).to_string()).collect();
         // Another role's question goes to the next role first, and stands on the owner's list only once it gets there.
         if !self.lists {
             let mine: Vec<Mine> = ask::<MineRoute>(daemon, &(), DEADLINE).map_err(Unjudged::List)?;
@@ -259,7 +273,7 @@ impl Unlisted {
             reply: &whole.collect::<Vec<_>>().join("\n"),
             open: &open,
         };
-        let Verdict { asked, spent } = judged.verdict(&System::default(), &self.home, parent, room)?;
+        let Verdict { asked, listed, spent } = judged.verdict(&System::default(), &self.home, parent, room)?;
         let went = match before.times {
             _ if asked.is_empty() => Went::Ended,
             HOLDS.. => Went::Repeated,
@@ -277,6 +291,7 @@ impl Unlisted {
         Ok(Outcome {
             went,
             sentences: asked,
+            listed,
             spent: Some(spent),
         })
     }
@@ -289,9 +304,37 @@ impl Unlisted {
     }
 }
 
+/// An item of the owner's list as the judge reads it: its number, then all that tells what the owner does on it.
+struct Stood<'i>(&'i Item);
+
+impl fmt::Display for Stood<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Item {
+            n, what, details, link, ..
+        } = self.0;
+        write!(f, "{n}: {}", what.one_line())?;
+        if let Some(details) = details {
+            if let Some(task) = &details.task {
+                write!(f, " | task: {task}")?;
+            }
+            write!(f, " | stands: {}", details.step.one_line())?;
+            write!(f, " | the owner does: {}", details.act.join("; ").one_line())?;
+            let answers: Vec<String> = details.choices.iter().map(|choice| choice.say.to_string()).collect();
+            if !answers.is_empty() {
+                write!(f, " | answers: {}", answers.join("; ").one_line())?;
+            }
+        }
+        match link {
+            Some(link) => write!(f, " | ends with: {link}"),
+            None => Ok(()),
+        }
+    }
+}
+
 /// What the member reads when the turn goes on.
 struct Open<'s> {
     sentences: &'s [String],
+    listed: &'s [(String, String)],
     /// Whether the member puts items on the owner's list.
     lists: bool,
 }
@@ -301,6 +344,9 @@ impl fmt::Display for Open<'_> {
         f.write_str("The owner still has to act on this, and it stands on no item of their list:\n")?;
         for sentence in self.sentences {
             writeln!(f, "> {sentence}")?;
+        }
+        for (item, sentence) in self.listed {
+            writeln!(f, "Not this, which item {item} asks already: {sentence}")?;
         }
         if !self.lists {
             return f.write_str(
