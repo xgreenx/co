@@ -9,7 +9,7 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
-use co_core::{Account, At, Clock, Doer, Kind, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Account, At, Clock, Doer, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::FileLock;
 use jiff::Timestamp;
 
@@ -32,8 +32,8 @@ pub trait AppSignIn {
     /// Why there is no token.
     type Error: Error + Send + Sync + 'static;
 
-    /// A token of the App for `repo` alone, which may do acts of `kind` there and no more.
-    fn token(&self, repo: &Repo, kind: Kind) -> Result<String, Self::Error>;
+    /// A token of the App for `repo` alone.
+    fn token(&self, repo: &Repo) -> Result<String, Self::Error>;
 
     /// Whether `error` says that GitHub gave no answer, so that another try may bring a token.
     fn unanswered(error: &Self::Error) -> bool;
@@ -98,14 +98,12 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         format!("approval {pr}")
     }
 
-    /// A token of the App for the repository of `act` alone, which may do it.
-    fn token(&self, act: &Act) -> Result<String, ActError> {
-        self.app
-            .token(act.repo(), act.kind())
-            .map_err(|why| match S::unanswered(&why) {
-                true => ActError::Unanswered(Box::new(why)),
-                false => ActError::SignIn(Box::new(why)),
-            })
+    /// A token of the App for `repo` alone.
+    fn token(&self, repo: &Repo) -> Result<String, ActError> {
+        self.app.token(repo).map_err(|why| match S::unanswered(&why) {
+            true => ActError::Unanswered(Box::new(why)),
+            false => ActError::SignIn(Box::new(why)),
+        })
     }
 
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
@@ -114,7 +112,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
         let token = match doer {
             Doer::Program { file, .. } => return self.programs.run(file, act, lock),
             Doer::Account(Account::Owner) => None,
-            Doer::Account(Account::App) => match self.token(act) {
+            Doer::Account(Account::App) => match self.token(act.repo()) {
                 Ok(token) => Some(token),
                 Err(why) => return Ended::Refused(why.to_string()),
             },
@@ -205,7 +203,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
         let by = match doer {
             Doer::Account(Account::Owner) => Some(OWNER_LOGIN.to_owned()),
             Doer::Account(Account::App) => {
-                self.token(act)?;
+                self.token(act.repo())?;
                 Some(APP_LOGIN.to_owned())
             }
             Doer::Program { file, login } => {

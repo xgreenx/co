@@ -7,7 +7,7 @@ use std::{env, fs};
 
 use co_command::ghapp::{AppConfig, AppError, Mint, Scope};
 use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, Kind, PullRequestRef, Repo, Sha, SystemClock};
+use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
 use co_github::{
     Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
     Source, TakenBack,
@@ -40,8 +40,8 @@ struct Signs(Arc<dyn Mint + Send + Sync>);
 impl AppSignIn for Signs {
     type Error = AppError;
 
-    fn token(&self, repo: &Repo, kind: Kind) -> Result<String, AppError> {
-        self.0.token(&repo.to_string(), Scope::of(kind))
+    fn token(&self, repo: &Repo) -> Result<String, AppError> {
+        self.0.token(&repo.to_string(), Scope::Everything)
     }
 
     fn unanswered(error: &AppError) -> bool {
