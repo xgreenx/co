@@ -78,23 +78,30 @@ impl Drives for LiveDrives {
              passed:\n- its program on a store of its own{trial}"
         );
         // The pin is all that such a request changes, or it does not merge.
-        self.offers(opened, &[PIN, LOCKED], &text)
+        self.offers(opened, &[PIN, LOCKED], &text, Some(ByItself { after: Vec::new() }))
     }
 
     fn number(&self, opened: &Opened) -> Result<(), Refusal> {
         let pr = &opened.pr;
         let text = format!(
             "**The next number of co's releases waits for its reviews:** {pr}\nWhat: whoever takes co from its releases \
-             gets what main has got since the last number.\nIt merges by itself once every review is in; `co pr hold \
-             {pr}` keeps it from that."
+             gets what main has got since the last number.\nA manager merges it once every review is in: the merge \
+             publishes the release."
         );
-        self.offers(opened, &NUMBERED, &text)
+        self.offers(opened, &NUMBERED, &text, None)
     }
 }
 
 impl LiveDrives {
-    /// Links `opened`, a request that changes `files`, sends its merge line `text` and opens it to its reviewers.
-    fn offers(&self, Opened { pr, head, .. }: &Opened, files: &[&str], text: &str) -> Result<(), Refusal> {
+    /// Links `opened`, a request that changes `files`, sends its merge line `text`, by which it merges as `by_itself` says or
+    /// by a manager, and opens it to its reviewers.
+    fn offers(
+        &self,
+        Opened { pr, head, .. }: &Opened,
+        files: &[&str],
+        text: &str,
+        by_itself: Option<ByItself>,
+    ) -> Result<(), Refusal> {
         let set = self.looks.settings();
         self.looks.company(&set).link_own(&self.row, pr)?;
         let tested_on = self.github.merge_base(&pr.repo, MAIN, head.as_str());
@@ -105,7 +112,7 @@ impl LiveDrives {
             tested_on: tested_on.map_err(Refusal::of)?.to_string(),
             joint: false,
             unnamed: Some(unnamed),
-            by_itself: Some(ByItself { after: Vec::new() }),
+            by_itself,
         };
         self.sends.merge_line(&line, text).map_err(Refusal::of)?;
         let env = Env::current();
