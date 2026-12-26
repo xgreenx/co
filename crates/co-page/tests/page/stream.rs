@@ -1694,7 +1694,7 @@ fn said(n: u32, second: u32) -> Message {
 
 /// The messages of the last half hour and the tasks' last minute come each once, and go as they leave their window
 /// though nothing else moves. Breaks: send a message or an event again with the next one; keep one that left its
-/// window; or send the day for a change the tasks did not make.
+/// window; send the day for a change the tasks did not make; or keep the old name of a renamed member.
 #[test]
 fn messages_and_events_come_once_and_go_with_their_window() {
     let clock = Hands::at(at(10).into());
@@ -1750,6 +1750,19 @@ fn messages_and_events_come_once_and_go_with_their_window() {
     page.desk.said.mail.room.moved(Part::Store);
     let quiet = Heard::from(page.each(Some(&first.held), &topics));
     assert_eq!(quiet.keys(), []);
+
+    messages.is(Ok(Moves {
+        asks: Vec::new(),
+        older: None,
+        messages: vec![Message {
+            from: "ada-lovelace".parse().expect("a name"),
+            ..said(1, 10)
+        }],
+        more: false,
+    }));
+    page.desk.said.mail.room.moved(Part::Staff);
+    let renamed = Heard::from(page.each(Some(&first.held), &topics));
+    assert_eq!(renamed.keys(), [Key::Message(message(1))]);
 
     messages.is(Ok(Moves {
         asks: Vec::new(),
