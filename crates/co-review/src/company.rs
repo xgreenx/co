@@ -1298,6 +1298,10 @@ impl Company<'_> {
             again,
         } = *new;
         self.clean(title)?;
+        self.clean(&goal.whole)?;
+        if let Some(differs) = differs {
+            self.clean(differs)?;
+        }
         let names = named_repos(repos)?;
         let staff = self.staff()?;
         let listing = write.tasks()?;
@@ -1373,6 +1377,14 @@ impl Company<'_> {
         if !task.open() {
             return Err(Refusal::new(format!(
                 "{into} is closed: extend an open task, or open a new one."
+            ))
+            .into());
+        }
+        // A task keeps one message of a chat and tells its news to that thread alone.
+        if task.chatted.is_some() {
+            return Err(Refusal::new(format!(
+                "{into} came from another message of the chat, whose thread alone hears of it: open a new task for \
+                 this one, saying what differs."
             ))
             .into());
         }

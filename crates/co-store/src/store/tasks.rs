@@ -597,6 +597,7 @@ impl Write<'_> {
             ("goal", goal),
             ("repos", repos_text.as_str()),
         ];
+        let mut texts = Vec::with_capacity(templates.len());
         for template in templates {
             let text =
                 fs::read_to_string(&template).map_err(|source| StoreError::Io {
@@ -607,6 +608,12 @@ impl Write<'_> {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if name == TaskFile::Intake.name() && !Template(&text).holds("goal") {
+                return Err(LoadError::Goalless { template });
+            }
+            texts.push((name, text));
+        }
+        for (name, text) in texts {
             self.add(
                 &format!("{task_id}/{name}"),
                 &Template(&text).safe_substitute(&values),

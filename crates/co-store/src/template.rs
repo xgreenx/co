@@ -35,6 +35,15 @@ impl Template<'_> {
         }
     }
 
+    /// Whether the text has a place for `name`, as `$name` or `${name}`.
+    pub fn holds(&self, name: &str) -> bool {
+        let found = self.fill(
+            |placed| if placed == name { Err(()) } else { Ok(None) },
+            |_| Ok(()),
+        );
+        found.is_err()
+    }
+
     /// The text with every name filled in: a name `values` lacks, or a `$` opening no name, is an error.
     pub fn substitute(&self, values: &[(&str, &str)]) -> Result<String, TemplateError> {
         self.fill(
