@@ -1,5 +1,5 @@
-//! What a word of the owner's changes: whether all work is held, the orbit of a task or of a row, the switch over its merges, its pause,
-//! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
+//! What a word of the owner's changes: whether all work is held, the orbit of a task or of a row, the place of either in
+//! the orders, the switch over a task's merges, its pause, how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
 //! another word ends that. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
@@ -9,7 +9,7 @@ use co_core::{
 };
 use co_github::NoCarry;
 use co_ledger::decisions::RowName;
-use co_store::order::{Base, OrderError, Orders, Stamp};
+use co_store::order::{Base, OrderError, Orders, Put, PutError, Stamp, Subtask};
 use co_store::roster::{Change, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, TaskFile, Tasks as _};
@@ -49,6 +49,8 @@ pub enum Applied {
         /// The row, as the plan has it then; none where it closed since the word.
         row: Option<Box<Row>>,
     },
+    /// An order of the work.
+    Order,
     /// The item of the owner's list, as it stands then.
     Item(Box<Item>),
     /// Whether all work is held.
@@ -97,6 +99,12 @@ pub enum NotChanged {
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// The order changed after the owner read it.
+    #[error("the order changed since you read it; the list shows it as it is now")]
+    Reordered,
+    /// Nothing was put at the place.
+    #[error(transparent)]
+    Put(PutError),
     /// The orders of the work do not read.
     #[error(transparent)]
     Order(#[from] OrderError),
@@ -120,9 +128,12 @@ impl NotChanged {
             | NotChanged::Idle(_)
             | NotChanged::Since { .. }
             | NotChanged::Lift(_)
+            | NotChanged::Reordered
+            | NotChanged::Put(PutError::Closed(_) | PutError::NoRow(_) | PutError::NotSet(_))
             | NotChanged::Word(NotSaid::Gone(_)) => false,
             NotChanged::Word(_)
             | NotChanged::Roster(_)
+            | NotChanged::Put(PutError::Order(_) | PutError::Task(_) | PutError::Store(_))
             | NotChanged::Order(_)
             | NotChanged::Task(_)
             | NotChanged::Mailroom(_)
@@ -132,6 +143,15 @@ impl NotChanged {
 }
 
 impl Refuses for NotChanged {}
+
+impl From<PutError> for NotChanged {
+    fn from(error: PutError) -> NotChanged {
+        match error {
+            PutError::Order(OrderError::Moved { .. }) => NotChanged::Reordered,
+            other => NotChanged::Put(other),
+        }
+    }
+}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -298,6 +318,9 @@ impl Changes<'_> {
         let Some(word) = &said.word else {
             return Ok(Applied::Nothing);
         };
+        if let Some((put, base)) = word.put() {
+            return self.put(said, put, base).map(|()| Applied::Order);
+        }
         let undone = match word {
             Word::Undo { word } => Some(self.words.get(*word)?),
             _ => None,
@@ -363,6 +386,7 @@ impl Changes<'_> {
                 at: write.now().into(),
                 by: OWNER_WORD.to_owned(),
                 base: Base::default(),
+                word: Some(said.id),
             };
             let orders = Orders::of(write)?;
             if let Some(moved) = orders.moved(write, &task, &body, written)? {
@@ -374,6 +398,24 @@ impl Changes<'_> {
         Ok(match thing {
             Thing::Row(_) => Applied::Row { task, row },
             Thing::Orbit | Thing::Free | Thing::Pause => Applied::Task(task),
+        })
+    }
+
+    /// Writes the order that `put` makes of `base` under the number of `said`; the same word again writes nothing.
+    fn put(&self, said: &Said, put: Put, base: Base) -> Result<(), NotChanged> {
+        self.store.write(|write| {
+            let orders = Orders::of(write)?;
+            if orders.changed_by(said.id) {
+                return Ok(());
+            }
+            let written = Stamp {
+                at: write.now().into(),
+                by: OWNER_WORD.to_owned(),
+                base,
+                word: Some(said.id),
+            };
+            let change = put.change(write, &orders, written)?;
+            Ok(write.add_rows(&[change], "order")?)
         })
     }
 
@@ -516,6 +558,33 @@ impl Changes<'_> {
 }
 
 impl Word {
+    /// What it puts where, and the order that the owner read; none for a word that puts nothing at a place.
+    fn put(&self) -> Option<(Put, Base)> {
+        let subtask = |task: &TaskId, row: &RowName| Subtask {
+            task: task.clone(),
+            row: row.to_string(),
+        };
+        Some(match self {
+            Word::PlaceTask { task, at, base } => {
+                let (task, at) = (task.clone(), at.get() - 1);
+                (Put::Task { task, at }, *base)
+            }
+            Word::PlaceRow { task, row, at, base } => {
+                let (row, at) = (subtask(task, row), at.get() - 1);
+                (Put::Row { row, at }, *base)
+            }
+            Word::SetRow { task, row, at, base } => {
+                let (row, at) = (subtask(task, row), at.get() - 1);
+                (Put::Set { row, at }, *base)
+            }
+            Word::UnsetRow { task, row, base } => {
+                let row = subtask(task, row);
+                (Put::Unset { row }, *base)
+            }
+            _ => return None,
+        })
+    }
+
     /// The line it writes in the log of `task`, under its number `word`; none where the task stands so already.
     fn body(&self, task: &Task, word: WordId) -> Option<Body> {
         match self {

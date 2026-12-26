@@ -17,7 +17,7 @@ use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
-use co_store::order::OrderError;
+use co_store::order::{OrderError, PutError};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
 use co_store::steps::StepsError;
@@ -102,6 +102,9 @@ pub enum CompanyError {
     /// The orders of the work do not read, or one is not written.
     #[error(transparent)]
     Order(#[from] OrderError),
+    /// A task or a row was not put at its place.
+    #[error(transparent)]
+    Put(#[from] PutError),
     /// The staff's roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
