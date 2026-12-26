@@ -882,6 +882,15 @@ pub enum Age {
     New,
 }
 
+/// What a read gets on an account the App is not installed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elsewhere {
+    /// No token: another login reads.
+    Nothing,
+    /// The reading token of an account it is installed on, which reads there what everybody may.
+    Public,
+}
+
 /// What mints the App's tokens for the shim: the App, or a double in a test.
 pub trait Mint {
     /// An installation token for `owner/name` alone that may do what `scope` says, with at least ten minutes left.
@@ -894,12 +903,24 @@ pub trait Mint {
     /// Keeps `token` of `repo` no longer; a newer one stays.
     fn forget(&self, repo: &str, token: &str) -> Result<(), AppError>;
 
-    /// The reading token of `account`; none on an account the App is not installed on.
+    /// The reading token of `account`; what `elsewhere` says on an account the App is not installed on.
     /// Where GitHub or the key refuses, the read runs on the login `gh` holds, as it does without a token.
-    fn reads(&self, account: &str, age: Age) -> Result<Option<String>, AppError> {
+    fn reads(
+        &self,
+        account: &str,
+        age: Age,
+        elsewhere: Elsewhere,
+    ) -> Result<Option<String>, AppError> {
         match self.reading(account, age) {
             Ok(token) => Ok(Some(token)),
-            Err(AppError::NotInstalled { .. }) => Ok(None),
+            Err(AppError::NotInstalled { installed, .. }) => {
+                match (elsewhere, installed.first()) {
+                    (Elsewhere::Public, Some(other)) => {
+                        self.reads(other, age, Elsewhere::Nothing)
+                    }
+                    _ => Ok(None),
+                }
+            }
             // Each command would say it at each read; the daemon tells it once a day.
             Err(error @ AppError::NoKey(_)) => Err(error),
             Err(error) => {
