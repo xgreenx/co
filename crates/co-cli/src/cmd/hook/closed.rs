@@ -65,6 +65,7 @@ use find::{
 pub use folders::Walk;
 use kinds::KeptTo as _;
 pub use places::Places;
+pub(crate) use places::Walked;
 use reach::Reach;
 
 use crate::cmd::hook::{
