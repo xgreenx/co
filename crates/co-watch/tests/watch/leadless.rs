@@ -102,6 +102,16 @@ fn a_task_whose_lead_and_manager_left_is_told_with_the_assign_that_mends_it() {
     );
 }
 
+/// Break: count a lead or manager whom the staff never hired as gone, and the first session of a new company, which
+/// manages its task unhired, hears that nobody leads it.
+#[test]
+fn a_task_led_by_sessions_never_hired_is_no_news() {
+    let desk = Desk::new();
+    desk.plan(&[("A. Check the alert", "dry-developer", "open")]);
+    desk.stepped(Step::Execution);
+    assert_eq!(desk.lacking(), []);
+}
+
 /// Break: drop the step from the look, and a task at its triage, which the managers lead, is told.
 #[test]
 fn a_task_at_its_triage_is_no_news() {
