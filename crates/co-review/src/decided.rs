@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::company::OWNER;
-use co_core::{At, DecisionId, PullRequestRef, Refusal, Repo};
+use co_core::{At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, Sha};
 use co_ledger::Projects;
 use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
 use co_store::log::LogRow as _;
@@ -239,6 +239,58 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 pr: pr.clone(),
                 links,
             }),
+            false => Err(refused("it holds for something else".to_owned()).into()),
+        }
+    }
+
+    /// Refused unless the owner's decision `id` is recorded, holds now, reaches `push` of `task` (that task, its
+    /// repository, a project that has it, or the company) and names `sha` or `push` in its words: a decision about
+    /// anything else never lets a push through. Answers what it settles.
+    pub(crate) fn yes_to_push(
+        &self,
+        id: DecisionId,
+        task: &str,
+        push: &PushRef,
+        sha: &Sha,
+    ) -> Result<String, CompanyError> {
+        let refused = |why: String| Refusal::new(format!("{push} is not pushed by {id}: {why}."));
+        let store = self.store.as_ref();
+        let ledger = Ledger::of(store)?;
+        let decision = ledger
+            .recorded(id)
+            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let (commit, subject) = (sha.to_string(), push.to_string());
+        let texts = [&decision.words, &decision.settles];
+        // A push is named whole: `fix` is not named by `fix-2`.
+        let whole = |text: &str| {
+            text.match_indices(&subject).any(|(at, _)| {
+                let after = text[at + subject.len()..].chars().next();
+                !after.is_some_and(|next| next.is_alphanumeric() || "-_./".contains(next))
+            })
+        };
+        let names_commit = texts.iter().any(|text| text.contains(&commit));
+        if !names_commit && !texts.iter().any(|text| whole(text)) {
+            return Err(refused(format!("it names neither {sha} nor {push}")).into());
+        }
+        match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
+            Hold::Holds => {}
+            // Once used, it lets through the commit it names alone, never the next one on its branch.
+            Hold::Over(Over::Used) if names_commit => {}
+            Hold::Over(Over::Used) => {
+                return Err(refused(format!("it was used, and names {push} but not {sha}")).into());
+            }
+            Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
+            Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
+        }
+        let reached = match decision.reach.as_ref().map(Reach::level) {
+            Some(Level::Task { task: of, .. }) => of.as_str() == task,
+            Some(Level::Repository(repo)) => *repo == push.repo,
+            Some(Level::Project(name)) => Projects::of(self.build)?.of_repo(&push.repo).any(|of| of == name),
+            Some(Level::Company) => true,
+            None => false,
+        };
+        match reached {
+            true => Ok(decision.settles.clone()),
             false => Err(refused("it holds for something else".to_owned()).into()),
         }
     }

@@ -94,13 +94,21 @@ pub struct Watched {
     pub gate: Option<String>,
 }
 
-/// `build/runs.toml`: its `[[watch]]` rows, and the repositories whose runs a manager's `co run stop` ends.
+/// `build/runs.toml`: its `[[watch]]` rows, and the workflows whose runs a manager's `co run stop` ends.
 #[derive(Default, Deserialize)]
 struct RunsFile {
     #[serde(default)]
     watch: Vec<Watched>,
     #[serde(default)]
-    stops: Vec<Repo>,
+    stops: Vec<Stops>,
+}
+
+/// A row of `[[stops]]`: the workflows of a repository, by file name, whose runs a manager's `co run stop` ends.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stops {
+    repo: Repo,
+    workflows: Vec<String>,
 }
 
 /// Why `build/runs.toml` gave no rows.
@@ -122,11 +130,16 @@ pub enum RunsFileError {
 }
 
 impl Watched {
-    /// The repositories that `stops` of `runs.toml` in `build` names, where a manager's `co run stop` ends a run; none
-    /// where it names none.
-    pub fn stops(build: &Build) -> Result<BTreeSet<Repo>, ConfigError> {
+    /// The workflows, by repository and file name, that `[[stops]]` of `runs.toml` in `build` names, whose runs a
+    /// manager's `co run stop` ends; none where it names none.
+    pub fn stops(build: &Build) -> Result<BTreeSet<(Repo, String)>, ConfigError> {
         let file: Option<RunsFile> = build.read_if_there(FILE)?;
-        Ok(file.map(|file| file.stops.into_iter().collect()).unwrap_or_default())
+        let rows = file.map(|file| file.stops).unwrap_or_default();
+        let named = rows.into_iter().flat_map(|row| {
+            let repo = row.repo;
+            row.workflows.into_iter().map(move |workflow| (repo.clone(), workflow))
+        });
+        Ok(named.collect())
     }
 
     /// The `[[watch]]` rows of `runs.toml` in `build`; none where there is no such file.

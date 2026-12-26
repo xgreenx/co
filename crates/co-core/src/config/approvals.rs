@@ -9,8 +9,10 @@ use std::sync::Arc;
 use regex::{Match, Regex};
 use serde::{Deserialize, Serialize};
 
+use crate::globs::Paths;
 use crate::named;
 use crate::seen::AsSeen;
+use crate::subject::Repo;
 
 use super::merge::{MergeRow, MergeTable};
 use super::{Build, ConfigError, Group};
@@ -104,7 +106,29 @@ struct Gates {
     ready: GateRow,
     merge: MergeRow,
     release: GateRow,
-    push: GateRow,
+    push: PushRow,
+}
+
+/// `[gate.push]`: a gate, and the approve each path asks for.
+#[derive(Deserialize)]
+struct PushRow {
+    #[serde(flatten)]
+    gate: GateRow,
+    #[serde(default)]
+    asked: Vec<PushAsked>,
+}
+
+/// A row of `[[gate.push.asked]]`: a push that changes one of `globs` in one of `repos` goes once an approve of `role`
+/// at the pushed commit carries `check`, given by a member who neither pushes it nor asked for it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushAsked {
+    repos: Vec<Repo>,
+    globs: Paths,
+    /// The role whose approve it asks for.
+    pub role: String,
+    /// The check that approve carries.
+    pub check: String,
 }
 
 /// The most bytes that name a credential before its value, as `secret_access_key=` does.
@@ -192,6 +216,8 @@ pub struct Approvals {
     pub(crate) gates: BTreeMap<GateName, Gate>,
     /// How each repository merges.
     pub merge: MergeTable,
+    /// The approve each path a reviewed push changes asks for.
+    push_asked: Vec<PushAsked>,
     /// Shared by its copies: each copy of a pattern would keep a search's memory of its own.
     secrets: Arc<[Regex]>,
     /// The kinds of credential refused in a note alone.
@@ -234,6 +260,13 @@ impl Approvals {
         Some(format!("{}…", found.as_str().chars().take(6).collect::<String>()))
     }
 
+    /// The row of `[[gate.push.asked]]` that names `path` of `repo`, the first where several do.
+    pub fn push_asked(&self, repo: &Repo, path: &str) -> Option<&PushAsked> {
+        self.push_asked
+            .iter()
+            .find(|row| row.repos.contains(repo) && row.globs.hold(path))
+    }
+
     /// The gate `name`; every gate is present once loaded.
     pub fn gate(&self, name: GateName) -> Option<&Gate> {
         self.gates.get(&name)
@@ -255,7 +288,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             (GateName::Ready, ready.gate(GateName::Ready)),
             (GateName::Merge, merge_gate),
             (GateName::Release, release.gate(GateName::Release)),
-            (GateName::Push, push.gate(GateName::Push)),
+            (GateName::Push, push.gate.gate(GateName::Push)),
         ]);
         let secrets = raw.threads.patterns("threads")?;
         let note_secrets = raw.notes.patterns("notes")?;
@@ -267,6 +300,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             roles: raw.roles,
             gates,
             merge,
+            push_asked: push.asked,
             secrets,
             note_secrets,
             writer,

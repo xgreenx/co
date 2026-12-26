@@ -39,7 +39,8 @@ use crate::{Checked, Command, Context};
 /// its description links and its head joins, and for every PR while the owner's stop of all work stands. It names
 /// the reviews the change needs and lacks, and each test run build/approvals.toml asks for its files whose words no
 /// merge line given holds, and merges. An unread message holds it that names one of them or its row, or no request and
-/// no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown first.
+/// no row at all, or whose sender is a manager, a team lead or a security auditor; another is shown first. `co self-merge
+/// hand` lists the lines that a person merges, with one call for all those that only the merge is missing for.
 #[derive(Debug, Args)]
 pub struct MergeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.

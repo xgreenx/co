@@ -52,3 +52,12 @@ requires = []
 [gate.push]
 owners = ["manager"]
 requires = []
+
+# A push that changes these paths goes once an approve of `role` at the pushed commit carries `check`: the change
+# does not affect production, and the workflow may run with the repository's secrets once it is pushed. Any other file
+# below `.github/` needs the owner's decision.
+[[gate.push.asked]]
+repos = ["your-login/your-company"]
+globs = [".github/workflows/**"]
+role = "security-auditor"
+check = "not-critical"

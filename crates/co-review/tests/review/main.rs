@@ -45,6 +45,7 @@ mod plain;
 mod plan;
 mod press;
 mod program;
+mod push;
 mod repos;
 mod scope;
 mod sets;

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, Refusal, System};
+use co_core::{Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, System};
 use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
@@ -35,10 +35,15 @@ pub struct HeadCheck<'a> {
 }
 
 impl HeadFiles for HeadCheck<'_> {
-    /// Refuses a request whose merge with main conflicts; finds it faulty where its merge has a fault that main itself
-    /// doesn't have, and tells main's own faults.
     fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal> {
-        let MergeRequest { pr, sha, .. } = request;
+        self.merging(&request.pr, &request.sha)
+    }
+}
+
+impl HeadCheck<'_> {
+    /// What it finds at the merge of `pr` at `sha`. Refuses a request whose merge with main conflicts; finds it faulty
+    /// where its merge has a fault that main itself doesn't have, and tells main's own faults.
+    pub(crate) fn merging(&self, pr: &PullRequestRef, sha: &Sha) -> Result<Files, Refusal> {
         if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
             return Ok(Files::Elsewhere);
         }
@@ -112,9 +117,7 @@ impl HeadFiles for HeadCheck<'_> {
             Provenance::here()
         )))
     }
-}
 
-impl HeadCheck<'_> {
     /// The files that a version of co laid in its trial on this machine, where `sha` is the very commit that this trial
     /// passed and the merge's `tree` holds them as they are there; none for any other request, whatever its pin names.
     fn laid_by_version(&self, sha: &str, tree: &str) -> Result<Vec<String>, String> {
@@ -130,10 +133,11 @@ impl HeadCheck<'_> {
         let laid = tried
             .filter(|tried| tried.head.as_str() == sha)
             .map_or_else(Vec::new, |tried| tried.laid);
-        let blob = |of: &str, file: &str| self.git(&["rev-parse", "--verify", &format!("{of}:{file}")], None);
+        // One that a way back took away is in neither.
+        let entry = |of: &str, file: &str| self.git(&["ls-tree", of, "--", file], None);
         // Main may have changed a file since.
         for file in &laid {
-            if blob(tree, file)? != blob(sha, file)? {
+            if entry(tree, file)? != entry(sha, file)? {
                 return Ok(Vec::new());
             }
         }

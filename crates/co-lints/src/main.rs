@@ -1,7 +1,7 @@
 //! `co-lints`: names each free function of the repository it stands in that takes an object first and that the
-//! repository's list doesn't name; it fails where there is one, or a file that does not read. `co-lints tell` names both
-//! and passes. `co-lints list` writes the list anew. In a job of GitHub each is a warning; for a pull request only those in
-//! the files it changes are.
+//! repository's list doesn't name, and each file that does not read; it fails where there is one, in a job of GitHub with
+//! an error at its line. `co-lints list` takes the functions that are gone out of the list, or writes the first one
+//! where the file is missing.
 
 use co_core::{Command, CommandRunner as _, IfThere as _, Refusal, System};
 use co_lints::Standing;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 /// The repository's list, in its root.
-const LIST: &str = "free-functions.toml";
+const LIST: &str = Standing::FILE;
 /// How long git may take to name the files.
 const GIT: Duration = Duration::from_secs(60);
 
@@ -21,7 +21,6 @@ const GIT: Duration = Duration::from_secs(60);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Asked {
     Refuse,
-    Tell,
     List,
 }
 
@@ -32,25 +31,15 @@ fn named(asked: &[&str]) -> Result<BTreeSet<String>, Refusal> {
     Ok(named.split_terminator('\0').map(str::to_owned).collect())
 }
 
-/// The files that a pull request changes, in a job for one, whose checkout is the request's merge; else none.
-fn changed() -> Result<Option<BTreeSet<String>>, Refusal> {
-    match env::var_os("GITHUB_EVENT_NAME") {
-        Some(event) if event == "pull_request" => {
-            named(&["diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"]).map(Some)
-        }
-        _ => Ok(None),
-    }
-}
-
 impl Asked {
     /// Does it, and says whether the repository passes.
     fn run(self) -> Result<bool, Refusal> {
         let said = |file: &str, error: &dyn std::fmt::Display| Refusal::new(format!("{file}: {error}"));
-        let list: Standing = match Path::new(LIST).try_exists() {
-            Ok(false) => Standing::default(),
+        let list: Option<Standing> = match Path::new(LIST).try_exists() {
+            Ok(false) => None,
             _ => {
                 let text = fs::read_to_string(LIST).map_err(|error| said(LIST, &error))?;
-                toml::from_str(&text).map_err(|error| said(LIST, &error))?
+                Some(toml::from_str(&text).map_err(|error| said(LIST, &error))?)
             }
         };
         let files = named(&["ls-files", "-z", "--", "*.rs"])?;
@@ -64,27 +53,29 @@ impl Asked {
         }
         let files = texts.iter().map(|(file, text)| (*file, text.as_str()));
         if self == Asked::List {
-            let anew = list.taken_anew(files)?;
+            let anew = match list {
+                Some(list) => list.without_gone(files)?,
+                None => Standing::first(files)?,
+            };
             let text = toml::to_string_pretty(&anew).map_err(|error| said(LIST, &error))?;
             fs::write(LIST, text).map_err(|error| said(LIST, &error))?;
             return Ok(true);
         }
-        let judged = list.judge(files);
+        let judged = list.unwrap_or_default().judge(files);
         let printed = match env::var_os("GITHUB_ACTIONS") {
-            Some(_) => write!(io::stdout(), "{}", judged.on_github(changed()?.as_ref())),
+            Some(_) => write!(io::stdout(), "{}", judged.on_github()),
             None => write!(io::stdout(), "{judged}"),
         };
         printed.map_err(|error| said("standard output", &error))?;
-        Ok(self == Asked::Tell || judged.passes())
+        Ok(judged.passes())
     }
 }
 
 fn main() -> ExitCode {
     let asked = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [] => Ok(Asked::Refuse),
-        [one] if one == "tell" => Ok(Asked::Tell),
         [one] if one == "list" => Ok(Asked::List),
-        _ => Err(Refusal::new("co-lints [tell | list]")),
+        _ => Err(Refusal::new("co-lints [list]")),
     };
     match asked.and_then(Asked::run) {
         Ok(true) => ExitCode::SUCCESS,
