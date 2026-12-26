@@ -24,6 +24,9 @@ use co_lints::{
     Sides,
 };
 
+/// A file as the process is handed it: its path and its text before and after.
+type Texts = (String, Option<String>, Option<String>);
+
 /// A text at which the scripted process ends by a signal.
 const DEEP: &str = "deep";
 /// One at which it never ends.
@@ -53,10 +56,10 @@ impl Scripted {
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let mut given: BTreeMap<String, Vec<(String, Option<String>, Option<String>)>> =
+        let mut given: BTreeMap<String, Vec<Texts>> =
             serde_json::from_slice(&given).expect("the files");
         let files = given.remove("files").expect("the files");
-        let ends = |file: &(String, Option<String>, Option<String>)| {
+        let ends = |file: &Texts| {
             let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
                 .into_iter()
