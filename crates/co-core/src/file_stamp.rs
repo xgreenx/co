@@ -23,15 +23,21 @@ pub struct FileStamp {
 impl FileStamp {
     /// How the file at `path` stands; none where there is none.
     pub fn of(path: &Path) -> io::Result<Option<FileStamp>> {
-        let Some(file) = fs::metadata(path).if_there()? else {
-            return Ok(None);
-        };
-        Ok(Some(FileStamp {
+        let file = fs::metadata(path).if_there()?;
+        file.as_ref().map(FileStamp::try_from).transpose()
+    }
+}
+
+impl TryFrom<&Metadata> for FileStamp {
+    type Error = io::Error;
+
+    fn try_from(file: &Metadata) -> io::Result<FileStamp> {
+        Ok(FileStamp {
             device: file.dev(),
             inode: file.ino(),
             length: file.len(),
             written: file.modified()?,
-        }))
+        })
     }
 }
 

@@ -458,7 +458,7 @@ impl Next {
     /// failed on a check that ran. A PR GitHub did not tell of is unread, never passed or nobody's move.
     pub fn of(member: &str, reads: &Reads<'_>, queue: Vec<Item>) -> Result<Next, NextError> {
         let around = Around {
-            roster: Roster::of(reads.store)?,
+            roster: reads.store.roster()?,
             store: reads.store,
         };
         let listing = reads.store.tasks()?;
@@ -649,7 +649,7 @@ impl fmt::Display for Next {
 
 /// What a task's owners are read against besides its events: the staff's roster and the files of its folder.
 struct Around<'s> {
-    roster: Roster,
+    roster: Arc<Roster>,
     store: &'s ReadStore,
 }
 
