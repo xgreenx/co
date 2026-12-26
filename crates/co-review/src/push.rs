@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Decision, DecisionId, GateName, PushAsked, PushRef, Refusal, RoleKey, Sha, Subject, Verdict};
+use co_core::{
+    ARCHITECT, Decision, DecisionId, GateName, PushAsked, PushRef, Refusal, RoleKey, SECURITY_AUDITOR, Sha, Subject,
+    Verdict,
+};
 use co_store::called::called;
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
@@ -31,7 +34,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// meet each group the gate and the paths ask for. Each file below `.github/` needs the approve that its row of
     /// `[[gate.push.asked]]` asks for, at `sha` and from a member who neither pushes it nor wrote it: who asked for it or
     /// owns a row its branch is for. Else it needs `decision`, the owner's. One that does not name the push counts once an
-    /// architect and a security auditor, such members too, each approve `sha` and name it there.
+    /// architect and a security auditor, such members too, each approve `sha` and name it there; none does in a company
+    /// without one of the two.
     pub fn push_standing(
         &self,
         push: &PushRef,
@@ -153,12 +157,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
             Some(id) => {
                 let yes = self.yes_to_push(id, &task.id, push, sha)?;
-                if !yes.names {
+                // A company without one of the two has nobody to say so.
+                let both = [ARCHITECT, SECURITY_AUDITOR]
+                    .iter()
+                    .all(|role| self.config.roles.has(role));
+                if !yes.names && both {
                     // Whoever pushes it vouches for it no more than whoever wrote it.
                     let own = |member: &str| wrote(member) || member == pusher;
                     let reviews = LastVerdict::all(task, &subject, own);
                     let lacks = self.uncovered(&reviews, sha, id);
                     missing.extend(lacks.map(|lacks| format!("{id} does not name the push, so {lacks}")));
+                } else if !yes.names {
+                    missing.push(format!(
+                        "{id} does not name the push, and no {} and {} are here to say that it covers it: a decision \
+                         that names it",
+                        called(ARCHITECT),
+                        called(SECURITY_AUDITOR)
+                    ));
                 }
                 Some(yes.settles)
             }
