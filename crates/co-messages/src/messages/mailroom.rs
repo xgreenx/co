@@ -1586,6 +1586,7 @@ impl Index {
                         Act::Approve { .. }
                         | Act::StartWorkflow { .. }
                         | Act::Rerun { .. }
+                        | Act::Cancel { .. }
                         | Act::PublishRelease { .. } => {}
                     }
                 }
