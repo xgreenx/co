@@ -4156,7 +4156,7 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
 
     let opened = versions.go("0.3.0").expect("a request");
 
-    assert!(opened.contains(&Origin::link(1)), "{opened}");
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.
