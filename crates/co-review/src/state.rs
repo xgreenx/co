@@ -168,6 +168,9 @@ impl LastVerdict {
     }
 }
 
+/// The task that links a pull request and each reviewer's last verdict there; none when no task does.
+type GivenIn = Option<(String, Vec<LastVerdict>)>;
+
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -176,7 +179,7 @@ pub struct State {
     /// The PR as GitHub has it.
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
-    pub reviews: Option<(String, Vec<LastVerdict>)>,
+    pub reviews: GivenIn,
     /// What is told of its tags: those it has for what its change holds, and those taken back.
     tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
@@ -665,11 +668,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         };
         self.carry.told(pr, &tips, asked.elapsed());
+        let (reviews, tags) = self.recorded(pr)?;
         let state = State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
-            reviews: self.reviews(pr)?,
-            tags: self.tags_told(pr)?,
+            reviews,
+            tags,
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
@@ -772,6 +776,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(MissingError::Carry(_)) => return Ok(None),
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
+        let (reviews, tags) = self.recorded(pr)?;
         Ok(Some(State {
             at: kept.at,
             standing: Standing {
@@ -780,8 +785,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 merge: kept.merge.clone(),
                 activity: kept.activity.clone(),
             },
-            reviews: self.reviews(pr)?,
-            tags: self.tags_told(pr)?,
+            reviews,
+            tags,
             approved,
             holds: self.holds.on(pr),
             waits: Ok(None),
@@ -893,14 +898,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .lacks_beside(|| judge.pin_of(&pr.repo, || github.whole_files(pr), &reviews)))
     }
 
-    /// A line for each tag of `pr` that its change called for, and for each that somebody took back.
-    fn tags_told(&self, pr: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
+    /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
+    /// links it.
+    pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<GivenIn, CompanyError> {
+        Ok(self.recorded(pr)?.0)
+    }
+
+    /// [`Company::reviews`], with a line for each tag of `pr` that its change called for and each that somebody took back.
+    fn recorded(
+        &self,
+        pr: &PullRequestRef,
+    ) -> Result<(GivenIn, Vec<String>), CompanyError> {
         let listing = self.store.as_ref().tasks()?;
-        let Some(task) = listing.task_of(&pr.into()) else {
-            return Ok(Vec::new());
+        let subject = pr.into();
+        let Some(task) = listing.task_of(&subject) else {
+            return Ok((None, Vec::new()));
         };
+        let own = |member: &str| task.self_reviewer(pr) == Some(member);
         let notes = task.tag_notes.get(pr).into_iter().flatten();
-        let told = notes.map(|(importance, note)| match note {
+        let tags = notes.map(|(importance, note)| match note {
             TagNote::Holds(holds) => {
                 format!("tagged {importance} for what it changes: {holds}")
             }
@@ -909,21 +925,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 format!("tag {importance} taken back by {by}: {why}")
             }
         });
-        Ok(told.collect())
-    }
-
-    /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
-    /// links it.
-    pub(crate) fn reviews(
-        &self,
-        pr: &PullRequestRef,
-    ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        let listing = self.store.as_ref().tasks()?;
-        let subject = pr.into();
-        Ok(listing.task_of(&subject).map(|task| {
-            let own = |member: &str| task.self_reviewer(pr) == Some(member);
-            (task.id.clone(), LastVerdict::all(task, &subject, own))
-        }))
+        let given = (task.id.clone(), LastVerdict::all(task, &subject, own));
+        Ok((Some(given), tags.collect()))
     }
 }
 
