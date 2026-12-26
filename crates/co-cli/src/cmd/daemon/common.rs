@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use co_core::company::PROGRAM_REPOSITORY;
+use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry};
 use co_messages::answer::Identify;
@@ -27,6 +27,7 @@ use co_watch::hook::GitHubSettlements;
 use co_watch::offers::OfferNews;
 use co_watch::program::{Built, Program};
 use co_watch::standings::OpenRequests;
+use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
@@ -34,6 +35,7 @@ use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
 use super::{BUILD, Daemon};
+use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
 
 /// The folder of the copy that tells what this program holds, in the daemon's state.
@@ -90,6 +92,10 @@ pub struct Common<'d> {
     pub conflicts: Arc<ConflictNews>,
     /// What it heard, for the duty.
     pub conflicts_heard: ConflictsHeard,
+    /// What hears of a release's workflow and of a push that may name another version.
+    pub train: Arc<TrainNews>,
+    /// What it heard, for the duty.
+    pub train_heard: TrainBell,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
@@ -125,6 +131,7 @@ impl<'d> Common<'d> {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let (train, train_heard) = TrainNews::of(PROGRAM_REPOSITORY.parse()?, Release::workflow(), REPOSITORY.parse()?);
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
@@ -193,6 +200,8 @@ impl<'d> Common<'d> {
             underway,
             conflicts: Arc::new(conflicts),
             conflicts_heard,
+            train: Arc::new(train),
+            train_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
             calls: CallNews::of(Arc::clone(&room)),

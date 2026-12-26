@@ -7,19 +7,25 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::slice;
 
 use co_core::{IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Replace as _, Sha};
 use co_github::Commit;
+use co_watch::train::{End, LastCall};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
 use super::main_git::MainGit;
+use super::proofs::Proofs;
 use super::version::{At as _, BRANCH, Halt, Next, REQUEST, Stage, Stands, To, VersionArgs, Way};
 use crate::cmd::msg::Print as _;
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
+/// How far the daemon's last call came, in the same folder.
+const LAST_CALL: &str = "next.json";
 /// The history of co's repository, in the same folder.
 const HISTORY: &str = "history.git";
 /// The notes on what a company has to do.
@@ -65,7 +71,7 @@ struct Out {
 
 impl Way<'_> {
     /// Goes on with what comes next.
-    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
             if args.done.is_some() {
@@ -75,11 +81,11 @@ impl Way<'_> {
         }
         let mut known = self.known().at(Stage::Checks)?;
         let mut done = args.done.as_deref();
-        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Checks)?;
+        self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
             self.goes_past_notes(&stands.named, next, &mut known, &mut done)
-                .at(Stage::Checks)?;
+                .at(Stage::Answer)?;
         }
         if done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
@@ -87,7 +93,7 @@ impl Way<'_> {
         let Some(next) = next else {
             let named = &stands.named;
             out.print(format_args!("nothing newer than {named} is out\n"))?;
-            return Ok(());
+            return Ok(End::Newest);
         };
         let went = self.to(To::Version(next.version), &stands, args, out);
         went.map_err(|halt| match halt.stage {
@@ -108,15 +114,42 @@ impl Way<'_> {
         })
     }
 
-    fn to(&self, to: To, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Halt> {
+    fn to(&self, to: To, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         out.print(format_args!("next: `co version {to}`\n"))?;
         let args = VersionArgs {
             to,
             seen: args.seen.clone(),
             done: None,
             row: args.row.clone(),
+            by_itself: args.by_itself,
         };
         self.on(stands, &args, out)
+    }
+
+    /// Goes on with what comes next and writes how far it came, for the daemon that called it. While another call is
+    /// under way that one writes.
+    pub fn reports(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+        let end = match self.goes(args, out) {
+            Ok(None) => return Ok(()),
+            Ok(Some(end)) => end,
+            Err(halt) if halt.stage.is_none_or(Stage::may_pass) => End::Missed(halt.why.to_string()),
+            Err(halt) => End::Stopped(halt.why.to_string()),
+        };
+        if let End::Stopped(why) | End::Missed(why) = &end {
+            out.print(format_args!("{why}\n"))?;
+        }
+        let file = Way::last_call(&self.update.builds);
+        let last = LastCall {
+            at: Timestamp::now(),
+            end,
+        };
+        last.keep(&file)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
+    }
+
+    /// Where a call writes how far it came, in the update's folder `builds`.
+    pub(crate) fn last_call(builds: &Path) -> PathBuf {
+        Proofs::folder_in(builds).join(LAST_CALL)
     }
 
     /// What is begun and not over: an open request, or the version that main names while it has not passed its look.
@@ -148,10 +181,8 @@ impl Way<'_> {
         if self.went_back(&stands.named)? {
             let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
-        } else if known.left.remove(&stands.named.rev).is_some() {
-            // It passed its look since, by its number.
-            self.keep_known(known)?;
         }
+        self.drop_older(&stands.named, known)?;
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
@@ -163,6 +194,28 @@ impl Way<'_> {
         };
         for (_, left) in open {
             left.done = Some(what.to_owned());
+        }
+        self.keep_known(known)
+    }
+
+    /// Forgets each version that waits for an answer and that `named`, which serves, holds already: somebody brought one at
+    /// least as new by its number.
+    fn drop_older(&self, named: &Commit, known: &mut Known) -> Result<(), Refusal> {
+        let open = known.left.iter().filter(|(_, left)| left.done.is_none());
+        let open: Vec<Sha> = open.map(|(rev, _)| rev.clone()).collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        let history = self.history(named)?;
+        let there = MainGit {
+            main: &history,
+            env: self.update.env,
+        };
+        for rev in open {
+            let more = there.git(&["rev-list", "--count", rev.as_str(), &format!("^{}", named.rev)])?;
+            if more.trim() == "0" {
+                known.left.remove(&rev);
+            }
         }
         self.keep_known(known)
     }
@@ -234,7 +287,7 @@ impl Way<'_> {
     /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does
     /// not tell.
     fn closed(&self, commit: &Commit, version: &Version) -> Result<Option<String>, Refusal> {
-        let Some(request) = self.kept::<PullRequestRef>(commit, REQUEST)? else {
+        let Some(request) = self.proofs().kept::<PullRequestRef>(commit, REQUEST)? else {
             return Ok(None);
         };
         let states = self.update.github.pr_states(slice::from_ref(&request));
@@ -245,11 +298,11 @@ impl Way<'_> {
         }
     }
 
-    /// The notes that came between `from` and `to`, those that a release took away again too.
-    fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
+    /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
+    pub(crate) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
         let history = self.folder().join(HISTORY);
         let main = self.main();
-        let address = main.git(&["ls-remote", "--get-url", &from.url()])?;
+        let address = main.git(&["ls-remote", "--get-url", &of.url()])?;
         if !history.exists() {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
@@ -258,6 +311,16 @@ impl Way<'_> {
             env: self.update.env,
         };
         there.git(&["fetch", "--quiet", address.trim(), "+refs/heads/main:refs/heads/main"])?;
+        Ok(history)
+    }
+
+    /// The notes that came between `from` and `to`, those that a release took away again too.
+    fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
+        let history = self.history(from)?;
+        let there = MainGit {
+            main: &history,
+            env: self.update.env,
+        };
         let range = format!("{}..{}", from.rev, to.rev);
         let log = [
             "log",

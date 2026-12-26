@@ -25,7 +25,7 @@ use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
     Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
-    WordId,
+    WATCHER, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -944,11 +944,11 @@ impl Task {
         self.members.get(member).is_some_and(|role| role == MANAGER)
     }
 
-    /// Who fixes a PR's findings: its author, else, when the author is among `gone`, the task's lead; none for a PR
-    /// the task does not link.
+    /// Who fixes a PR's findings: its author, else, when the author is among `gone` or is the watcher, the task's lead;
+    /// none for a PR the task does not link.
     pub fn developer(&self, pr: &PullRequestRef, gone: &BTreeSet<String>) -> Option<&str> {
         let author = self.prs.get(pr)?;
-        if gone.contains(author) {
+        if gone.contains(author) || author == WATCHER {
             self.lead(gone)
         } else {
             Some(author)

@@ -101,6 +101,7 @@ pub(crate) fn hold(pr: &str) -> Record {
         by: "local_lead".to_owned(),
         at: Noon.now().into(),
         reason: "The index is missing.".to_owned(),
+        finder: None,
     })
 }
 
@@ -111,6 +112,8 @@ pub(crate) fn lifted(pr: &str) -> Record {
         holder: "local_lead".to_owned(),
         by: "local_lead".to_owned(),
         at: Noon.now().into(),
+        finder: None,
+        yes: None,
     })
 }
 
@@ -379,6 +382,7 @@ impl Page {
             by: "dev-1".to_owned(),
             at: Noon.now().into(),
             reason: "It drops the old column.".to_owned(),
+            finder: None,
         }];
     }
 

@@ -44,17 +44,19 @@ pub(crate) mod beside;
 mod checked;
 pub mod duties;
 pub mod faults;
-mod fetch;
+pub(crate) mod fetch;
 pub mod live;
 mod made;
 mod main_git;
 mod next;
 mod noted;
-mod pin;
+pub(crate) mod pin;
+pub mod proofs;
 mod stopped;
 mod swapped;
 pub mod trial;
 pub mod version;
+pub mod waited;
 pub(crate) mod web;
 
 /// The symlink that names the binary serving now.
@@ -105,13 +107,9 @@ pub enum Only {
         file: PathBuf,
     },
     /// Have a program run the watcher's duties for about 13 minutes over a copy of the store and the messages, in a
-    /// sandbox with no network, and tell a team lead of a flood, a thing told twice, a duty that never began or a daemon
-    /// that finds no rest. `co version` calls it beside each version.
+    /// sandbox with no network, and print a flood, a thing told twice, a duty that never began or a daemon that finds no
+    /// rest. No version waits for it.
     Duties {
-        /// The program's version, such as 0.3.0.
-        version: Version,
-        /// The commit it was built of.
-        commit: Sha,
         /// The program, which reads the settings beside it and the tables in `build` beside its folder.
         program: PathBuf,
     },
@@ -204,19 +202,18 @@ impl Only {
                 let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
                 release.map(|release| release.to_string()).map_err(Refusal::of)
             }
-            Only::Duties {
-                version,
-                commit,
-                program,
-            } => {
+            Only::Duties { program } => {
                 let store = Store::company_folder(&ctx.company.main_checkout()?);
                 let company = duties::Company {
                     home: ctx.company.home()?,
                     store: &store,
                     pace: duties::PACE,
                 };
-                let lead = CompanyDaemon { tasks: store.clone() };
-                company.rehearse(version, commit, &program, &lead)
+                let rehearsed = company.rehearse(&program)?;
+                match rehearsed.faults.as_slice() {
+                    [] => Ok(format!("{} passed the rehearsal of its duties\n", program.display())),
+                    _ => Err(Refusal::of(rehearsed)),
+                }
             }
             Only::Try { program } => {
                 let program =
