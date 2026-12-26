@@ -36,6 +36,7 @@ fn a_judge_is_asked_the_case_and_the_answer_alone() {
         "A session key per app.",
         "Hit: policies stored once.",
         "Store each policy once.",
+        "Score only what the answer proposes",
     ] {
         assert!(asked.contains(part), "{part}: {asked}");
     }
