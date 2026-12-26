@@ -35,14 +35,17 @@ use std::{
 };
 
 use co_cli::{
-    cmd::settings::{
-        check::Found,
-        follow::MainCheckout,
-        head::HeadCheck,
-        kept::KeptChecks,
-        staff::{
-            RollCall,
-            StaffRoll,
+    cmd::{
+        hook::closed::Closed,
+        settings::{
+            check::Found,
+            follow::MainCheckout,
+            head::HeadCheck,
+            kept::KeptChecks,
+            staff::{
+                RollCall,
+                StaffRoll,
+            },
         },
     },
     provenance::Provenance,
@@ -90,6 +93,10 @@ use co_watch::followmain::{
     Comes,
     Followed,
     Follows as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -794,6 +801,46 @@ fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
         .faults()?;
     let told = "- build/company.toml: the value of NODE_EXTRA_CA_CERTS in `env` under `[claude]` looks like a credential";
     assert_eq!(faults, [told]);
+    Ok(())
+}
+
+/// `[room]` of `checks.toml` is asked with the file: marks that fall pass, marks that rise are a fault. Break: read
+/// `checks.toml` past `[room]`, or take its marks as they come.
+#[test]
+fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join("build/checks.toml");
+    fs::write(
+        &file,
+        "[room]\nupdate_gb = 43\nmarks_gb = [54, 48, 40, 20]\n",
+    )?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    fs::write(&file, "[room]\nmarks_gb = [20, 40, 48, 54]\n")?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(faults.as_slice(), [fault] if fault.contains("checks.toml") && fault.contains("falls from mark to mark")),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// The models of `[claude]` are asked: a known one passes, an unknown one is told and no fault, since a new model may serve
+/// before co knows its price. Breaks: take any name without a word; or hold the settings back for a new model.
+#[test]
+fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
+    let known = "program = \"claude\"\nmodels = { wake = \"claude-sonnet-5-6\" }";
+    let checkout =
+        Checkout::open()?.turned("build/company.toml", "program = \"claude\"", known)?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let unknown = "program = \"claude\"\nmodels = { judge = \"claude-opus-9\" }";
+    let checkout = Checkout::open()?.turned(
+        "build/company.toml",
+        "program = \"claude\"",
+        unknown,
+    )?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let told = "build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model whose price co does not know";
+    assert!(checkout.said()?.contains(told), "{}", checkout.said()?);
     Ok(())
 }
 
@@ -1718,6 +1765,82 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     let (code, said) = co("on")?;
     assert!(code == Some(0) && found(&said), "{code:?}: {said}");
     assert!(!home.path().join(".local/state/co/lock/off").exists());
+    Ok(())
+}
+
+/// Breaks: count what the walk found in the members' work folders with the rest; look at none of it for a second name;
+/// print a path to say how many; or call all well where no walk looked, where it was long ago, or where it looked for
+/// other places.
+#[test]
+fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let folder = home.path().canonicalize()?;
+    let installed = Installed::with(&settings("office"))?;
+    let main = installed.0.path().canonicalize()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/all/**/secret\", \"~/office-work/**/secret\"]\n";
+    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)","Read(~/office-work/**/secret)"]}}"#;
+    for (file, text) in [
+        (main.join("build/shell.toml"), table),
+        (main.join(".claude/settings.json"), rules),
+        (folder.join("all/a/b/secret"), "made up"),
+        (folder.join("office-work/one/clone/secret"), "made up"),
+        (folder.join("office-work/two/clone/secret"), "made up"),
+        (folder.join("tasks/kept"), ""),
+    ] {
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, text)?;
+    }
+    Origin::git(&main, &["init", "--quiet"])?;
+    let tasks = folder.join("tasks");
+    let state = Home::at(&folder).state_dir(&StoreId::of(&tasks)?);
+    fs::create_dir_all(&state)?;
+    let walk = |began: Timestamp| -> Outcome {
+        Ok(Closed::of(&main, &folder)?.places(began)?.save(&state)?)
+    };
+    let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let mut co = installed.typed()?;
+        co.args(["lock", "check"])
+            .env("HOME", &folder)
+            .env("CO_STORE", &tasks);
+        let ran = co.output()?;
+        Ok((
+            ran.status.code(),
+            String::from_utf8([ran.stdout, ran.stderr].concat())?,
+        ))
+    };
+    let unsought = |count: u32| {
+        format!(
+            "{count} of the places at any depth: no walk of the last two hours looked for them, so nobody knows what \
+             reads there; the daemon walks each hour\n"
+        )
+    };
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let now = Timestamp::now();
+    walk(now - SignedDuration::from_hours(3))?;
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let narrow = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
+    fs::write(main.join(".claude/settings.json"), narrow)?;
+    walk(now)?;
+    let (code, said) = check()?;
+    assert!(code == Some(3) && said.starts_with(&unsought(1)), "{said}");
+
+    fs::write(main.join(".claude/settings.json"), rules)?;
+    walk(now)?;
+    let count = format!(
+        "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
+        now.strftime("%H:%M UTC")
+    );
+    let none = format!("{count}nothing in the closed places reads under the lock\n");
+    assert_eq!(check()?, (Some(0), none));
+
+    fs::hard_link(folder.join("all/a/b/secret"), folder.join("copy"))?;
+    let (code, said) = check()?;
+    assert!(
+        code == Some(3)
+            && said.contains("secret has a second name")
+            && said.ends_with(&count),
+        "{code:?}: {said}"
+    );
     Ok(())
 }
 

@@ -45,6 +45,7 @@ use co_fixtures::{
         settings,
     },
     tasks::{
+        AT,
         HEAD,
         REPO,
         URL,
@@ -57,6 +58,7 @@ use co_fixtures::{
 };
 use co_github::{
     Head,
+    OpenPull,
     RollupState,
 };
 use co_messages::{
@@ -1353,6 +1355,107 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+}
+
+/// Breaks: let a word at an older commit stand, though another of that role approved the newest since; or say of a request
+/// with all its reviews that its seats are not the caller's, and name none.
+#[test]
+fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let old = Verdict {
+        sha: Some(commit_id(NEXT)),
+        name: name(SECOND),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    seats.write(SECOND, old);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    let mut github = FakeGitHub::default();
+    let ninth = OpenPull {
+        commits: vec![commit_id(NEXT), commit_id(HEAD)],
+        ..open(9, PLAIN)
+    };
+    github.open_in.insert(REPO.to_owned(), vec![ninth]);
+    let board = seats.duty.board.clone();
+    let judge = Judge::over(&seats.desk, Arc::new(github), board);
+    seats.turn();
+    assert!(judge.through(9).is_some(), "all its reviews are in");
+    let why = seats.take(SECOND, Some(URL)).expect_err("no seat");
+    assert!(why.contains("waits for no review"), "{why}");
+}
+
+/// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be
+/// ended by another's review.
+#[test]
+fn the_changes_that_stand_say_whether_its_author_has_to_push() {
+    let older = Verdict {
+        sha: Some(commit_id(NEXT)),
+        name: name(FIRST),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    let newest = Verdict {
+        sha: Some(commit_id(HEAD)),
+        ..older.clone()
+    };
+    for (changes, lifted) in [(older, false), (newest, true)] {
+        let mut seats = Seats::of(READY);
+        seats.second("dry-second", Presence::Idle);
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        seats.write(FIRST, changes);
+        if lifted {
+            let ends = Verdict {
+                name: name(SECOND),
+                lifts: [(FIRST.to_owned(), AT.parse().expect("a moment"))].into(),
+                ..verdict_of("developer", Decision::Approve)
+            };
+            seats.write(SECOND, ends);
+        }
+        let mut github = FakeGitHub::default();
+        let ninth = OpenPull {
+            commits: vec![commit_id(NEXT), commit_id(HEAD)],
+            ..open(9, PLAIN)
+        };
+        github.open_in.insert(REPO.to_owned(), vec![ninth]);
+        let board = seats.duty.board.clone();
+        let judge = Judge::over(&seats.desk, Arc::new(github), board.clone());
+        seats.turn();
+        let open = board.seats(&pull(URL)).map(|followed| followed.seats.len());
+        assert_eq!(open, Some(0), "lifted: {lifted}");
+        assert_eq!(judge.through(9).is_some(), lifted);
+    }
+}
+
+/// Breaks: name one that every reviewer approved, or hold one back that its author has to push to.
+#[test]
+fn a_request_with_all_its_reviews_takes_no_other_in() {
+    for (decision, named) in [(Decision::Approve, 10), (Decision::Changes, 9)] {
+        let mut seats = Seats::of(READY);
+        seats.requests(10..=10);
+        seats.verdict(FIRST, "developer", decision);
+        seats.verdict(LEAD, "team-lead", Decision::Approve);
+        let tenth = URL.replace("/pull/9", "/pull/10");
+        for by in [FIRST, SECOND, LEAD] {
+            let given = Verdict {
+                subject: (&pull(&tenth)).into(),
+                ..verdict_of("developer", Decision::Changes)
+            };
+            seats.write(by, given);
+        }
+        let mut github = FakeGitHub::default();
+        github.open_in.insert(
+            REPO.to_owned(),
+            vec![open(9, PLAIN), open(10, "elsewhere.rs")],
+        );
+        let board = seats.duty.board.clone();
+        let judge = Judge::over(&seats.desk, Arc::new(github), board);
+        seats.turn();
+        let through = judge.through(9);
+        assert_eq!(through.is_some(), named == 10, "{decision:?}: {through:?}");
+        let reviews = "all of its reviews (2 given)";
+        assert!(through.is_none_or(|through| through.contains(reviews)));
+        assert_eq!(judge.nearest(&[PLAIN]), Some(named), "{decision:?}");
+    }
 }
 
 /// Breaks: offer it to the whole role; ask that reader while it works; call it without a word of what it mends.

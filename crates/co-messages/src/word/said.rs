@@ -57,6 +57,8 @@ use crate::{
         Asking,
     },
     awaited::{
+        CHANGED,
+        GONE,
         Item,
         NotListed,
     },
@@ -174,7 +176,7 @@ pub enum NotSaid {
     #[error("item {0} has changed since you read it. Read it again, then answer")]
     Changed(u32),
     /// The item is off the list.
-    #[error("item {} is not on your list any more: it was answered or taken off", .0.0)]
+    #[error("item {} {GONE}", .0.0)]
     Gone(#[from] NotListed),
     /// No such member is at work.
     #[error("no member {0} is at work")]
@@ -212,7 +214,7 @@ pub enum NotSaid {
         source: serde_json::Error,
     },
     /// The sentence is not the one the owner read.
-    #[error("this has changed since you opened it. Close it and open it again")]
+    #[error("this {CHANGED}")]
     Reworded,
     /// The sentence gives no mark.
     #[error("the sentence gives no mark: {0}")]

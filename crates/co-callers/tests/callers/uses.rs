@@ -669,3 +669,42 @@ fn a_field_and_a_variant_are_written_in_each_case_of_serde() {
     all.sort();
     assert_eq!(told, all);
 }
+
+/// Break: read every file of the change as Rust, or leave out which files were read, and a change in another language is
+/// told that nothing uses the names that it takes away.
+#[test]
+fn a_change_in_another_language_is_named_as_not_read() {
+    let shop = Shop::new();
+    write(
+        shop.own.path(),
+        "tools/shelf.py",
+        "def top_row():\n    return 1\n",
+    );
+    write(
+        shop.own.path(),
+        "tools/tests/test_shelf.py",
+        "def test_top_row():\n    pass\n",
+    );
+    let shop = Shop {
+        base: commit(shop.own.path()),
+        ..shop
+    };
+    write(
+        shop.own.path(),
+        "tools/shelf.py",
+        "def first_row():\n    return 1\n",
+    );
+    write(
+        shop.own.path(),
+        "tools/tests/test_shelf.py",
+        "def test_first_row():\n    pass\n",
+    );
+    let found = shop.all(&commit(shop.own.path()));
+    assert_eq!(found.read, Vec::<String>::new());
+    assert_eq!(found.unread, ["tools/shelf.py"]);
+    assert_eq!(found.used, []);
+    let text = CODE.replace("top_row", "top_shelf");
+    write(shop.own.path(), ARGS, &text);
+    let found = shop.all(&commit(shop.own.path()));
+    assert_eq!(found.read, [ARGS]);
+}

@@ -41,6 +41,7 @@ use co_store::{
     Label,
     Plan,
     Row,
+    stamp::UtcDay as _,
     steps::RowSteps,
     store::ReadStore,
     task::{
@@ -49,7 +50,6 @@ use co_store::{
         Tasks as _,
     },
 };
-use co_usage::stamp::UtcDay as _;
 use indexmap::IndexMap;
 use jiff::{
     SignedDuration,

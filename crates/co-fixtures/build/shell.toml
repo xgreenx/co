@@ -3,8 +3,8 @@
 # Without the file, none of it happens.
 # `co docker run` gives each container the labels that `[container]` names: `test_of` with the member's task, and `member`
 # with who started it. `keep` is for a container that stays.
-# `[lock]` names the folders that macOS itself keeps members' commands out of, and `co settings lay --lock` writes its
-# files.
+# `[lock]` names the files and folders that macOS itself keeps members' commands out of, such as `~/.ssh` or, at any depth,
+# `~/work/**/.env`, and `co settings lay --lock` writes its files.
 
 # `closed = true` refuses a line that names a path `.claude/settings.json` closes.
 closed = false

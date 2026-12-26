@@ -8,6 +8,7 @@ use std::{
     },
     fmt,
     rc::Rc,
+    slice,
 };
 
 use co_callers::{
@@ -25,6 +26,7 @@ use co_core::{
     Sha,
 };
 use co_github::{
+    Answers,
     FileDiff,
     GitHub,
 };
@@ -70,6 +72,7 @@ use crate::{
         CompanyError,
     },
     findings::Line,
+    layout::Patch,
     outside::{
         CallId,
         ChangedFile,
@@ -138,13 +141,55 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
     }
 
-    /// What the change does to each file; none where GitHub cuts the list.
-    fn files(&mut self) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
+    /// What the change does to each file; none where GitHub cuts the list. A file that `questions` don't read may lack its
+    /// patch.
+    fn files(
+        &mut self,
+        questions: &Questions,
+    ) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
         if let Some(files) = &self.files {
             return Ok(files.clone());
         }
-        let files = self.github.whole_files(self.at.pr)?.map(Rc::from);
-        Ok(self.files.insert(files).clone())
+        let mut files = self.github.whole_files(self.at.pr)?;
+        // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes, as of a picture.
+        let lacks = |file: &FileDiff| {
+            file.patch.is_none()
+                && file.moved().is_none()
+                && questions.reads(&file.filename)
+        };
+        match &mut files {
+            None => files = self.compared(),
+            Some(listed) if listed.iter().any(lacks) => {
+                let compared = self.compared().unwrap_or_default().into_iter();
+                let mut patches: HashMap<String, Option<String>> =
+                    compared.map(|file| (file.filename, file.patch)).collect();
+                for file in listed.iter_mut().filter(|file| lacks(file)) {
+                    file.patch = patches.remove(&file.filename).flatten();
+                }
+            }
+            Some(_) => {}
+        }
+        Ok(self.files.insert(files.map(Rc::from)).clone())
+    }
+
+    /// What the change does to each file as a copy of the repository tells it; none where that can't be asked, and the
+    /// log says why.
+    fn compared(&self) -> Option<Vec<FileDiff>> {
+        let AskedAt { pr, sha, .. } = self.at;
+        let tips = self.github.tips(slice::from_ref(pr));
+        let compared = tips.and_then(Answers::whole).and_then(|tips| {
+            let Some(tips) = tips.get(pr).filter(|tips| tips.head == *sha) else {
+                return Ok(None);
+            };
+            let compare = self.github.whole_compare(&pr.repo, &tips.base.tip, sha)?;
+            Ok(Some(compare.files))
+        });
+        compared
+            .inspect_err(|error| {
+                tracing::warn!(%pr, %error, "co: the patches that GitHub leaves out are not read");
+            })
+            .ok()
+            .flatten()
     }
 
     /// Reads the text of each of `files` that is not read yet, in one call.
@@ -205,7 +250,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         reaches: Option<&Reaches>,
     ) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere::default();
-        let Some(files) = self.files()? else {
+        let Some(files) = self.files(questions)? else {
             asked
                 .unread
                 .push("the files past the end of GitHub's list".to_owned());
@@ -233,7 +278,17 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
                 false => self.text(path)?.map(str::to_owned),
             };
             match (file.patch.as_deref(), text) {
-                (Some(patch), Some(text)) => read.push((path, patch, text)),
+                (Some(patch), Some(text)) => {
+                    let patch = Patch {
+                        path,
+                        text: patch,
+                        head: &text,
+                    }
+                    .beside_layout();
+                    if !patch.is_empty() {
+                        read.push((path, patch, text));
+                    }
+                }
                 _ if removed => {}
                 _ => asked.unread.push(path.to_owned()),
             }

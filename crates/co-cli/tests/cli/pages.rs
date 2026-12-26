@@ -51,47 +51,54 @@ use co_watch::{
     standings::OpenRequests,
 };
 
-/// The daemon's answers over the tasks of `folder` and an empty mailroom in `mail`, before it read GitHub.
-fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
-    let build = Build::compiled();
-    let history = History {
-        tasks: "9a8b7c".into(),
-        log: Vec::new(),
-    };
-    let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
-    let mailroom = Mailroom::start(mail, &history, started).expect("a mailroom");
-    let (store, room) = (
-        Arc::clone(folder.shared().reading()),
-        Arc::new(Room::of(mailroom)),
-    );
-    let stages = StageReads {
-        staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
-        store: Arc::clone(&store),
-        standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
-        github: Arc::new(FakeGitHub::new()),
-        settings: settings(StaffLimits::default()),
-        build: build.clone(),
-        room: Arc::clone(&room),
-        program: None,
-        held: Mutex::default(),
-        line: Arc::new(
-            PlaceLine::open(
-                mail.join(PlaceLine::FILE),
-                Arc::clone(&room),
-                Arc::new(SystemClock),
-            )
-            .expect("a line"),
-        ),
-        last: LastTold::open(mail.join(LastTold::FILE)),
-        clock: Arc::new(SystemClock),
-    };
-    Arc::new(KeptPages {
-        settings: settings(StaffLimits::default()),
-        build,
-        store,
-        room,
-        stages: Arc::new(stages),
-    })
+/// The tasks that a daemon answers about.
+trait KeptAnswers {
+    /// The daemon's answers over them and an empty mailroom in `mail`, before it read GitHub.
+    fn kept(&self, mail: &Path) -> Arc<KeptPages<FakeGitHub>>;
+}
+
+impl KeptAnswers for TaskFolder {
+    fn kept(&self, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
+        let build = Build::compiled();
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
+        let mailroom = Mailroom::start(mail, &history, started).expect("a mailroom");
+        let (store, room) = (
+            Arc::clone(self.shared().reading()),
+            Arc::new(Room::of(mailroom)),
+        );
+        let stages = StageReads {
+            staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
+            store: Arc::clone(&store),
+            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
+            github: Arc::new(FakeGitHub::new()),
+            settings: settings(StaffLimits::default()),
+            build: build.clone(),
+            room: Arc::clone(&room),
+            program: None,
+            held: Mutex::default(),
+            line: Arc::new(
+                PlaceLine::open(
+                    mail.join(PlaceLine::FILE),
+                    Arc::clone(&room),
+                    Arc::new(SystemClock),
+                )
+                .expect("a line"),
+            ),
+            last: LastTold::open(mail.join(LastTold::FILE)),
+            clock: Arc::new(SystemClock),
+        };
+        Arc::new(KeptPages {
+            settings: settings(StaffLimits::default()),
+            build,
+            store,
+            room,
+            stages: Arc::new(stages),
+        })
+    }
 }
 
 /// Before the first look at GitHub a page and an order stand all the same, and say what is not known. Break: refuse them
@@ -101,7 +108,7 @@ fn a_page_and_an_order_do_not_wait_for_github() {
     let folder = TaskFolder::open();
     let task = folder.staffed().id;
     let mail = tempfile::tempdir().expect("a folder");
-    let kept = kept(&folder, mail.path());
+    let kept = folder.kept(mail.path());
     let id = task.parse().expect("a task");
     let page = TellsPages(Arc::clone(&kept)).serve(id).expect("a page");
     assert!(page.starts_with(&task), "{page}");
@@ -130,7 +137,7 @@ fn a_task_that_stays_with_its_members_has_no_page_there() {
     let folder = TaskFolder::open();
     folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
     let mail = tempfile::tempdir().expect("a folder");
-    let pages = TellsPages(kept(&folder, mail.path()));
+    let pages = TellsPages(folder.kept(mail.path()));
     let refused = pages
         .serve("T-0008".parse().expect("a task"))
         .expect_err("no page");
@@ -147,7 +154,7 @@ fn a_page_stands_while_its_log_is_written() {
     let folder = TaskFolder::open();
     let task = folder.staffed().id;
     let mail = tempfile::tempdir().expect("a folder");
-    let kept = kept(&folder, mail.path());
+    let kept = folder.kept(mail.path());
     let log = folder.root().join(&task).join(TaskFile::Log.to_string());
     let mut log = OpenOptions::new().append(true).open(log).expect("the log");
     log.write_all(br#"{"at":"2026-12-"#)

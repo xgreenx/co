@@ -28,27 +28,34 @@ struct Typed {
 
 /// What `co word show` prints of the word 3, a `sentence` made by `word`.
 fn printed(sentence: &str, word: Option<Word>) -> String {
-    printed_by(Way::Inside, sentence, word)
+    Way::Inside.printed(sentence, word)
 }
 
-/// The same for a word that came in by `way`.
-fn printed_by(way: Way, sentence: &str, word: Option<Word>) -> String {
-    let said = Said {
-        id: "W-0003".parse().expect("a word's number"),
-        form: "1".repeat(32).parse().expect("a form's number"),
-        at: "2026-12-23T18:00:00+00:00".parse().expect("a moment"),
-        browser: "this Mac, Safari".to_owned(),
-        way,
-        sentence: sentence.to_owned(),
-        word,
-        files: Vec::new(),
-    };
-    let daemon = Scripted::new().then(&said);
-    let mut out = Vec::new();
-    let show = WordCommand::Show(WordShow { id: said.id });
-    assert_eq!(show.answer(&daemon, &mut out), Ok(ExitCode::SUCCESS));
-    assert_eq!(daemon.asked::<ShowRoute>(0).0, said.id);
-    String::from_utf8(out).expect("text")
+/// The way by which a word came in.
+trait Printed {
+    /// What `co word show` prints of the word 3 that came in so: a `sentence` made by `word`.
+    fn printed(self, sentence: &str, word: Option<Word>) -> String;
+}
+
+impl Printed for Way {
+    fn printed(self, sentence: &str, word: Option<Word>) -> String {
+        let said = Said {
+            id: "W-0003".parse().expect("a word's number"),
+            form: "1".repeat(32).parse().expect("a form's number"),
+            at: "2026-12-23T18:00:00+00:00".parse().expect("a moment"),
+            browser: "this Mac, Safari".to_owned(),
+            way: self,
+            sentence: sentence.to_owned(),
+            word,
+            files: Vec::new(),
+        };
+        let daemon = Scripted::new().then(&said);
+        let mut out = Vec::new();
+        let show = WordCommand::Show(WordShow { id: said.id });
+        assert_eq!(show.answer(&daemon, &mut out), Ok(ExitCode::SUCCESS));
+        assert_eq!(daemon.asked::<ShowRoute>(0).0, said.id);
+        String::from_utf8(out).expect("text")
+    }
 }
 
 /// Break: leave the way out, print a pressed sentence as typed, print a text as it comes, or mark its first line alone.
@@ -77,7 +84,7 @@ fn a_word_prints_with_what_the_owner_typed_apart() {
     let unknown = format!("{head}with a form this co does not know:\n> Sing.\n");
     assert_eq!(printed("Sing.", None), unknown);
     assert_eq!(
-        printed_by(Way::Internet, "Sing.", None),
+        Way::Internet.printed("Sing.", None),
         format!("{head}with a form this co does not know:\n> Over the internet: Sing.\n")
     );
 }
