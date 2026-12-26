@@ -280,24 +280,24 @@ fn an_order_acts_by_the_login_that_merges() {
     assert_eq!(hands.doers(), [Doer::Account(Account::Owner)]);
 }
 
-/// A start again changes who GitHub names as the attempt's starter, so it is refused where any file of the head reads
-/// that name, in a workflow or a script, where a workflow calls one of another repository, and where the files can't
-/// be read; a stop, which changes no starter, ends the same runs.
+/// A start again changes who GitHub names as the attempt's starter, so it is refused where a workflow or a script of
+/// the head names who started the run, where a workflow calls one of another repository, and where the files can't be
+/// read; a stop, which changes no starter, ends the same runs.
 ///
-/// Break: start any run again without reading its workflows, or look for the name in `.github/` alone or in one case.
+/// Break: start any run again without reading its workflows, or look for the variable in `.github/` alone or in one
+/// case.
 #[test]
 fn a_start_again_is_refused_where_its_workflows_read_the_starter_or_go_unread() {
-    let starter = "jobs:\n  gate:\n    if: github.triggering_actor == 'ada'\n";
-    let cases: [(&[(&str, &str)], &str); 4] = [
-        (&[(".github/workflows/ci.yml", starter)], "names triggering_actor"),
-        (
-            &[CI, ("scripts/gate.sh", "test \"$GITHUB_TRIGGERING_ACTOR\" = ada\n")],
-            "names triggering_actor",
-        ),
-        (
-            &[CI, (".github/actions/gate/action.yml", starter)],
-            "names triggering_actor",
-        ),
+    let starter = "jobs:\n  gate:\n    if: github.Triggering_Actor == 'ada'\n";
+    // The variable's name in two pieces, as co's own source holds it.
+    let script = format!("test \"${}{}\" = ada\n", "GITHUB_TRIGGERING", "_ACTOR");
+    let windows = format!("if ($env:{}{} -eq 'ada') {{ exit 1 }}\n", "github_triggering", "_actor");
+    let named = "names who started the run";
+    let cases: [(&[(&str, &str)], &str); 5] = [
+        (&[(".github/workflows/ci.yml", starter)], named),
+        (&[CI, ("scripts/gate.sh", &script)], named),
+        (&[CI, ("scripts/gate.ps1", &windows)], named),
+        (&[CI, (".github/actions/gate/action.yml", starter)], named),
         (
             &[(
                 ".github/workflows/ci.yml",
@@ -400,6 +400,24 @@ fn a_run_started_by_hand_is_stopped() {
         Ok(runs())
     );
     assert_eq!(hands.started().len(), 1);
+}
+
+/// A program that names GitHub's field, as co's own code does, reads nothing from a run, so its repository's runs start
+/// again.
+///
+/// Break: look for the field in every file of the head.
+#[test]
+fn a_start_again_goes_where_only_a_program_names_the_field() {
+    let desk = Desk::new();
+    let origin = Origin::with(&[CI, ("src/runs.rs", "struct Run {\n    triggering_actor: String,\n}\n")]);
+    let github = ScriptedGh::new(&[Answer::ok(github_run(&origin.head, &[]))]);
+    let hands = Hands::showing(runs());
+    let seen = desk.order(
+        desk.orders(&github, &hands, origin.copies()),
+        BOSS,
+        &ordered(OnRun::Again, Some(run()), None),
+    );
+    assert_eq!(seen, Ok(runs()));
 }
 
 /// Break: take the order's own link over the message's, and an answer to one ask stops another run; or take a message

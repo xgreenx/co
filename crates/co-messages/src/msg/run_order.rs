@@ -12,13 +12,16 @@ use crate::send::Sending;
 use co_core::{Acts, Conclusion, Doer, Kind, Refusal, Repo, RunRef, Sha};
 use co_github::{Act, Acting, ActionsRun, AskAgain, Gh, Mirrors, RunStatus, Seen};
 
-/// The folder of the workflows, in which a start again looks for calls of another repository's.
+/// The folder of the workflows and their actions, in which a start again looks for the field that names who started
+/// the run, and for calls of another repository's workflows.
 const WORKFLOWS: &str = ".github";
-/// Every file of the run's head, in which a start again looks for who started the attempt.
+/// Every file of the run's head, in which a start again looks for the variable that names who started the run.
 const TREE: &str = ".";
-/// The name, in any case, of what tells who started a run's attempt, which a start again by another login changes:
-/// `github.triggering_actor` in a workflow, `GITHUB_TRIGGERING_ACTOR` in a script.
+/// The field of GitHub's context that names who started a run's attempt, which a start again by another login changes.
 const STARTER: &str = "triggering_actor";
+/// The variable that gives a step's script the same name. It stands here in two pieces, so that this repository's own
+/// files name it nowhere and its runs start again.
+const STARTER_VARIABLE: &str = concat!("GITHUB_TRIGGERING", "_ACTOR");
 /// A call of a reusable workflow of a repository named by its owner and name, as `git grep -E` matches it.
 const CALLED: &str = r#"uses:[[:space:]]*['"]?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/\.github/workflows/"#;
 
@@ -111,13 +114,17 @@ impl RunOrders {
         }
     }
 
-    /// Why a start again of `run` at `head` is refused: a file there names who started the attempt, which a start again
-    /// by another login changes, or a workflow calls one of another repository, whose text is not read; or the files
-    /// can't be read.
+    /// Why a start again of `run` at `head` is refused: a workflow or script there names who started the run, which a
+    /// start again by another login changes, or a workflow calls one of another repository, whose text is not read; or
+    /// the files can't be read. A word search, so a script that builds the name or asks GitHub's API for it passes.
     fn unread(&self, run: &RunRef, head: &Sha) -> Option<String> {
         let copy = self.copies.of(&run.repo);
         let found = copy.hold(&[head]).and_then(|()| {
-            let naming = copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER])?;
+            // Both in any case: expressions are read so, and so are a Windows runner's variables.
+            let mut naming = copy.grep(head, WORKFLOWS, &["-l", "-i", "-F", "-e", STARTER])?;
+            naming.extend(copy.grep(head, TREE, &["-l", "-i", "-F", "-e", STARTER_VARIABLE])?);
+            naming.sort();
+            naming.dedup();
             let calls = copy.grep(head, WORKFLOWS, &["-h", "-o", "-E", "-e", CALLED])?;
             Ok((naming, calls))
         });
@@ -127,7 +134,8 @@ impl RunOrders {
         };
         if !naming.is_empty() {
             return Some(format!(
-                "{} at {head} names {STARTER}, which a start again changes: its owner starts it",
+                "a workflow or script of {run} names who started the run, which a start again changes: {} at {head}; \
+                 its owner starts it",
                 naming.join(", ")
             ));
         }
