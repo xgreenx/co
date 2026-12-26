@@ -122,7 +122,6 @@ impl Common<'_> {
         vec![
             Arc::new(setups),
             Arc::new(boards),
-            Arc::new(self.request_merges()),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(gripes),

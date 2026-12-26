@@ -34,7 +34,10 @@ use co_messages::messages::record::{
 use co_watch::{
     diskspace::ABOUT_THE_DISK,
     duty::Duty as _,
-    lastmerge::ASKS_OF_A_ROW,
+    lastmerge::{
+        ASKS_OF_A_ROW,
+        LOOKS_ARE_FREE,
+    },
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -126,7 +129,12 @@ fn a_row_is_asked_at_most_twice_whether_it_is_done() {
 #[test]
 fn a_free_row_is_offered_to_a_member_at_most_twice() {
     let offer = |member: &str| {
-        let mut offer = sent(WATCHER, format!("T-0001 row Menu{FREE}developer: run it."));
+        // A free row, and the look at a merged one.
+        let text = match member {
+            "b" => format!("{LOOKS_ARE_FREE}1.** What serves holds it."),
+            _ => format!("T-0001 row Menu{FREE}developer: run it."),
+        };
+        let mut offer = sent(WATCHER, text);
         if let Record::Sent(sent) = &mut offer {
             sent.address = member.to_owned();
         }
@@ -136,10 +144,12 @@ fn a_free_row_is_offered_to_a_member_at_most_twice() {
 
     assert_eq!(faults(members.iter().map(|member| offer(member))), []);
     assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
-    assert_eq!(
-        faults([offer("a"), offer("a"), offer("a")]),
-        [Fault::OfferedAgain(1)]
-    );
+    for one in ["a", "b"] {
+        assert_eq!(
+            faults([offer(one), offer(one), offer(one)]),
+            [Fault::OfferedAgain(1)]
+        );
+    }
 }
 
 /// Breaks: count either kind with the others; count what several members were told together.

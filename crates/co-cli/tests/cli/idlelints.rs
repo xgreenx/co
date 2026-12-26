@@ -2,17 +2,19 @@
 
 use std::{
     collections::BTreeSet,
-    fs,
     sync::Arc,
 };
 
 use co_cli::cmd::daemon::idlelints::IdleLints;
-use co_core::TEAM_LEAD;
+use co_core::{
+    At,
+    TEAM_LEAD,
+};
 use co_fixtures::tasks::{
     TaskFolder,
     URL,
-    pull,
 };
+use co_review::answers::AnswerRow;
 use co_watch::duty::Duty as _;
 use jiff::Timestamp;
 
@@ -22,9 +24,10 @@ fn a_lint_with_more_reasons_than_mends_is_told_once() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let now = Timestamp::now();
+    let at = At::from(now);
     let line = |sha: &str, body: &str| {
         format!(
-            r#"{{"at":"{now}","session":"local_developer","url":"{URL}","sha":"{}",{body}}}"#,
+            r#"{{"at":"{at}","session":"local_developer","url":"{URL}","sha":"{}",{body}}}"#,
             sha.repeat(40)
         )
     };
@@ -57,11 +60,14 @@ fn a_lint_with_more_reasons_than_mends_is_told_once() {
             &format!(r#""kind":"asked","points":[{}],{read}"#, point("idle")),
         ),
     ];
-    let pr = pull(URL);
-    let answers = folder.root().join(&task.id).join("answers");
-    fs::create_dir_all(&answers).expect("a folder");
-    let name = format!("{}-{}.jsonl", pr.repo.as_str().replace('/', "-"), pr.number);
-    fs::write(answers.join(name), lines.join("\n") + "\n").expect("the answers");
+    let rows: Vec<AnswerRow> = lines
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("a line of the answers"))
+        .collect();
+    let store = folder.store();
+    store
+        .write(|write| write.add_task_rows(&task.id, &rows, "answers"))
+        .expect("the answers");
 
     let mut duty = IdleLints {
         store: Arc::clone(folder.shared().reading()),

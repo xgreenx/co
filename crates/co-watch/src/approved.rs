@@ -368,15 +368,17 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
                     };
                     match one.approved(&head.sha, &mut carry, &own) {
                         Ok(Some(standing)) if kept.due(standing.at, now) => {
-                            match judge.ruling(&one.pr, &standing.said, &NoReviews) {
-                                Ok(ruling) => {
+                            // Whoever opened one from outside merges it, whatever the table says of the repository.
+                            let owned = match head.author.opened_by_us() {
+                                true => judge
+                                    .ruling(&one.pr, &standing.said, &NoReviews)
+                                    .map(|ruling| ruling != Ruling::Company),
+                                false => Ok(false),
+                            };
+                            match owned {
+                                Ok(owned) => {
                                     kept.told = Some(now);
-                                    due.push((
-                                        one,
-                                        head,
-                                        standing,
-                                        ruling != Ruling::Company,
-                                    ));
+                                    due.push((one, head, standing, owned));
                                 }
                                 // It stays untold, too: whose merge it is is not known.
                                 Err(error) => {

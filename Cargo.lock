@@ -663,6 +663,7 @@ dependencies = [
 name = "co-lints"
 version = "0.1.0"
 dependencies = [
+ "cargo_metadata",
  "co-core",
  "proc-macro2",
  "serde",

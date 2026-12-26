@@ -4,9 +4,11 @@
 use std::path::Path;
 
 use co_core::{
+    Clock as _,
     CommandRunner,
     Refusal,
     Sha,
+    SystemClock,
 };
 use co_lints::{
     Linted,
@@ -23,6 +25,7 @@ use co_run::{
     What,
 };
 use co_watch::lints::LintAsk;
+use jiff::SignedDuration;
 
 use crate::{
     Company,
@@ -31,6 +34,8 @@ use crate::{
 
 /// How many guards one run tries: the job's first line holds a word for each.
 const MOST: usize = 300;
+/// How far back a run for the same files is looked for: each run of the queue has a file.
+const BACK: SignedDuration = SignedDuration::from_hours(48);
 /// What runs a project's tests.
 const TESTS: [&str; 2] = ["forge", "test"];
 
@@ -116,8 +121,9 @@ impl Guards<'_, '_> {
             first: Switched::first(),
             words,
         };
-        let mut runs = queue.runs.newest()?;
-        let same = runs.find(|run| {
+        let since = SystemClock.now() - BACK;
+        let runs = queue.runs.added_since(since.into())?;
+        let same = runs.into_iter().find(|run| {
             run.what.in_turn.as_ref() == Some(&turn)
                 && Path::new(&project.folder) == run.what.folder
         });
@@ -162,6 +168,7 @@ impl Guards<'_, '_> {
             alone: false,
             mac: None,
             server: Some("it tries the tests of a change without its guards".to_owned()),
+            public: false,
             part: None,
             in_turn: Some(turn.clone()),
         };

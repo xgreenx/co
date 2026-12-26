@@ -14,6 +14,9 @@ use crate::{
     },
 };
 
+/// So many rows a refusal names at most.
+const NAMED: usize = 5;
+
 /// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
 /// push gate's authors come from it, so either writes only while the file reads exactly so.
 pub struct LastPlanned<'a> {
@@ -41,11 +44,15 @@ impl<'a> LastPlanned<'a> {
             return None;
         }
         let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));
+        let more = match changed.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
         Some(Refusal::new(match changed.is_empty() {
             false => format!(
-                "rows {} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
+                "rows {}{more} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
                  them with co plan.",
-                changed.join(", "),
+                changed[..changed.len().min(NAMED)].join(", "),
                 self.task_id,
                 called(TEAM_LEAD)
             ),

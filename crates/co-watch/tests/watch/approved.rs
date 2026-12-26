@@ -236,33 +236,55 @@ fn an_approved_pr_is_told_to_its_lead_a_day_later_and_then_weekly() {
     assert_eq!(merges.told("2026-12-25T10:00:00Z"), told);
 }
 
+impl Merges {
+    /// [`OWNERS`], approved at a head that `head` tells.
+    fn of_the_owners(head: Head) -> Merges {
+        let mut merges = Merges::new();
+        merges.write(
+            "developer",
+            PrLinked {
+                url: pull(OWNERS),
+                author: String::new(),
+            },
+        );
+        merges.write(
+            "team-lead",
+            Verdict {
+                subject: subject(OWNERS),
+                ..verdict_of("team-lead", Decision::Approve)
+            },
+        );
+        merges.github().add(OWNERS, HEAD, &[]);
+        merges.github().head_states.insert(OWNERS.into(), head);
+        merges
+            .github()
+            .files
+            .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
+        merges
+    }
+}
+
 /// Break: address the lead whatever repo it is, or name the merge line there.
 #[test]
 fn a_pr_the_owner_merges_is_told_to_the_managers() {
-    let mut merges = Merges::new();
-    merges.write(
-        "developer",
-        PrLinked {
-            url: pull(OWNERS),
-            author: String::new(),
-        },
-    );
-    merges.write(
-        "team-lead",
-        Verdict {
-            subject: subject(OWNERS),
-            ..verdict_of("team-lead", Decision::Approve)
-        },
-    );
-    merges.github().add(OWNERS, HEAD, &[]);
-    merges.github().head_states.insert(OWNERS.into(), open());
-    merges
-        .github()
-        .files
-        .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
     let line =
         format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let merges = Merges::of_the_owners(open());
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
+/// Break: go by the table alone, and the managers hear that a request from outside waits for the owner's merge.
+#[test]
+fn a_pr_from_outside_waits_for_its_author_in_the_owner_s_repository_too() {
+    let theirs = Head {
+        author: "bo".into(),
+        ..open()
+    };
+    let line = format!(
+        "- {OWNERS} ({TASK}), approved 2026-12-17, waits for bo, its author, to merge it\n"
+    );
+    let merges = Merges::of_the_owners(theirs);
+    assert_eq!(merges.told(DUE), vec![(LEAD.to_owned(), line)]);
 }
 
 /// Break: judge without the tasks that link it, and its lead is asked for a merge line the merge then refuses.

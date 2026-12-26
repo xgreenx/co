@@ -28,7 +28,10 @@ use std::{
 use co_core::{
     Beginning as _,
     Cell as _,
+    PassedOver,
     PullRequestRef,
+    StaffLimits,
+    Work,
     pattern,
 };
 use indexmap::IndexMap;
@@ -323,6 +326,18 @@ impl Row {
                 .cloned()
                 .collect(),
         }
+    }
+
+    /// The member `name` passed over for the row, which works in `repos`, by its `limits`; a row that is a review counts as
+    /// the seat of its request too.
+    pub fn over(
+        &self,
+        limits: &StaffLimits,
+        name: &str,
+        repos: &[String],
+    ) -> Option<PassedOver> {
+        let seat = || limits.over(name, Work::Seat(&self.review_of()?));
+        limits.over(name, Work::Row(repos)).or_else(seat)
     }
 
     /// Whether its files cell names none of `repos`.

@@ -206,6 +206,40 @@ fn a_merged_request_of_the_owner_ends_the_row_and_the_log_says_so() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a row go while the request of another task holds its change unmerged; ask for proof once it merged; or
+/// settle one that had merged at its record nowhere.
+#[test]
+fn a_row_waits_for_the_request_of_another_task_that_its_change_went_into() -> Outcome {
+    let desk = desk(&[
+        "| A. one | free (developer) | | open |",
+        "| B. two | free (developer) | | open |",
+    ])?;
+    let other = desk.open_task("Another")?;
+    for url in [ONE, TWO] {
+        let (url, author) = (pull(url), String::new());
+        desk.write_to(&other, "manager", PrLinked { url, author })?;
+    }
+    let joins = |row: &str, url: &str, state: PrState| {
+        desk.co("dev-row").take(desk.id(), row)?;
+        let named = [row.to_owned()];
+        let joined = desk.co("dev-row").rows_to_join(&pull(url), &named)?;
+        let joined = Vec::from_iter(joined);
+        desk.co("dev-row")
+            .rows_go_along(&joined, (&pull(url), state))
+    };
+    assert_eq!(joins("A", ONE, PrState::Open)?, ["A"]);
+    let refused = desk.ends("dev-row", "A", done(&[])).refused();
+    assert!(refused.ends_with(&format!("first:\n- {ONE}")), "{refused}");
+    let (url, state) = (pull(ONE), PrState::Merged);
+    desk.write_as("manager", PrSettled { url, state })?;
+    assert_eq!(desk.ended("dev-row", "A", done(&[]))?.results, [ONE]);
+
+    assert_eq!(joins("B", TWO, PrState::Merged)?, ["B"]);
+    assert!(desk.task()?.merged(&pull(TWO)));
+    assert_eq!(desk.ended("dev-row", "B", done(&[]))?.results, [TWO]);
+    Ok(())
+}
+
 /// Break: write the event before the look at the state, and a second call rings everybody again.
 #[test]
 fn a_second_call_writes_nothing() -> Outcome {

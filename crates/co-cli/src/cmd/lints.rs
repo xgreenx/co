@@ -78,11 +78,13 @@ impl Company<'_> {
             runner: &System::default(),
         };
         let whole = linted.unread.is_empty();
-        Ok(Some(linted.join(guards.linted(
-            &change,
-            &read.switched,
-            whole,
-        )?)))
+        let tried = guards.linted(&change, &read.switched, whole);
+        // The other lints have looked all the same.
+        let tried = tried.unwrap_or_else(|why| Linted {
+            unread: vec![format!("the guards: {why}")],
+            ..Linted::default()
+        });
+        Ok(Some(linted.join(tried)))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.
@@ -120,17 +122,13 @@ impl LintsHere for Whole {
             Linter::read(&reader, clone, (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
-        match read {
-            Ok(Linted { finds, unread, .. }) if finds.is_empty() && unread.is_empty() => {
+        match read.map(|linted| linted.to_string()) {
+            Ok(says) if says.is_empty() => {
                 "the lints find nothing in what this request adds\n".to_owned()
             }
-            Ok(linted) => {
-                let finds = linted.finds.iter().map(|found| format!("- {found}\n"));
-                let finds: String = finds.chain(linted.unread()).collect();
-                format!(
-                    "what the lints find in what this request adds, to post with your review:\n{finds}"
-                )
-            }
+            Ok(says) => format!(
+                "what the lints find in what this request adds, to post with your review:\n{says}"
+            ),
             Err(why) => format!("the lints did not read this request: {why}\n"),
         }
     }

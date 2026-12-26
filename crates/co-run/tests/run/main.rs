@@ -173,6 +173,7 @@ fn a_run() {
     let (stop, news) = (FileStop(folder.clone()), Told(folder));
     let entry: Entry = serde_json::from_str(&var(ENTRY)).expect("a run");
     let queue = Runs::at(runs).expect("the queue");
+    let held = queue.folder().to_owned();
     let silence = std::env::var(SILENCE)
         .ok()
         .map(|time| time.parse().expect("a time"));
@@ -204,6 +205,12 @@ fn a_run() {
             .ok()
             .filter(|_| turn.lane() == Lane::Away);
         let github = there.as_ref().map(|there| format!("file://{there}/github"));
+        let at = there.as_ref().map(PathBuf::from).unwrap_or_default();
+        let hears = away::Github {
+            shown: at.join("github/acme/tool"),
+            line: Some(at.join("pushed")).filter(|line| line.exists()),
+            queue: held.clone(),
+        };
         let starts = match (&there, &github) {
             (Some(there), Some(github)) => {
                 let lanes = Lanes::of(&Build::at(there)).expect("the settings");
@@ -218,6 +225,7 @@ fn a_run() {
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,
                     }),
+                    tests: &hears,
                 }))
             }
             _ => std::env::var_os(script)
@@ -317,6 +325,7 @@ impl Machine {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
             in_turn: None,
         }

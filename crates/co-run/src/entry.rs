@@ -2,6 +2,7 @@
 
 use std::{
     fmt,
+    ops,
     path::PathBuf,
 };
 
@@ -64,6 +65,9 @@ pub struct What {
     /// Why only another machine may run it: with that one silent it waits, and never takes a turn here.
     #[serde(default)]
     pub server: Option<String>,
+    /// Whether whoever added it lets files that GitHub does not show yet stand on a public branch while it runs.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub public: bool,
     /// How long it may take once its turn came; without it a run goes to its end, and a hold until it is taken out.
     #[serde(default)]
     pub part: Option<SignedDuration>,

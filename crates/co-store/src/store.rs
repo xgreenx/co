@@ -423,6 +423,8 @@ pub struct ReadStore {
     roster: Mutex<Option<Kept<Roster>>>,
     /// Each task's plan as its file held it at the last ask, by the task's id, with how the file stood just before.
     read_plans: Mutex<HashMap<String, Kept<Plan>>>,
+    /// When the first commit of a line was made, by its file and the line: a later commit changes nothing of it.
+    lines_added: Mutex<HashMap<(String, String), Timestamp>>,
 }
 
 impl fmt::Debug for ReadStore {
@@ -456,6 +458,7 @@ impl ReadStore {
             plans: Mutex::default(),
             roster: Mutex::default(),
             read_plans: Mutex::default(),
+            lines_added: Mutex::default(),
         }
     }
 

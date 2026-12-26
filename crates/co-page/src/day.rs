@@ -42,6 +42,7 @@ use co_shown::{
     Screens,
 };
 use co_store::task::Task;
+use indexmap::IndexMap;
 use serde::{
     Deserialize,
     Serialize,
@@ -222,6 +223,8 @@ struct Logged<'t> {
     task: TaskId,
     title: &'t str,
     repos: Vec<Repo>,
+    /// The pull requests it links.
+    links: &'t IndexMap<PullRequestRef, String>,
     events: &'t [Event],
 }
 
@@ -231,6 +234,7 @@ impl<'t> Logged<'t> {
             task: task.id.parse().ok()?,
             title: &task.title,
             repos: task.repos(),
+            links: &task.prs,
             events: &task.events,
         })
     }
@@ -254,7 +258,15 @@ impl Reader {
     /// `event` of `logged`; none for a kind the page draws nowhere, and for an event with any field, a verdict's note
     /// too, or a member's name in it that names what the page never shows.
     fn happened(&self, logged: &Logged, event: &Event) -> Option<Happened> {
-        let Logged { task, repos, .. } = logged;
+        let Logged {
+            task, repos, links, ..
+        } = logged;
+        // The task that links a request tells of its end; one whose rows went into it does not tell it again.
+        if let Body::PrSettled(settled) = &event.body
+            && !links.contains_key(&settled.url)
+        {
+            return None;
+        }
         let (did, texts) = self.did(&event.body, repos)?;
         let by = self.member(&event.session);
         let to = match &did {
@@ -415,6 +427,11 @@ impl Reader {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::RowCancelled(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::Titled(_)
             | Body::MergesWithoutOwner(_)
             | Body::Released(_)
@@ -429,7 +446,10 @@ impl Reader {
             | Body::PrOutside(_)
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
+            | Body::PrJoined(_)
             | Body::PrMends(_)
+            | Body::PushLetGo(_)
+            | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::Published(_)
             | Body::RunOver(_)

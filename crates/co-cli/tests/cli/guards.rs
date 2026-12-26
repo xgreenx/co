@@ -6,6 +6,7 @@ use std::{
 };
 
 use co_core::{
+    At,
     Command,
     CommandRunner,
     Done,
@@ -20,6 +21,7 @@ use co_core::{
 use co_fixtures::{
     Program as _,
     github::Repo as _,
+    renamed::Renamed,
     tasks::REPO,
 };
 use co_lints::{
@@ -36,6 +38,7 @@ use co_run::{
     What,
 };
 use co_watch::lints::LintRoute;
+use jiff::Timestamp;
 use serde_json::value::RawValue;
 
 use crate::{
@@ -81,7 +84,15 @@ impl CommandRunner for Printed {
 /// or add a second run for the same files.
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
-    let case = Case::alone();
+    let company = Renamed::open().expect("a company");
+    fs::write(company.at("build/lints.toml"), "\n").expect("the settings");
+    company.at("").init("main");
+    company
+        .at("bin/co")
+        .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
+        .expect("the program");
+    let mut case = Case::alone();
+    case.program = company.at("bin/co");
     let daemon = StandIn {
         home: case.home.path(),
         tasks: case.folder.root(),
@@ -138,7 +149,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
         first: Switched::first(),
         words: switched.words(),
     };
-    let at = "2026-12-17T10:00:00+00:00".parse().ok();
+    let at = Some(At::from(Timestamp::now()));
     let mut entry = Entry {
         v: 1,
         id: 1,
@@ -157,12 +168,13 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             alone: false,
             mac: None,
             server: Some("it tries them".to_owned()),
+            public: false,
             part: None,
             in_turn: Some(turn),
         },
-        added: at.clone().expect("a moment"),
+        added: at.expect("a moment"),
         process: None,
-        started: at.clone(),
+        started: at,
         place: Some(1),
         quiet: false,
         slow_server: None,

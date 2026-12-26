@@ -654,8 +654,8 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let open = self.reads.staff.read(|index, _| {
-            let unsettled = index.open().flat_map(Task::unsettled);
-            unsettled.cloned().collect::<Vec<PullRequestRef>>()
+            let awaited = index.open().flat_map(Task::awaited);
+            awaited.cloned().collect::<Vec<PullRequestRef>>()
         });
         let open = open.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "co watch.github: the tasks were not read for their linked PRs");
@@ -722,14 +722,21 @@ impl<G: GitHub> Teller<G> {
 
     /// Each open task linking `pr`; none when the tasks do not read.
     fn linking(&self, pr: &PullRequestRef) -> Vec<Task> {
+        self.holding(pr, |task| task.prs.contains_key(pr))
+    }
+
+    /// Each open task whose rows' change went into `pr`, which another task links; none when the tasks do not read.
+    fn joining(&self, pr: &PullRequestRef) -> Vec<Task> {
+        self.holding(pr, |task| task.joined().any(|joined| joined == pr))
+    }
+
+    /// Each open task that holds `pr` as `how` says.
+    fn holding(&self, pr: &PullRequestRef, how: impl Fn(&Task) -> bool) -> Vec<Task> {
         self.reads
             .staff
-            .read(|index, _| {
-                let linking = index.open().filter(|task| task.prs.contains_key(pr));
-                linking.cloned().collect()
-            })
+            .read(|index, _| index.open().filter(|task| how(task)).cloned().collect())
             .unwrap_or_else(|e| {
-                tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks linking it were not read");
+                tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks holding it were not read");
                 Vec::new()
             })
     }

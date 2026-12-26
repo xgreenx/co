@@ -120,7 +120,7 @@ impl Git<'_> {
             .collect())
     }
 
-    fn id(text: &str) -> Result<Sha, Stays> {
+    pub(crate) fn id(text: &str) -> Result<Sha, Stays> {
         let id = text.trim().parse();
         id.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
     }
@@ -340,46 +340,43 @@ impl Git<'_> {
         if left.is_empty() {
             return Ok(tree.clone());
         }
-        let folder = tempfile::tempdir()
-            .map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
-        let index = folder.path().join("index");
-        let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
         let paths: String = left.iter().map(|path| format!("{path}\0")).collect();
-        let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
-        on(&["read-tree", tree.as_str()], "")?;
-        on(&["update-index", "--force-remove", "-z", "--stdin"], &paths)?;
-        Git::id(&on(&["write-tree"], "")?)
+        self.indexed(tree, &["--force-remove", "-z", "--stdin"], &paths)
     }
 
-    /// `tree` with `files` in the place of its own, each by its path.
+    /// `tree` with `files`, each by its path with its text.
     pub(crate) fn with(
         &self,
         tree: &Sha,
         files: &BTreeMap<String, String>,
     ) -> Result<Sha, Stays> {
-        let amiss =
+        let unlaid =
             |error: io::Error| Stays::Here(format!("the files are not laid: {error}"));
-        let folder = tempfile::tempdir().map_err(amiss)?;
-        let mut written = String::new();
+        let folder = tempfile::tempdir().map_err(unlaid)?;
+        let mut texts = String::new();
         for (number, text) in files.values().enumerate() {
             let file = folder.path().join(number.to_string());
-            fs::write(&file, text).map_err(amiss)?;
-            written.push_str(&format!("{}\n", file.display()));
+            fs::write(&file, text).map_err(unlaid)?;
+            texts.push_str(&format!("{}\n", file.display()));
         }
+        let hash = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
+        let blobs = self.told(&hash, &texts)?;
+        let entries = files.keys().zip(blobs.lines());
+        let entries: String = entries
+            .map(|(path, blob)| format!("{} {blob}\t{path}\0", TEXT[0]))
+            .collect();
+        self.indexed(tree, &["-z", "--index-info"], &entries)
+    }
+
+    /// `tree` once `git update-index` did `words` with `input` to it, in an index of its own.
+    fn indexed(&self, tree: &Sha, words: &[&str], input: &str) -> Result<Sha, Stays> {
+        let folder = tempfile::tempdir()
+            .map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
         let index = folder.path().join("index");
         let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
         let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
-        let ids = on(
-            &["hash-object", "-w", "--no-filters", "--stdin-paths"],
-            &written,
-        )?;
-        let entries: String = files
-            .keys()
-            .zip(ids.lines())
-            .map(|(path, id)| format!("{} {id}\t{path}\0", TEXT[0]))
-            .collect();
         on(&["read-tree", tree.as_str()], "")?;
-        on(&["update-index", "-z", "--index-info"], &entries)?;
+        on(&[&["update-index"], words].concat(), input)?;
         Git::id(&on(&["write-tree"], "")?)
     }
 

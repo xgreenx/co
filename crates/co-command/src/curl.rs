@@ -84,15 +84,17 @@ impl CurlCall {
     }
 }
 
-/// A value in curl's config syntax: in double quotes, its backslashes and quotes escaped.
+/// A value in curl's config syntax: in double quotes, its backslashes, quotes and line ends escaped. A bare line end would
+/// begin a setting of its own.
 struct CurlQuoted<'a>(&'a str);
 
 impl fmt::Display for CurlQuoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "\"{}\"",
-            self.0.replace('\\', "\\\\").replace('"', "\\\"")
-        )
+        let quoted = [('"', "\\\""), ('\n', "\\n"), ('\r', "\\r")]
+            .into_iter()
+            .fold(self.0.replace('\\', "\\\\"), |text, (of, by)| {
+                text.replace(of, by)
+            });
+        write!(f, "\"{quoted}\"")
     }
 }
