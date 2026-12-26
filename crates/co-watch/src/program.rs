@@ -1,14 +1,19 @@
-//! Which commits of co's code the program that runs holds.
+//! Which commits the programs that serve hold: this one, and each other whose commit the settings name.
 
 use std::{
     collections::{
+        BTreeMap,
         BTreeSet,
         HashSet,
     },
-    sync::Mutex,
+    sync::{
+        Arc,
+        Mutex,
+    },
 };
 
 use co_core::{
+    Refusal,
     Repo,
     Sha,
     Whole as _,
@@ -22,13 +27,19 @@ use co_github::{
 /// The branch that a program is built from.
 const MAIN: &str = "main";
 
-/// Tells whether the program that runs holds a commit of co's code.
+/// Tells whether a program that serves holds a commit of its repository.
 pub trait Program: Send + Sync {
     /// Whether it was built from `commit` or a later one.
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError>;
 
     /// The requests it holds that the program built at `before` doesn't, the oldest first.
     fn brought(&self, before: &str) -> Result<Vec<Brought>, GitHubError>;
+}
+
+/// Tells what serves now.
+pub trait Serving: Send + Sync {
+    /// The programs whose commits are known, each by its repository. A merge of any other repository is live at once.
+    fn now(&self) -> Result<BTreeMap<Repo, Arc<dyn Program>>, Refusal>;
 }
 
 /// A program built at a commit of main, whose history git tells from a copy of the repository: one read answers for every
