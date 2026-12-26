@@ -158,14 +158,21 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
     }
 }
 
-/// The build's rules that `call` fires.
-fn fired(call: &ToolCall) -> Vec<String> {
-    let table = Table::of(&Build::compiled()).expect("the build's table");
-    table
-        .said_on(call, Path::new("/no/such/disk"))
-        .filter(|said| said.file.is_none())
-        .map(|said| said.rule.to_owned())
-        .collect()
+/// A call that the build's rules are asked about.
+trait Fires {
+    /// The build's rules that it fires.
+    fn fired(&self) -> Vec<String>;
+}
+
+impl Fires for ToolCall {
+    fn fired(&self) -> Vec<String> {
+        let table = Table::of(&Build::compiled()).expect("the build's table");
+        table
+            .said_on(self, Path::new("/no/such/disk"))
+            .filter(|said| said.file.is_none())
+            .map(|said| said.rule.to_owned())
+            .collect()
+    }
 }
 
 /// A table of one rule fired by `when`, live or not.
@@ -224,7 +231,7 @@ fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
         "until grep -q done out.txt; do /bin/sleep 90; done",
         "cat > note.md <<'EOF'\nit doesn't sleep\nEOF\nsleep 100",
     ] {
-        assert_eq!(fired(&shell(command, "")), ["long-sleep"], "{command}");
+        assert_eq!(shell(command, "").fired(), ["long-sleep"], "{command}");
     }
     for command in [
         "sleep 59",
@@ -233,14 +240,14 @@ fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
         "rg sleep 90",
     ] {
         assert_eq!(
-            fired(&shell(command, "")),
+            shell(command, "").fired(),
             Vec::<String>::new(),
             "{command}"
         );
     }
     let mut beside = shell("sleep 90", "");
     beside.tool_input.run_in_background = true;
-    assert_eq!(fired(&beside), Vec::<String>::new(), "beside the turn");
+    assert_eq!(beside.fired(), Vec::<String>::new(), "beside the turn");
 }
 
 /// Break: fire on any failure of a command with an unbraced variable; the missing file's fires.
@@ -249,18 +256,15 @@ fn an_error_that_shows_a_cut_word_fires() {
     let show = "git show $R:crates/core/src/db.rs";
     let cut = "fatal: ambiguous argument '5e1f0a7rates/core/src/db.rs': unknown revision or path not in the working tree.";
     let whole = "fatal: path 'crates/core/src/db.rs' does not exist in '5e1f0a7'";
-    assert_eq!(fired(&shell(show, cut)), ["cut-variable"]);
+    assert_eq!(shell(show, cut).fired(), ["cut-variable"]);
     assert_eq!(
-        fired(&shell(
-            "git show $R:src/a.tsx",
-            "(eval):1: bad substitution"
-        )),
+        shell("git show $R:src/a.tsx", "(eval):1: bad substitution").fired(),
         ["cut-variable"]
     );
     let mut failed = shell(show, "");
     failed.tool_response = None;
     failed.error = Some(format!("Exit code 128\n{cut}"));
-    assert_eq!(fired(&failed), ["cut-variable"], "a failed call's error");
+    assert_eq!(failed.fired(), ["cut-variable"], "a failed call's error");
     for (command, printed) in [
         (show, whole),
         (show, "5e1f0a7rates/core/src/db.rs"),
@@ -268,7 +272,7 @@ fn an_error_that_shows_a_cut_word_fires() {
         ("bash old.sh", "(eval):1: bad substitution"),
     ] {
         assert_eq!(
-            fired(&shell(command, printed)),
+            shell(command, printed).fired(),
             Vec::<String>::new(),
             "{command}: {printed}"
         );
@@ -726,12 +730,12 @@ fn a_build_or_a_look_at_a_low_disk_fires() {
 #[test]
 fn an_output_that_went_to_a_file_fires() {
     let mut long = shell("cat big.log", "the first lines");
-    assert_eq!(fired(&long), Vec::<String>::new());
+    assert_eq!(long.fired(), Vec::<String>::new());
     long.tool_response = Some(ToolResponse {
         persisted_output_path: Some("/tool-results/b1.txt".to_owned()),
         ..ToolResponse::default()
     });
-    assert_eq!(fired(&long), ["long-output"]);
+    assert_eq!(long.fired(), ["long-output"]);
 }
 
 /// Break: count the pipe alone; the call that ends on it fires.
@@ -747,7 +751,7 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
         "PYTHONPATH=build python3 -m unittest test_entry 2>&1 | tail -1 && git add build",
         "pnpm install --frozen-lockfile 2>&1 | tail -4 && pnpm check",
     ] {
-        assert_eq!(fired(&shell(command, "")), ["hidden-exit"], "{command}");
+        assert_eq!(shell(command, "").fired(), ["hidden-exit"], "{command}");
     }
     for command in [
         "cargo test && git push",
@@ -765,7 +769,7 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
         "python3 -I rows.py | head -3 && git status",
     ] {
         assert_eq!(
-            fired(&shell(command, "")),
+            shell(command, "").fired(),
             Vec::<String>::new(),
             "{command}"
         );

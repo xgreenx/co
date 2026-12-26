@@ -134,15 +134,22 @@ fn door_of(script: &str) -> Outcome<(TempDir, Arc<Room>)> {
     Ok((folder, room))
 }
 
-/// What comes back to one that says `word`.
-fn heard(door: &TempDir, word: &[u8]) -> io::Result<String> {
-    let mut stream = UnixStream::connect(door.path().join("door"))?;
-    // The door may have closed before it read all.
-    let _ = stream.write_all(&[word, b"the job\n"].concat());
-    let mut back = String::new();
-    match stream.read_to_string(&mut back) {
-        Err(error) if error.kind() != io::ErrorKind::ConnectionReset => Err(error),
-        _ => Ok(back),
+/// A folder with a door in it.
+trait Heard {
+    /// What comes back to one that says `word` at the door.
+    fn heard(&self, word: &[u8]) -> io::Result<String>;
+}
+
+impl Heard for TempDir {
+    fn heard(&self, word: &[u8]) -> io::Result<String> {
+        let mut stream = UnixStream::connect(self.path().join("door"))?;
+        // The door may have closed before it read all.
+        let _ = stream.write_all(&[word, b"the job\n"].concat());
+        let mut back = String::new();
+        match stream.read_to_string(&mut back) {
+            Err(error) if error.kind() != io::ErrorKind::ConnectionReset => Err(error),
+            _ => Ok(back),
+        }
     }
 }
 
@@ -150,8 +157,8 @@ fn heard(door: &TempDir, word: &[u8]) -> io::Result<String> {
 #[test]
 fn a_run_s_own_process_gets_its_call_and_no_other() -> Outcome {
     let door = door()?;
-    assert_eq!(heard(&door, JOB)?, "run call the job\n");
-    assert_eq!(heard(&door, b"any\n")?, "");
+    assert_eq!(door.heard(JOB)?, "run call the job\n");
+    assert_eq!(door.heard(b"any\n")?, "");
     Ok(())
 }
 
@@ -207,7 +214,7 @@ fn the_door_tells_of_a_call_that_ends_refused() -> Outcome {
     let (door, room) =
         door_of(&format!("read heard\nexit {}\n", Relayed::Refused.code()))?;
     let first = room.read(|mailroom| mailroom.next_id());
-    heard(&door, JOB)?;
+    door.heard(JOB)?;
     let logged = |mailroom: &Mailroom| (mailroom.next_id() != first).then_some(());
     assert_eq!(
         room.wait(Instant::now() + BOUND, logged),

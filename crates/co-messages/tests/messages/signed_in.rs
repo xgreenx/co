@@ -258,11 +258,18 @@ impl Desk {
     }
 }
 
-/// What the browser holds that was given `known` before.
-fn knows(known: &Pass) -> Holds {
-    Holds {
-        halfway: None,
-        known: Some(known.clone()),
+/// A pass that a browser was given.
+trait InBrowser {
+    /// What the browser holds that was given it before.
+    fn held(&self) -> Holds;
+}
+
+impl InBrowser for Pass {
+    fn held(&self) -> Holds {
+        Holds {
+            halfway: None,
+            known: Some(self.clone()),
+        }
     }
 }
 
@@ -300,7 +307,7 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
     };
     assert!(desk.looks(&passes.look, true) && desk.looks(&first.look, true));
 
-    let Stood::In { passes: again, .. } = desk.shows(&knows(&passes.known), desk.mail())
+    let Stood::In { passes: again, .. } = desk.shows(&passes.known.held(), desk.mail())
     else {
         panic!("a known one shows one");
     };
@@ -310,7 +317,7 @@ fn a_new_browser_shows_two_kinds_and_a_known_one_shows_one() {
         "a new sign-in ends the one before"
     );
     assert!(matches!(
-        desk.shows(&knows(&passes.known), desk.mail()),
+        desk.shows(&passes.known.held(), desk.mail()),
         Stood::OneMore { .. }
     ));
 }
@@ -473,7 +480,7 @@ fn a_sign_in_ends_a_day_after_its_last_use_and_after_seven_days() {
     desk.wind(SignedDuration::from_hours(1));
     assert!(!desk.looks(&first.look, true), "a day without a use");
 
-    let Stood::In { passes, .. } = desk.shows(&knows(&first.known), desk.mail()) else {
+    let Stood::In { passes, .. } = desk.shows(&first.known.held(), desk.mail()) else {
         panic!("it is still a known one");
     };
     for _ in 0..7 {
@@ -484,7 +491,7 @@ fn a_sign_in_ends_a_day_after_its_last_use_and_after_seven_days() {
     assert!(!desk.looks(&passes.look, true), "seven days");
     desk.wind(SignedDuration::from_hours(30 * 24));
     assert!(matches!(
-        desk.shows(&knows(&passes.known), desk.mail()),
+        desk.shows(&passes.known.held(), desk.mail()),
         Stood::OneMore { .. }
     ));
 }
@@ -505,7 +512,7 @@ fn an_ended_browser_and_one_whose_proof_is_off_the_list_are_known_no_more() {
         .kept
         .expect("written");
     assert!(!desk.page.holds(&browser).expect("an answer"));
-    let Stood::OneMore { halfway, .. } = desk.shows(&knows(&first.known), desk.passkey())
+    let Stood::OneMore { halfway, .. } = desk.shows(&first.known.held(), desk.passkey())
     else {
         panic!("it is known no more");
     };
@@ -715,7 +722,7 @@ fn what_a_browser_got_at_one_door_is_worth_nothing_at_the_other() {
             .sign_in(way, safari(), holds, shown)
             .expect("listed")
     };
-    let known = knows(&home.known);
+    let known = home.known.held();
     let Stood::OneMore { halfway, .. } = sign_in(Way::Internet, &known, desk.mail())
     else {
         panic!("it is known at the other door alone");
@@ -811,7 +818,7 @@ fn new_proofs_come_from_the_owner_s_own_network_alone() {
 #[test]
 fn a_sign_in_keeps_its_earlier_proofs() {
     let (desk, first) = Desk::with_two();
-    let Stood::In { passes, .. } = desk.shows(&knows(&first.known), desk.mail()) else {
+    let Stood::In { passes, .. } = desk.shows(&first.known.held(), desk.mail()) else {
         panic!("a known one shows one");
     };
     let list = desk.page.list(&asking(BOSS)).expect("the list");
@@ -832,7 +839,7 @@ fn a_sign_in_keeps_its_earlier_proofs() {
             .is_none()
     );
     assert!(matches!(
-        desk.shows(&knows(&passes.known), desk.mail()),
+        desk.shows(&passes.known.held(), desk.mail()),
         Stood::OneMore { .. }
     ));
 }
