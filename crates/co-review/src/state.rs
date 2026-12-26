@@ -194,6 +194,28 @@ pub struct Kept<'k, F, C> {
     pub at: At,
 }
 
+impl<'k, F, C> Kept<'k, F, C> {
+    /// The same, but `carry` tells which earlier verdicts count.
+    pub fn carried_by<D>(self, carry: D) -> Kept<'k, F, D> {
+        let Kept {
+            ci,
+            merge,
+            activity,
+            files,
+            at,
+            ..
+        } = self;
+        Kept {
+            ci,
+            merge,
+            activity,
+            files,
+            carry,
+            at,
+        }
+    }
+}
+
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {

@@ -210,18 +210,13 @@ impl KeptRequests for PressedRequests {
             carry: told.carried(),
             at: stood.read.into(),
         };
-        let look = if told.links(pr) {
-            company.kept_press(&**github, &buttons, act, (kept, files))
-        } else {
-            let kept = Kept {
-                ci,
-                merge,
-                activity,
-                files: standing,
-                carry: self.looks.carry(),
-                at: stood.read.into(),
-            };
-            company.kept_press(&**github, &buttons, act, (kept, files))
+        // What is kept tells of the verdicts on the open tasks' requests alone.
+        let look = match told.links(pr) {
+            true => company.kept_press(&**github, &buttons, act, (kept, files)),
+            false => {
+                let kept = kept.carried_by(self.looks.carry());
+                company.kept_press(&**github, &buttons, act, (kept, files))
+            }
         };
         Ok(look?)
     }
