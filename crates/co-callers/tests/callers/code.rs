@@ -370,6 +370,15 @@ impl Post {
         write(self.folder.path(), file, text);
     }
 
+    pub(crate) fn git(&self, args: &[&str]) {
+        self.folder.path().run(args);
+    }
+
+    /// Whether the clone has the file `file`.
+    pub(crate) fn has(&self, file: &str) -> bool {
+        self.folder.path().join(file).exists()
+    }
+
     /// A commit that puts `new` in the place of each `old` in the program.
     pub(crate) fn change(&self, changes: &[(&str, &str)]) -> Sha {
         let mut text = self.text();
