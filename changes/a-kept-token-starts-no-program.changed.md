@@ -1,1 +1,0 @@
-- **A kept token of the App is read without a program.** `co` asks git's credential cache on its socket, in a tenth of a millisecond; it started `git credential-cache` each time, about 35 ms, and the daemon did so several times a second.

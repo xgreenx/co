@@ -1,2 +1,0 @@
-- **An offer of free rows costs the daemon one read of the plans and one commit,** however many rows and members it names. It was one of each for every row, and a read of all plans for every member.
-- **How far the rows are is told without reading the tasks' logs again.**
