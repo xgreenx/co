@@ -108,7 +108,7 @@ impl Trial {
         if !self.before.exists() {
             return Ok(Passed::NoneServes);
         }
-        if !Handover::has_sandbox() {
+        if !Handover::has_sandbox().map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))? {
             return Ok(Passed::NoSandbox);
         }
         let handover = Handover {
