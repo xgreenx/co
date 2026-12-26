@@ -5,6 +5,7 @@ mod docker;
 mod events;
 mod mail;
 mod merges;
+mod orders;
 mod prompts;
 mod questions;
 mod sends;
@@ -172,6 +173,7 @@ impl Common<'_> {
             self.docker_holds(),
             self.mail(),
             self.merges(),
+            self.orders(),
             self.prompts(),
             self.questions(),
             self.sends(),

@@ -13,6 +13,7 @@ use clap::{Args, Subcommand};
 use co_command::names::{Going, Names};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{At, Clock, MANAGER, Refusal, Repo, Sha, ShortSha as _, System, SystemClock, TEAM_LEAD, TaskId};
+use co_messages::msg::order::OnRun;
 use co_messages::queue::QueueCheck;
 use co_run::{
     Away, End, Entry, Files, Follow, GITHUB, GRACE, Goes, Lane, Lanes, Machine, Out, Parts, Place, Places, Quiet, Runs,
@@ -30,8 +31,10 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
+pub mod order;
 pub(crate) mod stopped;
 
+use order::OrderArgs;
 use stopped::Stopped;
 
 /// The hidden command a run's own process is started with.
@@ -53,6 +56,11 @@ pub enum RunCommand {
     Out(OutArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
+    /// Start a GitHub workflow run once more after it ended (manager): it goes as the App, never for a fork, a deployment
+    /// or a run started by hand.
+    Again(OrderArgs),
+    /// End a GitHub workflow run that has not ended (manager), on the same terms.
+    Stop(OrderArgs),
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
     Turn(TurnArgs),
@@ -781,13 +789,15 @@ impl CliCommand for RunCommand {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let queue = Queue::of(&ctx.company)?;
+        let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue)?,
-            RunCommand::List(args) => args.run(&queue)?,
-            RunCommand::Out(args) => args.run(&queue)?,
-            RunCommand::Hold(args) => args.run(&queue)?,
-            RunCommand::Turn(args) => return args.run(&queue),
+            RunCommand::Add(args) => args.run(&queue()?)?,
+            RunCommand::List(args) => args.run(&queue()?)?,
+            RunCommand::Out(args) => args.run(&queue()?)?,
+            RunCommand::Hold(args) => args.run(&queue()?)?,
+            RunCommand::Again(args) => args.run(ctx.company.daemon()?, OnRun::Again)?,
+            RunCommand::Stop(args) => args.run(ctx.company.daemon()?, OnRun::Stop)?,
+            RunCommand::Turn(args) => return args.run(&queue()?),
         };
         ctx.out
             .write_all(said.as_bytes())

@@ -30,13 +30,14 @@ use super::ended::{EndedBy, EndedItem};
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
 use super::lists::KeptList;
+use super::orders::Orders;
 use super::presses::{PressedAct, Presses};
 use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedJoined, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, MergeLine,
-    Merged, MessageId, Met, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling, Switch, Until,
-    Wake,
+    Merged, MessageId, Met, OrderStarted, Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Settling,
+    Switch, Until, Wake,
 };
 use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
@@ -616,6 +617,16 @@ impl Mailroom {
     /// Whether one of those in `repo` has not ended.
     pub fn self_merges_in(&self, repo: &Repo) -> bool {
         self.index.self_merges.runs_in(repo)
+    }
+
+    /// The number of the next order of an act on GitHub.
+    pub fn next_order(&self) -> u32 {
+        self.index.orders.next()
+    }
+
+    /// The orders that have no end yet, the oldest first: a stop of the daemon left them so, or they go on now.
+    pub fn open_orders(&self) -> impl Iterator<Item = &OrderStarted> {
+        self.index.orders.open()
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -1364,6 +1375,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The merges the daemon started by itself.
     self_merges: SelfMerges,
+    /// The managers' orders of acts on GitHub.
+    orders: Orders,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1510,6 +1523,8 @@ impl Index {
             }
             Record::SelfMergeStarted(start) => self.self_merges.started(start),
             Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
+            Record::OrderStarted(start) => self.orders.started(start),
+            Record::OrderEnded(ended) => self.orders.ended(ended),
             Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
