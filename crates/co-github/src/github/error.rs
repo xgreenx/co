@@ -178,6 +178,17 @@ pub enum GitHubError {
     /// co's daemon, which reads it for the commands, did not tell it.
     #[error("co's daemon did not tell it: {0}")]
     Untold(String),
+    /// A read that co's daemon made for this process failed.
+    #[error("{why}")]
+    Told {
+        /// Why, in the daemon's words.
+        why: String,
+        /// Whether another try brings the same.
+        answered: bool,
+    },
+    /// Not asked: it takes the owner's login of GitHub, which this process does not use.
+    #[error("it takes the owner's login of GitHub, which is closed to this process")]
+    OwnersLogin,
 }
 
 impl GitHubError {
@@ -187,6 +198,7 @@ impl GitHubError {
         match self {
             Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
+            Self::Told { answered, .. } => *answered,
             Self::Run { .. }
             | Self::Connection { .. }
             | Self::Limited { .. }

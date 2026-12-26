@@ -334,7 +334,7 @@ impl CliCommand for VersionArgs {
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
-        let github = ctx.company.github()?;
+        let github = ctx.company.owners_github()?;
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();

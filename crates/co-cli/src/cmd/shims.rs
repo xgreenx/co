@@ -13,14 +13,14 @@ use clap::Subcommand;
 use co_command::ghapp::{AppConfig, Operation};
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
-use co_command::reads::{ANSWER, Answered, ReadRoute, Shown};
+use co_command::reads::{ANSWER, Answered, Read as OwnersRead, ReadRoute, Shown};
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim, ShimEnv as _};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::daemon::ask;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_core::{Command as Run, CommandRunner as _, System};
 use co_github::crowd::Few;
-use co_github::{GitHub as _, MainRow};
+use co_github::{GitHub, MainRow, PullRequest};
 use co_messages::queue::QueueCheck;
 use co_watch::crowded::{CrowdAsk, CrowdRoute};
 use co_watch::placeline::Tip;
@@ -307,7 +307,12 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin()) {
+        let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin(), |args| {
+            match self.asked(&OwnersRead::of(args, &shim).ok()?) {
+                Ok(Answered::Shown(shown)) => Some(shown),
+                Ok(Answered::Spent(_)) | Err(_) => None,
+            }
+        }) {
             Ok(advice) => advice,
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
@@ -361,9 +366,7 @@ impl RealGh<'_> {
                 return ByDaemon::Own;
             }
         };
-        let daemon = self.company.socket().map_err(|why| why.to_string());
-        let answered = daemon.and_then(|daemon| ask::<ReadRoute>(daemon, &read, ANSWER).map_err(|why| why.to_string()));
-        match answered {
+        match self.asked(&read) {
             Ok(Answered::Shown(shown)) => ByDaemon::Shown(shown),
             Ok(Answered::Spent(why)) => ByDaemon::Not(why),
             Err(why) if shim.env.login_closed() => ByDaemon::Not(why),
@@ -372,6 +375,12 @@ impl RealGh<'_> {
                 ByDaemon::Own
             }
         }
+    }
+
+    /// The daemon's answer to `read`, or why it gave none.
+    fn asked(&self, read: &OwnersRead) -> Result<Answered, String> {
+        let daemon = self.company.socket().map_err(|why| why.to_string())?;
+        ask::<ReadRoute>(daemon, read, ANSWER).map_err(|why| why.to_string())
     }
 
     /// Whether a member's session makes the call: no person does, and not [`OPENS`].
@@ -419,9 +428,7 @@ impl RealGh<'_> {
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
-                let repo = named.as_ref().map(|_| repo.parse()).transpose()?;
-                let github = self.company.github()?;
-                let own = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?;
+                let own = self.opened(&self.company.github()?, opening, named.as_deref(), &cwd)?;
                 let tip = Tip {
                     branch: own.head_branch,
                     head: own.head_sha,
@@ -443,6 +450,26 @@ impl RealGh<'_> {
         };
         let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
         Ok(crowded.map(|why| format!("nothing is opened. {why}")))
+    }
+
+    /// The pull request that `opening` puts before its reviewers: the one `named`, else that of the branch the folder
+    /// `cwd` stands on.
+    fn opened(
+        &self,
+        github: &impl GitHub,
+        opening: &Opening,
+        named: Option<&str>,
+        cwd: &Path,
+    ) -> Result<PullRequest, Refusal> {
+        let named = match named {
+            Some(named) => named.to_owned(),
+            None => {
+                let tip = self.tip(cwd)?;
+                tip.ok_or_else(|| Refusal::new("the folder is on no branch"))?.branch
+            }
+        };
+        let repo = opening.repo.as_ref().map(|repo| repo.parse()).transpose()?;
+        Ok(github.pull_request(Some(&named), repo.as_ref(), cwd)?)
     }
 
     /// The paths that the commits of the folder `cwd` change since they left origin's `base`.
@@ -499,9 +526,7 @@ impl RealGh<'_> {
             OpeningKind::Ready(named) => {
                 let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
                 let github = self.company.github()?;
-                // gh takes a number or a branch together with the repository, the folder's branch without it.
-                let repo = named.as_ref().and(opening.repo.as_ref()).map(|repo| repo.parse()).transpose()?;
-                let pr = github.pull_request(named.as_deref(), repo.as_ref(), &cwd)?;
+                let pr = self.opened(&github, opening, named.as_deref(), &cwd)?;
                 let why = co.stays_draft(&github, &pr)?;
                 Ok(why.map(|why| format!("{} stays a draft: {why}", pr.reference)))
             }

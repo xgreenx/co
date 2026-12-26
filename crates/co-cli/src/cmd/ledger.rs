@@ -252,7 +252,7 @@ impl Command for LedgerArgs {
             LedgerArgs::Needs(needs) => needs.run(
                 &reads()?,
                 &company.config()?.approvals.merge,
-                &company.github()?,
+                &company.owners_github()?,
                 company.daemon()?,
             )?,
             LedgerArgs::Remind(remind) => {

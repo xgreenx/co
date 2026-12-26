@@ -9,6 +9,8 @@ use co_cli::cmd::daemon::reads::OwnersReads;
 use co_command::reads::{Answered, OwnersGh, READS, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
+use co_fixtures::github::FakeGitHub;
+use co_github::{GitHubRoute, Read, Told};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
@@ -43,7 +45,7 @@ impl CommandRunner for Echo {
 
 /// The daemon's handler, in a company with an App.
 struct Desk {
-    reads: OwnersReads<Echo, SystemClock>,
+    reads: OwnersReads<Echo, SystemClock, FakeGitHub>,
     build: TempDir,
 }
 
@@ -54,6 +56,7 @@ impl Desk {
         Desk {
             reads: OwnersReads {
                 gh: Some(OwnersGh::of(Echo, SystemClock, "gh".into(), "/home/ada".into())),
+                github: FakeGitHub::new(),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
@@ -74,6 +77,28 @@ impl Desk {
             Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
             Reply::Refused(why) => Err(why),
         }
+    }
+}
+
+impl Desk {
+    /// The reply to the read `read` of co's own, by the process `pid`.
+    fn own(&self, pid: u32, read: &Read) -> Result<Told, String> {
+        let caller = Caller {
+            pid: pid.cast_signed(),
+            pid_version: Process(pid.cast_signed()).version().unwrap_or(0),
+        };
+        let ask = to_raw_value(read).expect("an ask");
+        match self.reads.handle(&caller, GitHubRoute::NAME, &ask) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Refused(why) => Err(why),
+        }
+    }
+}
+
+/// The main branch of `repo`.
+fn trunk(repo: &str) -> Read {
+    Read::RepoDefaultBranch {
+        repo: repo.parse().expect("a repository"),
     }
 }
 
@@ -132,6 +157,52 @@ fn callers_without_a_session_share_their_reads() {
     let spent = desk.ask(process::id(), &VIEW).expect("an answer");
     assert!(
         matches!(&spent, Answered::Spent(why) if why.contains("used up")),
+        "{spent:?}"
+    );
+}
+
+/// Break: answer another program, or a read of which one repository is neither ours nor public.
+#[test]
+fn a_read_of_cos_own_has_the_same_bounds() {
+    let desk = Desk::new();
+    let own = desk.own(process::id(), &trunk("ada/company"));
+    assert!(matches!(own, Ok(Told::Read(_))), "{own:?}");
+    let outside = desk.own(process::id(), &trunk("eve/secret"));
+    assert!(
+        outside.as_ref().is_err_and(|why| why.contains("eve/secret")),
+        "{outside:?}"
+    );
+    let links = [
+        "https://github.com/ada/company/pull/1",
+        "https://github.com/eve/secret/pull/1",
+    ];
+    let prs = links.map(|link| link.parse().expect("a link")).into();
+    let mixed = desk.own(process::id(), &Read::Checks { prs });
+    assert!(mixed.as_ref().is_err_and(|why| why.contains("eve/secret")), "{mixed:?}");
+
+    let mut other = Program::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("another program");
+    let refused = desk.own(other.id(), &trunk("ada/company"));
+    drop(other.stdin.take());
+    other.wait().expect("it ends");
+    let why = refused.expect_err("a refusal");
+    assert!(why.contains("the installed co alone"), "{why}");
+}
+
+/// Break: give each route a count of its own.
+#[test]
+fn both_routes_share_a_members_reads() {
+    let desk = Desk::new();
+    for _ in 1..READS {
+        assert!(matches!(desk.ask(process::id(), &VIEW), Ok(Answered::Shown(_))));
+    }
+    let last = desk.own(process::id(), &trunk("ada/company"));
+    assert!(matches!(last, Ok(Told::Read(_))), "{last:?}");
+    let spent = desk.own(process::id(), &trunk("ada/company"));
+    assert!(
+        matches!(&spent, Ok(Told::Spent(why)) if why.contains("used up")),
         "{spent:?}"
     );
 }

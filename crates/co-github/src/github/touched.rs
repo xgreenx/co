@@ -1,7 +1,7 @@
 //! Everybody who touched a pull request, read whole or not at all.
 
 use co_core::{At, PullRequestRef, Sha};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
@@ -12,7 +12,7 @@ use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
 
 /// A commit of a pull request, a merge among them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Committed {
     /// The commit.
     pub sha: Sha,
@@ -23,7 +23,7 @@ pub struct Committed {
 }
 
 /// Everybody who touched a pull request.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Touched {
     /// Its commits, oldest first.
     pub commits: Vec<Committed>,

@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{Clock, Command, CommandRunner, Env, Repo, RunError, Whole as _, pattern};
+use co_core::{Clock, Command, CommandRunner, Env, Refuses, Repo, RunError, Whole as _, pattern};
 use jiff::{SignedDuration, Timestamp};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
@@ -668,6 +668,8 @@ pub enum ReadError {
     NoText,
 }
 
+impl Refuses for ReadError {}
+
 impl ReadError {
     /// Whether the member has no read left for now, whatever it reads.
     pub fn spent(&self) -> bool {
@@ -685,7 +687,8 @@ struct Spent {
 }
 
 /// A read that runs, until it is dropped.
-struct Running<'a> {
+#[derive(Debug)]
+pub struct Running<'a> {
     members: &'a Mutex<HashMap<String, Spent>>,
     member: &'a str,
 }
@@ -734,12 +737,35 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             Of::Nobody => {}
             Of::Account(account) if installed(account) => {}
             Of::Account(account) => return Err(ReadError::Outside(account.clone())),
-            Of::Repo(repo) if installed(repo.owner()) || self.is_public(repo)? => {}
-            Of::Repo(repo) => return Err(ReadError::Private(repo.clone())),
+            Of::Repo(repo) => self.shows(repo, &installed)?,
         }
         let shown = self.run(read.args());
         drop(running);
         shown
+    }
+
+    /// Counts `reads` more of `member`, which show `repos` and run until the answer is dropped, where [`OwnersGh::read`]
+    /// would read each of them.
+    pub fn allow<'a>(
+        &'a self,
+        member: &'a str,
+        reads: usize,
+        repos: &[&Repo],
+        installed: impl Fn(&str) -> bool,
+    ) -> Result<Running<'a>, ReadError> {
+        let running = self.spend(member, reads)?;
+        for repo in repos {
+            self.shows(repo, &installed)?;
+        }
+        Ok(running)
+    }
+
+    /// An error unless a member may read `repo`: the App is on its account, or everybody may.
+    fn shows(&self, repo: &Repo, installed: &impl Fn(&str) -> bool) -> Result<(), ReadError> {
+        match installed(repo.owner()) || self.is_public(repo)? {
+            true => Ok(()),
+            false => Err(ReadError::Private(repo.clone())),
+        }
     }
 
     /// Counts `reads` more of `member`, where the hour has room for them and fewer than [`AT_ONCE`] run.

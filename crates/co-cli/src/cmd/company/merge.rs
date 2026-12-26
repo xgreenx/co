@@ -107,7 +107,7 @@ impl Command for MergeArgs {
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
-        let github = Arc::new(place.github()?.with_reserve());
+        let github = Arc::new(place.owners_github()?.with_reserve());
         let config = place.gated()?;
         let mut co = Company {
             config: &config,

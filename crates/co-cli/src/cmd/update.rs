@@ -178,7 +178,7 @@ impl CliCommand for UpdateArgs {
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
-        let github = ctx.company.github()?;
+        let github = ctx.company.owners_github()?;
         let builds = ctx.company.home()?.work().join(BUILDS);
         let update = Update {
             checkout: main,
@@ -205,7 +205,7 @@ impl Only {
                     repo: PROGRAM_REPOSITORY.parse()?,
                     rev: commit,
                 };
-                let github = ctx.company.github()?;
+                let github = ctx.company.owners_github()?;
                 let release = Release::unpinned(version, &commit, &github, ctx.company.env(), &file);
                 release.map(|release| release.to_string()).map_err(Refusal::of)
             }
