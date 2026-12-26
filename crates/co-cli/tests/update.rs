@@ -4355,7 +4355,7 @@ fn watched(after: &str, look: &str) -> Versions {
 fn the_next_version_is_tried_during_the_look_and_merges_after_it() {
     let versions = watched(
         "2s",
-        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' > daemon.log",
+        "date -u '+%Y-%m-%dT%H:%M:%S.999Z ERROR a broken pipe' >> daemon.log",
     );
 
     let failed = versions.go("0.3.0").expect_err("a new fault").to_string();
