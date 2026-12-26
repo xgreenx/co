@@ -7,7 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use co_fixtures::Program as _;
-use co_run::{Job, Machine, Parcel, Stays};
+use co_run::{Job, Machine, Parcel, Reach, Stays};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -50,7 +50,7 @@ impl Bench {
         let path = self.folder.path().join("call");
         path.script(&format!("#!/bin/sh\n{script}"))?;
         Ok(Machine {
-            call: vec![path.display().to_string()],
+            call: Reach::Program(vec![path.display().to_string()]),
             opens: Duration::from_secs(20),
             silent: Duration::from_secs(20),
             kept: self.kept,
@@ -336,7 +336,9 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
         assert_eq!(Machine::of(folder.path()), Err(refused), "{no_address:?}");
     }
     fs::write(&address, "192.0.2.7\n")?;
-    let call = Machine::of(folder.path())?.call;
+    let Reach::Program(call) = Machine::of(folder.path())?.call else {
+        panic!("a program makes the call");
+    };
     let done = Command::new(&call[0]).arg("-G").args(&call[1..]).output()?;
     let said = String::from_utf8(done.stdout)?;
     let known = format!("userknownhostsfile {}/known_hosts", folder.path().display());

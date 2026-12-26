@@ -11,6 +11,9 @@ use std::thread;
 
 use co_core::Whole as _;
 
+/// What a caller says first: that it hands in a job.
+pub const JOB: &[u8; 4] = b"job\n";
+
 /// The longest piece.
 const PIECE: usize = 64 * 1024;
 
@@ -19,7 +22,7 @@ pub(super) struct Pieces<W>(pub W);
 
 impl<W: Write> Pieces<W> {
     /// Ends the side, with `code` for how it ended.
-    pub fn end(mut self, code: i32) -> io::Result<()> {
+    pub(super) fn end(mut self, code: i32) -> io::Result<()> {
         self.0.write_all(&0_u32.to_be_bytes())?;
         self.0.write_all(&code.to_be_bytes())?;
         self.0.flush()
@@ -51,7 +54,7 @@ pub(super) struct Side<R> {
 }
 
 impl<R: Read> Side<R> {
-    pub fn of(from: R) -> Side<R> {
+    pub(super) fn of(from: R) -> Side<R> {
         Side {
             from,
             left: 0,
@@ -60,7 +63,7 @@ impl<R: Read> Side<R> {
     }
 
     /// Where the code will stand.
-    pub fn code(&self) -> Arc<Mutex<Option<i32>>> {
+    pub(super) fn code(&self) -> Arc<Mutex<Option<i32>>> {
         Arc::clone(&self.ended)
     }
 

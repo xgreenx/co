@@ -423,6 +423,11 @@ impl Lanes {
         self.leaves.as_ref()
     }
 
+    /// The folder of the other machine, below the home folder.
+    pub fn machine(&self) -> Option<&Path> {
+        self.leaves.as_ref()?.machine.as_deref()
+    }
+
     /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
     /// script sends them, or nothing does.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {

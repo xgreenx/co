@@ -760,6 +760,18 @@ impl<'a> Company<'a> {
         Ok(self.daemon.get_or_init(|| socket))
     }
 
+    /// The daemon's door to the other machine; none where the store is a copy, or the daemon has none.
+    pub fn calls(&self) -> Result<Option<PathBuf>, Refusal> {
+        let (id, kind) = self.served()?;
+        if matches!(kind, StoreKind::Copy(_)) {
+            return Ok(None);
+        }
+        let home = kind
+            .home()
+            .map_err(|e| Refusal::new(format!("this user's home folder: {e}")))?;
+        Ok(Some(home.calls_socket(&id)).filter(|door| door.exists()))
+    }
+
     /// The store the servers serve, and which one it is.
     fn served(&self) -> Result<(StoreId, StoreKind<'_>), Refusal> {
         let id = StoreId::of(self.reader()?.root())?;

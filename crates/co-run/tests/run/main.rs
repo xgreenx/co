@@ -3,6 +3,7 @@
 //! so, so no test waits for a time.
 
 mod away;
+mod door;
 mod lanes;
 mod machine;
 mod there;
@@ -26,8 +27,8 @@ use co_fixtures::github::Repo as _;
 use co_fixtures::logs::Warnings;
 use co_fixtures::{AnySystem, Program as _};
 use co_run::{
-    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Over, Place, Places, Runs, RunsError, Sends, Standing, Starts,
-    State, Stop, Turn, What,
+    End, Entry, Files, Follow, GRACE, Lane, Lanes, Out, Over, Place, Places, Reach, Runs, RunsError, Sends, Standing,
+    Starts, State, Stop, Turn, What,
 };
 use jiff::{SignedDuration, Timestamp};
 use nix::sys::signal::{Signal, kill};
@@ -125,7 +126,7 @@ fn a_run() {
                     search: &away::Finds,
                     runner: Box::new(AnySystem),
                     machine: Ok(co_run::Machine {
-                        call: vec![format!("{there}/call")],
+                        call: Reach::Program(vec![format!("{there}/call")]),
                         opens: Duration::from_secs(20),
                         silent: Duration::from_secs(20),
                         kept: 2_000_000,

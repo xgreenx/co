@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fs;
-use std::io::{self, BufRead as _, BufReader, Read as _, Write};
+use std::io::{self, BufRead as _, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -13,11 +13,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use co_core::daemon::{RESTART, Restart};
 use co_core::{AsSeen as _, Repo, Sha, Whole as _, pattern};
 use regex::Regex;
 use serde::Serialize;
 
-use super::door::{Pieces, Side, relay};
+use super::door::{JOB, Pieces, Side, relay};
 use super::{Job, Stays};
 
 /// What the machine says while every place is taken: how many calls came earlier.
@@ -219,10 +220,7 @@ impl Machine {
         let mut sent =
             serde_json::to_vec(&asked).map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
-        let (mut call, mut to, lines) = self
-            .call
-            .start()
-            .map_err(|error| Stays::Here(format!("the call does not start: {error}")))?;
+        let (mut call, mut to, lines) = self.call.start().map_err(|error| self.call.unstarted(&error))?;
         let mut heard = Heard {
             job,
             said: Said {
@@ -270,6 +268,37 @@ impl Machine {
 }
 
 impl Reach {
+    /// A connection to `socket`, waited for as long as whoever listens there takes to start again.
+    fn knock(socket: &Path) -> io::Result<UnixStream> {
+        let mut restart: Option<Restart> = None;
+        loop {
+            let error = match UnixStream::connect(socket) {
+                Ok(stream) => return Ok(stream),
+                Err(error) => error,
+            };
+            let again = match restart.as_mut() {
+                Some(restart) => restart.wait(),
+                // Watched from the first miss, then tried again at once: a start between the two is not missed.
+                None => {
+                    restart = socket.parent().and_then(|folder| Restart::of(folder, RESTART).ok());
+                    restart.is_some()
+                }
+            };
+            if !again {
+                return Err(error);
+            }
+        }
+    }
+
+    /// Why a call that `error` stopped sends the run elsewhere: a door that is shut opens again.
+    fn unstarted(&self, error: &io::Error) -> Stays {
+        let why = format!("the call does not start: {error}");
+        match self {
+            Reach::Program(_) => Stays::Here(why),
+            Reach::Door(_) => Stays::Shut(why),
+        }
+    }
+
     /// The call, its input and the lines it says.
     fn start(&self) -> io::Result<(Call, Input, Receiver<String>)> {
         match self {
@@ -287,7 +316,8 @@ impl Reach {
                 Ok((Call::Child(child), Input::Child(input), lines))
             }
             Reach::Door(socket) => {
-                let stream = UnixStream::connect(socket)?;
+                let mut stream = Reach::knock(socket)?;
+                stream.write_all(JOB)?;
                 let side = Side::of(stream.try_clone()?);
                 let input = Input::Door(Pieces(stream.try_clone()?));
                 let code = side.code();

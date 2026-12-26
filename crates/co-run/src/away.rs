@@ -19,6 +19,7 @@ mod macos;
 mod seen;
 mod sends;
 
+pub use door::JOB;
 use git::{Change, Git};
 pub use machine::{Machine, Parcel, Reach};
 use macos::MacCode;
