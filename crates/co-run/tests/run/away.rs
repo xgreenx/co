@@ -1484,6 +1484,8 @@ fn a_test_for_github_s_mac_that_may_not_be_public_names_who_runs_it() -> Outcome
     Ok(())
 }
 
+/// The settings by which the runs of the repository leave this machine; they go below `[leaves]`.
+const LISTED: &str = "repositories = [\"acme/tool\"]\n";
 /// The settings by which GitHub's Linux machines run every test.
 const SHARED: &str = r#"
 [leaves.whole."acme/tool"]
@@ -1496,7 +1498,7 @@ pub(crate) const EVERY: [&str; 4] = ["cargo", "test", "--workspace", "--no-fail-
 
 /// A bench whose whole runs GitHub's Linux machines share.
 pub(crate) fn shared() -> Outcome<Bench> {
-    Bench::with(&format!("{SETTINGS}{SHARED}"))
+    Bench::with(&format!("{SETTINGS}{LISTED}{SHARED}"))
 }
 
 /// Breaks: share out tests that somebody named, a run with options of its own, or one that is bound to a machine of ours; or share
@@ -1540,7 +1542,7 @@ fn only_a_run_of_every_test_is_shared_out() -> Outcome {
     for what in bound {
         assert!(!bench.lanes.shares_out(&what), "{what:?}");
     }
-    let unset = Bench::open()?;
+    let unset = Bench::with(&format!("{SETTINGS}{LISTED}"))?;
     assert!(!unset.lanes.shares_out(&unset.run(&EVERY)?));
     Ok(())
 }
