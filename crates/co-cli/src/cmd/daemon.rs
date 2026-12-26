@@ -42,6 +42,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -102,7 +103,7 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
-use calls::Calls;
+use calls::{Calls, Refusals};
 use common::Common;
 use duties::Starting;
 use hearing::StoreHearing;
@@ -545,7 +546,8 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
-        let calls = self.calls_door(Arc::clone(&common.identify))?;
+        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock))?;
+        let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -583,12 +585,20 @@ impl Daemon {
     }
 
     /// The door to the other machine; none but in the company's own daemon.
-    fn calls_door(&self, identify: Arc<dyn Identify>) -> Result<Option<(Calls, UnixListener)>, Refusal> {
+    fn calls_door(
+        &self,
+        identify: Arc<dyn Identify>,
+        sends: WatcherSends,
+    ) -> Result<Option<(Calls, UnixListener)>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }
         let program = env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let calls = Calls {
+            refusals: Refusals {
+                sends,
+                told: AtomicBool::new(false),
+            },
             installed: Installed { identify },
             program,
         };

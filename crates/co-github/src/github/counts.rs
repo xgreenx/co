@@ -1,40 +1,102 @@
 //! The calls that went to GitHub, counted by payer and route, and what GitHub says is left of each limit.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 use std::sync::{Arc, Mutex};
+use std::thread;
 
 use co_core::Whole as _;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::github::Result;
 use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
+use crate::github::pause::Quota;
 use crate::github::process::Run as _;
 
 /// The calls since they were last taken. Its clones share them. A list read through all its pages is one call.
 #[derive(Clone, Debug, Default)]
-pub struct Counts(Arc<Mutex<BTreeMap<Payer, BTreeMap<Route, Times>>>>);
+pub struct Counts(Arc<Mutex<BTreeMap<Counted, Times>>>);
 
 impl Counts {
-    /// Counts `gh <args>`, for `payer`, which ended as `answer`.
+    /// Counts `gh <args>`, asked for `payer`, which ended as `answer`.
     pub(crate) fn note<T>(&self, payer: Payer, args: &[&str], answer: &Result<T>) {
+        let asked = Counted {
+            payer,
+            quota: Quota::of(args),
+            part: Part::here(),
+            route: Route::of(args),
+        };
         let mut counts = self.0.lock().whole();
-        let times = counts.entry(payer).or_default().entry(Route::of(args)).or_default();
+        let times = counts.entry(asked).or_default();
         times.calls += 1;
         times.refused += u64::from(answer.as_ref().is_err_and(GitHubError::limited));
     }
 
-    /// The calls so far, by payer and route; the count begins again.
-    pub fn take(&self) -> BTreeMap<Payer, BTreeMap<Route, Times>> {
+    /// The calls so far; the count begins again.
+    pub fn take(&self) -> BTreeMap<Counted, Times> {
         mem::take(&mut *self.0.lock().whole())
     }
 }
 
+/// What a part of the program asked GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Counted {
+    /// Whose limit it took from.
+    pub payer: Payer,
+    /// Which of its limits.
+    pub quota: Quota,
+    /// The part that asked.
+    pub part: Part,
+    /// What it asked.
+    pub route: Route,
+}
+
+thread_local! {
+    /// The part that this thread works for, where its name does not say it.
+    static PART: RefCell<Option<Part>> = const { RefCell::new(None) };
+}
+
+/// A part of the program: `duty calls`, `route next`.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Part(String);
+
+impl Part {
+    /// The part that answers the daemon's route `name`.
+    pub fn route(name: &str) -> Part {
+        Part(format!("route {name}"))
+    }
+
+    /// The part that runs here: the one the thread works for, else by the thread's name.
+    pub(crate) fn here() -> Part {
+        PART.with_borrow(Option::clone).unwrap_or_else(|| {
+            let thread = thread::current();
+            let name = thread.name().unwrap_or("unnamed");
+            Part(name.strip_prefix("co ").unwrap_or(name).to_owned())
+        })
+    }
+
+    /// What `work` answers, its calls on this thread counted for this part.
+    pub fn does<T>(self, work: impl FnOnce() -> T) -> T {
+        let before = PART.replace(Some(self));
+        let answer = work();
+        PART.set(before);
+        answer
+    }
+}
+
+impl fmt::Display for Part {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// How often a route was asked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Times {
     /// Every call.
     pub calls: u64,
@@ -43,7 +105,8 @@ pub struct Times {
 }
 
 /// Whose limit a call takes from.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Payer {
     /// The App's, on this account.
     App(String),
@@ -55,13 +118,6 @@ impl Payer {
     /// The App on `account`, whose name GitHub reads in any case; none for the login `gh` holds.
     pub(crate) fn of(account: Option<&str>) -> Payer {
         account.map_or(Payer::Holder, |account| Payer::App(account.to_lowercase()))
-    }
-
-    /// Whose limit a write at `route` takes from, signed with `token`: the App's on the account of the repository
-    /// there. GraphQL's route names none, so its few writes count for the login `gh` holds.
-    pub(crate) fn writes(route: &str, token: Option<&str>) -> Payer {
-        let account = route.strip_prefix("repos/").and_then(|repo| repo.split('/').next());
-        Payer::of(account.filter(|_| token.is_some()))
     }
 }
 
@@ -75,7 +131,8 @@ impl fmt::Display for Payer {
 }
 
 /// What a call asks, without what differs from one item to the next: `pulls/N/files`, `graphql Head`, `search prs`.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Route(String);
 
 impl Route {
@@ -132,22 +189,35 @@ impl fmt::Display for Route {
 }
 
 /// What GitHub says of one limit.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Limit {
     /// How many calls, or points of GraphQL, it allows in its time.
     pub limit: u64,
     /// How many of them are used.
     pub used: u64,
+    /// When all are there again, in seconds since 1970.
+    pub reset: i64,
 }
 
 /// What GitHub says of a login's limits.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Limits {
     /// The REST API's, by the hour.
     #[serde(rename = "core")]
     pub rest: Limit,
     /// GraphQL's, by the hour.
     pub graphql: Limit,
+}
+
+impl Limits {
+    /// That of `quota`; none for the search's, which is counted by the minute.
+    pub fn of(&self, quota: Quota) -> Option<Limit> {
+        match quota {
+            Quota::GraphQl => Some(self.graphql),
+            Quota::Rest => Some(self.rest),
+            Quota::Search => None,
+        }
+    }
 }
 
 /// GitHub's answer at `rate_limit`.
