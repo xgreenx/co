@@ -708,7 +708,7 @@ impl Checkout {
         for run in &runs {
             github
                 .attempts
-                .insert((PROGRAM_REPOSITORY.to_owned(), run.id), jobs(run));
+                .insert((PROGRAM_REPOSITORY.to_owned(), run.id), run.jobs());
         }
         github
             .head_runs_at
@@ -1035,20 +1035,27 @@ fn checked(rev: &str) -> ActionsRun {
     }
 }
 
-/// The jobs of `run`, which end as it did: one of its tests, and its gate after it.
-fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
-    ["Its tests", "ci"]
-        .map(|name| JobAttempt {
-            id: 0,
-            name: name.to_owned(),
-            attempt: run.attempt,
-            machine: true,
-            status: RunStatus::Completed,
-            conclusion: run.conclusion.clone(),
-            started: None,
-            ended: None,
-        })
-        .into()
+/// A run of the checks.
+trait Jobs {
+    /// Its jobs, which end as it did: one of its tests, and its gate after it.
+    fn jobs(&self) -> Vec<JobAttempt>;
+}
+
+impl Jobs for ActionsRun {
+    fn jobs(&self) -> Vec<JobAttempt> {
+        ["Its tests", "ci"]
+            .map(|name| JobAttempt {
+                id: 0,
+                name: name.to_owned(),
+                attempt: self.attempt,
+                machine: true,
+                status: RunStatus::Completed,
+                conclusion: self.conclusion.clone(),
+                started: None,
+                ended: None,
+            })
+            .into()
+    }
 }
 
 /// The way there and back: a revert of the pin serves the kept binary of build/rust, and the pin again its own, with
@@ -1742,7 +1749,7 @@ fn a_commit_of_another_repository_is_not_built() {
         .insert((other.to_owned(), rev), vec![passed.clone()]);
     github
         .attempts
-        .insert((other.to_owned(), passed.id), jobs(&passed));
+        .insert((other.to_owned(), passed.id), passed.jobs());
 
     let ran = checkout.update_from(&github);
 
@@ -2006,15 +2013,17 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
     );
 }
 
-/// `co update` with `only`, in `checkout`, and what it printed.
-fn only(checkout: &Checkout, env: &Env, only: Only) -> Result<String, Refusal> {
-    let mut out = Vec::new();
-    let mut ctx = Context {
-        company: Company::new(env, Build::at(checkout.root.join("build")), SystemClock),
-        out: &mut out,
-    };
-    assert_eq!(ctx.run(UpdateArgs { only: Some(only) })?, ExitCode::SUCCESS);
-    Ok(String::from_utf8(out).expect("text"))
+impl Checkout {
+    /// `co update` with `only`, in this checkout, and what it printed.
+    fn only(&self, env: &Env, only: Only) -> Result<String, Refusal> {
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(env, Build::at(self.root.join("build")), SystemClock),
+            out: &mut out,
+        };
+        assert_eq!(ctx.run(UpdateArgs { only: Some(only) })?, ExitCode::SUCCESS);
+        Ok(String::from_utf8(out).expect("text"))
+    }
 }
 
 /// Breaks: print the lines, or leave the file, without the record; print a checksum that is not the file's, or a line
@@ -2035,8 +2044,7 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
             .insert(OsString::from("RELEASES"), OsString::from(&server.address));
         let (version, commit) = ("0.2.0".parse().expect("a version"), sha(&rev));
         let file = file.clone();
-        only(
-            &checkout,
+        checkout.only(
             &env,
             Only::Fetch {
                 version,
@@ -3303,7 +3311,7 @@ impl Paged {
             github
                 .holds
                 .insert((at.clone(), (*rev).to_owned(), "main".to_owned()));
-            github.attempts.insert((at.clone(), run.id), jobs(&run));
+            github.attempts.insert((at.clone(), run.id), run.jobs());
             github
                 .head_runs_at
                 .insert((at, (*rev).to_owned()), vec![run]);
@@ -3996,61 +4004,75 @@ struct Origin {
     row: Option<Subtask>,
 }
 
-/// What a double keeps of `offer`: refused where the call would open it to its reviewers, or where its text lets it be
-/// held for the requests that are ready beside it, by the rules of `co gh-app`.
-fn drafted(offer: &Offer<'_>) -> Result<(String, String), Refusal> {
-    assert_eq!(offer.repo.as_str(), &*REPOSITORY);
-    let shim = Shim {
-        real: "/nowhere/gh",
-        env: &Env::default(),
-        cwd: "/",
-        public: None,
-        acts: &Acts::read(Path::new("/nowhere"), true),
-    };
-    let (opening, _) = shim
-        .opening(&offer.call(), None, &mut io::empty())
-        .map_err(|e| Refusal::new(e.to_string()))?;
-    match opening {
-        Some(Opening {
-            kind: OpeningKind::Drafted,
-            ..
-        }) => {}
-        other => {
-            return Err(Refusal::new(format!(
-                "a pull request starts as a draft: {other:?}"
-            )))
+/// A request that a double is offered.
+trait Drafted {
+    /// What a double keeps of it: refused where the call would open it to its reviewers, or where its text lets it be
+    /// held for the requests that are ready beside it, by the rules of `co gh-app`.
+    fn drafted(&self) -> Result<(String, String), Refusal>;
+}
+
+impl Drafted for Offer<'_> {
+    fn drafted(&self) -> Result<(String, String), Refusal> {
+        assert_eq!(self.repo.as_str(), &*REPOSITORY);
+        let shim = Shim {
+            real: "/nowhere/gh",
+            env: &Env::default(),
+            cwd: "/",
+            public: None,
+            acts: &Acts::read(Path::new("/nowhere"), true),
+        };
+        let (opening, _) = shim
+            .opening(&self.call(), None, &mut io::empty())
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        match opening {
+            Some(Opening {
+                kind: OpeningKind::Drafted,
+                ..
+            }) => {}
+            other => {
+                return Err(Refusal::new(format!(
+                    "a pull request starts as a draft: {other:?}"
+                )))
+            }
         }
-    }
-    let change = Change {
-        own: None,
-        files: &[],
-        text: &offer.text(),
-    };
-    match change.alone() {
-        true => Ok((offer.branch.to_owned(), offer.body.to_owned())),
-        false => Err(Refusal::new(
-            "five ready requests hold it: its text says no `Alone:`",
-        )),
+        let change = Change {
+            own: None,
+            files: &[],
+            text: &self.text(),
+        };
+        match change.alone() {
+            true => Ok((self.branch.to_owned(), self.body.to_owned())),
+            false => Err(Refusal::new(
+                "five ready requests hold it: its text says no `Alone:`",
+            )),
+        }
     }
 }
 
-/// What a double's `co pr link` prints.
-fn asked(offered: &Offered<'_>, row: &Subtask) -> String {
-    let Offered { pr, branch, head } = offered;
-    format!(
-        "{pr} at {head} of {branch} is for {row}. left: Where does the old name still stand?\n"
-    )
+/// A request that a double opened.
+trait Linked {
+    /// What `co pr link` prints of it for `row`.
+    fn linked(&self, row: &Subtask) -> String;
+}
+
+impl Linked for Offered<'_> {
+    fn linked(&self, row: &Subtask) -> String {
+        let Offered { pr, branch, head } = self;
+        format!(
+            "{pr} at {head} of {branch} is for {row}. left: Where does the old name still stand?\n"
+        )
+    }
 }
 
 impl Requests for Origin {
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
-        requests.push(drafted(offer)?);
+        requests.push(offer.drafted()?);
         Ok(Origin::link(requests.len()))
     }
 
     fn link(&self, offered: &Offered<'_>, row: &Subtask) -> Result<String, Refusal> {
-        Ok(asked(offered, row))
+        Ok(offered.linked(row))
     }
 
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
@@ -4331,7 +4353,7 @@ struct Versions {
 impl Requests for Versions {
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
-        requests.push(drafted(offer)?);
+        requests.push(offer.drafted()?);
         Ok(Origin::link(requests.len()))
     }
 
@@ -4339,7 +4361,7 @@ impl Requests for Versions {
         if self.unlinked {
             return Err(Refusal::new("T-0001 has no row Menu"));
         }
-        Ok(asked(offered, row))
+        Ok(offered.linked(row))
     }
 
     fn merge(&self, pr: &PullRequestRef, head: &Sha) -> Result<(), Refusal> {
@@ -4466,7 +4488,7 @@ impl Versions {
             github
                 .holds
                 .insert((at.clone(), rev.clone(), "main".to_owned()));
-            github.attempts.insert((at.clone(), run.id), jobs(&run));
+            github.attempts.insert((at.clone(), run.id), run.jobs());
             github.head_runs_at.insert((at, rev.clone()), vec![run]);
         }
         github

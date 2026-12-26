@@ -143,18 +143,18 @@ impl PreInput {
     /// What the call is answered, `text` being the input as it came: its refusal, itself with its containers labelled, or none.
     fn judged(&mut self, ctx: &Context<'_>, text: &str) -> Option<Decision> {
         let changed = self.labelled(ctx, text).unwrap_or_else(|why| {
-            goes_on(&why);
+            why.goes_on();
             None
         });
         let refused = self.is_refused(ctx).unwrap_or_else(|why| {
-            goes_on(&why);
+            why.goes_on();
             None
         });
         let closed = self.closed(ctx);
         let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
         let refusal = refusal.or_else(|| {
             let past = self.past_queue(ctx).unwrap_or_else(|why| {
-                goes_on(&why);
+                why.goes_on();
                 None
             });
             past.map(Cow::Owned)
@@ -167,7 +167,7 @@ impl PreInput {
             }),
             (None, Ok(_)) => changed,
             (None, Err(why)) => {
-                goes_on(&why);
+                why.goes_on();
                 let told = format!(
                     "No command is checked for closed paths: {why}. Tell your lead."
                 );
@@ -358,10 +358,17 @@ pub(crate) fn at(home: &Path, folder: &Path, path: &str) -> PathBuf {
     whole
 }
 
-/// Says on standard error why a call is not checked, or not in whole.
-fn goes_on(why: &Refusal) {
-    // Standard error may be closed; the call goes on either way.
-    writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
+/// A reason that stops no call.
+trait GoesOn {
+    /// Says on standard error why a call is not checked, or not in whole.
+    fn goes_on(&self);
+}
+
+impl GoesOn for Refusal {
+    fn goes_on(&self) {
+        // Standard error may be closed; the call goes on either way.
+        writeln!(io::stderr(), "co hook write: {self}; the call goes on").ok();
+    }
 }
 
 impl WriteHook {
@@ -386,9 +393,8 @@ impl WriteHook {
         let mut input = match serde_json::from_str::<PreInput>(text) {
             Ok(input) => input,
             Err(e) => {
-                goes_on(&Refusal::new(format!(
-                    "standard input is no input of this hook: {e}"
-                )));
+                Refusal::new(format!("standard input is no input of this hook: {e}"))
+                    .goes_on();
                 return Ok(ExitCode::SUCCESS);
             }
         };

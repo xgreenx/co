@@ -18,7 +18,6 @@ use std::{
     fmt,
     fs,
     io,
-    iter,
     mem,
     path::{
         Path,
@@ -48,12 +47,14 @@ use regex::{
 };
 use thiserror::Error;
 
+mod deeds;
 mod find;
 mod folders;
 mod kinds;
 mod places;
 mod reach;
 
+use deeds::Deeds as _;
 use find::{
     Find,
     NAMES,
@@ -62,7 +63,7 @@ use find::{
     RUNNERS,
 };
 pub use folders::Walk;
-use kinds::kept_to;
+use kinds::KeptTo as _;
 pub use places::Places;
 use reach::Reach;
 
@@ -71,7 +72,6 @@ use crate::cmd::hook::{
         Asked,
         SAYS,
         SHELLS,
-        is_interpreter,
     },
     write::at,
 };
@@ -1307,32 +1307,33 @@ impl Look<'_> {
         let reach = all
             .iter()
             .any(|ran| {
-                deletes(ran)
-                    || reach::hides_names(ran)
-                    || started_on_names(ran).iter().any(deletes)
+                ran.deletes()
+                    || ran.hides_names()
+                    || ran.started_on_names().iter().any(Ran::deletes)
             })
             .then(|| Reach::of(line, filled, &all, read));
         let around = (self.hands_on, self.takers.clone(), self.deletes);
-        self.hands_on = all.iter().any(opens_named);
+        self.hands_on = all.iter().any(Ran::opens_named);
         let reads = all.iter().any(|ran| ran.program == "read");
         let mut takers = all
             .iter()
-            .flat_map(started_on_names)
-            .filter(goes_through)
+            .flat_map(Ran::started_on_names)
+            .filter(Ran::goes_through)
             .collect::<Vec<_>>();
         takers.extend(around.1.iter().cloned());
-        let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
+        let itself = |ran: &Ran| ran.started_by().unwrap_or_else(|| ran.clone());
         let mut outer = all
             .iter()
             .map(itself)
-            .filter(goes_through)
+            .filter(Ran::goes_through)
             .collect::<Vec<_>>();
         outer.extend(takers.iter().cloned());
         self.takers = match reads {
             true => outer.clone(),
             false => takers,
         };
-        let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && tallies(next);
+        let counted =
+            |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && next.tallies();
         let counted = all
             .iter()
             .zip(all.iter().skip(1))
@@ -1349,7 +1350,7 @@ impl Look<'_> {
             self.deletes =
                 around.2 || reach.as_ref().is_some_and(|reach| reach.handed(at));
             // One that deletes gets the names of its own statement alone.
-            let gets = |taker: &&Ran| self.deletes || !deletes(taker);
+            let gets = |taker: &&Ran| self.deletes || !taker.deletes();
             self.takers = handed_on.iter().filter(gets).cloned().collect();
             let named = self.command(ran);
             if went.last() != Some(&self.folder) {
@@ -1489,10 +1490,10 @@ impl Look<'_> {
                 *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
             }
         }
-        let mut started = handed_on(&ran);
+        let mut started = ran.handed_on();
         let takes = TAKERS.contains(&ran.program.as_str());
-        let by = started_by(&ran);
-        let quoted = by.as_ref().filter(|_| !takes).and_then(in_quotes);
+        let by = ran.started_by();
+        let quoted = by.as_ref().filter(|_| !takes).and_then(Ran::in_quotes);
         started.extend(
             by.filter(|by| !takes || by.script().is_none())
                 .map(|mut by| {
@@ -1524,7 +1525,7 @@ impl Look<'_> {
             .map(String::as_str)
             .filter(|arg| !arg.starts_with('-'));
         let named = named.filter(|_| CHANGERS.contains(&ran.program.as_str()));
-        let empties = program == "find" && deletes(&ran);
+        let empties = program == "find" && ran.deletes();
         let words = ran
             .args
             .iter()
@@ -1759,9 +1760,9 @@ impl Look<'_> {
         if ran.program != "find" {
             return None;
         }
-        let own = started_on_found(ran);
+        let own = ran.started_on_found();
         let piped = self.takers.iter().filter(|_| self.goes_on(ran));
-        let takers = piped.chain(own.iter().filter(|ran| goes_through(ran)));
+        let takers = piped.chain(own.iter().filter(|ran| ran.goes_through()));
         let takers = takers.cloned().collect::<Vec<_>>();
         if takers.is_empty() {
             return None;
@@ -1793,7 +1794,7 @@ impl Look<'_> {
                             let own = [rule];
                             let above = above.to_string_lossy();
                             let mut takers =
-                                takers.iter().map(|taker| on_folder(taker, &above));
+                                takers.iter().map(|taker| taker.on_folder(&above));
                             let handed = find.shows_folders()
                                 && takers
                                     .any(|taker| self.above_of(&taker, &own).is_some());
@@ -1820,7 +1821,7 @@ impl Look<'_> {
                             }
                             if let Some(named) = takers
                                 .iter()
-                                .find_map(|taker| self.above(&on_folder(taker, &shown)))
+                                .find_map(|taker| self.above(&taker.on_folder(&shown)))
                             {
                                 return Some(named);
                             }
@@ -1831,10 +1832,9 @@ impl Look<'_> {
                         shown = format!("{shown}/{}", parts.next()?);
                     }
                 };
-                let mut rules =
-                    self.closed.rules.iter().filter(|rule| {
-                        rule.reads || self.deletes || own.iter().any(deletes)
-                    });
+                let mut rules = self.closed.rules.iter().filter(|rule| {
+                    rule.reads || self.deletes || own.iter().any(Ran::deletes)
+                });
                 rules.find_map(|rule| {
                     if rule.whole {
                         return listed(rule);
@@ -1851,7 +1851,7 @@ impl Look<'_> {
 
     /// Whether another command takes what `ran` prints for the names of files.
     fn goes_on(&self, ran: &Ran) -> bool {
-        let names = NAMERS.contains(&ran.program.as_str()) || measures_each(ran);
+        let names = NAMERS.contains(&ran.program.as_str()) || ran.measures_each();
         let taken = self.hands_on && ran.then == Then::Pipe || self.within && names;
         taken && !self.counted
     }
@@ -2269,7 +2269,7 @@ impl<'r> Search<'r> {
                     }
                     (find.folders.to_vec(), true)
                 }
-                ("du", None) if goes_on && measures_each(ran) => {
+                ("du", None) if goes_on && ran.measures_each() => {
                     (args().filter(|arg| !arg.starts_with('-')).collect(), true)
                 }
                 // It searches folders as `grep -r` does, in no repository.
@@ -2299,9 +2299,9 @@ impl<'r> Search<'r> {
             folders,
             hidden,
             names,
-            endings: kept_to(ran),
+            endings: ran.kept_to(),
             left,
-            deletes: deletes(ran) || beside.goes_on && beside.deletes,
+            deletes: ran.deletes() || beside.goes_on && beside.deletes,
             deletes_to: find.deletes_to.filter(|_| !goes_on),
         })
     }
@@ -2488,14 +2488,6 @@ impl<'r> Search<'r> {
     }
 }
 
-/// Whether `ran` takes names of files from what is written to it, to open them: not where it hands them to a program
-/// that shows names alone, as `xargs -n 1 basename` does.
-fn opens_named(ran: &Ran) -> bool {
-    let lists = |started: Ran| LISTERS.contains(&started.program.as_str());
-    TAKERS.contains(&ran.program.as_str())
-        && (ran.program == "read" || !started_by(ran).is_some_and(lists))
-}
-
 /// Whether each program that a `find` with the arguments `words` starts shows names alone, as `-exec du -sh` does.
 fn lists_names(words: &[&str]) -> bool {
     let started = |at: usize| {
@@ -2510,151 +2502,10 @@ fn lists_names(words: &[&str]) -> bool {
     runners.all(|(at, _)| started(at))
 }
 
-/// Whether `ran` deletes files: itself, or by a program that it starts, as a `find` does on what it finds.
-fn deletes(ran: &Ran) -> bool {
-    let alone = |ran: &Ran| {
-        let started = started_by(ran);
-        [Some(ran), started.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|ran| REMOVERS.contains(&ran.program.as_str()))
-    };
-    // A script may name its program by what it is given.
-    let in_script = |ran: &Ran| {
-        let script = ran.script().map(|script| Ran::all(&ran.args[script]));
-        script.is_some_and(|script| {
-            script
-                .iter()
-                .any(|ran| alone(ran) || ran.program.starts_with('$'))
-        })
-    };
-    let removes = |ran: &Ran| {
-        alone(ran) || in_script(ran) || started_by(ran).as_ref().is_some_and(in_script)
-    };
-    let found = || {
-        let runs =
-            (1..ran.args.len()).filter(|at| RUNNERS.contains(&ran.args[at - 1].as_str()));
-        ran.args.iter().any(|arg| arg == "-delete")
-            || runs.map(|at| started_at(ran, at)).any(|ran| removes(&ran))
-    };
-    removes(ran) || ran.program == "find" && found()
-}
-
-/// Whether `ran` prints the name of each file it measures, as `du -a` does.
-fn measures_each(ran: &Ran) -> bool {
-    let each = |arg: &String| {
-        arg == "--all"
-            || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('a')
-    };
-    ran.program == "du" && ran.args.iter().any(each)
-}
-
-/// Whether what is written to `ran` ends there: a `wc` alone behind the pipe, which opens no file.
-fn tallies(ran: &Ran) -> bool {
-    let short = |arg: &String| {
-        let letters = arg.strip_prefix('-');
-        letters.is_some_and(|letters| letters.chars().all(|c| c.is_ascii_alphabetic()))
-    };
-    ran.program == "wc"
-        && ran.leads
-        && ran.from.is_empty()
-        && ran.into.is_empty()
-        && ran.args.iter().all(short)
-}
-
-/// The line that `started` is, where it stands in quotes as one word, as in `watch 'grep x notes'`.
-fn in_quotes(started: &Ran) -> Option<String> {
-    let words = iter::once(&started.spelled).chain(&started.args);
-    let line = || words.map(String::as_str).collect::<Vec<_>>().join(" ");
-    started.spelled.contains(char::is_whitespace).then(line)
-}
-
 /// Whether `text` counts something or says how long, as `5`, `0.5` and `10m`.
 fn counts(text: &str) -> bool {
     let number = text.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(text);
     !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
-}
-
-/// The command that `ran` starts, past each program between them, as `grep` of `sudo timeout 5 grep`; none where it is
-/// none of [`STARTERS`] or names no command. An option in the program's place is one of a word read past, as in
-/// `time -p grep`.
-fn started_by(ran: &Ran) -> Option<Ran> {
-    let mut program = ran.program.as_str();
-    let mut at = None;
-    let mut before = "";
-    let mut file = FILE_FIRST.contains(&program);
-    for (place, arg) in ran.args.iter().enumerate() {
-        let starter = STARTERS.iter().find(|(name, _)| *name == program);
-        let valued = starter.map(|(_, valued)| *valued);
-        let Some(valued) = valued.or(program.starts_with('-').then_some("")) else {
-            break;
-        };
-        let option = mem::replace(&mut before, arg);
-        let short = option.len() == 2
-            && option.starts_with('-')
-            && option.ends_with(|c| valued.contains(c));
-        if short
-            || HANDED.contains(&option)
-            || arg.starts_with('-')
-            || mem::take(&mut file)
-        {
-            continue;
-        }
-        // Any other with a blank in it is a line in quotes.
-        let sets = arg.contains('=')
-            && (SETTERS.contains(&program) || !arg.contains(char::is_whitespace));
-        if sets || counts(arg) {
-            continue;
-        }
-        at = Some(place);
-        program = arg.rsplit('/').next().unwrap_or_default();
-        file = FILE_FIRST.contains(&program);
-    }
-    at.map(|at| Ran {
-        then: ran.then,
-        ..started_at(ran, at)
-    })
-}
-
-/// The commands that `ran`, an `xargs` or a `parallel`, starts on the names written to it.
-fn started_on_names(ran: &Ran) -> Vec<Ran> {
-    let Some(started) =
-        started_by(ran).filter(|_| matches!(ran.program.as_str(), "parallel" | "xargs"))
-    else {
-        return Vec::new();
-    };
-    match started.script() {
-        Some(script) => Ran::all(&started.args[script]),
-        None => in_quotes(&started).map_or_else(|| vec![started], |line| Ran::all(&line)),
-    }
-}
-
-/// The commands that `ran`, a `find`, starts itself on what it finds, as an `xargs` starts one on the names it gets.
-fn started_on_found(ran: &Ran) -> Vec<Ran> {
-    let runs = |at: &usize| RUNNERS.contains(&ran.args[*at].as_str());
-    let started = (0..ran.args.len()).filter(runs).flat_map(|at| {
-        let words = ran.args[at + 1..].iter();
-        let words = words.take_while(|word| !matches!(word.as_str(), ";" | "+"));
-        started_on_names(&Ran {
-            program: "xargs".to_owned(),
-            args: words.filter(|word| *word != "{}").cloned().collect(),
-            ..ran.clone()
-        })
-    });
-    started.collect()
-}
-
-/// Whether `ran` goes through the folders among its arguments. The names it gets may be all of them, as those of
-/// `xargs rm -r`.
-fn goes_through(ran: &Ran) -> bool {
-    Search::of(&on_folder(ran, "."), Beside::default()).is_some()
-}
-
-/// `ran` with the folder `path` among its arguments: twice, since the last one of a copy is where it goes.
-fn on_folder(ran: &Ran, path: &str) -> Ran {
-    let mut on = ran.clone();
-    on.args.extend([path.to_owned(), path.to_owned()]);
-    on
 }
 
 /// Whether the text after `code` goes on a path that `code` holds in a variable, as the one after `root + ` does.
@@ -2735,36 +2586,6 @@ fn searched<'r>(
         }
     }
     files
-}
-
-/// The shells and interpreters that `ran` starts, as `timeout 5 bash -c …` does: [`DEEPEST`] at most.
-fn handed_on(ran: &Ran) -> Vec<Ran> {
-    let program = |at: usize| ran.args[at].rsplit('/').next().unwrap_or_default();
-    let runs =
-        |at: &usize| is_interpreter(program(*at)) || SHELLS.contains(&program(*at));
-    (0..ran.args.len())
-        .filter(runs)
-        .take(DEEPEST)
-        .map(|at| started_at(ran, at))
-        .collect()
-}
-
-/// The command that `ran` starts, whose program is its argument `at`.
-fn started_at(ran: &Ran, at: usize) -> Ran {
-    Ran {
-        set: Vec::new(),
-        program: ran.args[at]
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
-        spelled: ran.args[at].clone(),
-        args: ran.args[at + 1..].to_vec(),
-        into: Vec::new(),
-        from: Vec::new(),
-        then: Then::Other,
-        leads: false,
-    }
 }
 
 /// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most, and no more than
