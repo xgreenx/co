@@ -150,6 +150,8 @@ pub struct Standing {
     listed: Option<Arc<FilesAt>>,
     /// Since when it stands as it does.
     since: Option<Timestamp>,
+    /// Whether a button or an open press is about it.
+    named: bool,
     /// The head at which GitHub last did not list its files, and when.
     refused: Option<(Sha, Timestamp)>,
 }
@@ -233,10 +235,10 @@ impl Standing {
         self.ci == last.ci && state(self) == state(last) && activity(self) == activity(last)
     }
 
-    /// The head its files are to be listed at; none for a draft, or where GitHub refused them there within [`PERIOD`]
+    /// The head its files are to be listed at; none for a draft that no button is about, or where GitHub refused them there within [`PERIOD`]
     /// before `now`.
     fn listable(&self, now: Timestamp) -> Option<&Sha> {
-        let ci = self.ci.as_ref().filter(|ci| !ci.draft)?;
+        let ci = self.ci.as_ref().filter(|ci| self.named || !ci.draft)?;
         let refused =
             |(head, at): &(Sha, Timestamp)| *head == ci.head && now.duration_since(*at).unsigned_abs() < PERIOD;
         (!self.refused.as_ref().is_some_and(refused)).then_some(&ci.head)
@@ -376,6 +378,7 @@ impl Told {
                 listed: before.and_then(|standing| standing.listed.clone()),
                 refused: before.and_then(|standing| standing.refused.clone()),
                 since: Some(now),
+                named: outside.named.contains(&pr),
             };
             if let Some(same) = before.filter(|before| standing.same_as(before)) {
                 standing.since = same.since;

@@ -119,7 +119,7 @@ impl KeptButtons {
     /// How long after a read that failed, or of a button about no pull request that found a stop which was not there
     /// before, it is read again.
     pub const AGAIN: Duration = Duration::from_secs(60);
-    /// The least time between two reads of one button, so that the many events of one CI run cost few.
+    /// The least time between two reads of one button about no pull request, so that the many events of one CI run cost few.
     pub const GAP: Duration = Duration::from_secs(10);
     /// How old a stand may be. An older one is no answer.
     pub const STALE: Duration = Duration::from_secs(15 * 60);

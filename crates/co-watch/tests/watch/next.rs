@@ -1332,7 +1332,7 @@ fn a_request_stands_since_github_first_told_it_so() {
     assert_eq!(stood(&moved).since, desk.now);
 }
 
-/// Breaks: read the open tasks' requests alone; keep one whose item is gone; let an ask wait for an event; or take it for
+/// Breaks: read the open tasks' requests alone; list no files of a draft that has a button; keep one whose item is gone; let an ask wait for an event; or take it for
 /// one.
 #[test]
 fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_asked() {
@@ -1340,7 +1340,10 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     let cache = TempDir::new().expect("a folder");
     let room = room(cache.path());
     let standings = OpenRequests::of(room.clone());
-    let github = Arc::new(github_aside(MergeStatus::Clean));
+    let mut github = github_aside(MergeStatus::Clean);
+    github.ci.entry(ASIDE.to_owned()).and_modify(|ci| ci.draft = true);
+    github.files.insert(ASIDE.to_owned(), vec!["src/lib.rs".to_owned()]);
+    let github = Arc::new(github);
     let reading = github.clone();
     let looks = RequestSources {
         store: Arc::clone(desk.folder.shared().reading()),
@@ -1376,6 +1379,10 @@ fn a_request_of_the_owners_list_is_read_until_its_item_is_gone_and_again_when_as
     room.add(vec![Record::Awaited(item)]).expect("the item");
     assert_ne!(standings.changes(), before);
     assert!(look());
+    standings.list(&looks, &KeptFiles::default(), standings.changes());
+    let told = standings.told();
+    let files = told.of(&pull(ASIDE)).expect("the request").files();
+    assert_eq!(files, Some(vec!["src/lib.rs".to_owned()]), "a draft with a button");
 
     let before = standings.changes();
     standings.ask(&pull(ASIDE));

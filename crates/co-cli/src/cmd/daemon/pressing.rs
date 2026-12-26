@@ -194,7 +194,7 @@ impl KeptRequests for PressedRequests {
             return Ok(None);
         };
         let Some(files) = standing.whole_files() else {
-            // GitHub is asked for the files of a draft, and where it did not list them.
+            // GitHub is asked once more for the files it did not list.
             return match standing.lists_soon(store.now()) {
                 true => Ok(None),
                 false => self.looks.look(act).map(Some),
