@@ -645,20 +645,6 @@ fn a_pattern_it_cannot_read_is_refused() -> Outcome {
     Ok(())
 }
 
-/// The file `path` of the one export of `company` that is not a pin's prompts nor the keep list.
-fn exported(company: &Pinned, path: &str) -> Outcome<(String, String)> {
-    let names = company.exports()?;
-    let texts: Vec<&String> = names
-        .iter()
-        .filter(|name| *name != KEEP && !name.ends_with(PROMPTS))
-        .collect();
-    let [name] = texts[..] else {
-        return Err(format!("not one export: {names:?}").into());
-    };
-    let file = company.root.join(EXPORT).join(name).join(path);
-    Ok((name.clone(), fs::read_to_string(file)?))
-}
-
 /// Breaks: name the texts by the commit that holds them, and no prompt can stand in one commit with its texts; or leave the
 /// path, the mode or the bytes of a file out of the name.
 #[test]
@@ -666,7 +652,7 @@ fn the_company_s_own_texts_and_their_prompts_land_in_one_commit() -> Outcome {
     let company = Pinned::unpinned()?;
     company.commit_company("cards")?;
     company.hook();
-    let (name, core) = exported(&company, "agents/CORE.md")?;
+    let (name, core) = company.exported("agents/CORE.md")?;
     assert_eq!(core, CORE);
     let prompt = company.root.join(".claude/agents/developer.md");
     assert!(fs::read_to_string(&prompt)?.contains(&name[..7]));
@@ -751,7 +737,7 @@ fn an_export_named_by_its_texts_reads_what_it_lacks_at_the_commit_of_its_stamp()
     let company = Pinned::unpinned()?;
     company.commit_company("cards")?;
     company.hook();
-    let (name, _) = exported(&company, "agents/CORE.md")?;
+    let (name, _) = company.exported("agents/CORE.md")?;
     let here = company.personality(&company.catalog()?);
     let named = here.of_commit(commit_id(&name))?;
     assert_eq!(named.version.name, commit_id(&name));

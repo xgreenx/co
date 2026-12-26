@@ -38,6 +38,8 @@ use co_roles::roles::{
     Checkout,
     Compose,
     EXPORT,
+    KEEP,
+    PROMPTS,
     Pass,
     Personality,
     PinStateError,
@@ -239,6 +241,20 @@ impl Pinned {
     /// The names in the company's `personality/`, sorted.
     pub(crate) fn exports(&self) -> Outcome<Vec<String>> {
         self.root.join(EXPORT).names()
+    }
+
+    /// The name of the one export of texts, and its file `path`.
+    pub(crate) fn exported(&self, path: &str) -> Outcome<(String, String)> {
+        let names = self.exports()?;
+        let texts: Vec<&String> = names
+            .iter()
+            .filter(|name| *name != KEEP && !name.ends_with(PROMPTS))
+            .collect();
+        let [name] = texts[..] else {
+            return Err(format!("not one export: {names:?}").into());
+        };
+        let file = self.root.join(EXPORT).join(name).join(path);
+        Ok((name.clone(), fs::read_to_string(file)?))
     }
 
     /// A folder outside the checkout with a private file, a script and a role-named file.
