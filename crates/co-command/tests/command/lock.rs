@@ -268,7 +268,7 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
     };
     assert!(tool("tool-b/word")?.open());
     let gone = Remark::Missing("~/gone".parse()?);
-    assert_eq!(said, [gone.clone(), tool("tool-a/word")?, tool("tool-b/word")?]);
+    assert_eq!(said, [gone, tool("tool-a/word")?, tool("tool-b/word")?]);
 
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.harmless = vec!["~/tool-a".parse()?];
