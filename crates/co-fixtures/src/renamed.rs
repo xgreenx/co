@@ -25,6 +25,29 @@ pub const CALLED: [(&str, &str); 10] = [
     ("on-call", "night-watch"),
 ];
 
+/// A scope that each text is in, so that the texts of a change are read from GitHub.
+const SCOPES: &str = r#"
+comment = '^//'
+[[scope]]
+name = "text"
+files = ['\.md$']
+added = ['.']
+"#;
+/// One question for the author of a change and one for its reviewer.
+const QUESTIONS: &str = r#"
+author = "Show it."
+reviewer = "Before your verdict."
+asked_at_once = { small = 1, large = 1, lines = 100 }
+closing = { name = "claim", text = "Which claim did you check?", card = "cards/developer.md:9" }
+[[set]]
+name = "text"
+scopes = ["text"]
+[[set.question]]
+name = "reader"
+text = "Who reads it?"
+card = "cards/developer.md:4"
+"#;
+
 /// Its folder: the sample's tables, and `bin` with the settings that a program there serves.
 pub struct Renamed(TempDir);
 
@@ -55,9 +78,13 @@ impl Renamed {
     }
 
     /// The company whose program is a copy of `program`, as a checkout on main: a program finds the main checkout by the
-    /// repository that its tables lie in, and a task's pin on origin's main there.
+    /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change, so that the
+    /// program reads the change's texts from GitHub.
     pub fn serving(program: &Path) -> io::Result<Renamed> {
         let company = Renamed::open()?;
+        for (table, text) in [("scopes.toml", SCOPES), ("questions.toml", QUESTIONS)] {
+            fs::write(company.at("build").join(table), text)?;
+        }
         let folder = company.at(".");
         folder.init("main");
         folder.commit_all("the company");
