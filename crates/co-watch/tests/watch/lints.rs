@@ -166,12 +166,16 @@ impl Case {
     }
 
     fn says(&self, head: &Sha) -> Linted {
+        self.said_by(&self.linter(), head)
+    }
+
+    fn said_by(&self, linter: &Linter, head: &Sha) -> Linted {
         let ask = LintAsk {
             repo: REPO.parse().expect("a repository"),
             base: self.base.clone(),
             head: head.clone(),
         };
-        self.linter().serve(ask).expect("the lint reads it")
+        linter.serve(ask).expect("the lint reads it")
     }
 
     /// What it refuses by the settings.
@@ -232,7 +236,7 @@ fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_noth
     );
 }
 
-/// Breaks: hand the lints the changed files alone; or leave out that they looked, and an answer to them ends.
+/// Breaks: hand the lints the changed files alone; run them where nobody is asked; or leave out that they looked, and an answer to them ends.
 #[test]
 fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     let mut case = Case::new();
@@ -241,7 +245,17 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
         format!("const {name}: u8 = {{\n{}}};\n", lines.collect::<String>())
     };
     case.base = case.push("onchain/there.rs", &block("THERE"));
-    let linted = case.says(&case.push("onchain/here.rs", &block("HERE")));
+    let head = case.push("onchain/here.rs", &block("HERE"));
+    assert_eq!(case.says(&head).finds, [], "nobody is asked");
+
+    let build = case.root().join("build");
+    fs::create_dir_all(&build).expect("a folder");
+    fs::write(build.join("lints.toml"), "").expect("the settings");
+    let asks = Linter {
+        build: Build::at(build),
+        ..case.linter()
+    };
+    let linted = case.said_by(&asks, &head);
     let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();
     let [find] = finds.as_slice() else {
         panic!("one place: {linted:?}")
