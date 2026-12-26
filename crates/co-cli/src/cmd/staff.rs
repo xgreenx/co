@@ -982,7 +982,7 @@ impl StartInput {
         let (conversation, empty) = (self.session_id.as_ref()?, self.source.empty()?);
         let member = fresh.roster.by_session(session)?;
         let running = fresh.roster.running.get(session)?;
-        let another = running.conversation != *conversation && fresh.served.serves(&member.name);
+        let another = running.conversation != *conversation && fresh.served.serves(&member.name, &member.role);
         another.then(|| Began {
             at,
             session: session.to_owned(),

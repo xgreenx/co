@@ -254,6 +254,7 @@ fn an_asker_that_is_off_still_reads_its_answer_and_who_else_is_off_does_not() {
     };
     kitchen.questioning.sending.settings = settings(StaffLimits {
         limits: ["dry-developer", "dry-architect"].map(off).into(),
+        ..StaffLimits::default()
     });
     kitchen.act(LEAD, id, answer("no")).expect("an answer");
     let unread = kitchen.unread(DEVELOPER);
