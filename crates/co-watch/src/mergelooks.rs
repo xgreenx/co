@@ -248,6 +248,8 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
             None => self.first(&pr)?,
         };
         let old = self.is_old(&pr, &made)?;
+        // A look that succeeds takes it out, so it is newer than the words.
+        let failed = self.slots().get(&pr).and_then(|slot| slot.failed.clone());
         if old {
             self.judges_beside(&pr)?;
         }
@@ -255,6 +257,7 @@ impl<J: LooksAtMerges> Answer<MergeLookRoute> for MergeLooks<J> {
             text: made.text,
             at: made.begun.at,
             old,
+            failed: failed.map(|why| why.reason().to_owned()),
         })
     }
 }

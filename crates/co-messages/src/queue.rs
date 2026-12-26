@@ -257,6 +257,8 @@ pub struct MergeLook {
     pub at: At,
     /// Whether something of it changed since, or that was long ago: it is judged anew by now.
     pub old: bool,
+    /// Why the last try to judge it anew failed; none where it did not.
+    pub failed: Option<String>,
 }
 
 /// `self_merge.standing`: whether they do.
