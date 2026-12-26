@@ -42,6 +42,7 @@ use co_store::store::{
     StoreError,
     Writers,
 };
+use co_sys::FileLock;
 use jiff::{
     SignedDuration,
     Timestamp,
@@ -129,10 +130,14 @@ impl Adds for Store {
 }
 
 /// Breaks: fetch the last commit alone, and the older ones are missing; leave the index behind, and git calls each file
-/// changed; leave the old branch, its entry or its hook, and the checkout still tells of a store.
+/// changed; leave the old branch, its entry or its hook, and the checkout still tells of a store; leave the hook of
+/// pushes behind, and a push from the store goes anywhere.
 #[test]
 fn the_store_gets_a_repository_of_its_own_with_every_commit() {
     let office = Office::open();
+    let pushes = ".git/hooks/pre-push";
+    fs::write(office.main.join(pushes), "#!/bin/sh\nexit 1\n")
+        .expect("the hook of pushes");
     let before = Office::commits(&office.main);
     let mark = office.root().git_run(&["rev-parse", MARK]);
     let seen = office
@@ -156,6 +161,8 @@ fn the_store_gets_a_repository_of_its_own_with_every_commit() {
         office.main.git_run(&["remote", "get-url", "origin"])
     );
     assert_eq!(root.git_run(&["fsck", "--connectivity-only"]), "");
+    let hook = |folder: &Path| fs::read(folder.join(pushes)).expect("the hook of pushes");
+    assert_eq!(hook(&root), hook(&office.main));
     assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
     assert_eq!(office.entries(), 0);
     let hook = office.main.join(".git/hooks/reference-transaction");
@@ -287,30 +294,43 @@ impl CommandRunner for Dying {
     }
 }
 
-/// Keeps how long each fetch may take.
-#[derive(Clone, Default)]
-struct Timed(Arc<Mutex<Vec<Duration>>>);
+/// Keeps of each fetch how long it may take, and whether a publisher could begin beside it.
+#[derive(Clone)]
+struct Fetches {
+    /// The publishers' lock where the store lies.
+    publishing: PathBuf,
+    seen: Arc<Mutex<Vec<(Duration, bool)>>>,
+}
 
-impl CommandRunner for Timed {
+impl CommandRunner for Fetches {
     fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
         if command.argv().iter().any(|word| word == "fetch") {
-            self.0.lock().expect("the fetches").push(command.deadline());
+            let free = FileLock::try_open(&self.publishing)
+                .expect("the lock")
+                .is_some();
+            let mut seen = self.seen.lock().expect("the fetches");
+            seen.push((command.deadline(), free));
         }
         System::default().run(command)
     }
 }
 
-/// The fetch under the store lock ends within a minute, whatever hangs, since every write waits for it. Break: give it the
-/// half hour of the first.
+/// The fetch under the store lock ends within a minute, whatever hangs, since every write waits for it; and no publisher
+/// pushes meanwhile, which would note its push in the repository that no longer serves. Breaks: give it the half hour of
+/// the first; or move without the publishers' lock.
 #[test]
-fn the_fetch_under_the_lock_has_a_minute() {
+fn the_fetch_under_the_lock_has_a_minute_and_no_publisher() {
     for own in [true, false] {
         let office = Office::open();
         if !own {
             office.store.own_repository().expect("the store's own");
         }
-        let timed = Timed::default();
-        let store = Store::branch(office.root(), Writers::Any, timed.clone());
+        let folder = office.root().git_run(&["rev-parse", "--absolute-git-dir"]);
+        let watched = Fetches {
+            publishing: Path::new(folder.trim()).join("co-publish.lock"),
+            seen: Arc::default(),
+        };
+        let store = Store::branch(office.root(), Writers::Any, watched.clone());
 
         let moved = if own {
             store.own_repository()
@@ -319,11 +339,61 @@ fn the_fetch_under_the_lock_has_a_minute() {
         };
 
         moved.expect("the move");
-        let fetches = timed.0.lock().expect("the fetches").clone();
-        assert_eq!(fetches.len(), 2, "{fetches:?}");
-        assert!(fetches[0] > Duration::from_secs(600), "{fetches:?}");
-        assert!(fetches[1] <= Duration::from_secs(60), "{fetches:?}");
+        let fetches = watched.seen.lock().expect("the fetches").clone();
+        let [(first, before), (last, beside)] = fetches[..] else {
+            panic!("{fetches:?}");
+        };
+        assert!(first > Duration::from_secs(600), "{fetches:?}");
+        assert!(last <= Duration::from_secs(60), "{fetches:?}");
+        assert_eq!((before, beside), (true, false));
     }
+}
+
+/// Break: leave the checkout's setting out, and its next fetch brings the store's branch back into the file that each
+/// deleted branch writes anew.
+#[test]
+fn a_fetch_in_the_checkout_leaves_the_stores_branch_out() {
+    let office = Office::open();
+    office.main.git_run(&["push", "-q", "origin", HEADS]);
+    office.store.own_repository().expect("the move");
+
+    office.main.git_run(&["fetch", "-q"]);
+
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    office.store.shared_repository().expect("the way back");
+    office.main.git_run(&["fetch", "-q"]);
+    let seen = "refs/remotes/origin/tasks".to_owned();
+    assert!(office.shared().contains(&seen), "{:?}", office.shared());
+}
+
+/// Whoever takes the note of the move out chooses no other record: a read is refused, whatever the checkout's branch
+/// holds, and the next move lays the note again only where no such branch stands. Breaks: read the checkout's branch
+/// without the note; or lay the note again beside that branch.
+#[test]
+fn a_store_whose_note_is_gone_reads_nothing_until_it_is_back() {
+    let office = Office::open();
+    office.store.own_repository().expect("the move");
+    let before = Office::commits(&office.root());
+    let head = office.main.git_run(&["rev-parse", "HEAD"]);
+    office
+        .main
+        .git_run(&["update-ref", "-d", "refs/co/tasks-moved"]);
+    office.main.git_run(&["update-ref", HEADS, head.trim()]);
+    let store = office.clones.store(&office.main, Writers::Any);
+
+    let read = store.snapshot().map(drop);
+    let moved = store.own_repository();
+
+    assert!(matches!(read, Err(StoreError::Unnoted { .. })), "{read:?}");
+    assert!(
+        matches!(moved, Err(StoreError::Unnoted { .. })),
+        "{moved:?}"
+    );
+    office.main.git_run(&["update-ref", "-d", HEADS]);
+    store.own_repository().expect("the note again");
+    store.snapshot().map(drop).expect("the record");
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    assert_eq!(Office::commits(&office.root()), before);
 }
 
 /// A way the store's repository moves.
@@ -432,8 +502,13 @@ fn a_branch_deleted_in_the_checkout_leaves_the_store_alone() {
 fn a_copy_in_another_repository_leaves_that_one_alone() {
     let office = Office::open();
     let other = office.clones.clone("other");
+    let bare = office.clones.clone("bare");
     other.git_run(&["branch", "tasks"]);
-    for copy in [other.join("copy"), other.join("below/copy")] {
+    for copy in [
+        other.join("copy"),
+        other.join("below/copy"),
+        bare.join("copy"),
+    ] {
         office.store.copy(&copy).expect("a copy");
         let store = Store::branch(&copy, Writers::Any, System::default());
         let commits = Office::commits(&copy);
@@ -452,6 +527,8 @@ fn a_copy_in_another_repository_leaves_that_one_alone() {
         assert_eq!(Office::commits(&copy), commits);
         assert_eq!(Office::commits(&other).len(), 1);
     }
+    let noted = bare.git_run(&["for-each-ref", "refs/co", HEADS]);
+    assert_eq!(noted, "");
 }
 
 /// While pushes fail, the move waits: the store's folder would alone hold what origin lacks. Break: move whatever is

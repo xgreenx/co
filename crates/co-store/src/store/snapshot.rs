@@ -77,7 +77,7 @@ impl ReadStore {
 impl Commit {
     /// The branch's last commit and the files it holds.
     fn of(store: &ReadStore) -> Result<Commit, StoreError> {
-        let main = store.record_folder();
+        let main = store.record_folder()?;
         let git = store.git_in(&main);
         let sha = git
             .run(&[OWN, "show-ref", "--verify", "--hash", HEADS], None)
@@ -121,7 +121,7 @@ impl Commit {
             .iter()
             .map(|(_, blob)| format!("{blob}\n"))
             .collect::<String>();
-        let main = store.record_folder();
+        let main = store.record_folder()?;
         let out = store
             .git_in(&main)
             .bytes(&[OWN, "cat-file", "--batch"], input.into_bytes())?;

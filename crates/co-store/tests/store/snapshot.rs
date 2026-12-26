@@ -302,6 +302,10 @@ fn a_repository_laid_in_the_stores_folder_decides_nothing() -> Outcome {
         &["commit", "-q", "--allow-empty", "-m", "forged"],
     );
 
+    let read = branch.store.snapshot().map(drop);
+    assert!(matches!(read, Err(StoreError::Unnoted { .. })), "{read:?}");
+    fs::remove_dir_all(branch.root.join(".git"))?;
+    fs::rename(branch.root.join("aside"), branch.root.join(".git"))?;
     assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
     Ok(())
 }

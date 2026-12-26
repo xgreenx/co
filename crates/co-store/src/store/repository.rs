@@ -60,7 +60,7 @@ use crate::{
 };
 
 /// The ref of the checkout that says that the store has a repository of its own. It keeps the commits up to the move.
-const MOVED: &str = "refs/co/tasks-moved";
+pub(crate) const MOVED: &str = "refs/co/tasks-moved";
 /// The refs that belong to the store: its branch, co's mark and origin's branch as last seen.
 const REFS: [&str; 3] = [HEADS, MARK, SEEN];
 /// The folder in the checkout's git folder where the repository stands that does not serve.
@@ -98,6 +98,8 @@ impl Store {
             self.published()?;
             self.fetch_own(&shared, &mut moved)?;
             moved.locked = self.standing_still(|| self.change_to_own(&shared))?;
+        } else if !self.moved()? && self.is_companys()? {
+            self.note_again()?;
         }
         // A store that never moved left nothing there: a branch of the same name is another's.
         if self.moved()? {
@@ -212,11 +214,8 @@ impl Store {
         fs::create_dir_all(&aside.tree).map_err(|e| aside.io(e))?;
         let git = self.git_in(&aside.tree).within(WHOLE);
         git.run(&["init", "-q", "-b", BRANCH], None)?;
-        let main = self.checkout();
-        let address = self.git_in(&main).ask(&["config", "--get", ADDRESS])?;
-        if address.succeeded() {
-            let address = String::from_utf8_lossy(&address.stdout);
-            git.run(&["config", ADDRESS, address.trim()], None)?;
+        if let Some(address) = self.address(&self.checkout())? {
+            git.run(&["config", ADDRESS, &address], None)?;
             let fetched = format!("+{HEADS}:{SEEN}");
             git.run(&["config", "--replace-all", FETCH, &fetched], None)?;
         }
@@ -242,6 +241,30 @@ impl Store {
         aside.change_with(&self.root)
     }
 
+    /// Lays the checkout's note of a move anew where somebody took it out. Refused beside a branch of the store's name in
+    /// the checkout: then either of the two may be the record.
+    fn note_again(&self) -> Result<(), StoreError> {
+        if self.has(HEADS)? {
+            return Err(self.unnoted());
+        }
+        let own = self.root.join(".git").display().to_string();
+        let brought = format!("+{HEADS}:{MOVED}");
+        let main = self.checkout();
+        self.git_in(&main).within(WHOLE).run(
+            &[
+                "fetch",
+                "-q",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--refmap=",
+                &own,
+                &brought,
+            ],
+            None,
+        )?;
+        Ok(())
+    }
+
     /// Takes what is left of the store out of the checkout's repository: its entry among the work trees, its refs, its
     /// hook and its lock.
     fn leave_checkout(&self, shared: &Path) -> Result<(), StoreError> {
@@ -257,7 +280,7 @@ impl Store {
                 .collect();
             git.bytes(&["update-ref", "--stdin"], text.into_bytes())?;
         }
-        if !self.passes_over()? && self.has_origin()? {
+        if !self.passes_over()? && self.address(&main)?.is_some() {
             git.run(&["config", "--add", FETCH, PASSED_OVER], None)?;
         }
         match self.hooks_of(&main) {
@@ -436,11 +459,18 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the checkout has an origin to fetch from.
-    fn has_origin(&self) -> Result<bool, RunError> {
-        let main = self.checkout();
-        let set = self.git_in(&main).ask(&["config", "--get", ADDRESS])?;
-        Ok(set.succeeded())
+    /// Origin's address in the repository at `folder`; none without one.
+    fn address(&self, folder: &Path) -> Result<Option<String>, RunError> {
+        let set = self.git_in(folder).ask(&["config", "--get", ADDRESS])?;
+        let address = || String::from_utf8_lossy(&set.stdout).trim().to_owned();
+        Ok(set.succeeded().then(address))
+    }
+
+    /// Whether the repository in the store's folder has the checkout's origin. A copy names none, so the repository around
+    /// it is somebody else's.
+    fn is_companys(&self) -> Result<bool, RunError> {
+        let own = self.address(&self.root)?;
+        Ok(own.is_some() && own == self.address(&self.checkout())?)
     }
 
     /// Whether the checkout's fetches leave the store's branch out.
@@ -459,13 +489,24 @@ impl ReadStore {
     }
 
     /// The folder whose git holds what the store committed. The checkout's note of a move says it, never the store's
-    /// folder alone; it is read from git's files, since each decision asks.
-    pub(crate) fn record_folder(&self) -> PathBuf {
+    /// folder alone: the two at odds read nothing. The note is read from git's files, since each decision asks.
+    pub(crate) fn record_folder(&self) -> Result<PathBuf, StoreError> {
         let checkout = self.checkout();
+        if !self.root.join(".git").is_dir() {
+            return Ok(checkout);
+        }
         let moved = || GitDir::of(&checkout)?.commit(MOVED);
-        match self.root.join(".git").is_dir() && moved().is_some() {
-            true => self.root.clone(),
-            false => checkout,
+        match moved().is_some() {
+            true => Ok(self.root.clone()),
+            false => Err(self.unnoted()),
+        }
+    }
+
+    /// The error of a store whose folder holds a repository that the checkout has no note of.
+    fn unnoted(&self) -> StoreError {
+        StoreError::Unnoted {
+            root: self.root.clone(),
+            note: MOVED,
         }
     }
 }

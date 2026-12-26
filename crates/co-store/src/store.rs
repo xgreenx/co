@@ -226,14 +226,30 @@ pub enum StoreError {
     },
     /// The store is gone with the repository that lay in it.
     #[error(
-        "the task store {root} is gone, and the repository in it. Origin has what was published: `git clone --branch {branch} \
-         <the company's repository> {root}` in the main checkout brings that back",
+        "the repository of the task store {root} is gone. Look for it first: it may only have been moved. Else put what is left of \
+         that folder aside, never delete it: `git clone --branch {branch} <the company's repository> {root}` in the main checkout \
+         brings back what was published, and `{note}` there holds all up to the move",
         branch = BRANCH,
+        note = repository::MOVED,
         root = root.display()
     )]
     GoneWhole {
         /// The store.
         root: PathBuf,
+    },
+    /// The store's folder holds a repository that the checkout has no note of, so nothing says which record is the store's.
+    #[error(
+        "the task store {} has a repository of its own, and the checkout no note of it, `{note}`: nothing is read from either. A \
+         team lead or the manager looks who took the note out; `co task repository own` lays it again, once no branch \
+         `{branch}` stands in the checkout beside it",
+        root.display(),
+        branch = BRANCH
+    )]
+    Unnoted {
+        /// The store.
+        root: PathBuf,
+        /// The ref that is missing.
+        note: &'static str,
     },
     /// Commits that the last pushes did not bring to origin would lie in the store's folder alone.
     #[error(
@@ -877,6 +893,9 @@ impl ReadStore {
     pub fn linked(&self) -> Result<(), StoreError> {
         if !self.git {
             return Ok(());
+        }
+        if !self.present()? && self.moved()? {
+            return Err(self.gone());
         }
         let head = self.git_folder()?.join("HEAD");
         fs::metadata(&head)

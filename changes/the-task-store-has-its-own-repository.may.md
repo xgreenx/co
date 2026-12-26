@@ -5,4 +5,5 @@
   pushes of the store fail. Do
   it in a quiet minute and start the daemon anew after it. **From then on `.tasks` is the only place of what is not
   published yet:** who deletes the folder loses it.
-  With a `[lock]`, name `.tasks/.git` in `kept` before the move, once your members' writes go through the daemon.
+  With a `[lock]`, name `.tasks/.git` in `kept` before the move, once your members' writes go through the daemon: without it
+  the move is refused.

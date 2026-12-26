@@ -3,7 +3,10 @@
 use std::{
     fmt,
     io,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::ExitCode,
     time::{
         Duration,
@@ -97,6 +100,10 @@ use crate::{
     Company,
     Context,
     cmd::{
+        hook::shelltoml::{
+            FILE,
+            ShellToml,
+        },
         msg::ANSWER,
         order::{
             MoveArgs,
@@ -200,6 +207,9 @@ impl RepositoryArgs {
                 "CO_STORE lies in the company's checkout, whose repository this would change",
             ));
         }
+        if copy.is_none() && self.whose == Whose::Own {
+            Self::kept(company, store)?;
+        }
         let store = copy.as_ref().unwrap_or(store);
         let (moved, place) = match self.whose {
             Whose::Own => (store.own_repository()?, "a repository of its own"),
@@ -215,6 +225,27 @@ impl RepositoryArgs {
             indexed = moved.indexed.as_secs_f64(),
             locked = moved.locked.as_secs_f64(),
         ))
+    }
+
+    /// Refuses where a lock leaves the place of the store's own repository open: decisions read their record there, and a
+    /// locked command could write it.
+    fn kept(company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
+        let shell = ShellToml::of(company.build()).map_err(Refusal::of)?;
+        let Some(lock) = shell.lock else {
+            return Ok(());
+        };
+        let home = company.home()?.path();
+        let own = store.root().join(".git");
+        // A checkout is found by its real path, and the table may go through a link.
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        let really = real(store.root()).join(".git");
+        if lock.keeps(&own, home) || lock.keeps(&really, &real(home)) {
+            return Ok(());
+        }
+        Err(Refusal::new(format!(
+            "`[lock]` of {FILE} leaves {own} open, where the store's record would lie: add \"{own}\" to `kept` first",
+            own = own.display()
+        )))
     }
 }
 
