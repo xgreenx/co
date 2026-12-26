@@ -1763,6 +1763,7 @@ impl Index {
         let item = self.items.remove(&n)?;
         self.rewritten.remove(&n);
         self.joined.remove(&n);
+        self.questions.item_left(n);
         if self.item_tasks.contains_key(&n) {
             let item = item.clone();
             self.ended.insert(n, EndedItem { item, at, by });

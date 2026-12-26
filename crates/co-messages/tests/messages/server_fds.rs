@@ -1,7 +1,8 @@
 //! The daemon's socket when its process runs out of descriptors: macOS drops the connection it could not accept, but
 //! the server waits and answers the next once some close, and never stops serving.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -51,9 +52,13 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     answers(&path, "after the descriptors came back");
 }
 
-/// Asks the server at `path` and reads its answer.
+/// Asks the server at `path` and reads its answer. Returns once the server closed its end: a descriptor that came free
+/// later would take the connection that has to find none.
 fn answers(path: &Path, ask: &str) {
     let mut client = UnixStream::connect(path).unwrap_or_else(|e| panic!("{e}"));
+    client
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap_or_else(|e| panic!("{e}"));
     let request = Request {
         route: ECHO.to_owned(),
         ask,
@@ -61,13 +66,9 @@ fn answers(path: &Path, ask: &str) {
     let mut line = serde_json::to_vec(&request).unwrap_or_else(|e| panic!("{e}"));
     line.push(b'\n');
     client.write_all(&line).unwrap_or_else(|e| panic!("{e}"));
-    client
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap_or_else(|e| panic!("{e}"));
+    client.shutdown(Shutdown::Write).unwrap_or_else(|e| panic!("{e}"));
     let mut reply = String::new();
-    BufReader::new(&client)
-        .read_line(&mut reply)
-        .unwrap_or_else(|e| panic!("{e}"));
+    client.read_to_string(&mut reply).unwrap_or_else(|e| panic!("{e}"));
     let reply: Reply<String> = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
     assert!(matches!(&reply, Reply::Answer(answer) if answer == ask), "{reply:?}");
 }

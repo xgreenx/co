@@ -38,7 +38,7 @@ impl Starting<'_> {
                 reviewed: daemon.looks(room, github, staff.clone()),
             },
             versions: Proofs::folder_in(&daemon.home.work().join(BUILDS)),
-            staff: Arc::clone(&daemon.store) as Arc<dyn RollCall>,
+            staff: Arc::clone(&daemon.store) as Arc<dyn RollCall + Send + Sync>,
         };
         self.start(FollowMain::of(checkout, main_heard.clone()))
     }

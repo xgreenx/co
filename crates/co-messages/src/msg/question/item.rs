@@ -2,14 +2,12 @@
 
 use co_core::details::{Belongs, Draft, Hold};
 use co_core::{Refusal, TaskId};
-use co_store::What;
 use co_store::roster::Session;
 use co_store::task::Tasks as _;
 
 use super::{QuestionError, Questioning};
 use crate::answer::{self, Answer};
 use crate::awaited::{Add, AddRoute, Edit, EditRoute, Item, Join, JoinRoute, NotListed, Others};
-use crate::messages::questions::Open;
 use crate::messages::record::{AwaitedJoined, Record};
 use crate::question::{About, AskRoute, Asking, Placed, Whom};
 
@@ -134,26 +132,6 @@ impl Answer<EditRoute> for Questioning {
 }
 
 impl Questioning {
-    /// What goes on once `open` ends: its task, where it holds that, or a row of a plan that names it.
-    pub(crate) fn awaits(&self, open: &Open) -> Result<Option<String>, Refusal> {
-        let question = &open.question;
-        if question.blocks {
-            return Ok(Some(question.about.task.to_string()));
-        }
-        for task in self.store.index()?.tasks().filter(|task| task.open()) {
-            let plan = self.store.plan(&task.id)?;
-            let names = |what: &What| matches!(what, What::Question { id, .. } if *id == question.id);
-            let row = plan
-                .open_rows()
-                .into_iter()
-                .find(|row| row.needs.iter().any(|need| names(&need.what)));
-            if let Some(row) = row {
-                return Ok(Some(format!("row {} of {}", row.id(), task.id)));
-            }
-        }
-        Ok(None)
-    }
-
     /// The line of the item `n`, whose answer each of `members` may hear: that of a task whose texts stay with its
     /// members goes to those alone.
     pub(crate) fn heard_by(&self, n: u32, members: &[String]) -> Result<String, Refusal> {

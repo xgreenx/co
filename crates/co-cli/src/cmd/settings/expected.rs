@@ -270,6 +270,14 @@ trait Asked {
 }
 
 impl Expected {
+    /// Each member a `[[limits]]` line names, once.
+    pub(crate) fn members(&self) -> BTreeSet<&str> {
+        let lines = self.limits.0.iter();
+        lines
+            .flat_map(|line| line.members.0.iter().map(String::as_str))
+            .collect()
+    }
+
     /// Every line that `checkout` answers otherwise.
     /// Each member a `[[limits]]` line names, once.
     pub(crate) fn members(&self) -> BTreeSet<&str> {

@@ -28,33 +28,37 @@ fn lead() -> Lacks {
 fn a_taken_row_is_as_far_as_its_requests() {
     let taken = RowState::Taken("ada");
     for (stands, stage, next) in [
-        (vec![], Stage::Working, "opens a request"),
-        (vec![Requested::Draft], Stage::Working, "makes the draft ready"),
-        (vec![Requested::InLine], Stage::Waiting, "a place among the ready"),
+        (vec![], Stage::Working, "is being written"),
+        (
+            vec![Requested::Draft],
+            Stage::Working,
+            "is a draft that its member finishes",
+        ),
+        (
+            vec![Requested::InLine],
+            Stage::Waiting,
+            "is finished, waits for a place",
+        ),
         (
             vec![Requested::TakenIn { draft: true }],
             Stage::InReview,
             "the request that took it in",
         ),
-        (
-            vec![open(Checks::Failing, lead())],
-            Stage::Working,
-            "mends a failed check",
-        ),
+        (vec![open(Checks::Failing, lead())], Stage::Working, "a check failed"),
         (
             vec![open(Checks::Passing, Lacks::Changes)],
             Stage::InReview,
-            "answers the changes",
+            "makes the changes that a reviewer asked for",
         ),
         (
             vec![open(Checks::Pending, lead())],
             Stage::InReview,
-            "approves by team-lead",
+            "waits for the approval of team-lead",
         ),
         (
             vec![open(Checks::Passing, Lacks::Approves(vec![]))],
             Stage::InReview,
-            "a reviewer approves",
+            "waits for a reviewer to approve",
         ),
         (
             vec![open(Checks::Pending, Lacks::Nothing)],
@@ -64,20 +68,24 @@ fn a_taken_row_is_as_far_as_its_requests() {
         (
             vec![open(Checks::Passing, Lacks::Nothing)],
             Stage::ReadyToMerge,
-            "the merge",
+            "is approved, is merged next",
         ),
         (
             vec![open(Checks::None, Lacks::Nothing)],
             Stage::ReadyToMerge,
-            "the merge",
+            "is approved, is merged next",
         ),
-        (vec![Requested::Merged(Served::Lacking)], Stage::Unreleased, "a version"),
+        (
+            vec![Requested::Merged(Served::Lacking)],
+            Stage::Unreleased,
+            "is merged, waits for the next version of co",
+        ),
         (
             vec![Requested::Merged(Served::Untold)],
             Stage::Merged,
-            "looks whether it serves",
+            "is merged, its member looks whether it serves",
         ),
-        (vec![Requested::Merged(Served::Held)], Stage::Live, "looks at it live"),
+        (vec![Requested::Merged(Served::Held)], Stage::Live, "is live"),
     ] {
         let found = Next::of(&taken, &requests(&stands), None);
         assert_eq!(found.stage(), stage, "{stands:?}");
@@ -141,6 +149,43 @@ fn a_wait_says_whether_co_follows_its_cause() {
     }
 }
 
+/// A reader that lists what a row waits for gets the words without the names, a stopped one's too, and none where the plan
+/// names nothing. Breaks, in `Next::unnamed()`: leave the names in; pass over the stop; give words for a hold.
+#[test]
+fn the_words_of_a_wait_stand_without_its_names() {
+    let door = Needed {
+        need: Need::of("Door"),
+        stands: Stands::Open,
+    };
+    let waits = Next::Come(Wait::For(vec![door]));
+    assert_eq!(waits.unnamed().as_deref(), Some("waits for"));
+    let stopped = "goes on once the owner lifts the stop; it stood at: waiting: waits for";
+    assert_eq!(waits.stopped().unnamed().as_deref(), Some(stopped));
+    for next in [
+        Next::Come(Wait::State("held".to_owned())),
+        Next::Write,
+        Next::Write.stopped(),
+    ] {
+        assert_eq!(next.unnamed(), None, "{next}");
+    }
+}
+
+/// Each form of an owner cell says who may begin the row. Break: show the cell as the plan writes it.
+#[test]
+fn a_row_to_begin_says_who_may() {
+    for (cell, says) in [
+        (Some(OwnerCell::Free("developer")), "any free developer may begin it"),
+        (Some(OwnerCell::Wish("ada")), "ada may begin it"),
+        (
+            Some(OwnerCell::Only(vec!["ada", "bob"])),
+            "only ada or bob may begin it",
+        ),
+        (None, "its plan names nobody who may begin it"),
+    ] {
+        assert_eq!(Next::of(&RowState::Ready(cell), &[], None).to_string(), says);
+    }
+}
+
 /// A row that nobody can go on with says so, but for an open request of one that waits, and a stop says what it stopped. Breaks:
 /// say a stopped row's wait alone; or pass over a request that is open.
 #[test]
@@ -161,7 +206,7 @@ fn a_row_that_stands_still_says_why() {
             "is held: the key; co does not see that happen, so the row's owner tells it when it has"
         )
     );
-    let next = "the owner lifts the stop; it stood at: waiting: is held: the key; co does not see that happen, so the row's owner tells it when it has";
+    let next = "goes on once the owner lifts the stop; it stood at: waiting: is held: the key; co does not see that happen, so the row's owner tells it when it has";
     let stopped = waits.stopped();
     assert_eq!((stopped.stage(), stopped.to_string().as_str()), (Stage::Stopped, next));
     assert_eq!(stopped.clone().stopped(), stopped);
@@ -169,7 +214,7 @@ fn a_row_that_stands_still_says_why() {
 
     let begins = Next::of(&ready, &[], None);
     assert_eq!(begins.stage(), Stage::NotStarted);
-    assert_eq!(begins.to_string(), "is ready for free (developer)");
+    assert_eq!(begins.to_string(), "any free developer may begin it");
     assert_eq!(Next::of(&ready, &draft, None).stage(), Stage::Working);
     assert_eq!(begins.clone().stopped(), Next::Lift(Box::new(begins)));
 

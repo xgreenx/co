@@ -50,6 +50,11 @@ struct Board {
 
 impl Board {
     fn open() -> Board {
+        Board::where_github(|_| {})
+    }
+
+    /// The same, once `also` changed what GitHub tells.
+    fn where_github(also: impl FnOnce(&mut FakeGitHub)) -> Board {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let mut github = FakeGitHub::default();
@@ -84,6 +89,7 @@ impl Board {
             (OPEN.to_owned(), checks(OTHER, Some(RollupState::Pending))),
         ]
         .into();
+        also(&mut github);
         let github = Arc::new(github);
         let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
@@ -597,4 +603,16 @@ fn ci_heard_while_the_merge_is_read_opens_nothing_again() {
     *board.github.while_settling.lock().expect("a lock") = Some(Box::new(move || prs.hear(&ends)));
     assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
     assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
+}
+
+/// Break: fail the read of the whole board for one account whose limit is used up.
+#[test]
+fn a_paused_account_leaves_the_rest_of_the_board_told() {
+    let board = Board::where_github(|github| {
+        github.paused.insert("acme-labs".to_owned());
+    });
+    let document = board.draw(&[URL, OPEN]);
+    assert_eq!(document.prs.keys().collect::<Vec<_>>(), [&pr(URL)]);
+    assert_eq!(document.prs[&pr(URL)].ci, Checks::Failing);
+    assert!(document.failed.is_some(), "the page says that one was not read");
 }

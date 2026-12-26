@@ -1,18 +1,18 @@
 //! Which commits of the company's main came by a merge of its own. Each is the commit by which a pull request merged into
-//! main, as GitHub names it, at a head whose checks passed and where every review it needs is in. Who merged it says
-//! nothing: the company's merges carry the owner's login too.
+//! main, as GitHub names it, at a head whose checks passed and which has the reviews that its merge asks for. Who
+//! merged it says nothing: the company's merges carry the owner's login too.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::{PullRequestRef, Refusal, Repo, Sha};
-use co_github::{Ci, GitHub, RequiredChecks, Settlement};
+use co_github::{Answers, Ci, GitHub, RequiredChecks, Settlement};
 
 use crate::followmain::{Comes, MAIN};
 
 /// Who knows which reviews a pull request has.
 pub trait Reviewed: Send + 'static {
-    /// What the approves of `pr` at `head` lack for its merge, in words; none where every review it needs is in.
+    /// What `pr` lacks at `head` of the reviews that its merge asks for, in words; none where it lacks none.
     fn lacks(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<String>, Refusal>;
 }
 
@@ -60,8 +60,11 @@ impl<G: GitHub, R: Reviewed> OwnMerges<G, R> {
         let (checks, settled) = match prs.is_empty() {
             true => Default::default(),
             false => (
-                self.github.checks(&prs).map_err(Refusal::of)?,
-                self.github.settlements(&prs).map_err(Refusal::of)?,
+                self.github.checks(&prs).and_then(Answers::whole).map_err(Refusal::of)?,
+                self.github
+                    .settlements(&prs)
+                    .and_then(Answers::whole)
+                    .map_err(Refusal::of)?,
             ),
         };
         Ok(Told {

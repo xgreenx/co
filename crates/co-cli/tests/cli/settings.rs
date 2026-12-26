@@ -1,5 +1,7 @@
 //! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
 
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use co_cli::cmd::settings::check::Found;
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
-use co_cli::cmd::settings::staff::StaffRoll;
+use co_cli::cmd::settings::staff::{RollCall, StaffRoll};
 use co_cli::provenance::Provenance;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
@@ -25,6 +27,7 @@ use co_fixtures::store::GitStore;
 use co_review::merge::{Files, HeadFiles as _, MergeRequest};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
+use co_store::store::Store;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows as _};
 use tempfile::TempDir;
@@ -1486,6 +1489,11 @@ impl Origin {
 
     /// A commit on top of `from` whose `file` begins with `text`, `main` moving to it where `from` is main: its sha.
     fn commit(&self, from: &str, file: &str, text: &str) -> Result<String, Box<dyn Error>> {
+        self.written(from, file, |was| format!("{text}{was}"))
+    }
+
+    /// The same, with `write` giving the whole new file from what it was.
+    fn written(&self, from: &str, file: &str, write: impl FnOnce(&str) -> String) -> Result<String, Box<dyn Error>> {
         let origin = self.sample.0.path();
         if from != "main" {
             Origin::git(origin, &["checkout", "--quiet", "--detach", from])?;
@@ -1493,7 +1501,7 @@ impl Origin {
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        fs::write(&path, format!("{text}{was}"))?;
+        fs::write(&path, write(&was))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
         let sha = Origin::git(origin, &["rev-parse", "HEAD"])?;
@@ -1529,13 +1537,18 @@ impl Origin {
     /// What the check of the main checkout says of merging `sha` into main through the pull request `pr`: what it
     /// tells where the merge passes, else its faults or why it refused.
     fn lets(&self, pr: &str, sha: &str) -> Result<Result<Files, String>, Box<dyn Error>> {
+        self.lets_by(pr, sha, &StaffRoll::Unread)
+    }
+
+    /// The same, with the members of `staff`.
+    fn lets_by(&self, pr: &str, sha: &str, staff: &dyn RollCall) -> Result<Result<Files, String>, Box<dyn Error>> {
         let checkout = self.folder.path().join("main");
         let check = HeadCheck {
             repository: "your-login/your-company",
             checkout: &checkout,
             home: &Home::at(self.sample.1.path()),
             env: &Env::current(),
-            staff: &StaffRoll::Unread,
+            staff,
         };
         let request = MergeRequest {
             pr: pr.parse()?,
@@ -1790,8 +1803,9 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     Ok(())
 }
 
-/// A member that `limits.toml` or a `[[limits]]` line names is one of the staff; one who left is no fault, and without a
-/// staff nothing is asked. Break: ask no member, or take one who left for unknown.
+/// A member that `limits.toml` or a `[[limits]]` line names and the staff lacks is told, never a fault; one who left is
+/// told in `limits.toml` alone, and without a staff nothing is asked. Breaks: refuse such a name, tell none, or take one who
+/// left for unknown.
 #[test]
 fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1812,24 +1826,28 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
         Found::at(root, &home, &env, &staff)
     };
     let members = |found: &Found| -> Vec<String> {
-        let faults = found
-            .wrong()
-            .iter()
-            .filter(|fault| fault.contains("member of the staff"));
+        let faults = found.wrong().iter().filter(|fault| fault.contains("staff"));
         faults.cloned().collect()
     };
 
-    assert_eq!(members(&found(&["dev-1", "dev-9"], &[])?), Vec::<String>::new());
-    let unknown = members(&found(&[], &[])?);
+    let known = found(&["dev-1", "dev-9"], &[])?;
+    assert_eq!(members(&known), Vec::<String>::new());
+    assert!(!known.to_string().contains("of the staff"), "{known}");
+    let unknown = found(&[], &[])?;
     assert_eq!(
-        unknown,
-        [
-            "build/limits.toml: dev-9 is no member of the staff",
-            "build/expected.toml: [[limits]] names dev-1, no member of the staff",
-        ]
+        members(&unknown),
+        Vec::<String>::new(),
+        "a name the staff lacks refuses nothing"
     );
+    for told in [
+        "build/limits.toml: dev-9 is no member of the staff",
+        "build/expected.toml: [[limits]] names dev-1, no member of the staff",
+    ] {
+        assert!(unknown.to_string().contains(told), "{unknown}");
+    }
     let left = found(&[], &["dev-1", "dev-9"])?;
     assert_eq!(members(&left), Vec::<String>::new());
+    assert!(!left.to_string().contains("no member of the staff"), "{left}");
     assert!(
         left.to_string().contains("build/limits.toml: dev-9 has left the staff"),
         "{left}"
@@ -1840,5 +1858,64 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
         unread.to_string().contains("are not asked: no company's staff is here"),
         "{unread}"
     );
+    Ok(())
+}
+
+/// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
+/// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
+#[test]
+fn a_store_without_a_staff_asks_no_member() -> Outcome {
+    let tasks = tempfile::tempdir()?;
+    let store = Store::folder(tasks.path());
+    assert_eq!(StaffRoll::of(&store), StaffRoll::Unread);
+    let staff = tasks.path().join(FOLDER);
+    fs::create_dir(&staff)?;
+    let hire = hired("2026-12-17T09:00:00+00:00", "local_dev-1", "dev-1", "developer");
+    fs::write(staff.join("events.jsonl"), hire + "\n")?;
+    let StaffRoll::Known { now, .. } = StaffRoll::of(&Store::folder(tasks.path())) else {
+        return Err("a staff of one".into());
+    };
+    assert_eq!(now.into_iter().collect::<Vec<_>>(), ["dev-1"]);
+    Ok(())
+}
+
+/// The staff as a test gives it, counting how often it was asked.
+struct Counted(StaffRoll, Cell<usize>);
+
+impl RollCall for Counted {
+    fn roll(&self) -> StaffRoll {
+        self.1.set(self.1.get() + 1);
+        self.0.clone()
+    }
+}
+
+/// A merge that names a member the staff lacks in `limits.toml` passes and tells it; one that changes no file naming
+/// members asks no staff. Breaks: refuse the stranger, tell nothing of it, or read the staff at every merge.
+#[test]
+fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
+    let origin = Origin::open()?;
+    let staff = Counted(
+        StaffRoll::Known {
+            now: ["dev-1".to_owned()].into(),
+            left: BTreeSet::new(),
+        },
+        Cell::new(0),
+    );
+    let limit = "\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n";
+    let stranger = origin.written("main~0", "build/limits.toml", |was| format!("{was}{limit}"))?;
+    let told = origin.lets_by(COMPANY, &stranger, &staff)?;
+    let Ok(Files::Pass(told)) = told else {
+        return Err(format!("told and let through: {told:?}").into());
+    };
+    assert!(
+        told.contains("build/limits.toml: dev-9 is no member of the staff") && told.contains("stop no merge"),
+        "{told}"
+    );
+    assert_eq!(staff.1.get(), 1);
+
+    let other = origin.commit("main~0", "docs/org.md", "A line.\n")?;
+    let clean = origin.lets_by(COMPANY, &other, &staff)?;
+    assert!(matches!(clean, Ok(Files::Clean(_))), "{clean:?}");
+    assert_eq!(staff.1.get(), 1, "no file that names members changed");
     Ok(())
 }
