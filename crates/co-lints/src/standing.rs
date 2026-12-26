@@ -2,6 +2,7 @@
 //! the rule.
 
 use crate::free::{Free, NotRust};
+use co_core::Refuses;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -38,6 +39,8 @@ pub struct Unread {
     file: String,
     source: NotRust,
 }
+
+impl Refuses for Unread {}
 
 impl Standing {
     /// The free functions of `text` that belong on a type, in `file`; none for a type that the repository calls plain.
@@ -122,14 +125,18 @@ impl Judged {
 pub struct OnGitHub<'j>(&'j Judged);
 
 impl OnGitHub<'_> {
+    /// `text` on the one line that a warning has.
+    fn text(text: &str) -> String {
+        text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+    }
+
     /// `text` in a field of a warning, whose signs of its own GitHub reads otherwise.
     fn field(text: &str) -> String {
-        let text = text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A");
-        text.replace(':', "%3A").replace(',', "%2C")
+        OnGitHub::text(text).replace(':', "%3A").replace(',', "%2C")
     }
 
     fn warn(f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
-        let (file, says) = (OnGitHub::field(file), says.replace('%', "%25").replace('\n', "%0A"));
+        let (file, says) = (OnGitHub::field(file), OnGitHub::text(says));
         writeln!(f, "::warning file={file},line={line}::{says}")
     }
 }

@@ -87,11 +87,11 @@ fn a_file_that_does_not_read_is_named_and_the_others_are_judged() {
     assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
 }
 
-/// Breaks: print the plain lines, and GitHub shows nothing on the request; or leave a comma in the name of a file, which
-/// ends the field.
+/// Breaks: print the plain lines, and GitHub shows nothing on the request; leave a comma in the name of a file, which ends
+/// the field; or leave a carriage return in the words.
 #[test]
 fn github_shows_each_thing_to_mend_at_its_line() {
-    let list = list("[standing]\n\"c.rs\" = [\"old\"]\n");
+    let list = list("[standing]\n\"c.rs\" = [\"old\\r\"]\n");
     let text = "\nfn told(way: &Way) {}\n// stays free: a table takes it\nfn a(way: &Way) {}\n";
     let shown = list
         .judge([("a,b.rs", text), ("bad.rs", "fn {}\n")])
@@ -111,7 +111,7 @@ fn github_shows_each_thing_to_mend_at_its_line() {
     );
     assert_eq!(
         *gone,
-        "::warning file=c.rs,line=1::fn old is free no more: take it out of the list"
+        "::warning file=c.rs,line=1::fn old%0D is free no more: take it out of the list"
     );
     assert_eq!(*stays, "a,b.rs:4: fn a stays free: a table takes it");
 }

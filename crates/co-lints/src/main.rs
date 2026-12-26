@@ -48,9 +48,7 @@ impl Asked {
         }
         let files = texts.iter().map(|(file, text)| (*file, text.as_str()));
         if self == Asked::List {
-            let anew = list
-                .taken_anew(files)
-                .map_err(|error| Refusal::new(error.to_string()))?;
+            let anew = list.taken_anew(files)?;
             let text = toml::to_string_pretty(&anew).map_err(|error| said(LIST, &error))?;
             fs::write(LIST, text).map_err(|error| said(LIST, &error))?;
             return Ok(true);
