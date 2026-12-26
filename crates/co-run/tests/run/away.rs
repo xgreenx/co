@@ -1,5 +1,6 @@
 //! Which run may leave: clones with a GitHub of the test's own, a folder that shows what was pushed there.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -8,10 +9,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use co_core::{At, Build, CommandRunner, Done, RunError, Sha, System};
-use co_run::{Away, Goes, Job, Lane, Lanes, Search, Stays, What};
+use co_run::{Away, Files, Goes, Job, Lane, Lanes, Search, Stays, What};
 use tempfile::TempDir;
 
-type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 const SETTINGS: &str = r#"
 programs = ["cargo test"]
@@ -24,14 +25,14 @@ front = ["next", "pin"]
 threads = 4
 pins = ["pnpm-lock.yaml"]
 "#;
-const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
+pub(crate) const TEST: [&str; 6] = ["cargo", "test", "--workspace", "--test", "cli", "layers"];
 /// A line over code that macOS alone compiles.
 const MAC: &str = "#[cfg(target_os = \"macos\")]\n";
 const LONG_AGO: &str = "2000-01-01T00:00:00+00:00";
 const LATER: &str = "2100-01-01T00:00:00+00:00";
 
 /// A search that finds one word.
-struct Finds;
+pub(crate) struct Finds;
 
 impl Search for Finds {
     fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String> {
@@ -74,14 +75,14 @@ impl CommandRunner for Says {
 }
 
 /// A clone, and the GitHub that shows its first commit.
-struct Bench {
+pub(crate) struct Bench {
     folder: TempDir,
     clone: PathBuf,
     lanes: Lanes,
 }
 
 impl Bench {
-    fn open() -> Outcome<Bench> {
+    pub(crate) fn open() -> Outcome<Bench> {
         Bench::with(SETTINGS)
     }
 
@@ -112,11 +113,15 @@ impl Bench {
         Ok(bench)
     }
 
-    fn shown(&self) -> PathBuf {
+    pub(crate) fn folder(&self) -> &Path {
+        self.folder.path()
+    }
+
+    pub(crate) fn shown(&self) -> PathBuf {
         self.folder.path().join("github/acme/tool")
     }
 
-    fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
+    pub(crate) fn git_in(folder: &Path, words: &[&str]) -> Outcome<String> {
         let done = Command::new("git").arg("-C").arg(folder).args(words).output()?;
         if !done.status.success() {
             return Err(format!("git {words:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
@@ -124,18 +129,18 @@ impl Bench {
         Ok(String::from_utf8(done.stdout)?.trim().to_owned())
     }
 
-    fn git(&self, words: &[&str]) -> Outcome<String> {
+    pub(crate) fn git(&self, words: &[&str]) -> Outcome<String> {
         Bench::git_in(&self.clone, words)
     }
 
-    fn put(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome {
+    pub(crate) fn put(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome {
         let path = self.clone.join(file);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         Ok(fs::write(path, text)?)
     }
 
     /// Commits these files.
-    fn commit(&self, files: &[(&str, &str)]) -> Outcome<Sha> {
+    pub(crate) fn commit(&self, files: &[(&str, &str)]) -> Outcome<Sha> {
         for (file, text) in files {
             self.put(file, text)?;
             self.git(&["add", file])?;
@@ -144,12 +149,12 @@ impl Bench {
         self.head()
     }
 
-    fn head(&self) -> Outcome<Sha> {
+    pub(crate) fn head(&self) -> Outcome<Sha> {
         Ok(self.git(&["rev-parse", "HEAD"])?.parse()?)
     }
 
     /// Pushes the clone's commit to `branch`.
-    fn push(&self, branch: &str) -> Outcome {
+    pub(crate) fn push(&self, branch: &str) -> Outcome {
         let to = self.shown().display().to_string();
         self.git(&["push", "-q", "--no-verify", &to, &format!("HEAD:refs/heads/{branch}")])?;
         Ok(())
@@ -161,7 +166,7 @@ impl Bench {
     }
 
     /// The tree of the clone's files with this one, as the queue writes it, and git knows the file.
-    fn edited(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome<Sha> {
+    pub(crate) fn edited(&self, file: &str, text: impl AsRef<[u8]>) -> Outcome<Sha> {
         self.put(file, text)?;
         self.git(&["add", file])?;
         Ok(self.git(&["write-tree"])?.parse()?)
@@ -176,7 +181,7 @@ impl Bench {
     }
 
     /// A run of `command` on the clone's commit.
-    fn run(&self, command: &[&str]) -> Outcome<What> {
+    pub(crate) fn run(&self, command: &[&str]) -> Outcome<What> {
         Ok(What {
             owner: "dev-1".to_owned(),
             task: None,
@@ -197,7 +202,7 @@ impl Bench {
     }
 
     /// A run of tests on the files `tree`.
-    fn of(&self, tree: Sha) -> Outcome<What> {
+    pub(crate) fn of(&self, tree: Sha) -> Outcome<What> {
         Ok(What {
             tree: Some(tree),
             ..self.run(&TEST)?
@@ -221,6 +226,11 @@ impl Bench {
 
     fn job(&self, what: &What) -> Outcome<Job> {
         Ok(self.since(what, LATER)??)
+    }
+
+    /// The files of `what` in which another machine leaves code for macOS unbuilt.
+    fn unbuilt(&self, what: &What) -> Outcome<BTreeSet<String>> {
+        Ok(self.job(what)?.unbuilt(&self.clone, &System::default())?)
     }
 
     fn goes(&self, what: &What) -> Outcome<Goes> {
@@ -481,11 +491,6 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
         server: Some("its code is another's".to_owned()),
         ..what.clone()
     };
-    let loose = bench.of(bench.loose("loose.txt", "new\n")?)?;
-    assert_eq!(
-        bench.goes(&loose)?,
-        Goes::Not("git does not know loose.txt: git add".to_owned())
-    );
     let logs = What {
         front: Some("logs".to_owned()),
         ..what.clone()
@@ -511,8 +516,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
 }
 
 /// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
-/// a name where a whole one stands; keep a test of such a file here; let a check of it go; or count what `cfg!` alone tells
-/// apart.
+/// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
+/// count what `cfg!` alone tells apart.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
@@ -553,32 +558,34 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         bench.stays("picks tests for macOS", &bench.run(command)?)?;
     }
     for verb in ["check", "clippy"] {
-        bench.stays("a change in src/disk.rs", &bench.run(&["cargo", verb])?)?;
+        let files = bench.unbuilt(&bench.run(&["cargo", verb])?)?;
+        assert!(files.contains("src/disk.rs"), "{files:?}");
     }
     bench.fetched()?;
     bench.push("main")?;
-    bench.job(&bench.run(&["cargo", "check"])?)?;
+    assert!(
+        bench.unbuilt(&bench.run(&["cargo", "check"])?)?.is_empty(),
+        "main holds it"
+    );
     Ok(())
 }
 
-/// A check after each change of `text` stays where the change says so.
+/// A check goes after each change of `text`, and its job says where another machine leaves code for macOS unbuilt.
 fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
     let bench = Bench::open()?;
     bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() {}\n")])?;
     bench.push("main")?;
     bench.fetched()?;
-    for (before, after, stays) in changes {
+    for (before, after, unbuilt) in changes {
         assert!(text.contains(before), "{before}");
         bench.commit(&[("src/lib.rs", &text.replace(before, after))])?;
         let what = bench.run(&["cargo", "check"])?;
-        match stays {
-            true => drop(bench.stays("a change in src/lib.rs", &what)?),
-            false => drop(
-                bench
-                    .job(&what)
-                    .map_err(|why| format!("{before:?} to {after:?}: {why}"))?,
-            ),
-        }
+        let files = bench.unbuilt(&what)?;
+        assert_eq!(
+            files.contains("src/lib.rs"),
+            *unbuilt,
+            "{before:?} to {after:?}: {files:?}"
+        );
     }
     bench.commit(&[("src/lib.rs", text), ("src/kernel.rs", "fn file() { }\n")])?;
     Ok(bench)
@@ -587,7 +594,7 @@ fn checks(text: &str, changes: &[(&str, &str, bool)]) -> Outcome<Bench> {
 /// Breaks: ask whether the file holds such code; end an item at its arguments; leave out a module's own file; or leave out
 /// what the change takes out.
 #[test]
-fn a_check_stays_where_the_changed_lines_are_for_macos() -> Outcome {
+fn a_job_says_where_the_changed_lines_are_for_macos() -> Outcome {
     let text = format!(
         "fn one() {{}}\n\n{MAC}#[allow(dead_code)]\nfn two(\n    a: u8,\n) -> u8 {{\n    a\n}}\n\n\
          #[cfg(not(target_os = \"macos\"))]\nfn three() {{}}\n\nfn five() -> bool {{\n    cfg!(target_os = \"macos\")\n}}\n\n\
@@ -611,14 +618,15 @@ fn a_check_stays_where_the_changed_lines_are_for_macos() -> Outcome {
             ("fn one() {}\n\n", "", false),
         ],
     )?;
-    bench.stays("a change in src/kernel.rs", &bench.run(&["cargo", "clippy"])?)?;
+    let files = bench.unbuilt(&bench.run(&["cargo", "clippy"])?)?;
+    assert!(files.contains("src/kernel.rs"), "{files:?}");
     Ok(())
 }
 
 /// Breaks: ask for the changed lines alone; or leave out an item's arguments and fields, the end of its arguments, an import,
 /// an attribute over one line or many, or what the change takes out.
 #[test]
-fn a_check_stays_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
+fn a_job_says_where_code_for_macos_names_what_changes_beside_it() -> Outcome {
     let text = format!(
         "use std::fs;\nuse std::path::{{\n    Path,\n    PathBuf,\n}};\n\npub const fn helper(\n    a: u32,\n) -> u32 {{\n    \
          let own = a;\n    own\n}}\n\n#[derive(\n    Clone,\n    Debug,\n)]\n#[repr(C)]\nstruct Entry {{\n    size: u64,\n}}\n\n\
@@ -644,7 +652,28 @@ fn a_check_stays_where_code_for_macos_names_what_changes_beside_it() -> Outcome 
     .map(drop)
 }
 
-/// Breaks: refuse it as a new file; or leave out a file of such a folder that git knows.
+/// Breaks: leave a new file out; name one that git ignores or that browser tests left behind; or tell git of it, by which
+/// the next `git restore .` empties it.
+#[test]
+fn a_new_file_goes_and_the_clone_s_index_stays() -> Outcome {
+    let bench = Bench::open()?;
+    fs::write(bench.clone.join(".git/info/exclude"), "*.log\n")?;
+    fs::create_dir_all(bench.clone.join("web/test-results"))?;
+    for file in ["loose.txt", "own.log", "web/test-results/last.json"] {
+        fs::write(bench.clone.join(file), "new\n")?;
+    }
+    let what = bench.of(Files::of(&bench.clone)?.tree)?;
+    assert_eq!(what.new_files()?, ["loose.txt"]);
+    let goes = bench.job(&what)?.commit;
+    let files = bench.git(&["ls-tree", "-r", "--name-only", goes.as_str()])?;
+    assert_eq!(files, "kept.txt\nloose.txt");
+    assert_eq!(bench.git(&["ls-files"])?, "kept.txt");
+    bench.git(&["restore", "."])?;
+    assert_eq!(fs::read_to_string(bench.clone.join("loose.txt"))?, "new\n");
+    Ok(())
+}
+
+/// Breaks: let it go; or leave out a file of such a folder that git knows.
 #[test]
 fn what_browser_tests_left_behind_does_not_go() -> Outcome {
     let bench = Bench::open()?;
@@ -786,15 +815,10 @@ fn what_github_does_not_show_and_nobody_released_stays() -> Outcome {
     Ok(())
 }
 
-/// Breaks: ask of no file whether git knows it, or only of a new one; or let git put a file through a filter on its way.
+/// Break: let git put a file through a filter on its way.
 #[test]
 fn a_file_goes_as_the_search_read_it() -> Outcome {
     let bench = Bench::open()?;
-    let what = bench.of(bench.edited("kept.txt", "edited\n")?)?;
-    bench.job(&what)?;
-    bench.git(&["rm", "-q", "--cached", "kept.txt"])?;
-    bench.stays("git does not know kept.txt", &what)?;
-    bench.git(&["reset", "-q", "--hard"])?;
     bench.git(&["config", "filter.other.smudge", "tr a-z A-Z"])?;
     bench.put(".git/info/attributes", "kept.txt filter=other\n")?;
     bench.stays("writes kept.txt otherwise than it holds it", &bench.run(&TEST)?)?;

@@ -5,12 +5,29 @@ roles = ["manager", "developer"]
 [store]
 writer = "~/your-company"
 
-# No message, thread or record holds a text one of these matches: the shapes of credentials.
+# The shapes of keys and tokens, in two parts. No message, thread or record holds one of the first; a note holds none of
+# either, the search before a push looks for both, and the day's reader stops at both. Each entry is a regular expression
+# of Rust's `regex`; a class is written with plain letters, since `\w` holds those of every script and costs many times
+# the memory.
 [threads]
-refuse = ["gh[pousr]_[A-Za-z0-9]{36,}", "github_pat_[A-Za-z0-9_]{36,}", "AKIA[0-9A-Z]{16}", "sk-[A-Za-z0-9_-]{32,}", "-----BEGIN [A-Z ]*PRIVATE KEY-----"]
+refuse = [
+  "gh[pousr]_[A-Za-z0-9]{36,}", "github_pat_[A-Za-z0-9_]{50,}", "(?:AKIA|ASIA)[0-9A-Z]{16}",
+  "-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----", "xox[a-z]-[A-Za-z0-9%+/-]{10,}", "sk-ant-[A-Za-z0-9_-]{20,}",
+  "AIza[0-9A-Za-z_-]{35}", "eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}",
+]
 
+# A match counts only when the text its `mixed` group names holds a digit and a letter, so a plain word passes.
 [notes]
-refuse = ['\bnpm_[A-Za-z0-9]{36}']
+refuse = [
+  '\bnpm_[A-Za-z0-9]{36}', '\bcio[A-Za-z0-9]{32}\b', '\bglpat-[0-9A-Za-z_-]{20,}', '\b[0-9]{8,10}:[A-Za-z0-9_-]{35}\b',
+  '\bsk-(?P<mixed>[0-9A-Za-z_-]{32,})',
+  '(?i)(?:private|secret|signing)[ _-]?key[^0-9A-Za-z_]{1,12}(?:0x)?[0-9a-f]{64}\b',
+  """\\b[A-Za-z][A-Za-z0-9+.-]{0,30}://[^\\s/@:"'`]*:[^\\s/"'`,<>*$][^\\s/"'`,<>]{3,}@""",
+  '\b[A-Za-z][A-Za-z0-9+.-]{0,30}://(?P<mixed>[0-9A-Za-z_.~%+-]{20,})@',
+  """(?i)https?://[^\\s"'`]*(?:/v[23]/[0-9A-Za-z_-]{28,}|[?&](?:api[_-]?key|token|secret)=[0-9A-Za-z_-]{12,})""",
+  """(?i)(?:password|passwd|secret|secret[_-]?access[_-]?key|api[_-]?key|access[_-]?token|auth[_-]?token)\\b["'`]?\\s*[:=]\\s*["'`]?(?P<mixed>[0-9A-Za-z_+/.-]{20,})""",
+  """\\b[0-9A-Za-z_.+-]+:(?P<mixed>[^\\s/@:"'`,<>]{4,})@(?:[0-9A-Za-z_-]+\\.)+[A-Za-z]{2,}\\b""",
+]
 
 [gate.ready]
 owners = ["developer"]
