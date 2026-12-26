@@ -1,10 +1,10 @@
 //! What joining spares, by the log of a task.
 
-use co_core::{PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef};
+use co_core::{PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef, TakeSaid, Taken};
 use co_fixtures::pr;
-use co_fixtures::tasks::{URL, linked, pull};
+use co_fixtures::tasks::{URL, linked, pull, step};
 use co_review::joined::{Joined, Spared};
-use co_store::task::Tasks as _;
+use co_store::task::{Step, Tasks as _};
 
 use crate::fixture::{Desk, Outcome, approve};
 
@@ -14,8 +14,8 @@ const LINKED: &str = pr!(23);
 
 /// B had an earlier request, which merged, and C one that others reviewed before it was joined. Breaks, each in turn: count
 /// a request's first row; count a row that left; spare the reviews of C; let the merged request keep B from sparing any;
-/// count the author's own review; count C's request once more as one that carries; count a row that came with the link, or
-/// one of them that left and came back; or count what was joined before `since`.
+/// count the author's own review; count C's request once more as one that carries; count a row that came with the link, one
+/// that the link took, or one of them that left and came back; or count what was joined before `since`.
 #[test]
 fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Outcome {
     let desk = Desk::open()?;
@@ -41,6 +41,16 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
     desk.write_as("developer", ends(JOINED, PrState::Closed))?;
     desk.write_as("developer", linked(LINKED))?;
     for rows in [&["X"][..], &["X", "Y"]] {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: rows.concat(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        desk.write_as("developer", taken)?;
+        desk.write_as("developer", step(Step::Execution, ""))?;
         desk.write_as("developer", of(LINKED, rows))?;
     }
     desk.write_as("developer", approve(LINKED, "developer", &[]))?;

@@ -8,6 +8,8 @@ use std::sync::Arc;
 use co_core::{At, Body, PrState, PullRequestRef, Repo};
 use co_store::task::Task;
 
+use crate::last_row::count;
+
 /// What joining spared in one repository.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Spared {
@@ -66,7 +68,7 @@ impl Joined {
         let mut first = BTreeMap::new();
         for entry in task.thread(&pr.into()) {
             let member = task.member_id(&entry.event.session);
-            if let Some(verdict) = entry.verdict().filter(|verdict| verdict.beside.is_none())
+            if let Some(verdict) = entry.counted()
                 && task.self_reviewer(pr) != Some(member)
             {
                 first.entry((member, verdict.role.as_str())).or_insert(entry.event.at);
@@ -99,7 +101,7 @@ struct Carried<'t>(BTreeMap<&'t PullRequestRef, Rows<'t>>);
 impl<'t> Carried<'t> {
     fn of(task: &'t Task) -> Carried<'t> {
         let mut carried = BTreeMap::<_, Rows<'_>>::new();
-        // The request that a member links, until they record anything but its rows.
+        // The request that a member links, until they record anything but its rows and what taking those writes.
         let mut links = HashMap::new();
         for event in &task.events {
             let by = event.session.as_str();
@@ -120,6 +122,7 @@ impl<'t> Carried<'t> {
                         rows.since.entry(row).or_insert((!begins).then_some(event.at));
                     }
                 }
+                Body::Taken(_) | Body::StepTaken(_) => links.extend(link.map(|link| (by, link))),
                 Body::PrRowLeft(left) => {
                     let rows = carried.entry(&left.url).or_default();
                     rows.now.retain(|row| *row != left.row);
@@ -142,18 +145,14 @@ impl<'t> Carried<'t> {
 
 impl fmt::Display for Joined {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let counted = |count: usize, one: &str| match count {
-            1 => format!("1 {one}"),
-            _ => format!("{count} {one}s"),
-        };
         for (repo, spared) in &self.0 {
             writeln!(
                 f,
                 "{repo}: {} carried {}, which spared {} and {} of ci",
-                counted(spared.requests, "request"),
-                counted(spared.pieces, "joined piece"),
-                counted(spared.reviews, "review"),
-                counted(spared.runs, "run"),
+                count(spared.requests, "request"),
+                count(spared.pieces, "joined piece"),
+                count(spared.reviews, "review"),
+                count(spared.runs, "run"),
             )?;
         }
         Ok(())
