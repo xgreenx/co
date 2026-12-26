@@ -128,22 +128,29 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
 fn a_line_runs_in_the_shell_it_is_written_for() -> Outcome {
     let home = Home::open()?;
     let shell = "echo \"${ZSH_VERSION:+zsh}\"";
-    let typed = format!(
-        "source ~/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && cat <(echo made) && {shell}"
-    );
+    let typed = [
+        "source ~/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true",
+        "cat <(echo made)",
+        "words='a b'",
+        "each=(${=words})",
+        "echo ${each[1]}",
+        shell,
+    ]
+    .join(" && ");
+    fs::write(home.folder.join("typed"), &typed)?;
+    fs::write(home.folder.join("hooked"), shell)?;
+    let (in_zsh, in_sh) = ((true, "made\na\nzsh\n".to_owned()), (true, "\n".to_owned()));
+    let script = home.lock.script();
+    for (line, right) in [("typed", &in_zsh), ("hooked", &in_sh)] {
+        // Such a line runs under the lock already.
+        let again = format!("'{}' \"$(cat {line})\"", script.display());
+        assert_eq!(home.runs("member", &again)?, *right, "{line}, under the lock already");
+    }
     for off in [false, true] {
         home.lock.switch(!off)?;
         for session in ["member", "owner"] {
-            assert_eq!(
-                home.runs(session, &typed)?,
-                (true, "made\nzsh\n".to_owned()),
-                "{session}, off: {off}"
-            );
-            assert_eq!(
-                home.runs(session, shell)?,
-                (true, "\n".to_owned()),
-                "{session}, off: {off}"
-            );
+            assert_eq!(home.runs(session, &typed)?, in_zsh, "{session}, off: {off}");
+            assert_eq!(home.runs(session, shell)?, in_sh, "{session}, off: {off}");
         }
     }
     Ok(())
