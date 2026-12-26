@@ -13,7 +13,7 @@ pub mod installed;
 pub mod locked;
 pub mod managers;
 pub mod moving;
-mod needing;
+pub mod needing;
 pub mod news;
 pub mod now;
 mod open_files;

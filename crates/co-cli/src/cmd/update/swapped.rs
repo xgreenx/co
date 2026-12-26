@@ -122,23 +122,36 @@ impl Job {
         setting.map_or(Read::AtTheStart, Setting::when_read)
     }
 
-    /// What brings this job the settings that stand, where a find that it noted in `bin` now reads otherwise; none where
-    /// each reads the same or is read at each use. A job without notes that read has to start anew. `now` says what a
-    /// read of a path from a source finds now, in the kind of the note; none where it cannot tell.
-    pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> Option<Read> {
+    /// What brings this job the settings that stand, where a find that it noted in `bin` now reads otherwise, and why;
+    /// none where each reads the same or is read at each use. A job without notes that read has to start anew. `now` says
+    /// what a read of a path from a source finds now, in the kind of the note; none where it cannot tell.
+    pub(crate) fn unsettled(
+        self,
+        bin: &Path,
+        now: impl Fn(Source, &Path, &Found) -> Option<Found>,
+    ) -> Option<Unsettled> {
         let Some(noted) = Noted::of(&bin.join(self.notes())) else {
-            return Some(Read::AtTheStart);
+            return Some(Unsettled {
+                job: self,
+                read: Read::AtTheStart,
+                why: Why::NoNotes,
+            });
         };
         let changed = |kind, source, read: &BTreeMap<PathBuf, BTreeSet<Found>>| {
             let mut finds = read
                 .iter()
                 .filter(|(path, _)| self.read(path) == kind)
                 .flat_map(|(path, finds)| finds.iter().map(move |found| (path, found)));
-            finds.any(|(path, found)| now(source, path, found).as_ref() != Some(found))
+            finds.find_map(|(path, found)| match now(source, path, found) {
+                Some(now) if now == *found => None,
+                Some(_) => Some(Why::Changed(path.clone())),
+                None => Some(Why::Untold(path.clone())),
+            })
         };
-        [Read::AtTheStart, Read::AsItRuns]
-            .into_iter()
-            .find(|kind| changed(*kind, Source::Disk, &noted.disk) || changed(*kind, Source::Main, &noted.main))
+        [Read::AtTheStart, Read::AsItRuns].into_iter().find_map(|read| {
+            let why = changed(read, Source::Disk, &noted.disk).or_else(|| changed(read, Source::Main, &noted.main))?;
+            Some(Unsettled { job: self, read, why })
+        })
     }
 
     /// This user's GUI domain, where launchd loads the job.
@@ -149,6 +162,37 @@ impl Job {
     /// The job in this user's GUI domain, as `launchctl` names it.
     fn target(self) -> String {
         format!("{}/{}", Job::domain(), self.label())
+    }
+}
+
+/// A job that goes by other settings than those that stand.
+pub(crate) struct Unsettled {
+    /// The job.
+    pub(crate) job: Job,
+    /// When it reads the change by itself.
+    pub(crate) read: Read,
+    /// What shows it.
+    why: Why,
+}
+
+/// What shows that a job goes by other settings.
+enum Why {
+    /// It has no notes that read.
+    NoNotes,
+    /// This file reads otherwise than it noted.
+    Changed(PathBuf),
+    /// Neither git nor the disk told what this file holds now.
+    Untold(PathBuf),
+}
+
+impl fmt::Display for Unsettled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let job = self.job;
+        match &self.why {
+            Why::NoNotes => write!(f, "{job} has no notes of what it read"),
+            Why::Changed(path) => write!(f, "{job} read {} as it no longer is", path.display()),
+            Why::Untold(path) => write!(f, "what {} holds now is not known, which {job} read", path.display()),
+        }
     }
 }
 

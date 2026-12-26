@@ -12,7 +12,7 @@ use co_watch::stillneeded::Owner;
 use co_watch::unnamed::StoreScreens;
 
 /// The daemon's questions and the page's list of what is never shown.
-pub(crate) struct Needing {
+pub struct Needing {
     pub(crate) questions: Questioning,
     pub(crate) staff: Arc<KeptStaff>,
     pub(crate) screens: Arc<StoreScreens>,

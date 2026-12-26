@@ -5,6 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, Sha, System};
+use co_github::FetchesMain as _;
 
 use crate::main_head::MainHead;
 
@@ -28,12 +29,14 @@ impl MainGit<'_> {
 
     /// The commit of origin's main after a fetch now.
     pub(crate) fn fetched(&self) -> Result<Sha, Refusal> {
-        self.git(&[
+        let address = self.address()?;
+        let fetch = [
             "fetch",
             "--quiet",
-            &self.address()?,
+            &address,
             "+refs/heads/main:refs/remotes/origin/main",
-        ])?;
+        ];
+        self.main.fetches_main(|| self.git(&fetch).map(drop))?;
         self.commit(ORIGIN_MAIN)
     }
 
