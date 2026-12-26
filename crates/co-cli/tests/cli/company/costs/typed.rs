@@ -238,6 +238,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "answer",
     "callers keep",
     "callers of",
+    "callers traces",
     "cargo",
     "claude",
     "commands",
