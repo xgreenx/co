@@ -9,7 +9,7 @@ use crate::cmd::daemon::staffed::{StoreStaffed, WakeGiven};
 
 impl Starting<'_> {
     /// Starts [`Toolless`].
-    pub fn toolless(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn toolless(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let toolless = Toolless {
             staff: StoreStaffed::of(&daemon.home, Arc::clone(staff), Arc::clone(daemon.store.reading())),

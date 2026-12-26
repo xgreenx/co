@@ -477,7 +477,7 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
     let mut silent = at(HEAD, PrState::Open);
-    silent.failing.insert(Batch::Bases);
+    silent.failing.insert(Batch::Tips);
     asks.reads(Arc::new(silent));
     asks.write("developer", linked(OTHER));
     assert_eq!(asks.told(), []);

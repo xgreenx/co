@@ -147,10 +147,7 @@ struct Caller {
 impl Caller {
     fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
         let store = company.reader()?;
-        let directory = Directory::load(store)?;
-        let manages = directory
-            .member(company.session()?)
-            .is_some_and(|member| directory.is_manager(member));
+        let manages = Directory::managed_by(store, company.session()?)?;
         let leads = company
             .staff_member(store)
             .is_some_and(|member| member.role == TEAM_LEAD);
