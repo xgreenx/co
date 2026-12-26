@@ -34,9 +34,9 @@ mod held_rows;
 mod hold;
 mod hook;
 mod hook_notes;
+mod judged;
 mod knowledge;
 // `.github/workflows/ci.yml` runs it by this name on every pull request.
-mod labelled;
 mod layers;
 mod ledger;
 mod lines;
@@ -67,7 +67,6 @@ mod reading;
 mod records;
 mod rehearsal;
 mod renamed;
-mod repaired;
 mod resumer;
 mod ring;
 mod roles;

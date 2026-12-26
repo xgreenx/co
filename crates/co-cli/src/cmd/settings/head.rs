@@ -40,7 +40,7 @@ use super::{
 };
 use crate::{
     cmd::{
-        hook::repaired::FILE as SHELL,
+        hook::shelltoml::FILE as SHELL,
         update::{
             BUILDS,
             pin::{

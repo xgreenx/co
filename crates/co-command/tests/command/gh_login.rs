@@ -97,6 +97,29 @@ impl Mint for NoInstallation {
     }
 }
 
+/// The App with an installation on this account alone.
+struct OnlyOn(&'static str);
+
+impl Mint for OnlyOn {
+    fn token(&self, repo: &str, scope: Scope) -> Result<String, AppError> {
+        NoInstallation.token(repo, scope)
+    }
+
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        if account == self.0 {
+            return App::default().reading(account, age);
+        }
+        Err(AppError::NotInstalled {
+            owner: account.to_owned(),
+            installed: vec![self.0.to_owned()],
+        })
+    }
+
+    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
+        Ok(())
+    }
+}
+
 /// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view`, `p: pr`, `w: pr --web` and the shell alias `sh`, and `gh repo view`
 /// answering the folder's repository, or failing where it has none.
 struct GhFolder {
@@ -1248,7 +1271,8 @@ fn a_closed_login_stops_no_write_of_the_app() {
     assert_eq!(token(&closed), Some(OsStr::new("app-token-for-o/r")));
 }
 
-/// Break: leave a read that the daemon doesn't run without any login, or give it the App's while the owner's is open.
+/// Breaks: leave a read that the daemon doesn't run without any login, or give it the App's while the owner's is open;
+/// or give none for an account the App is not installed on, whose public repositories its token reads.
 #[test]
 fn a_closed_login_leaves_a_read_the_app_s() {
     let folder = GhFolder::new(Some("o/r"));
@@ -1263,12 +1287,25 @@ fn a_closed_login_leaves_a_read_the_app_s() {
         (&["search", "prs", "--owner", "ada", "oven"], "reads-ada"),
         (&["search", "code", "--owner=ada,o", "oven"], "reads-ada"),
     ];
+    let elsewhere: [&[&str]; 5] = [
+        &["api", "repos/ada/company/contents/README.md"],
+        &["api", "repos/ada/company/commits/main"],
+        &["pr", "diff", URL],
+        &["run", "list", "-R", "ada/company"],
+        &["search", "prs", "--owner", "ada", "oven"],
+    ];
     for mode in [0o600, 0o000] {
         fs::set_permissions(&login, Permissions::from_mode(mode)).expect("the mode");
         for (args, reads) in calls {
             let env = folder.env(args, &[("HOME", &name)], &App::default());
             let env = env.unwrap_or_else(|e| panic!("{args:?}: {e}"));
             let given = (mode == 0).then_some(OsStr::new(reads));
+            assert_eq!(token(&env), given, "{mode:o} {args:?}");
+        }
+        for args in elsewhere {
+            let env = folder.env(args, &[("HOME", &name)], &OnlyOn("o"));
+            let env = env.unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            let given = (mode == 0).then_some(OsStr::new("reads-o"));
             assert_eq!(token(&env), given, "{mode:o} {args:?}");
         }
     }

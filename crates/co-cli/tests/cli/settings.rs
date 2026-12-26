@@ -35,14 +35,17 @@ use std::{
 };
 
 use co_cli::{
-    cmd::settings::{
-        check::Found,
-        follow::MainCheckout,
-        head::HeadCheck,
-        kept::KeptChecks,
-        staff::{
-            RollCall,
-            StaffRoll,
+    cmd::{
+        hook::closed::Closed,
+        settings::{
+            check::Found,
+            follow::MainCheckout,
+            head::HeadCheck,
+            kept::KeptChecks,
+            staff::{
+                RollCall,
+                StaffRoll,
+            },
         },
     },
     provenance::Provenance,
@@ -90,6 +93,10 @@ use co_watch::followmain::{
     Comes,
     Followed,
     Follows as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
 };
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -1718,6 +1725,82 @@ fn what_the_lock_leaves_open_is_printed_by_its_check_and_as_it_is_switched_on() 
     let (code, said) = co("on")?;
     assert!(code == Some(0) && found(&said), "{code:?}: {said}");
     assert!(!home.path().join(".local/state/co/lock/off").exists());
+    Ok(())
+}
+
+/// Breaks: count what the walk found in the members' work folders with the rest; look at none of it for a second name;
+/// print a path to say how many; or call all well where no walk looked, where it was long ago, or where it looked for
+/// other places.
+#[test]
+fn the_lock_s_check_counts_what_the_walk_found_at_any_depth() -> Outcome {
+    let home = tempfile::tempdir()?;
+    let folder = home.path().canonicalize()?;
+    let installed = Installed::with(&settings("office"))?;
+    let main = installed.0.path().canonicalize()?;
+    let table = "[lock]\non = true\nwho = { only = [\"one\"] }\nplaces = [\"~/all/**/secret\", \"~/office-work/**/secret\"]\n";
+    let rules = r#"{"permissions":{"deny":["Read(~/all/**/secret)","Read(~/office-work/**/secret)"]}}"#;
+    for (file, text) in [
+        (main.join("build/shell.toml"), table),
+        (main.join(".claude/settings.json"), rules),
+        (folder.join("all/a/b/secret"), "made up"),
+        (folder.join("office-work/one/clone/secret"), "made up"),
+        (folder.join("office-work/two/clone/secret"), "made up"),
+        (folder.join("tasks/kept"), ""),
+    ] {
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, text)?;
+    }
+    Origin::git(&main, &["init", "--quiet"])?;
+    let tasks = folder.join("tasks");
+    let state = Home::at(&folder).state_dir(&StoreId::of(&tasks)?);
+    fs::create_dir_all(&state)?;
+    let walk = |began: Timestamp| -> Outcome {
+        Ok(Closed::of(&main, &folder)?.places(began)?.save(&state)?)
+    };
+    let check = || -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let mut co = installed.typed()?;
+        co.args(["lock", "check"])
+            .env("HOME", &folder)
+            .env("CO_STORE", &tasks);
+        let ran = co.output()?;
+        Ok((
+            ran.status.code(),
+            String::from_utf8([ran.stdout, ran.stderr].concat())?,
+        ))
+    };
+    let unsought = |count: u32| {
+        format!(
+            "{count} of the places at any depth: no walk of the last two hours looked for them, so nobody knows what \
+             reads there; the daemon walks each hour\n"
+        )
+    };
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let now = Timestamp::now();
+    walk(now - SignedDuration::from_hours(3))?;
+    assert_eq!(check()?, (Some(3), unsought(2)));
+    let narrow = r#"{"permissions":{"deny":["Read(~/all/**/secret)"]}}"#;
+    fs::write(main.join(".claude/settings.json"), narrow)?;
+    walk(now)?;
+    let (code, said) = check()?;
+    assert!(code == Some(3) && said.starts_with(&unsought(1)), "{said}");
+
+    fs::write(main.join(".claude/settings.json"), rules)?;
+    walk(now)?;
+    let count = format!(
+        "3 closed at any depth, by the walk at {}; 2 of them in members' work folders\n",
+        now.strftime("%H:%M UTC")
+    );
+    let none = format!("{count}nothing in the closed places reads under the lock\n");
+    assert_eq!(check()?, (Some(0), none));
+
+    fs::hard_link(folder.join("all/a/b/secret"), folder.join("copy"))?;
+    let (code, said) = check()?;
+    assert!(
+        code == Some(3)
+            && said.contains("secret has a second name")
+            && said.ends_with(&count),
+        "{code:?}: {said}"
+    );
     Ok(())
 }
 

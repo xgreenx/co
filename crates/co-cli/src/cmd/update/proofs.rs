@@ -1,6 +1,7 @@
 //! What this machine kept of the versions of co that it tried, and whether a commit that names one may still merge.
 
 use std::{
+    fmt,
     fs,
     path::{
         Path,
@@ -20,16 +21,27 @@ use co_github::{
     Commit,
     GitHub,
 };
+use co_watch::train::{
+    End,
+    LastCall,
+};
 use serde::{
     Deserialize,
     Serialize,
     de::DeserializeOwned,
 };
 
-use super::pin::{
-    LOCKED,
-    PIN,
-    Pin,
+use super::{
+    next::LAST_CALL,
+    pin::{
+        LOCKED,
+        PIN,
+        Pin,
+    },
+    version::{
+        LIVE,
+        Passed,
+    },
 };
 use crate::git_in::GitIn;
 
@@ -87,7 +99,8 @@ impl<'a> Proofs<'a> {
 
 impl Proofs<'_> {
     /// Refused unless `head`, the request of a version, is still right just before it merges: it is the commit that the
-    /// version's trial on this machine passed, it changes the pin alone, and what it pins is sound.
+    /// version's trial on this machine passed, it changes the pin alone, what it pins is sound, and the version before it
+    /// passed its look.
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
         let commit = self.pin(head)?.source();
         if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
@@ -105,7 +118,51 @@ impl Proofs<'_> {
                 "{head} changes {other}, which is no part of the pin"
             )));
         }
+        if !self.stands(head)? {
+            return Err(Refusal::new(format!(
+                "{head} was tried over another version than main names now"
+            )));
+        }
+        if let Some(before) = self.unwatched(head)? {
+            return Err(Refusal::new(format!(
+                "{before}, which serves, has not passed its look"
+            )));
+        }
         self.sound(&commit, head)
+    }
+
+    /// Whether origin's main still names the version over which `head`, the request of another one, was tried.
+    pub(crate) fn stands(&self, head: &Sha) -> Result<bool, Refusal> {
+        let over = self.pin(&format!("{head}^"))?.source();
+        Ok(over == self.pin(ORIGIN_MAIN)?.source())
+    }
+
+    /// The version that origin's main names while its look has not passed, for which `head`, the request of the next one,
+    /// waits; none where `head` is a way back, or where main names a commit without a version, which nobody looks at.
+    pub(crate) fn unwatched(&self, head: &Sha) -> Result<Option<Commit>, Refusal> {
+        if self
+            .tried(&self.pin(head)?.source())?
+            .is_some_and(|tried| tried.back)
+        {
+            return Ok(None);
+        }
+        let pin = self.pin(ORIGIN_MAIN)?;
+        if pin.version().is_none() {
+            return Ok(None);
+        }
+        let named = pin.source();
+        Ok((!self.looked(&named)?).then_some(named))
+    }
+
+    /// Whether `version` passed its look.
+    pub(crate) fn looked(&self, version: &Commit) -> Result<bool, Refusal> {
+        Ok(self.kept::<Passed>(version, LIVE)?.is_some())
+    }
+
+    /// Whether the daemon's last call stopped, as at a look that failed.
+    pub(crate) fn stopped(&self) -> Result<bool, Refusal> {
+        let last = Proofs::read::<LastCall>(&self.folder.join(LAST_CALL))?;
+        Ok(last.is_some_and(|last| matches!(last.end, End::Stopped(_))))
     }
 
     /// Refused unless what `head` pins is `commit`, on main with its checks passed, and a program of the pinned checksum
@@ -123,7 +180,7 @@ impl Proofs<'_> {
     }
 
     /// The pin at `head`.
-    fn pin(&self, head: &Sha) -> Result<Pin, Refusal> {
+    fn pin(&self, head: &(impl fmt::Display + ?Sized)) -> Result<Pin, Refusal> {
         let manifest = self.main.git(&["show", &format!("{head}:{PIN}")])?;
         let pin = Pin::of(&manifest).map_err(Refusal::of)?;
         pin.ok_or_else(|| Refusal::new(format!("{PIN} pins no commit")))

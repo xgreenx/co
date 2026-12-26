@@ -3,9 +3,15 @@
 //! log stops every write until the manager puts the branch back. A file co writes anew follows from the logs, so a
 //! change of it loses nothing: co's own commit that never moved the mark rewrites one at each verdict.
 
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
-use co_core::RunError;
+use co_core::{
+    IfThere as _,
+    RunError,
+};
 
 use super::{
     HEADS,
@@ -54,14 +60,30 @@ impl Store {
         })
     }
 
-    /// The commit that both the branch and the mark stand at, by what [`REFS`] answered; none where they part.
-    pub(crate) fn marked(refs: &str) -> Option<String> {
-        let mut commits = refs
-            .lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(_, commit)| commit);
-        let (one, other) = (commits.next()?, commits.next()?);
-        (one == other).then(|| one.to_owned())
+    /// The commit that both the branch and the mark stand at; none where they part.
+    pub(crate) fn marked(&self) -> Result<Option<String>, StoreError> {
+        let folder = self.common_dir()?;
+        let named = |name: &str| {
+            fs::read_to_string(folder.join(name))
+                .if_there()
+                .map_err(|e| self.io(name, e))
+        };
+        let refs = match (named(HEADS)?, named(MARK)?) {
+            (Some(branch), Some(mark)) => {
+                [branch, mark].map(|commit| commit.trim().to_owned())
+            }
+            // git packed one of them.
+            _ => {
+                let refs = self.run(&REFS, None)?;
+                let mut commits = refs.lines().filter_map(|line| line.split_once(' '));
+                match (commits.next(), commits.next()) {
+                    (Some((_, one)), Some((_, other))) => [one, other].map(str::to_owned),
+                    _ => return Ok(None),
+                }
+            }
+        };
+        let [one, other] = refs;
+        Ok((one == other).then_some(one))
     }
 
     /// Moves the mark to the branch's head: after each commit of co's.

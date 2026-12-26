@@ -17,6 +17,10 @@ use std::{
     time::Duration,
 };
 
+use co_command::lock::{
+    Lock,
+    LockedPath,
+};
 use co_core::{
     Globs,
     IfThere as _,
@@ -72,7 +76,12 @@ pub(crate) struct Deep {
 impl Deep {
     /// What `rule` closes at any depth; none for one that has no `**`, or a wildcard before it.
     fn of(rule: &Rule) -> Option<Deep> {
-        let path = rule.path.to_string_lossy();
+        Deep::at(&rule.path, rule.folder)
+    }
+
+    /// The same for a `path` as a rule spells it, and for all in it where it is a `folder`.
+    fn at(path: &Path, folder: bool) -> Option<Deep> {
+        let path = path.to_string_lossy();
         let mut parts = path.split('/').filter(|part| !part.is_empty());
         let start: PathBuf = parts.by_ref().take_while(|part| !is_deep(part)).collect();
         let rest = parts.collect::<Vec<_>>().join("/").to_lowercase();
@@ -80,7 +89,7 @@ impl Deep {
         known.then(|| Deep {
             start: Path::new("/").join(start),
             rest,
-            folder: rule.folder,
+            folder,
         })
     }
 }
@@ -184,6 +193,15 @@ impl Places {
         serde_json::from_slice(&fs::read(state.join(FILE)).ok()?).ok()
     }
 
+    /// Whether the walk looked for `path`, which has a `**`.
+    fn sought(&self, path: &Path) -> bool {
+        Deep::at(path, false).is_some_and(|deep| {
+            let mut rules = self.rules.iter();
+            rules
+                .any(|rule| rule.rest == deep.rest && deep.start.starts_with(&rule.start))
+        })
+    }
+
     /// Where each of them is.
     pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
         self.places.iter().map(|place| place.path.as_path())
@@ -273,6 +291,43 @@ impl Places {
     }
 }
 
+/// What the last walk says of a lock's places at any depth.
+#[derive(Default)]
+pub(crate) struct Walked {
+    /// When it began; none where no list is there, or one too old.
+    pub(crate) began: Option<Timestamp>,
+    /// Where it found each.
+    pub(crate) paths: Vec<PathBuf>,
+    /// How many of the lock's places it did not look for.
+    pub(crate) unsought: usize,
+}
+
+impl Walked {
+    /// For `lock` in `home` at `now`, by the list in the daemon's folder `state`.
+    pub(crate) fn of(
+        lock: &Lock,
+        home: &Path,
+        state: Option<&Path>,
+        now: Timestamp,
+    ) -> Walked {
+        let list = state.and_then(|state| Places::read(state, now));
+        let deep = lock.places.iter().filter(|place| place.is_deep());
+        let sought = |place: &&LockedPath| {
+            let list = list.as_ref();
+            list.is_some_and(|list| list.sought(&place.spelled(home)))
+        };
+        Walked {
+            unsought: deep.filter(|place| !sought(place)).count(),
+            began: list.as_ref().map(|list| list.began),
+            paths: list
+                .iter()
+                .flat_map(Places::paths)
+                .map(Path::to_owned)
+                .collect(),
+        }
+    }
+}
+
 /// The names in a folder that decide how a walk goes on, each with whether it is a folder.
 pub(crate) type Names = Vec<(OsString, bool)>;
 
@@ -280,7 +335,7 @@ impl Closed {
     /// Where these rules close a path at any depth, by a walk that begins `now`. It asks each folder when it changed,
     /// and opens those alone that did since the last walk, which left its list and its tree in the daemon's folder.
     pub fn places(&self, now: Timestamp) -> Result<Walk, Refusal> {
-        let state = self.state.as_deref().filter(|_| NUMBERS);
+        let state = self.state().filter(|_| NUMBERS);
         let mark = state.map(Mark::make).transpose().map_err(Refusal::of)?;
         let mut rules: Vec<Deep> = Vec::new();
         for deep in self.rules.iter().filter_map(Deep::of) {
@@ -308,10 +363,7 @@ impl Closed {
             shut: disk.shut.clone(),
             passed: PASSED.map(str::to_owned).to_vec(),
         };
-        let last = self
-            .state
-            .as_deref()
-            .and_then(|state| Last::read(state, &course));
+        let last = self.state().and_then(|state| Last::read(state, &course));
         let mut folders = Folders::begun(now, course, &starts);
         let before = last.as_ref().map(Last::starts).unwrap_or_default();
         // Each folder left to go into, with its place in this tree and in the last one.

@@ -18,6 +18,8 @@ use std::{
 use co_core::{
     Env,
     Refusal,
+    Repo,
+    company::REPOSITORY,
 };
 use co_github::{
     Gh,
@@ -31,6 +33,7 @@ use co_messages::{
 use co_store::order::Subtask;
 use co_watch::{
     followmain::MainNews,
+    offers::OfferNews,
     train::{
         Drives,
         Opened,
@@ -79,6 +82,10 @@ pub struct LiveDrives {
     pub log: PathBuf,
     /// What has the main checkout follow main, which each call holds back.
     pub follow: Arc<MainNews>,
+    /// The company's repository, whose main branch names the version.
+    pub company: Repo,
+    /// What has the lines judged again that merge by themselves.
+    pub merges: OfferNews,
 }
 
 impl Drives for LiveDrives {
@@ -155,6 +162,10 @@ impl Drives for LiveDrives {
         }
         .ready(pr)
     }
+
+    fn looked(&self) {
+        self.merges.base_moved(&self.company);
+    }
 }
 
 impl Daemon {
@@ -181,6 +192,8 @@ impl Daemon {
             main: self.main.clone(),
             log: Proofs::folder_in(&builds).join(LOG),
             follow: Arc::clone(&common.main),
+            company: REPOSITORY.parse()?,
+            merges: common.merges.clone(),
         };
         let last_call = Way::last_call(&builds);
         let unlaid = |e| Refusal::new(format!("{}: {e}", last_call.display()));

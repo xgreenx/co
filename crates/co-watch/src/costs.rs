@@ -1,6 +1,6 @@
-//! What each version of co costs while it runs: the daemon by part and the commands by name, kept on disk for each hour
-//! that a version serves. A version's first full hour is set against that of the version before, and whoever changed a
-//! part that costs clearly more hears of it with both numbers.
+//! What each version of co costs while it runs: the daemon by part and the commands by name, kept on disk for each stretch
+//! of eight minutes that a version serves. A version's first full stretch is set against those of the versions before, and
+//! whoever changed a part that costs clearly more hears of it with both numbers.
 
 mod compared;
 mod ran;
@@ -61,14 +61,21 @@ use crate::{
     },
 };
 
-/// The folder of the hours in co's state.
+/// The folder of the stretches in co's state.
 const FOLDER: &str = "costs";
 /// How often what was counted is written down.
 const EVERY: Duration = Duration::from_secs(60);
-/// How long a version serves until an hour of it is full.
-const FULL: Duration = Duration::from_secs(60 * 60);
-/// How long an hour is kept.
+/// How long a version serves until a stretch of it is full: what nearly each one reaches before the next serves. The
+/// stretches of two versions are as long as each other, or a start would weigh more in the shorter one.
+const FULL: Duration = Duration::from_secs(8 * 60);
+/// How long a stretch may last to be compared. It can last longer, since nothing is written down under the owner's hold,
+/// and an earlier co kept whole hours.
+const LONGEST: Duration = Duration::from_secs(12 * 60);
+/// How long a stretch is kept.
 const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// With how many versions before it a version is compared. What a part does only now and then falls into some stretches and
+/// not into others, so against one version alone nearly every version seems to cost more somewhere.
+const EARLIER: usize = 3;
 
 /// What something cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,10 +127,11 @@ impl AddAssign for Cost {
     }
 }
 
-/// An hour that a version served, or as much of it as passed. A later version reads it too: a field it lacks is empty.
+/// Eight minutes that a version served, or as much of it as passed. A later version reads it too: a field it lacks
+/// is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Hour {
+pub struct Stretch {
     /// The version, as `co --version` names it.
     pub version: String,
     /// The commit it was built at; none for a development build.
@@ -140,16 +148,30 @@ pub struct Hour {
     pub commands: BTreeMap<String, Vec<u32>>,
 }
 
-impl Hour {
-    /// Whether a whole hour was served.
+impl Stretch {
+    /// Whether a whole stretch was served.
     pub fn is_full(&self) -> bool {
         u128::from(self.served_ms) >= FULL.as_millis()
     }
 
-    /// How many times as much an hour at its pace has: an hour can last longer, since nothing is written down under the
+    /// Whether it lasted too long to stand beside another.
+    fn is_long(&self) -> bool {
+        u128::from(self.served_ms) > LONGEST.as_millis()
+    }
+
+    /// How many times as much a stretch at its pace has: a stretch can last longer, since nothing is written down under the
     /// owner's hold.
     fn times(&self) -> f64 {
         FULL.as_millis() as f64 / self.served_ms.max(1) as f64
+    }
+
+    /// What `what` cost in it; nothing for a command, whose times stand by themselves.
+    fn cost_of(&self, what: &Costed) -> Cost {
+        match what {
+            Costed::Whole => self.whole,
+            Costed::Part(part) => self.parts.get(part).copied().unwrap_or_default(),
+            Costed::Command(_) => Cost::default(),
+        }
     }
 
     /// The commands that ran in it.
@@ -176,26 +198,29 @@ impl Hour {
     }
 }
 
-/// The hours on disk, a file for each.
+/// The stretches on disk, a file for each.
 #[derive(Clone, Debug)]
-pub struct Hours {
+pub struct Stretches {
     folder: PathBuf,
 }
 
-impl Hours {
+impl Stretches {
     /// Those under `home`.
-    pub fn of(home: &Home) -> Hours {
-        Hours {
+    pub fn of(home: &Home) -> Stretches {
+        Stretches {
             folder: home.state().join(FOLDER),
         }
     }
 
-    fn path(&self, hour: &Kept) -> PathBuf {
-        self.folder
-            .join(format!("{} {}.json", hour.began.as_second(), hour.version))
+    fn path(&self, stretch: &Kept) -> PathBuf {
+        self.folder.join(format!(
+            "{} {}.json",
+            stretch.began.as_second(),
+            stretch.version
+        ))
     }
 
-    /// The hours there are, the oldest first, as the files' names tell.
+    /// The stretches there are, the oldest first, as the files' names tell.
     fn kept(&self) -> Result<Vec<Kept>, StateError> {
         let unread = |error| StateError::Read {
             path: self.folder.clone(),
@@ -215,27 +240,27 @@ impl Hours {
         Ok(kept)
     }
 
-    /// What the daemon worked in the hours that began since `since`, whichever version served them.
+    /// What the daemon worked in the stretches that began since `since`, whichever version served them.
     pub(crate) fn since(&self, since: Timestamp) -> Result<Worked, StateError> {
         let mut worked = Worked::default();
-        for hour in self.kept()?.iter().filter(|hour| hour.began >= since) {
-            let file = self.file(hour)?;
+        for stretch in self.kept()?.iter().filter(|stretch| stretch.began >= since) {
+            let file = self.file(stretch)?;
             worked.own += Duration::from_micros(file.state().whole.own_us);
             worked.commands += file.state().runs();
         }
         Ok(worked)
     }
 
-    fn file(&self, hour: &Kept) -> Result<StateFile<Hour>, StateError> {
-        StateFile::open(self.path(hour))
+    fn file(&self, stretch: &Kept) -> Result<StateFile<Stretch>, StateError> {
+        StateFile::open(self.path(stretch))
     }
 
     fn first_full<'k>(
         &self,
-        hours: impl IntoIterator<Item = &'k Kept>,
-    ) -> Result<Option<Hour>, StateError> {
-        for hour in hours {
-            let file = self.file(hour)?;
+        stretches: impl IntoIterator<Item = &'k Kept>,
+    ) -> Result<Option<Stretch>, StateError> {
+        for stretch in stretches {
+            let file = self.file(stretch)?;
             if file.state().is_full() {
                 return Ok(Some(file.state().clone()));
             }
@@ -243,8 +268,8 @@ impl Hours {
         Ok(None)
     }
 
-    /// The newest version's last full hour, or the one that goes on while it has none; none before the first.
-    pub fn newest(&self) -> Result<Option<Hour>, StateError> {
+    /// The newest version's last full stretch, or the one that goes on while it has none; none before the first.
+    pub fn newest(&self) -> Result<Option<Stretch>, StateError> {
         let kept = self.kept()?;
         let Some(newest) = kept.last() else {
             return Ok(None)
@@ -252,37 +277,46 @@ impl Hours {
         let own = kept
             .iter()
             .rev()
-            .filter(|hour| hour.version == newest.version);
+            .filter(|stretch| stretch.version == newest.version);
         match self.first_full(own)? {
             Some(full) => Ok(Some(full)),
             None => Ok(Some(self.file(newest)?.state().clone())),
         }
     }
 
-    /// The first full hour of `version` against that of the last version before it that has one; none until both are
-    /// there. No other hour is read.
+    /// The first full stretch of `version` against those of the last [`EARLIER`] versions before it that have one, or of as
+    /// many as there are; none without any. One that lasted too long is passed over. No other stretch is read.
     pub fn compared(&self, version: &str) -> Result<Option<Compared>, StateError> {
         let kept = self.kept()?;
+        let first = |stretches: &mut dyn Iterator<Item = &Kept>| {
+            let full = self.first_full(stretches)?;
+            Ok::<_, StateError>(full.filter(|stretch| !stretch.is_long()))
+        };
         let Some(now) =
-            self.first_full(kept.iter().filter(|hour| hour.version == version))?
+            first(&mut kept.iter().filter(|stretch| stretch.version == version))?
         else {
             return Ok(None);
         };
         let mut looked = BTreeSet::from([version]);
-        let before = || kept.iter().filter(|hour| hour.began < now.began);
+        let before = || kept.iter().filter(|stretch| stretch.began < now.began);
+        let mut found = Vec::new();
         for earlier in before().rev() {
             if looked.insert(&earlier.version)
-                && let Some(before) = self
-                    .first_full(before().filter(|hour| hour.version == earlier.version))?
+                && let Some(before) = first(
+                    &mut before().filter(|stretch| stretch.version == earlier.version),
+                )?
             {
-                return Ok(Some(Compared { before, now }));
+                found.push(before);
+                if found.len() == EARLIER {
+                    break;
+                }
             }
         }
-        Ok(None)
+        Ok((!found.is_empty()).then_some(Compared { before: found, now }))
     }
 }
 
-/// An hour's file by its name, `1798254581 main at 4a9252e1.json`.
+/// A stretch's file by its name, `1798254581 main at 4a9252e1.json`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Kept {
     /// When it began, by the second.
@@ -303,9 +337,9 @@ impl Kept {
 /// Why a pass wrote nothing down or told nobody.
 #[derive(Debug, thiserror::Error)]
 pub enum CostsError {
-    /// An hour did not read or save.
+    /// A stretch did not read or save.
     #[error(transparent)]
-    Hour(#[from] StateError),
+    Stretch(#[from] StateError),
     /// The folder or the commands' times.
     #[error("the commands' times: {0}")]
     Commands(#[from] io::Error),
@@ -329,8 +363,8 @@ pub struct Serving {
 
 /// The duty: one pass a minute, which writes down what was counted since the last.
 pub struct Costs {
-    /// The hours.
-    hours: Hours,
+    /// The stretches.
+    stretches: Stretches,
     /// The commands' times.
     ran: Ran,
     serving: Serving,
@@ -342,20 +376,20 @@ pub struct Costs {
     spent: Spent,
     /// What it had asked for by then.
     used: Used,
-    /// The hour that goes on; none at the start and once one is full, when the hours on disk are read.
-    open: Option<StateFile<Hour>>,
-    /// Whether an hour may have become full that no pass compared yet.
+    /// The stretch that goes on; none at the start and once one is full, when the stretches on disk are read.
+    open: Option<StateFile<Stretch>>,
+    /// Whether a stretch may have become full that no pass compared yet.
     due: bool,
 }
 
-/// What the duty keeps between passes: the versions whose first full hour was compared and is still on disk.
+/// What the duty keeps between passes: the versions whose first full stretch was compared and is still on disk.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CostsTold {
     compared: BTreeSet<String>,
 }
 
 impl Costs {
-    /// The duty of the program `serving`, which starts at `until` and keeps its hours under `home`.
+    /// The duty of the program `serving`, which starts at `until` and keeps its stretches under `home`.
     pub fn of(
         home: &Home,
         serving: Serving,
@@ -363,7 +397,7 @@ impl Costs {
         until: Timestamp,
     ) -> Costs {
         Costs {
-            hours: Hours::of(home),
+            stretches: Stretches::of(home),
             ran: Ran::of(home),
             serving,
             staff,
@@ -375,22 +409,22 @@ impl Costs {
         }
     }
 
-    /// The hour that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
-    fn open(&self) -> Result<StateFile<Hour>, CostsError> {
-        fs::create_dir_all(&self.hours.folder)?;
-        let mut kept = self.hours.kept()?;
+    /// The stretch that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
+    fn open(&self) -> Result<StateFile<Stretch>, CostsError> {
+        fs::create_dir_all(&self.stretches.folder)?;
+        let mut kept = self.stretches.kept()?;
         let newest = kept.pop();
         for old in kept {
             if Duration::try_from(self.until.duration_since(old.began))
                 .is_ok_and(|age| age > KEPT)
             {
-                fs::remove_file(self.hours.path(&old)).if_there()?;
+                fs::remove_file(self.stretches.path(&old)).if_there()?;
             }
         }
         if let Some(newest) =
             newest.filter(|newest| newest.version == self.serving.version)
         {
-            let file = self.hours.file(&newest)?;
+            let file = self.stretches.file(&newest)?;
             if !file.state().is_full() {
                 return Ok(file);
             }
@@ -399,10 +433,10 @@ impl Costs {
             began: self.until,
             version: self.serving.version.clone(),
         };
-        Ok(self.hours.file(&new)?)
+        Ok(self.stretches.file(&new)?)
     }
 
-    /// Writes down what was counted until `now`; whether that hour is full.
+    /// Writes down what was counted until `now`; whether that stretch is full.
     fn write(&mut self, now: Timestamp) -> Result<bool, CostsError> {
         let own = Process(process::id().cast_signed())
             .spent()
@@ -412,13 +446,13 @@ impl Costs {
             Some(file) => file,
             None => self.open()?,
         };
-        let mut hour = file.state().clone();
-        if hour.version.is_empty() {
-            hour = Hour {
+        let mut stretch = file.state().clone();
+        if stretch.version.is_empty() {
+            stretch = Stretch {
                 version: self.serving.version.clone(),
                 commit: self.serving.commit.clone(),
                 began: self.until,
-                ..Hour::default()
+                ..Stretch::default()
             };
         }
         let whole = Work {
@@ -428,15 +462,15 @@ impl Costs {
         };
         let served =
             Duration::try_from(now.duration_since(self.until)).unwrap_or_default();
-        hour.add(
+        stretch.add(
             served,
             whole,
             Work::take(),
             self.ran.take(&self.serving.version)?,
         );
         (self.until, self.spent, self.used) = (now, own, asked);
-        file.save(&hour)?;
-        let full = hour.is_full();
+        file.save(&stretch)?;
+        let full = stretch.is_full();
         self.open = (!full).then_some(file);
         Ok(full)
     }
@@ -458,7 +492,7 @@ impl Duty for Costs {
             return Ok(Vec::new());
         }
         let version = &self.serving.version;
-        let Some(compared) = self.hours.compared(version)? else {
+        let Some(compared) = self.stretches.compared(version)? else {
             self.due = false;
             return Ok(Vec::new());
         };
@@ -469,10 +503,10 @@ impl Duty for Costs {
                 Vec::new()
             });
         let tells = compared.tells(&brought, &self.staff)?;
-        let kept = self.hours.kept()?;
+        let kept = self.stretches.kept()?;
         told.compared.insert(self.serving.version.clone());
         told.compared
-            .retain(|version| kept.iter().any(|hour| hour.version == *version));
+            .retain(|version| kept.iter().any(|stretch| stretch.version == *version));
         self.due = false;
         Ok(tells)
     }

@@ -94,6 +94,9 @@ thread_local! {
 #[serde(transparent)]
 pub struct Part(String);
 
+/// Does the work it is given, on another thread than the one that made it, and counts it for that one's part.
+type Counting = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+
 impl Part {
     /// The part that answers the daemon's route `name`.
     pub fn route(name: &str) -> Part {
@@ -121,6 +124,20 @@ impl Part {
     /// What `work` answers, its calls on this thread counted for this part.
     pub fn does<T>(self, work: impl FnOnce() -> T) -> T {
         self.works(1, work)
+    }
+
+    /// What counts, for the part that runs here, the work of a thread beside this one.
+    pub fn counts_beside() -> Counting {
+        let part = Part::here();
+        Box::new(move |work| part.goes_on(work))
+    }
+
+    /// The part that the rest of this thread's time counts for: the one that its name says, else the one it works for.
+    pub(crate) fn of_rest() -> Part {
+        match thread::current().name() {
+            Some(_) => Part::of_thread(),
+            None => Part::here(),
+        }
     }
 
     /// [`Part::does`] for what belongs to a turn that is counted already: on a thread beside it, or once it answered.
