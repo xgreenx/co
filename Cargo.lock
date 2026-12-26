@@ -744,6 +744,7 @@ dependencies = [
  "co-messages",
  "co-store",
  "co-sys",
+ "hex",
  "indexmap",
  "jiff",
  "regex",
