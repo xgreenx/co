@@ -66,7 +66,11 @@ impl Joined {
                 let mut around = iter::successors(outer(body.name), |name| outer(name));
                 let holder = around.find_map(|name| named.get(name).cloned());
                 match holder.or_else(|| code.of_macro(body)) {
-                    Some(holder) => held.push((number, holder, body)),
+                    Some(holder) => {
+                        named.insert(body.name, holder.clone());
+                        held.push((number, holder, body));
+                    }
+                    None if body.calls.is_empty() && body.types.is_empty() => {}
                     None => joined.gaps.push(format!(
                         "The calls of `{}` are missing: its place is in no item.",
                         body.name
@@ -272,18 +276,25 @@ impl OnType {
 impl Written {
     fn read(name: &str) -> Option<Written> {
         // `other::<impl Word>::far`: an `impl` in another module than its type's.
-        let own_impl = plain(name).find_map(|(at, _)| name.get(at..)?.strip_prefix("::<impl "));
+        // Behind a type stands what that is generic over: `Reader::<impl Read>::new`.
+        let own_impl = plain(name).find_map(|(at, _)| {
+            let around = segments(name.get(..at)?).pop()?;
+            let inner = name.get(at..)?.strip_prefix("::<impl ")?;
+            around.starts_with(char::is_lowercase).then_some(inner)
+        });
         if let Some(inner) = own_impl.or_else(|| name.strip_prefix("<impl "))
             && !inner.starts_with("at ")
             && let Some((of, after)) = inner.split_at_checked(closing(inner)?)
             // `<impl Whole as Whole>::whole`: a trait's function on an argument of that kind.
             && split_as(of).is_none()
+            // `read::<impl Whole>`: what a function is generic over.
+            && let Some(after) = after.strip_prefix(">::")
         {
             return Some(Written::Of(OnType {
                 of: type_path(of),
                 implemented: Vec::new(),
                 over: Vec::new(),
-                item: segments(after.strip_prefix('>')?).into_iter().next()?,
+                item: segments(after).into_iter().next()?,
             }));
         }
         let Some(inner) = name.strip_prefix('<') else {
@@ -558,7 +569,7 @@ impl Crates<'_> {
 
     /// Whether `name` is the crate of another repository.
     fn is_outside(&self, name: &str) -> bool {
-        matches!(name, "std" | "core" | "alloc") || self.packages.contains_key(name) && self.library(name).is_none()
+        lists::STANDARD.contains(&name) || self.packages.contains_key(name) && self.library(name).is_none()
     }
 
     /// The library of the repository that code names `name`.

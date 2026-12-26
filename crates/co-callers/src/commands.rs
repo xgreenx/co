@@ -18,7 +18,8 @@ impl<'c, 's> Commands<'c, 's> {
             words: BTreeMap::new(),
             seen: BTreeSet::new(),
         };
-        for parser in code.derives("Parser") {
+        // One that a test defines may read a part of the commands as if it were all.
+        for parser in code.derives("Parser").filter(|parser| !code.is_test(parser)) {
             commands.follow(parser, "");
         }
         commands.words
