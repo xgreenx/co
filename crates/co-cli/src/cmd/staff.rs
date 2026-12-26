@@ -566,8 +566,14 @@ enum Spoken {
         before: Timestamp,
         typed: Vec<Prompted>,
     },
-    /// A word from the page: its number, when it was said, and what the owner typed.
-    Word { id: WordId, at: At, typed: String },
+    /// A word from the page: its number, when it was said, what the owner typed, and the prompts typed into the manager's
+    /// current conversation, oldest first.
+    Word {
+        id: WordId,
+        at: At,
+        typed: String,
+        prompts: Vec<Prompted>,
+    },
 }
 
 impl Spoken {
@@ -579,10 +585,11 @@ impl Spoken {
                 before: *before,
                 typed,
             },
-            Spoken::Word { id, at, typed } => Proof::Word {
+            Spoken::Word { id, at, typed, prompts } => Proof::Word {
                 id: *id,
                 at: *at,
                 typed,
+                prompts,
             },
         }
     }
@@ -657,6 +664,8 @@ impl<'w> Words<'w> {
                 id: said.id,
                 at: said.at,
                 typed: quote(&said)?.to_owned(),
+                // A word needs no conversation: without one, a stop typed there counts from its line, which is later.
+                prompts: hearing.typed(&me).unwrap_or_default(),
             })
         };
         let spoken = match given {

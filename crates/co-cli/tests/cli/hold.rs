@@ -763,22 +763,27 @@ struct Ruled<'r> {
 }
 
 impl Case {
-    /// The manager's conversation with [`STOP`] and then `typed`, and `ruled` as the ledger's one decision.
-    fn ruled(typed: &[(&str, &str, &str)], ruled: &Ruled<'_>) -> Case {
+    /// The manager's conversation with [`STOP`] and then `typed`, a plan with two rows, and a daemon that has `words`.
+    fn stopped(typed: &[(&str, &str, &str)], words: Vec<Said>) -> Case {
         let case = Case::new();
-        case.daemon(None);
+        case.daemon_of(None, words);
         let stop = ("0a1b2c3d-0000-4000-8000-000000000001", "2026-12-17T10:30:00.000Z", STOP);
         let every: Vec<_> = [stop].into_iter().chain(typed.iter().copied()).collect();
         case.conversation(&every);
-        let root = case.folder.root();
         let rows = "| task | owner | state |\n|---|---|---|\n| First | dev-1 | open |\n| Lamp | dev-1 | open |\n";
-        fs::write(root.join("T-0001/plan.md"), rows).expect("a plan");
-        fs::create_dir_all(root.join("decisions")).expect("the decisions' folder");
+        fs::write(case.folder.root().join("T-0001/plan.md"), rows).expect("a plan");
+        case
+    }
+
+    /// [`Case::stopped`], with `ruled` as the ledger's one decision.
+    fn ruled(typed: &[(&str, &str, &str)], ruled: &Ruled<'_>) -> Case {
+        let case = Case::stopped(typed, Vec::new());
+        fs::create_dir_all(case.folder.root().join("decisions")).expect("the decisions' folder");
         let Ruled { said, at, words } = ruled;
         let line = format!(
             r#"{{"v":1,"kind":"added","id":"P-0001","at":"{at}","said":"{said}","words":"{words}","settles":"the lamp goes on","task":"T-0001","source":"chat:20261217","supersedes":"","reach":{{"level":"company","ends":"replaced"}}}}"#
         ) + "\n";
-        fs::write(root.join("decisions/events.jsonl"), line).expect("the decisions");
+        fs::write(case.folder.root().join("decisions/events.jsonl"), line).expect("the decisions");
         case
     }
 
@@ -814,6 +819,21 @@ fn a_row_goes_on_by_a_decision_said_after_the_stop() {
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
     let hold = case.roster().hold.expect("the hold stands");
     assert!(!hold.holds("T-0001", "Lamp"));
+}
+
+/// Break: read no prompts for a word from the page, and the stop counts from its line.
+#[test]
+fn a_row_goes_on_by_a_word_from_the_page_said_after_the_stop() {
+    let word = Word::Line {
+        to: member_name("manager"),
+        text: "the lamp goes on".to_owned(),
+    };
+    let case = Case::stopped(&[], vec![said("W-0001", "2026-12-17T10:35:00+00:00", word)]);
+    case.stops();
+
+    let ran = case.co("manager", &["staff", "let", "T-0001/Lamp", "--word", "W-0001"], "");
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
 }
 
 /// Break: take the newest prompt that holds the decision's words, whenever the decision was said.

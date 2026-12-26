@@ -734,6 +734,7 @@ fn word(id: &str, when: &str) -> Proof<'static> {
         id: id.parse().expect("a word's number"),
         at: at(when),
         typed: " go\non ",
+        prompts: &[],
     }
 }
 
@@ -1175,6 +1176,27 @@ fn a_row_goes_on_only_by_words_said_after_every_hold() {
 
     assert!(lets("the lamp goes on").is_err());
     assert_eq!(lets("the till goes on").expect("it goes on").entry, "u-4");
+}
+
+/// Breaks: count a typed stop from its line, and a word said before that line lets nothing go on; or lift by such a word.
+#[test]
+fn a_word_lets_a_row_go_on_when_said_after_the_words_of_a_typed_stop() {
+    let now = moment("2026-12-17T12:00:00Z");
+    let prompts = [typed("u-1", "2026-12-17T10:30:00+00:00", "stop")];
+    let roster = [held_but("2026-12-17T10:40:00+00:00", "u-1", &["T-0001/Row"])].roster();
+    let said = |when: &str| Proof::Word {
+        id: "W-0002".parse().expect("a word's number"),
+        at: at(when),
+        typed: "go on",
+        prompts: &prompts,
+    };
+    let lets = |proof: &Proof<'_>| roster.let_go(proof, ["T-0001/Lamp".to_owned()].into(), now);
+    let between = "2026-12-17T10:35:00+00:00";
+
+    assert_eq!(lets(&said(between)).expect("it goes on").entry, "W-0002");
+    assert!(lets(&said("2026-12-17T10:29:00+00:00")).is_err());
+    assert!(lets(&word("W-0002", between)).is_err(), "nobody read the stop's prompt");
+    assert!(roster.lift(&said(between), now).is_err());
 }
 
 /// Break: let a hold said again with exceptions replace the one before back to its start, and the row it excepted
