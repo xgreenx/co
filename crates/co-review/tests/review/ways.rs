@@ -258,7 +258,7 @@ fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
         None,
     );
     let told = "used outside the code, so look whether each place still holds; `co callers uses` tells them all:\n";
-    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1, acme/scripts run.sh:2, acme/scripts run.sh:3 and 2 more\n";
+    let foo = "- the option `--foo` (src/args.rs:9) is gone: run.sh:1, acme/scripts run.sh:2 (not listed as public: tell the name alone), acme/scripts run.sh:3 (not listed as public: tell the name alone) and 2 more\n";
     let rest = "- the option `--all` (src/args.rs:3) is altered: run.sh:1\n- names beside these: 1\n";
     assert_eq!(case.follow(&all, None)?, format!("{told}{foo}{rest}"));
     assert_eq!(case.follow(&all, Some(r#"{"answers": []}"#))?, "");
