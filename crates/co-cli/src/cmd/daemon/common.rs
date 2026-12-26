@@ -276,6 +276,11 @@ impl<'d> Common<'d> {
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let queue = Runs::home(&daemon.home)
+            .inspect_err(|error| {
+                tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");
+            })
+            .ok();
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
@@ -291,11 +296,9 @@ impl<'d> Common<'d> {
             )?),
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
+            runs: queue.clone(),
         };
-        let row_runs = Runs::home(&daemon.home)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: the time of no row tells of its runs"))
-            .ok();
-        let (hosted, hosted_heard) = row_runs.clone().map(HostedNews::of).unzip();
+        let (hosted, hosted_heard) = queue.clone().map(HostedNews::of).unzip();
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
                 let copies = daemon.mirrors(CopyUse::Programs);
@@ -343,7 +346,7 @@ impl<'d> Common<'d> {
             calls: CallNews::of(Arc::clone(&room)),
             board,
             crowd: Arc::new(crowd),
-            row_runs: Arc::new(RowRuns::of(row_runs)),
+            row_runs: Arc::new(RowRuns::of(queue)),
             docker: docker.map(DockerKeep::desk),
             docker_heard: docker.map(DockerKeep::heard),
             room,
