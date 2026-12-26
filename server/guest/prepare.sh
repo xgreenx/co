@@ -45,7 +45,7 @@ if [ -z "${2:-}" ]; then
 else
   as_dev git init -q checkout
   cd checkout
-  as_dev GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth 1 --no-recurse-submodules "https://github.com/$1" "$2"
+  as_dev env GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch -q --depth 1 --no-recurse-submodules "https://github.com/$1" "$2"
   as_dev git -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
 fi
 as_dev bash -euo pipefail -c '. ../tools.sh; . ../prepare.sh'
