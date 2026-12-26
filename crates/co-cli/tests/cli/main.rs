@@ -75,7 +75,6 @@ mod stand_in;
 mod task;
 mod ten_rows;
 mod tokens;
-#[cfg(target_os = "macos")]
 mod trial;
 mod triggers;
 mod unlisted;

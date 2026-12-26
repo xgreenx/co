@@ -2,10 +2,17 @@
 
 #[cfg(target_os = "macos")]
 use std::ffi::OsString;
+#[cfg(target_os = "linux")]
+use std::io;
+#[cfg(target_os = "linux")]
+use std::os::fd::{AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd};
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::time::Duration;
+
+#[cfg(target_os = "linux")]
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
 /// `PROC_PIDUNIQIDENTIFIERINFO`, `proc_pidinfo`'s flavor that answers a process's ids, its pid version among them.
 #[cfg(target_os = "macos")]
@@ -38,6 +45,35 @@ pub struct Entry {
     pub exited: bool,
     /// The name the kernel gave it from its program at exec.
     pub name: String,
+}
+
+/// What the kernel holds of the peer of `socket` under `option`.
+#[cfg(target_os = "linux")]
+fn peer_option<T: Copy>(socket: BorrowedFd<'_>, option: libc::c_int) -> io::Result<T> {
+    let mut value = std::mem::MaybeUninit::<T>::uninit();
+    let size = size_of::<T>() as libc::socklen_t;
+    let mut written = size;
+    // SAFETY: `value` has room for `size` bytes and outlives the call; the kernel writes at most `written` bytes into it
+    // and says there how many it wrote.
+    let failed = unsafe {
+        libc::getsockopt(
+            socket.as_raw_fd(),
+            libc::SOL_SOCKET,
+            option,
+            value.as_mut_ptr().cast(),
+            &raw mut written,
+        )
+    };
+    if failed != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if written != size {
+        return Err(io::Error::other(
+            "the kernel answers another size for the socket's peer",
+        ));
+    }
+    // SAFETY: the kernel wrote all `size` bytes, and each caller's `T` is plain C data.
+    Ok(unsafe { value.assume_init() })
 }
 
 impl Process {
@@ -173,10 +209,39 @@ impl Process {
         })
     }
 
-    /// Off macOS no pid version is read.
+    /// The pid version of the process at this pid now: its start in clock ticks since boot, by its low bits, since Linux
+    /// counts no uses of a pid. A pid comes round again only after every other one, long past one tick. None when no
+    /// process runs at it.
     #[cfg(not(target_os = "macos"))]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the low bits tell two uses of a pid apart"
+    )]
     pub fn version(self) -> Option<i32> {
-        None
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+        // After the name, which ends at the last `)`, the start is the twentieth field.
+        let ticks: u64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+        Some(ticks as i32)
+    }
+
+    /// The process that connected `socket`, and its pid version. The kernel's handle on it, `SO_PEERPIDFD`, shows that
+    /// it still runs once its version is read, so the version is no later process's. An error where it exited, or where
+    /// the kernel is older than Linux 6.5 and gives no handle.
+    #[cfg(target_os = "linux")]
+    pub fn connected(socket: BorrowedFd<'_>) -> io::Result<(Process, i32)> {
+        let peer: libc::ucred = peer_option(socket, libc::SO_PEERCRED)?;
+        let handle: libc::c_int = peer_option(socket, libc::SO_PEERPIDFD)?;
+        // SAFETY: the kernel opened `handle` for this call, and nothing else holds it.
+        let handle = unsafe { OwnedFd::from_raw_fd(handle) };
+        let process = Process(peer.pid);
+        let version = process.version();
+        // The handle is readable once its process exited.
+        let now = Timespec { tv_sec: 0, tv_nsec: 0 };
+        let exited = poll(&mut [PollFd::new(&handle, PollFlags::IN)], Some(&now))? > 0;
+        version
+            .filter(|_| !exited)
+            .map(|version| (process, version))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "the process that connected has exited"))
     }
 
     /// The file the process runs, as the kernel holds it: a link it was started through is resolved, so a link

@@ -48,7 +48,6 @@ mod stands;
 mod taken;
 mod traffic;
 mod wait;
-#[cfg(target_os = "macos")]
 mod walk;
 mod wire;
 mod word;

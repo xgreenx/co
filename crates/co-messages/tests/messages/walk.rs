@@ -1,5 +1,5 @@
 //! The walk from a daemon's caller to its member over real processes: a copy of this test binary named `claude`,
-//! recorded as Claude Code records its session's process, is the caller its audit token names.
+//! recorded as Claude Code records its session's process, is the caller.
 
 use std::env;
 use std::ffi::OsString;
@@ -61,7 +61,7 @@ fn recorded(home: OsString) {
     io::stdin().read_to_end(&mut Vec::new()).expect("the parent's end");
 }
 
-/// A caller is named while its pid holds the version its audit token named, and refused once the version differs, as
+/// A caller is named while its pid holds the version it had at its connect, and refused once the version differs, as
 /// a pid that another process took since the connect does. Break: `Walk::asking` with no version check.
 #[test]
 fn a_caller_whose_pid_version_changed_since_its_connect_is_refused() {

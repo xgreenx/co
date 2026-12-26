@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
 use co_github::Part;
+#[cfg(target_os = "linux")]
+use co_sys::Process;
 #[cfg(target_os = "macos")]
 use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
@@ -296,15 +298,14 @@ impl Peer for Caller {
         }
     }
 
-    /// Linux names the peer by its pid alone, so the version is 0. [`Walk`](crate::members::Walk), which asks for the
-    /// process's version now, then names no member for it.
     #[cfg(target_os = "linux")]
     fn peer(stream: &UnixStream) -> io::Result<Caller> {
-        use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+        use std::os::fd::AsFd as _;
 
+        let (process, pid_version) = Process::connected(stream.as_fd())?;
         Ok(Caller {
-            pid: getsockopt(stream, PeerCredentials)?.pid(),
-            pid_version: 0,
+            pid: process.0,
+            pid_version,
         })
     }
 }
