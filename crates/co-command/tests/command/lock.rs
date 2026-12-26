@@ -485,6 +485,8 @@ fn a_star_in_a_place_stands_for_part_of_one_name() -> Outcome {
     }
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places = vec!["~/state/*/s.json".parse()?, "~/later".parse()?];
+    // Its places hold no file that the readers' lock opens.
+    lock.readers = None;
     let (lock, said) = lock.standing(&home.folder)?;
     assert_eq!(said, [Remark::Missing("~/later".parse()?)]);
     home.lock.lay(&lock)?;
@@ -522,6 +524,8 @@ fn a_place_made_later_below_a_link_is_held_by_its_real_path() -> Outcome {
     symlink(home.folder.join("far"), home.folder.join("near"))?;
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places = vec!["~/near/shut/word".parse()?, "~/near/*/key".parse()?];
+    // Its places hold no file that the readers' lock opens.
+    lock.readers = None;
     home.lock.lay(&lock.standing(&home.folder)?.0)?;
     fs::create_dir_all(home.folder.join("far/shut"))?;
     for file in ["shut/word", "one/key"] {
