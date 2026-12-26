@@ -9,7 +9,7 @@ use std::time::Duration;
 use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
-use co_github::{GitHub as _, GitHubError, OpenPull};
+use co_github::{FetchesMain as _, GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company;
@@ -237,7 +237,8 @@ impl Tools<'_> {
             ));
         }
         let [theirs, base] = [&into.branch, &into.base].map(|branch| format!("refs/heads/{branch}"));
-        self.git(&["fetch", "--quiet", "origin", &theirs, &base])?;
+        let fetch = ["fetch", "--quiet", "origin", &theirs, &base];
+        self.folder.fetches_main(|| self.git(&fetch).map(drop))?;
         let (theirs, own) = (
             self.git(&["rev-parse", "FETCH_HEAD"])?,
             self.git(&["rev-parse", "HEAD"])?,
