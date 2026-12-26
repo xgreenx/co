@@ -45,12 +45,12 @@ impl Daemon for Says {
     }
 }
 
-/// A daemon that is down.
-struct Down;
+/// A daemon that ends each ask in the way it holds.
+struct Ends(fn() -> Unanswered);
 
-impl Daemon for Down {
+impl Daemon for Ends {
     fn ask_line(&self, _: &str, _: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        Err(Unanswered::NotRunning)
+        Err((self.0)())
     }
 }
 
@@ -352,13 +352,18 @@ fn a_request_is_found_by_its_number_and_by_its_branch() {
 #[test]
 fn a_closed_login_and_no_daemon_refuse_in_one_line() {
     let gh = ScriptedGh::new(&[Answer::ok("[]")]);
-    let refused = Down.closed(&gh).reviews(&pr()).expect_err("nobody reads");
+    let refused = Ends(|| Unanswered::NotRunning)
+        .closed(&gh)
+        .reviews(&pr())
+        .expect_err("nobody reads");
     let why = refused.to_string();
     assert!(
         why.contains("co daemon not answering") && why.lines().count() == 1,
         "{why}"
     );
-    let search = Down.closed(&gh).search(co_github::SearchKind::Prs, &["acme"], &[]);
+    let search = Ends(|| Unanswered::NotRunning)
+        .closed(&gh)
+        .search(co_github::SearchKind::Prs, &["acme"], &[]);
     assert!(matches!(search, Err(GitHubError::OwnersLogin)), "{search:?}");
     assert_eq!(gh.tokens(), Vec::<String>::new());
 }
@@ -368,7 +373,7 @@ fn a_closed_login_and_no_daemon_refuse_in_one_line() {
 #[test]
 fn a_read_that_nobody_made_is_no_answer_of_githubs() {
     let gh = ScriptedGh::new(&[Answer::failed("asked")]);
-    let reads = Down.closed(&gh);
+    let reads = Ends(|| Unanswered::NotRunning).closed(&gh);
     let alone = reads
         .contains(&repo("acme/r"), &sha(OLDER), HEAD)
         .expect_err("a closed login");
@@ -562,4 +567,18 @@ fn a_read_names_all_it_shows() {
     let link = |n: usize| format!("https://github.com/acme/r{n}/pull/1").parse().expect("a link");
     let prs: Vec<PullRequestRef> = (0..21).map(link).collect();
     assert_eq!(Read::Checks { prs }.repos().len(), 21);
+}
+
+/// Breaks: tell a daemon that takes too long as one that refuses or is down, or the other way round.
+#[test]
+fn a_daemon_that_takes_too_long_is_late_and_no_other_is() {
+    let gh = ScriptedGh::new(&[Answer::failed("asked")]);
+    let late = |ends: fn() -> Unanswered| {
+        let read = Ends(ends).closed(&gh).repo_default_branch(&repo("acme/r"));
+        read.expect_err("no answer").late()
+    };
+    assert!(late(|| Unanswered::Late(Duration::from_secs(1))));
+    assert!(late(|| Unanswered::Deadline(Duration::from_secs(1))));
+    assert!(!late(|| Unanswered::NotRunning));
+    assert!(!late(|| Unanswered::Refused("no".to_owned())));
 }

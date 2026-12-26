@@ -3,7 +3,7 @@
 use co_core::{Refuses, Repo, RunError, Sha};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::io::{self, ErrorKind};
 use std::sync::Arc;
 use std::time::Duration;
 use thiserror::Error;
@@ -182,6 +182,9 @@ pub enum GitHubError {
     /// co's daemon, which reads it for the commands, did not tell it.
     #[error("co's daemon did not tell it: {0}")]
     Untold(String),
+    /// co's daemon did not answer in its time.
+    #[error("co's daemon did not tell it: {0}")]
+    Late(String),
     /// A read that co's daemon made for this process failed.
     #[error("{}", .0.why)]
     Told(Cause),
@@ -203,6 +206,7 @@ impl GitHubError {
             | Self::Limited { .. }
             | Self::Paused { .. }
             | Self::Untold(_)
+            | Self::Late(_)
             | Self::OwnersLogin
             | Self::Unasked => false,
             _ => true,
@@ -247,6 +251,24 @@ impl GitHubError {
         }
     }
 
+    /// Whether no answer came in its time.
+    pub fn late(&self) -> bool {
+        match self {
+            Self::Late(_)
+            | Self::Run {
+                source: RunError::Timeout { .. },
+                ..
+            } => true,
+            Self::Connection {
+                source: ConnectionError::Io(error),
+                ..
+            } => matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+            Self::Kept(error) => error.late(),
+            Self::Told(cause) => cause.late,
+            _ => false,
+        }
+    }
+
     /// Whether it was not asked, since it takes the owner's login, which this process does not use.
     pub(crate) fn closed(&self) -> bool {
         match self {
@@ -266,6 +288,9 @@ pub struct Cause {
     pub answered: bool,
     /// Whether a rate limit is used up, as [`GitHubError::limited`] says.
     pub limited: bool,
+    /// Whether no answer came in its time, as [`GitHubError::late`] says; not said by an older daemon.
+    #[serde(default)]
+    pub late: bool,
 }
 
 impl From<&GitHubError> for Cause {
@@ -274,6 +299,7 @@ impl From<&GitHubError> for Cause {
             why: error.to_string(),
             answered: error.answered(),
             limited: error.limited(),
+            late: error.late(),
         }
     }
 }
