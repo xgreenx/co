@@ -1935,6 +1935,40 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     );
 }
 
+/// Break: look at each file the daemon noted, and a new question or label starts it anew.
+#[test]
+fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let live = Setting::ALL.into_iter().filter(|setting| !setting.at_start());
+    let files: Vec<String> = live.map(|setting| format!("build/{}", setting.file())).collect();
+    let mut read: Vec<&str> = files.iter().map(String::as_str).collect();
+    read.push("build/limits.toml");
+    for job in EVERY_JOB {
+        checkout.reading(job, &[]);
+    }
+    checkout.reading(Job::Daemon, &read);
+    checkout.started(EVERY_JOB);
+    for file in &files {
+        fs::write(checkout.root.join(file), "new").expect("a setting");
+    }
+    checkout.root.commit_paths(&["build"], "new");
+    checkout.merged();
+
+    let ran = checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+
+    checkout.limit("one");
+    checkout.update(&[("LOADED", "1")]);
+    assert_eq!(
+        checkout.kicks(),
+        [Job::Daemon.kickstart()],
+        "a limit is kept from the start"
+    );
+}
+
 /// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
 #[test]
 fn a_setting_a_job_found_missing_restarts_it_once_it_stands() {
