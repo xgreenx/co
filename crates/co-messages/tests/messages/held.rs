@@ -573,20 +573,28 @@ fn a_changed_list_is_told_to_those_whose_rows_it_changes() {
     assert_eq!([AWAY, LEAD].map(|member| desk.wakes(member).len()), [1, 1]);
     assert_eq!(desk.ask(MANAGER, everyone()), Ok(None), "each list is told once");
 
-    let nobodys = held_but_for("2026-12-17T11:30:00.500000+00:00", "u-n", "T-0001/Row");
-    desk.roster(&[&HIRED, &first, &whole, &nobodys]);
+    let unheard = held_but_for("2026-12-17T11:30:00.500000+00:00", "u-n", r#"T-0001/Row", "T-0002"#);
+    desk.roster(&[&HIRED, &first, &whole, &unheard]);
+    let without_away = Running {
+        live: &[MANAGER, DEV, LEAD],
+        waking: &[],
+    };
     assert_eq!(
-        desk.ask(MANAGER, everyone()),
+        desk.ask(MANAGER, without_away),
         Ok(None),
-        "it gives and takes nobody's row"
+        "one row it changes is nobody's, and the owner of the other is away"
     );
 
     let other = held_but_for("2026-12-17T12:00:00.500000+00:00", "u-3", "T-0002");
-    desk.roster(&[&HIRED, &first, &whole, &nobodys, &other]);
+    desk.roster(&[&HIRED, &first, &whole, &unheard, &other]);
     let told = desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
     let told = told.unwrap_or_else(|| panic!("nobody was told"));
     let prompted: Vec<&str> = told.sent.to.iter().map(|to| to.session.as_str()).collect();
-    assert_eq!(prompted, [AWAY, DEV], "one row starts, the other stops");
+    assert_eq!(
+        prompted,
+        [AWAY, DEV],
+        "one row starts since the list told last, the other stops"
+    );
 }
 
 /// Every member running.
