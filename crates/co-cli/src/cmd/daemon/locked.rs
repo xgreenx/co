@@ -1,4 +1,5 @@
-//! The sessions whose commands start under the lock of macOS, written down for the script that starts them.
+//! The sessions whose commands start under the lock of macOS, and those under the lock that closes reading alone,
+//! written down for the script that starts them.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -29,18 +30,16 @@ pub struct LockedSessions {
 }
 
 impl LockedSessions {
-    /// The ids of each session of a member `who` holds: the app's, and each Claude conversation it runs, ran last or
-    /// joined with. The table alone says who is free, a manager too.
-    fn ids(&self, who: &LockedMembers) -> Result<BTreeSet<String>, Refusal> {
+    /// The ids of each session of a member whom `who` holds, and of each one it leaves out: the app's, and each Claude
+    /// conversation the member runs, ran last or joined with. The table alone says who is free, a manager too.
+    fn ids(&self, who: &LockedMembers) -> Result<[BTreeSet<String>; 2], Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions()).all().map_err(Refusal::of)?;
         let ringer = RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let mut ids = BTreeSet::new();
+        let [mut held, mut left] = [BTreeSet::new(), BTreeSet::new()];
         for (member, role) in &directory.staff {
             let name = directory.names.get(member).unwrap_or(member);
-            if !who.holds(name, role) {
-                continue;
-            }
+            let ids = if who.holds(name, role) { &mut held } else { &mut left };
             ids.insert(member.clone());
             ids.extend(ringer.current(&records, &directory, member).map(|id| id.to_string()));
             let joined = directory.aliases.iter().filter(|(_, runs_as)| *runs_as == member);
@@ -48,7 +47,7 @@ impl LockedSessions {
             let ran = records.0.iter().filter(|record| record.runs_for(member));
             ids.extend(ran.flat_map(|record| record.conversations()).map(str::to_owned));
         }
-        Ok(ids)
+        Ok([held, left])
     }
 }
 
@@ -66,10 +65,14 @@ impl Duty for LockedSessions {
     fn pass(&mut self, (): &mut (), _now: Timestamp) -> Result<Vec<Tell>, Refusal> {
         let shell = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?;
         if let Some(lock) = shell.lock {
-            let ids = self.ids(&lock.who)?;
-            LockFolder::of(&self.home)
-                .and_then(|folder| folder.sessions(ids.iter().map(String::as_str)))
-                .map_err(Refusal::of)?;
+            let [held, left] = self.ids(&lock.who)?;
+            // Without `[lock.readers]` those the lock leaves out stand outside it.
+            let readers = if lock.readers.is_some() { left } else { BTreeSet::new() };
+            let folder = LockFolder::of(&self.home).map_err(Refusal::of)?;
+            // A session on both lists is held whole, so one that becomes a reader is never on neither in between.
+            let readers = readers.iter().map(String::as_str);
+            folder.readers(readers).map_err(Refusal::of)?;
+            folder.sessions(held.iter().map(String::as_str)).map_err(Refusal::of)?;
         }
         Ok(Vec::new())
     }

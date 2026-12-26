@@ -1304,7 +1304,7 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     let root = Some(checkout.0.path());
     let parts = home.path().canonicalize()?.join(".local/state/co/lock");
     let differs = "it is not as co lays it";
-    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 3);
+    assert_eq!(co(&["settings", "check"], root)?.0.matches(differs).count(), 5);
 
     let (script, open) = co(&["settings", "lay", "--lock"], root)?;
 

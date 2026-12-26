@@ -17,7 +17,8 @@ use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
-/// A home with a closed folder, two closed by the start of their name, a kept file, and one member who is locked.
+/// A home with a closed folder, two closed by the start of their name, a kept file, one member who is locked and one
+/// who reads under the lock that closes reading alone.
 struct Home {
     folder: PathBuf,
     lock: LockFolder,
@@ -33,6 +34,7 @@ outside = ["/usr/bin/ssh"]
 free_programs = ["/bin/ps"]
 steered = ["org.example.Browser"]
 vars = { OWN_CONFIG = "~/work/a word" }
+readers = { open = ["~/keys/shut/login"], outside = ["/usr/bin/security"], free_programs = ["/usr/bin/sandbox-exec"] }
 "#;
 
 impl Home {
@@ -44,9 +46,11 @@ impl Home {
             fs::write(folder.join(own).join("word"), "made up")?;
         }
         fs::write(folder.join("settings.json"), "{}")?;
+        fs::write(folder.join("keys/shut/login"), "signed in")?;
         let lock = LockFolder::of(&HomeFolder::at(&folder))?;
         lock.lay(&toml::from_str::<Lock>(TABLE)?)?;
-        lock.sessions(["member"])?;
+        lock.sessions(["member", "both"])?;
+        lock.readers(["lead", "both"])?;
         Ok(Home {
             folder,
             lock,
@@ -121,6 +125,96 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
         script.display()
     );
     assert!(!home.runs("member", &again)?.0, "another id takes the lock off");
+    Ok(())
+}
+
+/// Break: leave the places out of the reading profile, and the lead reads the word; close folders or writes in it, and
+/// the listing or the switch is refused.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_reader_reads_no_closed_file_but_an_open_one_and_switches_the_lock_off() -> Outcome {
+    let home = Home::open()?;
+    for line in [
+        "cat keys/shut/word",
+        "cat tool-a/word",
+        "cd keys && grep -r made .",
+        "ln -s keys/shut l; cat l/word",
+    ] {
+        let (_, said) = home.runs("lead", line)?;
+        assert!(!said.contains("made up"), "{line}: {said}");
+    }
+    assert_eq!(
+        home.runs("lead", "cat keys/shut/login")?,
+        (true, "signed in".to_owned())
+    );
+    let (went, said) = home.runs("lead", "ls keys/shut")?;
+    assert!(went && said.contains("word"), "{said}");
+    let (went, said) = home.runs("lead", "find keys -type l -o -type f -links +1 -print; echo walked")?;
+    assert!(
+        went && said.ends_with("walked\n"),
+        "a look through the places goes: {said}"
+    );
+    assert!(
+        home.runs("lead", "echo x >> settings.json")?.0,
+        "nothing is kept from a reader's writing"
+    );
+    assert!(home.runs("lead", "touch .local/state/co/lock/off")?.0);
+    assert_eq!(home.runs("member", "cat keys/shut/word")?, (true, "made up".to_owned()));
+    assert_eq!(home.runs("lead", "cat keys/shut/word")?, (true, "made up".to_owned()));
+    Ok(())
+}
+
+/// Breaks: let the reading profile read its sign, and a reader's line in a reader's is wrapped again and refused; let it
+/// close the whole lock's sign, and a member's line in a reader's runs under the reading lock alone.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_line_started_under_the_reading_lock_is_locked_by_its_own_session() -> Outcome {
+    let home = Home::open()?;
+    let script = home.lock.script();
+    let again = format!("'{}' 'cat keys/shut/login; cat keys/shut/word'", script.display());
+    let (_, said) = home.runs("lead", &again)?;
+    assert!(said.starts_with("signed in") && !said.contains("made up"), "{said}");
+    for line in ["cat keys/shut/login", "echo x >> settings.json"] {
+        let member = format!("CLAUDE_CODE_HOST_SESSION_ID=member '{}' '{line}'", script.display());
+        let (went, said) = home.runs("lead", &member)?;
+        assert!(!went && !said.contains("signed in"), "{line}: {said}");
+    }
+    Ok(())
+}
+
+/// Break: look at `readers` first in the script, and the session on both lists writes a kept file.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_session_on_both_lists_is_held_by_the_whole_lock() -> Outcome {
+    let home = Home::open()?;
+    let (went, said) = home.runs("both", "echo x >> settings.json")?;
+    assert!(!went, "{said}");
+    Ok(())
+}
+
+/// Break: leave the programs out of the reading profile, and `security` starts or `ps` does not.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_reader_starts_the_free_programs_and_none_of_its_outside() -> Outcome {
+    let home = Home::open()?;
+    let (went, said) = home.runs("lead", "/usr/bin/security list-keychains")?;
+    assert!(!went && said.contains("not permitted"), "{said}");
+    let (went, said) = home.runs("lead", "/bin/ps -p $$ -o pid=")?;
+    assert!(went, "{said}");
+    Ok(())
+}
+
+/// Break: take an `open` path that lies in no place, or one with a `*`, and the reading lock opens what it should not.
+#[test]
+fn an_open_path_outside_the_places_or_with_a_star_is_refused() -> Outcome {
+    let home = Home::open()?;
+    for open in ["~/work/word", "~/keys/shut/l*"] {
+        let table = TABLE.replace("~/keys/shut/login", open);
+        let lock: Lock = toml::from_str(&table)?;
+        let why = lock.standing(&home.folder).expect_err(open).to_string();
+        assert!(why.contains(open), "{why}");
+    }
+    assert!(toml::from_str::<Lock>(TABLE)?.standing(&home.folder).is_ok());
     Ok(())
 }
 
@@ -202,11 +296,19 @@ fn one_switch_takes_the_lock_off_and_puts_it_back() -> Outcome {
 #[test]
 #[cfg(target_os = "macos")]
 fn a_missing_part_refuses_a_locked_session_alone() -> Outcome {
-    for part in ["profile.sb", "sign"] {
+    for (part, session) in [
+        ("profile.sb", "member"),
+        ("sign", "member"),
+        ("profile-read.sb", "lead"),
+        ("sign-read", "lead"),
+    ] {
         let home = Home::open()?;
         fs::remove_file(home.folder.join(".local/state/co/lock").join(part))?;
-        let (went, said) = home.runs("member", "echo ran")?;
-        assert!(!went && said.contains(part) && !said.contains("ran\n"), "{said}");
+        let (went, said) = home.runs(session, "echo ran")?;
+        assert!(
+            !went && said.contains(part) && !said.contains("ran\n"),
+            "{session}: {said}"
+        );
         assert_eq!(home.runs("owner", "echo ran")?, (true, "ran\n".to_owned()));
     }
     Ok(())
@@ -422,19 +524,24 @@ fn a_lock_that_is_switched_off_or_has_no_list_says_that_it_holds_nobody() -> Out
     Ok(())
 }
 
-/// Break: compare the texts alone, or lay with the switch left as it is.
+/// A sign does not read under the lock, so it is compared by its length. Breaks: compare the texts alone; read a sign;
+/// or lay with the switch left as it is.
 #[test]
 fn a_part_that_is_changed_missing_or_can_t_be_run_is_named_and_a_lay_mends_it() -> Outcome {
     let home = Home::open()?;
     let mut lock: Lock = toml::from_str(TABLE)?;
     assert!(home.lock.unlike(&lock)?.is_empty());
     let parts = home.folder.join(".local/state/co/lock");
+    let sign = fs::read_to_string(parts.join("sign"))?;
+    fs::write(parts.join("sign"), "x".repeat(sign.len()))?;
+    assert!(home.lock.unlike(&lock)?.is_empty(), "a sign of its length stands");
     fs::write(parts.join("profile.sb"), "(version 1)")?;
     fs::remove_file(parts.join("sign"))?;
+    fs::write(parts.join("sign-read"), "x")?;
     fs::set_permissions(parts.join("run"), fs::Permissions::from_mode(0o600))?;
     assert_eq!(
         home.lock.unlike(&lock)?,
-        ["profile.sb", "sign", "run"].map(|part| parts.join(part))
+        ["profile.sb", "sign", "sign-read", "run"].map(|part| parts.join(part))
     );
 
     lock.on = false;
