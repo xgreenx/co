@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Gives `co` its next number: opens the request that changes it, whose merge has `release.yml` publish the version.
 
-    changes/number.py
+    python3 -I changes/number.py    opens the draft and prints its link
+    co pr link <task> <its link>    links it to the task that it is for
+    gh pr ready <its link>          has it tested and reviewed
 
 It cuts the number from the newest state of `main` whose release is no pre-release, for a state loses that mark once it
 served and passed its look. A note that ends with `.do.md` grows the middle number, any other the last one. It opens
