@@ -33,13 +33,16 @@ use crate::{
     decided::Decided as _,
     fixture::{
         Desk,
+        HOLDS_TOKEN,
         Outcome,
         Refused as _,
         member,
+        token,
     },
 };
 
 const ONE: &str = pr!(21);
+const LATER: &str = pr!(22);
 const PLAN: &str = "| row | owner | files | what | why | gives | state | points |\n|---|---|---|---|---|---|---|---|\n\
     | Oven: rebuild the grate by hand | dev-9 (took; was free (developer)) | src/oven | Bread is baked at any hour. | \
     The oven is cold at night. | Fresh bread. | open | 5 |\n\
@@ -174,7 +177,8 @@ fn an_architect_reads_what_the_row_gives_and_what_is_decided_of_it() -> Outcome 
     Ok(())
 }
 
-/// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, or never again where no answer came in time.
+/// Breaks: let anybody ask; keep the architects from it, who review the row; ask twice at one moment, as on the code of a
+/// second request; or never again where no answer came in time.
 #[test]
 fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     let desk = desk()?;
@@ -205,6 +209,44 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     assert!(
         desk.posed("dev-9", "Oven", code)?.is_ok(),
         "the other moment"
+    );
+    desk.answered(Some(ONE), Some(ANOTHER))?;
+    desk.links_oven(LATER)?;
+    let later = pull(LATER);
+    let code = Looked::Code {
+        pr: &later,
+        files: &[],
+    };
+    assert!(refused("dev-9", "Oven", code)?.contains("it is asked once"));
+    Ok(())
+}
+
+/// Breaks: refuse an answer that was paid for since it quotes a credential, so that it is asked and paid for again; keep the
+/// credential; or lose the proposal with it.
+#[test]
+fn an_answer_that_quotes_a_credential_is_kept_without_it() -> Outcome {
+    let desk = desk()?;
+    let quotes = |answer: String| ShapeAsked {
+        row: "Oven".into(),
+        pr: None,
+        answer: Some(answer),
+        seconds: 90,
+    };
+    let mut co = desk.co("dev-9");
+    let asked = quotes(format!("The test holds {}.\n{ANOTHER}", token()));
+    assert_eq!(
+        co.note_shape(desk.id(), asked.clone()).refused(),
+        HOLDS_TOKEN
+    );
+    let kept = co.without_credentials(asked);
+    let line = "(A line that held a credential is left out.)";
+    assert_eq!(kept, quotes(format!("{line}\n{ANOTHER}")));
+    co.note_shape(desk.id(), kept)?;
+    let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
+    assert!(
+        again
+            .err()
+            .is_some_and(|why| why.contains("it is asked once"))
     );
     Ok(())
 }

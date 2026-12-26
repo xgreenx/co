@@ -218,6 +218,7 @@ impl Command for ShapeArgs {
                     seconds,
                     answer: answered.ok().map(|answer| answer.text),
                 };
+                let asked = co.without_credentials(asked);
                 let told = Told {
                     task: id,
                     asked: &asked,

@@ -30,6 +30,7 @@ use co_fixtures::{
         Asked,
         FakeGitHub,
     },
+    pr,
     tasks::{
         BASE_TIP,
         HEAD,
@@ -1772,17 +1773,21 @@ fn a_reviewer_reads_the_questions_of_its_role_before_its_verdict() -> Outcome {
 }
 
 /// The architect of a request asks one question first, and reads the answer where one came. Breaks: put it to another role; or
-/// take the answer about the shape in words for one about this code, or the other way round.
+/// take the answer about the shape in words for one about the code, or the other way round; ask again on a second request of
+/// the row; or never about a row that came to it.
 #[test]
 fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
     let case = Case::by_role()?;
     case.link("developer", None)?;
-    let row = PrRow {
-        url: pull(URL),
-        row: "Net".to_owned(),
-        beside: Vec::new(),
+    let is_for = |url: &str, row: &str, beside: &[&str]| -> Outcome {
+        let named = PrRow {
+            url: pull(url),
+            row: row.to_owned(),
+            beside: beside.iter().map(|&row| row.to_owned()).collect(),
+        };
+        case.desk.write_as("developer", named)
     };
-    case.desk.write_as("developer", row)?;
+    is_for(URL, "Net", &[])?;
     let read = |key: &str| -> Outcome<String> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
         let co = case.desk.co(key);
@@ -1808,10 +1813,25 @@ fn an_architect_asks_one_question_before_it_reads_the_code() -> Outcome {
         told.contains(":** the line\n") && told.contains(&ask),
         "{told}"
     );
-    answers(Some(URL), "the net")?;
+    let earlier = pr!(3);
+    is_for(earlier, "Net", &[])?;
+    answers(Some(earlier), "the net")?;
     let told = read("architect")?;
     assert!(
-        told.contains(":** the net\n") && !told.contains(&ask),
+        told.contains(":** the net\n") && !told.contains("co shape ask"),
+        "{told}"
+    );
+    is_for(URL, "Net", &["Rope"])?;
+    let told = read("architect")?;
+    let ask = format!("`co shape ask T-0001 Rope --code {URL}`");
+    assert!(
+        told.contains(":** the net\n") && told.contains(&ask),
+        "{told}"
+    );
+    is_for(earlier, "Net", &["Rope"])?;
+    let told = read("architect")?;
+    assert!(
+        told.matches(":** the net\n").count() == 1 && !told.contains("co shape ask"),
         "{told}"
     );
     Ok(())
