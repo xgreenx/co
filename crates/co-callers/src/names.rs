@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use proc_macro2::{TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
@@ -56,8 +55,47 @@ struct Listed {
     word: Option<String>,
     /// The type of the variant itself, which holds the options written there.
     own: Type,
-    /// The names of the types that it holds.
-    holds: BTreeSet<String>,
+    /// The types that it holds.
+    holds: BTreeSet<Held>,
+}
+
+/// A type as another one names it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Held {
+    /// The module written before it.
+    module: Option<String>,
+    name: String,
+}
+
+impl Held {
+    /// Whether the module before it is `file`'s.
+    fn stands_in(&self, file: &str) -> bool {
+        let path = file.trim_end_matches(".rs").trim_end_matches("/mod");
+        self.module.as_deref() == path.rsplit('/').next()
+    }
+}
+
+/// Takes in each type that a type names, those of its generics too.
+#[derive(Default)]
+struct Types(BTreeSet<Held>);
+
+impl Types {
+    fn of<'t>(types: impl IntoIterator<Item = &'t syn::Type>) -> BTreeSet<Held> {
+        let mut held = Types::default();
+        types.into_iter().for_each(|one| held.visit_type(one));
+        held.0
+    }
+}
+
+impl<'a> Visit<'a> for Types {
+    fn visit_path(&mut self, path: &'a syn::Path) {
+        let mut names = path.segments.iter().rev().map(|segment| segment.ident.to_string());
+        if let Some(name) = names.next() {
+            let module = names.next();
+            self.0.insert(Held { module, name });
+        }
+        visit::visit_path(self, path);
+    }
 }
 
 /// The names in the files read, and the commands that they stand in.
@@ -66,8 +104,8 @@ pub(crate) struct Names {
     pub(crate) names: BTreeMap<Name, Declared>,
     /// The commands that a type lists.
     lists: BTreeMap<Type, Vec<Listed>>,
-    /// The names of the types whose arguments or commands a type takes in.
-    takes: BTreeMap<Type, BTreeSet<String>>,
+    /// The types whose arguments or commands a type takes in.
+    takes: BTreeMap<Type, BTreeSet<Held>>,
     /// The types that a program begins with, each with the program's name.
     programs: BTreeMap<Type, String>,
     /// The files that declare a type, by its name.
@@ -111,9 +149,9 @@ impl Names {
     }
 
     /// Whether `name` stands here too: by the same type, or by one of its name in another file where its own file has none
-    /// now.
-    pub(crate) fn same(&self, name: &Name) -> Option<&Declared> {
-        self.names.get(name).or_else(|| {
+    /// now. A field or a word stands here too where its type went and one that `before` did not have declares it.
+    pub(crate) fn same(&self, name: &Name, before: &Names) -> Option<&Declared> {
+        let moved = || {
             let files = self
                 .types
                 .get(&name.of.name)
@@ -125,19 +163,38 @@ impl Names {
                 };
                 self.names.get(&Name { of, ..name.clone() })
             })
-        })
+        };
+        let renamed = || {
+            let read = matches!(name.kind, NameKind::Field | NameKind::Word);
+            if !read || self.types.contains_key(&name.of.name) {
+                return None;
+            }
+            let same = |other: &Name| {
+                let new = !before.types.contains_key(&other.of.name);
+                new && other.kind == name.kind && other.text == name.text
+            };
+            self.names
+                .iter()
+                .find_map(|(other, declared)| same(other).then_some(declared))
+        };
+        self.names.get(name).or_else(moved).or_else(renamed)
     }
 
-    /// The types that `name` may mean in `file`: the file's own, else each of that name.
-    fn meant(&self, name: &str, file: &str) -> Vec<Type> {
-        let files = self.types.get(name).into_iter().flatten();
-        let own = files.clone().any(|one| one == file);
-        let meant = files.filter(|one| !own || *one == file);
+    /// The types that `held` may mean in `file`: those in the file of the module before it, else the file's own, else each
+    /// of that name.
+    fn meant(&self, held: &Held, file: &str) -> Vec<Type> {
+        let files = self.types.get(&held.name);
         let of = |file: &String| Type {
-            name: name.to_owned(),
+            name: held.name.clone(),
             file: file.clone(),
         };
-        meant.map(of).collect()
+        let those = |stands: &dyn Fn(&str) -> bool| -> Vec<Type> {
+            let files = files.into_iter().flatten();
+            files.filter(|one| stands(one)).map(of).collect()
+        };
+        let nearest = [those(&|one| held.stands_in(one)), those(&|one| one == file)];
+        let nearest = nearest.into_iter().find(|types| !types.is_empty());
+        nearest.unwrap_or_else(|| those(&|_| true))
     }
 
     /// The commands that these types make, from the types down that clap's `Parser` reads.
@@ -148,7 +205,7 @@ impl Names {
             programs: BTreeMap::new(),
         };
         for (of, program) in &self.programs {
-            commands.follow(of, &[], program);
+            commands.follow(of, &[], program, &mut Vec::new());
         }
         commands
     }
@@ -165,24 +222,28 @@ pub(crate) struct Commands<'n> {
 }
 
 impl<'n> Commands<'n> {
-    fn follow(&mut self, of: &Type, words: &[String], program: &'n str) {
-        if !self.of.entry(of.clone()).or_default().insert(words.to_vec()) {
+    /// Takes in what stands below the type `of`, whose commands begin with `words`; `above` are the types on the way down
+    /// to it, none of which is followed again.
+    fn follow(&mut self, of: &Type, words: &[String], program: &'n str, above: &mut Vec<Type>) {
+        if above.contains(of) || !self.of.entry(of.clone()).or_default().insert(words.to_vec()) {
             return;
         }
         self.programs.insert(of.clone(), program);
+        above.push(of.clone());
         let names = self.names;
-        for name in names.takes.get(of).into_iter().flatten() {
-            for inner in names.meant(name, &of.file) {
-                self.follow(&inner, words, program);
+        for held in names.takes.get(of).into_iter().flatten() {
+            for inner in names.meant(held, &of.file) {
+                self.follow(&inner, words, program, above);
             }
         }
         for listed in names.lists.get(of).into_iter().flatten() {
             let below: Vec<String> = words.iter().chain(&listed.word).cloned().collect();
-            self.follow(&listed.own, &below, program);
-            for inner in listed.holds.iter().flat_map(|name| names.meant(name, &of.file)) {
-                self.follow(&inner, &below, program);
+            self.follow(&listed.own, &below, program, above);
+            for inner in listed.holds.iter().flat_map(|held| names.meant(held, &of.file)) {
+                self.follow(&inner, &below, program, above);
             }
         }
+        above.pop();
     }
 
     /// The words of each command that the type `of` holds the arguments or the commands of.
@@ -280,11 +341,7 @@ impl<'a> Visit<'a> for Reader<'_> {
                 of: &of,
                 case: Case::of(&item.attrs),
             };
-            for field in &item.fields {
-                if let Some(ident) = &field.ident {
-                    self.reads(within, (ident, &field.attrs), &field.ty);
-                }
-            }
+            self.fields(within, &item.fields);
         }
     }
 
@@ -314,6 +371,16 @@ impl<'a> Visit<'a> for Reader<'_> {
             };
             for variant in &item.variants {
                 self.reads(within, (&variant.ident, &variant.attrs), &variant.fields);
+                if attribute == "serde" {
+                    let case = Case::given(&variant.attrs, "rename_all");
+                    let of_all = Case::given(&item.attrs, "rename_all_fields");
+                    let within = Within {
+                        kind: NameKind::Field,
+                        case: case.or(of_all).unwrap_or(Case::AsIs),
+                        ..within
+                    };
+                    self.fields(within, &variant.fields);
+                }
             }
         }
     }
@@ -370,26 +437,13 @@ impl Reader<'_> {
         self.names.names.insert(name, Declared { at, read_as });
     }
 
-    /// The words of a type, those of its generics too.
-    fn words_in(tokens: TokenStream) -> BTreeSet<String> {
-        let mut words = BTreeSet::new();
-        for token in tokens {
-            match token {
-                TokenTree::Ident(word) => drop(words.insert(word.to_string())),
-                TokenTree::Group(group) => words.extend(Reader::words_in(group.stream())),
-                _ => {}
-            }
-        }
-        words
-    }
-
     /// Takes in the options and the inner types of `fields`, which clap reads for the type `of`.
     fn arguments(&mut self, of: &Type, fields: &Fields) {
         for field in fields {
             let command = Given::of(&field.attrs, "command");
             if command.has("subcommand") || command.has("flatten") {
                 let takes = self.names.takes.entry(of.clone()).or_default();
-                takes.extend(Reader::words_in(field.ty.to_token_stream()));
+                takes.extend(Types::of([&field.ty]));
             }
             let arg = Given::of(&field.attrs, "arg");
             let Some(ident) = field.ident.as_ref().filter(|_| arg.has("long")) else {
@@ -397,8 +451,7 @@ impl Reader<'_> {
             };
             let long = arg.text("long").unwrap_or_else(|| Case::Kebab.write(ident));
             let read_as = format!("{} {}", field.ty.to_token_stream(), arg.only(&WRITTEN));
-            let more = arg.text("alias").into_iter().chain(arg.text("visible_alias"));
-            for long in more.chain([long]) {
+            for long in arg.aliases().into_iter().chain([long]) {
                 self.add(
                     Name::of(NameKind::Option, format!("--{long}"), of),
                     ident,
@@ -422,16 +475,24 @@ impl Reader<'_> {
         };
         self.arguments(&own, &variant.fields);
         let holds = match &variant.fields {
-            Fields::Unnamed(fields) => Reader::words_in(fields.to_token_stream()),
+            Fields::Unnamed(fields) => Types::of(fields.unnamed.iter().map(|field| &field.ty)),
             _ => BTreeSet::new(),
         };
-        let more = command.text("alias").into_iter().chain(command.text("visible_alias"));
-        for word in more.chain(word.clone()) {
+        for word in command.aliases().into_iter().chain(word.clone()) {
             // The type that holds its arguments is nothing that a caller writes.
             self.add(Name::of(NameKind::Command, word, of), &variant.ident, String::new());
         }
         let lists = self.names.lists.entry(of.clone()).or_default();
         lists.push(Listed { word, own, holds });
+    }
+
+    /// Takes in each of `fields` that has a name.
+    fn fields(&mut self, within: Within<'_>, fields: &Fields) {
+        for field in fields {
+            if let Some(ident) = &field.ident {
+                self.reads(within, (ident, &field.attrs), &field.ty);
+            }
+        }
     }
 
     /// Takes in the field or the word `ident` of the type `within`, with its `attributes`; `holds` is its type.
@@ -452,7 +513,7 @@ impl Reader<'_> {
             holds.to_token_stream(),
             serde.only(&["with", "deserialize_with"])
         );
-        for name in serde.text("alias").into_iter().chain([name]) {
+        for name in serde.aliases().into_iter().chain([name]) {
             self.add(Name::of(within.kind, name, within.of), ident, read_as.clone());
         }
     }
@@ -499,6 +560,18 @@ impl Given {
         })
     }
 
+    /// Each other name that it gives.
+    fn aliases(&self) -> Vec<String> {
+        let words = ["alias", "aliases", "visible_alias", "visible_aliases"];
+        let mut found = Aliases::default();
+        for meta in words.iter().flat_map(|word| self.named(word)) {
+            if let Meta::NameValue(given) = meta {
+                found.visit_expr(&given.value);
+            }
+        }
+        found.0
+    }
+
     /// What it gives for each of `words`.
     fn only(&self, words: &[&str]) -> String {
         let kept = self
@@ -508,6 +581,16 @@ impl Given {
         kept.map(|meta| meta.to_token_stream().to_string())
             .collect::<Vec<_>>()
             .join(", ")
+    }
+}
+
+/// Takes in each text of a value, one alone or several in a list.
+#[derive(Default)]
+struct Aliases(Vec<String>);
+
+impl<'a> Visit<'a> for Aliases {
+    fn visit_lit_str(&mut self, text: &'a syn::LitStr) {
+        self.0.push(text.value());
     }
 }
 
@@ -528,17 +611,22 @@ enum Case {
 impl Case {
     /// The one that serde's `rename_all` names in `attributes`; none stands for the names as they are.
     fn of(attributes: &[Attribute]) -> Case {
-        match Given::of(attributes, "serde").text("rename_all").as_deref() {
-            Some("lowercase") => Case::Flat,
-            Some("UPPERCASE") => Case::UpperFlat,
-            Some("PascalCase") => Case::Pascal,
-            Some("camelCase") => Case::Camel,
-            Some("snake_case") => Case::Snake,
-            Some("SCREAMING_SNAKE_CASE") => Case::UpperSnake,
-            Some("kebab-case") => Case::Kebab,
-            Some("SCREAMING-KEBAB-CASE") => Case::UpperKebab,
+        Case::given(attributes, "rename_all").unwrap_or(Case::AsIs)
+    }
+
+    /// The one that serde's `word` names in `attributes`.
+    fn given(attributes: &[Attribute], word: &str) -> Option<Case> {
+        Some(match Given::of(attributes, "serde").text(word)?.as_str() {
+            "lowercase" => Case::Flat,
+            "UPPERCASE" => Case::UpperFlat,
+            "PascalCase" => Case::Pascal,
+            "camelCase" => Case::Camel,
+            "snake_case" => Case::Snake,
+            "SCREAMING_SNAKE_CASE" => Case::UpperSnake,
+            "kebab-case" => Case::Kebab,
+            "SCREAMING-KEBAB-CASE" => Case::UpperKebab,
             _ => Case::AsIs,
-        }
+        })
     }
 
     fn write(self, ident: &Ident) -> String {

@@ -1,5 +1,5 @@
 //! Where a name is used that a change takes away or alters, by the name alone: in the scripts, the workflows and the texts
-//! of this repository and of those beside it. What a parser reads, such as code and settings, is left to that parser.
+//! of this repository and of those beside it, a field and a word in the settings too.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -13,8 +13,10 @@ use crate::texts::Files;
 
 /// How long one git may take.
 const GIT: Duration = Duration::from_secs(30);
-/// What has a parser of its own.
-const PARSED: [&str; 5] = ["*.rs", "*.toml", "*.json", "*.jsonc", "*.lock"];
+/// What is not searched: code, whose compiler finds a name that is gone, what programs write, and cargo's own settings.
+const PASSED_OVER: [&str; 5] = ["*.rs", "*.json", "*.jsonc", "*.lock", "*Cargo.toml"];
+/// The settings: they hold fields and words, and no command.
+const SETTINGS: &str = ".toml";
 /// How many characters of a line that uses a name are told.
 const SHOWN: usize = 120;
 
@@ -126,11 +128,14 @@ impl Uses<'_> {
         };
         let (old, new) = (names(self.base)?, names(self.head)?);
         // A type that moved to another file has the same names there.
-        let altered = old.names.iter().filter_map(|(name, before)| match new.same(name) {
-            None => Some((name, true, &before.at)),
-            Some(after) if after.read_as != before.read_as => Some((name, false, &after.at)),
-            Some(_) => None,
-        });
+        let altered = old
+            .names
+            .iter()
+            .filter_map(|(name, before)| match new.same(name, &old) {
+                None => Some((name, true, &before.at)),
+                Some(after) if after.read_as != before.read_as => Some((name, false, &after.at)),
+                Some(_) => None,
+            });
         let altered: Vec<_> = altered.collect();
         let of_commands = |kind| matches!(kind, NameKind::Command | NameKind::Option);
         let (mut before, mut after) = (Names::default(), Names::default());
@@ -198,8 +203,8 @@ impl Uses<'_> {
             let mut args = vec!["grep", "-nIFz"];
             args.extend(writes.iter().flat_map(|text| ["-e", text]));
             args.extend([commit, "--", "."]);
-            let parsed = PARSED.map(|glob| format!(":(exclude){glob}"));
-            args.extend(parsed.iter().map(String::as_str));
+            let passed_over = PASSED_OVER.map(|glob| format!(":(exclude){glob}"));
+            args.extend(passed_over.iter().map(String::as_str));
             for line in (Repository { folder, runner }).git(&args)?.lines() {
                 // `<commit>:<file>`, the line's number and its text, a zero byte between each two.
                 let mut told = line.splitn(3, '\0');
@@ -214,7 +219,7 @@ impl Uses<'_> {
                     continue;
                 }
                 for (one, uses) in sought.iter().zip(&mut uses) {
-                    if one.stands_in(text) {
+                    if one.stands_in(file, text) {
                         uses.push(Use {
                             repo: repo.cloned(),
                             at: Place {
@@ -241,9 +246,11 @@ impl Uses<'_> {
 }
 
 impl Sought<'_> {
-    /// Whether the line `text` uses it.
-    fn stands_in(&self, text: &str) -> bool {
-        self.writes.iter().any(|name| holds(text, name))
+    /// Whether the line `text` of `file` uses it.
+    fn stands_in(&self, file: &str, text: &str) -> bool {
+        let of_commands = matches!(self.name.kind, NameKind::Command | NameKind::Option);
+        !(of_commands && file.ends_with(SETTINGS))
+            && self.writes.iter().any(|name| holds(text, name))
             && (self.with.is_empty() || self.with.iter().any(|word| holds(text, word)))
     }
 }

@@ -357,7 +357,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
 
     let own = "--dry-run of Send, src/args.rs:4: gone, 1 uses\n  send.sh:1: send --dry-run\n";
     let told = world.co(&["uses"])?;
-    assert_eq!(told.stdout, own, "{told}");
+    let untold = "Not looked in acme/site: the daemon has no copy of it yet.\n";
+    assert_eq!(told.stdout, format!("{own}{untold}"), "{told}");
 
     let copy = world.state()?.join("copies/names/acme/site.git");
     fs::create_dir_all(&copy)?;

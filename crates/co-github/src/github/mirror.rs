@@ -137,7 +137,12 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
-        self.source.at(repo, self.folder.join(format!("{repo}.git")))
+        self.source.at(repo, Mirrors::git_dir(&self.folder, repo))
+    }
+
+    /// Where the copy of `repo` stands among those in `folder`.
+    pub fn git_dir(folder: &Path, repo: &Repo) -> PathBuf {
+        folder.join(format!("{repo}.git"))
     }
 
     /// The newest commit of `pr`, as `github` and its copy show it, where that brings nothing of its own since `covered`
@@ -313,9 +318,10 @@ impl Mirror<'_> {
 
     /// Whether the copy in `git_dir` holds [`Mirror::NEWEST`].
     pub fn has_newest(git_dir: &Path) -> bool {
-        // git moves a ref out of its own file when it tidies up.
-        let packed = fs::read_to_string(git_dir.join("packed-refs")).unwrap_or_default();
-        git_dir.join(Mirror::NEWEST).exists() || packed.lines().any(|line| line.ends_with(Mirror::NEWEST))
+        let folder = format!("--git-dir={}", git_dir.display());
+        let git = Tool::own_git();
+        let asked = git.command(&[&folder, "rev-parse", "--verify", "--quiet", Mirror::NEWEST]);
+        git.process.run(&asked).is_ok_and(|done| done.code == Some(0))
     }
 
     /// Keeps what it weighs after its first fetch.

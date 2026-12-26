@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::Args;
 use co_callers::{Beside, Used, Uses};
 use co_core::{Build, Globs, Refusal, Repo, Sha, System};
-use co_github::Mirror;
+use co_github::{Mirror, Mirrors};
 use co_ledger::Projects;
 use co_review::sets::Questions;
 
@@ -30,24 +30,30 @@ pub struct UsesArgs {
 
 /// The other repositories of a project, in the copies that the daemon keeps of them.
 #[derive(Debug)]
-pub(crate) struct Neighbours(Vec<Beside>);
+pub(crate) struct Neighbours {
+    kept: Vec<Beside>,
+    /// Those that the daemon has not copied yet, so nobody looks there.
+    missing: Vec<Repo>,
+}
 
 impl Neighbours {
-    /// Those of `repo` by the projects in `build`, where the daemon's folder is `state`. One that the daemon has not copied
-    /// yet is left out, and the log says so.
+    /// Those of `repo` by the projects in `build`, where the daemon's folder is `state`.
     pub(crate) fn of(state: PathBuf, build: &Build, repo: &Repo) -> Result<Neighbours, Refusal> {
         let copies = StateCopies::of(state).at(CopyUse::Names);
         let beside = Projects::of(build)?.beside(repo).into_iter();
         let beside = beside.map(|repo| Beside {
-            git_dir: copies.join(format!("{repo}.git")),
+            git_dir: Mirrors::git_dir(&copies, &repo),
             commit: Mirror::NEWEST.to_owned(),
             repo,
         });
         let (kept, missing): (Vec<_>, Vec<_>) = beside.partition(|one| Mirror::has_newest(&one.git_dir));
-        for Beside { repo, .. } in missing {
+        for Beside { repo, .. } in &missing {
             tracing::warn!(%repo, "co callers: the daemon has no copy of it yet, so nobody looks there");
         }
-        Ok(Neighbours(kept))
+        Ok(Neighbours {
+            kept,
+            missing: missing.into_iter().map(|one| one.repo).collect(),
+        })
     }
 
     /// The names used that the change from `base` to `head` in `clone` takes away or alters, but for the files `past`.
@@ -56,7 +62,7 @@ impl Neighbours {
             clone,
             base,
             head,
-            beside: &self.0,
+            beside: &self.kept,
             past,
         };
         Ok(uses.found(&System::default())?)
@@ -71,10 +77,12 @@ impl UsesArgs {
         let neighbours = Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
         let mut used = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
-        if used.is_empty() {
-            return Ok("No script, workflow or text uses a name that the change takes away or alters.\n".to_owned());
-        }
         let mut text = String::new();
+        if used.is_empty() {
+            text.push_str(
+                "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
+            );
+        }
         for used in used {
             let is = if used.gone { "gone" } else { "altered" };
             let _ = writeln!(
@@ -89,6 +97,9 @@ impl UsesArgs {
                 let repo = one.repo.map(|repo| format!("{repo} ")).unwrap_or_default();
                 let _ = writeln!(text, "  {repo}{}: {}", one.at, one.text);
             }
+        }
+        for repo in &neighbours.missing {
+            let _ = writeln!(text, "Not looked in {repo}: the daemon has no copy of it yet.");
         }
         Ok(text)
     }

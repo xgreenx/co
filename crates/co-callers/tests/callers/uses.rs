@@ -77,7 +77,11 @@ impl Shop {
         for folder in [&own, &beside] {
             folder.path().init("main");
             write(folder.path(), "run.sh", SCRIPT);
-            write(folder.path(), "shelf.toml", "top-row = 1\nrow_below = 2\n");
+            write(
+                folder.path(),
+                "shelf.toml",
+                "top-row = 1\nrow_below = 2\n# --parcel-size\n",
+            );
             write(folder.path(), "past/1.md", SCRIPT);
         }
         write(own.path(), ARGS, CODE);
@@ -113,6 +117,17 @@ impl Shop {
         uses.found(&System::default()).expect("git answers")
     }
 
+    /// The same with the file `more.rs`, whose text the change puts from `old` to `new`, where `run.sh` holds `script`.
+    fn told_of_more(old: &str, new: &str, script: &str) -> Vec<String> {
+        let shop = Shop::new();
+        write(shop.own.path(), "run.sh", script);
+        write(shop.own.path(), "crates/shop/src/more.rs", old);
+        let base = commit(shop.own.path());
+        let shop = Shop { base, ..shop };
+        write(shop.own.path(), "crates/shop/src/more.rs", new);
+        shop.found(&commit(shop.own.path())).iter().map(Shop::line).collect()
+    }
+
     /// `used` in one line: whether it is gone, and where it is used.
     fn line(used: &Used) -> String {
         let uses = used.uses.iter().map(|one| match &one.repo {
@@ -138,7 +153,14 @@ fn both(name: &str, line: u32) -> String {
     format!("{name}: run.sh:{line}, ada/scripts run.sh:{line}")
 }
 
-/// Breaks: look in this repository alone; take the text of a list of past changes for a use; or look in the settings.
+/// The same of a field, which line `set` of both settings files holds too.
+fn both_set(name: &str, line: u32, set: u32) -> String {
+    let uses = |repo: &str| format!("{repo}run.sh:{line}, {repo}shelf.toml:{set}");
+    format!("{name}: {}, {}", uses(""), uses("ada/scripts "))
+}
+
+/// Breaks: look in this repository alone; take the text of a list of past changes for a use; pass over the settings, where
+/// a field stands; or look for an option there.
 #[test]
 fn a_name_taken_away_tells_who_uses_it_in_both_repositories() {
     let shop = Shop::new();
@@ -147,14 +169,17 @@ fn a_name_taken_away_tells_who_uses_it_in_both_repositories() {
     assert_eq!(used.len(), 1);
     assert_eq!(used[0].at.to_string(), format!("{ARGS}:30"));
     assert_eq!(used[0].uses[0].text, "shop order send --parcel-size 3 --now noon \\");
-    assert_eq!(shop.told(&[("top_row", "first_row")]), [both("top-row gone", 5)]);
+    assert_eq!(shop.told(&[("top_row", "first_row")]), [both_set("top-row gone", 5, 1)]);
 }
 
 /// Breaks: go by the name in the code; or pass over an option that several commands take in.
 #[test]
 fn a_name_goes_by_what_is_written_outside() {
     let shop = Shop::new();
-    assert_eq!(shop.told(&[("\"row_below\"", "\"low\"")]), [both("row_below gone", 6)]);
+    assert_eq!(
+        shop.told(&[("\"row_below\"", "\"low\"")]),
+        [both_set("row_below gone", 6, 2)]
+    );
     assert_eq!(shop.told(&[("\"ink\"", "\"paint\"")]), [both("--ink gone", 2)]);
     assert_eq!(
         shop.told(&[("second: u32", "third: u32"), ("colour", "color")]),
@@ -261,5 +286,65 @@ fn a_plain_name_a_moved_type_and_a_mended_use_tell_nothing() {
     assert_eq!(
         shop.told(&[("parcel_size", "weight")]),
         ["--parcel-size gone: ada/scripts run.sh:1"]
+    );
+}
+
+/// Breaks: read the names of an enum's variants alone; write its fields as the variants; or read the first alias alone.
+#[test]
+fn the_fields_of_a_variant_and_each_alias_are_names_too() {
+    let rule = "#[derive(Deserialize)]\n#[serde(tag = \"kind\", rename_all = \"kebab-case\")]\nenum Rule {\n    Near { \
+                max_steps: u32 },\n}\n";
+    let gone = |old: &str, from: &str, to: &str, script: &str| {
+        assert!(old.contains(from));
+        Shop::told_of_more(old, &old.replace(from, to), script)
+    };
+    let most = gone(rule, "max_steps", "most", "jq .max_steps x\n");
+    assert_eq!(most, ["max_steps gone: run.sh:1"]);
+    let of_all = rule.replace("rename_all =", "rename_all_fields =");
+    let most = gone(&of_all, "max_steps", "most", "jq .max-steps x\n");
+    assert_eq!(most, ["max-steps gone: run.sh:1"]);
+
+    let field = "#[derive(Deserialize)]\nstruct Rule {\n    #[serde(alias = \"old_one\", alias = \"old_two\")]\n    \
+                 new_one: u32,\n}\n";
+    let two = gone(field, ", alias = \"old_two\"", "", "jq .old_two x\n");
+    assert_eq!(two, ["old_two gone: run.sh:1"]);
+    let command = "#[derive(Parser)]\n#[command(name = \"till\")]\nenum Till {\n    #[command(aliases = [\"log\", \
+                   \"search\"])]\n    List,\n}\n";
+    let search = gone(command, ", \"search\"", "", "till search\n");
+    assert_eq!(search, ["search gone: run.sh:1"]);
+}
+
+/// Break: take the fields for gone of a type that only has another name.
+#[test]
+fn a_type_with_another_name_keeps_its_fields() {
+    let old = "#[derive(Deserialize)]\nstruct Rule {\n    new_one: u32,\n    old_one: u32,\n}\n";
+    let script = "jq .new_one x\njq .old_one x\n";
+    assert_eq!(Shop::told_of_more(old, &old.replace("Rule", "Law"), script), [""; 0]);
+    let without = old.replace("Rule", "Law").replace("    old_one: u32,\n", "");
+    assert_eq!(Shop::told_of_more(old, &without, script), ["old_one gone: run.sh:2"]);
+}
+
+/// Breaks: take a type of another module for the one of the same name in this file; or follow it round without an end.
+#[test]
+fn a_command_may_hold_a_type_of_its_own_name() {
+    let shop = Shop::new();
+    let commands = "#[derive(Parser)]\n#[command(name = \"till\")]\nstruct Cli {\n    #[command(subcommand)]\n    command: \
+                    Command,\n}\n#[derive(Subcommand)]\nenum Command {\n    Start(start::Command),\n    \
+                    Again(Box<Command>),\n}\n";
+    let start = "#[derive(Args)]\npub struct Command {\n    #[arg(long)]\n    dry_run: bool,\n}\n";
+    write(shop.own.path(), "crates/till/src/main.rs", commands);
+    write(shop.own.path(), "crates/till/src/start.rs", start);
+    write(shop.own.path(), "run.sh", "till start --dry-run\n");
+    let base = commit(shop.own.path());
+    let shop = Shop { base, ..shop };
+    write(
+        shop.own.path(),
+        "crates/till/src/start.rs",
+        &start.replace("dry_run", "trial"),
+    );
+    let used = shop.found(&commit(shop.own.path()));
+    assert_eq!(
+        used.iter().map(Shop::line).collect::<Vec<_>>(),
+        ["--dry-run gone: run.sh:1"]
     );
 }
