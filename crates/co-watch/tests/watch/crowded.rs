@@ -804,6 +804,27 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
     assert!(why.contains("2 before it"), "{why}");
 }
 
+/// Breaks: keep the place of a branch that is deleted; or wait with the next one until the duty looks by itself.
+#[test]
+fn a_deleted_branch_gives_its_place_to_the_next() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    crowding.judge.0.line.join(waits(None, "oven"));
+    crowding.judge.0.line.join(waits(None, "door"));
+    crowding.has(vec![open(5, "a.rs")]);
+    assert!(crowding.told()[0].1.contains("`oven`"));
+    let mut bell = crowding.duty.news().expect("news").expect("a bell");
+
+    crowding.judge.0.line.hear(&GitHubEvent {
+        branch: Some("oven".to_owned()),
+        head: Some("0".repeat(40).parse().expect("no commit")),
+        ..event(Kind::Push, None)
+    });
+
+    bell.wait().expect("the look");
+    let told = crowding.told();
+    assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
+}
+
 /// Break: leave the mark of the push on a branch whose author has a place, and the next who asks gets it too.
 #[test]
 fn a_push_before_the_draft_opens_keeps_its_place() {

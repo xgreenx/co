@@ -23,6 +23,11 @@ impl Sha {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether it names no commit: all zeros, as git and GitHub tell that a branch is gone.
+    pub fn is_gone(&self) -> bool {
+        self.0.bytes().all(|digit| digit == b'0')
+    }
 }
 
 /// A commit's name as a message shows it.

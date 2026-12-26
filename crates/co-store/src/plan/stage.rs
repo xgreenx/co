@@ -219,10 +219,10 @@ impl Next {
         match self {
             Next::Lift(next) => {
                 let OwnerWords { says, lists } = next.for_owner();
-                let before = if lists {
-                    " it waited for".to_owned()
-                } else {
-                    format!(": {says}")
+                let before = match &**next {
+                    Next::Come(Wait::For(_)) => " it waited for".to_owned(),
+                    Next::Come(Wait::State(state)) => format!(" it was {state}"),
+                    _ => format!(": {says}"),
                 };
                 OwnerWords {
                     says: format!("Stopped by you. Before that{before}"),
