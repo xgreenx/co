@@ -39,7 +39,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::ops::Deref;
 use std::path::PathBuf;
@@ -469,13 +469,9 @@ impl Office<'_> {
             .filter_map(|folder| folder.parse().ok())
             .filter(|id: &TaskId| staffed.shows(id.as_str(), self.session))
             .collect();
-        let mut titles = BTreeMap::new();
-        for task in &tasks {
-            titles.insert(
-                task.clone(),
-                Unit::title(task.as_str(), &self.store.text(task.as_str(), TaskFile::Status)?),
-            );
-        }
+        let index = self.store.index()?;
+        // A task whose log does not read has none.
+        let title = |id: &TaskId| index.task(id).map_or("", |task| task.title.as_str());
         let mut units = match self.decisions_md.is_file() {
             true => Unit::of_decisions_md(
                 &fs::read_to_string(&self.decisions_md)
@@ -490,7 +486,7 @@ impl Office<'_> {
             for &file in names {
                 units.extend(Unit::of_file(
                     task,
-                    &titles[task],
+                    title(task),
                     file,
                     &self.store.text(task.as_str(), file)?,
                 ));

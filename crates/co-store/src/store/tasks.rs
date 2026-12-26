@@ -6,9 +6,10 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
+use co_github::NoCarry;
 use co_sys::Used;
 
-use super::{CURRENT, ReadStore, Store, StoreError, Write};
+use super::{CURRENT, ReadStore, Store, StoreError, UNSEEN, Write};
 use crate::Template;
 use crate::index::{Closed, Index};
 use crate::plan::Plan;
@@ -309,6 +310,35 @@ impl Store {
     ) -> Result<Task, E> {
         self.write(|write| write.advance(task_id, decide, writer))
     }
+
+    /// Leaves the `status.md` of each task that has an event origin's branch lacks, as the task now reads, in one commit;
+    /// none where each reads so already.
+    pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<(), StoreError> {
+        let mut args = vec!["log", "--format=", "--name-only"];
+        args.extend(UNSEEN);
+        args.extend(["--", "*/events.jsonl"]);
+        let paths = self.run(&args, None)?;
+        let folders = paths
+            .lines()
+            .filter_map(|path| path.strip_suffix(CURRENT)?.strip_suffix('/'));
+        let tasks: BTreeSet<&str> = folders.filter(|folder| Task::is_id(folder)).collect();
+        if tasks.is_empty() {
+            return Ok(());
+        }
+        self.write(|write| {
+            for id in tasks {
+                match write.load(id) {
+                    Ok(task) => {
+                        let status = task.status(routing, &mut NoCarry).into_bytes();
+                        write.status.insert(id.to_owned(), status);
+                    }
+                    Err(error) => tracing::warn!(task = id, %error, "co-store: a task's status.md stays as it was"),
+                }
+            }
+            write.kinds.push("status".to_owned());
+            Ok(())
+        })
+    }
 }
 
 impl Write<'_> {
@@ -389,7 +419,7 @@ impl Write<'_> {
     }
 
     /// Appends one event to a task's log, and to the PR's thread `text` for a message or a verdict on a PR the task
-    /// links; leaves its `status.md` as the task now reads.
+    /// links; leaves its `status.md` as the task now reads, where no publisher does.
     pub fn append(
         &mut self,
         task_id: &str,
@@ -415,10 +445,10 @@ impl Write<'_> {
         let line = event.to_json().map_err(LoadError::Unwritten)?;
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
         let task = self.load(&task_id)?;
-        let status = task
-            .status(writer.routing, &mut Judged::of(&event.body, writer.carry))
-            .into_bytes();
-        self.status.insert(task_id.clone(), status);
+        if !self.store.publishes() {
+            let status = task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
+            self.status.insert(task_id.clone(), status.into_bytes());
+        }
         self.kinds.push(format!("{task_id}: {}", event.body.kind()));
         Ok(task)
     }

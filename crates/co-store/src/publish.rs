@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
-use co_core::{Done, Env, IfThere as _, OneLine as _, RunError};
+use co_core::{Done, Env, IfThere as _, OneLine as _, Routing, RunError};
 use co_github::{Ancestry, Holds};
 use co_sys::{FileLock, NewSession};
 use jiff::Timestamp;
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::origin::{Origin, OriginError, REWRITES};
-use crate::store::{HEADS, ReadStore, SEEN, StoreError, UNSEEN, Unpublished};
+use crate::store::{HEADS, ReadStore, SEEN, Store, StoreError, UNSEEN, Unpublished};
 
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
 pub const AT_ONCE: usize = 500;
@@ -443,7 +443,9 @@ impl Pushes {
 
 /// Pushes the store's unpublished commits to origin's branch as the App.
 pub struct Publisher<'s> {
-    store: &'s ReadStore,
+    store: &'s Store,
+    /// The words of the triage questions that each task's `status.md` shows.
+    routing: &'s Routing,
     login: AppLogin,
     /// Where the pushes go.
     origin: Origin,
@@ -455,9 +457,10 @@ pub struct Publisher<'s> {
 
 impl<'s> Publisher<'s> {
     /// The publisher of `store`, pushing to `origin` with `login`.
-    pub fn new(store: &'s ReadStore, login: AppLogin, origin: Origin) -> Publisher<'s> {
+    pub fn new(store: &'s Store, routing: &'s Routing, login: AppLogin, origin: Origin) -> Publisher<'s> {
         Publisher {
             store,
+            routing,
             login,
             origin,
             refused: None,
@@ -486,7 +489,8 @@ impl<'s> Publisher<'s> {
         self.lock()
     }
 
-    /// Pushes until origin's branch has every commit, [`TOGETHER`] after the push before at the earliest: a failed push is
+    /// Pushes until origin's branch has every commit, each task's `status.md` left before the push that brings its events,
+    /// [`TOGETHER`] after the push before at the earliest: a failed push is
     /// tried again at [`RETRY`] or at the branch's next change, a refused one once a hand merge moved the branch, and
     /// `tell` hears of each stall once. It returns at once while another publisher holds the lock.
     pub fn run(&mut self, pause: &mut dyn Pause, tell: &mut dyn FnMut(Stall)) -> Result<(), PublishError> {
@@ -494,6 +498,9 @@ impl<'s> Publisher<'s> {
         while let Some(lock) = held {
             loop {
                 self.gather(pause)?;
+                if let Err(error) = self.store.leave_statuses(self.routing) {
+                    tracing::warn!(%error, "co-store: the tasks are published, each status.md as it was");
+                }
                 match self.turn(&lock)? {
                     Push::Clean => break,
                     Push::Pushed => {}
