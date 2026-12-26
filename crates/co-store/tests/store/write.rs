@@ -1289,6 +1289,7 @@ fn a_write_with_nothing_staged_starts_seven_gits() {
     };
     write();
     ran.lock().expect("the gits").clear();
+    System::tell_ended(Used::ended);
     let before = Used::so_far();
     write();
     let mut ran = ran.lock().expect("the gits").clone();
