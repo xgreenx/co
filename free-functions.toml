@@ -1,11 +1,16 @@
-plain = [
-    "At",
-    "NoteId",
-    "Sha",
-    "TaskId",
-]
-
 [standing]
+"crates/co-callers/src/compiled.rs" = ["first_error"]
+"crates/co-callers/src/join.rs" = ["innermost"]
+"crates/co-callers/src/main.rs" = ["write"]
+"crates/co-callers/src/source.rs" = [
+    "told_path",
+    "path_of",
+]
+"crates/co-callers/tests/callers/compiled.rs" = ["callers"]
+"crates/co-callers/tests/callers/lists.rs" = [
+    "check",
+    "list",
+]
 "crates/co-callers/tests/callers/main.rs" = [
     "told",
     "traced",
@@ -28,6 +33,7 @@ plain = [
 "crates/co-cli/src/cmd/hook/closed/kinds.rs" = ["kept_to"]
 "crates/co-cli/src/cmd/hook/closed/reach.rs" = ["hides_names"]
 "crates/co-cli/src/cmd/hook/write.rs" = ["goes_on"]
+"crates/co-cli/src/cmd/update/live.rs" = ["branch"]
 "crates/co-cli/tests/cli/calls.rs" = ["heard"]
 "crates/co-cli/tests/cli/company/costs.rs" = ["leaves"]
 "crates/co-cli/tests/cli/daemon.rs" = ["serve"]
@@ -50,6 +56,7 @@ plain = [
 "crates/co-command/src/names.rs" = ["taken"]
 "crates/co-command/tests/command/gh_login.rs" = ["token"]
 "crates/co-command/tests/command/laid.rs" = ["text"]
+"crates/co-command/tests/command/reads.rs" = ["owners"]
 "crates/co-core/src/config/newer.rs" = [
     "at",
     "take",
@@ -62,7 +69,13 @@ plain = [
 ]
 "crates/co-core/tests/suite/ruling.rs" = ["held_in"]
 "crates/co-fixtures/src/staff.rs" = ["line"]
+"crates/co-github/tests/github/connection.rs" = [
+    "over",
+    "main_of",
+    "held",
+]
 "crates/co-github/tests/github/counts.rs" = ["taken"]
+"crates/co-github/tests/github/touched.rs" = ["touched"]
 "crates/co-ledger/src/needs/store.rs" = ["field"]
 "crates/co-ledger/tests/ledger/needs.rs" = ["owning_task"]
 "crates/co-messages/src/messages.rs" = [
@@ -70,6 +83,7 @@ plain = [
     "let_go",
 ]
 "crates/co-messages/src/msg/held.rs" = ["word"]
+"crates/co-messages/src/underway.rs" = ["between"]
 "crates/co-messages/tests/messages/button_list.rs" = [
     "turn",
     "stand",
@@ -83,11 +97,18 @@ plain = [
 "crates/co-messages/tests/messages/import.rs" = ["line"]
 "crates/co-messages/tests/messages/press_routes.rs" = ["form"]
 "crates/co-messages/tests/messages/prompt.rs" = ["said"]
+"crates/co-messages/tests/messages/question_owner.rs" = [
+    "whole",
+    "level",
+]
 "crates/co-messages/tests/messages/queue.rs" = ["both_parked"]
 "crates/co-messages/tests/messages/signed_in.rs" = ["knows"]
+"crates/co-page/src/plans/named.rs" = ["clause_rows"]
 "crates/co-page/src/reader.rs" = ["hidden_tasks"]
 "crates/co-page/tests/page/button.rs" = ["read"]
 "crates/co-page/tests/page/history.rs" = ["told"]
+"crates/co-page/tests/page/notes.rs" = ["showing"]
+"crates/co-page/tests/page/stream.rs" = ["keys"]
 "crates/co-page/tests/page/stumble.rs" = ["pressed"]
 "crates/co-page/tests/page/talk.rs" = [
     "heard",
@@ -97,10 +118,12 @@ plain = [
 "crates/co-page/tests/page/wishes.rs" = ["rows"]
 "crates/co-reader/src/session.rs" = ["bare"]
 "crates/co-reader/tests/reader/day.rs" = ["read"]
+"crates/co-review/src/company.rs" = ["not_one"]
 "crates/co-review/src/overlooked.rs" = [
     "line",
     "missed",
 ]
+"crates/co-review/src/plan_row.rs" = ["over"]
 "crates/co-review/tests/review/allowance.rs" = ["told"]
 "crates/co-review/tests/review/features.rs" = [
     "said",
@@ -117,7 +140,10 @@ plain = [
     "menu_row",
 ]
 "crates/co-review/tests/review/press.rs" = ["fact"]
-"crates/co-review/tests/review/state.rs" = ["remembered"]
+"crates/co-review/tests/review/state.rs" = [
+    "remembered",
+    "settled",
+]
 "crates/co-run/src/away/door.rs" = ["relay"]
 "crates/co-run/tests/run/there.rs" = [
     "hears",
@@ -149,12 +175,14 @@ plain = [
     "log_path",
 ]
 "crates/co-store/tests/store/roster.rs" = ["hours_held"]
+"crates/co-watch/src/hook/linked.rs" = ["since"]
 "crates/co-watch/src/stages.rs" = [
     "requests",
     "moved",
 ]
 "crates/co-watch/tests/watch/checks.rs" = ["disk_looks"]
 "crates/co-watch/tests/watch/crowded.rs" = ["in_line"]
+"crates/co-watch/tests/watch/mergelooks.rs" = ["ask"]
 "crates/co-watch/tests/watch/moves.rs" = ["end"]
 "crates/co-watch/tests/watch/notices.rs" = [
     "twelve_linked",
@@ -163,6 +191,7 @@ plain = [
     "is_draft",
     "complete",
     "after",
+    "activity",
 ]
 "crates/co-watch/tests/watch/stages.rs" = [
     "merge",
