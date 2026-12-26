@@ -4,7 +4,7 @@ use std::io::{self, Write};
 
 use clap::Args;
 use co_callers::{Asked, Count, Shelf, Step, TraceShelf, Traces, Way};
-use co_core::{PullRequestRef, Refusal, System};
+use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
 
 use super::{By, Here, name};
 use crate::Context;
@@ -65,7 +65,7 @@ impl TracesArgs {
             writeln!(
                 out,
                 "The traces of its commit {}, the last one that has them.",
-                traces.head.short()
+                traces.head.short_sha()
             )?;
         }
         let mut told: Vec<&str> = Vec::new();
