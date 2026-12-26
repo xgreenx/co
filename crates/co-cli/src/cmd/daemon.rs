@@ -1,5 +1,6 @@
 //! `daemon`: the server that answers co's requests on the company store's socket, one handler per route.
 
+pub mod calls;
 pub mod closedplaces;
 pub mod common;
 pub mod deciding;
@@ -7,6 +8,7 @@ pub mod duties;
 pub mod fresh;
 mod givesback;
 pub mod hearing;
+pub mod installed;
 pub mod locked;
 pub mod managers;
 pub mod moving;
@@ -96,9 +98,11 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
+use calls::Calls;
 use common::Common;
 use duties::Starting;
 use hearing::StoreHearing;
+use installed::Installed;
 use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
@@ -228,6 +232,8 @@ pub struct Started {
     server: Arc<Server>,
     /// The door of the company's application in Slack; the company's daemon's alone.
     slack: Option<SlackDoor>,
+    /// The door to the other machine; the company's daemon's alone.
+    calls: Option<(Calls, UnixListener)>,
     /// The room every answer reads, which the log opens into.
     room: Arc<Room>,
     /// The owner's words, whose files that waited too long go once the log is open: it names those of answers.
@@ -261,6 +267,7 @@ impl Started {
         let Started {
             server,
             slack,
+            calls,
             room,
             words,
             log,
@@ -330,6 +337,16 @@ impl Started {
                 let _ = ended.send(served);
             })
             .map_err(|e| Refusal::new(format!("co daemon: the server's thread: {e}")))?;
+        if let Some((calls, listener)) = calls {
+            thread::Builder::new()
+                .name("co calls".to_owned())
+                .spawn(move || {
+                    if let Err(e) = calls.serve(&listener) {
+                        tracing::error!("co daemon: the door to the other machine is shut: {e}");
+                    }
+                })
+                .map_err(|e| Refusal::new(format!("co daemon: the thread of the other machine's door: {e}")))?;
+        }
         if let Some(SlackDoor {
             server,
             listener,
@@ -514,10 +531,12 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
+        let calls = self.calls_door(Arc::clone(&common.identify))?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
             slack,
+            calls,
             room,
             words: common.words,
             log: Log {
@@ -547,6 +566,25 @@ impl Daemon {
             now,
             clock: Arc::new(SystemClock),
         })
+    }
+
+    /// The door to the other machine; none but in the company's own daemon.
+    fn calls_door(&self, identify: Arc<dyn Identify>) -> Result<Option<(Calls, UnixListener)>, Refusal> {
+        if self.serves != Serves::Company {
+            return Ok(None);
+        }
+        let program = env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
+        let calls = Calls {
+            installed: Installed { identify },
+            program,
+        };
+        let listener = Listening {
+            command: "co daemon",
+            another: "another daemon",
+            socket: Calls::socket(&self.home, &self.id),
+        }
+        .bind()?;
+        Ok(Some((calls, listener)))
     }
 
     /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
@@ -856,7 +894,7 @@ impl Daemon {
         Tokens {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
-            identify,
+            installed: Installed { identify },
         }
     }
 

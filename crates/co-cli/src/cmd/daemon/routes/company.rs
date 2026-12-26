@@ -42,7 +42,6 @@ impl Common<'_> {
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: Arc::clone(store.reading()),
-            github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
             questions: self.room.clone(),
