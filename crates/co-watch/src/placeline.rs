@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
-use co_core::{At, PullRequestRef, Repo, Sha, Whole as _};
+use co_core::{At, PullRequestRef, Repo, Sha, TEAM_LEAD, Whole as _};
 use co_github::OpenPull;
 use co_messages::messages::record::Wake;
 use co_store::order::Subtask;
@@ -50,6 +50,12 @@ pub struct Finished {
     pub since: At,
     /// When its author heard of a free place; none before.
     pub told: Option<At>,
+    /// The red run on the main branch that it mends, by its link, where nothing else merges there meanwhile.
+    #[serde(default)]
+    pub mends: Option<String>,
+    /// Whether a team lead was asked to make room for it.
+    #[serde(default)]
+    pub room: bool,
 }
 
 impl Finished {
@@ -68,6 +74,22 @@ impl Finished {
     /// Whether its author heard of a place and let it go by.
     fn missed(&self, now: Timestamp) -> bool {
         self.told.is_some_and(|told| now.duration_since(told.into()) >= KEPT)
+    }
+
+    /// What a team lead hears where it mends the red main branch and none of the `most` places is free.
+    fn asks_room(&self, most: usize) -> Option<Tell> {
+        let run = self.mends.as_ref()?;
+        let what = match &self.own {
+            Some(own) => own.to_string(),
+            None => format!("the branch `{}`", self.tip.branch),
+        };
+        let text = format!(
+            "**Make room in {} for {what}, {}'s:** it mends the red main branch, {run}, where nothing else merges until \
+             then, and all {most} places are taken.\n- **How:** `gh pr ready --undo <link>` on the ready request that can \
+             wait best. It is made ready again after the mend.\n- {} hears of the place by itself.",
+            self.repo, self.name, self.name
+        );
+        Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
     }
 
     /// What its author hears once one of the `most` places of its repository is free.
@@ -95,7 +117,7 @@ pub(crate) struct Places<'p> {
     /// How many requests may be ready.
     pub(crate) most: usize,
     /// Those that are ready, or finished drafts.
-    pub(crate) done: &'p [&'p PullRequestRef],
+    pub(crate) done: &'p [&'p OpenPull],
     pub(crate) now: Timestamp,
 }
 
@@ -117,7 +139,7 @@ impl Taken {
 
 impl Places<'_> {
     /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
-    /// for a while, and whoever waits longer goes first.
+    /// for a while, and whoever waits longer goes first. What mends the red main branch waits for the ready ones alone.
     fn taken(&self, line: &[Finished], own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
         let line = line
             .iter()
@@ -127,8 +149,10 @@ impl Places<'_> {
         let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
         let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (*place < at || one.told.is_some());
         let waits = |pr: &PullRequestRef| line.iter().any(|one| one.own.as_ref() == Some(pr));
+        let mends = line.get(at).is_some_and(|one| one.mends.is_some());
+        let takes = |one: &&&OpenPull| Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft);
         Taken {
-            done: self.done.iter().filter(|pr| Some(**pr) != own && !waits(pr)).count(),
+            done: self.done.iter().filter(takes).count(),
             ahead: line.iter().enumerate().filter(first).count(),
         }
     }
@@ -176,20 +200,31 @@ impl PlaceLine {
     }
 
     /// Puts `finished` at the end of its line, or leaves it where it stands already, and says how many stand before it.
-    pub fn join(&self, finished: Finished) -> usize {
-        self.change(|line| {
-            let at = line.iter().position(|one| one.is(&finished.repo, &finished.tip.branch));
-            let before = line.iter().take(at.unwrap_or(line.len()));
-            let before = before.filter(|one| one.repo == finished.repo).count();
-            match at.and_then(|at| line.get_mut(at)) {
-                Some(stands) => {
-                    let (since, row) = (stands.since, stands.row.clone().or(finished.row));
-                    *stands = Finished { since, row, ..finished };
-                }
-                None => line.push(finished),
+    /// What mends the red main branch goes before all that does not.
+    pub fn join(&self, mut finished: Finished) -> usize {
+        let before = self.change(|line| {
+            let mut at = line.iter().position(|one| one.is(&finished.repo, &finished.tip.branch));
+            if let Some(stands) = at.map(|at| line.remove(at)) {
+                finished.since = stands.since;
+                finished.row = stands.row.or(finished.row.take());
+                finished.room = stands.room;
             }
+            if finished.mends.is_some() {
+                let other = line
+                    .iter()
+                    .position(|one| one.repo == finished.repo && one.mends.is_none());
+                at = other.into_iter().chain(at).min();
+            }
+            let at = at.unwrap_or(line.len());
+            let before = line.iter().take(at).filter(|one| one.repo == finished.repo).count();
+            line.insert(at, finished);
             before
-        })
+        });
+        if self.waiting().iter().any(|one| one.mends.is_some() && !one.room) {
+            // Full or closed: a look is due already, or nobody looks.
+            let _ = self.bell.try_send(());
+        }
+        before
     }
 
     /// The change on `branch` of `repo` gets a draft at `now`. The place it goes in by stays its own for as long as one
@@ -252,11 +287,15 @@ impl PlaceLine {
                     continue;
                 };
                 let taken = places.taken(line, one.own.as_ref(), Some(&one.tip.branch));
-                if taken.leave_one(places.most)
-                    && let Some(one) = line.get_mut(at)
-                {
+                let Some(one) = line.get_mut(at) else { continue };
+                if taken.leave_one(places.most) {
                     one.told = Some(places.now.into());
                     tells.push(one.call(places.most));
+                } else if !one.room
+                    && let Some(asks) = one.asks_room(places.most)
+                {
+                    one.room = true;
+                    tells.push(asks);
                 }
             }
             tells
