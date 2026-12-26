@@ -9,7 +9,7 @@ use crate::cmd::daemon::locked::LockedSessions;
 
 impl Starting<'_> {
     /// Starts [`LockedSessions`].
-    pub fn locked(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn locked(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let locked = LockedSessions {
             build: daemon.main.join(BUILD),

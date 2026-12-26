@@ -9,7 +9,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`Overtime`].
-    pub fn overtime(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn overtime(&mut self) -> Result<(), Refusal> {
         let Common { daemon, room, .. } = self.common;
         let build = Build::at(daemon.main.join(BUILD));
         let overtime = Overtime {

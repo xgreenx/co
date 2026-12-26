@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`LastMerge`].
-    pub fn last_merge(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn last_merge(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, staff, program, ..
         } = self.common;

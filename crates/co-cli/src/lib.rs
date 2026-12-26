@@ -105,6 +105,7 @@ use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
+use co_sys::Used;
 use co_watch::costs::Ran;
 use jiff::Timestamp;
 use landing::Landing;
@@ -643,12 +644,7 @@ impl<'a> Company<'a> {
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &ReadStore) -> Result<String, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store)?;
-        Ok(directory
-            .member(session)
-            .map_or(session.id.as_str(), |member| directory.label(member))
-            .to_owned())
+        Ok(Directory::caller(store, self.session()?)?)
     }
 
     /// The member on `store`'s staff whose session runs the command; none, logged, where the session or the staff does
@@ -927,6 +923,7 @@ impl Cli {
             built_from: provenance::committed(),
         }
         .serve();
+        System::tell_ended(Used::ended);
         let env = Env::current();
         let mut out: Box<dyn Output> = match &self.command {
             Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
@@ -936,14 +933,20 @@ impl Cli {
             company: Company::new(&env, Build::compiled(), SystemClock),
             out: &mut *out,
         };
-        match ctx.run(self.command) {
-            Ok(code) => code,
-            Err(refusal) => {
-                // Standard error may be closed; the exit code still says co refused.
-                writeln!(io::stderr(), "co: {refusal}").ok();
-                ExitCode::FAILURE
-            }
-        }
+        let code = ctx.run(self.command).unwrap_or_else(|refusal| {
+            // Standard error may be closed; the exit code still says co refused.
+            writeln!(io::stderr(), "co: {refusal}").ok();
+            ExitCode::FAILURE
+        });
+        let used = Used::by_the_process();
+        tracing::debug!(
+            programs = used.programs,
+            files = used.files,
+            bytes = used.bytes,
+            looks = used.looks,
+            "what the command asked of the system"
+        );
+        code
     }
 }
 

@@ -5,7 +5,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts what [`Daemon::resolved`] gives.
-    pub fn resolved(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn resolved(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon, room, staff, ..
         } = self.common;

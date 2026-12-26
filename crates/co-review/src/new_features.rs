@@ -6,8 +6,8 @@ use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 
-use co_core::{DecisionId, OneLine as _, Refusal, TaskId};
-use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
+use co_core::{At, DecisionId, OneLine as _, Refusal, TaskId};
+use co_store::spec::{Building, COLUMNS, Feature, FeatureName, FeatureRow, FeatureState, Spec};
 use co_store::steps::{GivenSteps, RowList};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
@@ -96,6 +96,25 @@ struct NewRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Touches(pub Vec<FeatureName>);
 
+/// A feature that no open row builds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Idle {
+    /// The feature, with its task.
+    pub feature: FeatureName,
+    /// Whether it is there.
+    pub stands: Stands,
+}
+
+/// Whether a feature that no open row builds is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stands {
+    /// Nobody built it, or not as its sentence says now.
+    Missing,
+    /// It is as its sentence says: the row that built it last and when that ended, where a log says it; none for one
+    /// that stood before the task had rows.
+    Done(Option<(FeatureRow, Option<At>)>),
+}
+
 /// The features a member names for the owner's words: those that stand, and those written with them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Named {
@@ -104,7 +123,7 @@ pub struct Named {
     /// The task of the new ones; none where all stand.
     pub task: Option<TaskId>,
     /// Those that stand and that no open row builds.
-    pub unbuilt: Vec<FeatureName>,
+    pub idle: Vec<Idle>,
 }
 
 impl fmt::Display for Touches {
@@ -339,31 +358,32 @@ impl Company<'_> {
         stays: &[FeatureName],
         new: Option<(&NewFeatures, Option<&Pin>)>,
     ) -> Result<Named, CompanyError> {
-        let mut features = Vec::new();
+        let (mut features, mut standing) = (Vec::new(), Vec::new());
         for name in stays {
             let Some(task) = name.task.as_ref().or(own) else {
                 return Err(Refusal::new(format!("name the task of `{name}`: `T-…/{name}`, or `--task`.")).into());
             };
             let spec = Spec::from_str(&write.text(task.as_str(), TaskFile::Spec)?);
             let spec = spec.map_err(|error| Refusal::new(format!("{task} spec.md: {error}.")))?;
-            if spec.feature(&name.name).is_none() {
+            let Some(feature) = spec.feature(&name.name) else {
                 return Err(Refusal::new(format!(
                     "{task} has no feature `{}`: a new one comes with its work, by `--features <file>`.",
                     name.name
                 ))
                 .into());
-            }
+            };
+            standing.push((task, feature.clone()));
             features.push(FeatureName {
                 task: Some(task.clone()),
                 name: name.name.clone(),
             });
         }
-        let unbuilt = Company::unbuilt_of(write, &features)?;
+        let idle = Company::idle(write, &standing)?;
         let Some((new, pin)) = new else {
             return Ok(Named {
                 features,
                 task: None,
-                unbuilt,
+                idle,
             });
         };
         let task = match (&new.task, pin) {
@@ -386,26 +406,37 @@ impl Company<'_> {
         Ok(Named {
             features,
             task: Some(task),
-            unbuilt,
+            idle,
         })
     }
 
-    /// Those of `features`, each named with its task, that no open row of the tasks in `write` builds.
-    fn unbuilt_of(write: &Write<'_>, features: &[FeatureName]) -> Result<Vec<FeatureName>, CompanyError> {
-        let of: BTreeSet<&str> = features
-            .iter()
-            .filter_map(|feature| feature.task.as_ref().map(TaskId::as_str))
-            .collect();
+    /// Those of `standing`, each a feature with its task, that no open row of the tasks in `write` builds.
+    fn idle(write: &Write<'_>, standing: &[(&TaskId, Feature)]) -> Result<Vec<Idle>, CompanyError> {
+        let of: BTreeSet<&str> = standing.iter().map(|(task, _)| task.as_str()).collect();
         if of.is_empty() {
             return Ok(Vec::new());
         }
         let tasks = write.tasks()?.tasks;
         let building = Building::of(&of, &tasks, |id| write.plan(id))?;
-        let idle = |feature: &&FeatureName| {
-            let task = feature.task.as_ref().map_or("", TaskId::as_str);
-            building.open(task, &feature.name).next().is_none()
-        };
-        Ok(features.iter().filter(idle).cloned().collect())
+        let idle = standing.iter().filter_map(|(task, feature)| {
+            let stands = match building.state(task.as_str(), feature) {
+                FeatureState::Building => return None,
+                FeatureState::Missing => Stands::Missing,
+                FeatureState::Done => Stands::Done(
+                    building
+                        .done(task.as_str(), &feature.name)
+                        .map(|(row, at)| (row.clone(), at)),
+                ),
+            };
+            Some(Idle {
+                feature: FeatureName {
+                    task: Some((*task).clone()),
+                    name: feature.name.clone(),
+                },
+                stands,
+            })
+        });
+        Ok(idle.collect())
     }
 
     /// Writes `new` into the `spec.md` and the plan of `task_id`, each by the checks of a hand write; a new row names
