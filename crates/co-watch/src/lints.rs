@@ -1,6 +1,8 @@
 //! The lints at the head of a request, in any repository: they read the files that the request
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
+mod contracts;
+
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -59,6 +61,11 @@ use crate::{
         RETRY,
         Tell,
     },
+};
+
+pub use self::contracts::{
+    Contracts,
+    Given,
 };
 
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.

@@ -14,6 +14,7 @@ use clap::Args;
 use co_core::{
     Refusal,
     Sha,
+    System,
     daemon::ask,
 };
 use co_github::github::pull_request::PullRequest;
@@ -23,14 +24,20 @@ use co_lints::{
     Program,
     Reader,
     Sides,
+    Switched,
 };
 use co_review::diff::Whole;
 use co_watch::lints::{
+    Contracts,
+    Given,
     LintAsk,
     LintRoute,
     Linter,
 };
 
+mod guards;
+
+use self::guards::Guards;
 use crate::{
     Checked,
     Command,
@@ -45,9 +52,38 @@ const JUDGED: Duration = Duration::from_secs(60);
 impl Company<'_> {
     /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
-        LintAsk::of(pr)
-            .map(|change| self.linted_at(&change))
-            .transpose()
+        let Some(change) = LintAsk::of(pr) else {
+            return Ok(None);
+        };
+        let linted = self.linted_at(&change)?;
+        let folder = env::current_dir()
+            .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
+        let contracts = Contracts {
+            folder: &folder,
+            home: self.home()?.path(),
+            runner: &System::default(),
+        };
+        let rules = self.lint_rules()?;
+        let Some(Given { read, clone }) = contracts.given(&change, &rules) else {
+            return Ok(Some(linted));
+        };
+        let linted = linted.join(read.linted);
+        if !Switched::asked(&rules) {
+            return Ok(Some(linted));
+        }
+        let guards = Guards {
+            company: self,
+            clone: &clone,
+            runner: &System::default(),
+        };
+        let whole = linted.unread.is_empty();
+        let tried = guards.linted(&change, &read.switched, whole);
+        // The other lints have looked all the same.
+        let tried = tried.unwrap_or_else(|why| Linted {
+            unread: vec![format!("the guards: {why}")],
+            ..Linted::default()
+        });
+        Ok(Some(linted.join(tried)))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.

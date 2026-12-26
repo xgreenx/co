@@ -123,7 +123,7 @@ impl Hosted {
         let suites = tests.suites.iter().map(|suite| format!("suite {suite}\n"));
         let names = tests.names.iter().map(|name| format!("name {name}\n"));
         let list: String = suites.chain(names).collect();
-        let tree = git.with(&git.tree_of(on)?, LIST, &list)?;
+        let tree = git.with(&git.tree_of(on)?, &[(LIST.to_owned(), list)].into())?;
         git.commit(on, &tree)
     }
 

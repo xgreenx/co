@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.33;
+
+import {Own} from "../lib/Own.sol";
+
+interface IToken { function transfer(address to, uint256 amount) external returns (bool); }
+
+contract Vault is Own {
+    error Zero();
+    error Late(uint256 by);
+    uint256 public until;
+
+    modifier open(uint256 spare) virtual { if (block.timestamp + spare > until) revert Late(spare); _; }
+
+    constructor(uint256 end) { if (end == 0) revert Zero(); until = end; }
+
+    function extend(uint256 end) external onlyOwner counted locked written {
+        require(end > until, unicode"früher");
+        until = end;
+    }
+
+    function pay(IToken token, uint256 amount) external open(60) returns (uint256) {
+        if (amount == 0) {
+            revert Zero();
+        } else if (amount > 9) revert Late(amount);
+        require(token.transfer(msg.sender, amount));
+        if (amount == 7) revert Zero(); else until++;
+        revert Zero();
+    }
+}
+
+function half(uint256 all) pure returns (uint256) {
+    if (all % 2 == 1) revert();
+    return all / 2;
+}
