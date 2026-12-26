@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_command::lock::{LockFolder, LockedMembers};
-use co_core::{Build, Home, MANAGER, Refusal, SessionRecords};
+use co_core::{Build, Home, Refusal, SessionRecords};
 use co_messages::members::KeptStaff;
 use co_watch::duty::{Duty, Tell};
 use co_watch::ring::RingState;
@@ -30,17 +30,15 @@ pub struct LockedSessions {
 
 impl LockedSessions {
     /// The ids of each session of a member `who` holds: the app's, and each Claude conversation it runs, ran last or
-    /// joined with. Never one of a manager.
+    /// joined with. The table alone says who is free, a manager too.
     fn ids(&self, who: &LockedMembers) -> Result<BTreeSet<String>, Refusal> {
         let directory = self.staff.members()?.directory;
         let records = SessionRecords(self.home.claude_sessions()).all().map_err(Refusal::of)?;
         let ringer = RingState::read(&RingState::file(&self.home)).map_err(Refusal::of)?;
-        let managers = directory.roles.get(MANAGER);
         let mut ids = BTreeSet::new();
-        for (member, role) in &directory.staff {
-            let manages = role == MANAGER || managers.is_some_and(|managers| managers.contains(member));
+        for member in directory.staff.keys() {
             let name = directory.names.get(member).unwrap_or(member);
-            if manages || !who.holds(name) {
+            if !who.holds(name) {
                 continue;
             }
             ids.insert(member.clone());

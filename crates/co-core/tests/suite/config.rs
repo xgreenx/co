@@ -5,13 +5,15 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::slice;
+use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, Critical, GateName, Group, Groups,
-    MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
+    Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, CredentialShapes, Critical, GateName, Group,
+    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
 };
 use jiff::SignedDuration;
+use regex::Regex;
 use serde::Deserialize;
 use tempfile::TempDir;
 use toml::Table;
@@ -750,7 +752,8 @@ fn a_review_glob_starting_with_a_bang_matches_as_written() {
 }
 
 /// A credential of either kind the list names is found: one by its shape, one by the text its `mixed` group holds, which
-/// counts only with a digit and a letter in it. Break: count a match whatever its group holds.
+/// counts only with a digit and a letter in it, and hides none that begins inside it. Breaks: count a match whatever its
+/// group holds; or go on behind one that does not count.
 #[test]
 fn a_note_s_credentials_are_found() {
     let approvals = Config::load(&Build::compiled())
@@ -759,12 +762,35 @@ fn a_note_s_credentials_are_found() {
     for text in [
         format!("npm_{}", "a1B2c3D4e5F6".repeat(3)),
         "made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=a-word-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
+        "made-up-token=the-place-of-the-made-up-token=kTBGzvAmwufUxbvJDCTba1B2".to_owned(),
     ] {
         assert!(approvals.note_secret(&text).is_some(), "{text}");
+        assert!(approvals.note_shape(&text).is_some(), "{text}");
     }
     for text in ["npm_config_registry", "made-up-token=the-place-where-it-is-kept"] {
         assert_eq!(approvals.note_secret(text), None, "{text}");
+        assert_eq!(approvals.note_shape(text), None, "{text}");
     }
+}
+
+/// Each credential of a text is found, also by a shape that begins with its `mixed` group, and a long text without one is
+/// read through in no time. Breaks: go on from where the word that does not count begins, which never ends, or from its
+/// second place, which reads the rest anew at each; go on behind it; or stop at the first credential.
+#[test]
+fn a_search_finds_each_credential_and_ends() {
+    let shape = Regex::new("(?P<mixed>[a-z0-9]{2,})").expect("a pattern");
+    let found = CredentialShapes::each(&shape, "é word a1 more b2 é");
+    let found: Vec<&str> = found.map(|found| found.as_str()).collect();
+    assert_eq!(found, ["a1", "b2"]);
+
+    let shape = Regex::new(r"\bsk-(?P<mixed>[0-9A-Za-z_-]{32,})").expect("a pattern");
+    let began = Instant::now();
+    let long = "sk-".repeat(22_000);
+    assert_eq!(CredentialShapes::each(&shape, &long).count(), 0);
+    let ends = format!("{long}é sk-{}", "a1".repeat(16));
+    assert_eq!(CredentialShapes::each(&shape, &ends).count(), 1);
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
 }
 
 /// Without its list of credentials nothing loads: each note would pass.

@@ -779,7 +779,7 @@ fn every_wrong_line_is_told_at_once() -> Outcome {
 /// every role's rules for a line that names one.
 #[test]
 fn a_line_names_the_rules_that_its_call_fires() -> Outcome {
-    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ command = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
+    let rules = "[[rule]]\nname = \"listing\"\nroles = [\"developer\"]\nwhen = [{ call = '^ls' }]\nsay = { live = true, line = \"Look closely.\" }\n";
     let told = |fires: &str| -> Result<Vec<String>, Box<dyn Error>> {
         Checkout::open()?
             .turned("build/triggers.toml", "rule = []\n", rules)?
@@ -1200,7 +1200,7 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
     Ok(())
 }
 
-/// Break: lay the lock without its switch, compare nothing in `settings check`, or lay a place that is not there.
+/// Break: lay the lock without its switch, compare nothing in `settings check`, or leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1243,7 +1243,10 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     assert_eq!(laid.status.code(), Some(1), "a link leads out");
     assert!(co(&["settings", "check"], root)?.0.contains("- the lock: ~/shut: "));
     let profile = fs::read_to_string(parts.join("profile.sb"))?;
-    assert!(profile.contains("/shut\")") && !profile.contains("/gone"), "{profile}");
+    assert!(
+        profile.contains("/shut\")") && profile.contains("/gone\")"),
+        "{profile}"
+    );
     for (turn, off) in [("off", true), ("on", false)] {
         co(&["lock", turn], None)?;
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");

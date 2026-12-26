@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_command::ghapp::{
-    Age, Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT,
-    Mint, Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
+    Age, Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, Http, InstallationToken, JwtHead, LEFT, Mint,
+    Operation, Permissions, Scope, Scoped, Signals, TokenAsk, Waits,
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
@@ -56,7 +56,8 @@ type Call = (String, String, Option<TokenAsk>);
 struct FakeGitHub {
     calls: RefCell<Vec<Call>>,
     scoped: Option<Vec<String>>,
-    granted: RefCell<Permissions>,
+    /// What it grants; none for just what each request asks.
+    granted: Option<Permissions>,
     valid_s: i64,
     now: Timestamp,
 }
@@ -67,7 +68,7 @@ impl FakeGitHub {
         FakeGitHub {
             calls: RefCell::default(),
             scoped: None,
-            granted: RefCell::new(Permissions::granted()),
+            granted: None,
             valid_s: 3600,
             now,
         }
@@ -82,7 +83,7 @@ impl FakeGitHub {
 
     fn granted(self, granted: Permissions) -> FakeGitHub {
         FakeGitHub {
-            granted: RefCell::new(granted),
+            granted: Some(granted),
             ..self
         }
     }
@@ -119,7 +120,11 @@ impl Http for &FakeGitHub {
             .iter()
             .find(|(_, installation)| url.contains(&format!("/{installation}/")))
             .expect("an installation of the App");
-        let names = asked.expect("a token request").repositories.unwrap_or_default();
+        let TokenAsk {
+            repositories,
+            permissions,
+        } = asked.expect("a token request");
+        let names = repositories.unwrap_or_default();
         let scoped = self
             .scoped
             .clone()
@@ -128,7 +133,7 @@ impl Http for &FakeGitHub {
         let granted = InstallationToken {
             token: token(self.calls.borrow().len()),
             repositories: scoped.into_iter().map(|full_name| Scoped { full_name }).collect(),
-            permissions: self.granted.borrow().clone(),
+            permissions: self.granted.clone().unwrap_or_else(|| permissions.granted()),
             expires_at: Some(ends),
         };
         let body = serde_json::to_string(&granted).expect("an answer");
@@ -206,7 +211,7 @@ impl Key {
 
     /// A token for `repo` from another process's App: what it keeps is in the cache.
     fn minted(&self, github: &FakeGitHub, repo: &str) -> Result<String, AppError> {
-        self.app(github).token(repo)
+        self.app(github).token(repo, Scope::Everything)
     }
 
     fn socket(&self) -> PathBuf {
@@ -302,10 +307,7 @@ fn a_token_is_requested_for_the_one_repository_and_refused_when_scoped_wider() {
 #[test]
 fn a_token_asks_for_code_pull_requests_and_issues_and_is_refused_with_any_other_permissions() {
     let key = Key::new();
-    let mut asked = Permissions::asked();
-    asked.0.insert("metadata".to_owned(), "read".to_owned());
-    assert_eq!(Permissions::granted(), asked);
-    let granted = Permissions::granted();
+    let granted = Scope::Everything.asks().granted();
     let mut wider = granted.clone();
     wider.0.insert("actions".to_owned(), "read".to_owned());
     let mut narrower = granted.clone();
@@ -351,7 +353,7 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     writes.0.insert("contents".to_owned(), "write".to_owned());
     let mut narrower = Permissions::reading();
     narrower.0.shift_remove("checks");
-    for granted in [writes, narrower, Permissions::granted()] {
+    for granted in [writes, narrower, Scope::Everything.asks().granted()] {
         let github = FakeGitHub::new().granted(granted.clone());
         let refused = key.app(&github).reading("ada", Age::Kept).refusal();
         assert!(refused.ends_with("; refusing it"), "{granted:?}: {refused}");
@@ -360,6 +362,35 @@ fn a_reading_token_asks_for_no_write_and_is_refused_with_one() {
     let refused = key.app(&github).reading("elsewhere", Age::Kept).refusal();
     assert!(refused.ends_with("not elsewhere"), "{refused}");
     assert_eq!(github.calls(), []);
+}
+
+/// Each token may do what its call needs and no more, and one that may do less never answers a call that needs more.
+/// Break: keep all of a repository's under its name, and a push goes out with a token that may not write code.
+#[test]
+fn a_token_may_do_what_its_call_needs_alone() {
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let app = key.app(&github);
+    let minted = |scope: Scope| app.token(REPO, scope).expect("a token");
+    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3)]);
+    assert_eq!(Scope::ALL.map(minted), [token(1), token(2), token(3)], "each is kept");
+    let asked = github
+        .calls()
+        .into_iter()
+        .map(|(_, _, ask)| ask.expect("an ask").permissions);
+    assert_eq!(
+        asked.collect::<Vec<_>>(),
+        [
+            Permissions::of(&[("contents", "write")]),
+            Permissions::of(&[("contents", "read"), ("issues", "write"), ("pull_requests", "write")]),
+            Permissions::of(&[("contents", "write"), ("issues", "write"), ("pull_requests", "write")]),
+        ]
+    );
+    let request = "protocol=https\nhost=github.com\npath=ada/company\n";
+    let login = app.credential(&pushes(""), request).expect("a login");
+    assert!(login.contains(&token(1)), "git's is the one that pushes");
+    app.forget(REPO, &token(1)).expect("it is forgotten");
+    assert_eq!(Scope::ALL.map(minted), [token(4), token(2), token(3)]);
 }
 
 /// The reading token and the writing one stand apart in the cache. Break: keep the reading one under a repository's
@@ -399,7 +430,9 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
             StoppedAt(github.now),
         )
     };
-    let missing = with_key(key.dir.path().join("missing.pem")).token(REPO).refusal();
+    let missing = with_key(key.dir.path().join("missing.pem"))
+        .token(REPO, Scope::Everything)
+        .refusal();
     assert!(
         missing.starts_with("no App key at ")
             && missing.contains(&format!(
@@ -409,7 +442,12 @@ fn a_key_that_is_missing_a_link_another_users_or_not_mode_600_is_refused_before_
     );
     let link = key.dir.path().join("link.pem");
     symlink(&key.key, &link).expect("a link");
-    assert!(with_key(link).token(REPO).refusal().contains("is not a regular file"));
+    assert!(
+        with_key(link)
+            .token(REPO, Scope::Everything)
+            .refusal()
+            .contains("is not a regular file")
+    );
     for mode in [0o644, 0o400, 0o640] {
         fs::set_permissions(&key.key, fs::Permissions::from_mode(mode)).expect("the key's mode is set");
         let refused = key.minted(&github, REPO).refusal();
@@ -462,12 +500,11 @@ fn no_token_reaches_any_output_but_the_one_it_was_asked_for() {
     let github = FakeGitHub::new().scoped(&[REPO, "ada/personality"]);
     let app = key.app(&github);
     let mut out = Vec::new();
-    let answered =
-        |call: GhApp, input: &str, out: &mut Vec<u8>| call.answer(&app, &pushes(""), &mut input.as_bytes(), out);
-    let refused = answered(GhApp::Token(REPO.to_owned()), "", &mut out).refusal();
+    let mut answered = |call: Operation, input: &str| call.answer(&app, &pushes(""), input, &mut out);
+    let refused = answered(Operation::Get, "protocol=https\nhost=github.com\npath=ada/company\n").refusal();
     let stored = format!("password={}\n", token(1));
-    answered(GhApp::Credential(Operation::Store), &stored, &mut out).expect("store answers");
-    answered(GhApp::Credential(Operation::Erase), &stored, &mut out).expect("erase answers");
+    answered(Operation::Store, &stored).expect("store answers");
+    answered(Operation::Erase, &stored).expect("erase answers");
     assert!(!format!("{}{refused}", String::from_utf8_lossy(&out)).contains("ghs_"));
     assert!(refused.contains("refusing it"));
 }
@@ -580,7 +617,7 @@ fn a_token_is_kept_until_ten_minutes_before_it_ends() {
     let ends = |valid_s: i64| InstallationToken {
         token: token(1),
         repositories: Vec::new(),
-        permissions: Permissions::granted(),
+        permissions: Scope::Everything.asks().granted(),
         expires_at: Some(Timestamp::from_second(github.now.as_second() + valid_s).expect("an end in range")),
     };
     let kept_for = |valid_s: i64| ends(valid_s).kept_for(github.now).expect("an end");
@@ -628,8 +665,8 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
         let request = format!(
             "protocol=https\nhost={host}\npath=ada/company.git\nusername=x-access-token\npassword={password}\n"
         );
-        GhApp::Credential(Operation::Erase)
-            .answer(&app, &pushes(""), &mut request.as_bytes(), &mut Vec::new())
+        Operation::Erase
+            .answer(&app, &pushes(""), &request, &mut Vec::new())
             .expect("erase answers");
     };
     for (host, password) in [("gitlab.com", token(1)), ("github.com", token(9))] {
@@ -644,7 +681,7 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
 #[test]
 fn a_token_github_scoped_or_granted_wider_is_not_kept() {
     let key = Key::new();
-    let mut wider = Permissions::granted();
+    let mut wider = Scope::Everything.asks().granted();
     wider.0.insert("actions".to_owned(), "read".to_owned());
     for github in [
         FakeGitHub::new().scoped(&[REPO, "ada/other"]),
@@ -790,7 +827,7 @@ fn a_cache_that_never_answers_costs_a_mint_and_says_so_without_the_token() {
             .map(|_| {
                 let mut app = key.app(&github);
                 app.cache.deadline = Duration::from_millis(200);
-                app.token(REPO).expect("a token")
+                app.token(REPO, Scope::Everything).expect("a token")
             })
             .collect::<Vec<String>>()
     });
@@ -885,13 +922,13 @@ fn the_cli_answers_get_and_ignores_store() {
     let app = key.app(&github);
     let mut out = Vec::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company\n";
-    GhApp::Credential(Operation::Get)
-        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
+    Operation::Get
+        .answer(&app, &pushes(""), request, &mut out)
         .expect("get answers");
     assert!(String::from_utf8_lossy(&out).contains(&format!("password={}", token(1))));
     let mut out = Vec::new();
-    GhApp::Credential(Operation::Store)
-        .answer(&app, &pushes(""), &mut "password=x\n".as_bytes(), &mut out)
+    Operation::Store
+        .answer(&app, &pushes(""), "password=x\n", &mut out)
         .expect("store answers");
     assert_eq!(out, b"");
     for (name, operation) in [
@@ -904,8 +941,8 @@ fn the_cli_answers_get_and_ignores_store() {
     let added = "capability".parse::<Operation>().expect("any name");
     assert_eq!(added, Operation::Other("capability".to_owned()));
     let mut out = Vec::new();
-    GhApp::Credential(added)
-        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
+    added
+        .answer(&app, &pushes(""), request, &mut out)
         .expect("an operation git adds is ignored, as gitcredentials(7) asks");
     assert_eq!(out, b"");
 }

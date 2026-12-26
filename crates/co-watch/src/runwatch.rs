@@ -65,7 +65,7 @@ static TALLY: LazyLock<Regex> = pattern!(
 /// The longest name or line taken from a log, in bytes.
 const NAME: usize = 200;
 /// The colour codes a step printed.
-static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
+pub(crate) static COLOUR: LazyLock<Regex> = pattern!(r"\x1b\[[0-9;]*[A-Za-z]");
 /// What a held row compares between failures: a count that moved is the same alert.
 static DIGITS: LazyLock<Regex> = pattern!(r"\d+");
 

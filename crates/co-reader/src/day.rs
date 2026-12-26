@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{Approvals, Command, CommandRunner, Env, RunError};
 use co_usage::{Headless, HeadlessEnd, SignedIn as _};
 use jiff::Timestamp;
 use regex::Regex;
@@ -207,6 +207,8 @@ pub struct DayReader {
     pub env: Env,
     /// The folder it runs in, which it has no tool to read.
     pub folder: PathBuf,
+    /// The shapes of the keys that stop a day.
+    pub approvals: Approvals,
 }
 
 /// What came of a day.
@@ -230,7 +232,7 @@ pub enum Read {
 impl DayReader {
     /// What `model` says of `day`, for `dollars` at the most and half as much again for its answer.
     pub fn read(&self, day: &DayText, model: &str, dollars: f64) -> Result<Read, RunError> {
-        if let Some(key) = Key::find(&day.text) {
+        if let Some(key) = Key::find(&day.text, &self.approvals) {
             return Ok(Read::Key(key));
         }
         let session = Headless {

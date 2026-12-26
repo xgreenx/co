@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use co_core::{At, CommandRunner, Repo, Sha};
 use serde::Deserialize;
@@ -13,12 +13,16 @@ use crate::entry::What;
 use crate::lanes::{NamedTests, Program};
 
 mod git;
+mod machine;
 mod macos;
 mod seen;
+mod sends;
 
 use git::{Change, Git};
+pub use machine::{Machine, Parcel};
 use macos::MacCode;
 use seen::{GitHub, Shown};
+pub use sends::Sends;
 
 /// Where GitHub shows its repositories.
 pub const GITHUB: &str = "https://github.com";
@@ -38,6 +42,11 @@ const NO_FILE: &str = "000000";
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Leaves {
+    /// The folder of the other machine below the home folder: its `address`, its host key and the key that hands in jobs.
+    pub(crate) machine: Option<PathBuf>,
+    /// The repositories whose runs go there by themselves. For any other its `away` script sends them.
+    #[serde(default)]
+    pub(crate) repositories: BTreeSet<Repo>,
     /// The commands that text answers.
     pub(crate) programs: Vec<Program>,
     /// The repositories whose changes may go before they are pushed; of any other its pushed commits go alone.
@@ -56,6 +65,11 @@ pub struct Leaves {
 }
 
 impl Leaves {
+    /// Whether the changes of `repo` may go before they are pushed.
+    pub fn changes_of(&self, repo: &Repo) -> bool {
+        self.unpushed.contains(repo)
+    }
+
     /// Whether nobody outside may see `branch` yet.
     fn hides(&self, branch: &str) -> bool {
         let hidden = |part: &str| self.unseen.iter().any(|begins| part.starts_with(begins.as_str()));
@@ -72,6 +86,19 @@ pub enum Goes {
     Here(String),
     /// On neither before whoever adds it mended this.
     Not(String),
+}
+
+impl Goes {
+    /// Where `what` runs, by its `job`. A run for another machine alone never stays here: what keeps it there for good is
+    /// its adder's to mend.
+    fn of(what: &What, job: &Result<Job, Stays>) -> Goes {
+        match job {
+            Ok(_) => Goes::There,
+            Err(Stays::Amiss(why)) => Goes::Not(why.clone()),
+            Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why.clone()),
+            Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why.clone()),
+        }
+    }
 }
 
 /// Why a run stays.
@@ -101,8 +128,19 @@ pub struct Job {
     pub repo: Repo,
     /// The commit whose files it tests: a public one, or changes on such a one that no branch holds.
     pub commit: Sha,
+    /// The `main` that GitHub shows to strangers, where it shows them that commit too. Its difference may then go in place
+    /// of all files: one of changes could hold a file's bytes as git packs them, which the search before a push does not
+    /// read.
+    pub shown: Option<Sha>,
     /// The words of the command.
     pub command: Vec<String>,
+}
+
+impl Job {
+    /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.
+    pub fn unbuilt(&self, clone: &Path, runner: &dyn CommandRunner) -> Result<BTreeSet<String>, Stays> {
+        MacCode::unbuilt(&Git { clone, runner }, &self.commit)
+    }
 }
 
 /// The search before a push, for what strangers may not read.
@@ -137,15 +175,9 @@ pub struct Away<'a> {
 }
 
 impl Away<'_> {
-    /// Where `what`, added at `since`, runs. A run for another machine alone never stays here: what keeps it there for good
-    /// is its adder's to mend.
+    /// Where `what`, added at `since`, runs.
     pub fn goes(&self, what: &What, since: At) -> Goes {
-        match self.job(what, since) {
-            Ok(_) => Goes::There,
-            Err(Stays::Amiss(why)) => Goes::Not(why),
-            Err(Stays::Here(why)) if what.server.is_some() => Goes::Not(why),
-            Err(Stays::Here(why) | Stays::Shut(why)) => Goes::Here(why),
-        }
+        Goes::of(what, &self.job(what, since))
     }
 
     /// The job of `what`, added at `since`; the reason where it stays.
@@ -181,9 +213,10 @@ impl Away<'_> {
         };
         self.unseen(&files)?;
         let public = files.public()?;
-        let goes = match git.tree_of(&public)? == *tree {
+        let shows = git.tree_of(&public)? == *tree;
+        let goes = match shows {
             true => public,
-            false if !self.leaves.unpushed.contains(repo) => {
+            false if !self.leaves.changes_of(repo) => {
                 return Err(Stays::Here(format!(
                     "what {repo} holds no pushed commit of stays on this machine: git push"
                 )));
@@ -200,10 +233,11 @@ impl Away<'_> {
                 "git writes {file} otherwise than it holds it, by a filter"
             )));
         }
-        Away::mac(&git, &goes, &what.command)?;
+        Away::for_mac(&git, &goes, &what.command)?;
         Ok(Job {
             repo: repo.clone(),
             commit: goes,
+            shown: shows.then_some(files.shown.main),
             command,
         })
     }
@@ -251,18 +285,8 @@ impl Away<'_> {
         Ok(within.into_iter().chain(command.iter().cloned()).collect())
     }
 
-    /// Refuses a change of code that macOS alone compiles, for a command that would compile it, and tests that macOS alone
-    /// runs, picked by their names.
-    fn mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
-        if let [program, verb, ..] = command
-            && program == "cargo"
-            && ["check", "clippy"].contains(&verb.as_str())
-            && let Some(file) = MacCode::unbuilt(git, commit)?.first()
-        {
-            return Err(Stays::Here(format!(
-                "it checks a change in {file} of code for macOS alone"
-            )));
-        }
+    /// Refuses tests that macOS alone runs, picked by their names.
+    fn for_mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
         let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty()) else {
             return Ok(());
         };
@@ -341,7 +365,8 @@ impl Away<'_> {
     }
 
     /// A commit of the files on `base` that no branch holds, once each file it changes is known as text and the search passed
-    /// over it. Where the clone stands on another commit than the run's by now, the run's says too what git knows.
+    /// over it. What browser tests left behind stays out, but for the files of it that git knows: by its index, or by the
+    /// run's commit where the clone stands on another one by now.
     fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
         let Files { git, commit, tree, .. } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
@@ -356,9 +381,6 @@ impl Away<'_> {
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
         changed.retain(|change| change.mode != NO_FILE);
-        if let Some(Change { path, .. }) = changed.iter().find(|change| !known.contains(&change.path)) {
-            return Err(Stays::Amiss(format!("git does not know {path}: git add")));
-        }
         let unread = |change: &Change| {
             let path = &change.path;
             Stays::Here(format!(

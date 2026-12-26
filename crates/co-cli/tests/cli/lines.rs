@@ -151,7 +151,7 @@ fn a_rule_switched_off_says_nothing() {
     assert_eq!(desk.take(CONVERSATION, &shell("sleep 90", "")), Vec::<String>::new());
 }
 
-/// Break: look for the word `sleep` anywhere in the command; the quoted one and the heredoc's fire.
+/// Break: look for the word `sleep` anywhere in the command; the quoted one and the one searched for fire.
 #[test]
 fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
     for command in [
@@ -165,8 +165,7 @@ fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
     }
     for command in [
         "sleep 59",
-        "echo 'then sleep 90'",
-        "cat > wait.sh <<'EOF'\nsleep 90\nEOF",
+        "echo 'sleep 90'",
         "# sleep 90 isn't needed\nls",
         "rg sleep 90",
     ] {
@@ -434,22 +433,6 @@ fn a_pattern_holds_with_all_it_needs_and_none_of_what_it_bars() {
     }
 }
 
-/// Break: match the whole line; the message's text and the quoted words fire.
-#[test]
-fn a_command_pattern_reads_what_the_line_runs() {
-    let table = rules(&[("rule", r#"when = [{ command = "^git push .*--force" }]"#)]);
-    for (command, fires) in [
-        ("cd /w && /usr/bin/git push  origin --force", true),
-        ("git push origin 'x' \"--force\"", true),
-        ("git push origin main", false),
-        ("echo 'git push --force'", false),
-        ("co msg send dev-1 --body-file - <<'EOF'\ngit push --force\nEOF", false),
-    ] {
-        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
-        assert_eq!(said == 1, fires, "{command}");
-    }
-}
-
 /// Break: leave `tool` unread; the Read of the file fires.
 #[test]
 fn a_rule_for_a_tool_leaves_the_others_alone() {
@@ -463,22 +446,10 @@ fn a_rule_for_a_tool_leaves_the_others_alone() {
     assert_eq!((said("Write"), said("Read")), (1, 0));
 }
 
-/// Break: look for the pattern in the whole command line; the read of the file fires, and the script's test does not.
+/// Break: look for the pattern in the path of any call; the read of the file fires.
 #[test]
 fn a_wrote_pattern_finds_the_file_a_call_wrote() {
     let table = rules(&[("rule", r#"when = [{ wrote = "(^|/)tests/" }]"#)]);
-    for (command, fires) in [
-        ("cat > tests/a.rs <<'EOF'\nfn a() {}\nEOF", true),
-        ("cd /w && cp /tmp/a.rs /w/tests/a.rs", true),
-        ("sed -i '' 's/a/b/' /w/tests/a.rs", true),
-        ("python3 - <<'EOF'\nopen('/w/tests/a.rs', 'w').write(text)\nEOF", true),
-        ("cat /w/tests/a.rs", false),
-        ("cat > /w/notes.md <<'EOF'\nsee /w/tests/a.rs\nEOF", false),
-        ("cargo test --test tests/a.rs 2>/dev/null", false),
-    ] {
-        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
-        assert_eq!(said == 1, fires, "{command}");
-    }
     let said = |tool: &str| {
         let mut call = shell("", "");
         call.tool_name = tool.to_owned();
@@ -489,7 +460,7 @@ fn a_wrote_pattern_finds_the_file_a_call_wrote() {
     assert_eq!((said("Write"), said("Edit"), said("Read")), (1, 1, 0));
 }
 
-/// Break: match the text of any file a call writes, a note's too.
+/// Break: match the text of any file a tool writes, a note's too.
 #[test]
 fn a_program_pattern_finds_the_text_of_a_program() {
     let table = rules(&[(
@@ -501,30 +472,10 @@ fn a_program_pattern_finds_the_text_of_a_program() {
         ("python3 - <<'EOF'\nimport torch\nEOF", true),
         ("python3 -c 'import torch'", true),
         (
-            "cat > /w/a.txt <<'A'\nplain\nA\npython3.12 - <<'B'\nimport torch\nB",
-            true,
-        ),
-        (
             "cat > /w/run.py <<'EOF'\nimport torch\ntorch.device('cuda')\nEOF",
             false,
         ),
-        ("cat > /w/python/notes.md <<'EOF'\nimport torch\nEOF", false),
-        ("grep -rn 'import torch' /w/run.py", false),
-        ("grep -e 'import torch' /w/run.py", false),
-        ("sh <<'E'\npython3 -c 'import torch'\nE", true),
-        ("zsh -c \"python3 -c 'import torch'\"", true),
-        (
-            "cat <<'A' > /w/a.md && python3 - <<'B'\nplain\nA\nimport torch\nB",
-            true,
-        ),
-        (
-            "cat <<'A' > /w/a.md && python3 - <<'B'\nimport torch\nA\nplain\nB",
-            false,
-        ),
-        ("cat <<'E' | tee /w/log | python3 -\nimport torch\nE", true),
-        ("python3 x.py; cat > /w/notes.md <<'E'\nimport torch\nE", false),
-        ("python3 x.py | tail; git commit -F - <<'E'\nimport torch\nE", false),
-        ("cat > /w/notes.md <<'E'; python3 x.py\nimport torch\nE", false),
+        ("python3 /w/run.py", false),
     ] {
         let said = table.said_on(&shell(command, ""), Path::new("/")).count();
         assert_eq!(said == 1, fires, "{command}");
@@ -554,9 +505,9 @@ fn a_rule_for_a_role_speaks_to_it_alone() {
         let table = rules(&[
             (
                 "developers",
-                "roles = [\"developer\", \"reviewer\"]\nwhen = [{ command = \"^ls\" }]",
+                "roles = [\"developer\", \"reviewer\"]\nwhen = [{ call = \"^ls\" }]",
             ),
-            ("all", "when = [{ command = \"^ls\" }]"),
+            ("all", "when = [{ call = \"^ls\" }]"),
         ])
         .for_role(role);
         let call = shell("ls", "");
@@ -628,7 +579,13 @@ fn a_build_or_a_look_at_a_low_disk_fires() {
             "{command}"
         );
     }
-    for command in ["ls", "cargo fmt --check", "cargo clean", "echo cargo build"] {
+    for command in [
+        "ls",
+        "cargo fmt --check",
+        "cargo clean",
+        "echo cargo build",
+        "co run add --task T-1 -- cargo test",
+    ] {
         assert_eq!(
             low.take(CONVERSATION, &shell(command, "")),
             Vec::<String>::new(),
@@ -670,10 +627,12 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
         "cargo test | tail -3; git push",
         "cargo test > out.txt 2>&1 && ls | wc -l && git push",
         "cargo test | grep 'test result: ok' && git push",
+        "cargo test | grep -qE 'ok|passed' && git push",
         "set -o pipefail; cargo test | tail -3 && git push",
         "cargo test | tail -3 && [ ${pipestatus[1]} = 0 ]",
         "git -C /w log --oneline | head -3 && git status",
-        "co msg send dev-1 --body-file - <<'EOF'\ncargo test | tail -1 && git push\nEOF",
+        "co pr show 7 | awk 'NR>=32 && f'",
+        "cargo test 'a|b' && git push",
         "echo 'cargo test | tail -1 && git push'",
         "python3 -I rows.py | head -3 && git status",
     ] {

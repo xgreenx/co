@@ -71,7 +71,7 @@ fn whole() -> Document {
 fn a_first_pass_in_pieces_ends_at_the_totals_of_one_read_whole() {
     let company = Company::new();
     company.forty_turns();
-    let tally = Tally::reading(company.places(), PIECE);
+    let tally = Tally::reading(company.places(), company.verdicts(), PIECE);
     // Before the first pass ends, every log is pending: two transcripts and four subagents.
     assert_eq!(tally.answer(&co(), NOW).pending, 6);
 

@@ -596,6 +596,7 @@ impl Task {
                     }
                 }
             }
+            Body::Titled(titled) => self.title.clone_from(&titled.title),
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
