@@ -822,7 +822,7 @@ impl Company<'_> {
                     return Err(refusal);
                 }
                 let open = plan.open_rows();
-                let on_offer = board.on_offer(member, (&task.id, first.id()), now);
+                let on_offer = board.on_offer(member, (&task.id, first.id()), now, &[]);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
                     waits.state(&task.id, row).ready()
                         && plan.named(&[row.id()]).len() == 1

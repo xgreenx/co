@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,11 +10,11 @@ use co_core::{Build, CompanySession, Presence, Refusal};
 use co_messages::messages::record::Wake;
 use co_review::allowance::InWork;
 use co_review::at_work::{AtRest, SENT_BACK};
-use co_review::company::Company;
+use co_review::beside::SmallRows;
 use co_review::free::FreeRow;
 use co_review::last_row::{MembersNow, Turn};
 use co_review::plan::Freed;
-use co_review::untaken::Untaken;
+use co_review::untaken::{self, Untaken};
 use co_store::Row;
 use co_store::called::{self, called};
 use co_store::roster::Member;
@@ -155,7 +156,12 @@ impl Offering for LiveOffers {
         let roster = store.roster()?;
         let set = self.looks.settings();
         let mut company = self.looks.company(&set);
-        let MembersNow { busy, turns, rest } = company.members_now(&roster)?;
+        let MembersNow {
+            busy,
+            turns,
+            rest,
+            small,
+        } = company.members_now(&roster)?;
         let mut round = Round {
             idle: Idle::of(busy, company.awaiting_fresh(&roster, None)?.into_keys(), &self.machine),
             turns,
@@ -163,14 +169,22 @@ impl Offering for LiveOffers {
             heard: BTreeMap::new(),
             given: BTreeSet::new(),
             rest,
+            small,
+            told: Vec::new(),
         };
         let offers = rows
             .iter()
             .map(|one| match Freed::of(one.row.clone(), one.task, &roster, &set.limits) {
-                Some(freed) => self.offer(one, &freed, &mut round, &mut company),
+                Some(freed) => self.offer(one, &freed, &mut round),
                 None => Offer::Nobody(None),
             });
-        Ok(offers.collect())
+        let offers = offers.collect();
+        let told = mem::take(&mut round.told);
+        drop(round);
+        if let Err(error) = company.offered(told) {
+            tracing::warn!(%error, "co daemon: these offers are not recorded, so their members may hear of them again");
+        }
+        Ok(offers)
     }
 
     fn asks_steps(&self) -> bool {
@@ -192,6 +206,10 @@ struct Round<'m> {
     given: BTreeSet<(String, (String, String))>,
     /// Why each member is free, by session.
     rest: BTreeMap<String, AtRest>,
+    /// What goes beside a row.
+    small: SmallRows<'m>,
+    /// What each member hears of in this round.
+    told: Vec<untaken::Offered>,
 }
 
 impl Round<'_> {
@@ -228,7 +246,7 @@ impl LiveOffers {
     }
 
     /// The offer of `one` to each of its takers in `round`.
-    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, round: &mut Round<'_>, company: &mut Company<'_>) -> Offer {
+    fn offer(&self, one: &Vacancy<'_>, freed: &Freed, round: &mut Round<'_>) -> Offer {
         let takers = match &freed.takers {
             Err(why) => return Offer::Nobody(Some(format!("`co take` refuses it to anyone: {why}"))),
             Ok(takers) if takers.is_empty() => {
@@ -266,18 +284,19 @@ impl LiveOffers {
         let beside: Vec<Vec<Row>> = hearers
             .iter()
             .map(|member| {
-                company.small_rows_with(member, &row).unwrap_or_else(|error| {
+                round.small.with(member, &row, &round.told).unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: an offer names no small rows beside it");
                     Vec::new()
                 })
             })
             .collect();
-        let rows = hearers.iter().zip(&beside);
-        let rows: Vec<(&Member, Vec<&Row>)> = rows
-            .map(|(member, beside)| (*member, [one.row].into_iter().chain(beside).collect()))
-            .collect();
-        if let Err(error) = company.offered(&one.task.id, &rows) {
-            tracing::warn!(%error, "co daemon: an offer is not recorded, so its members may hear of it again");
+        for (member, beside) in hearers.iter().zip(&beside) {
+            let rows = [one.row].into_iter().chain(beside);
+            round.told.extend(rows.map(|row| untaken::Offered {
+                task: one.task.id.clone(),
+                row: row.id().to_owned(),
+                member: member.session.clone(),
+            }));
         }
         let names: Vec<&str> = hearers.iter().map(|member| member.name.as_str()).collect();
         let tells = hearers.iter().zip(&beside).map(|(member, beside)| {

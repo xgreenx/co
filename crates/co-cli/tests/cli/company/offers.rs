@@ -1,5 +1,7 @@
 //! The rows that the daemon offers to idle members.
 
+use co_fixtures::cost::Cost;
+
 use super::*;
 
 /// Breaks: offer it to one of them, and dev-two waits; offer it to an architect or a member of another harness; or offer it
@@ -53,6 +55,26 @@ fn one_pass_offers_a_member_five_rows() {
     let rows: String = ["C", "D", "E", "F", "G", "H"].map(row).concat();
     case.plan(&format!("{POINTED}{rows}"));
     assert_eq!(offers.next().len(), 5);
+}
+
+/// Break: write each offer down by itself, or read the plans anew for each.
+#[test]
+fn more_offers_of_one_pass_read_and_write_the_store_as_often() {
+    let asked = |ids: &[&str]| {
+        let case = Case::new();
+        case.daemon();
+        for key in ["dev-a", "dev-b"] {
+            case.hire(key, "developer");
+        }
+        let mut offers = case.offers();
+        let row = |id: &&str| format!("| {id}. ring | free (developer) | `build/co/{id}.py` | 5 | open |\n");
+        let rows: String = ids.iter().map(row).collect();
+        case.plan(&format!("{POINTED}{rows}"));
+        let (told, cost) = Cost::of(&FakeGitHub::new(), || offers.next());
+        assert_eq!(told.len(), 2 * ids.len());
+        (cost.used.programs, cost.used.files)
+    };
+    assert_eq!(asked(&["C", "D", "E", "F"]), asked(&["C"]));
 }
 
 /// Breaks: tell the lead before the row's time, again at each pass, or without what a member said; offer the row again to

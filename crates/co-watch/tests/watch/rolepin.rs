@@ -43,7 +43,7 @@ fn look(ahead: Option<u64>) -> (Vec<Tell>, Option<String>) {
             store: Arc::new(ReadStore::folder("/nowhere")),
             labels: Box::new(|| Ok(None)),
         },
-        costs: Box::new(OwnCosts),
+        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
         github: Arc::new(github),
     };
     let checks = Check::all(&build).expect("the check");

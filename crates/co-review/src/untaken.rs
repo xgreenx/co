@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::{At, Body, PieceNamed, Refusal, TaskId};
 use co_store::Row;
-use co_store::roster::{Member, Roster};
+use co_store::roster::Roster;
 use co_store::task::{Task, Tasks as _};
 use jiff::Timestamp;
 
@@ -23,6 +23,17 @@ pub struct Untaken {
     pub since: Timestamp,
     /// The sessions of those who heard, each with why it leaves the row to others, where it said so.
     pub heard: BTreeMap<String, Option<String>>,
+}
+
+/// A free row that a member hears of.
+#[derive(Clone, Debug)]
+pub struct Offered {
+    /// The row's task.
+    pub task: String,
+    /// The row.
+    pub row: String,
+    /// The member's session.
+    pub member: String,
 }
 
 impl Untaken {
@@ -75,19 +86,16 @@ impl Company<'_> {
             .collect())
     }
 
-    /// Records that each member of `offers` hears of its rows of `task`, so none of them is named to it again today.
-    pub fn offered(&mut self, task: &str, offers: &[(&Member, Vec<&Row>)]) -> Result<(), CompanyError> {
+    /// Records that each member of `offers` hears of its row, all in one write, so none of them is named to it again today.
+    pub fn offered(&mut self, offers: Vec<Offered>) -> Result<(), CompanyError> {
+        if offers.is_empty() {
+            return Ok(());
+        }
         let store = self.store;
         store.write(|write| {
-            for (member, rows) in offers {
-                for row in rows {
-                    let named = PieceNamed {
-                        member: member.session.clone(),
-                        row: row.id().to_owned(),
-                        why: None,
-                    };
-                    self.append(write, task, named.into(), None)?;
-                }
+            for Offered { task, row, member } in offers {
+                let named = PieceNamed { member, row, why: None };
+                self.append(write, &task, named.into(), None)?;
             }
             Ok(())
         })

@@ -12,7 +12,8 @@ use co_review::at_rest::Moves;
 use co_review::at_work::SENT_BACK;
 use co_review::leave::Leaving;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
-use co_store::roster::{Change, Roster};
+use co_review::untaken::Offered;
+use co_store::roster::{Change, Member, Roster};
 use co_store::task::Tasks as _;
 use jiff::SignedDuration;
 
@@ -502,8 +503,12 @@ fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
         let to = names.iter().map(|name| roster.by_session(&format!("local_{name}")));
         let to: Vec<_> = to.collect::<Option<_>>().ok_or("no member")?;
         let free = co.free_rows(to[0])?.0;
-        let offers: Vec<_> = to.into_iter().map(|member| (member, vec![&free[0].row])).collect();
-        co.offered(&desk.task, &offers)?;
+        let told = |member: &Member| Offered {
+            task: desk.task.clone(),
+            row: free[0].row.id().to_owned(),
+            member: member.session.clone(),
+        };
+        co.offered(to.into_iter().map(told).collect())?;
         Ok(())
     };
     let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {

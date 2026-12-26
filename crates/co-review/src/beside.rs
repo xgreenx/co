@@ -2,15 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use co_core::Routing;
+use co_core::{Routing, StaffLimits};
 use co_store::Row;
 use co_store::roster::Member;
 use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
 
 use crate::allowance::{ABOUT, InWork};
-use crate::company::{Company, CompanyError};
+use crate::company::CompanyError;
 use crate::free::FreeRow;
+use crate::last_row::Board;
+use crate::untaken::Offered;
 
 /// How near the files of two rows are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -127,26 +129,34 @@ impl Group<'_> {
     }
 }
 
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// The rows that a take of `first` gives `member` with it now.
-    pub fn small_rows_with(&self, member: &Member, first: &FreeRow) -> Result<Vec<Row>, CompanyError> {
-        let store = self.store.as_ref();
-        let task = store.load(&first.task)?;
-        let limits = self.build.limits()?;
-        let roster = self.staff()?;
-        let now = store.now();
-        let board = self.board(&roster)?;
-        let on_offer = board.on_offer(member, (&first.task, first.row.id()), now);
-        let free = board.free(member, &limits, None).into_iter();
+/// The small rows that a take gives with a free one, for any member and any row by one read of the plans.
+pub struct SmallRows<'c> {
+    pub(crate) store: &'c ReadStore,
+    pub(crate) routing: &'c Routing,
+    pub(crate) limits: StaffLimits,
+    pub(crate) board: Board<'c>,
+}
+
+impl SmallRows<'_> {
+    /// The rows that a take of `first` gives `member` with it now. `told` are offers of this moment that the store does
+    /// not hold yet.
+    pub fn with(&self, member: &Member, first: &FreeRow, told: &[Offered]) -> Result<Vec<Row>, CompanyError> {
+        let Some((task, _)) = self.board.planned(&first.task) else {
+            return Ok(Vec::new());
+        };
+        let on_offer = self
+            .board
+            .on_offer(member, (&first.task, first.row.id()), self.store.now(), told);
+        let free = self.board.free(member, &self.limits, None).into_iter();
         // A command names a row by its id, which no other open row may share.
-        let plan = store.plan(&first.task)?;
+        let plan = self.store.plan(&first.task)?;
         let alone = |free: &FreeRow| plan.named(&[free.row.id()]).len() == 1;
         let free = free.filter(|free| free.task == first.task && !on_offer.contains(&free.id()) && alone(free));
         let group = Group {
-            task: &task,
+            task,
             first: &first.row,
-            left: board.in_work(member).left(),
-            routing: &self.config.routing,
+            left: self.board.in_work(member).left(),
+            routing: self.routing,
         };
         Ok(group.beside(free.map(|free| free.row).collect()))
     }
