@@ -2,6 +2,7 @@
 //! reach it.
 
 mod code;
+mod lists;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};

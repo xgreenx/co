@@ -17,6 +17,7 @@ mod change;
 mod commands;
 mod graph;
 mod index;
+pub mod lists;
 mod reaches;
 mod rules;
 mod scip;

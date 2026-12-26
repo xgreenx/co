@@ -1,7 +1,8 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
-//! such as rust-analyzer wrote of it.
+//! such as rust-analyzer wrote of it. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::Index;
+use co_callers::lists::{Compile, FOLDER};
 use co_core::{Refusal, System};
 use std::env;
 use std::fs;
@@ -10,6 +11,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    if env::var_os(FOLDER).is_some() {
+        return compile();
+    }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [scip, commit, index] => make(scip, commit, index),
         _ => Err(Refusal::new("co-callers <scip> <commit> <index>")),
@@ -19,6 +23,19 @@ fn main() -> ExitCode {
         Err(refusal) => {
             // Standard error may be closed; the exit code still says that there is no index.
             writeln!(io::stderr(), "co-callers: {refusal}").ok();
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Compiles the crate that cargo names, and ends as the compiler does.
+fn compile() -> ExitCode {
+    let ended = Compile::of(env::args_os().skip(1).collect()).and_then(|call| call.run());
+    match ended {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) => ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)),
+        Err(error) => {
+            writeln!(io::stderr(), "co-callers: {error}").ok();
             ExitCode::FAILURE
         }
     }
