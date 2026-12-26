@@ -495,7 +495,8 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
     kept.renew(at(20)).expect("the queue reads");
     let mut drafted = github();
     drafted.ci.get_mut(URL).expect("the request").draft = true;
-    let mut reads = StageReads {
+    let reads = StageReads {
+        runs: kept,
         clock: Arc::new(Hands::at(at(34))),
         ..epic.reads(drafted)
     };
@@ -504,15 +505,12 @@ fn the_time_of_a_row_tells_its_runs_and_its_wait_for_a_place() {
         ..finished(Some(URL), HEAD)
     };
     reads.line.join(since(20));
-    let asks = |reads: &StageReads<FakeGitHub>| {
-        Cost::of(&github(), || {
-            reads.serve(Ask::default()).expect("the store reads")
-        })
-    };
-    let (_, without) = asks(&reads);
-    reads.runs = kept;
-    let (stages, cost) = asks(&reads);
-    assert_eq!(cost.used.files, without.used.files, "it opens no run");
+    // The first ask reads the plan.
+    reads.serve(Ask::default()).expect("the store reads");
+    let (stages, cost) = Cost::of(&github(), || {
+        reads.serve(Ask::default()).expect("the store reads")
+    });
+    assert_eq!(cost.used.files, 1, "its steps.jsonl, and no run");
     let time = stages.rows.values().next().and_then(|row| row.time);
     let parts = time.expect("a time").parts_at(at(34));
     let minutes = |minutes: Minutes| minutes.0;
