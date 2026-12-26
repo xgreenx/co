@@ -35,6 +35,19 @@ pub(crate) struct Repository {
     pub(crate) default_branch: String,
 }
 
+/// A rule of a ruleset that applies to a branch.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BranchRule {
+    #[serde(rename = "type")]
+    pub(crate) _kind: String,
+}
+
+/// A branch, as far as its protection.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Branch {
+    pub(crate) protected: bool,
+}
+
 /// How a compare's head stands to its base.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Standing {

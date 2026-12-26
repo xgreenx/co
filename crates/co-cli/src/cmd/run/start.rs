@@ -42,6 +42,10 @@ pub struct StartArgs {
     /// The row of that task: under a stop, one that goes on lets it run.
     #[arg(long, requires = "task")]
     row: Option<String>,
+    /// Called by a stand-in of `bin/builds`: a run it puts into the queue ends with [`QUEUED`], since the script that
+    /// called it has no result yet.
+    #[arg(long)]
+    stand_in: bool,
     /// The program's own words.
     #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
     words: Vec<String>,
@@ -57,6 +61,9 @@ pub enum Program {
     /// Playwright, the browser tests of a Node project.
     Playwright,
 }
+
+/// The exit code of a stand-in's call whose run waits in the queue: `EX_TEMPFAIL`, so `cargo test && git push` stops.
+pub const QUEUED: u8 = 75;
 
 /// The words that ask a program for its help, wherever they stand, and start nothing heavy.
 const HELP: [&str; 2] = ["--help", "-h"];
@@ -220,7 +227,15 @@ impl CliCommand for StartCommand {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let (program, StartArgs { task, row, words }) = self.parts();
+        let (
+            program,
+            StartArgs {
+                task,
+                row,
+                stand_in,
+                words,
+            },
+        ) = self.parts();
         let asked = program.asked(&words);
         let name = program.name();
         if let Some(owners) = asked.verb.as_deref().filter(|verb| program.owners().contains(verb)) {
@@ -259,11 +274,18 @@ impl CliCommand for StartCommand {
             server: None,
             command,
         };
-        let said = add.run(&Queue::of(&ctx.company)?)?;
+        let mut said = add.run(&Queue::of(&ctx.company)?)?;
+        if stand_in {
+            said.push_str(name);
+            said.push_str(": no result yet: the run is in the queue, and a message tells its end\n");
+        }
         ctx.out
             .write_all(said.as_bytes())
-            .map_err(|error| Refusal::new(format!("co {}: {error}", program.name())))?;
-        Ok(ExitCode::SUCCESS)
+            .map_err(|error| Refusal::new(format!("co {name}: {error}")))?;
+        Ok(match stand_in {
+            true => ExitCode::from(QUEUED),
+            false => ExitCode::SUCCESS,
+        })
     }
 }
 

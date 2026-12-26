@@ -111,8 +111,9 @@ jobs:
           { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
-  # on no output. A state of main is tried once. A version is tried three times, one after the other; where none had a
-  # machine, a person runs the workflow's run again. No newer push stops a build that goes on; of the states of main that
+  # on no output. A version is tried three times, one after the other, the third time on another image; where none had a
+  # machine, a person runs the workflow's run again. A state of main is tried a second time, on that other image, unless a
+  # newer one has a machine: `again` looks. No newer push stops a build that goes on; of the states of main that
   # wait for it the newest alone stays. A try that had a machine is the last, whatever its result. The build waits for the
   # tests of its commit.
   build:
@@ -132,6 +133,8 @@ jobs:
       VERSION: ${{ needs.number.outputs.version }}
       TAG: ${{ needs.number.outputs.tag }}
       PROGRAM: co-aarch64-apple-darwin
+      # The oldest macOS it runs on, whatever the image builds it.
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps: &steps
       - name: Say that a machine came
         id: machine
@@ -170,6 +173,9 @@ jobs:
           cat "$RUNNER_TEMP/said"
           [ "$code" = 1 ]
           grep -qF "no file $PROGRAM.toml" "$RUNNER_TEMP/said"
+          oldest=$(otool -l "$PROGRAM" | awk '$1 == "minos" { print $2 }')
+          echo "runs on macOS $oldest and later"
+          [ "$oldest" = "$MACOSX_DEPLOYMENT_TARGET" ]
 
       - name: Lay the licences and the text beside it
         run: |
@@ -203,11 +209,61 @@ jobs:
         id: passed
         run: echo "sha256=$(cut -d' ' -f1 "$RUNNER_TEMP/release/$PROGRAM.sha256")" >> "$GITHUB_OUTPUT"
 
+  again:
+    name: Whether to try again
+    needs: [number, build]
+    if: ${{ !cancelled() && needs.number.outputs.version == 'no' && contains(fromJSON('["abandoned", "cancelled"]'), needs.build.result) && !needs.build.outputs.machine }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      # GitHub says there why it ended a job.
+      checks: read
+    outputs:
+      goes: ${{ steps.look.outputs.goes }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Look why it ended, and for a newer one with a machine
+        id: look
+        run: |
+          build=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '
+            .jobs[] | select(.name == "Build") | .id')
+          why=$(gh api "repos/$GH_REPO/check-runs/$build/annotations" --jq '.[].message')
+          # GitHub's text is printed, never read as a command to the runner.
+          word=$(openssl rand -hex 16)
+          { echo "::stop-commands::$word"; echo "$why"; echo "::$word::"; }
+          case "$why" in
+            *'was not acquired by Runner'*) ;;
+            # It gave way to a newer state.
+            *'higher priority waiting request'*) exit ;;
+            *)
+              echo "::warning::no machine took the build, and GitHub's reason is none that this job knows: it is not tried again"
+              exit
+              ;;
+          esac
+          newer=$(gh run list --workflow release.yml --branch main --limit 50 --json databaseId \
+            --jq ".[].databaseId | select(. > $GITHUB_RUN_ID)")
+          for run in $newer; do
+            # The machine that took each of its builds, 0 for none.
+            taken=$(gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" --jq '
+              .jobs[] | select(.name | startswith("Build")) | .runner_id // 0')
+            if grep -q '^[1-9]' <<< "$taken"; then
+              echo "::notice::a newer state of main has a machine, so this one is not tried again"
+              exit
+            fi
+          done
+          echo goes=yes >> "$GITHUB_OUTPUT"
+
   build-second:
     name: Build, second try
-    needs: [number, build]
-    if: ${{ !cancelled() && needs.number.outputs.version == 'yes' && contains(fromJSON('["abandoned", "cancelled"]'), needs.build.result) && !needs.build.outputs.machine }}
-    runs-on: macos-15
+    needs: [number, build, again]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build.result) && !needs.build.outputs.machine && (needs.number.outputs.version == 'yes' || needs.again.outputs.goes == 'yes') }}
+    concurrency:
+      group: release-second-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
+      cancel-in-progress: false
+    runs-on: ${{ needs.number.outputs.version == 'yes' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 45
     outputs: *outputs
     env: *env
@@ -216,8 +272,8 @@ jobs:
   build-third:
     name: Build, third try
     needs: [number, build-second]
-    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-second.result) && !needs.build-second.outputs.machine }}
-    runs-on: macos-15
+    if: ${{ !cancelled() && needs.number.outputs.version == 'yes' && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-second.result) && !needs.build-second.outputs.machine }}
+    runs-on: macos-26
     timeout-minutes: 45
     outputs: *outputs
     env: *env

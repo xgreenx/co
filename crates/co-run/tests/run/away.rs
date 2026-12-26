@@ -264,6 +264,36 @@ impl CommandRunner for Counts {
     }
 }
 
+/// Counts the lists of the clone's branches.
+#[derive(Default)]
+struct Lists(AtomicUsize);
+
+impl CommandRunner for Lists {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let lists = command.argv().iter().any(|word| word == "for-each-ref");
+        self.0.fetch_add(usize::from(lists), Ordering::Relaxed);
+        System::default().run(command)
+    }
+}
+
+/// Break: look for the branches that hold a commit where one of them ends at it.
+#[test]
+fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+    bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
+    let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
+    let lists = Lists::default();
+    bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
+    assert_eq!(lists.0.into_inner(), 1);
+
+    bench.commit(&[("src/b.rs", "fn g() {}\n")])?;
+    let lists = Lists::default();
+    bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
+    assert_eq!(lists.0.into_inner(), 2, "a commit behind the last one is looked for");
+    Ok(())
+}
+
 /// Break: start one git for each file, or for each branch that nobody may see.
 #[test]
 fn as_many_programs_start_for_many_files_as_for_two() -> Outcome {

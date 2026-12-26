@@ -278,6 +278,8 @@ pub struct Task {
     pub row_takes: IndexMap<String, Take>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
+    /// Each member that ever took a plan row, by row id: one that gave it back stays.
+    pub row_holders: BTreeMap<String, BTreeSet<String>>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -439,6 +441,8 @@ impl Task {
             }
             Body::Taken(taken) => {
                 let member = taken.member.clone();
+                let holders = self.row_holders.entry(Row::id_of(&taken.row).to_owned()).or_default();
+                holders.insert(member.clone());
                 if self.members.get(&member) == Some(&taken.role) {
                     // A further row of the role it holds widens its repos; a member with no scope already has every
                     // repo.
@@ -1039,6 +1043,15 @@ impl Task {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// Whether `member` holds `row` or held it once.
+    pub fn has_held(&self, row: &Row, member: &str) -> bool {
+        self.names.get(member).is_some_and(|name| row.owned_by(name))
+            || self
+                .row_holders
+                .get(row.id())
+                .is_some_and(|holders| holders.contains(member))
     }
 
     /// Whether `member` wrote a part of a PR: its author, or one that let another go on with it.

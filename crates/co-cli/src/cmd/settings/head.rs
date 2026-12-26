@@ -133,10 +133,11 @@ impl HeadCheck<'_> {
         let laid = tried
             .filter(|tried| tried.head.as_str() == sha)
             .map_or_else(Vec::new, |tried| tried.laid);
-        let blob = |of: &str, file: &str| self.git(&["rev-parse", "--verify", &format!("{of}:{file}")], None);
+        // One that a way back took away is in neither.
+        let entry = |of: &str, file: &str| self.git(&["ls-tree", of, "--", file], None);
         // Main may have changed a file since.
         for file in &laid {
-            if blob(tree, file)? != blob(sha, file)? {
+            if entry(tree, file)? != entry(sha, file)? {
                 return Ok(Vec::new());
             }
         }

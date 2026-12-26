@@ -321,7 +321,15 @@ impl Away<'_> {
             git, commit, tree, own, ..
         } = files;
         let branches = ["refs/heads", "refs/remotes"];
-        if own.contains(commit) {
+        let refs = git.read(&[
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            branches[0],
+            branches[1],
+        ])?;
+        let refs: Vec<(&str, &str)> = refs.lines().filter_map(|line| line.split_once(' ')).collect();
+        // A look for the branches behind which it lies walks their commits: most runs are of a branch's last one.
+        if own.contains(commit) && !refs.iter().any(|(tip, _)| *tip == commit.as_str()) {
             let holding = git.read(&["for-each-ref", "--contains", commit.as_str(), branches[0], branches[1]])?;
             if holding.is_empty() {
                 return Err(Stays::Amiss(
@@ -335,8 +343,8 @@ impl Away<'_> {
         if let Some(branch) = stood.iter().find(|branch| self.leaves.hides(branch)) {
             return Err(Stays::Here(format!("nobody outside may see the branch {branch} yet")));
         }
-        let refs = git.read(&["for-each-ref", "--format=%(refname)", branches[0], branches[1]])?;
-        let hidden: Vec<&str> = refs.lines().filter(|branch| self.leaves.hides(branch)).collect();
+        let names = refs.into_iter().map(|(_, name)| name);
+        let hidden: Vec<&str> = names.filter(|branch| self.leaves.hides(branch)).collect();
         if hidden.is_empty() {
             return Ok(());
         }
