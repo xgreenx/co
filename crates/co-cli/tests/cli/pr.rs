@@ -857,6 +857,33 @@ fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
     assert!(!ours.contains("the lint"), "{ours}");
 }
 
+/// Break: lint a request from outside that adds no Rust, and its diff ends with a line on free functions that it can't
+/// have.
+#[test]
+fn a_diff_of_a_request_from_outside_without_rust_says_nothing_of_the_lint() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.py", "def row():\n    pass\n");
+    let head = checkout.commit("a.py", "def next_row():\n    pass\n");
+    case.gh_by(
+        &head,
+        &base,
+        &Author {
+            login: "stranger",
+            is_bot: false,
+        },
+    );
+    let clone = checkout.path().display().to_string();
+    let ran = case.co(
+        "developer",
+        &["pr", "diff", NEW, "--clone", &clone],
+        case.home.path(),
+    );
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains("+def next_row():"), "{}", ran.out);
+    assert!(!ran.out.contains("the lint"), "{}", ran.out);
+}
+
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
 #[test]
 fn a_request_is_linked_read_and_judged_while_gh_s_login_is_closed() {
