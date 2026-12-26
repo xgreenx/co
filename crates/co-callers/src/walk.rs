@@ -60,6 +60,7 @@ impl Index {
             let above = Above::of(graph, start, false);
             reaches.changed.push(Changed {
                 name,
+                new: graph.is_new(start),
                 at: graph.place(start),
                 body: graph.body(start),
                 callers: graph.direct(start),

@@ -452,7 +452,6 @@ impl Setting {
                 | Setting::Slack
                 | Setting::Times
                 | Setting::Triggers
-                | Setting::Version
         )
     }
 

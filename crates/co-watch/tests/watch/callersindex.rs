@@ -75,15 +75,18 @@ impl Desk {
         }
         let asked = ["o/r", "callers.yml", event, branch].map(str::to_owned);
         github.workflow_runs.lock().expect("the runs").insert(asked, listed);
-        let mut duty = CallersIndex {
+        assert_eq!(self.duty(github, heads).pass(&mut (), Timestamp::UNIX_EPOCH)?, []);
+        Ok(())
+    }
+
+    fn duty(&self, github: FakeGitHub, heads: &[&str]) -> CallersIndex<FakeGitHub> {
+        CallersIndex {
             github: Arc::new(github),
             repo: self.repo.clone(),
             shelf: Shelf::of(self.state.path(), &self.repo),
             reviewed: Arc::new(Heads(heads.iter().map(|head| Desk::commit(head)).collect())),
             heard: IndexNews::of().1,
-        };
-        assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH)?, []);
-        Ok(())
+        }
     }
 
     /// The commits whose index is kept.
@@ -147,6 +150,31 @@ fn a_head_under_review_has_an_index_until_it_moves() {
     assert_eq!(desk.kept_in(branches), ["a"]);
     desk.pass_with("pull_request", "", &runs, &["b"]).expect("a pass");
     assert_eq!(desk.kept_in(branches), ["b"]);
+}
+
+/// Break: end the pass at the first index that does not come.
+#[test]
+fn an_index_that_does_not_come_keeps_no_other_back() {
+    let desk = Desk::new();
+    let runs = [(2, "b", Conclusion::Success, "c"), (1, "a", Conclusion::Success, "a")];
+    desk.pass_with("pull_request", "", &runs, &["a", "b"])
+        .expect_err("one is another commit's");
+    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
+}
+
+/// Break: take GitHub's word that there is no such workflow for a failure, which a lead would hear of.
+#[test]
+fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
+    let desk = Desk::new();
+    let github = FakeGitHub::new();
+    github
+        .gone_workflows
+        .lock()
+        .expect("them")
+        .insert("callers.yml".to_owned());
+    let mut duty = desk.duty(github, &["a"]);
+    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(desk.kept(), Vec::<String>::new());
 }
 
 /// Break: ring for a run that goes on, or for another workflow's.

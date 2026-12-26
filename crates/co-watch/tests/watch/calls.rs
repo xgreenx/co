@@ -11,7 +11,7 @@ use co_core::{
     Verdict, WATCHER,
 };
 use co_fixtures::github::{FakeGitHub, app, ci_at};
-use co_fixtures::tasks::{HEAD, URL, commit_id, linked, pull, session, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Head, RollupState};
 use co_messages::answer::Answer;
 use co_messages::doubles::{OpenPrs, Password, Unasked};
@@ -29,6 +29,7 @@ use co_watch::prs::Hears as _;
 use co_watch::recalls::{Push, Pushes};
 use co_watch::unbegun::Attendance;
 
+use crate::crowded::{Judge, open};
 use crate::duties::Desk;
 
 /// A finding of a review.
@@ -844,6 +845,7 @@ fn a_call_is_taken_back_once_its_request_waits_for_no_review() {
             by: ARCHITECT.into(),
             at: "2026-12-17T10:00:00+00:00".parse().unwrap(),
             reason: "The index is missing.".into(),
+            finder: None,
         };
         seats.desk.room.add(vec![Record::PrHeld(hold)]).unwrap();
     };
@@ -1029,4 +1031,20 @@ fn each_push_to_a_judged_request_is_written_once() {
     );
     assert_eq!(reader.given, Some(commit_id(HEAD)));
     assert_eq!(reader.called.as_deref(), Some("asked for a change"));
+}
+
+/// Break: read the verdicts alone, and a join sends back who has begun to read.
+#[test]
+fn a_request_whose_seat_somebody_took_takes_no_other_in() {
+    let mut seats = Seats::of(READY);
+    seats.requests(10..=10);
+    let mut github = FakeGitHub::default();
+    github
+        .open_in
+        .insert(REPO.to_owned(), vec![open(9, PLAIN), open(10, "elsewhere.rs")]);
+    let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
+    seats.turn();
+    assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
+    seats.take(FIRST, Some(URL)).expect("the seat");
+    assert_eq!(judge.nearest(&[PLAIN]), Some(10));
 }

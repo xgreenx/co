@@ -978,6 +978,8 @@ pub struct OpenPull {
     pub branch: String,
     /// Whether that branch is a fork's.
     pub fork: bool,
+    /// How many lines it adds and removes.
+    pub lines: u64,
     /// The paths it changes, the first hundred.
     pub files: Vec<String>,
     /// When its last commit was made, where every check of it passed.

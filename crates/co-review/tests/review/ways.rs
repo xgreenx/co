@@ -80,6 +80,7 @@ fn index(ways: Vec<Way>) -> Index {
         behind: 0,
         changed: vec![Changed {
             name: "net::go".to_owned(),
+            new: false,
             at: at(1),
             body: 1..9,
             callers: Vec::new(),
@@ -189,6 +190,7 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
 fn reaches(changed: &[(&str, &[Way])]) -> Index {
     let changed = changed.iter().map(|(name, ways)| Changed {
         name: (*name).to_owned(),
+        new: false,
         at: at(1),
         body: 1..9,
         callers: Vec::new(),

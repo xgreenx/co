@@ -4,11 +4,23 @@ use crate::Kind;
 use serde::Deserialize;
 
 /// The entry points of a repository.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Rules {
     /// Each way to tell one. Of two that fit a command, the longer one holds.
     pub(crate) entry: Vec<Rule>,
+}
+
+impl Default for Rules {
+    /// Every command that clap reads.
+    fn default() -> Rules {
+        Rules {
+            entry: vec![Rule {
+                kind: Kind::Command,
+                by: By::Command(String::new()),
+            }],
+        }
+    }
 }
 
 /// One way to tell an entry point.

@@ -91,6 +91,22 @@ impl<'i> Graph<'i> {
         }
     }
 
+    /// Whether the change adds the item: all its lines are new ones.
+    pub(crate) fn is_new(&self, number: u32) -> bool {
+        let (place, body) = (self.place(number), self.body(number));
+        let hunks = self.change.0.get(place.file.as_str());
+        self.added(number).is_some()
+            || hunks.is_some_and(|hunks| {
+                let whole = |hunk: &Hunk<'_>| hunk.new.start <= place.line && body.end <= hunk.new.end;
+                let was = |hunk: &Hunk<'_>| {
+                    hunk.removed
+                        .iter()
+                        .any(|line| defines(line) == Some(own(self.name(number))))
+                };
+                hunks.0.iter().any(|hunk| whole(hunk) && !was(hunk))
+            })
+    }
+
     /// Where the item stands at the head.
     pub(crate) fn place(&self, number: u32) -> Place {
         if let Some(place) = self.changed.get(&number) {

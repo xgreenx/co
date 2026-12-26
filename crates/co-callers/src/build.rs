@@ -44,9 +44,6 @@ pub enum BuildError {
     /// Git did not give the files.
     #[error(transparent)]
     Git(#[from] RunError),
-    /// The commit does not tell its entry points.
-    #[error("the commit has no `{RULES}`, which tells its entry points")]
-    NoRules,
     /// The entry points do not read.
     #[error("`{RULES}` does not read: {0}")]
     Rules(#[from] TomlError),
@@ -56,12 +53,15 @@ impl Refuses for BuildError {}
 
 impl Index {
     /// The index of `commit` in `clone`, where `scip` is what the indexer wrote of it. Its `callers.toml` tells the
-    /// entry points.
+    /// entry points; without one they are each `main` and each command that clap reads.
     pub fn of(clone: &Path, commit: Sha, scip: &[u8], runner: &dyn CommandRunner) -> Result<Index, BuildError> {
         let documents = scip::documents(scip)?;
         let files = documents.iter().map(|document| document.file).chain([RULES]);
         let texts = texts::read(clone, &commit, files, runner)?;
-        let rules: Rules = toml::from_str(texts.get(RULES).ok_or(BuildError::NoRules)?)?;
+        let rules = match texts.get(RULES) {
+            Some(rules) => toml::from_str(rules)?,
+            None => Rules::default(),
+        };
         Ok(Index::build(commit, documents, &texts, &rules))
     }
 

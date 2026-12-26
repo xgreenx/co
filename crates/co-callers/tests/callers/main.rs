@@ -3,7 +3,7 @@
 
 mod code;
 
-use co_callers::{Answer, BuildError, Changed, Index, Kind, Shelf, Way};
+use co_callers::{Answer, BuildError, Changed, Entries, Index, Kind, Shelf, WIDE, Way};
 use co_core::{Sha, System};
 use code::{LIB, Post, scip};
 
@@ -251,11 +251,19 @@ fn a_file_that_breaks_off_is_no_index() {
 }
 
 #[test]
-fn a_commit_without_its_entry_points_gets_no_index() {
+fn a_repository_without_settings_has_its_commands_as_entry_points() {
     let post = Post::new();
     let bare = post.without_rules();
-    let index = post.indexed(&bare, &scip());
-    assert!(matches!(index, Err(BuildError::NoRules)), "{index:?}");
+    let index = post.indexed(&bare, &scip()).expect("an index");
+    let head = post.change(&[("    1;", "    4;")]);
+    let answer = index.reaches(&post.asked(&bare, &head), &System::default());
+    let Answer::Reaches(reaches) = answer.expect("git answers") else {
+        panic!("it has an index");
+    };
+    assert_eq!(
+        only(reaches.changed).1,
+        ["Command send: checked < deliver < SendArgs::run"]
+    );
 }
 
 #[test]
@@ -308,6 +316,63 @@ fn each_direct_caller_is_told_though_two_lead_to_one_command() {
         ]
     );
     assert_eq!(size.above, 4);
+}
+
+/// Each entry point with the changed names it has a trace to, and how many it reaches beside them.
+fn traced(entries: &Entries<'_>) -> Vec<(String, Vec<String>, usize)> {
+    let of = entries.of.iter().map(|one| {
+        let to = one.traces.iter().map(|trace| trace.to.name.clone()).collect();
+        (one.entry.name.clone(), to, one.others)
+    });
+    of.collect()
+}
+
+#[test]
+fn each_entry_point_is_told_once_with_a_trace_to_each_changed_name() {
+    let post = Post::new();
+    let new = "    1;\n}\n\nfn fresh() {\n    7;\n}\n";
+    let watch = (
+        "        listed();\n    }\n}\n\npub struct Stop",
+        "        listed();\n        fresh();\n    }\n}\n\npub struct Stop",
+    );
+    let head = post.change(&[("    1;\n}\n", new), ("u32 = 3", "u32 = 4"), watch]);
+    let reaches = post.reaches(&post.base, head);
+
+    let all = reaches.entries(&[]);
+    let names = |names: &[&str]| -> Vec<String> { names.iter().map(|name| (*name).to_owned()).collect() };
+    assert_eq!(
+        traced(&all),
+        [
+            ("look".to_owned(), names(&["WatchArgs::run", "fresh"]), 0),
+            ("send".to_owned(), names(&["LIMIT"]), 0),
+            ("the drill".to_owned(), names(&["LIMIT"]), 0),
+        ]
+    );
+    assert_eq!((all.wide.len(), all.elsewhere), (0, 0));
+
+    let marked = reaches.entries(&names(&["fresh"]));
+    assert_eq!(traced(&marked), [("look".to_owned(), names(&["fresh"]), 1)]);
+    assert_eq!(marked.elsewhere, 2);
+}
+
+#[test]
+fn a_name_that_many_entry_points_reach_has_no_trace_unless_it_is_marked() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let mut reaches = post.reaches(&post.base, head);
+    let ways = &mut reaches.changed[0].ways;
+    let way = ways[0].clone();
+    ways.extend((0..WIDE).map(|n| {
+        let mut other = way.clone();
+        other.entry.name = format!("command {n}");
+        other
+    }));
+
+    let all = reaches.entries(&[]);
+    assert_eq!((all.of.len(), all.elsewhere), (0, WIDE + 2));
+    assert_eq!(all.wide, [(&reaches.changed[0], WIDE + 2)]);
+    let marked = reaches.entries(&["size".to_owned()]);
+    assert_eq!((marked.of.len(), marked.wide.len()), (WIDE + 2, 0));
 }
 
 #[test]

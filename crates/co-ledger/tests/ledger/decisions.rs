@@ -194,6 +194,10 @@ impl Tasks for Records {
     fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
         Ok(self.tasks.keys().cloned().collect())
     }
+
+    fn parts(&self, _: &str) -> Result<Vec<String>, StoreError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The records a test writes: each task's `status.md` and files, review threads, `docs/decisions.md`, and the

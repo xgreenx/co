@@ -3,16 +3,13 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use co_callers::{Changed, Reaches, Way};
+use co_callers::{Entries, Reaches};
 use co_core::Sha;
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 use super::{AnswerRow, Grounds, RowBody};
 use crate::outside::CallKind;
-
-/// How many entry points a changed function may reach and still have its traces shown: past that it is code that nearly
-/// everything uses, whose traces hide the others'.
-const WIDE: usize = 40;
 
 /// What a trace is known by at a later head.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -55,7 +52,8 @@ fn is_sure(unsure: &bool) -> bool {
 }
 
 impl Trace {
-    fn of(changed: &Changed, way: &Way) -> Trace {
+    fn of(trace: &co_callers::Trace<'_>) -> Trace {
+        let co_callers::Trace { to, way } = trace;
         let callers = way.through.iter().map(|step| Caller {
             name: step.name.clone(),
             at: step.at.to_string(),
@@ -66,7 +64,7 @@ impl Trace {
                 of: CallKind::entry(way.entry.kind),
                 entry: way.entry.name.clone(),
                 file: way.entry.at.file.clone(),
-                changed: changed.name.clone(),
+                changed: to.name.clone(),
             },
             line: way.entry.at.line,
             through: callers.collect(),
@@ -138,33 +136,21 @@ pub(crate) struct Traced {
 }
 
 impl Traced {
-    /// The traces from the functions `stricter`, whose rule or answer changed; where none is named, from each that is not
-    /// wide. Those of the function that reaches the fewest entry points come first, of one function the shortest.
+    /// The traces to the functions `stricter`, whose rule or answer changed; where none is named, to each that few entry
+    /// points reach.
     pub(crate) fn all(reaches: &Reaches, stricter: &[String]) -> Traced {
-        let named = |name: &String| stricter.contains(name);
-        let (mut from, mut wide): (Vec<&Changed>, Vec<Reached>) = Default::default();
-        for changed in &reaches.changed {
-            let entries = changed.ways.len();
-            if named(&changed.name) || (stricter.is_empty() && entries <= WIDE) {
-                from.push(changed);
-            } else if entries > WIDE {
-                wide.push(Reached {
-                    name: changed.name.clone(),
-                    entries,
-                });
-            }
-        }
-        from.sort_by_key(|changed| changed.ways.len());
-        let of = |changed: &&Changed| {
-            let mut ways: Vec<&Way> = changed.ways.iter().collect();
-            ways.sort_by_key(|way| way.through.len());
-            ways.into_iter().map(|way| Trace::of(changed, way)).collect::<Vec<_>>()
-        };
+        let Entries { of, wide, elsewhere: _ } = reaches.entries(stricter);
+        let traces: Vec<Trace> = of.iter().flat_map(|one| &one.traces).map(Trace::of).collect();
+        let from: IndexSet<&String> = traces.iter().map(|one| &one.id.changed).collect();
+        let wide = wide.into_iter().map(|(changed, entries)| Reached {
+            name: changed.name.clone(),
+            entries,
+        });
         Traced {
-            traces: from.iter().flat_map(of).collect(),
             past: 0,
-            wide,
-            from: from.iter().map(|changed| changed.name.clone()).collect(),
+            wide: wide.collect(),
+            from: from.into_iter().cloned().collect(),
+            traces,
         }
     }
 

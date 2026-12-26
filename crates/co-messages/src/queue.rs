@@ -2,12 +2,15 @@
 //! resolves before a forward step, the asks it owes an answer, which it resolves before its turn ends, and how it
 //! resolves an ask.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 use co_core::daemon::Route;
 use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use co_store::called::called;
+use co_store::roster::Directory;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan as _};
@@ -313,6 +316,38 @@ pub struct HoldPr {
     pub pr: PullRequestRef,
     /// Why it must not merge.
     pub reason: String,
+    /// Whose finding it stands for; none for the caller's own.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Finding>,
+}
+
+/// Another member's finding, as a hold names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Finding {
+    /// By the member's address.
+    Of(String),
+    /// By the message that tells it.
+    In(MessageId),
+}
+
+impl FromStr for Finding {
+    type Err = Infallible;
+
+    /// A message by its number, such as `M-…`; anything else is an address.
+    fn from_str(text: &str) -> Result<Finding, Infallible> {
+        Ok(text.parse().map_or_else(|_| Finding::Of(text.to_owned()), Finding::In))
+    }
+}
+
+/// The end of a hold as a member asks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnholdPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The message by which another member lets the caller end a hold for that member's finding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yes: Option<MessageId>,
 }
 
 /// `pr.unhold`: the caller lets a pull request go, a manager for everyone who holds it; answers the holds ended.
@@ -320,7 +355,7 @@ pub struct UnholdRoute;
 
 impl Route for UnholdRoute {
     const NAME: &'static str = "pr.unhold";
-    type Ask = PullRequestRef;
+    type Ask = UnholdPr;
     type Answer = Vec<HeldPr>;
 }
 
@@ -345,17 +380,27 @@ pub struct HeldPr {
     pub at: At,
     /// Why.
     pub reason: String,
+    /// Whose finding it stands for, where that is another member's.
+    #[serde(rename = "for", default, skip_serializing_if = "Option::is_none")]
+    pub finder: Option<String>,
 }
 
 impl HeldPr {
-    /// `hold`, whose member goes by the name `by`.
-    pub(crate) fn of(hold: &PrHold, by: &str) -> HeldPr {
+    /// `hold`, its members by their names in `directory`.
+    pub(crate) fn of(hold: &PrHold, directory: &Directory) -> HeldPr {
+        let named = |member: &String| directory.label(member).to_owned();
         HeldPr {
             pr: hold.pr.clone(),
-            by: by.to_owned(),
+            by: named(&hold.by),
             at: hold.at,
             reason: hold.reason.clone(),
+            finder: hold.finder.as_ref().map(named),
         }
+    }
+
+    /// Whose word ends it, but for a manager's.
+    pub fn speaks(&self) -> &str {
+        self.finder.as_ref().unwrap_or(&self.by)
     }
 
     /// `holds` as why the merge button of their pull request can't be pressed.
@@ -366,8 +411,18 @@ impl HeldPr {
 
 impl fmt::Display for HeldPr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let HeldPr { pr, by, at, reason } = self;
-        write!(f, "{} holds {pr} since {at}: {reason}", called(by))
+        let HeldPr {
+            pr,
+            by,
+            at,
+            reason,
+            finder,
+        } = self;
+        write!(f, "{} holds {pr} since {at}", called(by))?;
+        if let Some(finder) = finder {
+            write!(f, ", for a finding of {}", called(finder))?;
+        }
+        write!(f, ": {reason}")
     }
 }
 

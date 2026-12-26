@@ -127,7 +127,7 @@ fn duty(costs: Box<dyn Costs>) -> Checks<System> {
     let tests = TestsOf {
         home: Home::at("/nowhere"),
         store: Arc::new(ReadStore::folder("/nowhere")),
-        labels: None,
+        labels: Box::new(|| Ok(None)),
     };
     Checks::new(
         Check::all(&Build::at(build.path().to_owned())).expect("the check"),

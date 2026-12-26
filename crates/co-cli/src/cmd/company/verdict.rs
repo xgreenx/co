@@ -11,7 +11,7 @@ use co_core::daemon::ask;
 use co_core::{
     Body, Decision, GitDir, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD, TaskId,
 };
-use co_github::{Carry, GitHub, Source};
+use co_github::{GitHub, Lent, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::answers::{AskedAt, Callers, NoCallers, Ring};
@@ -105,7 +105,7 @@ impl Command for VerdictArgs {
         let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
-            carry: place.carry(&github)?,
+            carry: place.lent_carry(&github)?,
             source: Source::github(place.build().fetches_as()),
         };
         self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
@@ -118,7 +118,7 @@ pub struct VerdictReads<'g, G> {
     /// Answers for the PR's live head.
     pub github: &'g G,
     /// Tells which earlier verdicts a merge of the PR's base carried; none where the store is a copy.
-    pub carry: Option<Carry<'g>>,
+    pub carry: Option<Lent<'g>>,
     /// Where the commits come from that the reviewer's clone lacks.
     pub source: Source,
 }
