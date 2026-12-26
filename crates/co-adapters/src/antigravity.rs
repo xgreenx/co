@@ -6,7 +6,6 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{CliTokens, Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
@@ -41,8 +40,6 @@ const SIGNED_OUT: &str = "Error: authentication required.";
 
 /// How `antigravity login --status` starts its stderr line when it finds no sign-in. It exits 1 for any trouble.
 const NO_SIGN_IN: &[u8] = b"Error: not signed in";
-/// How long `antigravity login --status` may run.
-const STATUS_WITHIN: Duration = Duration::from_secs(30);
 
 /// How a turn's error reads when the conversation the summon resumes is gone, around the conversation's id.
 const NO_CONVERSATION: (&str, &str) = ("conversation \"", "\" not found");
@@ -350,24 +347,15 @@ impl Adapter for Antigravity {
             "login".to_owned(),
             "--status".to_owned(),
         ];
-        let ran = |source| AdapterError::Run {
-            vendor: Vendor::Antigravity,
-            source,
-        };
-        let done = System::default()
-            .run(&Command::new(argv, STATUS_WITHIN).env(Env::of_member(home, &self.env())))
-            .map_err(ran)?;
-        if done.stderr.starts_with(NO_SIGN_IN) {
-            return Err(AdapterError::SignIn {
-                vendor: Vendor::Antigravity,
-                why: format!(
+        Vendor::Antigravity.check_sign_in(argv, home, &self.env(), |done| {
+            done.stderr.starts_with(NO_SIGN_IN).then(|| {
+                format!(
                     "is missing: the member needs `antigravity login` with its own HOME={}, which {OWNER} runs in a \
                      terminal",
                     home.display()
-                ),
-            });
-        }
-        done.checked().map(drop).map_err(ran)
+                )
+            })
+        })
     }
 
     fn skills(&self) -> PathBuf {

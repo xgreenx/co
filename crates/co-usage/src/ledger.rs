@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
-use co_core::PullRequestRef;
+use co_core::{MANAGER, PullRequestRef};
 use co_store::board::ListedStep;
 use co_store::task::Step;
 use indexmap::IndexMap;
@@ -15,9 +15,6 @@ use crate::job::JobSpend;
 use crate::stamp::UtcDay;
 use crate::tokens::{Tokens, round4};
 use crate::turn::ClosedTurn;
-
-/// The manager's role: its turns cover every task, so one naming none is tied to none.
-const MANAGER: &str = "manager";
 
 /// One session as the tasks know it: the key it shows under, every key `co` filed it under, its role per task, its
 /// Claude ids, and its role and name on the standing staff, if it is on it.

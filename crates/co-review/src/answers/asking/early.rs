@@ -5,9 +5,9 @@ use std::sync::Arc;
 
 use co_github::GitHub;
 use co_github::github::pull_request::PullRequest;
+use co_store::Row;
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
+use co_store::task::{Task, Tasks as _};
 
 use super::{AskedAt, AskedHead, AskedOfAuthor, HeadTexts, Standing};
 use crate::company::{Company, CompanyError};
@@ -56,7 +56,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// has none.
     fn took_in(&self, task: &Task, repo: Option<&str>) -> bool {
         let name = task.member_of(&self.session).and_then(|member| task.names.get(member));
-        let Ok(plan) = self.store.as_ref().text(&task.id, TaskFile::Plan) else {
+        let Ok(plan) = self.store.as_ref().plan(&task.id) else {
             return false;
         };
         let here = |row: &Row| {
@@ -66,7 +66,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     .any(|one| one.eq_ignore_ascii_case(repo))
             })
         };
-        let rows = Plan::from(plan.as_str()).unfinished();
+        let rows = plan.unfinished();
         name.is_some_and(|name| rows.iter().any(|row| row.taker() == Some(name) && here(row)))
     }
 

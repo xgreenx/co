@@ -18,6 +18,7 @@ pub mod callersindex;
 pub mod calls;
 pub mod checks;
 pub mod conflicts;
+pub mod costs;
 pub mod crowded;
 mod day;
 pub mod dayreader;

@@ -3,6 +3,7 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+mod compares;
 pub mod deciding;
 pub mod duties;
 pub mod fresh;
@@ -40,6 +41,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -52,7 +54,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -75,7 +77,7 @@ use co_store::publish::{LOG, Spawn};
 use co_store::roster::Session;
 use co_store::store::{ReadStore, Store, Writers};
 use co_store::task::Task;
-use co_sys::ThisThread;
+use co_sys::{ThisThread, Used};
 use co_usage::Tally;
 use co_watch::dockerkeep::{self, DockerKeep, Keeping};
 use co_watch::duty::Running;
@@ -99,7 +101,7 @@ use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use super::slack::released::ReleasedTasks;
 use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
-use calls::Calls;
+use calls::{Calls, Refusals};
 use common::Common;
 use duties::Starting;
 use hearing::StoreHearing;
@@ -123,6 +125,8 @@ const MESSAGES: &str = "messages";
 const READS: &str = "transcript-reads";
 /// The folder of the repositories' copies in the daemon's state.
 pub const MIRRORS: &str = "mirrors";
+/// The folder of the copies in which commits are compared, in the daemon's state: nothing else fetches into them.
+const COMPARED: &str = "compared";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -389,6 +393,8 @@ impl Started {
 pub struct Daemon {
     /// Where it keeps its state and reads what Claude Code records of each session.
     home: Home,
+    /// The copies that commits are compared in, for its own parts and for the commands that ask it.
+    copies: Arc<Copies>,
     /// What it read of commits, for each of its parts that judges a pull request.
     known: Known,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
@@ -472,12 +478,17 @@ impl Daemon {
         } else {
             store
         });
-        let known = Known::home(&home);
+        let copies = Arc::new(Copies::of(Mirrors {
+            folder: home.state_dir(&id).join(COMPARED),
+            source: serves.source(build.fetches_as()),
+        }));
+        let known = Known::home(&home).compared_by(copies.clone());
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::default(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
+            copies,
             known,
             refused,
             asked,
@@ -507,6 +518,7 @@ impl Daemon {
         if let Err(error) = OpenFiles::raise() {
             tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
         }
+        System::tell_ended(Used::ended);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
@@ -532,7 +544,8 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
-        let calls = self.calls_door(Arc::clone(&common.identify))?;
+        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock))?;
+        let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -570,12 +583,20 @@ impl Daemon {
     }
 
     /// The door to the other machine; none but in the company's own daemon.
-    fn calls_door(&self, identify: Arc<dyn Identify>) -> Result<Option<(Calls, UnixListener)>, Refusal> {
+    fn calls_door(
+        &self,
+        identify: Arc<dyn Identify>,
+        sends: WatcherSends,
+    ) -> Result<Option<(Calls, UnixListener)>, Refusal> {
         if self.serves != Serves::Company {
             return Ok(None);
         }
         let program = env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
         let calls = Calls {
+            refusals: Refusals {
+                sends,
+                told: AtomicBool::new(false),
+            },
             installed: Installed { identify },
             program,
         };

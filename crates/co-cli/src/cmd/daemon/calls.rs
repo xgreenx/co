@@ -7,14 +7,17 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, StoreId};
-use co_core::{Home, Refusal};
+use co_core::{Home, Refusal, TEAM_LEAD};
+use co_messages::messages::record::Wake;
+use co_messages::msg::notices::WatcherSends;
 use co_messages::server::Peer as _;
 use co_messages::unaccepted::Unaccepted;
-use co_run::JOB;
+use co_run::{JOB, Relayed};
 use co_sys::NewSession as _;
 
 use super::installed::Installed;
@@ -24,8 +27,40 @@ const SAYS: Duration = Duration::from_secs(5);
 /// How many calls stand at once; one more is closed. The other machine has fewer places, and a run may wait for one.
 const MOST: usize = 64;
 
+/// What a lead hears of a sign-in that is refused.
+pub const REFUSED: &str = "**The other machine refuses our sign-in, so the runs meant for it go to this one.** It does answer: either it no \
+                           longer knows our key, or its host key is another one, or this machine's own file of one of \
+                           the two is gone. You hear of it once, until a run goes over \
+                           again.";
+
+/// Tells a lead that the other machine refuses the sign-in: once, until a call goes over again.
+pub struct Refusals {
+    /// Who it is told by.
+    pub sends: WatcherSends,
+    /// Whether it is told.
+    pub told: AtomicBool,
+}
+
+impl Refusals {
+    /// Takes in that a call ended with `code`. One that found the machine closed says nothing of the sign-in.
+    pub fn ended(&self, code: Option<i32>) {
+        let is = |relayed: Relayed| code == Some(i32::from(relayed.code()));
+        if is(Relayed::Answered) {
+            self.told.store(false, Ordering::Release);
+        } else if is(Relayed::Refused) && !self.told.swap(true, Ordering::AcqRel) {
+            tracing::warn!("co daemon: the other machine refuses the sign-in");
+            if let Err(error) = self.sends.send(TEAM_LEAD, REFUSED, false, Wake::Now) {
+                tracing::warn!(%error, "co daemon: no lead heard of the refused sign-in; the next call tells it");
+                self.told.store(false, Ordering::Release);
+            }
+        }
+    }
+}
+
 /// Starts `co run call` for each caller, with the connection as its input.
 pub struct Calls {
+    /// Who hears of a refused sign-in.
+    pub refusals: Refusals,
     /// Which callers may have one.
     pub installed: Installed,
     /// The installed `co`.
@@ -58,7 +93,10 @@ impl Calls {
             thread::Builder::new()
                 .name("co call".to_owned())
                 .spawn(move || match calls.answer(stream) {
-                    Ok(status) => tracing::debug!(%status, "co daemon: a call to the other machine ended"),
+                    Ok(status) => {
+                        tracing::debug!(%status, "co daemon: a call to the other machine ended");
+                        calls.refusals.ended(status.code());
+                    }
                     Err(error) => tracing::warn!(%error, "co daemon: no call to the other machine"),
                 })?;
         }

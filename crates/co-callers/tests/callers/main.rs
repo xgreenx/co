@@ -263,6 +263,17 @@ fn a_function_that_another_change_added_beside_the_own_one_is_not_told() {
     assert_eq!(names, ["fresh"]);
 }
 
+/// The clone's settings may name one for each file that a branch's attributes choose.
+#[test]
+fn a_change_is_read_without_a_program_of_the_clone() {
+    let post = Post::new();
+    post.write(".gitattributes", "*.rs diff=other\n");
+    post.git(&["config", "diff.other.textconv", "touch started; cat"]);
+    let head = post.change(&[("    1;", "    4;")]);
+    assert_eq!(only(post.reaches(&post.base, head).changed).0, "size");
+    assert!(!post.has("started"), "it started the clone's program");
+}
+
 #[test]
 fn an_index_is_the_same_once_it_was_written_and_read() {
     let index = Post::new().index;

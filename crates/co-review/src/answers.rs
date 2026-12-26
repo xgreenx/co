@@ -1,6 +1,8 @@
-//! `answers.jsonl` in a task's folder: what the author of a pull request was asked at each head, what it answered, and
-//! how a reviewer judged each answer; and what each reviewer was asked for its role, with its answers. [`AnswerLog`]
-//! tells from it what is open at a head.
+//! `answers/<owner>-<repo>-<n>.jsonl` in a task's folder, one file for each pull request: what its author was asked at
+//! each head, what it answered, and how a reviewer judged each answer; and what each reviewer was asked for its role,
+//! with its answers. [`AnswerLog`] tells from it what is open at a head. `answers.jsonl` holds the lines that an older
+//! co wrote for all pull requests of the task; it is read for a pull request without a file of its own, and the first
+//! line written for one brings its older lines into its own file.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -8,10 +10,12 @@ use std::fmt;
 use co_core::{At, PullRequestRef, RoleKey, Sha, checked_text};
 use co_ledger::LogError;
 use co_store::log::TaskRow;
+use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
+use crate::company::CompanyError;
 use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
 use crate::scope::{InScope, ScopeName};
 
@@ -72,6 +76,35 @@ pub struct AnswerRow {
 
 impl TaskRow for AnswerRow {
     const FILE: TaskFile = TaskFile::Answers;
+
+    fn file(&self) -> String {
+        AnswerLog::file(&self.url)
+    }
+}
+
+/// The name of the files of single pull requests, as an error names them.
+const OWN_FILES: &str = "answers/";
+
+/// Writes the lines of a pull request's questions and answers.
+pub(crate) trait AddAnswers {
+    /// Appends `rows` to their pull requests' files; `kind` names the part in the commit. The first line into the file of
+    /// a pull request brings that pull request's lines of `answers.jsonl` there before it.
+    fn add_answers(&mut self, task_id: &str, rows: &[AnswerRow], kind: &str) -> Result<(), CompanyError>;
+}
+
+impl AddAnswers for Write<'_> {
+    fn add_answers(&mut self, task_id: &str, rows: &[AnswerRow], kind: &str) -> Result<(), CompanyError> {
+        let urls: IndexSet<&PullRequestRef> = rows.iter().map(|row| &row.url).collect();
+        for url in urls {
+            if self.listed(&format!("{task_id}/{}", AnswerLog::file(url)))? {
+                continue;
+            }
+            let mut older = AnswerLog::shared(&*self, task_id)?;
+            older.retain(|row| row.url == *url);
+            self.add_task_rows(task_id, &older, "answers by pull request")?;
+        }
+        Ok(self.add_task_rows(task_id, rows, kind)?)
+    }
 }
 
 /// What a line records.
@@ -346,21 +379,56 @@ enum Standing {
 struct AnswerLog(Vec<AnswerRow>);
 
 impl AnswerLog {
-    /// The lines on `pr` in the file of `task_id`, without a last line cut short.
+    /// The file of the lines on `pr` in its task's folder.
+    fn file(pr: &PullRequestRef) -> String {
+        format!("answers/{}-{}.jsonl", pr.repo.as_str().replace('/', "-"), pr.number)
+    }
+
+    /// The lines on `pr` in the folder of `task_id`, without a last line cut short: its own file's, else those of
+    /// `answers.jsonl`.
     fn of(tasks: &(impl Tasks + ?Sized), task_id: &str, pr: &PullRequestRef) -> Result<AnswerLog, LogError> {
-        let mut rows = AnswerLog::rows(tasks, task_id)?;
+        let mut rows = AnswerLog::rows(tasks, task_id, [pr])?;
         rows.retain(|row| row.url == *pr);
         Ok(AnswerLog(rows))
     }
 
-    /// The lines on every pull request there.
-    fn rows(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<Vec<AnswerRow>, LogError> {
-        let text = tasks.text(task_id, TaskFile::Answers)?;
+    /// The lines on each of `prs` there, each pull request's as [`AnswerLog::of`] reads them, and the lines of
+    /// `answers.jsonl` on any other.
+    fn rows<'p>(
+        tasks: &(impl Tasks + ?Sized),
+        task_id: &str,
+        prs: impl IntoIterator<Item = &'p PullRequestRef>,
+    ) -> Result<Vec<AnswerRow>, LogError> {
+        let prs: Vec<&PullRequestRef> = prs.into_iter().collect::<IndexSet<_>>().into_iter().collect();
+        let mut paths = vec![format!("{task_id}/{}", TaskFile::Answers.name())];
+        paths.extend(prs.iter().map(|pr| format!("{task_id}/{}", AnswerLog::file(pr))));
+        let mut files = tasks.read_many(&paths)?.into_iter();
+        let shared = files.next().flatten().unwrap_or_default();
+        let mut rows = AnswerLog::parse(&String::from_utf8_lossy(&shared), TaskFile::Answers.name())?;
+        let mut owned = HashSet::new();
+        let mut own = Vec::new();
+        for (pr, file) in prs.into_iter().zip(files) {
+            let Some(file) = file else { continue };
+            owned.insert(pr);
+            own.extend(AnswerLog::parse(&String::from_utf8_lossy(&file), OWN_FILES)?);
+        }
+        rows.retain(|row| !owned.contains(&row.url));
+        rows.extend(own);
+        Ok(rows)
+    }
+
+    /// The lines of `answers.jsonl`, which an older co wrote for every pull request of the task.
+    fn shared(tasks: &(impl Tasks + ?Sized), task_id: &str) -> Result<Vec<AnswerRow>, LogError> {
+        AnswerLog::parse(&tasks.text(task_id, TaskFile::Answers)?, TaskFile::Answers.name())
+    }
+
+    /// The rows of `text`, without a last line cut short; `folder` names it in an error.
+    fn parse(text: &str, folder: &'static str) -> Result<Vec<AnswerRow>, LogError> {
         let whole = text.rfind('\n').map_or("", |end| &text[..end]);
         let mut rows = Vec::new();
         for (number, line) in (1..).zip(whole.lines()) {
             rows.push(serde_json::from_str(line).map_err(|source| LogError::Unread {
-                folder: TaskFile::Answers.name(),
+                folder,
                 line: number,
                 source,
             })?);

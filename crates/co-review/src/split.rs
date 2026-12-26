@@ -4,11 +4,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::iter::successors;
+use std::sync::Arc;
 
 use co_core::{Body, Globs, PlanSplit, Refusal, Repo, SplitWhy, StaffLimits, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use co_store::{Plan, Row, Stands, What};
 
 use crate::allowance::InWork;
@@ -466,8 +467,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| match id == task.as_str() {
-            true => Ok(text.to_owned()),
-            false => store.text(id, TaskFile::Plan),
+            true => Ok(Arc::new(Plan::from(text))),
+            false => store.plan(id),
         };
         let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
         Ok(Split::of(&board, task, roster.members(), &self.build.limits()?))
