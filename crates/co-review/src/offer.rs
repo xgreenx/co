@@ -22,7 +22,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &mut self,
         github: &impl GitHub,
         buttons: &Buttons,
-        files: Option<&dyn HeadFiles>,
+        files: &dyn HeadFiles,
         line: &MergeLine,
     ) -> Result<Whose, CompanyError> {
         let pr = &line.pr;
@@ -93,7 +93,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(what) = &line.what else {
             return Ok(Whose::Unsaid);
         };
-        let told = match files.map_or(Ok(Files::Pass(None)), |files| files.lets(&request)) {
+        let told = match files.lets(&request) {
             Ok(Files::Pass(told)) => told,
             Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
             Err(error) => {
@@ -155,7 +155,7 @@ impl Read<'_> {
             checks,
             told,
         } = self;
-        let told = told.as_deref().map_or(String::new(), |told| format!("{told} "));
+        let told = told.as_deref().map_or(String::new(), |told| format!("\n\n{told}"));
         let at = at.civil().strftime("%-d %B at %H:%M");
         let choice = |say: &str, then: &str| -> Result<Choice, Refusal> {
             Ok(Choice {
@@ -168,7 +168,7 @@ impl Read<'_> {
             task: Some(task),
             step: format!("Ready since {at}."),
             why: format!(
-                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {told}{pr}"
+                "What it does is told in its author's words. Every review it needs approved it. Its checks: {checks}. {pr}{told}"
             ),
             act: vec!["Press the button.".to_owned()],
             because: "Nothing else is missing for the merge, and nobody had put it on hold by then.".to_owned(),

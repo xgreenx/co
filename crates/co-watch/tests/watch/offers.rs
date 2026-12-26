@@ -323,24 +323,27 @@ fn the_author_of_a_line_that_does_not_say_what_gets_better_hears_so_once() {
     assert_eq!(told(&listed, AUTHOR), []);
 }
 
-/// The author of a line whose merge has faulty files reads them once, and the owner's list gets nothing. Break: tell the
-/// author nothing, and the line waits unseen.
+/// The author of a line whose merge has faulty files reads them once, though main moves between the looks, and the
+/// owner's list gets nothing. Breaks: tell the author nothing, and the line waits unseen; or tell a repeat by the whole
+/// text, and each commit of main tells it again.
 #[test]
 fn the_author_of_a_line_whose_merge_is_faulty_reads_the_faults_once() {
-    let fault = "`co settings check` finds at the merge: a brief names a stale command.";
-    let mut desk = Desk::open(Whose::Faulty(fault.to_owned()));
+    let fault = |main: &str| format!("`co settings check` finds at the merge with main {main}:\n- a stale command");
+    let mut desk = Desk::open(Whose::Faulty(fault("0123abc")));
     desk.sends("M-900001", [AUTHOR, "local_lead"], None);
-    for _ in 0..2 {
+    for main in ["0123abc", "4567def"] {
+        desk.says(Ok(Whose::Faulty(fault(main))));
         assert_eq!(desk.passes(1).1, []);
         desk.hears();
     }
+    let fault = fault("0123abc");
     let heard: Vec<Sent> = desk
         .room
         .read(|mailroom: &Mailroom| mailroom.inbox(AUTHOR).unread().cloned().collect());
     let [notice] = &heard[..] else {
         panic!("one notice: {heard:?}")
     };
-    assert!(notice.text.contains(fault), "{}", notice.text);
+    assert!(notice.text.contains(&fault), "{}", notice.text);
 }
 
 /// Breaks: forget that the head was shown, and a manager who took it off sees it again a minute later; or forget it once

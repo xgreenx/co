@@ -115,9 +115,7 @@ impl Judges for LiveLooks {
             home: &self.home,
             env: &env,
         };
-        Ok(self
-            .company()
-            .whose(&*self.github, &self.buttons(), Some(&files), line)?)
+        Ok(self.company().whose(&*self.github, &self.buttons(), &files, line)?)
     }
 }
 

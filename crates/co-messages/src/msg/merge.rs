@@ -122,8 +122,9 @@ impl Sending {
         Ok(added)
     }
 
-    /// Tells the author of `line`, once, that the merge is not on the owner's list until a line says what gets better and
-    /// for whom; nothing where an item of the list waits on it already.
+    /// Tells the author of `line`, once for each reason, why the merge is not on the owner's list: nothing where an item
+    /// of the list waits on it already. A repeat is known by the notice's first line, which names the line and the reason
+    /// alone, whatever the faults say.
     pub fn return_merge(&self, line: &MergeLine, why: Returned<'_>) -> Result<(), Refusal> {
         let unread = |e: MailroomError| Refusal::new(format!("the daemon cannot read its log: {e}"));
         let waiting = |mailroom: &Mailroom| {
@@ -145,12 +146,18 @@ impl Sending {
                 What::EXAMPLE
             ),
             Returned::Faulty(faults) => format!(
-                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: {faults}\nMend them in a new \
-                 commit and send a merge line for it."
+                "{pr} at {short} waits for {OWNER}'s yes and is not on {OWNER}'s list: the files of {id}'s merge have \
+                 faults.\n{faults}\nMend them in a new commit and send a merge line for it."
             ),
         };
+        let reason = text.lines().next();
         let told = self.room.read(|mailroom| mailroom.watcher_lines(sent.at));
-        if told.heard().map_err(unread)?.contains_key(&text) {
+        if told
+            .heard()
+            .map_err(unread)?
+            .keys()
+            .any(|heard| heard.lines().next() == reason)
+        {
             return Ok(());
         }
         let notice = WatcherNotice::to_member(by, text, self.clock.now().into(), Wake::Now);
