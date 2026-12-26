@@ -33,7 +33,7 @@ use crate::lenient::Lenient;
 use crate::pattern;
 
 pub use launcher::{CliTokens, LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
-pub use others::OthersClone;
+pub use others::{OthersClone, SANDBOX, UNSTARTED};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
 pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
