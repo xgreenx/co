@@ -21,11 +21,13 @@
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::Sha;
+use co_core::{PullRequestRef, Refusal, Sha};
+use co_github::GitHub;
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 use super::{Judgement, SetName};
+use crate::company::CompanyError;
 use crate::findings::Line;
 use crate::outside::QuestionName;
 
@@ -72,7 +74,47 @@ pub struct Given {
     pub(crate) question: QuestionName,
     pub(crate) says: Says,
     /// The commit an answer led to.
-    pub(crate) mended: Option<Sha>,
+    pub(crate) mended: Option<Named>,
+}
+
+/// A commit of a pull request as a member names it: its full name, or how that begins.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+pub(crate) struct Named(String);
+
+impl Named {
+    /// The fewest digits that name a commit, as git shortens one.
+    const FEWEST: usize = 7;
+
+    /// The commit. A short name is looked up among those of `pr` alone: an outsider can make a commit elsewhere whose
+    /// name begins as it likes.
+    pub(crate) fn of(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Sha, CompanyError> {
+        let Named(name) = self;
+        if let Ok(commit) = name.parse() {
+            return Ok(commit);
+        }
+        let commits = github.pr_commits(pr)?;
+        let mut begin = commits.into_iter().filter(|commit| commit.as_str().starts_with(name));
+        match (begin.next(), begin.next()) {
+            (Some(commit), None) => Ok(commit),
+            (None, _) => Err(Refusal::new(format!("mended: no commit of {pr} begins with {name}")).into()),
+            (Some(_), Some(_)) => {
+                Err(Refusal::new(format!("mended: several commits of {pr} begin with {name}")).into())
+            }
+        }
+    }
+}
+
+impl TryFrom<String> for Named {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Named, String> {
+        let digits = name.bytes().all(|byte| byte.is_ascii_hexdigit());
+        if !digits || !(Named::FEWEST..=40).contains(&name.len()) {
+            return Err(format!("mended names no commit: {} to 40 hex digits", Named::FEWEST));
+        }
+        Ok(Named(name.to_ascii_lowercase()))
+    }
 }
 
 /// What an entry says: an author's grounds, or a reviewer's judgement.
@@ -144,7 +186,7 @@ struct Fields {
     cannot: Option<Line>,
     held: Option<bool>,
     finding: Option<usize>,
-    mended: Option<Sha>,
+    mended: Option<Named>,
 }
 
 /// The places of an entry, by their numbers.

@@ -1,0 +1,1 @@
+- **Another reviewer of the same role may end a `changes`,** once their review of a later commit judges each of its findings: `"lifts": [{"by": "<name>", "given": "<when>", "prior": […]}]` in the file of `co verdict --findings`. `co pr diff` shows the findings. Nobody with a part in the change may, and the manager's `changes` ends with its giver alone.

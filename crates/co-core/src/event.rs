@@ -4,7 +4,7 @@
 //! character outside the control range written as itself. Writers at newer commits share the log, so a reader skips a
 //! kind it does not know and fields it does not know, and a field a line predates takes its default.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
@@ -227,6 +227,9 @@ pub struct TakeSaid {
     /// Why nobody else can do a part of a big one now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
+    /// What of its own broke live, which it mends before the piece it has in work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<String>,
 }
 
 /// A row of the task's plan ended.
@@ -748,6 +751,9 @@ pub struct Verdict {
     /// merge. None for a verdict that counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The members whose `changes` in its role it lifts, each finding of theirs judged, with when each was given.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub lifts: BTreeMap<String, At>,
     /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

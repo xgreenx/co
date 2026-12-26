@@ -228,6 +228,11 @@ impl Command for WaitCommand {
 }
 
 impl WaitCommand {
+    /// Whether it prints for as long as somebody reads.
+    pub(crate) fn follows(&self) -> bool {
+        matches!(self, WaitCommand::List(WaitList { follow: true, .. }))
+    }
+
     /// Asks `daemon` and prints what it answers on `out`, in the company `build` holds the settings of. `acts` reads what
     /// a button does.
     pub fn answer(

@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{MANAGER, PullRequestRef, Refusal, TaskId};
+use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
@@ -18,8 +19,14 @@ pub trait Holds {
     }
 }
 
-/// The holds and the questions of a company that judges no merge and closes no task: it tells none, so nothing merges
-/// through it and each task stays open.
+/// Who tells how far the open rows are, which says whether their members have something to write.
+pub trait TellsStages {
+    /// Those of every open task; none where nobody tells them, and then the tasks' logs alone say who is at work.
+    fn stages(&self) -> Option<Stages>;
+}
+
+/// The holds, the questions and the stages of a company that judges no merge and closes no task: it tells none, so nothing
+/// merges through it and each task stays open.
 #[derive(Clone, Copy, Debug)]
 pub struct Untold;
 
@@ -32,6 +39,12 @@ impl Holds for Untold {
 impl TellsQuestions for Untold {
     fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         Err(Refusal::new("the open questions of a task are not known here."))
+    }
+}
+
+impl TellsStages for Untold {
+    fn stages(&self) -> Option<Stages> {
+        None
     }
 }
 

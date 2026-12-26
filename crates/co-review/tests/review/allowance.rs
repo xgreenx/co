@@ -1,16 +1,20 @@
 //! How many points of work a member holds at once, and which free rows still fit.
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use co_core::{Body, PrLinked, PrRow, PullRequestRef, TakeSaid};
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
+use co_ledger::stages::{Stages, Standing};
 use co_review::company::Took;
 use co_review::wanted::Wanted;
+use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::task::Tasks as _;
+use co_store::{Next, Stood};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, also};
 
 /// A row of a plan: its id, its owner, its points and its state.
 type Line<'a> = (&'a str, &'a str, &'a str, &'a str);
@@ -44,17 +48,16 @@ impl Desk {
     }
 }
 
-/// Breaks, each of which turns a case red: count the rows and not their points; let a row in that goes past the
-/// allowance; keep a big row from a member with nothing in work, or give it to one at work; count a held row or one
-/// that waits; take the number from the code and not from the setting.
+/// Breaks, each of which turns a case red: offer a row that fits the allowance to a member at work; keep a big one from a
+/// member with nothing in work; or count a held row.
 #[test]
-fn a_row_is_free_for_a_member_whose_points_leave_room_for_it() -> Outcome {
+fn a_row_is_free_for_a_member_with_nothing_in_work() -> Outcome {
     let cases: [(&str, u8, &[Line<'_>], &[&str]); 8] = [
         (
             "a small one beside three points",
             5,
             &[("A", OWN, "3", "open"), ("B", FREE, "2", "open")],
-            &["B"],
+            &[],
         ),
         (
             "a larger one beside them",
@@ -79,7 +82,7 @@ fn a_row_is_free_for_a_member_whose_points_leave_room_for_it() -> Outcome {
                 ("D", OWN, "1", "open"),
                 ("E", FREE, "1", "open"),
             ],
-            &["E"],
+            &[],
         ),
         (
             "a held row takes nothing off",
@@ -91,7 +94,7 @@ fn a_row_is_free_for_a_member_whose_points_leave_room_for_it() -> Outcome {
             "a larger allowance",
             8,
             &[("A", OWN, "5", "open"), ("B", FREE, "3", "open")],
-            &["B"],
+            &[],
         ),
         ("a row without points", 5, &[("B", FREE, "", "open")], &[]),
     ];
@@ -142,7 +145,7 @@ fn wanted(rows: &[&str], alone: Option<&str>, because: Option<&str>) -> Wanted {
         said: TakeSaid {
             alone: alone.map(str::to_owned),
             because: because.map(str::to_owned),
-            whole: None,
+            ..TakeSaid::default()
         },
     }
 }
@@ -203,7 +206,7 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
     ];
     for (what, rows, asked) in cases {
         let desk = spread(rows)?;
-        let took = desk.co("dev-a").take(desk.id(), "B");
+        let took = desk.co("dev-a").take(desk.id(), also("B"));
         if asked.is_empty() {
             assert_eq!(took?.row.id(), "B", "{what}");
             continue;
@@ -213,7 +216,7 @@ fn a_take_asks_only_where_it_misses_the_aim() -> Outcome {
         let flags: String = asked.iter().map(|flag| format!(" --{flag} \"<why>\"")).collect();
         assert_eq!(
             command,
-            format!("Run: `co take {} B{flags}`", desk.task),
+            format!("Run: `co take {} B{flags} --mend 'the bell'`", desk.task),
             "{what}: {said}"
         );
     }
@@ -229,7 +232,7 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
     let task = &desk.task;
     let refused = desk
         .co("dev-a")
-        .take(desk.id(), "B")
+        .take(desk.id(), also("B"))
         .err()
         .ok_or("B was given")?
         .to_string();
@@ -239,15 +242,15 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
 
     let half = desk
         .co("dev-a")
-        .take(desk.id(), wanted(&["B"], None, Some("it's the oven")));
+        .take(desk.id(), also(wanted(&["B"], None, Some("it's the oven"))));
     let half = half.err().ok_or("B was given")?.to_string();
-    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\"`");
+    let command = format!("Run: `co take {task} B --because 'it'\\''s the oven' --whole \"<why>\" --mend 'the bell'`");
     assert_eq!(half.lines().last(), Some(command.as_str()));
 
-    let empty = desk.co("dev-a").take(desk.id(), wanted(&["B"], None, Some(" ")));
+    let empty = desk.co("dev-a").take(desk.id(), also(wanted(&["B"], None, Some(" "))));
     assert!(empty.err().ok_or("an empty reason")?.to_string().contains("say why"));
 
-    let mut answered = wanted(&["B"], Some("not asked"), Some("both are the oven"));
+    let mut answered = also(wanted(&["B"], Some("not asked"), Some("both are the oven")));
     answered.said.whole = Some("one mould".to_owned());
     desk.co("dev-a").take(desk.id(), answered)?;
     let events = desk.store().events(task)?;
@@ -256,9 +259,10 @@ fn a_take_that_is_answered_passes_and_keeps_the_reason() -> Outcome {
         _ => None,
     });
     let said = TakeSaid {
-        alone: None,
         because: Some("both are the oven".to_owned()),
         whole: Some("one mould".to_owned()),
+        mend: Some("the bell".to_owned()),
+        ..TakeSaid::default()
     };
     assert_eq!(kept, Some(said));
     Ok(())
@@ -357,7 +361,7 @@ fn a_row_whose_id_another_shares_goes_beside_none() -> Outcome {
     let desk = spread(&[
         ("A", FREE, "a.rs", "1"),
         ("B", FREE, "a.rs", "1"),
-        ("B", OWN, "b.rs", "1"),
+        ("B", "dev-b (took; was free (developer))", "b.rs", "1"),
         ("C", FREE, "c.rs", "1"),
     ])?;
     let roster = Roster::of(desk.store())?;
@@ -388,15 +392,18 @@ fn a_set_with_a_row_gone_gives_the_rest() -> Outcome {
     };
     assert!(gone.reason().starts_with("row A of"), "{gone}");
 
-    let asked = desk.co("dev-a").take(desk.id(), wanted(&["A", "D"], None, None));
+    let asked = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "D"], None, None)));
     let asked = asked.err().ok_or("D was given")?.to_string();
     assert!(asked.contains("\nLeft out: row A of"), "{asked}");
     assert!(
-        asked.ends_with(&format!("`co take {} D --because \"<why>\"`", desk.task)),
+        asked.ends_with(&format!(
+            "`co take {} D --because \"<why>\" --mend 'the bell'`",
+            desk.task
+        )),
         "{asked}"
     );
 
-    let again = desk.co("dev-a").take(desk.id(), wanted(&["A", "Z"], None, None));
+    let again = desk.co("dev-a").take(desk.id(), also(wanted(&["A", "Z"], None, None)));
     assert!(again.err().ok_or("no row Z")?.to_string().contains("0 rows named 'Z'"));
     Ok(())
 }
@@ -503,5 +510,72 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
     let Took { joined, .. } = co.take(desk.id(), "A")?;
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();
     assert_eq!(joined, ["B", "C"]);
+    Ok(())
+}
+
+/// How far the daemon tells the member's row `A` to be.
+fn told(desk: &Desk, writes: bool) -> Outcome<Stages> {
+    let next = if writes { Next::Answer } else { Next::Finish };
+    let stood = Stood {
+        next,
+        merged: 0,
+        requests: 1,
+        moved: None,
+    };
+    let subtask = Subtask {
+        task: desk.id().clone(),
+        row: "A".to_owned(),
+    };
+    Ok(Stages {
+        rows: BTreeMap::from([(subtask, Standing::of(&stood, &[], None, None))]),
+        failed: None,
+        at: "2026-12-26T00:00:00+00:00".parse()?,
+    })
+}
+
+/// A member with a piece in work takes no other, whatever its points. Breaks: ask the allowance alone; go by the log where
+/// the daemon tells more; pass over a mend; or count a row that is only meant for the member against another of its own.
+#[test]
+fn a_member_at_work_takes_nothing_but_a_mend() -> Outcome {
+    let rows = [
+        ("A", OWN, "1", "open"),
+        ("B", FREE, "2", "open"),
+        ("C", "only dev-a", "2", "open"),
+    ];
+    let take = |desk: &Desk, row: &str, mend: Option<&str>| {
+        let wanted = Wanted {
+            rows: vec![row.to_owned()],
+            said: TakeSaid {
+                alone: Some("the test's".to_owned()),
+                mend: mend.map(str::to_owned),
+                ..TakeSaid::default()
+            },
+        };
+        desk.co("dev-a")
+            .take(desk.id(), wanted)
+            .map(|took| took.row.id().to_owned())
+    };
+    let at_work = desk(8, &rows)?;
+    for row in ["B", "C"] {
+        let refused = take(&at_work, row, None).expect_err(row).to_string();
+        assert!(
+            refused.contains("nothing to write") && refused.contains("--mend"),
+            "{refused}"
+        );
+    }
+    assert_eq!(take(&at_work, "B", Some("the oven is cold"))?, "B");
+
+    let waits = desk(8, &rows)?;
+    *waits.stages.0.borrow_mut() = Some(told(&waits, false)?);
+    // `C`, which is meant for it, goes before a free one.
+    assert!(take(&waits, "B", None).is_err());
+    assert_eq!(take(&waits, "C", None)?, "C");
+
+    let sent_back = desk(8, &rows[..2])?;
+    *sent_back.stages.0.borrow_mut() = Some(told(&sent_back, false)?);
+    assert_eq!(sent_back.fitting()?, ["B"]);
+    *sent_back.stages.0.borrow_mut() = Some(told(&sent_back, true)?);
+    assert_eq!(sent_back.fitting()?, Vec::<String>::new());
+    assert!(take(&sent_back, "B", None).is_err());
     Ok(())
 }

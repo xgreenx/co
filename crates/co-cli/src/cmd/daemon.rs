@@ -103,7 +103,7 @@ use hearing::StoreHearing;
 use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
-use pressing::Tended;
+use pressing::{LiveStages, Tended};
 use serves::{Rehearsal, Serves};
 use tokens::Tokens;
 
@@ -145,6 +145,7 @@ impl TaskSettles for StoreSettles {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             questions: Box::new(&*self.room),
+            stages: Box::new(Untold),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -375,6 +376,8 @@ pub struct Daemon {
     known: Known,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
+    /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
+    stages: LiveStages,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -459,6 +462,7 @@ impl Daemon {
             known,
             refused,
             carry: Arc::new(carry),
+            stages: LiveStages::default(),
             home,
             socket,
             build: build.clone(),

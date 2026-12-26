@@ -52,6 +52,7 @@ fn plan(rows: &[&str]) -> String {
 fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
     let requests = requests.iter().map(|pr| pr.parse().expect("a request"));
     Standing {
+        writes: None,
         stage,
         steps: Some(StepsDone { done: 1, all: 3 }),
         time: None,
