@@ -67,8 +67,11 @@ pub use group::{
     Together,
 };
 
-/// How long a free place is kept for whoever heard of it.
+/// How long a free place is kept for whoever heard of it, and after each move of its draft.
 const KEPT: SignedDuration = SignedDuration::from_mins(15);
+
+/// How long before the end of a place its author hears that it runs out.
+const WARNED: SignedDuration = SignedDuration::from_mins(5);
 
 /// How long after a push a team lead's word waits for the author to ask again.
 const WORD: SignedDuration = SignedDuration::from_hours(24);
@@ -147,6 +150,15 @@ pub struct Finished {
     /// the next time that they ask. None once they heard of a place.
     #[serde(default)]
     pub works: Option<At>,
+    /// When its branch last moved since its author heard of a place: a push, which a join is too, or a run at its commit.
+    #[serde(default)]
+    pub moved: Option<At>,
+    /// Whether its author heard that the place runs out.
+    #[serde(default)]
+    pub warned: bool,
+    /// Whether a place of its own ran out: it keeps the front of the line for when its author asks again.
+    #[serde(default)]
+    pub ran_out: bool,
     /// The paths it changes; none where they are not known.
     #[serde(default)]
     pub files: Vec<String>,
@@ -219,21 +231,84 @@ impl Finished {
         self.told.is_none() && self.works.is_none()
     }
 
-    /// Whether the place that its author heard of, or the word of a team lead that waits for them, has run out.
+    /// Whether its place in line, which waits for its author to ask again, has run out.
     fn is_over(&self, now: Timestamp) -> bool {
-        let waited = |pushed: At| now.duration_since(pushed.into()) >= WORD;
-        self.missed(now) || self.works.is_some_and(waited)
+        let waited = |since: At| now.duration_since(since.into()) >= WORD;
+        self.works.is_some_and(waited)
     }
 
     /// Its author has a place from `now` on, but for one that they have already.
     fn gets_place(&mut self, now: At) {
-        self.told.get_or_insert(now);
+        if self.told.is_none() {
+            self.told = Some(now);
+            self.moved = None;
+            self.warned = false;
+        }
         self.works = None;
+        self.ran_out = false;
+    }
+
+    /// Its branch moved at `now`, so a place that its author has is kept from then on.
+    fn moves(&mut self, now: At) {
+        if self.told.is_some() && self.moved.is_none_or(|moved| moved < now) {
+            self.moved = Some(now);
+            self.warned = false;
+        }
+    }
+
+    /// When the place that its author heard of ends; none where they heard of none. Moves count once it has a draft.
+    fn place_ends(&self) -> Option<Timestamp> {
+        let told = self.told?;
+        let moved = self.moved.filter(|_| self.own.is_some());
+        Some(Timestamp::from(moved.map_or(told, |moved| moved.max(told))) + KEPT)
+    }
+
+    /// The places of `repo` in `line` that ended by `now` are free: each change goes before all that wait their turn as it
+    /// does, and waits for no place until its author asks again.
+    fn run_out(line: &mut Vec<Finished>, repo: &Repo, now: Timestamp) {
+        for at in 0..line.len() {
+            if line[at].repo != *repo || !line[at].missed(now) {
+                continue;
+            }
+            let mut one = line.remove(at);
+            one.told = None;
+            one.works = Some(now.into());
+            one.ran_out = true;
+            let ahead = line
+                .iter()
+                .take(at)
+                .position(|other| other.repo == one.repo && other.rank() >= one.rank());
+            line.insert(ahead.unwrap_or(at), one);
+        }
+    }
+
+    /// What the authors in `line` hear, once for each end, whose place of `repo` runs out soon after `now`.
+    fn warn(line: &mut [Finished], repo: &Repo, now: Timestamp) -> Vec<Tell> {
+        let soon = |one: &&mut Finished| {
+            let ends = one.place_ends();
+            one.repo == *repo
+                && !one.warned
+                && ends.is_some_and(|ends| now >= ends - WARNED)
+        };
+        let warned = line.iter_mut().filter(soon).map(|one| {
+            one.warned = true;
+            let (what, how) = one.goes_in_by();
+            let text = format!(
+                "**Your place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
+                 join or a run at its last commit keeps it for {} minutes more. After that the next in line hears of it, \
+                 and yours stands first again once you ask with `gh pr ready`.",
+                WARNED.as_mins(),
+                KEPT.as_mins()
+            );
+            Tell::notice(one.member.clone(), text, Wake::Now)
+        });
+        warned.collect()
     }
 
     /// A push at `now` made it work again, but for one whose author has a place.
     fn pushed(&mut self, now: At) {
         self.works = self.told.is_none().then_some(now);
+        self.moves(now);
     }
 
     fn rank(&self) -> Rank {
@@ -340,8 +415,7 @@ impl Finished {
 
     /// Whether its author heard of a place and let it go by.
     fn missed(&self, now: Timestamp) -> bool {
-        self.told
-            .is_some_and(|told| now.duration_since(told.into()) >= KEPT)
+        self.place_ends().is_some_and(|ends| now >= ends)
     }
 
     /// What a team lead hears where it mends the red main branch and none of the `most` places is free.
@@ -361,19 +435,25 @@ impl Finished {
         Some(Tell::ask(TEAM_LEAD, text, Wake::Now))
     }
 
-    /// What its author hears once one of the `most` places of its repository is free.
-    fn call(&self, most: usize) -> Tell {
-        let (what, how) = match &self.own {
+    /// What goes in, and how its author does it.
+    fn goes_in_by(&self) -> (String, String) {
+        match &self.own {
             Some(own) => (own.to_string(), format!("`gh pr ready {own}`")),
             None => (
                 format!("your branch `{}`", self.tip.branch),
                 "open its request, from the folder of the branch,".to_owned(),
             ),
-        };
+        }
+    }
+
+    /// What its author hears once one of the `most` places of its repository is free.
+    fn call(&self, most: usize) -> Tell {
+        let (what, how) = self.goes_in_by();
         let text = format!(
-            "**One of the {most} places of {} is free for {what}:** {how} within {} minutes. After that the next in line \
-             hears of it.",
+            "**One of the {most} places of {} is free for {what}:** {how} within {} minutes. A push to its draft, a join or a \
+             run at its last commit keeps it for {} more. After that the next in line hears of it.",
             self.repo,
+            KEPT.as_mins(),
             KEPT.as_mins()
         );
         Tell::ask(self.member.clone(), text, Wake::Now)
@@ -539,6 +619,7 @@ impl PlaceLine {
                 finished.first = stands.first;
                 finished.together = stands.together;
                 finished.apart = stands.apart;
+                finished.ran_out = stands.ran_out;
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
@@ -747,6 +828,40 @@ impl PlaceLine {
         places.taken(self.line.lock().whole().state(), own, branch)
     }
 
+    /// Whoever has a place of `repo` keeps it from the last run on, which `last_run` gives for the branch's last commit and
+    /// those added since a moment.
+    pub(crate) fn runs_move(
+        &self,
+        repo: &Repo,
+        last_run: impl Fn(&Sha, At) -> Option<At>,
+    ) {
+        let has = |one: &Finished| one.repo == *repo && one.told.is_some();
+        let line = self.line.lock().whole().state().clone();
+        let ran = line.iter().filter(|one| has(one)).filter_map(|one| {
+            Some((one.tip.clone(), last_run(&one.tip.head, one.told?)?))
+        });
+        let ran: Vec<(Tip, At)> = ran.collect();
+        if ran.is_empty() {
+            return;
+        }
+        self.change(|line| {
+            for one in line.iter_mut().filter(|one| has(one)) {
+                if let Some((_, at)) = ran.iter().find(|(tip, _)| *tip == one.tip) {
+                    one.moves(*at);
+                }
+            }
+        });
+    }
+
+    /// The next moment after `now` when a place runs out, or its author hears that it does.
+    pub(crate) fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        let line = self.line.lock().whole();
+        let ends = line.state().iter().filter_map(Finished::place_ends);
+        ends.flat_map(|ends| [ends - WARNED, ends])
+            .filter(|at| *at > now)
+            .min()
+    }
+
     /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
     /// requests of the repository and `in_order` says whether one of two changes waits for the other.
     pub(crate) fn call(
@@ -764,11 +879,13 @@ impl PlaceLine {
                     one.learn_from(draft);
                 }
             }
+            Finished::run_out(line, places.repo, places.now);
             line.retain(|one| {
                 one.repo != *places.repo
                     || one.is_left_out(open) && !one.is_over(places.now)
             });
             let mut tells = Finished::passed(line, places.repo);
+            tells.extend(Finished::warn(line, places.repo, places.now));
             let parted = Finished::part(line, places.repo);
             for at in 0..line.len() {
                 let Some(one) = line.get(at).filter(|one| {
@@ -804,8 +921,8 @@ impl PlaceLine {
 
 impl Hears for PlaceLine {
     /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
-    /// or says goes in by itself, or whose request others go into, keeps its place in line for when its author asks again,
-    /// and one that is deleted leaves the line. A request that is ready or
+    /// or says goes in by itself, whose place ran out, or whose request others go into, keeps its place in line for when its
+    /// author asks again, and one that is deleted leaves the line. A request that is ready or
     /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
     /// branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
@@ -834,6 +951,7 @@ impl Hears for PlaceLine {
                         one.told.is_some()
                             || one.first.is_some()
                             || one.apart.is_some()
+                            || one.ran_out
                             || one.leads() && one.own.is_some()
                     });
                 });

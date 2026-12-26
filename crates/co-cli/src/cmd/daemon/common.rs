@@ -47,6 +47,7 @@ use co_page::{
     seen::Seen,
     written::Written,
 };
+use co_run::Runs;
 use co_store::roster::Callers;
 use co_usage::{
     Places,
@@ -267,6 +268,8 @@ impl<'d> Common<'d> {
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let queue = Runs::home(&daemon.home)
+            .map_err(|error| Refusal::new(format!("co daemon: {error}")))?;
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
@@ -282,6 +285,7 @@ impl<'d> Common<'d> {
             )?),
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
+            runs: queue,
         };
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
