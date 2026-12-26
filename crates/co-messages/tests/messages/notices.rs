@@ -24,7 +24,7 @@ use co_messages::messages::record::{ByItself, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::{NoticeError, WakeNotices, WatcherSends};
 use co_store::called::called;
-use co_store::publish::Stall;
+use co_store::publish::{Logs, Stall};
 use co_store::roster::Directory;
 use co_store::store::ReadStore;
 use jiff::Timestamp;
@@ -201,7 +201,10 @@ impl Desk {
             })),
             clock: Arc::new(Stopped),
             store: Arc::new(ReadStore::folder(folder.path().join("tasks"))),
-            publish_log: folder.path().join("publish.log"),
+            publish_logs: Logs {
+                daemon: "/daemon.log".into(),
+                commands: "/commands.log".into(),
+            },
             told: Arc::default(),
         };
         Desk { folder, room, notices }
@@ -654,13 +657,12 @@ fn a_failing_publish_is_told_once_it_is_late() {
         .notices
         .unpublished(UnpublishedAsk { stall: Stall::Failing })
         .unwrap_or_else(|why| panic!("{why}"));
-    let log = late.folder.path().join("publish.log");
     assert_eq!(
         late.room.logged(told.id).text,
         format!(
             "The task store is not published: 1 unpublished since 03:00 UTC. Its pushes fail; `co publish` logs why in \
              {}.",
-            log.display()
+            "/daemon.log or /commands.log"
         )
     );
     assert!(matches!(

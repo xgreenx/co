@@ -103,7 +103,7 @@ use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_staff::profile::Profile;
-use co_store::publish::{LOG, Spawn};
+use co_store::publish::{Logs, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session, SessionError};
 use co_store::store::{LiveStore, ReadStore, Store};
 use co_sys::Used;
@@ -583,7 +583,7 @@ impl<'a> Company<'a> {
         }
     }
 
-    /// This binary's `publish`, its log in the daemon's folder of the store at `tasks`; none, with a warning, when
+    /// This binary's `publish`, its log beside the daemon's folder of the store at `tasks`; none, with a warning, when
     /// either is unknown, and then the writes wait for the next publisher.
     fn publish(&self, tasks: &Path) -> Option<Spawn> {
         let program = env::current_exe()
@@ -596,7 +596,7 @@ impl<'a> Company<'a> {
             .records_home()
             .inspect_err(|e| tracing::warn!("co: no publisher starts: {e}"))
             .ok()?;
-        Some(Spawn::new(program, home.state_dir(&id).join(LOG)))
+        Some(Spawn::new(program, Logs::of(&home, &id).commands))
     }
 
     /// The session running the command: the one the environment names beside a `CO_STORE` folder, else the
@@ -708,6 +708,12 @@ impl<'a> Company<'a> {
     pub fn state_dir(&self) -> Result<PathBuf, Refusal> {
         let id = StoreId::of(self.reader()?.root())?;
         Ok(self.records_home()?.state_dir(&id))
+    }
+
+    /// The folder that members' commands keep their files in, [`Home::members_dir`] under [`Company::records_home`].
+    pub fn members_dir(&self) -> Result<PathBuf, Refusal> {
+        let id = StoreId::of(self.reader()?.root())?;
+        Ok(self.records_home()?.members_dir(&id))
     }
 
     /// The hearing over `store`'s members and the transcripts under [`Company::records_home`]: what a person typed

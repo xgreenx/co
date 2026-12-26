@@ -60,6 +60,7 @@ use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, Revi
 use co_messages::word::AnswerRoomRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::at_work::SENT_BACK;
+use co_review::early::{EarlyAsk, EarlyRoute, EarlyWords};
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
@@ -153,6 +154,7 @@ fn piece() -> GivenPiece {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    Early(EarlyAsk),
     Decisions(DecisionsAsk),
     Message(Outgoing),
     Approved(PullRequestRef),
@@ -334,6 +336,7 @@ impl Case {
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
         let tasks = self.folder.root().to_owned();
+        let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
@@ -369,6 +372,9 @@ impl Case {
                         true => Answer::refused("the page may not show hidden.txt"),
                         false => Answer::of(&()),
                     }
+                }
+                (EarlyRoute::NAME, Some(Written::Early(ask)), _) => {
+                    Answer::of(&words.does("local_peer", &ask).expect("the words of a draft"))
                 }
                 (AnswerRoomRoute::NAME, _, _) => Answer::of(&taken.1.lock().expect("the queue").roomy),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),

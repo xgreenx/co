@@ -73,7 +73,7 @@ impl Company<'_> {
     /// Adds a job that ended to the calling session's jobs, which `co usage` counts.
     pub(crate) fn add_job(&self, job: &JobSpend) -> Result<(), Refusal> {
         let session = &self.session()?.id;
-        let jobs = Jobs::of(&self.state_dir()?);
+        let jobs = Jobs::of(&self.members_dir()?, &self.state_dir()?);
         let log = jobs.log(session);
         jobs.add(session, job)
             .map_err(|e| Refusal::new(format!("{}: {e}", log.display())))

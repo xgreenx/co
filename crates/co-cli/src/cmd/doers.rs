@@ -15,10 +15,10 @@ use co_github::{
 use co_store::settings::Settings;
 use co_sys::FileLock;
 
+use crate::cmd::daemon::copies::{CopyUse, StateCopies};
+
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
-/// The folder there of the copies in which git tries a revert.
-const REVERTS: &str = "reverts";
 
 /// Who signs in for the copies of the repositories that a company's daemon and commands keep.
 pub(crate) trait FetchesAs {
@@ -83,7 +83,7 @@ impl CompanyDoers {
             home: home.path().to_owned(),
             locks: state.join(LOCKS),
             copies: Mirrors {
-                folder: state.join(REVERTS),
+                folder: StateCopies::of(state.to_owned()).at(CopyUse::Reverts),
                 source: Source::github(build.fetches_as()),
             },
         })

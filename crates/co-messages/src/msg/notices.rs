@@ -5,13 +5,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, TEAM_LEAD, WATCHER, Whole as _};
 use co_store::called::called;
-use co_store::publish::{LATE, Stall};
+use co_store::publish::{LATE, Logs, Stall};
 use co_store::settings::Settings;
 use co_store::store::{ReadStore, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -43,8 +42,8 @@ pub struct WakeNotices {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The task store, whose unpublished commits the publisher's notice names.
     pub store: Arc<ReadStore>,
-    /// The log the publisher's output goes to, which a failing publish's notice names.
-    pub publish_log: PathBuf,
+    /// The logs the publishers' output goes to, which a failing publish's notice names.
+    pub publish_logs: Logs,
     /// Each stall told, by the oldest unpublished commit's time: a backlog's stall is told once.
     pub told: Arc<Mutex<HashSet<(Stall, Timestamp)>>>,
 }
@@ -254,7 +253,7 @@ impl WakeNotices {
         let text = Stalled {
             stall: ask.stall,
             waiting,
-            log: &self.publish_log,
+            logs: &self.publish_logs,
         }
         .to_string();
         let notice = WatcherNotice::to_managers(&reach.directory, text, now, Wake::Now)?;
@@ -575,7 +574,7 @@ impl fmt::Display for Unheard<'_> {
 struct Stalled<'a> {
     stall: Stall,
     waiting: Unpublished,
-    log: &'a PathBuf,
+    logs: &'a Logs,
 }
 
 impl fmt::Display for Stalled<'_> {
@@ -590,8 +589,7 @@ impl fmt::Display for Stalled<'_> {
             Stall::Failing => write!(
                 f,
                 "The task store is not published: {}. Its pushes fail; `co publish` logs why in {}.",
-                self.waiting,
-                self.log.display()
+                self.waiting, self.logs
             ),
         }
     }

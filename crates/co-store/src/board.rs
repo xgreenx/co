@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::settings::Settings;
@@ -13,7 +12,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::order::{Base, OrderError, Orders};
-use crate::publish::UNPUBLISHED;
+use crate::publish::{Logs, UNPUBLISHED};
 use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{RosterError, Seating};
 use crate::store::{ReadStore, StoreError};
@@ -55,8 +54,8 @@ pub type DecisionCounts = dyn Fn(&ReadStore) -> BTreeMap<String, usize> + Send +
 pub struct Boards {
     /// The store.
     pub store: Arc<ReadStore>,
-    /// The log `co publish` writes, which the table names while commits wait.
-    pub publish_log: PathBuf,
+    /// The logs `co publish` writes, which the table names while commits wait.
+    pub publish_logs: Logs,
     /// What the standing members never take.
     pub settings: Settings,
     /// The decisions' counts, read at each ask.
@@ -75,7 +74,7 @@ impl Boards {
             })?
             .with_decisions(&decisions)
             .to_json()?,
-            Form::Table => Table::of(&self.store, &self.publish_log, &decisions)?.to_string(),
+            Form::Table => Table::of(&self.store, &self.publish_logs, &decisions)?.to_string(),
         }))
     }
 }
@@ -366,8 +365,12 @@ pub struct Table(String);
 
 impl Table {
     /// The table of `store`: a PR of an open task prints merged or closed where co's sync recorded it so, else its move. A
-    /// line for unpublished commits names `publish_log`, and `decisions` counts those that hold in a task.
-    pub fn of(store: &ReadStore, publish_log: &Path, decisions: &BTreeMap<String, usize>) -> Result<Table, BoardError> {
+    /// line for unpublished commits names `publish_logs`, and `decisions` counts those that hold in a task.
+    pub fn of(
+        store: &ReadStore,
+        publish_logs: &Logs,
+        decisions: &BTreeMap<String, usize>,
+    ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
         let mut table = String::new();
         for task in &lineup.tasks {
@@ -394,9 +397,8 @@ impl Table {
         let waiting = store.unpublished()?;
         if let Some(waiting) = waiting.filter(|waiting| waiting.age(store.now()) > UNPUBLISHED) {
             table += &format!(
-                "{waiting} in {}; `co publish` logs why in {}\n",
-                store.root().display(),
-                publish_log.display()
+                "{waiting} in {}; `co publish` logs why in {publish_logs}\n",
+                store.root().display()
             );
         }
         Ok(Table(table))
