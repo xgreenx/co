@@ -782,10 +782,12 @@ fn a_member_s_card_shows_the_persona_its_manager_gave_it_last() {
         ran.out,
         "dev-9's persona was:\nYou test first.\n\nIt is now, and dev-9 reads it at its next start:\nYou measure first.\n"
     );
-    let card = case.co("developer", &["staff", "card"], "");
-    assert_eq!((card.code, card.err.as_str()), (Some(0), ""));
-    assert!(card.out.contains("You measure first."), "{}", card.out);
-    assert!(!card.out.contains("You test first."), "{}", card.out);
+    let roster = case.roster();
+    let member = roster.by_session("local_developer").expect("on the staff");
+    let card = Card::of(member, case.folder.build()).expect("a card");
+    let text = card.text("0123456789abcdef0123456789abcdef01234567", "/opt/co", false);
+    assert!(text.contains("You measure first."), "{text}");
+    assert!(!text.contains("You test first."), "{text}");
 }
 
 /// Break: drop one of the checks, and the persona changes.
