@@ -6,8 +6,12 @@ use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::Command as Process;
 
+#[cfg(target_os = "macos")]
+use co_cli::cmd::update::trial::Passed;
 use co_cli::cmd::update::trial::{GITHUB, Trial, Tries as _};
 use co_core::Home;
+#[cfg(target_os = "macos")]
+use co_core::SANDBOX;
 use co_fixtures::Program as _;
 use co_fixtures::renamed::Renamed;
 use co_sys::FileLock;
@@ -51,6 +55,17 @@ impl Tried {
         tried
     }
 
+    /// Has a version serve the company: this build, by the name that is a link.
+    #[cfg(target_os = "macos")]
+    fn serves(&self) {
+        let at = |name: &str| self.company.at(name);
+        at("bin/co-7e57")
+            .copy_of(&at("bin/co"))
+            .expect("the version that serves");
+        fs::copy(at("bin/co.toml"), at("bin/co-7e57.toml")).expect("its settings");
+        symlink("co-7e57", at("bin/co-current")).expect("the name that serves");
+    }
+
     /// Tries it: why it failed.
     fn run(&self) -> Result<(), String> {
         self.run_with(GITHUB)
@@ -61,8 +76,10 @@ impl Tried {
         let trial = Trial {
             home: Home::at(self.home.path()),
             github: github.to_owned(),
+            before: self.company.at("bin/co-current"),
         };
-        trial.run(&self.company.at("bin/co")).map_err(|e| e.to_string())
+        let passed = trial.run(&self.company.at("bin/co"));
+        passed.map(drop).map_err(|e| e.to_string())
     }
 
     fn folder(&self) -> PathBuf {
@@ -87,11 +104,56 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     let ran = command("co");
     let said = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
-    assert!(said.ends_with("/bin/co passed its trial\n"), "{said}{why}");
+    assert!(
+        said.ends_with("/bin/co passed its trial and read no record, for no version serves here\n"),
+        "{said}{why}"
+    );
     assert!(!tried.folder().exists());
     assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
 
     assert!(!command("another").status.success());
+}
+
+/// The name of the program that serves is a link, and its settings lie beside what it leads to. Breaks: look for them
+/// beside the link; or pass where the version before left nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_trial_reads_the_records_of_the_version_that_serves() {
+    let tried = Tried::open();
+    tried.serves();
+
+    let trial = Trial::at(Home::at(tried.home.path()), &tried.company.at(""));
+    let passed = trial.run(&tried.company.at("bin/co")).map_err(|why| why.to_string());
+
+    assert!(matches!(passed, Ok(Passed::Read(records)) if records > 3), "{passed:?}");
+    assert!(!tried.folder().exists());
+}
+
+/// macOS starts no sandbox inside another one. The one around lets `ps` go, which the trial's member needs and no sandbox
+/// starts otherwise. Break: take the sandbox for there where its program lies.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_trial_inside_a_sandbox_reads_no_record_and_says_so() {
+    let tried = Tried::open();
+    tried.serves();
+
+    let around = r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#;
+
+    let ran = Process::new(SANDBOX)
+        .args(["-p", around])
+        .arg(tried.company.at("bin/co"))
+        .args(["update", "try", "co"])
+        .current_dir(tried.company.at("bin"))
+        .env("HOME", tried.home.path())
+        .output()
+        .expect("the command");
+
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        said.ends_with("/bin/co passed its trial and read no record, for no sandbox for the duties starts here\n"),
+        "{said}{why}"
+    );
 }
 
 /// Break: copy the program over what stands there.

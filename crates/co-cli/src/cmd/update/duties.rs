@@ -1,7 +1,7 @@
 //! The rehearsal of the watcher's duties by a version, over a copy of the company's store and messages: a flood, one
 //! thing told twice, a duty that never begins or a daemon that finds no rest show there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -15,8 +15,8 @@ use std::time::{Duration, SystemTime};
 use co_core::company::Settings;
 use co_core::daemon::StoreId;
 use co_core::{
-    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, System,
-    TEAM_LEAD, WATCHER,
+    At, Command, CommandRunner as _, DEVELOPER, Done, Env, HOST_SESSION, Home, IfThere as _, Refusal, RunError,
+    SANDBOX, System, TEAM_LEAD, UNSTARTED, WATCHER,
 };
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_store::log::LogRow as _;
@@ -25,10 +25,11 @@ use co_store::store::ReadStore;
 use co_watch::diskspace::ABOUT_THE_DISK;
 use co_watch::duty::{Duty, Records, Tell};
 use co_watch::lastmerge::ASKS_OF_A_ROW;
+use co_watch::state::StateError;
 use jiff::{Timestamp, Zoned};
 
 use super::BUILT;
-use super::trial::{CALL, Running, TOOLS, Told as _};
+use super::trial::{CALL, Running, SERVES, TOOLS, Told as _};
 use crate::cmd::daemon::untaken::NOBODY_TOOK;
 use crate::cmd::offer::FREE;
 use crate::cmd::settings::Setting;
@@ -62,8 +63,6 @@ const LOG: &str = "events.jsonl";
 /// The home of the copy's processes in its folder, and the store in that home.
 const HOME: &str = "h";
 const STORE: &str = "store";
-/// What runs a program in a sandbox.
-const SANDBOX: &str = "/usr/bin/sandbox-exec";
 /// The sandbox of a rehearsal.
 pub const PROFILE: &str = include_str!("duties/sandbox.sb");
 /// The log of its daemon, in its folder.
@@ -199,7 +198,7 @@ impl Company<'_> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let (faults, said) = match Copy::lay(self, program, &folder)?.faults(self.pace) {
+        let (faults, said) = match Copy::lay(self, program, &tables(program), &folder)?.faults(self.pace) {
             Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
             Err(Broken::Daemon(why)) => (vec![Fault::Stopped], why.to_string()),
             Err(Broken::Rehearsal(why)) => return Err(why),
@@ -213,6 +212,99 @@ impl Company<'_> {
             said,
             folder,
         })
+    }
+}
+
+/// The tables of the checkout that holds `program` in its `bin`.
+fn tables(program: &Path) -> PathBuf {
+    program.parent().and_then(Path::parent).unwrap_or(program).join(BUILT)
+}
+
+/// A store of made-up content, over which a version reads what the one before it keeps.
+pub struct Handover<'a> {
+    /// The home of whoever tries the version.
+    pub home: &'a Home,
+    /// The store.
+    pub store: &'a Path,
+    /// How long each of the two daemons runs: a duty takes its first turn at once.
+    pub turns: Duration,
+}
+
+impl Handover<'_> {
+    /// Whether the sandbox that the daemons run in starts here: only macOS has it, and none starts inside another one.
+    /// Refused where it fails otherwise, which says nothing of either.
+    pub fn has_sandbox() -> Result<bool, RunError> {
+        if !Path::new(SANDBOX).exists() {
+            return Ok(false);
+        }
+        let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"].map(str::to_owned);
+        let done = System::default().run(&Command::new(argv, CALL))?;
+        if done.code == Some(UNSTARTED) {
+            return Ok(false);
+        }
+        done.checked().map(|_| true)
+    }
+
+    /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
+    /// may refuse a key that those of `program`, for which the records are, already hold.
+    pub fn left_by(&self, before: &Path, program: &Path, folder: &Path) -> Result<Left, Refusal> {
+        let company = Company {
+            home: self.home,
+            store: self.store,
+            pace: PACE,
+        };
+        let in_before = |why: String| Refusal::new(format!("the version before, {}: {why}", before.display()));
+        // The name that serves is a link, and the settings lie beside what it leads to.
+        let serves = before.canonicalize().map_err(|e| in_before(e.to_string()))?;
+        let copy = Copy::lay(&company, &serves, &tables(before), folder)?;
+        copy.turns(self.turns).map_err(|why| in_before(why.to_string()))?;
+        let left = Left {
+            copy,
+            program: program.to_owned(),
+            turns: self.turns,
+        };
+        match left.count()? {
+            0 => Err(in_before("its duties left no record".to_owned())),
+            _ => Ok(left),
+        }
+    }
+}
+
+/// What the daemon of a version left for the next.
+pub struct Left {
+    copy: Copy,
+    program: PathBuf,
+    turns: Duration,
+}
+
+impl Left {
+    /// The folder of its duties' records.
+    pub fn records(&self) -> PathBuf {
+        Records::of(&self.copy.home(), &self.copy.id).folder
+    }
+
+    fn count(&self) -> Result<usize, Refusal> {
+        let records = self.records();
+        let count = || Ok(fs::read_dir(&records)?.collect::<io::Result<Vec<_>>>()?.len());
+        count().map_err(|e: io::Error| Refusal::new(format!("{}: {e}", records.display())))
+    }
+
+    /// Has the daemon of the program under trial read them: how many there were. Refused where one doesn't read, with the
+    /// duty and the reason as the daemon's log names them; the folder then stays.
+    pub fn read(self) -> Result<usize, Refusal> {
+        let left = self.count()?;
+        self.copy.lay_program(&self.program, &tables(&self.program))?;
+        let unread = self.copy.turns(self.turns)?;
+        if !unread.is_empty() {
+            let unread: Vec<String> = unread.into_iter().collect();
+            return Err(Refusal::new(format!(
+                "what the version before wrote does not read:\n{}",
+                unread.join("\n")
+            )));
+        }
+        let folder = &self.copy.folder;
+        fs::remove_dir_all(folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+        Ok(left)
     }
 }
 
@@ -247,9 +339,9 @@ struct Copy {
 }
 
 impl Copy {
-    /// Lays the copy for `company` in `folder`: `program`, its settings and its tables, then the parts of the store that
+    /// Lays the copy for `company` in `folder`: `program`, its settings and `tables`, then the parts of the store that
     /// [`COPIED`] names, and the messages.
-    fn lay(company: &Company<'_>, program: &Path, folder: &Path) -> Result<Copy, Refusal> {
+    fn lay(company: &Company<'_>, program: &Path, tables: &Path, folder: &Path) -> Result<Copy, Refusal> {
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let unwound = Unwound::hold().map_err(at)?;
         fs::remove_dir_all(folder).if_there().map_err(at)?;
@@ -275,9 +367,7 @@ impl Copy {
             folder,
             unwound,
         };
-        copy.lay_program(program).map_err(at)?;
-        copy.commits(&copy.checkout(), "main", BUILT)?;
-        copy.git(&copy.checkout(), &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+        copy.lay_program(program, tables)?;
         copy.lay_store(company.store).map_err(at)?;
         if Roster::of(&ReadStore::folder(&store))?.full_hold().is_some() {
             copy.lift().map_err(at)?;
@@ -317,7 +407,17 @@ impl Copy {
         self.home().path().join(STORE)
     }
 
-    fn lay_program(&self, program: &Path) -> io::Result<()> {
+    /// Lays the checkout that holds `program`, its settings and `tables`, in place of one that stands.
+    fn lay_program(&self, program: &Path, tables: &Path) -> Result<(), Refusal> {
+        let checkout = self.checkout();
+        self.lay_files(program, tables)
+            .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))?;
+        self.commits(&checkout, "main", BUILT)?;
+        self.git(&checkout, &["update-ref", "refs/remotes/origin/main", "HEAD"])
+    }
+
+    fn lay_files(&self, program: &Path, tables: &Path) -> io::Result<()> {
+        fs::remove_dir_all(self.checkout()).if_there()?;
         let bin = self.checkout().join("bin");
         fs::create_dir_all(&bin)?;
         for file in [self.program(), self.member()] {
@@ -325,7 +425,6 @@ impl Copy {
             fs::copy(Settings::beside(program), Settings::beside(&file))?;
         }
         symlink(&self.git, bin.join("git"))?;
-        let tables = program.parent().and_then(Path::parent).unwrap_or(program).join(BUILT);
         tables.copy_into(&self.checkout().join(BUILT))
     }
 
@@ -406,16 +505,8 @@ impl Copy {
             .collect()
     }
 
-    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
-    /// what it said.
-    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
-        let log = self.state().join(MESSAGES).join(LOG);
-        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
-        // A company that sent no message yet has no log; the daemon starts one.
-        let before = fs::metadata(&log)
-            .if_there()
-            .map_err(unread)?
-            .map_or(0, |log| log.len());
+    /// Starts the daemon of the laid program over the copy.
+    fn daemon(&self) -> Result<Running<'_>, Refusal> {
         let words = self.sandboxed(&self.program());
         let mut daemon = Process::new(SANDBOX);
         daemon
@@ -426,7 +517,30 @@ impl Copy {
             .env_clear()
             .envs(self.env().0);
         let name = "co daemon --rehearse".to_owned();
-        let mut daemon = Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)?;
+        Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)
+    }
+
+    /// Lets the daemon of the laid program take the first turn of each duty, for `time` from when it serves: the records that
+    /// did not read, each by the line of its log that says so. Some come before it serves.
+    fn turns(&self, time: Duration) -> Result<BTreeSet<String>, Refusal> {
+        let mut daemon = self.daemon()?;
+        let before = daemon.until(&[SERVES])?;
+        let mut unread = daemon.says(time, StateError::unread)?;
+        unread.extend(before.into_iter().filter(|line| StateError::unread(line)));
+        Ok(unread)
+    }
+
+    /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
+    /// what it said.
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
+        let log = self.state().join(MESSAGES).join(LOG);
+        let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
+        // A company that sent no message yet has no log; the daemon starts one.
+        let before = fs::metadata(&log)
+            .if_there()
+            .map_err(unread)?
+            .map_or(0, |log| log.len());
+        let mut daemon = self.daemon()?;
         let served = self.serves(&mut daemon, pace);
         let (asked, restless) = served.map_err(|why| match daemon.has_ended() {
             true => Broken::Daemon(why),
@@ -469,7 +583,7 @@ impl Copy {
 
     /// Lets `daemon` serve for its time: the ask that nobody began, and what it took too much of at rest.
     fn serves(&self, daemon: &mut Running<'_>, pace: Pace) -> Result<(MessageId, Option<Fault>), Refusal> {
-        daemon.until(&["co daemon: serving on "])?;
+        daemon.until(&[SERVES])?;
         let asked = self.asked(daemon, pace.again)?;
         daemon.runs(pace.begins)?;
         let began = Worked::of(daemon)?;

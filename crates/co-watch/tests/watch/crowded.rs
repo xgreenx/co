@@ -420,6 +420,64 @@ fn a_newcomer_goes_behind_those_in_line() {
     assert_eq!(refused(&crowding, "oven"), None);
 }
 
+/// Breaks: take the place from whoever pushes after the call; keep it past its time; or keep the place in line of one that
+/// was not called.
+#[test]
+fn a_push_after_the_call_keeps_the_place_for_its_time() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused =
+        |crowding: &Crowding, branch, letter| crowding.judge.refused_at(None, &["c.rs"], "", tip(branch, letter));
+    for branch in ["oven", "door"] {
+        assert!(refused(&crowding, branch, "a").is_some());
+    }
+    crowding.has(vec![open(5, "a.rs")]);
+    assert!(crowding.told()[0].1.contains("`oven`"));
+
+    let pushed = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        head: Some("b".repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    crowding.judge.0.line.hear(&pushed("oven"));
+    assert!(refused(&crowding, "door", "a").is_some(), "the place is kept");
+    assert_eq!(refused(&crowding, "oven", "b"), None);
+
+    crowding.judge.0.line.hear(&pushed("door"));
+    assert_eq!(in_line(&crowding), Vec::<String>::new(), "it was not called");
+    crowding.desk.at("2026-12-17T10:20:00Z");
+    assert_eq!(crowding.told(), []);
+    assert_eq!(refused(&crowding, "sign", "a"), None, "its time is over");
+}
+
+/// Breaks: let the place go once its draft is open, which does not count yet; keep it for a draft past its time; or for a
+/// request that is ready, which counts itself.
+#[test]
+fn a_place_stays_with_its_change_until_the_draft_is_ready() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused = |crowding: &Crowding, own, branch| {
+        crowding
+            .judge
+            .refused_at(own, &["c.rs"], "", tip(branch, "a"))
+            .is_some()
+    };
+    assert!(refused(&crowding, None, "change-9") && refused(&crowding, None, "door"));
+    crowding.has(vec![open(5, "a.rs")]);
+    assert_eq!(crowding.told().len(), 1);
+    assert!(!refused(&crowding, None, "change-9"), "its draft opens");
+
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), draft]);
+    assert_eq!(crowding.told(), [], "the place is not free");
+    assert!(refused(&crowding, None, "door"));
+    assert!(!refused(&crowding, Some(URL), "change-9"), "it is made ready");
+
+    crowding.has(vec![open(9, "c.rs")]);
+    assert!(crowding.told()[0].1.contains("`door`"), "one place for one request");
+}
+
 /// Break: keep a row where its author has two that it may be.
 #[test]
 fn a_change_in_line_keeps_the_one_row_that_it_is_for() {

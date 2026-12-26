@@ -1,0 +1,1 @@
+- **`co update` names the file for which a service starts anew.** Beside "the settings … read changed" it says for each service which file no longer reads as it did, that a file's text could not be told, or that the service has no notes.

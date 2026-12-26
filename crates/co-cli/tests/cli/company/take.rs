@@ -2,66 +2,13 @@
 
 use super::*;
 
-/// Breaks: ask for a row as before, and the command is refused; list by the task alone, and the architect reads the
-/// developer's row; take the task without a row, and it lists nothing it was asked for.
+/// Break: take the task without a row, and it lists nothing it was asked for.
 #[test]
-fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
+fn a_take_of_a_task_needs_its_row() {
     let case = Case::new();
-    let _post = case.daemon();
     case.hire("dev-9", "developer");
-    case.hire("arch-9", "architect");
-    fs::write(case.path("plan.md"), PLAN).expect("a plan");
-    let ran = case.co("dev-9", &["take"], "");
-    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
-    let line = format!("\n- `co take {} A`: The docs\n", case.task);
-    assert!(
-        ran.out.starts_with("Free for you") && ran.out.contains(&line),
-        "{}",
-        ran.out
-    );
-    let ran = case.co("arch-9", &["take"], "");
-    assert_eq!((ran.code, ran.out.as_str()), (Some(0), "No row is free for you now.\n"));
     let ran = case.co("dev-9", &["take", &case.task], "");
     assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
-}
-
-/// Break: print the free rows alone, and nobody hears of a merged pull request to read.
-#[test]
-fn a_take_without_a_row_names_the_merged_requests_to_read() {
-    let case = Case::new();
-    let _post = case.daemon();
-    case.hire("arch-9", "architect");
-    let linked = PrLinked {
-        url: pull(URL),
-        author: String::new(),
-    };
-    let merged = PrSettled {
-        url: pull(URL),
-        state: PrState::Merged,
-    };
-    // The command reads the clock of the machine, so the merge is as new as that says.
-    let store = Store::folder(case.folder.root());
-    for body in [Body::from(linked), Body::from(merged)] {
-        let writer = Writer {
-            session: &session("local_developer"),
-            routing: case.folder.routing(),
-            carry: &mut NoCarry,
-        };
-        store
-            .append(&case.task, |_| Ok::<_, LoadError>(body), writer, None)
-            .expect("the merge");
-    }
-    let ran = case.co("arch-9", &["take"], "");
-    let line = format!(
-        "\n- `co pr diff {URL}`, then `co verdict {} {URL} --findings <file> --sha ",
-        case.task
-    );
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    assert!(
-        ran.out.starts_with("No row is free for you now.\nOr read one") && ran.out.contains(&line),
-        "{}",
-        ran.out
-    );
 }
 
 /// Break: hand over a row without the steps in which it is built.

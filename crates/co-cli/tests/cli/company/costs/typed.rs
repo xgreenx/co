@@ -96,16 +96,6 @@ const STAMPS_TWICE: Grows = grows(
     2,
     "breach: the time of each task's log is asked for twice in one command",
 );
-const STAMPS_THRICE: Grows = grows(
-    What::Looks,
-    3,
-    "breach: the time of each task's log is asked for three times in one command",
-);
-const STAMPS_FOUR_TIMES: Grows = grows(
-    What::Looks,
-    4,
-    "breach: the time of each task's log is asked for four times in one command",
-);
 const ASKED_OF_GITHUB: Grows = grows(
     What::Calls,
     0,
@@ -156,19 +146,17 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "assign --name team-lead $TASK team-lead local_team-lead").may(&[NAMED]),
     typed("manager", "unassign $TASK team-lead").may(&[NAMED]),
     typed("manager", "assign --name team-lead $TASK team-lead local_team-lead").may(&[NAMED]),
-    typed("developer", "next").may(&[PLANS, STAMPS]),
+    typed("developer", "next").may(&[LOGS, STAMPS]),
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
     typed("developer", "order $TASK").may(&[NAMED]),
-    typed("developer", "task show $TASK").may(&[LOGS, STAMPS_TWICE]),
+    typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
-    typed("developer", "pr link $TASK $PR").may(&[PLANS, STAMPS_TWICE]),
+    typed("developer", "pr link $TASK $PR").may(&[NAMED]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
-    typed("developer", "take $TASK Bar")
-        .may(&[PLANS, STAMPS_FOUR_TIMES])
-        .then(&[PLANS, STAMPS_THRICE]),
+    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
@@ -246,9 +234,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "commands"),
     typed("developer", "settings acts ."),
     typed("developer", "github"),
-    typed("developer", "take T-0003 Bar")
-        .may(&[PLANS, STAMPS_FOUR_TIMES])
-        .then(&[PLANS, STAMPS_THRICE]),
+    typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
     typed(
         "developer",
         "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
@@ -269,6 +255,18 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg unread", &["msg.inbox"]),
     asks("developer", "msg list word", &["msg.find"]),
     asks("developer", "msg prompt", &["msg.prompt"]),
+    asks("developer", "msg taken M-0001", &["msg.taken"]),
+    asks(
+        "developer",
+        "msg send local_manager --notice --body-file -",
+        &["msg.send"],
+    ),
+    asks(
+        "developer",
+        "msg send local_manager --re M-0001 --body-file -",
+        &["queue.resolve"],
+    ),
+    asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),

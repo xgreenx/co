@@ -88,7 +88,7 @@ fn own_at(home: &Path) -> OwnChecks {
             store: Arc::new(ReadStore::folder("/nowhere")),
             labels: Box::new(|| Ok(None)),
         },
-        costs: Box::new(OwnCosts),
+        costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
         github: Arc::new(FakeGitHub::default()),
     }
 }
@@ -543,13 +543,13 @@ fn a_row_names_one_check_with_all_its_figures() {
         ("docker_tests = { closed_for = \"24h\" }", "removes"),
         ("docker_tests = { removes = true }", "closed_for"),
         (
-            &format!("daemon_cost = {{ mb = 250, percent = 3 }}\n{disk}"),
+            &format!("daemon_cost = {{ mb = 250, thousand_commands = \"25s\" }}\n{disk}"),
             "exactly one",
         ),
-        ("daemon_cost = { mb = 250 }", "percent"),
+        ("daemon_cost = { mb = 250 }", "thousand_commands"),
         ("daemon_cost = { percent = 3 }", "mb"),
         ("daemon_cost = { mb = 0, percent = 3 }", "0 MB"),
-        ("daemon_cost = { mb = 250, percent = -1 }", "-1 %"),
+        ("daemon_cost = { mb = 250, thousand_commands = \"0s\" }", "over 0"),
         ("daemon_cost = { mb = 250, percent = 3, gb = 1 }", "gb"),
         (
             &format!("role_pin = {{ branch = \"main\", mend = \"m\" }}\n{disk}"),

@@ -26,7 +26,7 @@ use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::Tries;
+use co_cli::cmd::update::trial::{Passed, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -155,11 +155,16 @@ exec git "$@"
 
 /// The program of a release: like the one [`CARGO`] writes, it answers what an update asks of it.
 const RELEASED: &str = r#"#!/bin/sh
+if [ "$*" = "settings lay ." ]; then
+  ! grep -qs '^# lays' build/version.toml || { echo new > build/laid.txt; echo build/laid.txt; }
+  exit
+fi
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
 "#;
 
 /// A program like [`RELEASED`], of another version.
 const WRONG: &str = r#"#!/bin/sh
+[ "$*" != "settings lay ." ] || exit 0
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built of another version" ;; esac
 "#;
 
@@ -1957,7 +1962,8 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
-/// Break: mark every job once any noted setting changed, and a new limit starts the page anew.
+/// Breaks: mark every job once any noted setting changed, and a new limit starts the page anew; or leave out the file that
+/// did it.
 #[test]
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
@@ -1980,6 +1986,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
         "{}",
         ran.out
     );
+    let limits = checkout.root.join("build/limits.toml");
+    let why = format!("{} read {} as it no longer is\n", Job::Daemon, limits.display());
+    assert!(ran.out.contains(&why), "{}", ran.out);
 }
 
 /// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
@@ -2152,6 +2161,55 @@ fn a_job_that_read_a_file_twice_restarts_when_either_text_is_gone() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
+}
+
+/// The daemon checks a commit's settings in a folder that it lays for that and takes away again. Break: note what a job
+/// reads outside its checkout.
+#[test]
+fn settings_read_in_a_folder_that_went_away_restart_nothing() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let laid = TempDir::new().expect("a folder");
+    let limits = laid.path().join("build").join("limits.toml");
+    let mut noted = Noted::new(checkout.bin.join(Job::Daemon.notes()));
+    noted
+        .note(
+            Source::Disk,
+            &checkout.root.join("build").join("none.toml"),
+            Found::Missing,
+        )
+        .expect("the daemon's notes");
+    noted
+        .note(Source::Disk, &limits, Found::text("one"))
+        .expect("the daemon's notes");
+    drop(laid);
+
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+}
+
+/// A build names its checkout by its own folder and `..`. Breaks: compare the two paths as they are written; or note what
+/// another folder's build reads.
+#[test]
+fn a_job_notes_what_its_own_build_reads_and_no_other() {
+    let (checkout, other) = (TempDir::new().expect("a folder"), TempDir::new().expect("a folder"));
+    let [build, laid] = [&checkout, &other].map(|folder| {
+        let build = folder.path().join("build");
+        fs::create_dir(&build).expect("build");
+        fs::write(build.join("limits.toml"), "one = 1\n").expect("a setting");
+        Build::at(build)
+    });
+    fs::create_dir(checkout.path().join("bin")).expect("bin");
+
+    Job::Page.begin(&build);
+    for build in [&build, &laid] {
+        build.text("limits.toml").expect("the setting");
+    }
+
+    let noted = Noted::of(&checkout.path().join("bin").join(Job::Page.notes())).expect("the notes");
+    let read: Vec<&PathBuf> = noted.disk.keys().collect();
+    assert_eq!(read, [&checkout.path().join("build").join("limits.toml")]);
 }
 
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
@@ -4075,11 +4133,11 @@ impl Versions {
 
 impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(()),
+            false => Ok(Passed::Read(3)),
         }
     }
 }
@@ -4162,6 +4220,36 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
     let opened = versions.go("0.3.0").expect("a request");
 
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
+/// A version that lays another text brings it in its own request, which then changes more than the pin. Breaks: lay
+/// nothing; leave the text out of the request; hand it to the daemon as one that merges by itself.
+#[test]
+fn a_version_brings_the_texts_that_it_lays() {
+    let mut versions = Versions::open("# lays another text\n");
+    versions.by_itself = true;
+
+    let End::Opened(opened) = versions.end() else {
+        panic!("no request");
+    };
+
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    let changed = versions.origin.run(&["diff", "--name-only", "main", "co-0.3.0"]);
+    assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
+    assert_eq!(opened.laid, ["build/laid.txt"]);
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(
+        body.contains("`build/laid.txt` is the text that this version lays"),
+        "{body}"
+    );
+    // A draft that no call of the daemon offered yet is told of with the same texts.
+    versions.drafts = true;
+    assert_eq!(versions.end(), End::Opened(opened));
+    let refused = versions.merges(&head).expect_err("more than the pin").to_string();
+    assert!(
+        refused.ends_with("changes build/laid.txt, which is no part of the pin"),
+        "{refused}"
+    );
 }
 
 /// Another program of the company fetches main at the same push, so git gives the ref up. Break: end at a fetch that

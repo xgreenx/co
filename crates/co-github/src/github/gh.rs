@@ -41,7 +41,7 @@ use crate::github::rest::{
     self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
     Repository, Review, Runs, Side, Standing, Written,
 };
-use crate::github::touched::{Touched, TouchedRaw};
+use crate::github::touched::{COMMITS, CommitsAt, Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
 use crate::mains::MainRow;
 
@@ -279,7 +279,15 @@ impl GitHub for Gh {
             what: format!("who touched {pr}"),
             answer: "no such pull request".to_owned(),
         };
-        read.ok_or_else(unshown)?.whole(pr)
+        let mut read = read.ok_or_else(unshown)?;
+        while let Some(after) = read.next() {
+            let page: CommitsAt = self
+                .api
+                .holder()
+                .graphql(COMMITS, &[("id", &read.id), ("after", after)])?;
+            read.add(page, pr)?;
+        }
+        read.whole(pr)
     }
 
     fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {

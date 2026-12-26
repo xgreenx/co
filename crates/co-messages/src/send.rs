@@ -115,7 +115,7 @@ impl Answer<SendRoute> for Sending {
     /// same text to the same address within [`RESENT`](crate::messages::RESENT), unanswered, is the earlier message:
     /// nothing is written, and its recipients are rung again.
     fn answer(&self, asking: &Asking, ask: Outgoing) -> Result<SentTo, Refusal> {
-        self.send(asking, ask, None).map(|logged| logged.sent)
+        self.send(asking, ask, None, None).map(|logged| logged.sent)
     }
 }
 
@@ -169,6 +169,7 @@ impl Sending {
         asking: &Asking,
         ask: Outgoing,
         mut resolves: Option<Resolves>,
+        reach: Option<Reach>,
     ) -> Result<Logged, Refusal> {
         self.check(&ask.text)?;
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
@@ -183,7 +184,10 @@ impl Sending {
         Reach::reads(&ask.address)?;
         let at: At = self.clock.now().into();
         let set = self.settings.now();
-        let reach = self.staff.reach()?;
+        let reach = match reach {
+            Some(reach) => reach,
+            None => self.staff.reach()?,
+        };
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
         let (address, to) = match answers {

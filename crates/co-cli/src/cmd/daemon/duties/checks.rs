@@ -28,7 +28,7 @@ impl Starting<'_> {
                 Env::current(),
                 OwnChecks {
                     tests,
-                    costs: Box::new(OwnCosts),
+                    costs: Box::new(OwnCosts::of(&daemon.home)),
                     github: daemon.github(),
                 },
             );

@@ -31,7 +31,7 @@ use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::placeline::{Finished, PlaceLine, Places, Tip};
 use crate::prs::Hears;
-use crate::stages;
+use crate::stages::Author;
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(10 * 60);
@@ -176,16 +176,11 @@ impl<'l> Look<'l> {
     /// The open row of `member`, who works in `repo`, that has no request yet; none where there are several. `plan` reads
     /// the rows of a task.
     fn row(&self, member: &str, repo: &Repo, plan: impl Fn(&str) -> Vec<Row>) -> Option<Subtask> {
+        let author = Author { name: member, repo };
         let mut rows = Vec::new();
         for task in self.index.open() {
-            let own = |row: &Row| {
-                task.take_of(row).is_some_and(|take| {
-                    let there = take.repos.is_empty() || take.repos.iter().any(|one| one == repo.as_str());
-                    take.name == member && there
-                }) && stages::requests(task, row.id()).next().is_none()
-            };
             if task.row_takes.values().any(|take| take.name == member) {
-                let open = plan(&task.id).into_iter().filter(own);
+                let open = plan(&task.id).into_iter().filter(|row| author.may_send(task, row));
                 rows.extend(open.map(|row| (task, row)));
             }
         }
@@ -361,7 +356,10 @@ impl<G: GitHub> Crowd<G> {
         };
         Ok(match refused {
             None => {
-                self.line.leave(&ask.repo, &tip.branch);
+                match ask.own {
+                    Some(_) => self.line.leave(&ask.repo, &tip.branch),
+                    None => self.line.drafts_by(&ask.repo, &tip.branch, now),
+                }
                 None
             }
             Some((text, false, _)) => Some(format!(
