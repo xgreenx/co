@@ -53,9 +53,10 @@ impl Sends<'_> {
     /// Runs `what`, added at `since`, over there and gives its exit code. `waits` stands while it waits for a place.
     pub(crate) fn run(&self, what: &What, since: At, waits: &Path, log: &mut impl Write) -> Result<i32, Stays> {
         let (machine, job) = self.job(what, since, None)?;
+        let runner = &*self.runner;
         let git = Git {
             clone: &what.clone,
-            runner: &*self.runner,
+            runner,
         };
         let objects = Objects::of(&git)?;
         // Its difference where one from the commit that the machine has may go, else all files.
@@ -67,7 +68,7 @@ impl Sends<'_> {
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
-            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, &*self.runner));
+            let unbuilt = both.spawn(|| job.unbuilt(&what.clone, runner));
             let code = machine.run(&job, files, waits, log)?;
             let told = match unbuilt.join() {
                 Ok(Ok(files)) if files.is_empty() => return Ok(code),
