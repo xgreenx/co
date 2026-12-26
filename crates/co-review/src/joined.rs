@@ -1,7 +1,7 @@
-//! What joining spares: the pieces that went into another's pull request, with the reviews and the runs of CI that each
+//! What joining spares: the pieces that went into a pull request after its link, with the reviews and the runs of CI that each
 //! would have had in a request of its own.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ use co_store::task::Task;
 pub struct Spared {
     /// The requests that took a piece in.
     pub requests: usize,
-    /// The pieces they took in: each row of a request beyond its first.
+    /// The pieces they took in: each row of a request but its first and those that its link brought with that one.
     pub pieces: usize,
     /// The reviews that these did not have: for each piece as many as the request that took it in has, but none for a
     /// piece that others had reviewed in an earlier request.
@@ -38,7 +38,7 @@ impl Joined {
                 .iter()
                 .filter(|(pr, _)| !Joined::ended(task, pr, PrState::Closed))
             {
-                let pieces: Vec<_> = rows.iter().skip(1).filter(|(_, at)| *at >= since).collect();
+                let pieces: Vec<_> = rows.joined().filter(|(_, at)| *at >= since).collect();
                 if pieces.is_empty() {
                     continue;
                 }
@@ -76,28 +76,53 @@ impl Joined {
     }
 }
 
-/// The rows that each request of a task is for, the first one first, each with when the log named it.
-struct Carried<'t>(BTreeMap<&'t PullRequestRef, Vec<(&'t str, At)>>);
+/// The rows of a request.
+#[derive(Default)]
+struct Rows<'t> {
+    /// Those that it is for.
+    now: Vec<&'t str>,
+    /// Each that it ever was for, by when the log first named it, where it was joined to it; none where the request began
+    /// with it.
+    since: BTreeMap<&'t str, Option<At>>,
+}
+
+impl<'t> Rows<'t> {
+    /// Those that were joined to it, and when.
+    fn joined(&self) -> impl Iterator<Item = (&'t str, At)> {
+        self.now.iter().filter_map(|row| Some((*row, (*self.since.get(row)?)?)))
+    }
+}
+
+/// The rows of each request of a task.
+struct Carried<'t>(BTreeMap<&'t PullRequestRef, Rows<'t>>);
 
 impl<'t> Carried<'t> {
     fn of(task: &'t Task) -> Carried<'t> {
-        let mut carried = BTreeMap::<_, Vec<(&str, At)>>::new();
+        let mut carried = BTreeMap::<_, Rows<'_>>::new();
+        // The request that a member links, until they record anything but its rows.
+        let mut links = HashMap::new();
         for event in &task.events {
+            let by = event.session.as_str();
+            let link = links.remove(by);
             match &event.body {
+                Body::PrLinked(linked) => {
+                    links.insert(by, &linked.url);
+                }
                 Body::PrRow(named) => {
-                    let all: Vec<&str> = named.beside.iter().chain([&named.row]).map(String::as_str).collect();
                     let rows = carried.entry(&named.url).or_default();
-                    rows.retain(|(row, _)| all.contains(row));
-                    let had: BTreeSet<&str> = rows.iter().map(|(row, _)| *row).collect();
-                    rows.extend(
-                        all.into_iter()
-                            .filter(|row| !had.contains(row))
-                            .map(|row| (row, event.at)),
-                    );
+                    let links_it = link == Some(&named.url);
+                    if links_it {
+                        links.insert(by, &named.url);
+                    }
+                    let begins = links_it || rows.since.is_empty();
+                    rows.now = named.beside.iter().chain([&named.row]).map(String::as_str).collect();
+                    for row in &rows.now {
+                        rows.since.entry(row).or_insert((!begins).then_some(event.at));
+                    }
                 }
                 Body::PrRowLeft(left) => {
                     let rows = carried.entry(&left.url).or_default();
-                    rows.retain(|(row, _)| *row != left.row);
+                    rows.now.retain(|row| *row != left.row);
                 }
                 _ => {}
             }
@@ -108,9 +133,8 @@ impl<'t> Carried<'t> {
     /// Whether others had reviewed `row` in another request of its repository than `into`, one that did not merge, before it
     /// went into that `at` this moment.
     fn was_reviewed(&self, task: &Task, into: &PullRequestRef, row: &str, at: At) -> bool {
-        let had = |rows: &[(&str, At)]| rows.iter().any(|(one, _)| *one == row);
         let mut own = self.0.iter().filter(|(pr, rows)| {
-            **pr != into && pr.repo == into.repo && had(rows) && !Joined::ended(task, pr, PrState::Merged)
+            **pr != into && pr.repo == into.repo && rows.now.contains(&row) && !Joined::ended(task, pr, PrState::Merged)
         });
         own.any(|(pr, _)| Joined::reviewers(task, pr).any(|given| given <= at))
     }

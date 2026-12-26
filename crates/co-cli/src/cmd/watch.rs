@@ -37,8 +37,8 @@ pub enum WatchArgs {
     Next,
     /// What co itself costs: its daemon by part and its commands by name, in the last full hour, the dearest first, and
     /// what costs clearly more than in the version before. Then what joining pull requests spared in the last seven days, a
-    /// line for each repository: every piece that went into another's request counts as one that would have had the same
-    /// reviews and one run of ci in a request of its own.
+    /// line for each repository: every piece that went into a request after its link counts as one that would have had the
+    /// same reviews and one run of ci in a request of its own.
     Costs,
     /// What the co daemon asked of GitHub in the last hour: each login's calls by the part that made them and by route,
     /// beside what GitHub says is used of its limits.

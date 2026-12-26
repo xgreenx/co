@@ -10,10 +10,12 @@ use crate::fixture::{Desk, Outcome, approve};
 
 const JOINED: &str = pr!(21);
 const MERGED: &str = pr!(22);
+const LINKED: &str = pr!(23);
 
 /// B had an earlier request, which merged, and C one that others reviewed before it was joined. Breaks, each in turn: count
 /// a request's first row; count a row that left; spare the reviews of C; let the merged request keep B from sparing any;
-/// count the author's own review; count C's request once more as one that carries; or count what was joined before `since`.
+/// count the author's own review; count C's request once more as one that carries; count a row that came with the link, or
+/// one of them that left and came back; or count what was joined before `since`.
 #[test]
 fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Outcome {
     let desk = Desk::open()?;
@@ -37,6 +39,14 @@ fn a_joined_piece_spares_the_reviews_and_the_run_of_a_request_of_its_own() -> Ou
         desk.write_as("developer", of(URL, rows))?;
     }
     desk.write_as("developer", ends(JOINED, PrState::Closed))?;
+    desk.write_as("developer", linked(LINKED))?;
+    for rows in [&["X"][..], &["X", "Y"]] {
+        desk.write_as("developer", of(LINKED, rows))?;
+    }
+    desk.write_as("developer", approve(LINKED, "developer", &[]))?;
+    for rows in [&["X"][..], &["X", "Y"]] {
+        desk.write_as("developer", of(LINKED, rows))?;
+    }
     let left = PrRowLeft {
         url: pull(URL),
         row: "D".to_owned(),
