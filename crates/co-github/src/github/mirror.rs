@@ -13,7 +13,7 @@ use co_sys::OwnFolder as _;
 use crate::act::TakenBack;
 use crate::github::Result;
 use crate::github::actions::Landed;
-use crate::github::ancestry::{Ancestry, Fork};
+use crate::github::ancestry::{Ancestry, Fork, Holds};
 use crate::github::copied::DIFF;
 use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
@@ -306,13 +306,34 @@ impl Mirror<'_> {
         self.weighed()
     }
 
-    /// What `head` changes since it left `base`; none where it lacks one of them.
-    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
-        if !self.made() {
+    /// Whether it is made, and holds all its objects itself.
+    fn whole(&self) -> Result<bool> {
+        if self.made() && self.path.join("objects/info/alternates").exists() {
+            return Err(self.unmade(&io::Error::other("it borrows from another repository")));
+        }
+        Ok(self.made())
+    }
+
+    /// Whether the history of `newer` holds `older`; none where it lacks one of them.
+    pub fn holds(&self, newer: &Sha, older: &Sha) -> Result<Option<bool>> {
+        if !self.whole()? {
             return Ok(None);
         }
-        if self.path.join("objects/info/alternates").exists() {
-            return Err(self.unmade(&io::Error::other("it borrows from another repository")));
+        let held = Ancestry::holds(self, newer.as_str(), older.as_str()).map_err(|source| GitHubError::Run {
+            command: format!("git merge-base --is-ancestor {older} {newer}"),
+            source,
+        })?;
+        Ok(match held {
+            Holds::Yes => Some(true),
+            Holds::No => Some(false),
+            Holds::NotHere => None,
+        })
+    }
+
+    /// What `head` changes since it left `base`; none where it lacks one of them.
+    pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        if !self.whole()? {
+            return Ok(None);
         }
         let failed = |command: String| move |source| GitHubError::Run { command, source };
         let odd = |answer: &str| GitHubError::Shape {

@@ -182,6 +182,44 @@ fn a_copy_fetches_what_it_lacks_and_nothing_else() {
     assert!(borrowed.to_string().contains("borrows"), "{borrowed}");
 }
 
+/// Whether the base holds the one that an approve was given on. A no counts nothing, and a commit that comes later is
+/// fetched for it.
+///
+/// Breaks: ask GitHub for it again in each look; or take the copy's word where a merge is judged.
+#[test]
+fn a_look_asks_the_copy_whether_the_base_holds_a_commit_and_a_merge_asks_github() {
+    let shelf = Shelf::open();
+    let at = shelf.origin();
+    shelf.write("README.md", "one\n");
+    let tip = shelf.commit("start");
+    shelf.write("README.md", "two\n");
+    let moved = shelf.commit("main moved");
+    at.run(&["checkout", "-q", "-b", "feature", tip.as_str()]);
+    shelf.write("a.txt", "one\n");
+    let head = shelf.commit("the change");
+    let mut github = FakeGitHub::cloned(&at);
+    github.add(URL, head.as_str(), &["a.txt"]);
+    github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
+    // GitHub says of both the contrary, which tells whose answer it is.
+    let of = |base: &Sha| (REPO.to_owned(), base.to_string(), moved.to_string());
+    github.lacks.insert(of(&tip));
+    github.holds.insert(of(&head));
+    let cache = TempDir::new().expect("a folder");
+    let look = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+    for (known, by_copy) in [(look.clone(), true), (look.for_merges(), false)] {
+        let mut carry = Carry::new(&github, known, Carry::monotonic());
+        for (base, held) in [(&tip, true), (&head, false)] {
+            let approve = Verdict {
+                sha: Some(head.clone()),
+                base_sha: Some(base.clone()),
+                ..verdict_of("reviewer", Decision::Approve)
+            };
+            let on_base = carry.on_base(&pull(URL), &approve).expect("an answer");
+            assert_eq!(on_base, held == by_copy, "{base}, by the copy: {by_copy}");
+        }
+    }
+}
+
 /// An approve on a request of more files than GitHub lists counts at the merge of the base after it, and at none that
 /// changes a line of it. Break: compare by GitHub, whose list is cut short, and its reviewer reads all of it again.
 #[test]
