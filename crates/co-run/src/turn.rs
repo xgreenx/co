@@ -597,15 +597,25 @@ impl Turn {
             })
             .or_else(|| env::var_os("PATH"))
             .unwrap_or_default();
+        let folder = command.get_current_dir().map(Path::to_path_buf);
         // It holds the build lock as its standard input.
         drop(command);
         let mut child = match started {
             Ok(child) => child,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let path = path.to_string_lossy();
-                return End::Unstarted(format!(
-                    "`{program}` is not on the daemon's PATH, {path}"
-                ));
+                return End::Unstarted(match folder {
+                    Some(folder) if !folder.is_dir() => {
+                        format!(
+                            "the folder it runs in, {}, is not there",
+                            folder.display()
+                        )
+                    }
+                    _ if program.contains('/') => format!("`{program}` is not there"),
+                    _ => format!(
+                        "`{program}` is not on the daemon's PATH, {}",
+                        path.to_string_lossy()
+                    ),
+                });
             }
             Err(error) => {
                 return End::Unstarted(format!("`{program}` did not start: {error}"))

@@ -295,6 +295,16 @@ impl Room {
             .unwrap_or_default()
             .room)
     }
+
+    /// `[room]` of `checks.toml` in `build`; the defaults, said on `told`, where the file does not read. The file may be
+    /// written for the version that is about to serve.
+    pub fn for_update(build: &Build, told: &mut dyn io::Write) -> Room {
+        Room::in_build(build).unwrap_or_else(|unread| {
+            // An update goes on without its words too.
+            writeln!(told, "the free disk asked for is the default: {unread}").ok();
+            Room::default()
+        })
+    }
 }
 
 /// The duty over the company's checks.

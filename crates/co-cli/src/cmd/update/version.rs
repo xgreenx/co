@@ -423,7 +423,8 @@ impl CliCommand for VersionArgs {
                 env,
                 tell: &tell,
                 page: &tell,
-                min_free: Room::in_build(ctx.company.build())?.update(),
+                min_free: Room::for_update(ctx.company.build(), &mut io::stderr())
+                    .update(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

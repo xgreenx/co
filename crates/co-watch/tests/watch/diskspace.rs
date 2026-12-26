@@ -16,6 +16,7 @@ use std::{
 };
 
 use co_core::{
+    Build,
     MANAGER,
     TEAM_LEAD,
 };
@@ -308,4 +309,29 @@ fn marks_that_do_not_fall_are_refused() {
         );
     }
     assert!(toml::from_str::<Room>("marks = [10, 5, 2, 1]").is_err());
+}
+
+/// Break: refuse an update for a file that the version about to serve reads, or take its default without a word.
+#[test]
+fn an_update_goes_on_by_the_defaults_where_the_checks_do_not_read() {
+    let work = Work::new();
+    let build = Build::at(work.0.path());
+    let file = work.0.path().join("checks.toml");
+    for (text, bytes, said) in [
+        ("[room]\nupdate_gb = 7\n", 7 * GB, None),
+        (
+            "[room]\nupdate_gb = 7\nof_tomorrow = 1\n",
+            2 * GB,
+            Some("of_tomorrow"),
+        ),
+        ("[[check]]\nname = 7\n", 2 * GB, Some("name")),
+    ] {
+        fs::write(&file, text).expect("the checks");
+        let mut told = Vec::new();
+        let room = Room::for_update(&build, &mut told);
+        let told = String::from_utf8(told).expect("its words");
+        assert_eq!(room.update(), bytes, "{text}");
+        assert_eq!(told.is_empty(), said.is_none(), "{told}");
+        assert!(told.contains(said.unwrap_or_default()), "{told}");
+    }
 }

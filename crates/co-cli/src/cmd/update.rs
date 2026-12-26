@@ -272,7 +272,7 @@ impl CliCommand for UpdateArgs {
             env: ctx.company.env(),
             tell: &tell,
             page: &tell,
-            min_free: Room::in_build(ctx.company.build())?.update(),
+            min_free: Room::for_update(ctx.company.build(), &mut io::stderr()).update(),
         };
         Ok(match update.run(ctx.out, &mut io::stderr()) {
             Ok(()) => ExitCode::SUCCESS,
