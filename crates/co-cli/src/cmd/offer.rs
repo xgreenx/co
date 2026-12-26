@@ -237,16 +237,18 @@ impl LiveOffers {
             }
             Ok(takers) => takers,
         };
-        // Whoever let the row go is named first, while they can go on with it. One who had it and did not let it go lost
-        // it to a lead, who meant it for somebody else.
-        let left = one.task.row_lefts.get(one.row.id()).map(|left| left.name.as_str());
-        let lost = one.had.filter(|had| left != Some(*had));
+        // Whoever let the row go is named first, while they can go on with it. It is no offer for one who gave it back,
+        // nor for one who had it and did not let it go: that one lost it to a lead, who meant it for somebody else.
+        let left = one.task.row_lefts.get(one.row.id());
+        let (back, left): (Vec<_>, Vec<_>) = left.into_iter().partition(|left| left.back.is_some());
+        let [back, left] = [back, left].map(|one| one.first().map(|left| left.name.as_str()));
+        let lost = one.had.filter(|had| left != Some(*had)).or(back);
         let others: Vec<&Member> = takers
             .iter()
             .filter(|member| Some(member.name.as_str()) != lost)
             .collect();
         if let ([], Some(lost)) = (&others[..], lost) {
-            return Offer::Nobody(Some(format!("Only {lost} could, from whom it was taken.")));
+            return Offer::Nobody(Some(format!("Only {lost} could, who had it last.")));
         }
         let mut hearers: Vec<&Member> = others.into_iter().filter(|member| round.hears(member, one)).collect();
         hearers.sort_by_key(|member| {

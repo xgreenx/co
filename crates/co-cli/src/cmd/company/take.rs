@@ -209,11 +209,14 @@ impl BeforeCode<'_> {
             known,
             changes,
             because,
+            back,
+            handed_on,
             ..
         } = left;
-        match because {
-            Some(why) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
-            None => writeln!(f, "{} let it go:", left.name)?,
+        match (because, back) {
+            (Some(why), _) => writeln!(f, "{} had it and {why}. What `co` knows of the work:", left.name)?,
+            (None, Some(back)) => writeln!(f, "{} gave it back: {back}", left.name)?,
+            (None, None) => writeln!(f, "{} let it go:", left.name)?,
         }
         let parts = [
             ("Done", done),
@@ -227,6 +230,9 @@ impl BeforeCode<'_> {
         }
         if let Some(PushRef { repo, branch }) = &left.branch {
             writeln!(f, "  Branch: {branch} of {repo}")?;
+        }
+        for (request, name) in handed_on {
+            writeln!(f, "  {name} was named to go on with {request}.")?;
         }
         for waits in &left.waits {
             let id = waits

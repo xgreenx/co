@@ -127,10 +127,11 @@ impl fmt::Display for AtRest {
             writeln!(
                 f,
                 "{task} {}, which you took, has no open request, no run and nothing it waits for: {}. Go on with it, or \
-                 say what holds it: send that as an ask, or let the row go with `co leave {task}/{} \"<question>\"`.",
+                 say what holds it: send that as an ask, or let the row go with `co leave {task}/{id} \"<question>\"`. If \
+                 you can't get to it, give it back: `co leave {task}/{id} --back \"<why>\"`.",
                 row.id(),
                 label.name,
-                row.id()
+                id = row.id()
             )?;
         }
         f.write_str("If neither fits, or a command of yours still works on it, end your turn: it ends then.")

@@ -318,6 +318,12 @@ pub struct Left {
     /// Why `co` gave the row back, its member's name before it; none where the member let go of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub because: Option<String>,
+    /// Why its member gave the row back as it is; none for one that waits for an answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub back: Option<String>,
+    /// That member's open requests for the row, each with the name of the member who goes on with it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub handed_on: BTreeMap<PullRequestRef, String>,
 }
 
 /// The task's leads heard that a member has no row to start after these.

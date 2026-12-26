@@ -404,6 +404,12 @@ impl<'r> Board<'r> {
         Some((&*open.task, &*open.rows))
     }
 
+    /// Whether `member` gave `one` back as the last who let it go.
+    pub(crate) fn gave_back(&self, one: &FreeRow, member: &Member) -> bool {
+        let open = self.tasks.iter().find(|open| open.task.id == one.task);
+        open.is_some_and(|open| open.task.gave_back(one.row.id(), &member.name))
+    }
+
     /// The take that wrote the owner cell of `one`; none where the plan names its owner itself.
     pub(crate) fn take(&self, one: &FreeRow) -> Option<&Take> {
         let open = self.tasks.iter().find(|open| open.task.id == one.task)?;

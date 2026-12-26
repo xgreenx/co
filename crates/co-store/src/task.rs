@@ -800,6 +800,12 @@ impl Task {
         links.map(|(pr, by)| (pr, by.as_str()))
     }
 
+    /// Whether the member `name` gave `row` back as the last who let it go.
+    pub fn gave_back(&self, row: &str, name: &str) -> bool {
+        let left = self.row_lefts.get(row);
+        left.is_some_and(|left| left.back.is_some() && left.name == name)
+    }
+
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
         !self.open()

@@ -2,6 +2,7 @@
 //! rows and what GitHub tells: how each row stands after each act, who is offered it and what whoever ended one starts
 //! next, with nobody typing a state.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -569,6 +570,8 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         known: "unknown".to_owned(),
         changes: "nothing".to_owned(),
         because: Some("dev-3 left the staff".to_owned()),
+        back: None,
+        handed_on: BTreeMap::new(),
     };
     let id: TaskId = task.parse().expect("an id");
     let taken = case

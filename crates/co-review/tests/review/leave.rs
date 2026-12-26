@@ -6,15 +6,17 @@ use std::fs;
 use std::path::Path;
 
 use co_core::{
-    Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PushRef, QuestionId, System, TakeSaid, TaskId,
+    Body, Left, PrLinked, PrRow, PrRowLeft, PrSettled, PrState, PullRequestRef, PushRef, QuestionId, System, TakeSaid,
+    TaskId,
 };
 use co_fixtures::pr;
 use co_fixtures::store::git;
 use co_fixtures::tasks::pull;
-use co_review::company::Took;
+use co_review::company::{CompanyError, Took};
 use co_review::leave::{HowFar, Leaving};
 use co_review::pr_row::RowOfPr;
 use co_review::wanted::Wanted;
+use co_store::Row;
 use co_store::raised::{Answer, Stands};
 use co_store::roster::Change;
 use co_store::roster::Roster;
@@ -81,6 +83,8 @@ fn a_row_let_go_reads_free_again_and_keeps_its_summary() -> Outcome {
         known: "the store locks".to_owned(),
         changes: "yes: one file; no: a file a task".to_owned(),
         because: None,
+        back: None,
+        handed_on: BTreeMap::new(),
     };
     assert_eq!(task.row_lefts.get("A"), Some(&left));
     let last = task.events.last().map(|event| &event.body);
@@ -106,6 +110,8 @@ fn a_row_is_given_back_only_from_the_take_that_was_read() -> Outcome {
         known: String::new(),
         changes: String::new(),
         because: Some("is off".to_owned()),
+        back: None,
+        handed_on: BTreeMap::new(),
     };
     let refused = desk.co("watcher").take_back(desk.id(), None, left.clone()).refused();
     assert_eq!(
@@ -509,5 +515,53 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
     let words = Answer::Words("yes".to_owned());
     desk.questions.1.replace(vec![("Q-0099".parse::<QuestionId>()?, words)]);
     desk.co("dev-9").take(desk.id(), "A")?;
+    Ok(())
+}
+
+/// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; take a name
+/// that is no other member's, or one for no request.
+#[test]
+fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
+    let desk = desk()?;
+    let back = |goes_on: Option<&str>| Leaving::back("The door comes first.".to_owned(), goes_on.map(str::to_owned));
+    let give = |goes_on| -> Outcome<Result<(Task, Row), CompanyError>> {
+        Ok(desk.co("dev-9").leave(desk.id(), "A", back(goes_on)?))
+    };
+    assert!(Leaving::back(" ".to_owned(), None).is_err(), "no reason");
+    let none = give(Some("dev-10"))?.refused();
+    assert!(none.contains("no open request of yours is for row A"), "{none}");
+    let (task, row) = give(None)??;
+    assert_eq!(row.owner, "free (developer)");
+    let kept = |task: &Task| -> Outcome<(Option<String>, BTreeMap<PullRequestRef, String>)> {
+        let left = task.row_lefts.get("A").ok_or("no let-go")?;
+        Ok((left.back.clone(), left.handed_on.clone()))
+    };
+    let why = Some("The door comes first.".to_owned());
+    assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
+
+    desk.co("dev-9").take(desk.id(), "A")?;
+    let url = pull(pr!(31));
+    let link = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", link)?;
+    let named = PrRow {
+        url: url.clone(),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    desk.write_to(&desk.task, "dev-9", named)?;
+    let open = give(None)?.refused();
+    assert!(
+        open.contains(&format!("your request {url} for row A is open")),
+        "{open}"
+    );
+    let own = give(Some("dev-9"))?.refused();
+    assert!(own.contains("another member than you"), "{own}");
+    let stranger = give(Some("dev-99"))?.refused();
+    assert!(stranger.contains("dev-99 is no member of the staff"), "{stranger}");
+    let (task, _) = give(Some("dev-10"))??;
+    assert_eq!(kept(&task)?, (why, BTreeMap::from([(url, "dev-10".to_owned())])));
     Ok(())
 }

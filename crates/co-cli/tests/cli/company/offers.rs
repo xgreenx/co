@@ -234,6 +234,30 @@ fn a_row_an_unassign_gives_back_is_offered_to_all_but_the_member_it_removed() {
     );
 }
 
+/// Break: name whoever gave the row back first, as one who waits for an answer is.
+#[test]
+fn a_row_given_back_is_offered_at_once_to_all_but_its_member() {
+    let case = Case::new();
+    case.daemon();
+    case.hire("dev-new", "developer");
+    case.hire("dev-ring", "developer");
+    case.plan(&format!(
+        "{POINTED}| C. ring | free (developer) | `build/co/cli.py` | 5 | open |\n"
+    ));
+    let ran = case.co("dev-new", &["take", &case.task, "C"], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let mut offers = case.offers();
+    let row = format!("{}/C", case.task);
+    let ran = case.co("dev-new", &["leave", &row, "--back", "Another row comes first."], "");
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let plan = case.file("plan.md");
+    let freed = plan.lines().find(|line| line.starts_with("| C.")).expect("the row");
+    assert_eq!(
+        offers.next(),
+        [("dev-ring".to_owned(), case.offer("C", freed, &["dev-ring"]))]
+    );
+}
+
 /// Break: wait for a taker to come to rest, and no lead learns that only the member who lost the row could take it.
 #[test]
 fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
@@ -250,7 +274,7 @@ fn a_row_only_the_removed_member_could_take_is_said_to_the_lead() {
     let ran = case.co("manager", &["unassign", &case.task, "dev-new"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let text = format!(
-        "{} row `C` is free, and no member can take it: send it to one.\nOnly dev-new could, from whom it was taken.",
+        "{} row `C` is free, and no member can take it: send it to one.\nOnly dev-new could, who had it last.",
         case.task
     );
     assert_eq!(offers.next(), [("manager".to_owned(), text)]);
