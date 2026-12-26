@@ -4413,8 +4413,8 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
     // The first look for a newer version reads this, and stops at it.
     assert!(Command::new("mkfifo").arg(&known).status().expect("mkfifo").success());
 
+    let (ends, ended) = mpsc::channel();
     thread::scope(|scope| {
-        let (ends, ended) = mpsc::channel();
         scope.spawn(|| ends.send(versions.go("next").map_err(|e| e.to_string())));
         // A pipe that nobody reads yet does not open so.
         let mut pipe = OpenOptions::new();
