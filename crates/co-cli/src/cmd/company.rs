@@ -6,6 +6,7 @@ mod handed;
 
 mod apart;
 mod assign;
+pub mod design;
 mod diff;
 mod finish;
 mod first;
@@ -124,6 +125,7 @@ use co_watch::event::ApprovedRoute;
 
 pub use apart::ApartArgs;
 pub use assign::AssignArgs;
+pub use design::DesignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
 pub use first::FirstArgs;
@@ -225,6 +227,7 @@ handed! {
 handed! {
     /// A PR of a task.
     pub enum PrArgs {
+        Design(DesignArgs),
         Diff(DiffArgs),
         #[command(visible_alias = "check")]
         State(StateArgs),
