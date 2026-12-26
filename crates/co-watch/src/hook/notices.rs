@@ -551,11 +551,6 @@ impl<G: GitHub> Teller<G> {
             }
         };
         let (read, unread) = read.apart();
-        if !unread.is_empty() {
-            // The others are heard now; hearing one again changes nothing.
-            tracing::warn!(%unread, "co watch.github: some PRs waited on or linked were not read");
-            self.behind = true;
-        }
         for pr in prs.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let settled = read.get(&pr);
             if settled.is_some_and(|settled| settled.state != PrState::Open) {
@@ -563,6 +558,11 @@ impl<G: GitHub> Teller<G> {
             } else if listed.contains(&pr) && self.approved(&pr).is_err() {
                 self.kept.push_back(Item::Pr(pr, News::Review));
             }
+        }
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co watch.github: some PRs waited on or linked were not read");
+            // Only now: each one heard above would begin this look anew. Hearing one again at the next changes nothing.
+            self.behind = true;
         }
     }
 

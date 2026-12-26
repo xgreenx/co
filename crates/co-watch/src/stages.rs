@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, TaskId, Whole as _};
-use co_github::{Answers, Checks, GitHub};
+use co_github::{Checks, GitHub};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
 use co_messages::members::KeptStaff;
@@ -276,12 +276,7 @@ impl<G: GitHub + Send + Sync + 'static> StageReads<G> {
         if due.is_empty() {
             return Ok(());
         }
-        // One that was not read stays failed, as one without an answer does.
-        let (settled, unread) = Answers::past_limit(self.github.settlements(&due), &due)?.apart();
-        if !unread.is_empty() {
-            tracing::warn!(%unread, "co_watch::stages: whether the program holds them is not known");
-        }
-        for (pr, settlement) in settled {
+        for (pr, settlement) in self.github.settlements(&due)?.whole()? {
             let Some(commit) = settlement.commit else {
                 continue;
             };

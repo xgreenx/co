@@ -1,6 +1,6 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirEntry};
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -18,7 +18,7 @@ use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::answers::Answers;
+use crate::github::answers::{Answers, Unread};
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
 use crate::github::connection::Connections;
@@ -300,9 +300,21 @@ impl GitHub for Gh {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
-        let (read, unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
+        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = self.api.holder().refused_runs(&failed)?;
+        let refused = match self.api.holder().refused_runs(&failed) {
+            Ok(refused) => refused,
+            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
+            Err(error) => {
+                let told = read.extract_if(.., |_, raw| ChecksRaw::failed_runs(raw).next().is_some());
+                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
+                if read.is_empty() {
+                    return Err(error);
+                }
+                unread.extend(Unread::all(&red, error));
+                HashSet::new()
+            }
+        };
         let now = SystemClock.now().into();
         Ok(Answers::new(read, unread).map(|pr, raw| {
             let mut ci = Ci::of(raw, &refused, now)?;

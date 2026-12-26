@@ -521,15 +521,20 @@ fn a_paused_account_keeps_its_own_ask_and_holds_up_no_other() {
     let elsewhere = "https://github.com/elsewhere/shop/pull/10";
     asks.another_at("developer", elsewhere);
     asks.moves_on();
-    let mut github = at(NEXT, PrState::Open);
-    github.add(elsewhere, HEAD, &[]);
-    let head = Head {
-        sha: commit_id(HEAD),
-        ..github.head_states[URL].clone()
+    let telling = |paused: Option<&str>| {
+        let mut github = at(NEXT, PrState::Open);
+        github.add(elsewhere, HEAD, &[]);
+        let head = Head {
+            sha: commit_id(HEAD),
+            ..github.head_states[URL].clone()
+        };
+        github.head_states.insert(elsewhere.into(), head);
+        github.paused.extend(paused.map(str::to_owned));
+        Arc::new(github)
     };
-    github.head_states.insert(elsewhere.into(), head);
-    github.paused.insert("ada".to_owned());
-    asks.reads(Arc::new(github));
+    asks.reads(telling(Some("ada")));
+    // Whose turn each request is was read before the limit was used up.
+    asks.duty.carry = asks.desk.carry(&telling(None));
     assert_eq!(asks.asked(), [(LEAD.to_owned(), elsewhere.to_owned())]);
     assert_eq!(asks.open(LEAD).0, 2, "the ask of the request not read stands");
     asks.github(NEXT, PrState::Open);

@@ -316,3 +316,32 @@ fn a_read_of_which_nothing_was_told_fails() {
     let error = read.expect_err("no account was read");
     assert!(error.to_string().contains(LIMITED), "{error}");
 }
+
+/// Why a check failed is asked after the checks themselves. Break: fail the read of every request where the limit is used
+/// up between the two.
+#[test]
+fn checks_without_a_failed_run_are_told_though_the_limit_is_used_up_after_them() {
+    let told = |state: &str, runs: &str| {
+        format!(
+            r#"{{"pullRequest": {{"title": "t", "headRefName": "b", "baseRefName": "main", "isCrossRepository": false,
+                "author": null, "isDraft": false, "head": {{"nodes": [{{"commit": {{
+                "oid": "cccccccccccccccccccccccccccccccccccccccc",
+                "statusCheckRollup": {{"state": "{state}", "contexts": {{"nodes": [{runs}]}}}}}}}}]}}}}}}"#
+        )
+    };
+    let failed = r#"{"__typename": "CheckRun", "id": "run-1", "name": "Tests", "conclusion": "FAILURE"}"#;
+    let script = ScriptedGh::new(&[
+        batch(&[told("SUCCESS", ""), told("FAILURE", failed)]),
+        Answer::failed(LIMITED),
+    ]);
+    let both = prs(&[URL, OTHER]);
+    let (read, unread) = script
+        .gh()
+        .reading_with(Installed)
+        .checks(&both)
+        .expect("a part")
+        .apart();
+    assert_eq!(script.calls().len(), 2);
+    assert_eq!(read.into_keys().collect::<Vec<_>>(), both[..1]);
+    assert_eq!(unread.prs().collect::<Vec<_>>(), [&both[1]]);
+}
