@@ -8,7 +8,7 @@ use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, LONGEST_TEXT, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
-use co_github::{Answers, FileDiff, GitHubError, RequiredChecks, Unread};
+use co_github::{Answers, FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::files::{Attached, Described, FileKind, Picked};
 use co_messages::messages::record::What;
