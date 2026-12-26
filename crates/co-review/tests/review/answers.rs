@@ -2,6 +2,7 @@
 //! and what an approve and a merge wait for.
 
 use std::{
+    cell::Cell,
     path::Path,
     sync::atomic::Ordering,
 };
@@ -317,6 +318,8 @@ pub(crate) struct Case {
     pub(crate) head: Sha,
     /// What the lints say of the head.
     pub(crate) linted: Option<Linted>,
+    /// How often a verdict asked for that.
+    pub(crate) looks: Cell<usize>,
     suite: Suite,
 }
 
@@ -332,6 +335,7 @@ impl Case {
             nine: subject(URL),
             head: commit_id(HEAD),
             linted: None,
+            looks: Cell::default(),
             suite,
         };
         case.push(HEAD, ONE);
@@ -571,10 +575,11 @@ impl Case {
             clone: None,
             taken: None,
         };
-        let weighed =
-            self.desk
-                .co(key)
-                .weigh(&self.github, &judgment, self.linted.as_ref())?;
+        let looks = || {
+            self.looks.update(|looks| looks + 1);
+            self.linted.clone()
+        };
+        let weighed = self.desk.co(key).weigh(&self.github, &judgment, looks)?;
         if weighed.refused.is_none() && !weighed.judged.is_empty() {
             self.desk.co(key).verdict(&Judgment {
                 judged: &weighed.judged,
