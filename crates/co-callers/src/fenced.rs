@@ -44,6 +44,9 @@ pub enum FencedError {
     /// There is no fence.
     #[error(transparent)]
     Fence(#[from] FenceError),
+    /// The way from the checkout to the workspace leaves it.
+    #[error("its path passes a link")]
+    Linked,
     /// A file or folder did not read, write or go.
     #[error("{}: {source}", path.display())]
     Io {
@@ -187,9 +190,17 @@ impl Fencing<'_> {
     /// Its fence. What the project says of cargo and of the compiler leaves the checkout first: the version that it names
     /// is read as text.
     pub(crate) fn stand(self, runner: &dyn CommandRunner) -> Result<Fenced, FencedError> {
+        let real = |path: &Path| path.canonicalize().map_err(io_at(path));
+        let (folder, code) = (real(self.folder)?, real(self.code)?);
+        // Git keeps a folder `A` beside a link `a`. A disk that takes both for one name has the link in the folder's place,
+        // and what is taken away below would go elsewhere.
+        let workspace = code.join(self.workspace);
+        if !real(&workspace).is_ok_and(|real| real == workspace) {
+            return Err(FencedError::Linked);
+        }
         let mut named = None;
         for above in Path::new(self.workspace).ancestors() {
-            let above = self.code.join(above);
+            let above = code.join(above);
             for file in ["rust-toolchain.toml", "rust-toolchain"] {
                 let file = above.join(file);
                 named = named.or_else(|| Channel::of(&file.text()?));
@@ -199,8 +210,6 @@ impl Fencing<'_> {
             settings.leave().map_err(io_at(&settings))?;
         }
         let toolchain = Toolchain::of(named.as_ref(), self.folder, runner)?;
-        let real = |path: &Path| path.canonicalize().map_err(io_at(path));
-        let (folder, code) = (real(self.folder)?, real(self.code)?);
         let store = folder.join("store");
         for made in self.built.iter().chain([&store]) {
             fs::create_dir_all(made).map_err(io_at(made))?;

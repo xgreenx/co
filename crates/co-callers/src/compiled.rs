@@ -261,6 +261,11 @@ impl Build<'_> {
                 Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
                     so_far.compiled.unread.insert(folder, refused.first_error());
                 }
+                Err(CompileError::Fenced(linked @ FencedError::Linked))
+                    if !so_far.done.is_empty() =>
+                {
+                    so_far.compiled.unread.insert(folder, linked.to_string());
+                }
                 other => other?,
             }
         }
