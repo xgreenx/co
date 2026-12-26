@@ -135,6 +135,11 @@ impl MacCode {
         Ok(code)
     }
 
+    /// The files that hold it.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     /// Where the module `name` of `file` lies, without the end of a file's name.
     fn below(file: &str, name: &str) -> String {
         let path = Path::new(file);
