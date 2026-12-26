@@ -804,6 +804,46 @@ fn a_credential_in_the_company_s_env_is_a_fault() -> Outcome {
     Ok(())
 }
 
+/// `[room]` of `checks.toml` is asked with the file: marks that fall pass, marks that rise are a fault. Break: read
+/// `checks.toml` past `[room]`, or take its marks as they come.
+#[test]
+fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
+    let checkout = Checkout::open()?;
+    let file = checkout.0.path().join("build/checks.toml");
+    fs::write(
+        &file,
+        "[room]\nupdate_gb = 43\nmarks_gb = [54, 48, 40, 20]\n",
+    )?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    fs::write(&file, "[room]\nmarks_gb = [20, 40, 48, 54]\n")?;
+    let faults = checkout.faults()?;
+    assert!(
+        matches!(faults.as_slice(), [fault] if fault.contains("checks.toml") && fault.contains("falls from mark to mark")),
+        "{faults:#?}"
+    );
+    Ok(())
+}
+
+/// The models of `[claude]` are asked: a known one passes, an unknown one is told and no fault, since a new model may serve
+/// before co knows its price. Breaks: take any name without a word; or hold the settings back for a new model.
+#[test]
+fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
+    let known = "program = \"claude\"\nmodels = { wake = \"claude-sonnet-5-6\" }";
+    let checkout =
+        Checkout::open()?.turned("build/company.toml", "program = \"claude\"", known)?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let unknown = "program = \"claude\"\nmodels = { judge = \"claude-opus-9\" }";
+    let checkout = Checkout::open()?.turned(
+        "build/company.toml",
+        "program = \"claude\"",
+        unknown,
+    )?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let told = "build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model whose price co does not know";
+    assert!(checkout.said()?.contains(told), "{}", checkout.said()?);
+    Ok(())
+}
+
 /// A hook of the company's own beside the printed ones is no fault. Break: hold each hook against the printed ones.
 #[test]
 fn a_hook_of_the_company_s_own_is_told_and_no_fault() -> Outcome {

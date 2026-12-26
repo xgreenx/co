@@ -438,7 +438,7 @@ impl Told<'_> {
     fn entries(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let entries = self.reaches.entries(self.stricter);
         for one in entries.of.iter().take(self.most) {
-            writeln!(f, "{} `{}`", one.entry.kind.name(), one.entry.name)?;
+            writeln!(f, "{} `{}`", one.entry.kind, one.entry.name)?;
             let mut before: Vec<&Step> = Vec::new();
             for Trace { to, way } in &one.traces {
                 let steps: Vec<&Step> = way.through.iter().rev().collect();
@@ -525,7 +525,7 @@ impl Told<'_> {
             let leads = way
                 .as_ref()
                 .map_or("no entry point known".to_owned(), |way| {
-                    format!("{} `{}`", way.entry.kind.name(), way.entry.name)
+                    format!("{} `{}`", way.entry.kind, way.entry.name)
                 });
             writeln!(f, "  - {}, {}{unsure}: {leads}", step.name, step.at)?;
         }
@@ -586,7 +586,7 @@ impl Told<'_> {
                 )?;
             }
             let mut entry = "  ".repeat(way.through.len() + 1);
-            write!(entry, "= {} `{}`", way.entry.kind.name(), way.entry.name)?;
+            write!(entry, "= {} `{}`", way.entry.kind, way.entry.name)?;
             if !way.tested {
                 entry += ", no test starts there";
             }

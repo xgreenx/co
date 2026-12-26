@@ -452,6 +452,15 @@ impl Duty for RunEnds {
         let behind = short.filter(|seen| seen.entry.started.is_none()).count();
         let slow = self.slow(&open, told, now);
         let server = RunEnds::slow_server(open.iter().chain(&over), told);
+        // A session that a task names and the staff never hired, such as the first one of a new company, hears at its
+        // session, which no name of the staff stands for.
+        let directory = self.staff.members()?.directory;
+        let session = |owner: &str| {
+            let mut named = directory.names.iter();
+            named
+                .find(|(session, name)| *session == owner || *name == owner)
+                .map(|(session, _)| session.clone())
+        };
         let mut tells: Vec<Tell> = self.staff.read(|_, roster| {
             let began = begun.iter().filter(|(id, _)| !told.begun.contains(id)).map(
                 |(_, (entry, started))| {
@@ -478,15 +487,19 @@ impl Duty for RunEnds {
                 };
                 Some((owner, self.told(seen)?, wake))
             });
-            let mut texts: BTreeMap<&String, (Vec<String>, Wake)> = BTreeMap::new();
-            for (owner, text, wake) in began
-                .chain(hangs)
-                .chain(slow)
-                .chain(over)
-                .filter(|(owner, ..)| roster.member(owner).is_some())
-            {
+            let mut texts: BTreeMap<String, (Vec<String>, Wake)> = BTreeMap::new();
+            let addressed = began.chain(hangs).chain(slow).chain(over).filter_map(
+                |(owner, text, wake)| {
+                    let address = match roster.member(owner) {
+                        Some(_) => owner.clone(),
+                        None => session(owner)?,
+                    };
+                    Some((address, text, wake))
+                },
+            );
+            for (address, text, wake) in addressed {
                 let (told, wakes) =
-                    texts.entry(owner).or_insert((Vec::new(), Wake::Ride));
+                    texts.entry(address).or_insert((Vec::new(), Wake::Ride));
                 told.push(text);
                 if wake == Wake::Now {
                     *wakes = Wake::Now;

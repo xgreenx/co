@@ -2047,3 +2047,38 @@ fn a_lost_last_number_gives_no_number_twice() {
         assert_eq!(machine.ended(next), State::Ended(End::Passed));
     }
 }
+
+/// Break: end with the system's words alone, which name no program and no PATH.
+#[test]
+fn a_program_that_is_not_on_the_path_is_named_where_its_run_ends() {
+    let machine = Machine::new();
+    let id = machine.add(machine.what(&["a-program-nobody-has", "test"]));
+    let State::Ended(End::Unstarted(why)) = machine.ended(id) else {
+        panic!("not run");
+    };
+    assert!(
+        why.starts_with("`a-program-nobody-has` is not on the daemon's PATH, "),
+        "{why}"
+    );
+    assert!(why.contains("/usr/bin"), "{why}");
+}
+
+/// Break: tell every start that finds nothing as a program missing from the PATH.
+#[test]
+fn a_program_given_by_its_path_and_a_folder_that_is_gone_are_named_as_such() {
+    let machine = Machine::new();
+    let why = |what| {
+        let id = machine.add(what);
+        match machine.ended(id) {
+            State::Ended(End::Unstarted(why)) => why,
+            other => panic!("{other:?}"),
+        }
+    };
+    let by_path = why(machine.what(&["/nowhere/oven", "test"]));
+    assert_eq!(by_path, "`/nowhere/oven` is not there");
+    let mut gone = machine.what(&["true"]);
+    gone.folder = "gone".into();
+    let gone = why(gone);
+    assert!(gone.starts_with("the folder it runs in, "), "{gone}");
+    assert!(gone.ends_with("/gone, is not there"), "{gone}");
+}

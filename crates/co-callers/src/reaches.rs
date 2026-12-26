@@ -264,10 +264,10 @@ pub enum Kind {
     Public,
 }
 
-impl Kind {
-    /// What a reader calls it.
-    pub fn name(self) -> &'static str {
-        match self {
+/// As a sentence names it, before the entry point's name.
+impl fmt::Display for Kind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Kind::Command => "command",
             Kind::Hook => "hook",
             Kind::Duty => "duty",
@@ -278,7 +278,7 @@ impl Kind {
             Kind::Handler => "handler",
             Kind::Export => "exported function",
             Kind::Public => "public function",
-        }
+        })
     }
 }
 
@@ -306,6 +306,7 @@ pub struct Place {
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.file, self.line)
+        // A path may hold a line break: it stays on the line of its place.
+        write!(f, "{}:{}", self.file.escape_debug(), self.line)
     }
 }
