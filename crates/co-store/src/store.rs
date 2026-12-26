@@ -81,6 +81,7 @@ use crate::{
     task::Task,
 };
 
+pub use guard::REPAIR;
 pub use handed::{
     Hand,
     Handed,

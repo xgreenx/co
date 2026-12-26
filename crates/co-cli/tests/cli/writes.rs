@@ -73,7 +73,7 @@ struct Applier {
 }
 
 impl Way for Applier {
-    fn hand(&self, handed: &Handed) -> Result<Option<Hand>, StoreError> {
+    fn hand(&self, handed: &Handed) -> Result<Hand, StoreError> {
         let ask = to_raw_value(handed).expect("an ask");
         let answer = match self.writes.handle(&CALLER, WriteRoute::NAME, &ask) {
             Reply::Answer(answer) => {
@@ -82,7 +82,7 @@ impl Way for Applier {
             Reply::Refused(why) => panic!("{why}"),
         };
         *self.answered.lock().expect("the answer") = Some(answer);
-        Ok(Some(Hand::Kept))
+        Ok(Hand::Kept)
     }
 }
 
@@ -133,7 +133,7 @@ impl Seat {
     }
 }
 
-/// Breaks: go by the line's own word on who writes; or refuse a caller of no session, whose command then writes nothing.
+/// Breaks: go by the line's own word on who writes; or apply the write of a caller that is no member.
 #[test]
 fn a_write_is_applied_for_the_member_that_the_kernel_names() {
     let folder = TaskFolder::open();
@@ -146,7 +146,7 @@ fn a_write_is_applied_for_the_member_that_the_kernel_names() {
         "{posing:?}"
     );
     let nobody = Seat(None).gripes(&folder, "local_a");
-    assert!(matches!(nobody, Applied::Nobody(_)), "{nobody:?}");
+    assert!(matches!(nobody, Applied::Refused(_)), "{nobody:?}");
     let lines = folder.store().read_log("gripes").expect("the log");
     assert_eq!(lines.lines().count(), 1);
 }

@@ -34,11 +34,13 @@ use co_messages::{
     queue::Item,
 };
 use co_store::store::{
+    REPAIR,
     ReadStore,
     Store,
 };
 use std::{
     cell::OnceCell,
+    ffi::OsStr,
     marker::PhantomData,
     path::PathBuf,
     sync::Arc,
@@ -236,8 +238,8 @@ impl Company<'_> {
         Ok(self.stores.reader.get_or_init(|| store))
     }
 
-    /// The company's store, writable, its folder made when it is missing, starting `co publish` after each write
-    /// that leaves commits unpublished.
+    /// The company's store, writable, its folder made when it is missing. The daemon applies each write; a new store's
+    /// first one, which comes before its daemon, and those of a repair land here, and start `co publish`.
     fn writer(&self) -> Result<&Arc<Store>, Refusal> {
         if let Some(store) = self.stores.writer.get() {
             return Ok(store);
@@ -257,12 +259,9 @@ impl Company<'_> {
             ),
         };
         store.start()?;
-        // The company's daemon applies its commands' writes; it starts again by itself, so nobody waits for it here.
-        let store = match own.then(|| self.socket()).transpose()? {
-            Some(socket) => {
-                store.handing(ToDaemon(socket.clone().restarting_within(Duration::ZERO)))
-            }
-            None => store,
+        let store = match own && !store.is_new()? && !self.repairs()? {
+            true => store.handing(ToDaemon(self.socket()?.clone())),
+            false => store,
         };
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {
@@ -271,6 +270,24 @@ impl Company<'_> {
         };
         let store = Arc::new(store.with_clock(Shared(Arc::clone(&self.clock))));
         Ok(self.stores.writer.get_or_init(|| store))
+    }
+
+    /// Whether the command writes past the daemon: a repair that [`REPAIR`] gives the reason of.
+    fn repairs(&self) -> Result<bool, Refusal> {
+        if self
+            .env()
+            .0
+            .get(OsStr::new(REPAIR))
+            .is_none_or(|why| why.is_empty())
+        {
+            return Ok(false);
+        }
+        if !self.is_lead_or_terminal()? {
+            return Err(Refusal::new(format!(
+                "{REPAIR}: a team lead or the manager repairs the task store"
+            )));
+        }
+        Ok(true)
     }
 
     /// The main checkout, whose store this build may open.
