@@ -320,7 +320,7 @@ struct Told {
     commits: Vec<Sha>,
 }
 
-/// GitHub's answer about two commits, which stays as it is.
+/// The answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
 /// Each such answer by its repository, base and head, the least recently used one leaving first.
@@ -652,7 +652,7 @@ impl<'a> Carry<'a> {
                             %pr,
                             %sha,
                             %error,
-                            "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
+                            "co_github::Carry::chain: the answer shows no merge, so no earlier head's verdict counts at \
                              this commit"
                         );
                     }
@@ -686,7 +686,7 @@ impl<'a> Carry<'a> {
         })
     }
 
-    /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
+    /// `held` of the base `verdict` was given on, which looks at `bases`; no where the answer does not show it.
     fn shown(
         &mut self,
         pr: &PullRequestRef,
@@ -812,7 +812,7 @@ impl<'a> Carry<'a> {
                             %sha,
                             %given,
                             %error,
-                            "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                            "co_github::Carry::kept: the answer does not show the PR's lines, so the verdict given at \
                              another commit does not count at this one"
                         );
                     }
@@ -871,7 +871,7 @@ impl<'a> Carry<'a> {
     }
 
     /// What `pr` changes otherwise at `sha` than where `verdict` was given; none for a verdict with no recorded base
-    /// tip, or where GitHub's answer does not show it.
+    /// tip, or where the answer does not show it.
     pub fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(None);
@@ -897,7 +897,7 @@ impl<'a> Carry<'a> {
                             %sha,
                             %given,
                             %error,
-                            "co_github::Carry::step: GitHub's answer does not show what changed since a verdict, so its \
+                            "co_github::Carry::step: the answer does not show what changed since a verdict, so its \
                              reviewer reads the request again"
                         );
                     }
