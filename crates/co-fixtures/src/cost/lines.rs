@@ -324,11 +324,6 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
-        of: "drill",
-        first: &[],
-        again: &[],
-    },
-    Line {
         of: "github-calls",
         first: &[],
         again: &[],

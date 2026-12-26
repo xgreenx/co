@@ -27,7 +27,6 @@ pub mod deadline;
 pub mod deploys;
 pub mod diskspace;
 pub mod dockerkeep;
-pub mod drillwatch;
 pub mod duty;
 pub mod event;
 pub mod githubcalls;

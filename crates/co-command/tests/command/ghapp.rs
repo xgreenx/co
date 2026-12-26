@@ -3,7 +3,7 @@
 //! with an RSA key that `openssl genrsa` writes into the test's own temporary folder; the App's real key is never
 //! read.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs::{self, DirBuilder, File};
@@ -654,6 +654,27 @@ fn a_token_the_cache_no_longer_holds_is_minted_again() {
     assert_eq!(minted, vec![token(2); 2]);
 }
 
+thread_local! {
+    /// The programs this test started that have ended.
+    static ENDED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Break: start git for each question to the cache, of which a daemon asks several a second.
+#[test]
+fn a_kept_token_is_read_and_dropped_without_a_program() {
+    System::tell_ended(|_| ENDED.set(ENDED.get() + 1));
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let minted = key.minted(&github, REPO).expect("a token");
+    let programs = ENDED.get();
+    assert!(programs > 0, "the mint starts openssl, and git to keep the token");
+    let app = key.app(&github);
+    assert_eq!(app.cache.get(REPO), Some(minted.clone()));
+    app.cache.forget(REPO, &minted);
+    assert_eq!(app.cache.get(REPO), None);
+    assert_eq!(ENDED.get(), programs);
+}
+
 /// TestKept.test_a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays
 #[test]
 fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
@@ -832,7 +853,7 @@ fn a_cache_that_never_answers_costs_a_mint_and_says_so_without_the_token() {
             .collect::<Vec<String>>()
     });
     assert_eq!(minted, vec![token(1), token(2)]);
-    assert!(warned.contains("gh-app: the token is not kept"), "{warned}");
+    assert!(warned.contains("gh-app: the token cache does not answer"), "{warned}");
     assert!(!warned.contains("ghs_"), "{warned}");
     drop(silent);
 }
