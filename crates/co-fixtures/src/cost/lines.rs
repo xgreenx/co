@@ -208,14 +208,7 @@ const LINES: &[Line] = &[
             },
             STAMP,
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            STAMP,
-        ],
+        again: &[STAMP],
     },
     Line {
         of: "published",
@@ -231,18 +224,11 @@ const LINES: &[Line] = &[
                 why: "breach: a turn asks twice for the time of each task's log",
             },
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
-        ],
+        again: &[Grows {
+            what: What::Looks,
+            each: 2,
+            why: "breach: a turn asks twice for the time of each task's log",
+        }],
     },
     Line {
         of: "runs-over",
@@ -258,18 +244,11 @@ const LINES: &[Line] = &[
                 why: "breach: a turn asks twice for the time of each task's log",
             },
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
-        ],
+        again: &[Grows {
+            what: What::Looks,
+            each: 2,
+            why: "breach: a turn asks twice for the time of each task's log",
+        }],
     },
     Line {
         of: "still-needed",
@@ -281,14 +260,7 @@ const LINES: &[Line] = &[
             },
             STAMP,
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            STAMP,
-        ],
+        again: &[STAMP],
     },
     Line {
         of: "resolved",
@@ -304,14 +276,7 @@ const LINES: &[Line] = &[
                 why: "breach: a turn asks twice for the time of each task's log",
             },
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            STAMP,
-        ],
+        again: &[STAMP],
     },
     Line {
         of: "rowfree",
@@ -327,18 +292,11 @@ const LINES: &[Line] = &[
                 why: "breach: a turn asks twice for the time of each task's log",
             },
         ],
-        again: &[
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
-        ],
+        again: &[Grows {
+            what: What::Looks,
+            each: 2,
+            why: "breach: a turn asks twice for the time of each task's log",
+        }],
     },
     Line {
         of: "gripes",
@@ -368,11 +326,56 @@ const LINES: &[Line] = &[
     Line {
         of: "left-approvals",
         first: &[LOG, STAMP],
-        again: &[],
+        again: &[STAMP],
     },
     Line {
         of: "weekly",
         first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "closed places",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "disk-space",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "drill",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "github-calls",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "lost-page-entries",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "own-login",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "passed-keys",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "runs",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "starts",
+        first: &[],
         again: &[],
     },
 ];
@@ -380,7 +383,6 @@ const LINES: &[Line] = &[
 /// The duties without a line: one that gets its line leaves, and none comes in.
 const UNMEASURED: &[&str] = &[
     "alerts",
-    "closed places",
     "company-checks",
     "conflicts",
     "costs",
@@ -388,23 +390,15 @@ const UNMEASURED: &[&str] = &[
     "daily",
     "dayreader",
     "deploys",
-    "disk-space",
-    "drill",
-    "github-calls",
     "left-free",
     "locked sessions",
-    "lost-page-entries",
     "note-sources",
     "offers",
     "old-rehearsals",
-    "own-login",
-    "passed-keys",
     "power",
-    "runs",
     "safeguards",
     "selfmerge",
     "slow-builds",
-    "starts",
     "stuck",
     "toolless",
     "train",

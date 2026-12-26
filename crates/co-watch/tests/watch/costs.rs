@@ -487,7 +487,7 @@ impl Company {
         fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n").unwrap();
         fs::write(
             build.join("roles.toml"),
-            "[role.developer]\nbrief = \"x\"\nevery = \"1d\"\n",
+            "[role.developer]\nbrief = \"x\"\nevery = \"tuesday 06:45\"\n",
         )
         .unwrap();
         let store = self.desk.store.reading();

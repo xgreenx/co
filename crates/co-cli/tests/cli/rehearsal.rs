@@ -227,8 +227,8 @@ fn the_duties_run_over_the_copy_and_start_no_gh() {
 /// Names the test's daemon child that logs what each turn asked for.
 const COSTS: &str = "rehearsal::a_start_reads_no_plan_more_often_than_its_line_says";
 
-/// What the first turns of all duties of a daemon over `size` tasks ask for together.
-fn first_turns(size: usize) -> Cost {
+/// What the first turn of each duty of a daemon over `size` tasks asks for, by the duty's name.
+fn first_turns(size: usize) -> BTreeMap<String, Used> {
     let lab = Lab::open();
     let tasks = TaskFolder::open();
     let manager = session("local_manager");
@@ -269,12 +269,37 @@ fn first_turns(size: usize) -> Cost {
         turned.len(),
         "the daemon ended before each duty had its turn"
     );
-    let used = turned.into_values().fold(Used::default(), |all, one| all + one);
+    let named = turned
+        .into_iter()
+        .map(|(duty, used)| (duty.trim_matches('"').to_owned(), used));
+    named.collect()
+}
+
+/// Its cost, which counts no call: a rehearsal asks GitHub for nothing.
+fn cost(used: Used) -> Cost {
     Cost {
         calls: BTreeMap::new(),
         used,
     }
 }
+
+/// What `turns` ask for together.
+fn together(turns: &BTreeMap<String, Used>) -> Cost {
+    cost(turns.values().fold(Used::default(), |all, one| all + *one))
+}
+
+/// The duties that work on no task: what else they look at is the machine, the settings or a list of their own.
+const APART: [&str; 9] = [
+    "closed places",
+    "disk-space",
+    "drill",
+    "github-calls",
+    "lost-page-entries",
+    "own-login",
+    "passed-keys",
+    "runs",
+    "starts",
+];
 
 /// The counts of a turn as its line in the log gives them, from the programs' number on.
 fn used(counts: &str) -> Used {
@@ -294,7 +319,7 @@ fn used(counts: &str) -> Used {
     }
 }
 
-/// Break: have a duty read each task's plan once more in its first turn.
+/// Breaks: have a duty read each task's plan once more in its first turn; or one of [`APART`] read the tasks.
 #[test]
 fn a_start_reads_no_plan_more_often_than_its_line_says() {
     if let (Some(build), Some(home), Some(tasks)) = (env::var_os(BUILD), env::var_os(HOME), env::var_os(TASKS)) {
@@ -313,5 +338,8 @@ fn a_start_reads_no_plan_more_often_than_its_line_says() {
         let runs = [FEW, MANY].map(|size| scope.spawn(move || first_turns(size)));
         runs.map(|run| run.join().expect("a daemon's first turns"))
     });
-    Line::of("start").holds_first(&few, &many);
+    Line::of("start").holds_first(&together(&few), &together(&many));
+    for duty in APART {
+        Line::of(duty).holds_first(&cost(few[duty]), &cost(many[duty]));
+    }
 }
