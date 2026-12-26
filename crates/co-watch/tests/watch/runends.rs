@@ -812,8 +812,16 @@ fn a_run_that_switched_guards_off_tells_how_many_no_test_missed() {
         ..Case::what(ADA, &["forge", "test"])
     };
     let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 missed\n3 unsure\n";
+    let text = case.told_of(what.clone(), log, End::Passed);
+    let says =
+        "no test misses 1 of the 3 guards that it switched off, and 1 were not tried";
+    assert!(text.contains(says), "{text}");
+    let log = "9 tests passed, 0 failed\nin turn: 4\n1 noticed\n2 noticed\n3 noticed\n";
     let text = case.told_of(what, log, End::Passed);
-    assert!(text.contains("no test misses 1 of the 3 guards"), "{text}");
+    assert!(
+        text.contains("a test misses each of the 3 guards"),
+        "{text}"
+    );
 }
 
 /// What an output holds is anybody's. Breaks: take the line whole, or with its control characters; or tell it of a run

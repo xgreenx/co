@@ -83,7 +83,7 @@ impl CommandRunner for Printed {
 }
 
 /// Breaks: say nothing where no machine tries them; ask before the run has ended; ask about a guard that a test noticed;
-/// or add a second run for the same files.
+/// add a second run for the same files; or take one that died for one that tried them.
 #[test]
 fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let company = Renamed::open().expect("a company");
@@ -191,18 +191,25 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     };
     let runs = Home::at(case.home.path()).work().join("runs");
     fs::create_dir_all(&runs).expect("a folder");
-    let mut ends = |end: End, log: &str| {
-        entry.end = Some(end);
+    let mut ends = |end: Option<End>, log: &str| {
+        entry.end = end;
         let text = serde_json::to_string(&entry).expect("a run");
         fs::write(runs.join("1.json"), text).expect("a run");
         fs::write(runs.join("1.log"), log).expect("its output");
         link()
     };
-    let said = ends(End::Failed(Some(1)), "error: it does not build\n");
+    let said = ends(Some(End::Failed(Some(1))), "error: it does not build\n");
     assert!(said.contains("run 1 did not try them"), "{said}");
+    for none in [None, Some(End::Refused)] {
+        let said = ends(none, "");
+        assert!(
+            said.contains("no other machine takes the runs of"),
+            "{said}"
+        );
+    }
     let tried = "\nin turn: 9\n1 missed\n2 noticed\n3 missed\n4 noticed\n5 noticed\n\
                  6 noticed\n7 noticed\n8 unsure\n";
-    let said = ends(End::Passed, tried);
+    let said = ends(Some(End::Passed), tried);
     for words in [
         "Which test do you add, or why can the guard go?",
         "chain/src/Vault.sol:13",

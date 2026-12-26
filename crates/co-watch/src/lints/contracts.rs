@@ -25,6 +25,7 @@ use co_lints::{
     Switched,
     Texts,
 };
+use thiserror::Error;
 
 use super::LintAsk;
 
@@ -40,6 +41,27 @@ pub struct Given {
     pub clone: PathBuf,
 }
 
+/// The folder is in no clone that holds the change.
+#[derive(Debug, Error)]
+#[error(
+    "this folder is in no clone that holds the change's commits: ask from one that does"
+)]
+pub struct NoClone;
+
+impl NoClone {
+    /// What did not read of a change of `files`; nothing where none of them tells something of its contracts.
+    pub fn linted(self, files: &[String]) -> Linted {
+        let touched = files.iter().any(|path| Solidity::reads(path));
+        Linted {
+            unread: touched
+                .then(|| format!("the contracts: {self}"))
+                .into_iter()
+                .collect(),
+            ..Linted::default()
+        }
+    }
+}
+
 /// A folder in which contracts are read.
 pub struct Contracts<'c> {
     /// It.
@@ -51,16 +73,21 @@ pub struct Contracts<'c> {
 }
 
 impl Contracts<'_> {
-    /// What the contracts of `change` give; none where `rules` ask nothing about contracts, the change touches none, or
-    /// the folder is in no clone that holds it.
-    pub fn given(&self, change: &LintAsk, rules: &LintRules) -> Option<Given> {
+    /// What the contracts of `change` give; none where `rules` ask nothing about contracts or the change touches none.
+    pub fn given(
+        &self,
+        change: &LintAsk,
+        rules: &LintRules,
+    ) -> Result<Option<Given>, NoClone> {
         if !Solidity::asked(rules) && !Switched::asked(rules) {
-            return None;
+            return Ok(None);
         }
-        let top = self.git(&["rev-parse", "--show-toplevel"]).ok()?;
+        let top = self
+            .git(&["rev-parse", "--show-toplevel"])
+            .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
-        let start = self.start(change)?;
-        match self.read(&clone, &start, &change.head) {
+        let start = self.start(change).ok_or(NoClone)?;
+        Ok(match self.read(&clone, &start, &change.head) {
             Ok(given) => given,
             Err(why) => Some(Given {
                 read: InContracts {
@@ -72,7 +99,7 @@ impl Contracts<'_> {
                 },
                 clone,
             }),
-        }
+        })
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.

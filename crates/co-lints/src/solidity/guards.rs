@@ -24,6 +24,7 @@ use super::{
         Function,
         Id,
         Invocation,
+        Located,
         Place,
         Statement,
     },
@@ -405,7 +406,12 @@ impl<'t> Walk<'t, '_> {
         for named in &function.modifiers {
             self.named(named, contract);
         }
-        if let Some(body) = &function.body {
+        // solc asks that each way to the end sets such a value, and one past a guard that is off may not.
+        let mut returned = function.return_parameters.parameters.iter();
+        let has_to_be_set = returned.any(|value| {
+            matches!(value.storage_location, Located::Calldata | Located::Storage)
+        });
+        if let Some(body) = function.body.as_ref().filter(|_| !has_to_be_set) {
             self.all(&body.statements, Below::None);
         }
     }

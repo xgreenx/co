@@ -29,6 +29,12 @@ contract Vault is Own {
     }
 }
 
+struct Kept { uint256 sum; }
+
+function kept(mapping(uint256 => Kept) storage all, uint256 id) view returns (Kept storage one) {
+    if (id > 0) one = all[id]; else { revert(); }
+}
+
 function half(uint256 all) pure returns (uint256) {
     if (all % 2 == 1) revert();
     return all / 2;

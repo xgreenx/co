@@ -31,7 +31,7 @@ fn switched(before: &[(&str, &str)]) -> Vec<Switched> {
 
 /// Breaks: any rule of what a guard is. No guard: a modifier that writes or that ends after the function; a check whose
 /// condition moves tokens; a refusal that has an `else` behind it, or no condition before it; a library's modifier whose
-/// check names what the contract may not know.
+/// check names what the contract may not know; a check in a function that has to set the pointer it gives back.
 #[test]
 fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
     let projects = switched(&[]);
@@ -53,7 +53,7 @@ fn each_guard_is_named_with_its_line_and_what_else_refuses_is_not() {
             "22 Vault.pay: open",
             "24 Vault.pay: revert Zero()",
             "25 Vault.pay: revert Late(amount)",
-            "33 half: revert()",
+            "39 half: revert()",
         ]
     );
     assert_eq!(finds[0].file, "chain/src/Vault.sol");

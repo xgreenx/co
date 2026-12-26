@@ -278,8 +278,8 @@ struct Open {
     wrote: BTreeSet<String>,
     /// The session of its task's lead; none where the task has none or the lead wrote it.
     lead: Option<String>,
-    /// Whether someone outside the company opened it.
-    outside: bool,
+    /// The login of the person outside the company who opened it.
+    outside: Option<String>,
     /// Whether its author may stand for the reviews every request needs.
     own: bool,
     events: usize,
@@ -312,26 +312,34 @@ impl Open {
                     .get(pr)
                     .is_some_and(|(then, ..)| *then == events)
                     && looked.found_by(set);
-                open.push(Open {
+                let mut one = Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
                     mends: task.mends.get(pr).cloned(),
                     author: author.to_owned(),
-                    outside: task.outside.contains_key(pr),
+                    outside: task.outside.get(pr).cloned(),
                     wrote: task.wrote.get(pr).cloned().unwrap_or_default(),
-                    lead: task
-                        .standing_lead(roster)
-                        .filter(|lead| *lead != author && !task.has_written(pr, lead))
-                        .map(str::to_owned),
+                    lead: None,
                     own: OwnChecks::<()>::allowed(&set.config.approvals.merge, pr, links),
                     events,
                     changed: (!same).then(|| Arc::clone(task)),
-                });
+                };
+                let lead = task.standing_lead(roster);
+                one.lead = lead
+                    .filter(|lead| !one.is_by(lead) && !task.has_written(pr, lead))
+                    .map(str::to_owned);
+                open.push(one);
             }
         }
         open
+    }
+
+    /// Whether `session` is the member that wrote it, who reviews none of it. A person outside the company wrote theirs, so
+    /// the member that linked it reviews it like any other.
+    fn is_by(&self, session: &str) -> bool {
+        self.outside.is_none() && self.author == session
     }
 }
 
@@ -407,12 +415,16 @@ impl Words {
             task,
             title,
             author,
+            outside,
             mends,
             ..
         } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
-        let author = members.directory.label(author);
-        let mut whose = format!("It is {author}'s, for {task}, \"{title}\".");
+        let whose = match outside {
+            Some(login) => format!("{login}'s, from outside the company"),
+            None => format!("{}'s", members.directory.label(author)),
+        };
+        let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
         if let Some(merged) = mends {
             whose += &format!(
                 " It mends {merged}: ask for changes where it does more than that."
@@ -492,7 +504,7 @@ impl Round<'_> {
     fn readers(&self, vacant: &Vacant) -> BTreeSet<String> {
         let sitters = self.members.roster.members().iter().filter(|member| {
             let position = CompanyRoles::position_of(&member.role);
-            member.session != self.open.author
+            !self.open.is_by(&member.session)
                 && !self.helpers.contains(&member.session)
                 && vacant.group.iter().any(|role| role == position)
         });
@@ -637,7 +649,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 entry
                     .counted()
                     .is_some_and(|verdict| verdict.role.is_in(group))
-                    && task.member_id(&entry.event.session) != open.author
+                    && !open.is_by(task.member_id(&entry.event.session))
             });
             given.next().map(|entry| Judged {
                 by: task.member_id(&entry.event.session).to_owned(),
@@ -656,7 +668,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             });
             let mut readers = of_group.map(|entry| task.member_id(&entry.event.session));
             readers
-                .find(|&reader| reader != open.author && Some(reader) != wrote)
+                .find(|&reader| !open.is_by(reader) && Some(reader) != wrote)
                 .map(str::to_owned)
         };
         let asking = |group: &Group| -> (Vec<String>, Vec<String>) {
@@ -841,7 +853,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let able: BTreeSet<String> = seating
             .takers(&round.open.pr, &vacant.group)
             .filter(|session| {
-                *session != round.open.author && !round.helpers.contains(*session)
+                !round.open.is_by(session) && !round.helpers.contains(*session)
             })
             .map(str::to_owned)
             .collect();
@@ -1120,7 +1132,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let before = told.0.get(&url).cloned().unwrap_or_default();
             // A stop of the work sends no call and takes none back: its end lets them go.
             let stopped = stop.as_ref().is_some_and(|hold| {
-                hold.stops_reviews(&one.task, &one.rows, one.outside)
+                hold.stops_reviews(&one.task, &one.rows, one.outside.is_some())
             });
             if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().map(|call| call.text.clone()));
