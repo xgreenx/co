@@ -1302,6 +1302,38 @@ fn a_place_whose_link_leads_out_of_the_home_keeps_the_folders_above_it() -> Outc
     Ok(())
 }
 
+/// Break: print the path as the table has it, which Claude Code reads from the settings' folder.
+#[test]
+fn the_rule_that_is_asked_for_closes_a_path_from_the_root() -> Outcome {
+    let home = Home::open()?;
+    let folder = HomeFolder::at(&home.folder);
+    let place = home.folder.join("far");
+    fs::write(&place, "made up")?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places = vec![place.display().to_string().parse()?];
+    lock.kept.clear();
+    let open = |deny: &[&str]| -> Result<Vec<String>, Box<dyn Error>> {
+        let rules: ToolRules =
+            toml::from_str(&format!("[permissions]\ndeny = {deny:?}"))?;
+        let open = rules.unruled(&lock, &folder);
+        Ok(open.iter().map(ToString::to_string).collect())
+    };
+
+    let asked = open(&[])?;
+    let [asked] = asked.as_slice() else {
+        return Err(format!("one place: {asked:?}").into());
+    };
+    let rule = asked
+        .split("`\"")
+        .nth(1)
+        .and_then(|rest| rest.split("\"`").next());
+    let rule = rule.ok_or("no rule")?;
+
+    assert_eq!(rule, format!("Read(/{})", place.display()));
+    assert_eq!(open(&[rule])?, [""; 0]);
+    Ok(())
+}
+
 /// Breaks, each in turn: ask no rule for `places` or for `kept`; take a rule for a folder's contents as one for a file; take a
 /// `Write` rule for an `Edit` rule; or leave out a wider rule.
 #[test]

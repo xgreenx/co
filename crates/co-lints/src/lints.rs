@@ -276,6 +276,9 @@ struct Settings {
     /// By the lint's name. One that is not named does what it starts with.
     #[serde(default)]
     lint: BTreeMap<LintName, OfLint>,
+    /// By the version of solc, the sha256 of each file that may be it, in hex: one for each kind of machine.
+    #[serde(default)]
+    solc: BTreeMap<String, Vec<String>>,
 }
 
 impl Settings {
@@ -344,6 +347,15 @@ impl LintRules {
             Some(name) => Err(LintsError::NoLint(name.clone())),
             None => Ok(LintRules(settings.filter(|settings| settings.asked))),
         }
+    }
+
+    /// The sha256 of each file that may be solc `version`; empty where the settings name none.
+    pub(crate) fn solc(&self, version: &str) -> &[String] {
+        let sums = self
+            .0
+            .as_ref()
+            .and_then(|settings| settings.solc.get(version));
+        sums.map_or(&[], Vec::as_slice)
     }
 
     /// Whether the author of a change is asked about what they find.

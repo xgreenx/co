@@ -102,6 +102,11 @@ impl Login {
         self.is_app() || self.is_owner()
     }
 
+    /// Whether it is an app's, such as Dependabot's, by the spelling GitHub gives a bot.
+    pub fn is_bot(&self) -> bool {
+        Self::account(&self.0).1
+    }
+
     /// Whether a PR it opened comes from outside the company: a person other than the owner.
     pub fn opened_outside(&self, bot: bool) -> bool {
         !bot && !self.is_owner()

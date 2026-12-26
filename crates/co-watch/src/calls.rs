@@ -196,6 +196,8 @@ impl Looked {
 #[derive(Debug, Clone)]
 struct Live {
     sha: Sha,
+    /// Whether our App or the owner opened it.
+    ours: bool,
     /// Whether it is open and no draft.
     ready: bool,
     draft: bool,
@@ -347,6 +349,8 @@ impl Open {
 struct Round<'a> {
     open: &'a Open,
     sha: &'a Sha,
+    /// Whether our App or the owner opened it.
+    ours: bool,
     members: &'a Members,
     rows: &'a [StaffRow],
     /// The sessions that worked on it beside its author.
@@ -408,7 +412,11 @@ impl Words {
     /// What is said of `vacant`; `alone` where one member keeps it until its verdict.
     fn of(round: &Round<'_>, vacant: &Vacant, alone: bool) -> Words {
         let Round {
-            open, sha, members, ..
+            open,
+            sha,
+            ours,
+            members,
+            ..
         } = round;
         let Open {
             pr,
@@ -421,8 +429,11 @@ impl Words {
         } = open;
         let positions = Turn::positions(slice::from_ref(&vacant.group));
         let whose = match outside {
-            Some(login) => format!("{login}'s, from outside the company"),
-            None => format!("{}'s", members.directory.label(author)),
+            // The program names itself where it links a request of its own, and a stranger may have the same name.
+            Some(login) if !ours => {
+                format!("{login}'s, from outside the company")
+            }
+            _ => format!("{}'s", members.directory.label(author)),
         };
         let mut whose = format!("It is {whose}, for {task}, \"{title}\".");
         if let Some(merged) = mends {
@@ -577,6 +588,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             let live = Live {
                 sha: head.sha,
+                ours: head.author.opened_by_us(),
                 ready,
                 draft: head.state == PrState::Open && head.draft,
                 files,
@@ -1162,8 +1174,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 shown.insert(one.pr.clone(), followed);
                 continue;
             }
-            let Some(sha) = self.looked.live.get(&one.pr).map(|live| live.sha.clone())
-            else {
+            let live = self.looked.live.get(&one.pr);
+            let Some((sha, ours)) = live.map(|live| (live.sha.clone(), live.ours)) else {
                 continue;
             };
             let rows = match &mut rows {
@@ -1173,6 +1185,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let round = Round {
                 open: one,
                 sha: &sha,
+                ours,
                 members: &members,
                 rows,
                 helpers: self.helpers(one, &members.roster),
