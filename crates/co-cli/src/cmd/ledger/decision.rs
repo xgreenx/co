@@ -417,7 +417,7 @@ impl DecisionAdd {
             let added = new.as_ref().map(|new| (new, pin.as_ref()));
             let Named { features, task, idle } = company.name_features(write, self.task.as_ref(), stays, added)?;
             let own = self.task.as_ref().or(task.as_ref().filter(|_| opens));
-            let reach = match reach {
+            let reach = match reach.clone() {
                 Some(reach) => Some(reach),
                 None => self.reach.reach(own)?,
             };
