@@ -7,14 +7,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io::Write;
+use std::slice;
 
-use co_core::{IfThere as _, PrState, Refusal, ReleaseRef, Replace as _, Sha};
+use co_core::{IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Replace as _, Sha};
 use co_github::Commit;
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
 use super::main_git::MainGit;
-use super::version::{At as _, BRANCH, Halt, Next, Stage, Stands, To, VersionArgs, Way};
+use super::version::{At as _, BRANCH, Halt, Next, REQUEST, Stage, Stands, To, VersionArgs, Way};
 use crate::cmd::msg::Print as _;
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
@@ -213,35 +214,32 @@ impl Way<'_> {
             if !self.update.github.published(&release).map_err(Refusal::of)? {
                 continue;
             }
-            if let Some(why) = self.closed(&version)? {
+            let commit = Commit {
+                repo: named.repo.clone(),
+                rev: landed.commit.clone(),
+            };
+            if let Some(why) = self.closed(&commit, &version)? {
                 known.leave(&landed.commit, why);
                 self.keep_known(known)?;
                 return Err(Refusal::new(format!("{} {WAITS}", known.left[&landed.commit].why)));
             }
-            let commit = Commit {
-                repo: named.repo.clone(),
-                rev: landed.commit,
-            };
             return Ok(Some(Out { commit, version }));
         }
         Ok(None)
     }
 
-    /// That somebody closed the request of `version`.
-    fn closed(&self, version: &Version) -> Result<Option<String>, Refusal> {
-        let (main, branch) = (self.main(), format!("{BRANCH}{version}"));
-        // Without a branch it never had one; without a request, a run before ended right after the push.
-        if main.tip(&main.address()?, &branch)?.is_none() {
+    /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does
+    /// not tell.
+    fn closed(&self, commit: &Commit, version: &Version) -> Result<Option<String>, Refusal> {
+        let Some(request) = self.kept::<PullRequestRef>(commit, REQUEST)? else {
             return Ok(None);
+        };
+        let states = self.update.github.pr_states(slice::from_ref(&request));
+        match states.map_err(Refusal::of)?.get(&request) {
+            Some(PrState::Closed) => Ok(Some(format!("{request}, the request of {version}, was closed."))),
+            Some(PrState::Open | PrState::Merged) => Ok(None),
+            None => Err(Refusal::new(format!("GitHub does not tell what became of {request}"))),
         }
-        let request = self
-            .update
-            .github
-            .pull_request(Some(&branch), Some(&main.repository()?), main.main);
-        Ok(request
-            .ok()
-            .filter(|request| request.state == PrState::Closed)
-            .map(|request| format!("{}, the request of {version}, was closed.", request.reference)))
     }
 
     /// The notes that came between `from` and `to`, those that a release took away again too.

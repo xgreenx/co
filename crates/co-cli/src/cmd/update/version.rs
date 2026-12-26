@@ -45,6 +45,8 @@ const FILE: &str = "version.toml";
 const LOCKED: &str = "build/co/Cargo.lock";
 /// What a trial passed on, in the folder of its version.
 const TRIAL: &str = "tried.json";
+/// The link of its request, beside it.
+pub(crate) const REQUEST: &str = "request.json";
 /// What the rehearsal of its duties said, beside it.
 const REHEARSED: &str = "duties.log";
 /// The new faults that its looks named, beside it.
@@ -662,7 +664,9 @@ impl Way<'_> {
             title: &next.title(),
             body: &body,
         };
-        Ok((self.requests.open(&offer).at(Stage::Request)?, tried))
+        let request = self.requests.open(&offer).at(Stage::Request)?;
+        self.keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
+        Ok((request, tried))
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.

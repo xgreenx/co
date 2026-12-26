@@ -3622,6 +3622,8 @@ struct Versions {
     draft: &'static str,
     /// Whether somebody closed the requests that are open.
     closed: bool,
+    /// Whether GitHub tells what became of them.
+    told: bool,
 }
 
 impl Requests for Versions {
@@ -3710,6 +3712,7 @@ impl Versions {
             row: None,
             draft: "0.4.0",
             closed: false,
+            told: true,
         }
     }
 
@@ -3779,7 +3782,9 @@ impl Versions {
                 request.head_branch = branch.clone();
                 if self.closed {
                     request.state = PrState::Closed;
-                    github.prs.insert(branch.clone(), request.clone());
+                    if self.told {
+                        github.states.insert(link.to_string(), PrState::Closed);
+                    }
                 }
                 github.prs.insert(link.to_string(), request);
             }
@@ -4020,15 +4025,19 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
     assert!(done.starts_with("nothing newer than "), "{done}");
 }
 
-/// Break: open the request of a version anew once somebody closed it.
+/// Breaks: open the request of a version anew once somebody closed it; take a read that failed for one that nobody closed.
 #[test]
 fn next_takes_a_closed_request_for_a_no() {
     let mut versions = Versions::open("");
     versions.go("next").expect("a request");
     versions.closed = true;
+    versions.told = false;
+    let unread = versions.go("next").expect_err("no answer of GitHub").to_string();
+    versions.told = true;
     let waits = versions.go("next").expect_err("no answer yet").to_string();
     let done = versions.done("the next one is better").expect("an answer");
 
+    assert!(unread.contains("does not tell what became of"), "{unread}");
     assert!(waits.contains("the request of 0.3.0, was closed"), "{waits}");
     assert!(done.starts_with("nothing newer than "), "{done}");
     assert_eq!(versions.requests.lock().whole().len(), 1);
