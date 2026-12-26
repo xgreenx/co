@@ -652,6 +652,27 @@ fn one_that_goes_in_at_once_has_its_place_before_github_shows_it() {
     assert!(!refused(&crowding, None, "door"), "it merged");
 }
 
+/// Break: leave a branch that waited before it had a request without the one that it goes in by: the event that this is
+/// ready does not find it, and it counts twice.
+#[test]
+fn a_branch_that_waited_without_a_request_counts_once_when_that_is_ready() {
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), draft]);
+    crowding.judge.0.line.join(waits(None, "change-9"));
+    let refused = |crowding: &Crowding, own, branch| crowding.judge.refused_at(own, &["c.rs"], "", tip(branch, "a"));
+    assert_eq!(refused(&crowding, Some(URL), "change-9"), None);
+
+    crowding.judge.0.line.hear(&GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    });
+    crowding.has(vec![open(9, "c.rs")]);
+    assert_eq!(refused(&crowding, None, "door"), None, "one of two places is taken");
+}
+
 /// Break: keep a row where its author has two that it may be.
 #[test]
 fn a_change_in_line_keeps_the_one_row_that_it_is_for() {

@@ -396,6 +396,8 @@ impl PlaceLine {
             let told = Some(now.into());
             match line.iter_mut().find(|one| one.is(&change.repo, &change.tip.branch)) {
                 Some(one) => {
+                    // One that waited before it had a request knows none yet, and the event names that alone.
+                    one.own = change.own;
                     one.told = told;
                     one.works = None;
                 }
