@@ -354,10 +354,12 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 ## Test
 
 ```sh
-cargo fmt --check
+cargo +nightly-2026-08-10 fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
+
+The nightly is for the format alone, since `rustfmt.toml` has options that the stable one passes over: `rustup toolchain install nightly-2026-08-10 --profile minimal --component rustfmt` brings it. All else runs on the toolchain that `rust-toolchain.toml` names.
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
