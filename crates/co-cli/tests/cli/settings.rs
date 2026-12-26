@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
 use co_cli::provenance::Provenance;
-use co_core::company::Settings;
+use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home, Sha};
 use co_fixtures::Program as _;
@@ -1625,8 +1625,7 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
     );
 
     let pin = format!(
-        "[package]\nname = \"pin\"\nversion = \"0.0.0\"\n\n[dependencies]\nco-cli = {{ git = \
-         \"https://github.com/acme/co\", rev = \"{}\" }}\n",
+        "[dependencies]\nco-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{}\" }}\n",
         "f".repeat(40)
     );
     let version = origin.commit(&alone, "build/co/Cargo.toml", &pin)?;
