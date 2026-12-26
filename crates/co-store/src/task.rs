@@ -383,6 +383,8 @@ pub struct Task {
     pub row_takes: IndexMap<String, Take>,
     /// The last look at each plan row whose work merged, by row id.
     pub row_looks: BTreeMap<String, RowLook>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
