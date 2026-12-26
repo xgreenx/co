@@ -245,7 +245,8 @@ fn an_event_elsewhere_brings_no_search() {
     assert_eq!(case.look(), BTreeMap::new());
 }
 
-/// Break: leave out, without its name, a request that came to its merge turn since the last look.
+/// Breaks: leave out, without its name, a request that came to its merge turn since the last look; or one whose approves
+/// say something else since then, on which hangs who merges it.
 #[test]
 fn a_request_approved_since_the_last_look_is_named_as_unread() {
     let mut case = Case::new();
@@ -264,20 +265,27 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     };
     assert_eq!(unread(), [].into());
 
+    let approve = |key, role, checks| {
+        let verdict = Verdict {
+            subject: subject(APPROVED),
+            required: [vec!["developer".to_owned()]].into(),
+            checks,
+            ..verdict_of(role, Decision::Approve)
+        };
+        write(key, verdict.into(), Some("verdict"));
+    };
     for (key, role) in [
         ("developer", "developer"),
         ("peer", "developer"),
         ("security-auditor", "security-auditor"),
         ("team-lead", "team-lead"),
     ] {
-        let verdict = Verdict {
-            subject: subject(APPROVED),
-            required: [vec!["developer".to_owned()]].into(),
-            ..verdict_of(role, Decision::Approve)
-        };
-        write(key, verdict.into(), Some("verdict"));
+        approve(key, role, Vec::new());
     }
     assert_eq!(unread(), [pull(APPROVED)].into());
     case.look();
     assert_eq!(unread(), [].into());
+
+    approve("security-auditor", "security-auditor", vec!["not-critical".into()]);
+    assert_eq!(unread(), [pull(APPROVED)].into());
 }
