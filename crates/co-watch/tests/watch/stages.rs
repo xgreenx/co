@@ -139,6 +139,7 @@ impl Epic {
         let github = Arc::new(github);
         let room = room(self._kept.path());
         let store = Arc::clone(self.folder.shared().reading());
+        let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
@@ -149,7 +150,7 @@ impl Epic {
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
-            line: Arc::new(PlaceLine::open(self._kept.path().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(line),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -258,6 +259,37 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         since: AT.parse().expect("a moment"),
         told: None,
     }
+}
+
+/// Breaks: tell of no change of the line, and its author passes for writing until something else moves; or tell of one that
+/// leaves the same changes waiting.
+#[test]
+fn a_change_of_who_waits_for_a_place_is_told() {
+    let epic = Epic::open();
+    let reads = epic.unread(github());
+    let heard = Finished {
+        told: Some(AT.parse().expect("a moment")),
+        ..finished(None, HEAD)
+    };
+    let mut joined = [finished(None, HEAD), finished(None, HEAD), finished(None, MERGE), heard].into_iter();
+    let told = joined.by_ref().map(|change| {
+        let before = reads.room.moves(Part::Line);
+        reads.line.join(change);
+        reads.room.moves(Part::Line) - before
+    });
+    let told: Vec<u64> = told.collect();
+    assert_eq!(
+        told,
+        [1, 0, 1, 1],
+        "it joins, stands there, has another head, hears of a place"
+    );
+
+    reads.line.join(finished(None, HEAD));
+    let before = reads.room.moves(Part::Line);
+    for _ in 0..2 {
+        reads.line.leave(&pull(URL).repo, "oven");
+    }
+    assert_eq!(reads.room.moves(Part::Line), before + 1, "it leaves once");
 }
 
 /// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let the

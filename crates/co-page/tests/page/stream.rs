@@ -193,6 +193,7 @@ fn each_part_the_table_comes_from_ends_a_wait() {
             Part::Prs,
             Part::Looks,
             Part::Served,
+            Part::Line,
             Part::Unnamed,
             Part::Answers,
         ] {

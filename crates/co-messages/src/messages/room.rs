@@ -55,6 +55,8 @@ pub enum Part {
     Looks,
     /// Which merges this program holds, as the daemon learns it.
     Served,
+    /// Whose finished change waits for a place among the ready requests.
+    Line,
     /// Where the buttons of the owner's list stand.
     Buttons,
     /// Which pull requests conflict with their base, and who mends them.
@@ -83,6 +85,7 @@ struct Moves {
     prs: AtomicU64,
     looks: AtomicU64,
     served: AtomicU64,
+    line: AtomicU64,
     buttons: AtomicU64,
     conflicts: AtomicU64,
     answers: AtomicU64,
@@ -102,6 +105,7 @@ impl Moves {
             Part::Prs => &self.prs,
             Part::Looks => &self.looks,
             Part::Served => &self.served,
+            Part::Line => &self.line,
             Part::Buttons => &self.buttons,
             Part::Conflicts => &self.conflicts,
             Part::Answers => &self.answers,

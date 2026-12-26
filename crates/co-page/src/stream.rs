@@ -198,7 +198,7 @@ pub struct Streams<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Moved {
     mail: Seq,
-    parts: [u64; 6],
+    parts: [u64; 7],
 }
 
 /// What the page shows, worked out while somebody asks for it.
@@ -288,6 +288,7 @@ impl<T: Serves<Route = TableRoute, Error = Refusal>> Streams<T> {
             Part::Prs,
             Part::Looks,
             Part::Served,
+            Part::Line,
             Part::Unnamed,
             Part::Answers,
         ];
