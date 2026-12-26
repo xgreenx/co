@@ -42,7 +42,7 @@ data-urlencode = "Action=AssumeRole"
 data-urlencode = "Version=2011-06-15"
 data-urlencode = "RoleArn=arn:aws:iam::123456789012:role/company"
 data-urlencode = "RoleSessionName=dev-1"
-data-urlencode = "DurationSeconds=900"
+data-urlencode = "DurationSeconds=3600"
 data-urlencode = "PolicyArns.member.1.arn=arn:aws:iam::aws:policy/job-function/ViewOnlyAccess"
 data-urlencode = "Policy={\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":\"s3:GetObject*\",\"Resource\":[\"arn:aws:s3:::acme-state/*\"]}]}"
 "#;
@@ -59,16 +59,25 @@ struct Programs {
     /// Whether curl was started with [`ASKED`] and no more in its environment than a PATH, at each of its calls.
     as_asked: Arc<Mutex<Vec<bool>>>,
     signs_in: &'static str,
-    /// AWS's refusal, else it gives a session that ends 15 minutes after the clock's time.
+    /// AWS's refusal, else it gives a session that ends an hour after the clock's time.
     refusal: Option<&'static str>,
+    /// How many programs start before AWS refuses.
+    after: usize,
     clock: Hands,
 }
 
 impl CommandRunner for Programs {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let program = command.argv()[0].clone();
-        self.started.lock().expect("the calls").push(program.clone());
-        let (code, stdout) = match (program.as_str(), self.refusal) {
+        let before = {
+            let mut started = self.started.lock().expect("the calls");
+            started.push(program.clone());
+            started.len() - 1
+        };
+        let refusal = self
+            .refusal
+            .filter(|_| self.after <= before && before <= self.after + 1);
+        let (code, stdout) = match (program.as_str(), refusal) {
             ("curl", refusal) => {
                 let expected = Command::new(["curl", "-q", "--config", "-"].map(str::to_owned), command.deadline())
                     .env(Env([("PATH".into(), "/bin:/usr/bin".into())].into()))
@@ -91,7 +100,7 @@ impl CommandRunner for Programs {
 impl Programs {
     /// AWS's answer: a session named for how many programs were started before.
     fn gives(&self) -> String {
-        let ends = (self.clock.now() + SignedDuration::from_mins(15)).as_second();
+        let ends = (self.clock.now() + SignedDuration::from_hours(1)).as_second();
         let n = self.started.lock().expect("the calls").len();
         format!(
             r#"{{"AssumeRoleResponse":{{"AssumeRoleResult":{{"Credentials":{{"AccessKeyId":"HANDED-{n}","SecretAccessKey":"key","SessionToken":"token","Expiration":{ends}.0}}}}}}}}"#
@@ -117,6 +126,7 @@ impl Desk {
             as_asked: Arc::default(),
             signs_in,
             refusal,
+            after: 0,
             clock: Hands::at(noon()),
         };
         let desk = Desk {
@@ -156,7 +166,7 @@ fn a_session_is_the_cut_role_s_in_the_member_s_name() {
         access_key_id: "HANDED-2".to_owned(),
         secret_access_key: Secret("key".to_owned()),
         session_token: Secret("token".to_owned()),
-        expiration: noon() + SignedDuration::from_mins(15),
+        expiration: noon() + SignedDuration::from_hours(1),
     };
     assert_eq!(session, handed);
     assert_eq!(desk.started(), ["/bin/signs-in", "curl"]);
@@ -168,20 +178,20 @@ fn a_session_is_the_cut_role_s_in_the_member_s_name() {
 fn a_session_prints_as_aws_reads_it() {
     let session = Desk::new().session("dev-1", "test").expect("a session");
     let printed = serde_json::to_string(&session).expect("it prints");
-    let read = r#"{"Version":1,"AccessKeyId":"HANDED-2","SecretAccessKey":"key","SessionToken":"token","Expiration":"2026-01-31T12:15:00Z"}"#;
+    let read = r#"{"Version":1,"AccessKeyId":"HANDED-2","SecretAccessKey":"key","SessionToken":"token","Expiration":"2026-01-31T13:00:00Z"}"#;
     assert_eq!(printed, read);
     assert!(!format!("{session:?}").contains("token\""), "{session:?}");
 }
 
-/// Break: ask AWS at each call, hand one member's session to another, or one that is about to end.
+/// Break: ask AWS at each call, hand one member's session to another, or one that `aws` would ask again for at once.
 #[test]
-fn a_session_serves_its_own_member_until_five_minutes_before_its_end() {
+fn a_session_serves_its_own_member_until_twenty_minutes_before_its_end() {
     let desk = Desk::new();
     let id = |member: &str| desk.session(member, "test").expect("a session").access_key_id;
     assert_eq!(id("dev-1"), "HANDED-2");
     assert_eq!(id("dev-1"), "HANDED-2");
     assert_eq!(id("dev-2"), "HANDED-3");
-    desk.programs.clock.pass(SignedDuration::from_mins(10));
+    desk.programs.clock.pass(SignedDuration::from_mins(40));
     assert_eq!(id("dev-1"), "HANDED-2");
     desk.programs.clock.pass(SignedDuration::from_secs(1));
     assert_eq!(id("dev-1"), "HANDED-4");
@@ -232,6 +242,7 @@ fn a_table_that_would_give_too_much_does_not_read() {
         ("billing =", "test =", "under both"),
         ("sign_in = \"company\"", "sign_in = \"other\"", "no program \"other\""),
         ("role/company", "user/company", "is no role"),
+        ("arn:aws:iam::1", "arn:aws-us-gov:iam::1", "is no role"),
         ("closed_buckets", "closed_bucket", "unknown field"),
     ] {
         desk.lay(&TABLE.replace(from, to));
@@ -266,4 +277,29 @@ fn a_refusal_of_aws_is_told_in_its_words() {
         why,
         "AWS refused a session of arn:aws:iam::123456789012:role/company: AccessDenied: not yours"
     );
+}
+
+/// The key was replaced, or somebody ended the session. Breaks: keep the daemon's own session after AWS refused it; or sign
+/// in anew for a refusal of the role.
+#[test]
+fn the_daemon_signs_in_again_where_aws_refuses_its_own_session() {
+    let refuses = |code: &str| format!(r#"{{"Error":{{"Code":"{code}","Message":"no","Type":"Sender"}}}}"#);
+    for (code, again) in [
+        ("InvalidClientTokenId", true),
+        ("ExpiredToken", true),
+        ("AccessDenied", false),
+    ] {
+        let mut desk = Desk::of(SIGNED_IN, Some(Box::leak(refuses(code).into_boxed_str())));
+        desk.programs.after = 2;
+        desk.sessions = Sessions::of(desk.programs.clone(), desk.programs.clock.clone());
+        desk.session("dev-1", "test").expect("a session");
+        let second = desk.session("dev-2", "test");
+        assert_eq!(second.is_ok(), again, "{code}: {second:?}");
+        let started = if again {
+            vec!["/bin/signs-in", "curl", "curl", "/bin/signs-in", "curl"]
+        } else {
+            vec!["/bin/signs-in", "curl", "curl"]
+        };
+        assert_eq!(desk.started(), started, "{code}");
+    }
 }

@@ -1062,6 +1062,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "lock check",
                 "lock off",
                 "lock on",
+                "aws session test",
                 "staff card",
                 "staff list --json",
                 "harness run dev-2",

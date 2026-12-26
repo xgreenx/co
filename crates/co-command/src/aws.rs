@@ -17,24 +17,29 @@ use crate::ghapp::CurlQuoted;
 use crate::ghapp::handed::Secret;
 
 /// The file's name in the build folder.
-const FILE: &str = "aws.toml";
-/// How long a session lasts: the shortest AWS gives.
-const LASTS: Duration = Duration::from_secs(900);
-/// A session is handed out while it lasts at least this much longer.
-const LEFT: SignedDuration = SignedDuration::from_mins(5);
+pub const FILE: &str = "aws.toml";
+/// How long a session lasts: the longest that AWS gives for one role taken by another.
+const LASTS: Duration = Duration::from_secs(3600);
+/// A session is handed out while it lasts at least this much longer: with 15 minutes left, `aws` asks for another one at each
+/// of its requests.
+const LEFT: SignedDuration = SignedDuration::from_mins(20);
+/// The daemon signs in with its own while that lasts at least this much longer.
+const OWN_LEFT: SignedDuration = SignedDuration::from_mins(5);
 /// How long the sign-in program may take.
 const SIGN_IN: Duration = Duration::from_secs(20);
 /// How long AWS may take to answer.
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// How long curl may take to end past its own `max-time`.
 const CURL_ENDS: Duration = Duration::from_secs(5);
-/// How long a call waits for a session: longer than the daemon takes at most.
-pub const ANSWER: Duration = SIGN_IN
+/// How long the programs that sign in take at most: both again where AWS refuses the daemon's own session.
+pub const SIGNED_IN: Duration = SIGN_IN
     .saturating_add(TIMEOUT)
     .saturating_add(CURL_ENDS)
-    .saturating_add(Duration::from_secs(5));
+    .saturating_mul(2);
 /// Where the system's own programs are.
 const SYSTEM_PATH: &str = "/bin:/usr/bin";
+/// The partition whose sign-in service and buckets this knows.
+const PARTITION: &str = "aws";
 /// The version of AWS's sign-in API.
 const API_VERSION: &str = "2011-06-15";
 /// The version of AWS's policy language.
@@ -103,7 +108,7 @@ impl FromStr for Role {
     fn from_str(text: &str) -> Result<Role, NoRole> {
         let parts: Vec<&str> = text.splitn(6, ':').collect();
         match parts[..] {
-            ["arn", _, "iam", "", account, role]
+            ["arn", PARTITION, "iam", "", account, role]
                 if account.len() == 12
                     && account.bytes().all(|digit| digit.is_ascii_digit())
                     && role.strip_prefix("role/").is_some_and(|name| !name.is_empty()) =>
@@ -130,22 +135,30 @@ impl fmt::Display for Role {
 }
 
 impl AwsAccounts {
-    /// The accounts in `build`; none without the file. A profile that nothing cuts, or that no program signs in for, is
-    /// refused.
+    /// The accounts in the folder `build`; none without the file. It says whether the file reads: what a session may do is
+    /// what main holds.
     pub fn of(build: &Build) -> Result<Option<AwsAccounts>, AwsError> {
-        let Some(accounts) = build.read_if_there::<AwsAccounts>(FILE)? else {
-            return Ok(None);
-        };
-        for (name, profile) in &accounts.profile {
+        let accounts = build.read_if_there::<AwsAccounts>(FILE)?;
+        accounts.map(AwsAccounts::checked).transpose()
+    }
+
+    /// The accounts in `text`, the file as a commit holds it.
+    pub fn read(text: &str) -> Result<AwsAccounts, AwsError> {
+        Build::parse::<AwsAccounts>(FILE, text)?.checked()
+    }
+
+    /// Itself, unless nothing cuts a profile or no program signs in for it.
+    fn checked(self) -> Result<AwsAccounts, AwsError> {
+        for (name, profile) in &self.profile {
             if profile.policies.is_empty() {
                 return Err(AwsError::Uncut(name.clone()));
             }
-            if accounts.refused.contains_key(name) {
+            if self.refused.contains_key(name) {
                 return Err(AwsError::Both(name.clone()));
             }
-            accounts.signs_in(profile)?;
+            self.signs_in(profile)?;
         }
-        Ok(Some(accounts))
+        Ok(self)
     }
 
     /// The program that signs in for `profile`.
@@ -227,6 +240,13 @@ pub enum AwsError {
     Answer(Role),
 }
 
+impl AwsError {
+    /// Whether AWS refused the session that asked, not what it asked for: it ended before its time, or its key is gone.
+    fn refuses_asker(&self) -> bool {
+        matches!(self, AwsError::Denied { code, .. } if ["ExpiredToken", "InvalidClientTokenId"].contains(&code.as_str()))
+    }
+}
+
 impl Refuses for AwsError {}
 
 /// A session as a `credential_process` prints it for `aws`.
@@ -246,9 +266,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// Whether it lasts long enough at `now` to be handed out.
-    fn serves(&self, now: Timestamp) -> bool {
-        self.expiration.duration_since(now) >= LEFT
+    /// Whether it lasts at least `left` from `now` on.
+    fn lasts(&self, left: SignedDuration, now: Timestamp) -> bool {
+        self.expiration.duration_since(now) >= left
     }
 }
 
@@ -330,15 +350,27 @@ impl<R: CommandRunner, C: Clock> Sessions<R, C> {
         }
     }
 
+    /// The session of `profile` that `member` got before and that still serves.
+    pub fn handed(&self, accounts: &AwsAccounts, member: &str, profile: &str) -> Option<Session> {
+        let key = (member.to_owned(), accounts.profile(profile).ok()?.clone());
+        self.kept().handed.get(&key).cloned()
+    }
+
     /// The session of `profile` for `member`, whose name AWS's own log then holds.
     pub fn session(&self, accounts: &AwsAccounts, member: &str, profile: &str) -> Result<Session, AwsError> {
-        let profile = accounts.profile(profile)?;
-        let key = (member.to_owned(), profile.clone());
-        if let Some(session) = self.kept().handed.get(&key) {
-            return Ok(session.clone());
+        if let Some(session) = self.handed(accounts, member, profile) {
+            return Ok(session);
         }
-        let own = self.own(accounts.signs_in(profile)?)?;
-        let session = self.assumed(&own, &accounts.region, member, profile)?;
+        let profile = accounts.profile(profile)?;
+        let program = accounts.signs_in(profile)?;
+        let assumed = |own: &Session| self.assumed(own, &accounts.region, member, profile);
+        let own = self.kept().own.get(program).cloned();
+        let session = match own.map(|own| assumed(&own)) {
+            Some(Err(error)) if error.refuses_asker() => assumed(&self.sign_in(program)?)?,
+            Some(answer) => answer?,
+            None => assumed(&self.sign_in(program)?)?,
+        };
+        let key = (member.to_owned(), profile.clone());
         self.kept().handed.insert(key, session.clone());
         Ok(session)
     }
@@ -347,16 +379,13 @@ impl<R: CommandRunner, C: Clock> Sessions<R, C> {
     fn kept(&self) -> MutexGuard<'_, Kept> {
         let now = self.clock.now();
         let mut kept = self.kept.lock().whole();
-        kept.own.retain(|_, session| session.serves(now));
-        kept.handed.retain(|_, session| session.serves(now));
+        kept.own.retain(|_, session| session.lasts(OWN_LEFT, now));
+        kept.handed.retain(|_, session| session.lasts(LEFT, now));
         kept
     }
 
-    /// The session that `program` prints, read from a pipe.
-    fn own(&self, program: &SignIn) -> Result<Session, AwsError> {
-        if let Some(session) = self.kept().own.get(program) {
-            return Ok(session.clone());
-        }
+    /// The session that `program` prints now, read from a pipe, which takes the place of the one before.
+    fn sign_in(&self, program: &SignIn) -> Result<Session, AwsError> {
         let done = self.runner.run(&Command::new(program.argv()?, SIGN_IN))?.checked()?;
         let session: Session =
             serde_json::from_slice(&done.stdout).map_err(|_| AwsError::NoSession(done.program.clone()))?;
@@ -492,7 +521,7 @@ impl Policy {
                 action: "s3:GetObject*",
                 resource: buckets
                     .iter()
-                    .map(|bucket| format!("arn:aws:s3:::{bucket}/*"))
+                    .map(|bucket| format!("arn:{PARTITION}:s3:::{bucket}/*"))
                     .collect(),
             }],
         }

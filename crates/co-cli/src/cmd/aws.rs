@@ -1,14 +1,19 @@
 //! `aws`: a short session of an AWS account, from the daemon.
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_command::aws::{ANSWER, SessionRoute, Wanted};
+use co_command::aws::{SIGNED_IN, SessionRoute, Wanted};
 use co_core::Refusal;
 use co_core::daemon::ask;
 use co_messages::queue::QueueCheck;
 
+use crate::main_head::FETCH;
 use crate::{Checked, Command, Context};
+
+/// How long a call waits for a session: the daemon fetches the company's main, then signs in.
+const ANSWER: Duration = SIGNED_IN.saturating_add(FETCH);
 
 /// `co aws`.
 #[derive(Debug, Args)]

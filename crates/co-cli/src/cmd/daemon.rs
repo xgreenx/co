@@ -929,7 +929,8 @@ impl Daemon {
     pub fn aws_sessions(&self, identify: Arc<dyn Identify>) -> AwsSessions<System, SystemClock> {
         AwsSessions {
             sessions: (self.serves == Serves::Company).then(|| Sessions::of(System::default(), SystemClock)),
-            build: self.build.clone(),
+            main: self.main.clone(),
+            env: Env::current(),
             installed: Installed { identify },
         }
     }

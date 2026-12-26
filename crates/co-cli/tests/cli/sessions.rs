@@ -7,13 +7,19 @@ use std::sync::Arc;
 use co_cli::cmd::daemon::installed::Installed;
 use co_cli::cmd::daemon::sessions::AwsSessions;
 use co_command::aws::{Session, SessionRoute, Sessions, Wanted};
+use co_core::company::REPOSITORY;
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
-use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError};
+use co_core::{Build, Command, CommandRunner, Done, Env, Refusal, RunError};
 use co_fixtures::clock::StoppedAt;
+use co_fixtures::github::Repo as _;
 use co_messages::answer::{Asking, Identify};
+use co_store::origin::NAMED;
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
+
+/// The table below the main checkout.
+const TABLE: &str = "build/aws.toml";
 
 /// Every caller is a member, or none is.
 enum Roster {
@@ -58,28 +64,42 @@ impl CommandRunner for Programs {
     }
 }
 
-/// The daemon's handler, in a company with an AWS account.
+/// The daemon's handler, in a company whose main names an AWS account.
 struct Desk {
     sessions: AwsSessions<Programs, StoppedAt>,
-    build: TempDir,
+    root: TempDir,
 }
 
 impl Desk {
     fn new(callers: Roster) -> Desk {
-        let build = tempfile::tempdir().expect("a build folder");
-        let table = Build::compiled().path().join("aws.toml");
-        fs::copy(table, build.path().join("aws.toml")).expect("the shipped table");
+        let root = tempfile::tempdir().expect("the main checkout");
+        let table = Build::compiled().text("aws.toml").expect("the shipped table");
+        let folder = root.path();
+        fs::create_dir(folder.join("build")).expect("a build folder");
+        fs::write(folder.join(TABLE), table).expect("the table");
+        folder.init("main");
+        let address = format!("https://github.com/{REPOSITORY}.git");
+        folder.run(&["remote", "add", "origin", &address]);
+        folder.commit_paths(&["build"], "the accounts");
+        let mut env = Env::current();
+        env.0.insert(NAMED.into(), folder.into());
         let noon = StoppedAt("2026-01-31T12:00:00Z".parse().expect("a time"));
         Desk {
             sessions: AwsSessions {
                 sessions: Some(Sessions::of(Programs, noon)),
-                build: Build::at(build.path()),
+                main: folder.to_owned(),
+                env,
                 installed: Installed {
                     identify: Arc::new(callers),
                 },
             },
-            build,
+            root,
         }
+    }
+
+    /// Writes `text` as the table into the folder of the main checkout.
+    fn edit(&self, text: &str) {
+        fs::write(self.root.path().join(TABLE), text).expect("the table");
     }
 
     /// The reply to the process `pid`, which wants a session of `profile`.
@@ -142,7 +162,25 @@ fn a_daemon_over_a_copy_hands_out_no_session() {
 #[test]
 fn a_company_without_the_table_hands_out_none() {
     let desk = Desk::new(Roster::Member);
-    fs::remove_file(desk.build.path().join("aws.toml")).expect("no table");
+    fs::remove_file(desk.root.path().join(TABLE)).expect("no table");
+    desk.root.path().commit_paths(&["build"], "no accounts");
     let why = desk.ask(process::id(), "test").expect_err("a refusal");
     assert!(why.contains("the company has no aws.toml"), "{why}");
+}
+
+/// The table names a program that the daemon starts, and what cuts a session. Breaks: read it in the folder; or hand out by
+/// the table that was fetched before.
+#[test]
+fn a_table_counts_once_main_holds_it() {
+    let desk = Desk::new(Roster::Member);
+    let shipped = Build::compiled().text("aws.toml").expect("the shipped table");
+    desk.edit(&shipped.replace("[profile.test]", "[profile.other]"));
+    let why = desk.ask(process::id(), "other").expect_err("nobody reviewed it");
+    assert!(why.contains("no profile \"other\""), "{why}");
+    desk.ask(process::id(), "test").expect("main has it");
+
+    desk.root.path().commit_paths(&["build"], "another name");
+    desk.ask(process::id(), "other").expect("a session");
+    let why = desk.ask(process::id(), "test").expect_err("main has it no more");
+    assert!(why.contains("no profile \"test\""), "{why}");
 }
