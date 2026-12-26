@@ -490,6 +490,11 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
     let offered = |member: &str| {
         format!(r#""kind":"piece-named","member":"local_{member}","row":"One""#)
     };
+    let helped = |name: &str| {
+        format!(
+            r#""kind":"pr-helped","url":"https://github.com/o/r/pull/7","name":"{name}","what":"merged main in","minutes":10"#
+        )
+    };
     let kept = |auditor: &str| format!(r#""kind":"kept-back","auditor":"{auditor}""#);
     for (key, rest, may) in [
         ("developer", created.to_owned(), false),
@@ -518,6 +523,8 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         ("developer", feature.to_owned(), false),
         ("team-lead", feature.to_owned(), true),
         ("developer", offered("aud-9"), false),
+        ("aud-9", helped("aud-9"), true),
+        ("developer", helped("aud-9"), false),
     ] {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
         let handed = case.adds(key, &case.log(), &line)?;

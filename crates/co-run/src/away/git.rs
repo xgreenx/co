@@ -8,6 +8,7 @@ use std::{
     ffi::OsStr,
     fmt::Display,
     fs,
+    io,
     path::Path,
     sync::LazyLock,
     time::Duration,
@@ -27,7 +28,10 @@ use co_core::{
 use jiff::Timestamp;
 use regex::Regex;
 
-use super::Stays;
+use super::{
+    Stays,
+    TEXT,
+};
 use crate::lent::LentRepo;
 
 /// How long git has for each step.
@@ -340,11 +344,28 @@ impl Git<'_> {
         self.indexed(tree, &["--force-remove", "-z", "--stdin"], &paths)
     }
 
-    /// `tree` with the file `path`, which holds `text`.
-    pub(crate) fn with(&self, tree: &Sha, path: &str, text: &str) -> Result<Sha, Stays> {
-        let blob = Git::id(&self.told(&["hash-object", "-w", "--stdin"], text)?)?;
-        let file = format!("{},{blob},{path}", super::TEXT[0]);
-        self.indexed(tree, &["--add", "--cacheinfo", &file], "")
+    /// `tree` with `files`, each by its path with its text.
+    pub(crate) fn with(
+        &self,
+        tree: &Sha,
+        files: &BTreeMap<String, String>,
+    ) -> Result<Sha, Stays> {
+        let unlaid =
+            |error: io::Error| Stays::Here(format!("the files are not laid: {error}"));
+        let folder = tempfile::tempdir().map_err(unlaid)?;
+        let mut texts = String::new();
+        for (number, text) in files.values().enumerate() {
+            let file = folder.path().join(number.to_string());
+            fs::write(&file, text).map_err(unlaid)?;
+            texts.push_str(&format!("{}\n", file.display()));
+        }
+        let hash = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
+        let blobs = self.told(&hash, &texts)?;
+        let entries = files.keys().zip(blobs.lines());
+        let entries: String = entries
+            .map(|(path, blob)| format!("{} {blob}\t{path}\0", TEXT[0]))
+            .collect();
+        self.indexed(tree, &["-z", "--index-info"], &entries)
     }
 
     /// `tree` once `git update-index` did `words` with `input` to it, in an index of its own.
