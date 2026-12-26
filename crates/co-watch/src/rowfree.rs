@@ -278,12 +278,10 @@ impl<'l> Taken<'l> {
             session,
             ..
         } = self;
-        let request = task
-            .unsettled_links()
-            .any(|(pr, by)| match task.rows_of(pr) {
-                [] => Some(by) == *session,
-                named => named.iter().any(|named| named == row.id()),
-            });
+        let request = task.open_requests_of(row.id()).next().is_some()
+            || task
+                .unsettled_links()
+                .any(|(pr, by)| task.rows_of(pr).is_empty() && Some(by) == *session);
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
         look.hold
             .as_ref()

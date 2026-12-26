@@ -2,6 +2,7 @@
 //! writes.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         Permissions,
@@ -262,6 +263,25 @@ impl Case {
     fn unrouted(&self) -> String {
         let manager = session("local_manager");
         self.staffed(self.folder.create("Unrouted", &manager).id)
+    }
+
+    /// The owner stops all work but the rows `except` of the task.
+    fn holds_but(&self, except: &[&str]) {
+        let except: BTreeSet<String> = except
+            .iter()
+            .map(|row| format!("{}/{row}", self.task))
+            .collect();
+        let held = Change::Held {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            entry: "0a1b2c3d-0000-4000-8000-000000000003".to_owned(),
+            words: "stop all work but this".to_owned(),
+            except: except.into(),
+        };
+        let line = held.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("the staff's log");
     }
 
     /// `task` with a developer and a team lead: its id.
@@ -1520,6 +1540,20 @@ impl Joining {
         }
     }
 
+    /// The request [`URL`] is for the row `Butter`.
+    fn theirs_goes_on(&self) {
+        let theirs = PrRow {
+            url: pull(URL),
+            row: "Butter".to_owned(),
+            beside: Vec::new(),
+        };
+        let (author, task) = (session("local_developer"), &self.case.task);
+        self.case
+            .folder
+            .append(task, &author, theirs.into(), None)
+            .expect("the request's own row");
+    }
+
     /// A plan whose row `Bread` the team lead took, and whose row `Butter` the developer took.
     fn plans(&self) {
         let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
@@ -1716,6 +1750,97 @@ fn a_branch_without_a_request_brings_its_row_along() {
     );
 }
 
+/// Breaks: write the row into the request's own task, or nowhere; move the request's link; or leave a merged one open in
+/// the row's task.
+#[test]
+fn a_row_of_another_task_keeps_the_request_it_went_into() {
+    for (state, open) in [("OPEN", true), ("MERGED", false)] {
+        let listed = open.then(|| Listed::of(9, Joining::THEIRS, "b.txt"));
+        let joining = Joining::of("b.txt", "c.txt", &Vec::from_iter(listed), state);
+        let case = &joining.case;
+        let other = case.unrouted();
+        fs::write(
+            case.folder.root().join(&other).join("plan.md"),
+            "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+             | Crumb. sweep | dry-team-lead (took; was free (developer)) | c.rs | | open |\n",
+        )
+        .expect("the plan");
+        let ran = joining.joins_with(&["--row", "Crumb"]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        assert!(ran.out.contains("is for Crumb too now"), "{}", ran.out);
+
+        let store = case.folder.store();
+        let row_s = store.load(&other).expect("the row's task");
+        let into = pull(URL);
+        assert_eq!(row_s.prs_of("Crumb"), slice::from_ref(&into));
+        assert!(row_s.prs.is_empty(), "the request stays with its own task");
+        assert_eq!(row_s.merged(&into), !open);
+        assert_eq!(case.task().rows_of(&into), <[String; 0]>::default());
+    }
+}
+
+/// Breaks: join the change of a row that the owner's stop holds, with a request or without, and it merges with another's;
+/// or refuse one that goes on.
+#[test]
+fn a_change_of_a_held_row_joins_nothing() {
+    for own in [true, false] {
+        let mut listed = vec![Listed::of(9, Joining::THEIRS, "b.txt")];
+        listed.extend(own.then(|| Listed::of(31, BRANCH, "c.txt")));
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        joining.plans();
+        if own {
+            joining.links_for_a_row(NEW);
+        }
+        let task = &joining.case.task;
+        joining.theirs_goes_on();
+        joining.case.holds_but(&["Butter"]);
+        let ran = joining.joins();
+        assert_ne!(ran.code, Some(0), "{}", ran.out);
+        let says =
+            format!("row Bread of {task} does not go into {URL}, since all work is held");
+        assert!(ran.err.contains(&says), "{}", ran.err);
+        assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+
+        joining.case.holds_but(&["Butter", "Bread"]);
+        let ran = joining.joins();
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    }
+}
+
+/// A request that names no row merges by itself in no stop, so it goes into no other one either. Breaks: let a change
+/// through whose request is for no row, or one that has neither a request nor a row.
+#[test]
+fn a_change_for_no_row_joins_nothing_while_work_is_held() {
+    for own in [true, false] {
+        let mut listed = vec![Listed::of(9, Joining::THEIRS, "b.txt")];
+        listed.extend(own.then(|| Listed::of(31, BRANCH, "c.txt")));
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        let task = &joining.case.task;
+        if own {
+            let linked = PrLinked {
+                url: pull(NEW),
+                author: String::new(),
+            };
+            joining
+                .case
+                .folder
+                .append(task, &session("local_team-lead"), linked.into(), None)
+                .expect("the link");
+        }
+        joining.theirs_goes_on();
+        joining.case.holds_but(&["Butter"]);
+        let ran = joining.joins();
+        assert_ne!(ran.code, Some(0), "{}", ran.out);
+        let who = match own {
+            true => format!("{NEW} is for no row that goes on"),
+            false => "this branch is for no open row of yours".to_owned(),
+        };
+        let says = format!("{who}, so it does not go into {URL}, since all work is held");
+        assert!(ran.err.contains(&says), "{}", ran.err);
+        assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+    }
+}
+
 /// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
 #[test]
 fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {
@@ -1807,8 +1932,7 @@ fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
     assert!(!calls.iter().any(writes), "{calls:?}");
 }
 
-/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task of the
-/// caller links; or refuse one without `--row` and leave out what to run.
+/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task links; or refuse one without `--row` and leave out what to run.
 #[test]
 fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
     let cases = [
@@ -1819,12 +1943,7 @@ fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
             "Butter is no open row of yours",
         ),
         ("CLOSED", URL, &["--row", "Bread"], "is not open"),
-        (
-            "MERGED",
-            NEW,
-            &["--row", "Bread"],
-            "no open task of yours links",
-        ),
+        ("MERGED", NEW, &["--row", "Bread"], "no task links"),
         ("MERGED", URL, &[], "--row <row>"),
     ];
     for (state, url, more, says) in cases {

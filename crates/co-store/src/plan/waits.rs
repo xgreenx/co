@@ -587,7 +587,7 @@ pub struct Waits {
     outside: Outside,
     /// What each row of an open task waits for since its member let it go, by the task and the row's id.
     left: BTreeMap<String, BTreeMap<String, Vec<Need>>>,
-    /// The open requests linked to each row of an open task, by the task and the row's id.
+    /// The open requests for each row of an open task, by the task and the row's id.
     linked: BTreeMap<String, BTreeMap<String, Vec<PullRequestRef>>>,
 }
 
@@ -657,10 +657,10 @@ impl Waits {
         })
     }
 
-    /// The open requests linked to each row of `task`.
+    /// The open requests for each row of `task`.
     fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
         let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
-        for (pr, _) in task.unsettled_links() {
+        for pr in task.awaited() {
             for row in task.rows_of(pr) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
             }
