@@ -27,6 +27,8 @@ use super::Task;
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goes {
+    /// Its member reviews a request of somebody else. It rests the member's own work alone: a wait goes on beside it.
+    Helping,
     /// A run waits for its turn.
     InQueue,
     /// A request with every approve waits for its merge.
@@ -35,8 +37,6 @@ pub enum Goes {
     InReview,
     /// Nobody can work on it: it was let go and not taken again yet, or the owner holds it.
     Waiting,
-    /// Its member reviews a request of somebody else.
-    Helping,
 }
 
 /// A stretch and what it went to.
@@ -51,7 +51,8 @@ pub struct Clock {
     pub reviews: SignedDuration,
     /// The wait for a run's turn and for the merge.
     pub queue: SignedDuration,
-    /// The time in which nobody could work on it, or its member helped another: it counts as used for nobody.
+    /// The time in which nobody could work on it, or its member helped another in place of its own work: it counts as used
+    /// for nobody.
     pub parked: SignedDuration,
 }
 

@@ -1,1 +1,1 @@
-- **A member's own rows rest while they review a request of somebody else:** `co verdict` records since when they had the review, and that time counts for none of their rows.
+- **A member's own rows rest while they review a request of somebody else:** `co verdict` records since when they had the review, and that time counts as work on none of their rows. A row that waits meanwhile, as for its own reviews, still counts that wait.

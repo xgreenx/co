@@ -244,6 +244,21 @@ fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
     Ok(())
 }
 
+/// Ada reviews for another while her own request waits for its reviews, then for its merge. Break: let her review stand before
+/// those waits, which then look shorter than they were.
+#[test]
+fn a_review_for_another_rests_the_work_and_leaves_the_waits() -> Outcome {
+    let beside = Beside {
+        helped: vec![at("10:15")?..at("10:25")?, at("10:55")?..at("11:05")?],
+        ..Beside::default()
+    };
+
+    let clock = task(rounds())?.clock("Oven", &(at("10:00")?..at("11:07")?), &beside);
+
+    assert_eq!(clock.minutes(), [35, 20, 7, 5]);
+    Ok(())
+}
+
 /// Break: let the time run on while nobody holds the row.
 #[test]
 fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
