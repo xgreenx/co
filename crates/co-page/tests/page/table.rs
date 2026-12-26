@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves;
 use co_core::{PrState, Refusal};
+use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Plain, RequestState, Sum, Table, WorkTable};
 use co_shown::Line;
-use co_store::stages::{Ask, Stages, StagesRoute, Standing, StepsDone};
 use co_store::{Points, Stage};
 
 use crate::day::{HIDDEN, Page, at, created, settled};
@@ -50,6 +50,7 @@ fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing {
     Standing {
         stage,
         steps: Some(StepsDone { done: 1, all: 3 }),
+        time: None,
         next: next.to_owned(),
         merged: 0,
         requests: requests.collect(),

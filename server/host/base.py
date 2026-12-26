@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -109,11 +110,20 @@ def main(repository: str):
     made.chmod(0o444)
     with folder() as place:
         # The commit of main that lies in it.
-        code = Machine(Path(place), JOB, ["-nic", "none"]).run(made, ["git", "log", "-1", "--format=%H %cI"], [], say)
-    if code != 0:
+        told = []
+
+        def heard(piece: bytes):
+            told.append(piece)
+            say(piece)
+
+        code = Machine(Path(place), JOB, ["-nic", "none"]).run(made, ["git", "log", "-1", "--format=%H %cI"], [], heard)
+    commit = re.search(rb"^([0-9a-f]{40}) ", b"".join(told), re.M)
+    if code != 0 or not commit:
         made.unlink()
         known.write_text(now)
         sys.exit(f"{repository}: no job starts from the new image ({code}); the one before it stays")
+    # job.py tells it to a caller that sends a difference against it.
+    made.with_suffix(".commit").write_text(commit[1].decode() + "\n")
     new = link.with_suffix(".new")
     new.symlink_to(made.name)
     new.replace(link)
@@ -121,6 +131,7 @@ def main(repository: str):
     # A job may have opened the one before; older ones go.
     for old in sorted(link.parent.glob(f"{link.stem}.*.qcow2"))[:-2]:
         old.unlink()
+        old.with_suffix(".commit").unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

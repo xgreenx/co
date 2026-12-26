@@ -4,9 +4,9 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
+use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Table, WorkTable};
 use co_store::Stage;
-use co_store::stages::{Stages, StagesRoute, Standing, StepsDone};
 
 use crate::{Company, MEMBERS, Outcome, TASKS, Told};
 
@@ -100,6 +100,7 @@ pub(crate) fn sample() -> Outcome<Table> {
         let mut standing = Standing {
             stage,
             steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
+            time: None,
             next: next.to_owned(),
             merged: 0,
             requests: Vec::new(),

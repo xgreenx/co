@@ -35,6 +35,8 @@ pub(crate) struct Ask {
     pub(crate) read: Option<At>,
     /// The event a park waits for, until it comes.
     parked: Option<Until>,
+    /// When what it was parked for last came.
+    came: Option<At>,
     /// Whether the member ever parked it.
     kept: bool,
 }
@@ -43,6 +45,13 @@ impl Ask {
     /// Whether it stands in the queue: never parked, or its park's event came.
     pub(crate) fn queued(&self) -> bool {
         self.parked.is_none()
+    }
+
+    /// Since when it is in the member's hands: its first read, or the end of its park where that came later. None while it
+    /// is unread or parked.
+    pub(crate) fn in_hands(&self) -> Option<At> {
+        let read = self.read.filter(|_| self.queued())?;
+        Some(self.came.map_or(read, |came| came.max(read)))
     }
 }
 
@@ -70,6 +79,7 @@ impl Inbox {
             sent: sent.clone(),
             read: self.ahead.read.get(&sent.id).copied(),
             parked: None,
+            came: None,
             kept: false,
         });
     }
@@ -184,12 +194,12 @@ impl Inbox {
         parked.map(|a| a.sent.id)
     }
 
-    /// Returns each ask parked until `event` to the queue: the event came.
-    pub(crate) fn returned(&mut self, event: &Until) {
-        self.asks
-            .iter_mut()
-            .filter(|a| a.parked.as_ref() == Some(event))
-            .for_each(|a| a.parked = None);
+    /// Returns each ask parked until `event` to the queue: the event came at `at`.
+    pub(crate) fn returned(&mut self, event: &Until, at: At) {
+        for ask in self.asks.iter_mut().filter(|a| a.parked.as_ref() == Some(event)) {
+            ask.parked = None;
+            ask.came = Some(at);
+        }
     }
 
     /// The messages to the member it has not read, in the order logged.

@@ -28,7 +28,6 @@ pub mod queue;
 pub mod raised;
 pub mod roster;
 pub mod spec;
-pub mod stages;
 pub mod steps;
 pub mod store;
 pub mod task;

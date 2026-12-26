@@ -738,10 +738,6 @@ pub struct Told {
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,
-    /// The same word to the others, where it went first to those whose rows it changes: they hear it with their next
-    /// work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub later: Option<SentTo>,
 }
 
 /// `msg.stands`: the line the caller reads first while something keeps it from its work, which `co msg inbox` and

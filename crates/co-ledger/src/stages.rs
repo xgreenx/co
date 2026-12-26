@@ -5,12 +5,13 @@ use std::fmt;
 
 use co_core::daemon::Route;
 use co_core::{At, PullRequestRef, TaskId};
+use co_store::order::Subtask;
+use co_store::steps::Steps;
+use co_store::{Requested, RowRequest, Stage, Stood};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::order::Subtask;
-use crate::plan::{Requested, RowRequest, Stage, Stood};
-use crate::steps::Steps;
+use crate::gripes::Minutes;
 
 /// From how many minutes on an answer says how old it is: without an event the daemon looks at GitHub each five.
 const OLD: i64 = 6;
@@ -50,6 +51,8 @@ pub struct Standing {
     pub stage: Stage,
     /// How many of its steps are done; none for a row without steps.
     pub steps: Option<StepsDone>,
+    /// Its time, and what it used of it; none for one that nobody took or whose points give no time.
+    pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
     /// How many of its requests merged.
@@ -82,14 +85,15 @@ impl From<&Steps> for StepsDone {
 }
 
 impl Standing {
-    /// That of a row that stands as `stood`, with its `requests` and its `steps`.
-    pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>) -> Standing {
+    /// That of a row that stands as `stood`, with its `requests`, its `steps` and its `time`.
+    pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         let drafts = requests.iter().filter(|one| one.stands == Requested::Draft);
         Standing {
             stage: stood.next.stage(),
             steps: steps.map(StepsDone::from),
+            time,
             next: stood.next.to_string(),
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
@@ -100,11 +104,14 @@ impl Standing {
 }
 
 impl fmt::Display for Standing {
-    /// `in review, 3 of 5 steps done: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
+    /// `in review, 3 of 5 steps done, 40 min of 55 min used, 15 min left: approves by architect; 1 of 2 requests merged; last change 2026-12-24T09:30:00+00:00; <links>`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.stage)?;
         if let Some(StepsDone { done, all }) = self.steps {
             write!(f, ", {done} of {all} steps done")?;
+        }
+        if let Some(time) = &self.time {
+            write!(f, ", {time}")?;
         }
         write!(f, ": {}", self.next)?;
         let all = self.requests.len();
@@ -153,5 +160,25 @@ impl fmt::Display for Counted {
             .map(|(stage, rows)| format!("{rows} {stage}"))
             .collect();
         f.write_str(&counted.join("; "))
+    }
+}
+
+/// The time a row has and what it used of it. It reads as `40 min of 55 min used, 15 min left`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeUsed {
+    /// The time that it has together with the rows taken with it.
+    pub given: Minutes,
+    /// What it used.
+    pub used: Minutes,
+}
+
+impl fmt::Display for TimeUsed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let TimeUsed { given, used } = self;
+        write!(f, "{used} of {given} used, ")?;
+        match given.0.checked_sub(used.0) {
+            Some(left) => write!(f, "{} left", Minutes(left)),
+            None => write!(f, "{} over", Minutes(used.0.abs_diff(given.0))),
+        }
     }
 }
