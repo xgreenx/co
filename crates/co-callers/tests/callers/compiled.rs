@@ -896,13 +896,13 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     )?;
     program.write("alone/src/lib.rs", "pub fn alone() {\n    drop(1);\n}\n")?;
     let index = program.indexed()?;
-    let gaps = |file: &str, text: &str| -> Outcome<Vec<String>> {
+    let after = |base: &str, file: &str, text: &str| -> Outcome<Vec<String>> {
         let before = fs::read_to_string(program.clone.path().join(file)).ok();
         program.write(file, text)?;
         let head = program.clone.path().commit_all("a change");
         let asked = Asked {
             clone: program.clone.path(),
-            base: index.commit().clone(),
+            base: base.parse()?,
             head: head.parse()?,
         };
         let gaps = index.reaches(&asked, &System::default())?.gaps;
@@ -912,6 +912,8 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
         }
         Ok(gaps)
     };
+    let made = index.commit().to_string();
+    let gaps = |file: &str, text: &str| after(&made, file, text);
     let outside = ["The code of `lend` was not read: it is no member of the workspace."];
     let inner = INNER.replace("self.0 + 20", "self.0 + 21");
     assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
@@ -930,6 +932,13 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     let shop = SHOP.replace("drop(90)", "drop(91)");
     assert_eq!(gaps("shop/src/lib.rs", &shop)?, Vec::<String>::new());
     assert_eq!(gaps("shop/src/new.rs", "pub fn new() {}\n")?, Vec::<String>::new());
+    // Another change added the file since the index was made, and this one changes a line of it.
+    program.write("shop/src/later.rs", "pub fn later() {\n    drop(1);\n}\n")?;
+    let base = program.clone.path().commit_all("another change");
+    assert_eq!(
+        after(&base, "shop/src/later.rs", "pub fn later() {\n    drop(2);\n}\n")?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 

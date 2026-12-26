@@ -30,7 +30,7 @@ use crate::duty::{Duty, News, RETRY, Tell};
 use crate::tried::Tried;
 use daemon_cost::{Judged, Looked};
 
-pub use daemon_cost::{Costs, DaemonCost, OwnCosts};
+pub use daemon_cost::{Costs, DaemonCost, OwnCosts, Worked};
 pub use deployed_image::DeployedImage;
 pub use docker_disk::DockerDisk;
 pub use docker_tests::{DockerTests, LabelsNow, TestsError, TestsOf};

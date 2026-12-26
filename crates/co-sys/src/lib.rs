@@ -14,6 +14,7 @@
 
 mod file;
 mod folder;
+mod load;
 mod lock;
 #[cfg(target_os = "macos")]
 mod notifications;
@@ -26,6 +27,7 @@ mod used;
 
 pub use file::{OpenedFile, PlainFile};
 pub use folder::OwnFolder;
+pub use load::Load;
 pub use lock::FileLock;
 #[cfg(target_os = "macos")]
 pub use notifications::Notifications;

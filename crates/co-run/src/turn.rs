@@ -21,6 +21,7 @@ use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
 
 use crate::away::{Sends, Stays};
+use crate::cache::{CachePort, PORT};
 use crate::copies::Copies;
 use crate::entry::{End, Entry, Out};
 use crate::lanes::{Lane, Places};
@@ -412,6 +413,17 @@ impl Turn {
     }
 
     fn command(&mut self, starts: Starts<'_>) -> End {
+        let cache = match &starts {
+            // A quiet run has a server of its own, in the class it is meant for.
+            Starts::Copy(copies) if !self.entry.quiet => copies.cache_port().map(CachePort::here),
+            _ => None,
+        };
+        if let Some(slow) = cache.and_then(|cache| cache.slow) {
+            self.entry.slow_server = Some(slow);
+            if let Err(error) = self.runs.write(&self.entry) {
+                tracing::warn!(%error, "co run: nobody is told of a compiler's cache on the slow cores");
+            }
+        }
         let what = &self.entry.what;
         let scripted = matches!(starts, Starts::Script(_));
         let away = what.lane == Lane::Away;
@@ -468,6 +480,9 @@ impl Turn {
         };
         if quiet {
             command.envs(self.quiet.env());
+        }
+        if let Some(cache) = cache {
+            command.env(PORT, cache.port.to_string());
         }
         // What the command starts holds this lock too, so the queue waits for it should this process be killed. As the
         // standard input it goes with a server the command leaves behind, which closes its own.

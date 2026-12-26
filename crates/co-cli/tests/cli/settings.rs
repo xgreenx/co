@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 use co_cli::cmd::settings::follow::MainCheckout;
 use co_cli::cmd::settings::head::HeadCheck;
 use co_cli::provenance::Provenance;
-use co_core::company::Settings;
+use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Env, Home, Sha};
 use co_fixtures::Program as _;
@@ -1296,9 +1296,14 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
-        !said.contains(differs) && said.contains("the lock: ~/gone is not there"),
+        said.contains("\"Read(~/shut/**)\"")
+            && !said.contains(differs)
+            && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
+    let rules = checkout.0.path().join(".claude/settings.json");
+    let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
+    fs::write(&rules, fs::read_to_string(&rules)?.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
     let run = |args: &[&str], root: Option<&Path>| {
         let mut run = Command::new(installed.program()?);
@@ -1332,6 +1337,12 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
         assert_eq!(parts.join("off").exists(), off, "co lock {turn}");
         assert_eq!(co(&["settings", "check"], root)?.0.contains("switched off"), off);
     }
+    fs::remove_dir_all(home.path().join("shut"))?;
+    let gone = "~/shut stood there and is gone";
+    let checked = run(&["settings", "check"], root)?;
+    assert!(String::from_utf8(checked.stdout)?.contains(gone));
+    let laid = run(&["settings", "lay", "--lock"], root)?;
+    assert!(laid.status.code() == Some(1) && String::from_utf8(laid.stderr)?.contains(gone));
     Ok(())
 }
 
@@ -1478,6 +1489,7 @@ impl Origin {
         }
         let path = origin.join(file);
         let was = fs::read_to_string(&path).unwrap_or_default();
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
         fs::write(&path, format!("{text}{was}"))?;
         Origin::git(origin, &["add", "--", file])?;
         Origin::git(origin, &["commit", "--quiet", "--message", file])?;
@@ -1609,6 +1621,46 @@ fn a_fault_of_main_stops_no_merge() -> Outcome {
     Ok(())
 }
 
+/// A version of co may lay another text than the program that runs here, and its request brings it: it passes as the very
+/// commit that the version's trial on this machine passed. Breaks: let a text pass by what the pin names alone; take the
+/// record of another commit; or let a text pass that the trial did not lay.
+#[test]
+fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
+    let origin = Origin::open()?;
+    let hook = "build/git-hooks/company/pre-push";
+    let stops = |told: Result<Files, String>| matches!(told, Err(why) if why.contains(&format!("{hook}: it is not the text co lays")));
+    let alone = origin.commit("main~0", hook, "# another text\n")?;
+    assert!(stops(origin.lets(COMPANY, &alone)?), "nobody lays that text");
+
+    let rev = "f".repeat(40);
+    let pin =
+        format!("[dependencies]\nco-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n");
+    let version = origin.commit(&alone, "build/co/Cargo.toml", &pin)?;
+    assert!(stops(origin.lets(COMPANY, &version)?), "no trial laid it");
+
+    let home = Home::at(origin.sample.1.path());
+    let own = home.work().join("co-update/versions").join(&rev);
+    fs::create_dir_all(&own)?;
+    let tried = |head: &str, laid: &str| {
+        let record = format!("{{\"head\":\"{head}\",\"back\":false,\"laid\":[\"{laid}\"]}}");
+        fs::write(own.join("tried.json"), record)
+    };
+    tried(&alone, hook)?;
+    assert!(
+        stops(origin.lets(COMPANY, &version)?),
+        "the trial was of another commit"
+    );
+    tried(&version, "bin/co")?;
+    assert!(stops(origin.lets(COMPANY, &version)?), "the trial laid another file");
+    tried(&version, hook)?;
+    let told = origin.lets(COMPANY, &version)?;
+    assert!(
+        matches!(&told, Ok(Files::Pass(told)) if told.contains(hook)),
+        "{told:?}"
+    );
+    Ok(())
+}
+
 /// A key that this program does not know stops the merge that brings it, by the key and the program's version: once merged
 /// it would stop every command. Breaks: compare the merge's faults with nothing; or name no version, and nobody knows
 /// what the request waits for; or name main's commit, and its author hears of the same fault each time main moves.
@@ -1658,7 +1710,8 @@ fn a_head_hides_no_file_from_the_check() -> Outcome {
     Ok(())
 }
 
-/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not.
+/// Breaks: move it past a file changed by hand, a version under way, a merge that says not yet, or a fault that it has not;
+/// tell one fault in other words after each merge.
 #[test]
 fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
     let origin = Origin::open()?;
@@ -1712,6 +1765,12 @@ fn the_main_checkout_follows_main_unless_something_holds_it_back() -> Outcome {
         return Err("a fault of the settings".into());
     };
     assert!(why.contains(STALE.1), "{why}");
+    origin.commit("main", "docs/org.md", "A line beside it.\n")?;
+    assert_eq!(
+        origin.follows()?,
+        Followed::Held(why),
+        "one fault, whatever merged since"
+    );
     let mended = fs::read_to_string(at.join("build/templates/brief/developer.md"))?.replacen(STALE.0, "", 1);
     fs::write(at.join("build/templates/brief/developer.md"), mended)?;
     Origin::git(at, &["commit", "--quiet", "--all", "--message", "mended"])?;

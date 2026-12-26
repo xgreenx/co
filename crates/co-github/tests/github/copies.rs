@@ -257,6 +257,51 @@ fn a_look_asks_the_copy_whether_the_base_holds_a_commit_and_a_merge_asks_github(
     }
 }
 
+/// Whether the base branch holds what a head merged is told by the copy too, and a merge is judged by GitHub's word, also
+/// after a look judged the same head. Breaks: ask GitHub in a look; or hand a look's judgement to a merge.
+#[test]
+fn a_look_asks_the_copy_whether_the_base_branch_holds_what_a_head_merged() {
+    let shelf = Shelf::open();
+    let at = shelf.origin();
+    shelf.write("README.md", "one\n");
+    shelf.commit("start");
+    at.run(&["checkout", "-q", "-b", "feature"]);
+    shelf.write("a.txt", "one\n");
+    let approved = shelf.commit("the change");
+    at.run(&["checkout", "-q", TRUNK]);
+    shelf.write("README.md", "two\n");
+    let moved = shelf.commit("main moved");
+    at.run(&["checkout", "-q", "-b", "other"]);
+    shelf.write("b.txt", "one\n");
+    let other = shelf.commit("another branch");
+    let merges = |from: &str| {
+        at.run(&["checkout", "-q", "-B", "head", approved.as_str()]);
+        at.run(&["merge", "-q", "--no-edit", from]);
+        commit_id(&at.head())
+    };
+    let cache = TempDir::new().expect("a folder");
+    let look = Known::new(cache.path()).compared_by(Arc::new(shelf.copies()));
+    for (from, taken, held) in [(TRUNK, &moved, true), ("other", &other, false)] {
+        let head = merges(from);
+        let mut github = FakeGitHub::cloned(&at);
+        github.add(URL, head.as_str(), &["a.txt"]);
+        github.prs.get_mut(URL).expect("the request").base_sha = Some(moved.clone());
+        // GitHub says the contrary, which tells whose answer it is.
+        let contrary = if held { &mut github.lacks } else { &mut github.holds };
+        contrary.insert((REPO.to_owned(), taken.to_string(), format!("refs/heads/{TRUNK}")));
+        for (known, by_copy) in [(look.clone(), true), (look.clone().for_merges(), false)] {
+            let mut carry = Carry::new(&github, known, Carry::monotonic());
+            let heads = carry.heads(&pull(URL), &head).expect("an answer");
+            let counts = if held == by_copy {
+                vec![approved.clone()]
+            } else {
+                Vec::new()
+            };
+            assert_eq!(heads, counts, "{from}, by the copy: {by_copy}");
+        }
+    }
+}
+
 /// An approve on a request of more files than GitHub lists counts at the merge of the base after it, and at none that
 /// changes a line of it. Break: compare by GitHub, whose list is cut short, and its reviewer reads all of it again.
 #[test]

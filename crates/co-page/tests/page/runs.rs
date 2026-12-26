@@ -98,6 +98,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
         started,
         place: None,
         quiet: false,
+        slow_server: None,
         shut: None,
         ended,
         end,

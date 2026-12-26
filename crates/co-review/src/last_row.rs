@@ -19,6 +19,7 @@ use jiff::Timestamp;
 
 use crate::allowance::InWork;
 use crate::at_work::{AtRest, Known};
+use crate::beside::SmallRows;
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 use crate::plan::Ended;
@@ -280,6 +281,14 @@ impl<'r> Board<'r> {
         Board { stages, ..self }
     }
 
+    /// Runs `check` over this board as if no hold of the owner's stood.
+    pub(crate) fn without_hold<T>(&mut self, check: impl FnOnce(&Board<'r>) -> T) -> T {
+        let hold = self.hold.take();
+        let answer = check(self);
+        self.hold = hold;
+        answer
+    }
+
     /// How far `row` of `task` is; none where nobody told it.
     fn standing(&self, task: &Task, row: &Row) -> Option<&Standing> {
         let subtask = Subtask {
@@ -482,6 +491,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(board.offering(listed).told(self.stages.stages()))
     }
 
+    /// The open tasks of `open` under `write`, with the owners of their rows among `roster` and the questions and the
+    /// stages as `known` tells them.
+    pub(crate) fn board_of<'r>(
+        &self,
+        write: &Write<'_>,
+        open: Open,
+        roster: &'r Roster,
+        known: Known,
+    ) -> Result<Board<'r>, CompanyError> {
+        let listed = self.listed(write, &open);
+        let plan = |id: &str| write.plan(id);
+        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
+        Ok(board.offering(listed).told(known.stages))
+    }
+
     /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions and the
     /// stages as `known` tells them.
     pub(crate) fn board_in<'r>(
@@ -490,11 +514,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         roster: &'r Roster,
         known: Known,
     ) -> Result<Board<'r>, CompanyError> {
-        let open = Open::of(write)?;
-        let listed = self.listed(write, &open);
-        let plan = |id: &str| write.plan(id);
-        let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
-        Ok(board.offering(listed).told(known.stages))
+        self.board_of(write, Open::of(write)?, roster, known)
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
@@ -504,25 +524,33 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// How each member of `roster` stands, all by one read of the plans.
-    pub fn members_now(&self, roster: &Roster) -> Result<MembersNow, CompanyError> {
+    pub fn members_now<'c>(&'c self, roster: &'c Roster) -> Result<MembersNow<'c>, CompanyError> {
         let board = self.board(roster)?;
         let members = roster.members().iter();
         Ok(MembersNow {
             busy: board.busy(roster),
             turns: board.turns(roster),
             rest: members.map(|one| (one.session.clone(), board.at_rest(one))).collect(),
+            small: SmallRows {
+                store: self.store.as_ref(),
+                routing: &self.config.routing,
+                limits: self.build.limits()?,
+                board,
+            },
         })
     }
 }
 
 /// How the members stand, each by its session.
-pub struct MembersNow {
+pub struct MembersNow<'c> {
     /// What those have in work who have some.
     pub busy: BTreeMap<String, InWork>,
     /// Whose turn it is to hear of a free row first: the least of them.
     pub turns: BTreeMap<String, Turn>,
     /// Why each is free, as far as it is.
     pub rest: BTreeMap<String, AtRest>,
+    /// What goes beside a free row for each.
+    pub small: SmallRows<'c>,
 }
 
 impl Board<'_> {

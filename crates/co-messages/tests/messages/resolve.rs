@@ -2138,3 +2138,49 @@ fn a_hold_says_why_in_one_short_line_without_a_credential() {
     assert_eq!(desk.holds(), []);
     desk.hold(ME, &long[1..]).expect("the longest reason");
 }
+
+/// Break: read the staff once in `re` or `hand` and again inside `send`.
+#[test]
+fn re_and_hand_read_the_staff_once() {
+    struct Counted {
+        reach: Reach,
+        calls: Arc<AtomicUsize>,
+    }
+    impl Staff for Counted {
+        fn reach(&self) -> Result<Reach, Refusal> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(self.reach.clone())
+        }
+    }
+    let mut desk = Desk::new();
+    let calls = Arc::new(AtomicUsize::new(0));
+    desk.sending.staff = Arc::new(Counted {
+        reach: Reach {
+            directory: Arc::new(directory()),
+        },
+        calls: Arc::clone(&calls),
+    });
+
+    let ask = desk.send(BOSS, "me", "check the build");
+    calls.store(0, Ordering::Relaxed);
+    let reply = Resolve::Re {
+        item: ask,
+        to: "boss".to_owned(),
+        text: "passed".to_owned(),
+        notice: false,
+        ask: false,
+        files: Vec::new(),
+    };
+    desk.resolved(ME, reply);
+    assert_eq!(calls.load(Ordering::Relaxed), 1, "re reads staff once");
+
+    let ask = desk.send(BOSS, "me", "check the tests");
+    calls.store(0, Ordering::Relaxed);
+    let hand = Resolve::Hand {
+        item: ask,
+        to: member_name("other"),
+        text: "your area".to_owned(),
+    };
+    desk.resolved(ME, hand);
+    assert_eq!(calls.load(Ordering::Relaxed), 1, "hand reads staff once");
+}

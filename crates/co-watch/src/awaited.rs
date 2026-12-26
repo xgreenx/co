@@ -7,22 +7,31 @@ use co_github::NoCarry;
 use co_store::What;
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, Tasks as _};
+use co_store::task::{LoadError, Task, Tasks as _};
 
 /// A store whose plans name what their rows wait for.
 pub(crate) trait Awaited {
-    /// Each thing of one kind, as `pick` takes it, that an unfinished row of an open plan waits or is held for, with the
-    /// first task that names it.
-    fn awaited<T: Ord>(&self, pick: impl Fn(What) -> Option<T>) -> Result<BTreeMap<T, String>, LoadError>;
+    /// Each thing of one kind, as `pick` takes it, that an unfinished row of an open plan waits or is held for and no
+    /// task satisfies `already` for, with the first task that names it.
+    fn awaited<T: Ord>(
+        &self,
+        pick: impl Fn(What) -> Option<T>,
+        already: impl Fn(&Task, &T) -> bool,
+    ) -> Result<BTreeMap<T, String>, LoadError>;
 
     /// Writes into the log of `task` that it came.
     fn came(&self, task: &str, body: Body, routing: &Routing) -> Result<(), LoadError>;
 }
 
 impl Awaited for Store {
-    fn awaited<T: Ord>(&self, pick: impl Fn(What) -> Option<T>) -> Result<BTreeMap<T, String>, LoadError> {
+    fn awaited<T: Ord>(
+        &self,
+        pick: impl Fn(What) -> Option<T>,
+        already: impl Fn(&Task, &T) -> bool,
+    ) -> Result<BTreeMap<T, String>, LoadError> {
+        let tasks = self.tasks()?.tasks;
         let mut awaited = BTreeMap::new();
-        for task in self.tasks()?.tasks.iter().filter(|task| task.open()) {
+        for task in tasks.iter().filter(|task| task.open()) {
             let rows = self.plan(&task.id)?.rows();
             let open = rows.into_iter().filter(|row| !row.closed());
             let needs = open.flat_map(|row| row.held_for().into_iter().chain(row.needs));
@@ -30,6 +39,7 @@ impl Awaited for Store {
                 awaited.entry(one).or_insert_with(|| task.id.clone());
             }
         }
+        awaited.retain(|one, _| tasks.iter().all(|task| !already(task, one)));
         Ok(awaited)
     }
 

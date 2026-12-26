@@ -15,6 +15,7 @@ use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::Took;
 use co_review::decided::WholeTask;
+use co_review::free::FreeRoute;
 use co_review::wanted::Wanted;
 use co_store::Row;
 use co_store::called::{self, called};
@@ -82,19 +83,13 @@ impl Command for TakeArgs {
             not,
         } = self;
         let place = &ctx.company;
-        let store = place.store(&checked)?;
-        let mut co = place.acting(store)?;
         let out = &mut *ctx.out;
         let Some(id) = id else {
-            let roster = Roster::of(&**store)?;
-            let member = co.standing(&roster)?;
-            out.print(format_args!("{}\n", co.free_rows(member)?))?;
-            let unread = co.unread_merges(member)?;
-            if !unread.0.is_empty() {
-                out.print(format_args!("{unread}\n"))?;
-            }
+            out.print(ask::<FreeRoute>(place.daemon()?, &(), ANSWER)?)?;
             return Ok(ExitCode::SUCCESS);
         };
+        let store = place.store(&checked)?;
+        let mut co = place.acting(store)?;
         if let Some(why) = not {
             let words = row.join(" ");
             let row = co.pass(&id, &words.split_whitespace().collect::<Vec<_>>(), &why)?;

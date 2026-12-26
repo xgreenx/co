@@ -192,6 +192,16 @@ impl PlaceLine {
         })
     }
 
+    /// The change on `branch` of `repo` gets a draft at `now`. The place it goes in by stays its own for as long as one
+    /// that its author hears of: a draft has none until it is ready.
+    pub(crate) fn drafts_by(&self, repo: &Repo, branch: &str, now: Timestamp) {
+        self.change(|line| {
+            if let Some(one) = line.iter_mut().find(|one| one.is(repo, branch)) {
+                one.told.get_or_insert(now.into());
+            }
+        });
+    }
+
     /// Takes the change on `branch` of `repo` out of the line.
     pub fn leave(&self, repo: &Repo, branch: &str) {
         self.change(|line| line.retain(|one| !one.is(repo, branch)));
@@ -223,6 +233,15 @@ impl PlaceLine {
     /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
     pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
         self.change(|line| {
+            for one in line
+                .iter_mut()
+                .filter(|one| one.repo == *places.repo && one.own.is_none())
+            {
+                let draft = open
+                    .iter()
+                    .find(|pull| pull.draft && !pull.fork && pull.branch == one.tip.branch);
+                one.own = draft.map(|pull| pull.pr.clone());
+            }
             line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.missed(places.now));
             let mut tells = Vec::new();
             for at in 0..line.len() {
@@ -252,12 +271,21 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again, and a request that merged, closed or went back to a draft frees a place.
+    /// A push to a branch makes it work again, but one whose author heard of a place keeps that; and a request that
+    /// merged, closed or went back to a draft frees a place.
     fn hear(&self, event: &GitHubEvent) {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
-                self.leave(&event.repo, branch);
+                self.change(|line| {
+                    line.retain_mut(|one| {
+                        if moved(one) {
+                            one.tip.head = head.clone();
+                            return one.told.is_some();
+                        }
+                        true
+                    });
+                });
             }
         }
         let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));

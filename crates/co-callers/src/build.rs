@@ -10,7 +10,7 @@ use crate::scip::{self, Document, NotScip};
 use crate::symbol::Symbol;
 use crate::testcode::TestCode;
 use crate::texts::{Files, Texts};
-use crate::{Kind, Place};
+use crate::{Kind, Place, Source};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
@@ -123,6 +123,7 @@ impl Index {
             test_modules: code.tests.modules,
             gaps: Vec::new(),
             outside: None,
+            source: Source::Run,
         }
     }
 }

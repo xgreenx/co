@@ -14,10 +14,12 @@
 #   closed for that long, and tells which. The labels stand in `[container]` of `shell.toml`; one with `keep` stays, as
 #   does every volume. With `removes = false` it only says what it would remove. It runs once Docker has answered a
 #   member's hold, and only where `docker.toml` has co keep the machine.
-# - `daemon_cost = { mb = 250, percent = 3 }` tells once that the co daemon holds over `mb` MB of 1,048,576 bytes, or uses
-#   over `percent` of one processor core, and once more when it is under that bar again. Its memory is the smallest of three
-#   readings half a minute apart. Its processor time counts since it was last judged, or since its start where that is
-#   later; a young daemon also has to use so much while its memory is read. Under ten minutes of either it is judged later.
+# - `daemon_cost = { mb = 250, thousand_commands = "25s" }` tells once that the co daemon holds over `mb` MB of 1,048,576
+#   bytes, or works longer than `thousand_commands` for each thousand commands that ran, and once more when it is under that
+#   bar again. Its memory is the smallest of three readings half a minute apart, ten minutes after its start at the
+#   earliest. Its work is the processor time of the hours that `co costs` keeps and that began since it was last judged,
+#   over a thousand commands at least, without the programs it starts. `percent`, the bar of an earlier version, is passed
+#   over.
 # - `same_copy = { folder = "settings", run = ["bash", "sync.sh", "--dry-run"], same = "Nothing changed", mend = "<how the
 #   two are joined>" }` runs your program in a folder below the home and tells what it prints, and `mend`, where that does
 #   not hold the words of `same`. Of a program that fails it tells that alone: what it printed may hold a key.

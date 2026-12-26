@@ -1,6 +1,6 @@
 //! The index: each piece of code that runs, and who names it.
 
-use crate::{Kind, Place};
+use crate::{Kind, Place, Source};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,6 +27,9 @@ pub struct Index {
     /// None where nothing was compiled.
     #[serde(default)]
     pub(crate) outside: Option<BTreeMap<String, String>>,
+    /// Who made it, by the place where it was kept.
+    #[serde(skip)]
+    pub(crate) source: Source,
 }
 
 /// A function, a constant or a type.

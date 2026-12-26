@@ -22,6 +22,7 @@ use co_fixtures::settings::settings;
 use co_fixtures::tasks::TaskFolder;
 use co_github::{Carry, KeptCarry, Known};
 use co_messages::envelope::MessageId;
+use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Parked, Record, Sent, Wake};
 use co_messages::messages::room::Room;
@@ -224,6 +225,7 @@ impl Duty for Script {
 pub(crate) struct Desk {
     pub(crate) tasks: TaskFolder,
     pub(crate) store: Arc<Store>,
+    pub(crate) staff: Arc<KeptStaff>,
     state: TempDir,
     pub(crate) room: Arc<Room>,
     clusters: Clusters,
@@ -260,11 +262,12 @@ impl Desk {
         let room = Arc::new(Room::of(
             Mailroom::start(&state.path().join("messages"), &history, started).unwrap(),
         ));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let duties = Arc::new(Duties {
             store: Arc::clone(store.reading()),
             sends: WatcherSends {
                 room: Arc::clone(&room),
-                staff: Arc::clone(store.reading()) as Arc<_>,
+                staff: Arc::clone(&staff) as Arc<_>,
                 clock: Arc::new(now.clone()),
                 settings: settings(StaffLimits::default()),
             },
@@ -278,6 +281,7 @@ impl Desk {
         Desk {
             tasks,
             store,
+            staff,
             state,
             room,
             clusters,

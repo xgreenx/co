@@ -94,7 +94,7 @@ impl Kitchen {
                 store: Arc::new(ReadStore::folder("/nowhere")),
                 labels: Box::new(|| Ok(None)),
             },
-            costs: Box::new(OwnCosts),
+            costs: Box::new(OwnCosts::of(&Home::at("/nowhere"))),
             github: Arc::new(FakeGitHub::default()),
         };
         let checks = Check::all(&Build::at(self.main.path().join("build"))).expect("the check");
