@@ -818,7 +818,7 @@ fn the_settings_do_not_keep_a_request_of_the_daemon_and_all_else_does() -> Outco
         request.own = true;
         assert!(matches!(request.found()?.standing(), Standing::Merges(_)));
         assert_eq!(request.files.asked.get(), 1, "its files are checked");
-        request.files.faulty = Some("a.toml: unread".to_owned());
+        request.files = Checks::telling(Ok(Files::Faulty("a.toml: unread".to_owned())));
         let standing = request.found()?.standing();
         assert!(matches!(&standing, Standing::Left { .. }), "{standing:?}");
     }

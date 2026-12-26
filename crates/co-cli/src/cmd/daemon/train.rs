@@ -115,7 +115,7 @@ impl Daemon {
         Ok(Some(Train {
             drives: LiveDrives {
                 row: next.row,
-                looks: self.looks(&common.room, &github),
+                looks: self.looks(&common.room, &github, Arc::clone(&common.staff) as _),
                 github,
                 sends,
                 merges: self.config.approvals.merge.clone(),
