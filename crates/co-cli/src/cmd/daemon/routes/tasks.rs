@@ -1,0 +1,92 @@
+//! The page's views of the tasks.
+
+use std::sync::Arc;
+
+use super::Handlers;
+use crate::cmd::daemon::common::Common;
+use co_core::StaffLimits;
+use co_messages::msg::buttons::KeptButtons;
+use co_page::deploys::TaskDeploys;
+use co_page::history::TaskHistory;
+use co_page::mail::Unread;
+use co_page::rows::TaskPlan;
+use co_page::steps::TaskSteps;
+use co_page::talk::TaskTalk;
+use co_page::waits::OwnerWaits;
+use co_page::wishes::WishList;
+
+use crate::cmd::daemon::Daemon;
+
+impl Common<'_> {
+    /// The handlers of the tasks, their rows, talk and history, and of what waits for the owner, which says where
+    /// `buttons` stand.
+    pub fn tasks(&self, buttons: Option<Arc<KeptButtons>>) -> Handlers {
+        let Daemon { store, .. } = self.daemon;
+        let open = self.open_tasks();
+        let rows = TaskPlan {
+            questions: self.room.clone(),
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let waits = OwnerWaits {
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            words: self.words.clone(),
+            buttons,
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            clock: self.clock.clone(),
+            build: self.daemon.build.clone(),
+        };
+        let talk = Arc::new(TaskTalk {
+            store: Arc::clone(store.reading()),
+            words: self.words.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+            clock: self.clock.clone(),
+        });
+        let unread = Unread {
+            talk: Arc::clone(&talk),
+            seen: Arc::clone(&self.seen),
+        };
+        let history = TaskHistory {
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
+        let deploys = TaskDeploys {
+            underway: self.underway.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let steps = TaskSteps {
+            questions: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let wishes = WishList {
+            questions: self.room.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        vec![
+            Arc::new(deploys),
+            Arc::new(steps),
+            Arc::new(wishes),
+            Arc::new(rows),
+            Arc::new(open),
+            Arc::new(waits),
+            talk,
+            Arc::new(unread),
+            Arc::new(history),
+        ]
+    }
+}
