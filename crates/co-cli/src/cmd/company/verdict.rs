@@ -142,7 +142,7 @@ impl VerdictArgs {
     ) -> Result<String, Refusal> {
         let pull = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
         Ok(match &first.since {
-            Some(since) => clone.since(since, &pull.head_sha)?,
+            Some(since) => clone.since(since, &pull)?,
             None => co.diff(&DiffAsk {
                 pr: &pull,
                 clone,
@@ -298,7 +298,7 @@ impl VerdictArgs {
                 }) else {
                     return Err(first.into());
                 };
-                // A reader that closed the output, as `head` does, still learns that nothing is recorded.
+                // Where the output takes nothing, that nothing is recorded is said all the same.
                 return Err(match out.print(unread) {
                     Ok(()) => Refusal::new(format!("{first}. It stands above.")),
                     Err(_) => first.into(),

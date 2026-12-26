@@ -811,7 +811,7 @@ impl Company<'_> {
                 let rows = || given.iter().map(|(_, row)| row);
                 let before = rows().fold(board.in_work(member), |sum, row| sum.without(task_id.as_str(), row));
                 if wanted.said.mend.is_none()
-                    && let Some(refusal) = before.refuses(task_id.as_str(), first)
+                    && let Some(refusal) = before.refuses(&task, first)
                 {
                     return Err(refusal);
                 }

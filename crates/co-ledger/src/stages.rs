@@ -90,12 +90,13 @@ impl From<&Steps> for StepsDone {
 impl Standing {
     /// That of a row that stands as `stood`, with its `requests`, its `steps` and its `time`.
     pub fn of(stood: &Stood, requests: &[RowRequest], steps: Option<&Steps>, time: Option<TimeUsed>) -> Standing {
+        let writes = stood.next.writes(requests, steps);
         let mut requests: Vec<&RowRequest> = requests.iter().collect();
         requests.sort_by_key(|one| matches!(one.stands, Requested::Merged(_)));
         let drafts = requests.iter().filter(|one| one.stands == Requested::Draft);
         Standing {
             stage: stood.next.stage(),
-            writes: Some(stood.next.writes(steps)),
+            writes: Some(writes),
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),

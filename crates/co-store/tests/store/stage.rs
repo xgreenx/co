@@ -4,7 +4,7 @@ use co_core::PullRequestRef;
 use co_github::Checks;
 use co_store::{Lacks, Need, Needed, Next, OwnerCell, Requested, RowRequest, RowState, Served, Stage, Stands, Wait};
 
-fn requests(stands: &[Requested]) -> Vec<RowRequest> {
+pub(crate) fn requests(stands: &[Requested]) -> Vec<RowRequest> {
     let pr: PullRequestRef = "https://github.com/ada/company/pull/9".parse().expect("a link");
     let of = |stands: &Requested| RowRequest {
         pr: pr.clone(),
@@ -168,7 +168,8 @@ fn a_row_that_stands_still_says_why() {
 }
 
 /// What leaves a member something to write: a piece not begun, one without a request, one that a check or a reviewer sent
-/// back. What waits for others doesn't. Break: count a request in review, or one that merged, as written.
+/// back, and a draft, also beside a request in review. What waits for others doesn't. Breaks: count a request in review, or
+/// one that merged, as written; or ask the request that comes next alone.
 #[test]
 fn a_member_writes_where_nobody_else_is_awaited() {
     let taken = RowState::Taken("ada");
@@ -176,7 +177,9 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![], true),
         (vec![open(Checks::Failing, lead())], true),
         (vec![open(Checks::Passing, Lacks::Changes)], true),
-        (vec![Requested::Draft], false),
+        (vec![Requested::Draft], true),
+        (vec![open(Checks::Pending, lead()), Requested::Draft], true),
+        (vec![Requested::Merged(Served::Lacking), Requested::Draft], true),
         (vec![open(Checks::Pending, lead())], false),
         (vec![open(Checks::Pending, Lacks::Nothing)], false),
         (vec![open(Checks::Passing, Lacks::Nothing)], false),
@@ -184,8 +187,9 @@ fn a_member_writes_where_nobody_else_is_awaited() {
         (vec![Requested::Merged(Served::Untold)], false),
         (vec![Requested::Merged(Served::Held)], false),
     ] {
-        let next = Next::of(&taken, &requests(&stands), None);
-        assert_eq!(next.writes(None), writes, "{stands:?}");
-        assert!(!next.stopped().writes(None), "{stands:?}");
+        let requests = requests(&stands);
+        let next = Next::of(&taken, &requests, None);
+        assert_eq!(next.writes(&requests, None), writes, "{stands:?}");
+        assert!(!next.stopped().writes(&requests, None), "{stands:?}");
     }
 }

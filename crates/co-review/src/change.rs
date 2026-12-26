@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, GitDir, Refuses, Repo, RoleKey, RunError, Sha, System};
-use co_github::{Ancestry, Fork, GitHubError, Holds, Merging, Source};
+use co_github::{Ancestry, Fork, GitHubError, Holds, Merging, PullRequest, Source};
 use co_store::called::called;
 use tempfile::TempDir;
 use thiserror::Error;
@@ -177,6 +177,16 @@ pub struct Step {
     pub diff: Vec<u8>,
 }
 
+impl Step {
+    /// The line that says what it leaves out, where it does; `base` is the base's name.
+    pub(crate) fn left_out(&self, base: &str) -> Option<String> {
+        let merged = self.merged.as_ref()?;
+        Some(format!(
+            "merged since: {merged} of {base}; shown is only what differs from git's own merge"
+        ))
+    }
+}
+
 /// What the since-read cap compares: the read's step and the size of the PR's whole patch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Measure {
@@ -265,12 +275,24 @@ impl Checkout {
         Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
-    /// What changed from `since` to `head`, for a reviewer that read the change up to there.
-    pub fn since(&self, since: &Sha, head: &Sha) -> Result<String, ChangeError> {
-        let diff = self.tree_diff(since.as_str(), head.as_str())?;
-        let files = self.files(since.as_str(), head.as_str())?;
-        let diff = String::from_utf8_lossy(&diff);
-        Ok(format!("since: {since}\nhead: {head}\nfiles:\n{files}\n{diff}\n"))
+    /// What `pr` changed from `since` to its head, without what it only merged from its base, for a reviewer that read the
+    /// change up to there.
+    pub fn since(&self, since: &Sha, pr: &PullRequest) -> Result<String, ChangeError> {
+        let head = pr.head_sha.as_str();
+        let start = match &pr.base_sha {
+            Some(tip) => self.merge_base(tip.as_str(), head)?,
+            None => since.to_string(),
+        };
+        let step = self.step(since.as_str(), &start, head)?;
+        let merged = step
+            .left_out(&pr.base)
+            .map(|line| format!("{line}\n"))
+            .unwrap_or_default();
+        let diff = String::from_utf8_lossy(&step.diff);
+        Ok(format!(
+            "since: {since}\nhead: {head}\n{merged}files:\n{}\n{diff}\n",
+            step.files
+        ))
     }
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.

@@ -75,12 +75,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                         base.sha,
                         called(role.as_str())
                     ));
-                    if let Some(merged) = &base.step.merged {
-                        lines.push(format!(
-                            "merged since: {merged} of {}; shown is only what differs from git's own merge",
-                            pr.base
-                        ));
-                    }
+                    lines.extend(base.step.left_out(&pr.base));
                     step = Some(base.step);
                 }
                 Err(why) if why.leaves_the_whole() => {

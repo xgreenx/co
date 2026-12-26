@@ -355,6 +355,9 @@ pub trait Splits {
     fn last_split(&self) -> Option<&PlanSplit> {
         self.splits().next()
     }
+
+    /// Whether `row` first came into the plan after the last take of the row `of`.
+    fn came_since(&self, row: &str, of: &str) -> bool;
 }
 
 impl Splits for Task {
@@ -363,6 +366,18 @@ impl Splits for Task {
             Body::PlanSplit(split) => Some(&**split),
             _ => None,
         })
+    }
+
+    fn came_since(&self, row: &str, of: &str) -> bool {
+        let came = self.events.iter().position(|event| match &event.body {
+            Body::PlanSplit(split) => split.rows.iter().any(|id| id == row),
+            _ => false,
+        });
+        let taken = self.events.iter().rposition(|event| match &event.body {
+            Body::Taken(taken) => taken.row == of,
+            _ => false,
+        });
+        came.zip(taken).is_some_and(|(came, taken)| came > taken)
     }
 }
 

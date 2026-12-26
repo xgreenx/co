@@ -45,8 +45,7 @@ fn an_unknown_command_exits_2_with_its_name() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// `co usage --prices | head -1` prints the line and nothing on the errors. Break: tell of each output that was not
-/// written.
+/// `co usage --prices | head -1` prints the line and nothing on the errors. Break: end at the first line that nobody reads.
 #[test]
 fn a_reader_that_closes_the_output_early_is_told_nothing() -> Result<(), Box<dyn Error>> {
     let (reader, output) = io::pipe()?;
@@ -59,7 +58,7 @@ fn a_reader_that_closes_the_output_early_is_told_nothing() -> Result<(), Box<dyn
         .spawn()?
         .wait_with_output()?;
     assert_eq!(String::from_utf8(ended.stderr)?, "");
-    assert_eq!(ended.status.code(), Some(1));
+    assert_eq!(ended.status.code(), Some(0));
     Ok(())
 }
 

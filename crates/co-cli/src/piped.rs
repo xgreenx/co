@@ -1,48 +1,41 @@
-//! The program's standard output, and whether somebody still reads it.
+//! A command's output, whose reader may leave before all is written.
 
-use std::io::{self, ErrorKind, Stdout, Write};
+use std::io::{self, ErrorKind, Write};
 
-use co_core::Refusal;
-
-/// Standard output. A reader that has what it wants, as `head` does, closes it before all is written.
-pub(crate) struct Piped {
-    to: Stdout,
-    closed: bool,
+/// An output that takes what comes after its reader left, as `head` does once it has what it wants, so that the command
+/// still does all of its work.
+pub struct Piped<W> {
+    to: W,
+    left: bool,
 }
 
-impl Piped {
-    /// How a [`Refusal`] begins that says that the output was not written.
-    pub(crate) const UNWRITTEN: &str = "cannot write the output: ";
+impl<W: Write> Piped<W> {
+    /// That of `to`.
+    pub fn new(to: W) -> Piped<W> {
+        Piped { to, left: false }
+    }
 
-    /// The standard output of this process.
-    pub(crate) fn stdout() -> Piped {
-        Piped {
-            to: io::stdout(),
-            closed: false,
+    /// What `write` gives; `taken` once the reader left.
+    fn unless_left<T>(&mut self, taken: T, write: impl FnOnce(&mut W) -> io::Result<T>) -> io::Result<T> {
+        if self.left {
+            return Ok(taken);
+        }
+        match write(&mut self.to) {
+            Err(error) if error.kind() == ErrorKind::BrokenPipe => {
+                self.left = true;
+                Ok(taken)
+            }
+            written => written,
         }
     }
-
-    /// Whether `refusal` says only that its reader closed the output, which that one knows.
-    pub(crate) fn ended_by(&self, refusal: &Refusal) -> bool {
-        self.closed && refusal.reason().starts_with(Piped::UNWRITTEN)
-    }
-
-    fn seen<T>(&mut self, written: io::Result<T>) -> io::Result<T> {
-        self.closed |= written
-            .as_ref()
-            .is_err_and(|error| error.kind() == ErrorKind::BrokenPipe);
-        written
-    }
 }
 
-impl Write for Piped {
+impl<W: Write> Write for Piped<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.to.write(bytes);
-        self.seen(written)
+        self.unless_left(bytes.len(), |to| to.write(bytes))
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        let flushed = self.to.flush();
-        self.seen(flushed)
+        self.unless_left((), Write::flush)
     }
 }

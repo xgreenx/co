@@ -302,12 +302,12 @@ impl<'r> Board<'r> {
                 let stage = self.standing(&open.task, row).map(|standing| standing.stage);
                 let waits = match stage {
                     Some(Stage::Stopped) => "the end of the stop",
-                    Some(Stage::Waiting) => "other work",
+                    Some(Stage::Waiting | Stage::NotStarted) => "other work",
                     Some(Stage::ReadyToMerge) => "its merge",
                     Some(Stage::Unreleased) => "a version",
                     Some(Stage::Merged | Stage::Live) => "its last look",
                     Some(Stage::InReview) => "its review",
-                    Some(Stage::Working | Stage::NotStarted) => "its checks",
+                    Some(Stage::Working) => "you to mark it ready",
                     None if share.waiting.iter().any(|(id, _)| id == row.id()) => "other work",
                     None => "its review",
                 };
@@ -490,24 +490,49 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them, and what it has in work.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, InWork>, CompanyError> {
-        let board = self.board(roster)?;
-        let busy = roster.members().iter().filter(|member| !board.rests(member));
-        Ok(busy
-            .map(|member| (member.session.clone(), board.in_work(member)))
-            .collect())
+        Ok(self.board(roster)?.busy(roster))
     }
 
-    /// Whose turn it is to hear of a free row first, by session: the least of them.
-    pub fn turns(&self, roster: &Roster) -> Result<BTreeMap<String, Turn>, CompanyError> {
+    /// How each member of `roster` stands, all by one read of the plans.
+    pub fn members_now(&self, roster: &Roster) -> Result<MembersNow, CompanyError> {
         let board = self.board(roster)?;
-        let named = board.named(Timestamp::MIN);
+        let members = roster.members().iter();
+        Ok(MembersNow {
+            busy: board.busy(roster),
+            turns: board.turns(roster),
+            rest: members.map(|one| (one.session.clone(), board.at_rest(one))).collect(),
+        })
+    }
+}
+
+/// How the members stand, each by its session.
+pub struct MembersNow {
+    /// What those have in work who have some.
+    pub busy: BTreeMap<String, InWork>,
+    /// Whose turn it is to hear of a free row first: the least of them.
+    pub turns: BTreeMap<String, Turn>,
+    /// Why each is free, as far as it is.
+    pub rest: BTreeMap<String, AtRest>,
+}
+
+impl Board<'_> {
+    /// Each of `roster` with a row to work on now, and what it has in work.
+    fn busy(&self, roster: &Roster) -> BTreeMap<String, InWork> {
+        let busy = roster.members().iter().filter(|member| !self.rests(member));
+        busy.map(|member| (member.session.clone(), self.in_work(member)))
+            .collect()
+    }
+
+    /// Whose turn it is to hear of a free row first.
+    fn turns(&self, roster: &Roster) -> BTreeMap<String, Turn> {
+        let named = self.named(Timestamp::MIN);
         let heard: BTreeMap<&str, Timestamp> = named.iter().map(|one| (one.member, one.at)).collect();
         let turn = |member: &Member| Turn {
-            points: board.points(member),
+            points: self.points(member),
             heard: heard.get(member.session.as_str()).copied(),
         };
         let members = roster.members().iter();
-        Ok(members.map(|member| (member.session.clone(), turn(member))).collect())
+        members.map(|member| (member.session.clone(), turn(member))).collect()
     }
 }
 

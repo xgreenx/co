@@ -1,6 +1,6 @@
 //! Who has a piece in work, and why such a member gets no other: neither by a take nor by a plan that names it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::{CompanyRoles, Refusal};
@@ -8,8 +8,8 @@ use co_ledger::stages::Stages;
 use co_store::called::called;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{CLAUDE, Member, Roster};
-use co_store::store::{ReadStore, Write};
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::store::Write;
+use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
 
 use crate::allowance::InWork;
@@ -17,6 +17,7 @@ use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
 use crate::last_row::Board;
 use crate::plan::{HandFile, Rewrite};
+use crate::split::Splits as _;
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.
 pub(crate) struct Known {
@@ -69,10 +70,14 @@ impl fmt::Display for Hands<'_> {
 
 impl InWork {
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
-    /// means for it. None where `row` serves a feature of one that it began there: a part split off.
-    fn against(&self, task: &str, row: &Row) -> Vec<&FreeRow> {
+    /// means for it. None where `row` is a part split off one that it began there: it serves a feature of that one and is
+    /// `cut` from it.
+    fn against(&self, task: &Task, row: &Row, cut: impl Fn(&Row) -> bool) -> Vec<&FreeRow> {
         let begun = |one: &&FreeRow| one.row.taker().is_some();
-        let same = |one: &FreeRow| one.task == task && one.row.features.iter().any(|name| row.features.contains(name));
+        let same = |one: &FreeRow| {
+            let shared = one.row.features.iter().any(|name| row.features.contains(name));
+            one.task == task.id && shared && cut(&one.row)
+        };
         if self.rows.iter().filter(begun).any(same) {
             return Vec::new();
         }
@@ -81,8 +86,8 @@ impl InWork {
     }
 
     /// Why a take of `row` of `task` is refused to a member with this in work.
-    pub(crate) fn refuses(&self, task: &str, row: &Row) -> Option<Refusal> {
-        let hands = self.against(task, row);
+    pub(crate) fn refuses(&self, task: &Task, row: &Row) -> Option<Refusal> {
+        let hands = self.against(task, row, |of| task.came_since(row.id(), of.id()));
         (!hands.is_empty()).then(|| {
             Refusal::new(format!(
                 "you have {} in work, and a piece goes to whoever has nothing to write: go on with that first. What waits \
@@ -102,17 +107,6 @@ impl Board<'_> {
         able.filter(|one| self.in_work(one).rows.is_empty())
             .map(|one| one.name.as_str())
             .collect()
-    }
-}
-
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Why each member of `roster` is free, by its session, as far as it is.
-    pub fn at_rest(&self, roster: &Roster) -> Result<BTreeMap<String, AtRest>, CompanyError> {
-        let board = self.board(roster)?;
-        let members = roster.members().iter();
-        Ok(members
-            .map(|member| (member.session.clone(), board.at_rest(member)))
-            .collect())
     }
 }
 
@@ -157,15 +151,13 @@ impl Company<'_> {
             .iter()
             .map(|row| row.id().to_owned())
             .collect();
+        let here = write.load(task)?;
         let board = self.board_in(write, &roster, known)?;
         let refused = |(row, name): &(Row, &String)| {
             let member: &Member = roster.members().iter().find(|member| member.name == **name)?;
             let work = board.in_work(member).without(task, row);
-            let mut hands = work.against(task, row);
-            // A row that stood there before is no part split off.
-            if hands.is_empty() && had.contains(row.id()) {
-                hands = work.rows.iter().filter(|one| one.row.taker().is_some()).collect();
-            }
+            let anew = !had.contains(row.id());
+            let hands = work.against(&here, row, |of| anew || here.came_since(row.id(), of.id()));
             if hands.is_empty() {
                 return None;
             }

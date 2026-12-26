@@ -119,8 +119,8 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
 }
 
 /// A verdict on a commit that the request has left is refused, and what changed since stands above the refusal. Break:
-/// name the two commits alone, and the reviewer has to ask for what lies between; or tell a reader that closed the output
-/// of that alone, and it takes the verdict for recorded.
+/// name the two commits alone, and the reviewer has to ask for what lies between; print with it what the request merged from
+/// its base; or tell of an output that takes nothing alone, and the verdict passes for recorded.
 #[test]
 fn a_verdict_on_an_old_head_prints_what_changed_since() {
     let mut desk = Desk::new();
@@ -130,8 +130,17 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
         fs::write(clone.join("a.txt"), text).expect("the file");
         clone.commit_all(text)
     };
-    let (read, next) = (commit("one"), commit("two"));
-    desk.github.prs.get_mut(URL).expect("the PR").head_sha = commit_id(&next);
+    commit("zero");
+    clone.run(&["checkout", "-q", "-b", "request"]);
+    let read = commit("one");
+    clone.run(&["checkout", "-q", "main"]);
+    fs::write(clone.join("of-main.txt"), "of main\n").expect("the file");
+    let base = clone.commit_all("the base moves on");
+    clone.run(&["checkout", "-q", "request"]);
+    clone.run(&["merge", "-q", "--no-edit", "main"]);
+    let next = commit("two");
+    let pr = desk.github.prs.get_mut(URL).expect("the PR");
+    (pr.head_sha, pr.base_sha) = (commit_id(&next), Some(commit_id(&base)));
     let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
     let (typed, at) = (desk.case.saved("findings.json", whole), clone.display().to_string());
     let mut out = Vec::new();
@@ -146,7 +155,11 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
     );
     let out = String::from_utf8(out).expect("text");
     assert!(
-        out.starts_with(&format!("since: {read}\nhead: {next}\nfiles:\na.txt\n")),
+        out.starts_with(&format!("since: {read}\nhead: {next}\nmerged since: {base} of ")),
+        "{out}"
+    );
+    assert!(
+        out.contains("\nfiles:\na.txt\n") && !out.contains("of-main.txt"),
         "{out}"
     );
     assert!(out.contains("-one") && out.contains("+two"), "{out}");
@@ -156,6 +169,17 @@ fn a_verdict_on_an_old_head_prints_what_changed_since() {
         refused.to_string().ends_with(&format!("with --sha {next}")),
         "{refused}"
     );
+}
+
+/// Break: end the command where its reader left, and the verdict stands while its author's ask stays open.
+#[test]
+fn a_verdict_nobody_reads_the_end_of_still_answers_its_author() {
+    let desk = Desk::new();
+    desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
+    let args = [URL, "changes", "--sha", HEAD, "--note", "a race"];
+    desk.verdict_into(&mut Piped::new(Closed), "peer", &args)
+        .expect("recorded");
+    assert_eq!(desk.sent.1.lock().expect("the queue").resolved.len(), 1);
 }
 
 /// An output whose reader is gone.

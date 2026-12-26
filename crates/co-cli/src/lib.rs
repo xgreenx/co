@@ -61,7 +61,7 @@ pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_wa
 pub mod about;
 mod landing;
 pub mod main_head;
-mod piped;
+pub mod piped;
 pub mod provenance;
 mod row_runs;
 pub mod unwound;
@@ -835,7 +835,7 @@ pub struct Cli {
 
 impl Cli {
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
-    /// standard error when co refused it, and 1 without a word when whoever read its output closed that.
+    /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
             let said = match (e, &self.command) {
@@ -856,18 +856,17 @@ impl Cli {
         }
         .serve();
         let env = Env::current();
-        let mut out = Piped::stdout();
-        let ran = Context {
+        let mut out: Box<dyn Write> = match &self.command {
+            Area::Wait(wait) if wait.follows() => Box::new(io::stdout()),
+            _ => Box::new(Piped::new(io::stdout())),
+        };
+        let mut ctx = Context {
             company: Company::new(&env, Build::compiled(), SystemClock),
-            out: &mut out,
-        }
-        .run(self.command);
-        match ran {
+            out: &mut *out,
+        };
+        match ctx.run(self.command) {
             Ok(code) => code,
             Err(refusal) => {
-                if out.ended_by(&refusal) {
-                    return ExitCode::FAILURE;
-                }
                 // Standard error may be closed; the exit code still says co refused.
                 writeln!(io::stderr(), "co: {refusal}").ok();
                 ExitCode::FAILURE
