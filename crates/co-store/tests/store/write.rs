@@ -735,13 +735,9 @@ impl Started {
             .expect("mkfifo runs");
         assert!(made.success());
         let program = folder.join("publish");
-        fs::write(
-            &program,
-            format!("#!/bin/sh\necho started > '{}'\n", pipe.display()),
-        )
-        .expect("the publisher");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o700))
-            .expect("it runs");
+        program
+            .script(&format!("#!/bin/sh\necho started > '{}'\n", pipe.display()))
+            .expect("the publisher");
         (
             Spawn::new(program, folder.join("publish.log")),
             Started { pipe },

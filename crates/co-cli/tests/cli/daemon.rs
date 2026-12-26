@@ -101,6 +101,7 @@ use co_core::{
     },
 };
 use co_fixtures::{
+    Program as _,
     staff::{
         held,
         hired,
@@ -588,7 +589,7 @@ static CLAUDE: LazyLock<PathBuf> = LazyLock::new(|| {
     fs::create_dir_all(&folder).unwrap_or_else(|e| panic!("{e}"));
     let claude = folder.join("claude");
     let staged = folder.join(format!("claude.{}", process::id()));
-    fs::copy(&program, &staged).unwrap_or_else(|e| panic!("{e}"));
+    staged.copy_of(&program).unwrap_or_else(|e| panic!("{e}"));
     // Renamed, never written over: macOS kills a signed executable rewritten in place.
     fs::rename(&staged, &claude).unwrap_or_else(|e| panic!("{e}"));
     claude
