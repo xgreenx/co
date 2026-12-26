@@ -477,15 +477,16 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 at: entry.event.at,
             })
         };
-        let merged = task.mends.get(pr).map(|merged| task.thread(&merged.into()));
+        let merged = task.mends.get(pr);
+        let wrote = merged.and_then(|merged| task.self_reviewer(merged));
+        let read = merged.map(|merged| task.thread(&merged.into()));
         let knows = |group: &Group| {
-            let mut given = merged.iter().flat_map(|thread| thread.iter().rev()).filter(|entry| {
-                entry.counted().is_some_and(|verdict| verdict.role.is_in(group))
-                    && task.member_id(&entry.event.session) != open.author
-            });
-            given
-                .next()
-                .map(|entry| task.member_id(&entry.event.session).to_owned())
+            let entries = read.iter().flat_map(|thread| thread.iter().rev());
+            let of_group = entries.filter(|entry| entry.counted().is_some_and(|verdict| verdict.role.is_in(group)));
+            let mut readers = of_group.map(|entry| task.member_id(&entry.event.session));
+            readers
+                .find(|&reader| reader != open.author && Some(reader) != wrote)
+                .map(str::to_owned)
         };
         let asking = |group: &Group| -> (Vec<String>, Vec<String>) {
             let standing = group

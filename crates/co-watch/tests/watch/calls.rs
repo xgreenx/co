@@ -192,12 +192,17 @@ impl Seats {
 
     /// The author links the requests `new`, each ready; GitHub tells all from 10 on beside PR 9.
     fn requests(&mut self, new: RangeInclusive<u64>) {
+        self.requests_of(AUTHOR, new);
+    }
+
+    /// The same, linked by the member `by`.
+    fn requests_of(&mut self, by: &str, new: RangeInclusive<u64>) {
         let mut github = FakeGitHub::from(READY);
         for number in 10..=*new.end() {
             let url = URL.replace("/pull/9", &format!("/pull/{number}"));
             READY.add(&url, &mut github);
             if new.contains(&number) {
-                self.write(AUTHOR, linked(&url));
+                self.write(by, linked(&url));
             }
         }
         self.reads(Arc::new(github));
@@ -1104,4 +1109,32 @@ fn a_repair_goes_first_to_who_read_the_merged_request() {
             assert!(!text.contains("your review again"), "{text}");
         }
     }
+}
+
+/// Breaks: count the self-review of the merged request's author as a reader's verdict.
+#[test]
+fn a_repair_by_another_member_goes_first_to_the_reader_and_not_to_the_merged_requests_author() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    seats.is(AUTHOR, "developer", Presence::Idle);
+    seats.verdict(SECOND, "developer", Decision::Approve);
+    seats.verdict(AUTHOR, "developer", Decision::Approve);
+    let settled = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    seats.write(MANAGER, settled);
+    let tenth = URL.replace("/pull/9", "/pull/10");
+    seats.requests_of(FIRST, 10..=10);
+    let mend = PrMends {
+        url: pull(&tenth),
+        mends: pull(URL),
+    };
+    seats.write(FIRST, mend);
+
+    let calls = seats.turn();
+
+    let developers = calls.iter().map(|(to, _)| to.as_str());
+    let heard: Vec<&str> = developers.filter(|to| [AUTHOR, FIRST, SECOND].contains(to)).collect();
+    assert_eq!(heard, [SECOND], "{calls:?}");
 }
