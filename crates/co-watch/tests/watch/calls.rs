@@ -28,7 +28,7 @@ use co_watch::prs::Hears as _;
 use co_watch::recalls::{Push, Pushes};
 use co_watch::unbegun::Attendance;
 
-use crate::crowded::{judge, nearest, open};
+use crate::crowded::{Judge, open};
 use crate::duties::Desk;
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose developer linked PR 9 on the 17th at 10:00.
@@ -999,9 +999,9 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     github
         .open_in
         .insert(REPO.to_owned(), vec![open(9, PLAIN), open(10, "elsewhere.rs")]);
-    let judge = judge(&seats.desk, Arc::new(github), seats.duty.board.clone());
+    let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
     seats.turn();
-    assert_eq!(nearest(&judge, &[PLAIN]), Some(9), "its seats are open");
+    assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
     seats.take(FIRST, Some(URL)).expect("the seat");
-    assert_eq!(nearest(&judge, &[PLAIN]), Some(10));
+    assert_eq!(judge.nearest(&[PLAIN]), Some(10));
 }

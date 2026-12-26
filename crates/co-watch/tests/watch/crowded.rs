@@ -51,51 +51,59 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
     }
 }
 
-/// The judge over the members of `desk` and what `github` tells, where two may be ready.
-pub(crate) fn judge(desk: &Desk, github: Arc<FakeGitHub>, board: CallBoard) -> Arc<Crowd<FakeGitHub>> {
-    let build = desk.tasks.root().join("build");
-    fs::create_dir_all(&build).expect("the settings' folder");
-    let row = |repo: &str| {
-        format!("[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{}}\nrepair = \"30m\"\nmost_ready = 2\n")
-    };
-    fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
-    Arc::new(Crowd {
-        build: Build::at(build),
-        staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
-        pulls: Arc::new(OpenPulls::of(github)),
-        board,
-        clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
-    })
-}
+/// What says whether a change gets a request of its own.
+pub(crate) struct Judge(Arc<Crowd<FakeGitHub>>);
 
-/// Why `judge` gives a change of `files` with `text`, whose draft is `own`, no request of its own.
-fn refused(judge: &Arc<Crowd<FakeGitHub>>, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
-    let asking = Asking {
-        name: "dry-developer".parse().expect("a name"),
-        member: "local_developer".parse().expect("a member"),
-        session: "local_developer".parse().expect("a session"),
-    };
-    let ask = CrowdAsk {
-        repo: REPO.parse().expect("a repository"),
-        own: own.map(pull),
-        files: files.iter().map(|&file| file.to_owned()).collect(),
-        text: text.to_owned(),
-    };
-    Answer::<CrowdRoute>::answer(judge, &asking, ask).expect("an answer")
-}
+impl Judge {
+    /// The judge over the members of `desk` and what `github` tells, where two may be ready.
+    pub(crate) fn over(desk: &Desk, github: Arc<FakeGitHub>, board: CallBoard) -> Judge {
+        let build = desk.tasks.root().join("build");
+        fs::create_dir_all(&build).expect("the settings' folder");
+        let row = |repo: &str| {
+            format!(
+                "[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{}}\nrepair = \"30m\"\nmost_ready = 2\n"
+            )
+        };
+        fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
+        Judge(Arc::new(Crowd {
+            build: Build::at(build),
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            pulls: Arc::new(OpenPulls::of(github)),
+            board,
+            clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
+        }))
+    }
 
-/// The number of the request that `judge` has a change of `files` join.
-pub(crate) fn nearest(judge: &Arc<Crowd<FakeGitHub>>, files: &[&str]) -> Option<u64> {
-    let why = refused(judge, None, files, "")?;
-    let (_, link) = why.split_once("nearest is ")?;
-    let link = link.split(' ').next()?;
-    Some(pull(link).number)
+    /// Why it gives a change of `files` with `text`, whose draft is `own`, no request of its own.
+    fn refused(&self, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
+        let asking = Asking {
+            name: "dry-developer".parse().expect("a name"),
+            member: "local_developer".parse().expect("a member"),
+            session: "local_developer".parse().expect("a session"),
+        };
+        let ask = CrowdAsk {
+            repo: REPO.parse().expect("a repository"),
+            own: own.map(pull),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+            text: text.to_owned(),
+        };
+        Answer::<CrowdRoute>::answer(&self.0, &asking, ask).expect("an answer")
+    }
+
+    /// The number of the request that it has a change of `files` join.
+    pub(crate) fn nearest(&self, files: &[&str]) -> Option<u64> {
+        let why = self.refused(None, files, "")?;
+        let (_, link) = why.split_once("nearest is ")?;
+        let link = link.split(' ').next()?;
+        Some(pull(link).number)
+    }
 }
 
 /// The staffed task, whose developer wrote PR 9 and whose team lead wrote every other request, and the judge and the duty
 /// over its repository, where two may be ready.
 struct Crowding {
     desk: Desk,
+    judge: Judge,
     duty: Crowded<FakeGitHub>,
     github: Arc<FakeGitHub>,
 }
@@ -118,18 +126,14 @@ impl Crowding {
         github.open_in.insert(REPO.to_owned(), requests);
         github.hidden.insert(HIDDEN.parse().expect("a repository"));
         let github = Arc::new(github);
-        let duty = Crowded(judge(&desk, github.clone(), CallBoard::default()));
-        Crowding { desk, duty, github }
-    }
-
-    /// Why a change of `files` with `text`, whose draft is `own`, gets no request of its own.
-    fn refused(&self, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
-        refused(&self.duty.0, own, files, text)
-    }
-
-    /// The number of the request a change of `files` is to join.
-    fn nearest(&self, files: &[&str]) -> Option<u64> {
-        nearest(&self.duty.0, files)
+        let judge = Judge::over(&desk, github.clone(), CallBoard::default());
+        let duty = Crowded(judge.0.clone());
+        Crowding {
+            desk,
+            judge,
+            duty,
+            github,
+        }
     }
 
     /// Whom this turn told what.
@@ -149,7 +153,7 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() {
     let first = open(5, "a.rs");
     let refused = |second: OpenPull, text: &str| {
         let crowding = Crowding::new(vec![first.clone(), second]);
-        crowding.refused(None, &["b.rs"], text).is_some()
+        crowding.judge.refused(None, &["b.rs"], text).is_some()
     };
     let second = open(12, "b.rs");
     let draft = |passed: Option<&str>| OpenPull {
@@ -189,9 +193,12 @@ fn a_draft_is_held_against_the_others_alone() {
         ..open(12, "a.rs")
     };
     let crowding = Crowding::new(vec![open(5, "b.rs"), open(9, "c.rs"), draft]);
-    let why = crowding.refused(Some(LEADS), &[], "").expect("two others are ready");
+    let why = crowding
+        .judge
+        .refused(Some(LEADS), &[], "")
+        .expect("two others are ready");
     assert!(why.contains(&format!("nearest is {OLDEST} ")), "{why}");
-    assert_eq!(crowding.refused(Some(URL), &[], ""), None, "one other is ready");
+    assert_eq!(crowding.judge.refused(Some(URL), &[], ""), None, "one other is ready");
 }
 
 /// Breaks, one for each line: go by folders before files; pass over the folders; name a draft before one that is ready; or
@@ -199,7 +206,7 @@ fn a_draft_is_held_against_the_others_alone() {
 #[test]
 fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     let mine = ["net/a.rs", "disk/b.rs"];
-    let nearest = |requests: &[OpenPull]| Crowding::new(requests.to_vec()).nearest(&mine);
+    let nearest = |requests: &[OpenPull]| Crowding::new(requests.to_vec()).judge.nearest(&mine);
     let folders = OpenPull {
         files: vec!["net/x.rs".to_owned(), "disk/x.rs".to_owned()],
         ..open(5, "")
@@ -234,7 +241,7 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
         .tasks
         .append(TASK, &session("local_developer"), read.into(), None)
         .expect("a verdict");
-    assert_eq!(crowding.nearest(&mine), Some(4), "a join sends its reader back");
+    assert_eq!(crowding.judge.nearest(&mine), Some(4), "a join sends its reader back");
 }
 
 /// Breaks: open one more where none takes another in; or name none of what the refusal has to name.
@@ -244,7 +251,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
         files: vec!["a.rs".to_owned(), "b.rs".to_owned()],
         ..open(9, "")
     };
-    let why = Crowding::new(vec![two.clone(), open(5, "c.rs")]).refused(None, &["a.rs", "b.rs"], "");
+    let why = Crowding::new(vec![two.clone(), open(5, "c.rs")])
+        .judge
+        .refused(None, &["a.rs", "b.rs"], "");
     let rest = "What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a \
                 version, or a file that the manager alone pushes stands alone: say why in a line of its text, `Alone: <why>`";
     let says = format!(
@@ -255,7 +264,7 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
     assert_eq!(why, Some(says));
     let large = |one: OpenPull| OpenPull { lines: 900, ..one };
     let none = Crowding::new(vec![large(two), large(open(5, "c.rs"))]);
-    let why = none.refused(None, &["a.rs"], "").expect("two are ready");
+    let why = none.judge.refused(None, &["a.rs"], "").expect("two are ready");
     assert!(why.contains("None of them takes another in now"), "{why}");
 }
 
@@ -266,7 +275,7 @@ fn github_tells_the_open_requests_once_until_an_event_comes() {
     let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
     let told = || crowding.github.open_told.load(Ordering::Relaxed);
     for _ in 0..3 {
-        crowding.refused(None, &["a.rs"], "").expect("two are ready");
+        crowding.judge.refused(None, &["a.rs"], "").expect("two are ready");
     }
     assert_eq!(told(), 1);
     let event = |repo: &str| GitHubEvent {
@@ -283,12 +292,12 @@ fn github_tells_the_open_requests_once_until_an_event_comes() {
         base: None,
     };
     crowding.duty.0.pulls.hear(&event("acme/elsewhere"));
-    crowding.refused(None, &["a.rs"], "").expect("two are ready");
+    crowding.judge.refused(None, &["a.rs"], "").expect("two are ready");
     assert_eq!(told(), 1);
     crowding.duty.0.pulls.hear(&event(REPO));
-    crowding.refused(None, &["a.rs"], "").expect("two are ready");
+    crowding.judge.refused(None, &["a.rs"], "").expect("two are ready");
     assert_eq!(told(), 2);
-    crowding.refused(Some(pr!(77)), &[], "").expect("two are ready");
+    crowding.judge.refused(Some(pr!(77)), &[], "").expect("two are ready");
     assert_eq!(told(), 3);
 }
 
