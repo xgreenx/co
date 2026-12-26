@@ -498,7 +498,7 @@ fn the_approves_its_files_ask_for_come_first() {
     github.add(URL, HEAD, &["src/oven.rs"]);
     let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-    let next = "approves by security-auditor, team-lead";
+    let next = "waits for the approval of security-auditor, team-lead";
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 
@@ -600,7 +600,7 @@ fn a_row_with_a_step_to_build_is_worked_on() {
         let oven = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
         oven.map(|(_, row)| (row.stage, row.next)).expect("the row")
     };
-    let next = "its member's next step: Print it".to_owned();
+    let next = "its next step is being written: Print it".to_owned();
     assert_eq!(told(&[]), (Stage::Working, next));
     assert_eq!(told(&["Print it"]).0, Stage::Merged);
 }

@@ -29,6 +29,8 @@ const BASE: &str = "3333333333333333333333333333333333333333";
 const BETWEEN: &str = "4444444444444444444444444444444444444444";
 /// A request merged into the line's main.
 const MERGED: &str = "https://github.com/acme/site/pull/5";
+/// A request that no task links.
+const UNLINKED: &str = "https://github.com/ada/company/pull/77";
 const PINS: &str = r#"
 [[gate.merge.pins]]
 repo = "ada/company"
@@ -390,6 +392,47 @@ fn a_pinned_line_that_asks_no_role_needs_no_approval_and_its_merge_writes_the_fa
         .unreviewed(&led)?
         .ok_or("no review stop for the team lead's line")?;
     assert_eq!(lacks, format!("{URL} has no approval of its newest version."));
+    Ok(())
+}
+
+/// Breaks: have `Company::lacks_at` tell what the approves lack alone, and the first needs one; let it judge the pinned
+/// line of a request that no task links, and the last needs none.
+#[test]
+fn a_merged_move_of_a_pinned_line_lacks_what_its_merge_asked_for() -> Outcome {
+    let lacks = |desk: &Desk, case: &Case| -> Outcome<Option<String>> {
+        let github = case.github();
+        Ok(desk.co("team-lead").lacks_at(&github, &pull(URL), &commit_id(HEAD))?)
+    };
+    let desk = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &[])?;
+    let case = Case::good().in_docs();
+    assert_eq!(lacks(&desk, &case)?, None);
+
+    let none = "no approval of its newest version";
+    let red = Case {
+        run: ActionsRun {
+            conclusion: Some(Conclusion::Failure),
+            ..Case::good().run
+        },
+        ..Case::good().in_docs()
+    };
+    let why = lacks(&desk, &red)?.ok_or("a red commit moved on no review")?;
+    assert!(
+        why.starts_with(&format!("{none}, since its pinned line's fact fails: ")),
+        "{why}"
+    );
+
+    let led = Desk::open()?.with_a_line_pinned(REPO, DOCS, OF, &["team-lead"])?;
+    assert_eq!(lacks(&led, &case)?.as_deref(), Some(none));
+
+    let github = {
+        let mut github = case.github();
+        case.tell(&mut github, UNLINKED);
+        github
+    };
+    let unlinked = desk
+        .co("team-lead")
+        .lacks_at(&github, &pull(UNLINKED), &commit_id(HEAD))?;
+    assert_eq!(unlinked.as_deref(), Some(none));
     Ok(())
 }
 

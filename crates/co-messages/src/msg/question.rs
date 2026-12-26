@@ -208,19 +208,6 @@ pub enum QuestionError {
     /// Who should get the answer is nobody.
     #[error("{0} is nobody now")]
     Reaches(Whom),
-    /// What waits for it would go on without an answer.
-    #[error(
-        "{waits} waits for {id}: ended now, it goes on before {OWNER} answered. Add {id} to the list with `--up` and \
-         `--unlike {item}`"
-    )]
-    Awaited {
-        /// The question.
-        id: QuestionId,
-        /// What waits for it.
-        waits: String,
-        /// The item that asks the same.
-        item: u32,
-    },
     /// It is asked of an epic, not of one of its subtasks.
     #[error("{task} is an epic, and a question belongs to one of its subtasks: name {}", Subtasks { task, rows })]
     Epic {
@@ -760,13 +747,9 @@ impl Questioning {
         needing
     }
 
-    /// Ends `open` with the item `item` of the owner's list, whose answer goes to its asker and who needs it. Refused
-    /// while its task or a row waits for it: that would go on before the owner answered.
+    /// Ends `open` with the item `item` of the owner's list, whose answer goes to its asker and who needs it. Its
+    /// task and the rows that wait for it wait for that answer too.
     fn same(&self, by: &answer::Asking, scene: &Scene, open: &Open, item: u32) -> Result<Answered, Refusal> {
-        let id = open.question.id;
-        if let Some(waits) = self.awaits(open)? {
-            return Err(QuestionError::Awaited { id, waits, item }.into());
-        }
         let needing = self.needing(open);
         let mut hearing: Vec<String> = needing.iter().flat_map(|whom| scene.members(whom)).collect();
         hearing.push(scene.directory().heir(&open.question.asker).to_owned());
@@ -885,6 +868,7 @@ impl Questioning {
             by: by.sender.to_owned(),
             at,
             how,
+            item: joins,
         };
         let heard = self.end(scene, open, Closing { ended, joined }, messages)?;
         Ok(Answered::Ended { heard, nobody })
@@ -992,6 +976,7 @@ impl Questioning {
             by: by.member.to_string(),
             at,
             how: How::TakenBack,
+            item: None,
         };
         let heard = self.end(scene, open, Closing { ended, joined: None }, [unanswered, told])?;
         Ok(Answered::Ended {
