@@ -86,7 +86,7 @@ fn own_at(home: &Path) -> OwnChecks {
         tests: TestsOf {
             home: Home::at(home),
             store: Arc::new(ReadStore::folder("/nowhere")),
-            labels: None,
+            labels: Box::new(|| Ok(None)),
         },
         costs: Box::new(OwnCosts),
         github: Arc::new(FakeGitHub::default()),

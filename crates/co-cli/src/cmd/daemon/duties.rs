@@ -43,6 +43,7 @@ mod still_needed;
 mod store_link;
 mod stuck;
 mod toolless;
+mod train;
 mod unbegun;
 mod unjudged;
 mod weekly;
@@ -237,6 +238,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["toolless"],
         start: |starting| starting.toolless(),
+    },
+    Timed {
+        names: &["train"],
+        start: |starting| starting.train(),
     },
     Timed {
         names: &["unbegun"],

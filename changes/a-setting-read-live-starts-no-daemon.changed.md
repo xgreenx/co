@@ -1,0 +1,1 @@
+- **A change of a setting that the daemon reads at each use no longer starts it anew:** `co update` leaves it running for the questions, the scopes, the labels of `shell.toml`, the times and the others of that kind.

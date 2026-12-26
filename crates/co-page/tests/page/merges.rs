@@ -69,6 +69,7 @@ fn hold(url: &str, second: u32, reason: &str) -> Record {
         by: "local_nobody".into(),
         at: at(second),
         reason: reason.into(),
+        finder: None,
     })
 }
 
@@ -270,6 +271,7 @@ fn titles_are_asked_for_the_listed_requests_alone() {
         by: "local_somebody".into(),
         at: at(20),
         reason: "Wait too.".into(),
+        finder: None,
     };
     let mut records = vec![
         hold(&held, 10, "Wait."),

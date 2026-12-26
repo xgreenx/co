@@ -12,7 +12,7 @@ use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::day::NextDay as _;
+use crate::day::{DAY, NextDay as _};
 use crate::duty::{Duty, Tell};
 
 /// How many of them the notice shows.
@@ -36,12 +36,13 @@ pub struct GripesTold {
 
 impl Duty for TopGripes {
     const NAME: &'static str = "gripes";
+    const EVERY: Duration = DAY;
     type Told = GripesTold;
     type Error = Refusal;
 
-    /// Until the next UTC day starts.
-    fn every(&self, now: Timestamp) -> Duration {
-        now.until_next_day()
+    /// When the next UTC day starts.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        now.next_day()
     }
 
     fn pass(&mut self, told: &mut GripesTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {

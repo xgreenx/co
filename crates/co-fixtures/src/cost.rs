@@ -1,4 +1,4 @@
-//! What a piece of `co` asks of GitHub and of the system, held at two sizes of what it works on.
+//! What a piece of a program asks of GitHub and of the system, held at two sizes of what it works on.
 //!
 //! A [`Line`] names what may grow with the size, by how much and why. The growth it names is exact, so a mend lowers
 //! its number too. A repeat, before which nothing changed, asks only for what its line names.
@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 use co_core::Used;
 
 use crate::github::{Called, FakeGitHub};
+
+mod lines;
+
+pub use lines::unlisted;
 
 /// The smaller size.
 pub const FEW: usize = 10;
@@ -76,7 +80,7 @@ pub struct Grows {
     pub why: &'static str,
 }
 
-/// What a piece of `co` may ask for.
+/// What a piece of the program may ask for.
 #[derive(Clone, Copy, Debug)]
 pub struct Line {
     /// The piece: a duty, a command or a hook, by its name.
@@ -88,12 +92,6 @@ pub struct Line {
 }
 
 impl Line {
-    /// The line of `piece`.
-    #[track_caller]
-    pub fn of(piece: &str) -> &'static Line {
-        LINES.iter().find(|line| line.of == piece).expect("a line")
-    }
-
     /// Fails unless the first run and the repeat ask for what the line says: `few` at [`FEW`], `many` at [`MANY`].
     #[track_caller]
     pub fn holds(&self, few: &[Cost; 2], many: &[Cost; 2]) {
@@ -127,259 +125,4 @@ impl Line {
         };
         What::ALL.into_iter().filter_map(fault).collect()
     }
-}
-
-const LOG: Grows = Grows {
-    what: What::Files,
-    each: 1,
-    why: "a start reads each task's log once",
-};
-const STAMP: Grows = Grows {
-    what: What::Looks,
-    each: 1,
-    why: "a look at the store asks for the time of each task's log",
-};
-
-/// What each measured piece may ask for.
-const LINES: &[Line] = &[
-    Line {
-        of: "start",
-        first: &[
-            Grows {
-                what: What::Files,
-                each: 10,
-                why: "breach: the duties' first turns read each task's log once and its plan nine times",
-            },
-            Grows {
-                what: What::Looks,
-                each: 12,
-                why: "breach: nine duties ask for the time of each task's log, three of them twice",
-            },
-        ],
-        again: &[],
-    },
-    Line {
-        of: "pr link",
-        first: &[
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the text of each changed file is read by a call of its own",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "the text of each changed file",
-            },
-        ],
-        again: &[Grows {
-            what: What::Files,
-            each: 0,
-            why: "the task's log and the record of the answers",
-        }],
-    },
-    Line {
-        of: "lead-last",
-        first: &[
-            LOG,
-            STAMP,
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
-                what: What::Asked,
-                each: 2,
-                why: "the parents of each head and the base of each request",
-            },
-        ],
-        again: &[],
-    },
-    Line {
-        of: "authorless",
-        first: &[
-            LOG,
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn that tells anything looks at each task's log twice",
-            },
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
-                what: What::Asked,
-                each: 4,
-                why: "the merge state, the checks and the base of each request, and the parents of its head",
-            },
-        ],
-        again: &[],
-    },
-    Line {
-        of: "leadless",
-        first: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 2,
-                why: "a start reads each task's log and plan once",
-            },
-        ],
-        again: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-        ],
-    },
-    Line {
-        of: "left-rows",
-        first: &[LOG, STAMP],
-        again: &[],
-    },
-    Line {
-        of: "reminders",
-        first: &[],
-        again: &[],
-    },
-    Line {
-        of: "open-requests",
-        first: &[
-            LOG,
-            STAMP,
-            Grows {
-                what: What::Asked,
-                each: 3,
-                why: "the checks, the merge state and the activity of each open request, each kind in one call",
-            },
-        ],
-        again: &[
-            STAMP,
-            Grows {
-                what: What::Calls,
-                each: 0,
-                why: "one call for the checks, one for the merge state at the event's commit",
-            },
-            Grows {
-                what: What::Asked,
-                each: 1,
-                why: "breach: the checks of every open request are asked for again, not only of the event's",
-            },
-        ],
-    },
-    Line {
-        of: "approved",
-        first: &[
-            LOG,
-            STAMP,
-            Grows {
-                what: What::Calls,
-                each: 1,
-                why: "breach: the parents of each head are asked for by a call of their own, once for a head",
-            },
-            Grows {
-                what: What::Asked,
-                each: 3,
-                why: "the head, its parents and the base of each approved request",
-            },
-        ],
-        again: &[
-            Grows {
-                what: What::Calls,
-                each: 0,
-                why: "one call for the heads and one for the bases, which can move",
-            },
-            Grows {
-                what: What::Asked,
-                each: 2,
-                why: "the head and the base of each approved request",
-            },
-        ],
-    },
-    Line {
-        of: "last-merge",
-        first: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 2,
-                why: "a start reads each task's log and plan once",
-            },
-        ],
-        again: &[Grows {
-            what: What::Files,
-            each: 1,
-            why: "breach: each plan is read again though none changed",
-        }],
-    },
-];
-
-/// The duties without a line: one that gets its line leaves, and none comes in.
-const UNMEASURED: &[&str] = &[
-    "alerts",
-    "calls",
-    "closed places",
-    "company-checks",
-    "conflicts",
-    "crowded",
-    "daily",
-    "dayreader",
-    "deploys",
-    "disk-space",
-    "drill",
-    "github-calls",
-    "gripes",
-    "left-approvals",
-    "left-free",
-    "locked sessions",
-    "lost-page-entries",
-    "note-sources",
-    "offers",
-    "old-rehearsals",
-    "overtime",
-    "own-login",
-    "passed-keys",
-    "power",
-    "published",
-    "resolved",
-    "rowfree",
-    "run-ends",
-    "runs",
-    "runs-over",
-    "safeguards",
-    "selfmerge",
-    "slow-builds",
-    "starts",
-    "still-needed",
-    "store-link",
-    "stuck",
-    "toolless",
-    "unbegun",
-    "unjudged-notes",
-    "unmerged",
-    "weekly",
-    "weekly-pace",
-];
-
-/// What is wrong with the lists above, where `duties` are all that the daemon may run: a duty in none of them or in
-/// both, or a name that no duty has.
-pub fn unlisted<'d>(duties: impl IntoIterator<Item = &'d str>) -> Vec<String> {
-    let duties: Vec<&str> = duties.into_iter().collect();
-    let measured = |name: &str| LINES.iter().any(|line| line.of == name);
-    let mut faults = Vec::new();
-    for name in &duties {
-        match (measured(name), UNMEASURED.contains(name)) {
-            (false, false) => faults.push(format!("the duty `{name}` has no line in co_fixtures::cost")),
-            (true, true) => faults.push(format!("the duty `{name}` has a line and still counts as unmeasured")),
-            _ => {}
-        }
-    }
-    let gone = UNMEASURED.iter().filter(|name| !duties.contains(name));
-    faults.extend(gone.map(|name| format!("no duty is called `{name}`")));
-    faults
 }

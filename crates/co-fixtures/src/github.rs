@@ -185,6 +185,8 @@ pub struct FakeGitHub {
     pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
+    /// How often it told them.
+    pub open_told: AtomicUsize,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -1178,6 +1180,7 @@ impl GitHub for FakeGitHub {
         if self.hidden.contains(repo) {
             return Err(Self::none(format!("no repository {repo}")));
         }
+        self.open_told.fetch_add(1, Ordering::Relaxed);
         Ok(self.open_in.get(&repo.to_string()).cloned().unwrap_or_default())
     }
 

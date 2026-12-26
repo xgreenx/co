@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{CommandRunner, Home, TaskId};
+use co_core::{CommandRunner, ConfigError, Home, TaskId};
 use co_docker::{ContainerId, Label, Labels, Leftovers, LeftoversError, Machine};
 use co_store::store::ReadStore;
 use co_store::task::{LoadError, Tasks as _};
@@ -21,19 +21,25 @@ pub struct DockerTests {
     removes: bool,
 }
 
+/// Reads the labels of a member's containers.
+pub type LabelsNow = Box<dyn Fn() -> Result<Option<Labels>, ConfigError> + Send + Sync>;
+
 /// Whose tests leave containers: the company's tasks, and the labels that name them.
 pub struct TestsOf {
     /// The account's home, where Docker's machine keeps its socket.
     pub home: Home,
     /// The store of the tasks.
     pub store: Arc<ReadStore>,
-    /// The labels; none where the company gives none.
-    pub labels: Option<Labels>,
+    /// The labels as the settings give them at each look; none where the company gives none.
+    pub labels: LabelsNow,
 }
 
 /// Why no container was removed, or not all of them.
 #[derive(Debug, thiserror::Error)]
 pub enum TestsError {
+    /// The settings that give the labels do not read.
+    #[error(transparent)]
+    Settings(#[from] ConfigError),
     /// Nothing says which label names a task.
     #[error("`docker_tests` needs the labels of `[container]` in shell.toml")]
     NoLabels,
@@ -71,9 +77,9 @@ impl DockerTests {
         within: Duration,
         now: Timestamp,
     ) -> Result<String, TestsError> {
-        let labels = of.labels.as_ref().ok_or(TestsError::NoLabels)?;
+        let labels = (of.labels)()?.ok_or(TestsError::NoLabels)?;
         let machine = Machine { runner, home: &of.home };
-        let leftovers = Leftovers::of_machine(&machine, labels);
+        let leftovers = Leftovers::of_machine(&machine, &labels);
         let began = Instant::now();
         let mut lines = Vec::new();
         for id in leftovers.ids()? {

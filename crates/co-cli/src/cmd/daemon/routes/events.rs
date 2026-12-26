@@ -135,9 +135,11 @@ impl Common<'_> {
             presses,
             self.runs.clone(),
             self.conflicts.clone(),
+            self.train.clone(),
             Arc::new(self.offers.clone()),
             Arc::new(self.merges.clone()),
             Arc::new(self.calls.clone()),
+            self.crowd.pulls.clone(),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let approves = route.approves();
@@ -150,6 +152,7 @@ impl Common<'_> {
         Ok(vec![
             Arc::new(arrivals),
             Arc::new(approves),
+            self.carry.clone(),
             prs,
             stages,
             Arc::new(TellsPages(Arc::clone(&pages))),

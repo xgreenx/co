@@ -54,12 +54,9 @@ impl LockedSessions {
 
 impl Duty for LockedSessions {
     const NAME: &'static str = "locked sessions";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = Refusal;
-
-    fn every(&self, _now: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.build.join(FILE), self.home.claude_sessions()]

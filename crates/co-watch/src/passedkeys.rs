@@ -25,14 +25,11 @@ pub struct PassedKeys {
 
 impl Duty for PassedKeys {
     const NAME: &'static str = "passed-keys";
+    const EVERY: Duration = EVERY;
 
     /// The keys told of, each with its file, for as long as they are passed over.
     type Told = BTreeSet<(String, WaitingKey)>;
     type Error = ConfigError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         vec![self.build.path().to_owned()]

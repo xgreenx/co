@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt 
 use std::path::{Component, Path};
 
 use co_core::IfThere as _;
+use co_github::{GitObjectError, GitObjects};
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use thiserror::Error;
 
@@ -15,6 +16,8 @@ use thiserror::Error;
 pub(crate) const ACTS: &str = "build/acts";
 /// The App's settings there, which the tables are read with.
 pub(crate) const APP: &str = "build/app.toml";
+/// git's one answer for the content of many files.
+pub(crate) const CONTENT: [&str; 2] = ["cat-file", "--batch"];
 /// The folder's permissions, and those of a program in it.
 const RUN: u32 = 0o700;
 /// The permissions of every other file in it.
@@ -32,6 +35,17 @@ pub(crate) enum NoFile {
     /// git named it in no way this program knows.
     #[error("git ls-tree said {0:?}")]
     Unknown(String),
+    /// git has no content for it.
+    #[error("git holds no content of {0}")]
+    Missing(String),
+    /// What git gave as its content does not read.
+    #[error("git cat-file gave no content of {name}: {why}")]
+    Unread {
+        /// Its name.
+        name: String,
+        /// Why.
+        why: GitObjectError,
+    },
 }
 
 /// A file as a commit holds it.
@@ -60,6 +74,22 @@ impl Listed {
             let plain = parts.all(|part| matches!(part, Component::Normal(_)));
             path.strip_prefix(folder).filter(|_| plain)
         })
+    }
+
+    /// What [`CONTENT`] reads for these files: the id of each, a line each.
+    pub(crate) fn ids(&self) -> String {
+        self.0.values().map(|held| format!("{}\n", held.id)).collect()
+    }
+
+    /// These files with their content, as [`CONTENT`] `printed` it for [`Listed::ids`].
+    pub(crate) fn holding(self, printed: &[u8]) -> Result<Folder, NoFile> {
+        let mut objects = GitObjects::of(printed);
+        let files = self.0.into_iter().map(|(name, held)| match objects.read() {
+            Ok(Some(object)) if object.kind == "blob" => Ok((name, (held, object.data))),
+            Ok(_) => Err(NoFile::Missing(name)),
+            Err(why) => Err(NoFile::Unread { name, why }),
+        });
+        Ok(Folder(files.collect::<Result<_, _>>()?))
     }
 
     /// The files that git printed, each by what `name` takes of its path.
