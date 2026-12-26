@@ -148,7 +148,8 @@ impl WordMail {
     }
 
     /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's,
-    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers.
+    /// and a sentence about a task to the task's team lead, each with a copy to the managers that says who answers. One
+    /// about a row of a task goes to the managers, who answer it or hand it on.
     /// Words that are none of an item's answers go as a question back does, with a line that the item stays open. An
     /// answer to an item that asks no question goes to the managers, who read who else got it, and to the members the
     /// item names as waiting for it. One whose reader is off or left since goes to the managers alone, as every other
@@ -162,7 +163,7 @@ impl WordMail {
         let reach = self.staff.reach()?;
         let mut managers = reach.directory.resolve(MANAGER)?;
         let reader = match &said.word {
-            Some(Word::About { task, .. }) => self.words.lead(task)?,
+            Some(Word::About { task, row: None, .. }) => self.words.lead(task)?,
             Some(Word::AskBack { item, .. } | Word::Answer { item, .. }) => self.questions.asker(*item)?,
             _ => said.reader().map(MemberName::to_string),
         };

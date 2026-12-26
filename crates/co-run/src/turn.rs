@@ -259,6 +259,11 @@ impl Turn {
             }
             _ => {}
         }
+        // Whoever took it out tells its whole group to end, and its command may hear that before this process does. An end
+        // written here would free its place under what the command left behind.
+        if self.runs.taken_out(self.entry.id)?.is_some() {
+            return Ok(None);
+        }
         let forced = matches!(end, End::Over(_) | End::Silent(_)) && !self.cut();
         self.end(end, clock)?;
         if forced {

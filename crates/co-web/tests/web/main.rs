@@ -1148,6 +1148,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     assert_eq!(serde_json::from_str::<Talk>(&answer.body).expect("the answer"), talk);
     let ask = talk::Ask {
         task: Some("T-0001".parse().expect("a task")),
+        row: None,
         before: talk.next,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
