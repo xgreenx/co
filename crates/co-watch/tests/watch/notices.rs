@@ -3806,6 +3806,36 @@ fn passed_ci_is_told_to_an_author_with_something_to_do() {
     }
 }
 
+/// A request that a person outside the company opened is theirs to merge. Break: name the merge line of a request whose
+/// author merges it.
+#[test]
+fn a_request_from_outside_whose_reviews_are_in_is_left_to_the_app_s_approve() {
+    let theirs = Ci {
+        opener: Login::from("someone"),
+        ..ci(RollupState::Success, &[])
+    };
+    let github = FakeGitHub {
+        ci: [(URL.to_owned(), theirs)].into(),
+        ..open_at(HEAD)
+    };
+    let watched = Watched::with(github, false, |folder, task| {
+        for by in [PEER, LEAD] {
+            folder.decided(&task.id, by, Decision::Approve);
+        }
+    });
+    watched.event(Kind::CheckSuite, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+    let left = format!(
+        "{}: {URL} at 0123456: Every review is in. Left: the App's approve, which dry-team-lead gives with `gh pr review \
+         {URL} --approve`; someone, its author, merges it.",
+        watched.task
+    );
+    assert_eq!(
+        watched.next(),
+        ("local_developer".to_owned(), left, Wake::Now)
+    );
+}
+
 /// A head on which one check of an app passed and that no workflow runs on tells that CI passed once its wait for the
 /// first workflow ends, with no event after that check's; and so does the next daemon, where the first ended before.
 /// Break: look again at the next event alone; let the kept answer stand; or keep nothing of the wait over a restart.
