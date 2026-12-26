@@ -1,7 +1,8 @@
 //! The reviewers' calls: once a linked request is no draft, each seat its route names is open to its role. Every member
-//! of it who is free hears of it at once, or each at work beside its work while none is free, and the first to take it gets one ask with the link. Who gave the last verdict
-//! gets that ask after a push without a take, while free. An ask without a verdict goes back to the role after [`READ`]. It
-//! ends with the verdict, and the watcher takes it back once the request merges, closes, turns draft or is held.
+//! of it who is free hears of it at once, or each at work beside its work while none is free, and the first to take it
+//! gets one ask with the link. Who gave the last verdict gets that ask after a push without a take, while free. An ask
+//! without a verdict goes back to the role after [`READ`]. It ends with the verdict, and the watcher takes it back once
+//! the request merges, closes, turns draft or is held.
 
 mod board;
 

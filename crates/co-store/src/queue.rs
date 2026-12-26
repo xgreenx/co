@@ -55,8 +55,8 @@ pub enum QueueError {
 
 impl Queue {
     /// The queue of `store`, its seats held by each task's members or else the standing staff, with the earlier heads
-    /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes. Each PR that `skips` names
-    /// waits for nobody: a draft.
+    /// `carry` hands to each PR's head; `limits` keep a standing member from the seats it never takes. Each PR
+    /// that `skips` names waits for nobody: a draft.
     pub fn read<C: Carries + ?Sized>(
         store: &ReadStore,
         limits: &StaffLimits,
