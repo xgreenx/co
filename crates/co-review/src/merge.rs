@@ -936,20 +936,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 RequiredChecks::Untested(untested)
             )));
         }
-        if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
-            // Read again at the merge: a pinned line whose five facts hold and that asks no role needs no approve.
-            let pin = state.pin(github, &self.config.approvals.merge, &NoReviews);
-            let why = match pin {
-                Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
-                Ok(Pin::Not | Pin::Proven(_)) => Some(format!("{pr} has {lacks}.")),
-                Ok(Pin::Unproven(fact)) => {
-                    Some(format!("{pr} has {lacks}, since its pinned line's fact fails: {fact}."))
-                }
-                Err(error) => Some(format!(
-                    "{pr} has {lacks}, since GitHub did not say whether its pinned line may move on no review: {error}."
-                )),
-            };
-            stops.extend(why.map(|why| Stop::new(StopKind::Review, why)));
+        if state.reviews.is_some() {
+            // Read again at the merge, where the store's reviews are not at hand.
+            let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
+            let lacks = state.approved.lacks_beside(pin);
+            stops.extend(lacks.map(|lacks| Stop::new(StopKind::Review, format!("{pr} has {lacks}."))));
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));

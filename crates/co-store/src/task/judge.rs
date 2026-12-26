@@ -163,6 +163,23 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         })
     }
 
+    /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line of
+    /// that repository; not a move of one where GitHub may have cut the list short.
+    pub fn pin_of<F: AsRef<[FileDiff]>>(
+        &self,
+        repo: &Repo,
+        files: impl FnOnce() -> Result<Option<F>, GitHubError>,
+        approvals: &dyn Approvals,
+    ) -> Result<Pin, GitHubError> {
+        if !self.table.pins.iter().any(|pin| pin.repo == *repo) {
+            return Ok(Pin::Not);
+        }
+        match files()? {
+            Some(files) => self.pin(repo, files.as_ref(), approvals),
+            None => Ok(Pin::Not),
+        }
+    }
+
     /// The five facts on which a change of `files` in `repo` moves a pinned line on that line's reviews alone: the four
     /// GitHub proves of the move and its new commit, and that each merge between its two commits had its reviews, as
     /// `approvals` says.
