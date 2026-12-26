@@ -262,6 +262,8 @@ impl Hands {
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
