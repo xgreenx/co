@@ -9,8 +9,8 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    ARCHITECT, Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, Doer, GateName, MANAGER, Message,
-    PrState, PullRequestRef, Refusal, RowIdError, Ruling, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
+    Acts, AskedMethod, At, AtError, Critical, Decision, DecisionId, Doer, GateName, MANAGER, Message, PrState,
+    PullRequestRef, Refusal, RowIdError, Ruling, Sha,
 };
 use co_github::{
     Act, ActError, Acting, Answers, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState,
@@ -1066,30 +1066,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .reviews(&request.pr)?
             .map(|(_, reviews)| reviews)
             .unwrap_or_default();
-        let unnamed = |role: &str| {
-            let given = reviews.iter().filter(|given| !given.beside && given.role == role);
-            let lacks: Option<Vec<String>> = given.map(|given| given.lacks_name(&request.sha, id)).collect();
-            let says = match lacks?.join(", ") {
-                nobody if nobody.is_empty() => "nobody reviewed it".to_owned(),
-                says => says,
-            };
-            Some(format!("{}: {says}", called(role)))
-        };
-        let asked = [ARCHITECT, SECURITY_AUDITOR]
-            .into_iter()
-            .filter(|role| self.config.roles.has(role));
-        let unnamed: Vec<String> = asked.filter_map(unnamed).collect();
-        if unnamed.is_empty() {
-            return Ok(yes);
+        match self.uncovered(&reviews, &request.sha, id) {
+            None => Ok(yes),
+            Some(lacks) => Err(Refusal::new(format!("{} is not merged by {id} before {lacks}.", request.pr)).into()),
         }
-        Err(Refusal::new(format!(
-            "{} is not merged by {id} before each of these approves {} with `--checks {}{id}`: {}.",
-            request.pr,
-            request.sha.short_sha(),
-            Verdict::COVERS,
-            unnamed.join("; ")
-        ))
-        .into())
     }
 
     /// The task of `listing` that links `pr`; refused where none does.

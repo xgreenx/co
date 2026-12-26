@@ -29,7 +29,8 @@ const CALL: Duration = Duration::from_secs(120);
 /// `.github/` needs the approve its row of `[[gate.push.asked]]` asks for, a security auditor's that carries
 /// `not-critical`: the change does not affect production, and the workflow may run with the repository's secrets once
 /// it is pushed. That approve is at this commit, from a member who neither pushes nor asked for it; without it, or
-/// without a row, the file needs --decision. It stops while the owner's stop of all work stands, and never reads a
+/// without a row, the file needs --decision: the owner's, which names the commit or the push, or which an architect and a
+/// security auditor, such members too, each name in their approve of it, `--checks covers:P-…`. It stops while the owner's stop of all work stands, and never reads a
 /// CO_STORE folder.
 #[derive(Debug, Args)]
 pub struct PushArgs {
@@ -45,7 +46,9 @@ pub struct PushArgs {
     /// The digest the first call printed, once you read its change.
     #[arg(long, value_name = "DIGEST")]
     seen: Option<String>,
-    /// The owner's recorded decision whose words name the commit or the push.
+    /// The owner's recorded decision: one whose words name the commit or the push, or one that an architect and a
+    /// security auditor each name in their approve of the commit, `--checks covers:P-…`. The push then lands on their
+    /// word that the decision's words cover the change, not on one that it affects no production.
     #[arg(long)]
     decision: Option<DecisionId>,
 }

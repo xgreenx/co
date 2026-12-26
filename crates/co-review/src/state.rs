@@ -11,7 +11,7 @@ use std::{fmt, slice, thread};
 use co_core::daemon::Route;
 use co_core::{
     At, Beginning as _, Changed, Config, Critical, Decision, DecisionId, Group, HeldBy, MANAGER, MergeTable, PrState,
-    PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Verdict,
+    PullRequestRef, Refusal, RoleKey, Ruling, ScopedAnswer as _, Sha, ShortSha, Subject, Verdict,
 };
 use co_github::{
     Activity, Answers, Beside as _, Carries, CarryError, Ci, FileDiff, GitHub, GitHubError, Look, MergeState,
@@ -469,11 +469,12 @@ impl fmt::Display for Quoted<'_> {
 }
 
 impl LastVerdict {
-    /// Each reviewer's last verdict on `pr` in `task`, by member and position, in the order they first spoke. One given
-    /// beside the seats stands next to the member's last that counts; one that another review lifted is none.
-    fn all(task: &Task, pr: &PullRequestRef) -> Vec<LastVerdict> {
+    /// Each reviewer's last verdict on `subject` in `task`, by member and position, in the order they first spoke, with
+    /// whether the change is the member's `own`. One given beside the seats stands next to the member's last that counts;
+    /// one that another review lifted is none.
+    pub(crate) fn all(task: &Task, subject: &Subject, own: impl Fn(&str) -> bool) -> Vec<LastVerdict> {
         let mut last: IndexMap<(&str, &str, bool), LastVerdict> = IndexMap::new();
-        for entry in task.thread(&pr.into()) {
+        for entry in task.thread(subject) {
             let Some(verdict) = entry.verdict() else { continue };
             for lifted in verdict.lifts.keys() {
                 last.shift_remove(&(lifted.as_str(), verdict.role.as_str(), false));
@@ -491,7 +492,7 @@ impl LastVerdict {
                     at: entry.event.at,
                     beside,
                     back: verdict.back.clone(),
-                    own: task.self_reviewer(pr) == Some(member),
+                    own: own(member),
                 },
             );
         }
@@ -723,9 +724,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// links it.
     pub(crate) fn reviews(&self, pr: &PullRequestRef) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
-        Ok(listing
-            .task_of(&pr.into())
-            .map(|task| (task.id.clone(), LastVerdict::all(task, pr))))
+        let subject = pr.into();
+        Ok(listing.task_of(&subject).map(|task| {
+            let own = |member: &str| task.self_reviewer(pr) == Some(member);
+            (task.id.clone(), LastVerdict::all(task, &subject, own))
+        }))
     }
 }
 

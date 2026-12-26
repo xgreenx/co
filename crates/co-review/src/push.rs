@@ -10,6 +10,7 @@ use co_store::task::Tasks as _;
 use sha2::{Digest as _, Sha256};
 
 use crate::company::{Company, CompanyError};
+use crate::state::LastVerdict;
 
 /// Where a push stands: who asked for it, what the owner's decision for it settles where one is named, and what it
 /// still lacks before it goes.
@@ -29,7 +30,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// owner and is not its author; the author approves `sha`, nobody asks for changes there, and the approves of others
     /// meet each group the gate and the paths ask for. Each file below `.github/` needs the approve that its row of
     /// `[[gate.push.asked]]` asks for, at `sha` and from a member who neither pushes it nor wrote it: who asked for it or
-    /// owns a row its branch is for. Else it needs `decision`, the owner's, which names the push.
+    /// owns a row its branch is for. Else it needs `decision`, the owner's. One that does not name the push counts once an
+    /// architect and a security auditor, such members too, each approve `sha` and name it there.
     pub fn push_standing(
         &self,
         push: &PushRef,
@@ -139,17 +141,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     row.check
                 )),
                 None => Some(format!(
-                    "{}: --decision, the owner's decision that names the push",
+                    "{}: --decision, the owner's decision that names the push or covers it",
                     file.escape_default()
                 )),
             })
             .collect();
-        let settles = decision
-            .map(|id| self.yes_to_push(id, &task.id, push, sha))
-            .transpose()?;
-        if settles.is_none() {
-            missing.extend(undecided);
-        }
+        let settles = match decision {
+            None => {
+                missing.extend(undecided);
+                None
+            }
+            Some(id) => {
+                let yes = self.yes_to_push(id, &task.id, push, sha)?;
+                if !yes.names {
+                    // Whoever pushes it vouches for it no more than whoever wrote it.
+                    let own = |member: &str| wrote(member) || member == pusher;
+                    let reviews = LastVerdict::all(task, &subject, own);
+                    let lacks = self.uncovered(&reviews, sha, id);
+                    missing.extend(lacks.map(|lacks| format!("{id} does not name the push, so {lacks}")));
+                }
+                Some(yes.settles)
+            }
+        };
         Ok(PushStanding {
             author: author.to_owned(),
             settles,
