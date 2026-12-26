@@ -225,7 +225,7 @@ fn a_commit_is_pushed_once() {
 }
 
 /// A task's writes leave its `status.md` to the publisher, which commits it once before the push. Breaks: render it in each
-/// write; push before it is left, or an event that landed after it was; commit it again though it reads the same.
+/// write; push before it is left; commit it again though it reads the same.
 #[test]
 fn a_task_s_status_is_left_once_before_the_push() {
     let main = Main::open();

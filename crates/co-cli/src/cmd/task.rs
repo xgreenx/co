@@ -571,18 +571,26 @@ impl Heard {
         Refusal::new(format!("co publish: {e}"))
     }
 
+    /// Leaves the statuses of `store`, which no push will: whoever publishes hears of the missing App, not of this.
+    fn left(company: &Company<'_>, store: &Store) {
+        let left = company.config().and_then(|config| {
+            let left = store.leave_unpushed_statuses(&config.routing);
+            left.map_err(|e| Heard::refused(&e))
+        });
+        if let Err(error) = left {
+            tracing::warn!(%error, "co publish: each status.md stays as it was");
+        }
+    }
+
     /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
     fn publisher<'s>(&self, company: &'s Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
         let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
-        let routing = &company.config()?.routing;
-        let login = AppLogin::of(&main, user.path()).inspect_err(|_| {
-            if let Err(error) = store.leave_unpushed_statuses(routing) {
-                tracing::warn!(%error, "co publish: each status.md stays as it was");
-            }
-        });
-        let login = login.map_err(|e| Heard::refused(&e))?;
-        let publisher = Publisher::new(store, routing, login, Origin::company(company.env()));
+        let login = AppLogin::of(&main, user.path()).map_err(|e| {
+            Heard::left(company, store);
+            Heard::refused(&e)
+        })?;
+        let publisher = Publisher::new(store, &company.config()?.routing, login, Origin::company(company.env()));
         let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
             .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)
