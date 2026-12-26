@@ -198,6 +198,7 @@ impl<'d> Common<'d> {
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
                 Arc::clone(&room),
             )?),
+            secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
         };
         let built = Provenance::here()

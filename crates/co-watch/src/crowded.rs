@@ -17,6 +17,7 @@ use co_github::{GitHubError, MainRow, OpenPull};
 use co_messages::answer::{Answer, Asking};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
+use co_messages::send::Secrets;
 use co_store::Row;
 use co_store::called::called;
 use co_store::index::Index;
@@ -160,6 +161,8 @@ pub struct Crowd<G> {
     pub board: CallBoard,
     /// The finished changes that wait for a place.
     pub line: Arc<PlaceLine>,
+    /// What finds a credential in a lead's reason, which refuses it.
+    pub secrets: Arc<dyn Secrets>,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -518,7 +521,7 @@ impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
         }
         let first = First {
             by: asking.name.to_string(),
-            because: ask.because,
+            because: self.secrets.reason(&ask.because)?,
             told: false,
         };
         let put = self.line.put_first(&ask.branch, ask.repo.as_ref(), first);

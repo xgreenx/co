@@ -14,6 +14,7 @@ use co_fixtures::tasks::{HEAD, REPO, URL, linked, pull, session, verdict_of};
 use co_github::crowd::Few;
 use co_github::{Ci, MainRow, OpenPull, RollupState, WorkflowRun};
 use co_messages::answer::{Answer, Asking};
+use co_messages::doubles::Planted;
 use co_messages::members::KeptStaff;
 use co_watch::calls::CallBoard;
 use co_watch::crowded::{Crowd, CrowdAsk, CrowdRoute, Crowded, FirstRoute, OpenPulls, PutFirst};
@@ -79,6 +80,7 @@ impl Judge {
             line: Arc::new(
                 PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE), Arc::clone(&desk.room)).expect("a line"),
             ),
+            secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
         }))
     }
@@ -678,7 +680,8 @@ fn a_branch_of_a_cancelled_row_leaves_the_line() {
 }
 
 /// Breaks: let any member put a change first; put it before what mends the red main branch, or before one that was called;
-/// lose its place where its author asks again; or keep the reason from those it goes past.
+/// lose its place where its author asks again; keep the reason from those it goes past; or take one that nobody can read or
+/// keep.
 #[test]
 fn a_team_lead_puts_a_change_first_in_line() {
     let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -690,7 +693,7 @@ fn a_team_lead_puts_a_change_first_in_line() {
     for one in [waits(None, "oven"), other("door"), waits(None, "sign")] {
         crowding.judge.0.line.join(one);
     }
-    let first = |crowding: &Crowding, key: &str, branch: &str| {
+    let says = |crowding: &Crowding, key: &str, branch: &str, because: &str| {
         let member = format!("local_{key}");
         let asking = Asking {
             name: format!("dry-{key}").parse().expect("a name"),
@@ -700,14 +703,24 @@ fn a_team_lead_puts_a_change_first_in_line() {
         let put = PutFirst {
             branch: branch.to_owned(),
             repo: None,
-            because: "each build waits for it.".to_owned(),
+            because: because.to_owned(),
         };
         Answer::<FirstRoute>::answer(&crowding.judge.0, &asking, put).map_err(|why| why.to_string())
     };
+    let first = |crowding: &Crowding, key: &str, branch: &str| says(crowding, key, branch, "each build waits for it.");
     let refused = first(&crowding, "developer", "sign").expect_err("no lead");
     assert!(refused.contains("team-lead's word"), "{refused}");
     let unknown = first(&crowding, "team-lead", "roof").expect_err("not in line");
     assert!(unknown.contains("Those that wait: oven, door, sign"), "{unknown}");
+    for (because, why) in [
+        (" ", "says why"),
+        ("each build\nwaits", "one line"),
+        ("ghp_planted opens it", "a credential"),
+    ] {
+        let refused = says(&crowding, "team-lead", "sign", because).expect_err("no reason to keep");
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert_eq!(in_line(&crowding), ["oven", "door", "sign"]);
     assert_eq!(first(&crowding, "team-lead", "sign"), Ok(0));
     assert_eq!(in_line(&crowding), ["sign", "oven", "door"]);
 
