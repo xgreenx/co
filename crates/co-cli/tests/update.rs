@@ -155,11 +155,16 @@ exec git "$@"
 
 /// The program of a release: like the one [`CARGO`] writes, it answers what an update asks of it.
 const RELEASED: &str = r#"#!/bin/sh
+if [ "$*" = "settings lay ." ]; then
+  ! grep -qs '^# lays' build/version.toml || { echo new > build/laid.txt; echo build/laid.txt; }
+  exit
+fi
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built by GitHub" ;; esac
 "#;
 
 /// A program like [`RELEASED`], of another version.
 const WRONG: &str = r#"#!/bin/sh
+[ "$*" != "settings lay ." ] || exit 0
 case "$1" in --help) ;; commands) printf "msg\nmsg send\nsettings\n" ;; settings) printf "limits.toml\n" ;; msg) ;; *) echo "built of another version" ;; esac
 "#;
 
@@ -4157,6 +4162,33 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
     let opened = versions.go("0.3.0").expect("a request");
 
     assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
+/// A version that lays another text brings it in its own request, which then changes more than the pin. Breaks: lay
+/// nothing; leave the text out of the request; hand it to the daemon as one that merges by itself.
+#[test]
+fn a_version_brings_the_texts_that_it_lays() {
+    let mut versions = Versions::open("# lays another text\n");
+    versions.by_itself = true;
+
+    let End::Opened(opened) = versions.end() else {
+        panic!("no request");
+    };
+
+    let head = versions.origin.run(&["rev-parse", "co-0.3.0"]);
+    let changed = versions.origin.run(&["diff", "--name-only", "main", "co-0.3.0"]);
+    assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
+    assert_eq!(opened.laid, ["build/laid.txt"]);
+    let body = versions.requests.lock().whole()[0].1.clone();
+    assert!(
+        body.contains("`build/laid.txt` is the text that this version lays"),
+        "{body}"
+    );
+    let refused = versions.merges(&head).expect_err("more than the pin").to_string();
+    assert!(
+        refused.ends_with("changes build/laid.txt, which is no part of the pin"),
+        "{refused}"
+    );
 }
 
 /// Breaks: take the newest version before the open request; take a draft for a release.

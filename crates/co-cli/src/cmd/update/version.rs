@@ -638,7 +638,14 @@ impl Way<'_> {
         let program = bin.join(Tree::in_files(&checkout)?.binary());
         fs::rename(&laid, &program).at(Stage::Pin)?;
         fs::copy(checkout.join(SETTINGS), Settings::beside(&program)).at(Stage::Pin)?;
-        there.git(&["add", "--", PIN, LOCKED]).at(Stage::Pin)?;
+        let laid = match next.made {
+            Made::Release(_) => self.lays(&program, &checkout).at(Stage::Pin)?,
+            // Its commit undoes them with the pin.
+            Made::Merge(_) => Vec::new(),
+        };
+        let files = [PIN, LOCKED].into_iter().chain(laid.iter().map(String::as_str));
+        let add: Vec<&str> = ["add", "--"].into_iter().chain(files).collect();
+        there.git(&add).at(Stage::Pin)?;
         there
             .git(&["commit", "--quiet", "--signoff", "-m", &next.title()])
             .at(Stage::Pin)?;
@@ -675,7 +682,7 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, took);
+        let body = next.body(&trials, &laid, took);
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -688,7 +695,18 @@ impl Way<'_> {
             pr: request,
             head: tried,
             passed: trials.trial.iter().map(|command| command.join(" ")).collect(),
+            laid,
         })
+    }
+
+    /// Has `program` lay its own texts in `checkout`: the files that it wrote.
+    fn lays(&self, program: &Path, checkout: &Path) -> Result<Vec<String>, Refusal> {
+        let lay = [&program.display().to_string(), "settings", "lay", "."].map(str::to_owned);
+        let done = self.ran(&lay, checkout, &[])?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.
@@ -944,8 +962,8 @@ impl Next {
         }
     }
 
-    /// The text of its request; `took` is how long the program's own trial ran.
-    fn body(&self, trials: &Trials, took: Option<Duration>) -> String {
+    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial ran.
+    fn body(&self, trials: &Trials, laid: &[String], took: Option<Duration>) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -956,6 +974,10 @@ impl Next {
                 format!("All else that {merge} changed is undone with it."),
             ),
         };
+        let laid: String = laid
+            .iter()
+            .map(|file| format!("\n- `{file}` is the text that this version lays."))
+            .collect();
         let served = took.map_or_else(String::new, |took| {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
@@ -966,7 +988,7 @@ impl Next {
             .map(|command| format!("- `{}`: passed.\n", command.join(" ")))
             .collect();
         format!(
-            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}\n\n\
+            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
              the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
              looks at it once it serves.\n",

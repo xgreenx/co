@@ -36,6 +36,9 @@ pub struct Opened {
     pub head: Sha,
     /// The commands of the company that its trial passed.
     pub passed: Vec<String>,
+    /// The files that the version lays in the company's checkout and that this request brings beside the pin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub laid: Vec<String>,
 }
 
 /// How far a call of the program came.

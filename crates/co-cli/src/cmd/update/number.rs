@@ -212,6 +212,7 @@ impl Way<'_> {
             pr: request,
             head,
             passed: Vec::new(),
+            laid: Vec::new(),
         })
     }
 }
