@@ -40,6 +40,14 @@ pub enum StateError {
 
 impl Refuses for StateError {}
 
+impl StateError {
+    /// Whether `line` of a log tells of a state that did not read, as [`StateError::Read`] and [`StateError::Shape`] do.
+    pub fn unread(line: &str) -> bool {
+        line.split_once("the watcher's state ")
+            .is_some_and(|(_, state)| state.contains(" does not read: "))
+    }
+}
+
 /// A state kept in the JSON file at `path`, and the state last saved there.
 #[derive(Debug)]
 pub struct StateFile<T> {

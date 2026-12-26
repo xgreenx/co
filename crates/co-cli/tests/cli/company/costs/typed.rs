@@ -266,6 +266,7 @@ pub(super) const ASKS: &[Asks] = &[
         "msg send local_manager --re M-0001 --body-file -",
         &["queue.resolve"],
     ),
+    asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),

@@ -34,7 +34,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
-      # Nothing here comes from a cache, which other runs write.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -49,17 +48,53 @@ jobs:
           path: main
 
       - name: Install the toolchain
-        # rust-toolchain.toml names the version. The indexer reads the source of the standard library too.
+        # rust-toolchain.toml names the version.
         working-directory: code
         run: |
           rustup toolchain install
-          rustup component add rust-analyzer rust-src
+          echo "TODAY=$(date -u +%F)" >> "$GITHUB_ENV"
 
-      - name: Read the code
-        # As macOS compiles it, so that code for macOS alone is in. `true` stands in for the build that rust-analyzer
-        # would start: it reads the source alone.
+      - name: Build the program
+        working-directory: main
+        run: cargo build --release --locked -p co-callers
+
+      # Main alone writes this, once a day and from nothing: what one pull request builds, no other one takes, and a fault in
+      # what is kept lasts a day.
+      - name: Take the first build of the day
+        id: kept
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/kept
+          key: callers-${{ env.TODAY }}-${{ hashFiles('code/Cargo.lock', 'code/rust-toolchain.toml', 'main/crates/co-callers/src/lists.rs', 'main/crates/co-callers/src/compiled.rs') }}
+
+      - name: Make the index
+        id: compiled
+        continue-on-error: true
         working-directory: code
         run: |
+          ../main/target/release/co-callers compile "$RUNNER_TEMP/kept" "$COMMIT" "$RUNNER_TEMP/index.json"
+          ls -l "$RUNNER_TEMP/index.json"
+
+      - name: Keep the first build of the day
+        if: ${{ github.event_name == 'push' && steps.compiled.outcome == 'success' && steps.kept.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ${{ runner.temp }}/kept
+          key: ${{ steps.kept.outputs.cache-primary-key }}
+
+      - name: Read code that does not compile
+        # The indexer reads the source alone, as macOS compiles it: `true` stands in for the build that it would start. It
+        # misses many calls, and the index says so.
+        if: ${{ steps.compiled.outcome != 'success' }}
+        working-directory: code
+        run: |
+          rustup component add rust-analyzer rust-src
           cat > "$RUNNER_TEMP/settings.json" <<'JSON'
           {
             "cargo": {
@@ -69,24 +104,8 @@ jobs:
             "procMacro": { "enable": false }
           }
           JSON
-          code=0
-          /usr/bin/time -v rust-analyzer scip . --output "$RUNNER_TEMP/code.scip" \
-            --config-path "$RUNNER_TEMP/settings.json" 2> "$RUNNER_TEMP/said" || code=$?
-          tail -n 40 "$RUNNER_TEMP/said"
-          if [ "$code" -gt 128 ]; then
-            echo "::error::rust-analyzer was stopped by signal $((code - 128)): the machine may have run out of memory."
-          fi
-          exit "$code"
-
-      - name: Build the program
-        working-directory: main
-        run: cargo build --release --locked -p co-callers
-
-      - name: Make the index
-        working-directory: code
-        run: |
+          rust-analyzer scip . --output "$RUNNER_TEMP/code.scip" --config-path "$RUNNER_TEMP/settings.json"
           ../main/target/release/co-callers "$RUNNER_TEMP/code.scip" "$COMMIT" "$RUNNER_TEMP/index.json"
-          ls -l "$RUNNER_TEMP/index.json"
 
       - name: Hand it on
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
