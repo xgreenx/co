@@ -203,28 +203,63 @@ jobs:
         with:
           do: try
 
-      - name: Have the version that serves try the program by its own trial
-        # The program that serves tries the next version before it installs it, by its own steps and answers; this
-        # change's trial may ask other things. Its code is built from its tag. Both builds share `target`, where the last
-        # one's `co` stands: this build's is kept aside meanwhile.
+      - name: Name the version that serves
+        id: serving
         if: matrix.id == 'tests'
         env:
           LIVE: ${{ runner.temp }}/versions.live
-          SERVING: ${{ runner.temp }}/serving
         run: |
           if [ ! -s "$LIVE" ]; then
-            echo "No version went live: none serves to try the program."
-            exit 0
+            echo "::error::No version that went live is named: the trial of the one that serves cannot run."
+            exit 1
           fi
           tag=$(cat "$LIVE")
-          git fetch --quiet --depth 1 origin "refs/tags/$tag"
-          git worktree add --quiet --detach "$SERVING" FETCH_HEAD
+          # An annotated tag names its commit on the line that ends in `^{}`.
+          commit=$(git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}" |
+            awk '{ named = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : named }')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the program of the version that serves
+        # Built once for each version: main saves it, and a request takes main's.
+        id: serving-cache
+        if: matrix.id == 'tests'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/co-serving
+          key: co-serving-${{ runner.os }}-${{ runner.arch }}-${{ steps.serving.outputs.commit }}
+
+      - name: Build the program of the version that serves
+        # From its tag, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
+        if: matrix.id == 'tests' && steps.serving-cache.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ steps.serving.outputs.commit }}
+          SERVING: ${{ runner.temp }}/serving
+        run: |
+          git fetch --quiet --depth 1 origin "$COMMIT"
+          git worktree add --quiet --detach "$SERVING" "$COMMIT"
           cp target/debug/co "$RUNNER_TEMP/co-built"
           cargo build --locked --quiet --bin co --manifest-path "$SERVING/Cargo.toml" --target-dir target
-          mv target/debug/co "$RUNNER_TEMP/co-serving"
+          mkdir -p ~/.cache/co-serving
+          mv target/debug/co ~/.cache/co-serving/co
           mv "$RUNNER_TEMP/co-built" target/debug/co
-          if ! target/debug/examples/trial --serving "$RUNNER_TEMP/co-serving"; then
-            echo "::error::$tag, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $tag asks it, or first bring a version live that asks the new way."
+
+      - name: Save the program of the version that serves
+        if: github.ref == 'refs/heads/main' && matrix.id == 'tests' && steps.serving-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/co-serving
+          key: ${{ steps.serving-cache.outputs.cache-primary-key }}
+
+      - name: Have the version that serves try the program by its own trial
+        # The program that serves tries the next version before it installs it, by its own steps and answers; this
+        # change's trial may ask other things.
+        if: matrix.id == 'tests'
+        env:
+          TAG: ${{ steps.serving.outputs.tag }}
+        run: |
+          if ! target/debug/examples/trial --serving ~/.cache/co-serving/co; then
+            echo "::error::$TAG, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $TAG asks it, or first bring a version live that asks the new way."
             exit 1
           fi
 
