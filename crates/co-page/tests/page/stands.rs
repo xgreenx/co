@@ -5,7 +5,7 @@ use co_core::{At, Blocker, MemberName, PrState, Presence, PullRequestRef, StaffR
 use co_fixtures::tasks::linked;
 use co_messages::traffic::{self, OpenAsk};
 use co_page::members::{Stands, Unable, Wait, WaitsFor};
-use co_page::runs::{self, QueuedRun, RunWork, ShownCheck, TestedRequest};
+use co_page::runs::{self, QueuedRun, RunWork, ShownCheck, Tested, TestedRequest};
 
 use crate::day::{OPEN, Page, at, blocker, settled};
 use crate::members::{Ended, Now, row};
@@ -80,18 +80,20 @@ fn ask(second: u32) -> OpenAsk {
 /// The checks of [`OPEN`], one of which runs since then.
 fn checks(second: u32, through: bool) -> TestedRequest {
     TestedRequest {
-        pr: OPEN.parse::<PullRequestRef>().expect("a link").into(),
-        title: None,
-        owner: Some(name("dev-1")),
-        task: None,
         read: at(second),
-        through,
-        checks: vec![ShownCheck {
-            name: None,
-            stands: runs::Stands::Runs,
-            since: Some(at(second)),
-            ended: None,
-        }],
+        tested: Tested {
+            pr: OPEN.parse::<PullRequestRef>().expect("a link").into(),
+            title: None,
+            owner: Some(name("dev-1")),
+            task: None,
+            through,
+            checks: vec![ShownCheck {
+                name: None,
+                stands: runs::Stands::Runs,
+                since: Some(at(second)),
+                ended: None,
+            }],
+        },
     }
 }
 

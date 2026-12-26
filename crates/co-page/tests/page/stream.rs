@@ -11,9 +11,14 @@ use co_core::{At, Presence, Refusal, RowCancelled};
 use co_ledger::stages::Stages;
 use co_messages::messages::room::Part;
 use co_messages::word::Word;
+use co_page::link::PrLink;
+use co_page::mail::{Mail, MailRoute, TaskMail};
 use co_page::members::{Crew, Member, MembersRoute};
-use co_page::stream::{Changes, Entry, Held, Key, Source, Stream, StreamRoute, Streams, Topic};
+use co_page::merges::{HeldRequest, Merges, MergesRoute};
+use co_page::runs::{How, QueuedRun, RunEnd, RunsRoute, TestRuns, Tested, TestedRequest};
+use co_page::stream::{Changes, Entry, Held, Key, OpenWork, Source, Stream, StreamRoute, Streams, Topic};
 use co_page::table::TableRoute;
+use co_page::tasks::{RowMore, Stand, TaskMore, TasksRoute};
 use co_store::Stage;
 
 use co_fixtures::tasks::linked;
@@ -37,9 +42,12 @@ impl Page {
     fn open(rows: &[&str], stages: Result<Stages, &'static str>) -> Page {
         let desk = Desk::open(BEGAN);
         desk.said.page.write("T-0001", "plan.md", &plan(rows));
-        let table = Arc::new(desk.work_table(stages));
+        let work = OpenWork {
+            table: Arc::new(desk.work_table(stages)),
+            open: Arc::new(desk.said.page.tasks()),
+        };
         Page {
-            streams: Streams::of(vec![table], Arc::clone(&desk.said.mail.room), at(0)),
+            streams: Streams::of(vec![Arc::new(work)], Arc::clone(&desk.said.mail.room), at(0)),
             desk,
         }
     }
@@ -102,7 +110,7 @@ fn a_change_of_one_row_sends_that_row_alone() {
     let [Entry::Row(oven)] = &next.set[..] else {
         panic!("one row: {:?}", next.set)
     };
-    assert_eq!(oven.points.map(u8::from), Some(8));
+    assert_eq!(oven.facts.points.map(u8::from), Some(8));
 
     let still = page.ask(Some(&next.held), Duration::ZERO).expect("an answer");
     assert_eq!(
@@ -214,30 +222,81 @@ where
     }
 }
 
-/// The table and the staff, each as the test sets it.
+/// Each topic, as the test sets it.
 struct Company {
     page: Page,
     table: Arc<Kept<TableRoute>>,
+    open: Arc<Kept<TasksRoute>>,
     staff: Arc<Kept<MembersRoute>>,
+    runs: Arc<Kept<RunsRoute>>,
+    merges: Arc<Kept<MergesRoute>>,
+    mail: Arc<Kept<MailRoute>>,
 }
 
 impl Company {
     /// An empty table, and `members` on the staff.
     fn of(members: &[&str]) -> Company {
-        let desk = Desk::open(BEGAN);
+        Company::with(members, Desk::open(BEGAN))
+    }
+
+    /// The table of `desk`, `members` on the staff, and nothing else.
+    fn with(members: &[&str], desk: Desk) -> Company {
         let table = Kept::of(desk.work_table(Err(UNTOLD)).serve(()).expect("a table"));
+        let open = Kept::of(desk.said.page.tasks().serve(()).expect("the tasks"));
         let staff = Kept::of(crew(members));
-        let sources: Vec<Arc<dyn Source>> = vec![table.clone(), staff.clone()];
+        let runs = Kept::of(TestRuns {
+            since: at(0),
+            requests: Vec::new(),
+            here: Some(Vec::new()),
+        });
+        let merges = Kept::of(no_merges());
+        let mail = Kept::of(Mail { tasks: Vec::new() });
+        let work = OpenWork {
+            table: table.clone(),
+            open: open.clone(),
+        };
+        let sources: Vec<Arc<dyn Source>> = vec![
+            Arc::new(work),
+            staff.clone(),
+            runs.clone(),
+            merges.clone(),
+            mail.clone(),
+        ];
         let streams = Streams::of(sources, Arc::clone(&desk.said.mail.room), at(0));
         Company {
             page: Page { desk, streams },
             table,
+            open,
             staff,
+            runs,
+            merges,
+            mail,
         }
+    }
+
+    /// What a caller that holds all hears once `part` moved.
+    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Changes {
+        let first = self.page.since(None);
+        change(self);
+        self.moved(part);
+        self.page.since(Some(&first.held))
     }
 
     fn moved(&self, part: Part) {
         self.page.desk.said.mail.room.moved(part);
+    }
+}
+
+fn no_merges() -> Merges {
+    Merges {
+        switched: None,
+        repos: Some(Vec::new()),
+        holds: Vec::new(),
+        hidden: 0,
+        merged: Vec::new(),
+        merged_days: 7,
+        merged_more: 0,
+        merged_hidden: 0,
     }
 }
 
@@ -382,7 +441,7 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
     let place = [None, Some("T-0001/Till".parse().expect("a key"))];
     assert_eq!((&order[..], &epic.rows[..]), (&place[..], &place[..]));
     assert_eq!(
-        (till.said.comments, &till.next, &till.requests[..]),
+        (till.facts.said.comments, &till.facts.next, &till.facts.requests[..]),
         (0, &None, &[][..])
     );
     assert_eq!((head.hidden, &epic.facts.cancelled[..]), (3, &[][..]));
@@ -532,4 +591,162 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
         held = next.held;
     }
     assert_eq!(seen, [Key::Staff, member("di")], "the changes come as one");
+}
+
+type Change<T> = fn(&mut T);
+
+/// Break: leave a fact out of the entries, or send a neighbour with it.
+#[test]
+fn each_fact_that_the_table_lacks_is_told_alone() {
+    let task_facts: [(&str, Change<TaskMore>); 4] = [
+        ("last", |task| task.last = at(500)),
+        ("merges", |task| task.merges_without_owner ^= true),
+        ("filled", |task| task.filled = None),
+        ("placed", |task| task.placed = Some(at(500))),
+    ];
+    let row_facts: [(&str, Change<RowMore>); 3] = [
+        ("state", |row| row.state = Stand::Held),
+        ("taken", |row| row.taken = Some(at(500))),
+        ("written", |row| row.written = Some(at(500))),
+    ];
+    let desk = || {
+        let desk = Desk::open(BEGAN);
+        let rows = [
+            "Menu | dev-1 | any | 3 | | | | open",
+            "Oven | dev-1 | any | 5 | | | | open",
+        ];
+        desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+        Company::with(&[], desk)
+    };
+    for (fact, change) in task_facts {
+        let news = desk().news(Part::Store, |company| {
+            let mut open = company.open.answer.lock().expect("the tasks");
+            change(&mut open.as_mut().expect("the tasks").tasks[0].more);
+        });
+        assert_eq!(keys(&news), [Key::Epic(task("T-0001"))], "{fact}");
+    }
+    for (fact, change) in row_facts {
+        let news = desk().news(Part::Store, |company| {
+            let mut open = company.open.answer.lock().expect("the tasks");
+            change(&mut open.as_mut().expect("the tasks").tasks[0].rows[1].more);
+        });
+        assert_eq!(keys(&news), [row("Oven")], "{fact}");
+    }
+}
+
+/// A run of the queue that `ended` so.
+fn run(id: u64, ended: Option<How>) -> QueuedRun {
+    QueuedRun {
+        id,
+        owner: None,
+        what: None,
+        added: at(1),
+        started: Some(at(2)),
+        ended: ended.map(|how| RunEnd { at: at(3), how }),
+    }
+}
+
+fn link(number: u64) -> PrLink {
+    PrLink {
+        owner: "ada".to_owned(),
+        repo: "shop".to_owned(),
+        number,
+    }
+}
+
+/// Breaks: send the other runs with the one that ended; or send every request at each look at GitHub, which renews the
+/// time of its read alone.
+#[test]
+fn the_end_of_a_run_and_a_look_at_github_send_one_entry_each() {
+    let tested = |number, read| TestedRequest {
+        tested: Tested {
+            pr: link(number),
+            title: None,
+            owner: None,
+            task: None,
+            through: false,
+            checks: Vec::new(),
+        },
+        read: at(read),
+    };
+    let tests = |read, ended| {
+        Ok(TestRuns {
+            since: at(0),
+            requests: vec![tested(1, read), tested(2, read)],
+            here: Some(vec![run(7, None), run(8, ended)]),
+        })
+    };
+    let company = Company::of(&[]);
+    company.runs.is(tests(5, None));
+    let ended = company.news(Part::Runs, |company| company.runs.is(tests(5, Some(How::Passed))));
+    assert_eq!((keys(&ended), ended.gone), (vec![Key::Run(8)], vec![]));
+
+    let looked = company.news(Part::Runs, |company| company.runs.is(tests(9, Some(How::Passed))));
+    assert_eq!(keys(&looked), [Key::TestsRead]);
+}
+
+/// Break: leave the store out of what the tests and the unread counts come from, and a title or a word that it changed
+/// shows only once a run or an answer comes.
+#[test]
+fn a_write_to_the_store_tells_the_tests_and_the_counts_too() {
+    let company = Company::of(&[]);
+    let news = company.news(Part::Store, |company| {
+        if let Ok(runs) = &mut *company.runs.answer.lock().expect("the runs") {
+            runs.here = Some(vec![run(7, None)]);
+        }
+        let mail = TaskMail {
+            task: task("T-0001"),
+            unread: 1,
+        };
+        company.mail.is(Ok(Mail { tasks: vec![mail] }));
+    });
+    assert_eq!(keys(&news), [Key::Run(7), Key::Mail(task("T-0001"))]);
+}
+
+/// Breaks: send the other holds with a new one; take two members' holds of one request for one; or keep one that is over.
+#[test]
+fn a_hold_and_its_end_send_one_entry_each() {
+    let hold = |by: &str| HeldRequest {
+        pr: link(1),
+        by: Some(by.parse().expect("a name")),
+        since: at(4),
+        reason: None,
+    };
+    let holds = |by: &[&str]| {
+        Ok(Merges {
+            holds: by.iter().map(|by| hold(by)).collect(),
+            ..no_merges()
+        })
+    };
+    let key = |by: &str| Key::Hold(link(1), at(4), Some(by.parse().expect("a name")));
+    let company = Company::of(&[]);
+    company.merges.is(holds(&["ada"]));
+    let held = company.news(Part::Store, |company| company.merges.is(holds(&["ada", "bo"])));
+    assert_eq!((keys(&held), held.gone), (vec![key("bo")], vec![]));
+
+    let over = company.news(Part::Store, |company| company.merges.is(holds(&["bo"])));
+    assert_eq!((keys(&over), over.gone), (vec![], vec![key("ada")]));
+}
+
+/// Breaks: send the counts of the other tasks with one that moved; or leave the count of a task that is read.
+#[test]
+fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
+    let unread = |tasks: &[(&str, usize)]| {
+        let of = |(id, unread): &(&str, usize)| TaskMail {
+            task: task(id),
+            unread: *unread,
+        };
+        Ok(Mail {
+            tasks: tasks.iter().map(of).collect(),
+        })
+    };
+    let company = Company::of(&[]);
+    company.mail.is(unread(&[("T-0001", 1), ("T-0002", 4)]));
+    let more = company.news(Part::Answers, |company| {
+        company.mail.is(unread(&[("T-0001", 2), ("T-0002", 4)]));
+    });
+    assert_eq!((keys(&more), more.gone), (vec![Key::Mail(task("T-0001"))], vec![]));
+
+    let read = company.news(Part::Answers, |company| company.mail.is(unread(&[("T-0002", 4)])));
+    assert_eq!((keys(&read), read.gone), (vec![], vec![Key::Mail(task("T-0001"))]));
 }

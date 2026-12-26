@@ -30,7 +30,6 @@ use co_messages::server::{Limits, Server};
 use co_messages::word::{WordMail, WorkNotices};
 use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::tasks::OpenTasks;
-use co_page::written::Written;
 use co_watch::hook::Misses;
 
 use super::common::Common;
@@ -65,14 +64,14 @@ impl Common<'_> {
     }
 
     /// The open tasks, as the owner's page shows them.
-    fn open_tasks(&self) -> OpenTasks {
+    pub fn open_tasks(&self) -> OpenTasks {
         OpenTasks {
             questions: self.room.clone(),
             store: Arc::clone(self.daemon.store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
-            written: Written::default(),
+            written: Arc::clone(&self.written),
         }
     }
 

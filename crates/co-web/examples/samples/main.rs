@@ -71,7 +71,6 @@ use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
-use co_page::written::Written;
 use co_shown::{PageList, PageScreen, Screens, Stored};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -138,7 +137,10 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
-        (StreamRoute::NAME, json(&stream::sample(company.crew(&room)?)?)?),
+        (
+            StreamRoute::NAME,
+            json(&stream::sample(company.crew(&room)?, company.standing(&room)?)?)?,
+        ),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();
@@ -755,7 +757,7 @@ impl Company {
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),
-            written: Written::default(),
+            written: Arc::default(),
             store: Arc::clone(self.store().reading()),
         };
         Ok(route.serve(())?)

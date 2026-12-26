@@ -9,7 +9,6 @@ use co_fixtures::orders::Orders as _;
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
 use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
-use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
 use co_store::order::Base;
@@ -67,7 +66,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
-            written: Written::default(),
+            written: Arc::default(),
         }
     }
 }
@@ -92,7 +91,7 @@ fn a_piece_that_is_done_with_a_note_is_done() {
     let task = page.standing().remove(0);
 
     assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
-    assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
+    assert_eq!(task.more.filled, Some(Filled { done: 1, all: 2 }));
 }
 
 /// Breaks: add up all pieces as one; count a dropped one, or one that names what is listed; or call a piece that waits
@@ -129,7 +128,7 @@ fn a_task_says_how_much_work_it_is_and_where_each_piece_stands() {
     let rows: Vec<_> = task
         .rows
         .iter()
-        .map(|row| (row.points.map(u8::from), row.state))
+        .map(|row| (row.points.map(u8::from), row.more.state))
         .collect();
     assert_eq!(
         rows,
@@ -159,7 +158,10 @@ fn a_piece_has_a_name_and_a_whole_sentence() {
         texts(task.rows.iter().map(|row| &row.label)),
         ["The cart keeps its goods"]
     );
-    assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.more.says)),
+        ["Reads cart.md first."]
+    );
 }
 
 /// Break: take the whole goal, count the dropped row, give a row its first take, or give the second `Cart` the first one's id; leave
@@ -192,12 +194,12 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         panic!("one task: {tasks:?}");
     };
 
-    assert_eq!(texts([&task.title, &task.goal]), ["Shop", "Sell post cards."]);
+    assert_eq!(texts([&task.title, &task.more.goal]), ["Shop", "Sell post cards."]);
     assert_eq!(
-        (task.step, task.orbit, task.placed),
+        (task.step, task.more.orbit, task.more.placed),
         (Step::Intake, Some(Orbit::Next), Some(at(9)))
     );
-    assert_eq!(task.filled, Some(Filled { done: 1, all: 5 }));
+    assert_eq!(task.more.filled, Some(Filled { done: 1, all: 5 }));
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.id)),
         ["Cart~2", "Till", "Shelf", "Sign"]
@@ -207,12 +209,12 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         ["-", "-", "developer", "-"]
     );
     assert_eq!(
-        texts(task.rows.iter().map(|row| &row.on_hold)),
+        texts(task.rows.iter().map(|row| &row.more.on_hold)),
         ["-", "-", "-", "parked (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
     assert_eq!(owners, [1, 1, 0, 0]);
-    let since: Vec<_> = task.rows.iter().map(|row| row.taken).collect();
+    let since: Vec<_> = task.rows.iter().map(|row| row.more.taken).collect();
     assert_eq!(since, [None, Some(at(3)), None, None]);
 }
 
@@ -231,8 +233,12 @@ fn the_open_tasks_come_by_orbit() {
 
     let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["T-0003", "T-0001"]);
-    assert!(tasks.iter().all(|task| task.filled.is_none() && task.goal.is_none()));
-    let last: Vec<_> = tasks.iter().map(|task| task.last).collect();
+    assert!(
+        tasks
+            .iter()
+            .all(|task| task.more.filled.is_none() && task.more.goal.is_none())
+    );
+    let last: Vec<_> = tasks.iter().map(|task| task.more.last).collect();
     assert_eq!(last, [at(1), at(0)]);
 }
 
@@ -256,7 +262,7 @@ fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner()
             page.log("T-0001", second, "local_manager", body);
         }
         let task = page.standing().remove(0);
-        (task.paused, task.merges_without_owner)
+        (task.paused, task.more.merges_without_owner)
     };
 
     assert_eq!(after(Vec::new()), (None, true));
@@ -286,12 +292,12 @@ fn what_the_list_holds_is_missing_and_uncounted() {
     let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["T-0001", "T-0004"]);
     let one = Some(Filled { done: 0, all: 1 });
-    assert_eq!((tasks[0].filled, tasks[1].filled), (one, one));
+    assert_eq!((tasks[0].more.filled, tasks[1].more.filled), (one, one));
     assert_eq!(
         texts(tasks.iter().flat_map(|task| &task.rows).map(|row| &row.id)),
         ["Cart", "Shelf"]
     );
-    assert_eq!(tasks[0].goal, None);
+    assert_eq!(tasks[0].more.goal, None);
 }
 
 /// A goal is judged whole before its first sentence is taken, together with its task: one that names a listed task or
@@ -306,7 +312,7 @@ fn a_goal_that_names_a_listed_thing_later_is_missing() {
 
     let tasks = page.standing();
 
-    assert_eq!(texts(tasks.iter().map(|task| &task.goal)), ["-", "-"]);
+    assert_eq!(texts(tasks.iter().map(|task| &task.more.goal)), ["-", "-"]);
 }
 
 /// A goal runs over its item's lines: its first sentence is shown whole, and a listed task named on a later line, past a
@@ -325,7 +331,7 @@ fn a_goal_is_read_over_all_its_lines() {
     let tasks = page.standing();
 
     assert_eq!(
-        texts(tasks.iter().map(|task| &task.goal)),
+        texts(tasks.iter().map(|task| &task.more.goal)),
         ["The shop gets a second till.", "-", "-"]
     );
 }
@@ -345,7 +351,7 @@ fn a_row_says_when_its_line_was_last_written() {
     let file = git.root().join("T-0001/plan.md");
     let written = || {
         let tasks = route.serve(()).expect("an answer").tasks;
-        tasks[0].rows.iter().map(|row| row.written).collect::<Vec<_>>()
+        tasks[0].rows.iter().map(|row| row.more.written).collect::<Vec<_>>()
     };
     fs::create_dir_all(git.root().join("T-0001")).expect("the folder");
     fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"])).expect("the plan");
@@ -434,7 +440,7 @@ fn each_task_and_each_row_says_where_it_stands() {
     let rows = standing.tasks.iter().flat_map(|task| &task.rows);
     let rows = rows.map(|row| {
         let key = row.key.as_ref().map(ToString::to_string);
-        (key, row.place, row.global, row.set, row.new, row.state)
+        (key, row.place, row.global, row.set, row.new, row.more.state)
     });
     let key = |key: &str| Some(key.to_owned());
     assert_eq!(
@@ -459,5 +465,5 @@ fn an_answer_of_another_version_still_reads() {
     let text = serde_json::to_string(&page.standing()[0].rows[0]).expect("a row");
     let newer = text.replace(r#""state":"open""#, r#""state":"asleep""#);
     let read: OpenRow = serde_json::from_str(&newer).expect("a state of a newer version");
-    assert_eq!(read.state, Stand::Other);
+    assert_eq!(read.more.state, Stand::Other);
 }

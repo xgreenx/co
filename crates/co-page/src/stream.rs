@@ -16,16 +16,21 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, MemberName, Refusal, TaskId, Whole as _};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
+use co_shown::Line;
 use co_store::order::Subtask;
 use serde::{Deserialize, Serialize};
 
-pub use topics::{Source, Topic, Topical};
+pub use topics::{OpenWork, Source, Topic, Topical};
 
 use crate::follow::{DEAF, Waiting};
+use crate::link::PrLink;
+use crate::mail::TaskMail;
 use crate::members::Member;
+use crate::merges::{HeldRequest, MergedRequest, Switched};
+use crate::runs::{QueuedRun, Tested};
 use crate::stream::topics::Moved;
 use crate::table::{EpicFacts, RowFacts, Table, TableRow};
-use crate::tasks::Bases;
+use crate::tasks::{Bases, RowMore, Standing, TaskMore};
 
 /// How many entries that went are remembered. Whoever was away for more gets the whole.
 const GONE: usize = 1000;
@@ -100,13 +105,30 @@ pub enum Entry {
     /// stands at its place.
     Order(Vec<Option<Subtask>>),
     /// An open task.
-    Epic(StreamEpic),
+    Epic(Box<StreamEpic>),
     /// An unfinished row.
-    Row(Box<RowFacts>),
+    Row(Box<StreamRow>),
     /// The standing members, by role then name.
     Staff(Vec<MemberName>),
     /// A member now.
     Member(Box<Member>),
+    /// What holds for all test runs.
+    Runs(RunsHead),
+    /// When GitHub was last asked for the checks of each request in an [`Entry::Tested`], which each look at it renews.
+    TestsRead(Vec<TestsRead>),
+    /// An open request by its checks on GitHub.
+    Tested(Box<Tested>),
+    /// A run of this machine's queue, until [`RunsHead::hours`] after its end; one that is older may stay until another
+    /// run moves.
+    Run(Box<QueuedRun>),
+    /// What holds for all merges.
+    Merges(MergesHead),
+    /// A request on hold by a member.
+    Hold(HeldRequest),
+    /// A request whose merge the daemon started by itself.
+    Merged(MergedRequest),
+    /// What the owner has not read in a task; none for one where everything is.
+    Mail(TaskMail),
     /// This topic could not be read: what else is held of it is old, or missing.
     Unread(Topic),
 }
@@ -127,6 +149,22 @@ pub enum Key {
     Staff,
     /// The [`Entry::Member`] of this name.
     Member(MemberName),
+    /// [`Entry::Runs`].
+    Runs,
+    /// [`Entry::TestsRead`].
+    TestsRead,
+    /// The [`Entry::Tested`] of this request.
+    Tested(PrLink),
+    /// The [`Entry::Run`] of this number.
+    Run(u64),
+    /// [`Entry::Merges`].
+    Merges,
+    /// The [`Entry::Hold`] of this request since then, by this member.
+    Hold(PrLink, At, Option<MemberName>),
+    /// The [`Entry::Merged`] of this request at that time.
+    Merged(PrLink, At),
+    /// The [`Entry::Mail`] of this task.
+    Mail(TaskId),
     /// The [`Entry::Unread`] of this topic.
     Unread(Topic),
 }
@@ -137,6 +175,9 @@ impl Key {
         match self {
             Key::Table | Key::Order | Key::Epic(_) | Key::Row(_) => Topic::Table,
             Key::Staff | Key::Member(_) => Topic::Staff,
+            Key::Runs | Key::TestsRead | Key::Tested(_) | Key::Run(_) => Topic::Runs,
+            Key::Merges | Key::Hold(..) | Key::Merged(..) => Topic::Merges,
+            Key::Mail(_) => Topic::Mail,
             Key::Unread(topic) => *topic,
         }
     }
@@ -153,6 +194,8 @@ pub struct Head {
     pub bases: Bases,
     /// The tasks that are missing, as their logs cannot be read.
     pub unread_in: Vec<TaskId>,
+    /// The tasks that lack a part, as a file of theirs or the log of the owner's decisions cannot be read.
+    pub partly_in: Vec<TaskId>,
 }
 
 /// An open task and the order of its rows.
@@ -161,8 +204,58 @@ pub struct StreamEpic {
     /// What it is.
     #[serde(flatten)]
     pub facts: EpicFacts,
+    /// What else it is; none where the task came or went between the two reads, and the next look tells.
+    #[serde(flatten)]
+    pub more: Option<TaskMore>,
     /// Its unfinished rows in their order. One the page never shows is none, so each stands at its place.
     pub rows: Vec<Option<Subtask>>,
+}
+
+/// An unfinished row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRow {
+    /// What it is.
+    #[serde(flatten)]
+    pub facts: RowFacts,
+    /// What else it is; none as for a [`StreamEpic`].
+    #[serde(flatten)]
+    pub more: Option<RowMore>,
+}
+
+/// What holds for all test runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunsHead {
+    /// How many hours back the runs go.
+    pub hours: i64,
+    /// Whether this machine's queue reads.
+    pub queue: bool,
+}
+
+/// When GitHub was last asked for the checks of a request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestsRead {
+    /// The request.
+    pub pr: PrLink,
+    /// When.
+    pub read: At,
+}
+
+/// What holds for all merges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergesHead {
+    /// The last switch of merging by itself, which is off before the first.
+    pub switched: Option<Switched>,
+    /// The repositories in which a complete request merges by itself while that is on; none where the settings do not
+    /// read.
+    pub repos: Option<Vec<Line>>,
+    /// How many more holds there are, whose requests the page never shows.
+    pub hidden: usize,
+    /// How many days back the merges go.
+    pub merged_days: i64,
+    /// How many older ones merged that no entry tells.
+    pub merged_more: usize,
+    /// How many more there are, whose requests the page never shows.
+    pub merged_hidden: usize,
 }
 
 impl Entry {
@@ -172,35 +265,55 @@ impl Entry {
             Entry::Table(_) => Key::Table,
             Entry::Order(_) => Key::Order,
             Entry::Epic(epic) => Key::Epic(epic.facts.id.clone()),
-            Entry::Row(row) => Key::Row(row.key.clone()),
+            Entry::Row(row) => Key::Row(row.facts.key.clone()),
             Entry::Staff(_) => Key::Staff,
             Entry::Member(member) => Key::Member(member.name.clone()),
+            Entry::Runs(_) => Key::Runs,
+            Entry::TestsRead(_) => Key::TestsRead,
+            Entry::Tested(tested) => Key::Tested(tested.pr.clone()),
+            Entry::Run(run) => Key::Run(run.id),
+            Entry::Merges(_) => Key::Merges,
+            Entry::Hold(held) => Key::Hold(held.pr.clone(), held.since, held.by.clone()),
+            Entry::Merged(merged) => Key::Merged(merged.pr.clone(), merged.at),
+            Entry::Mail(mail) => Key::Mail(mail.task.clone()),
             Entry::Unread(topic) => Key::Unread(*topic),
         }
     }
 
-    /// Those of `table`.
-    fn of_table(table: Table) -> Vec<Entry> {
+    /// Those of `table`, each with what `open` says beyond it.
+    fn of_table(table: Table, open: Standing) -> Vec<Entry> {
+        let partly_in = open
+            .unread_in
+            .into_iter()
+            .filter(|task| !table.unread_in.contains(task));
+        let partly_in = partly_in.collect();
+        let mut tasks = BTreeMap::new();
+        let mut more_of = BTreeMap::new();
+        for task in open.tasks {
+            tasks.insert(task.id, task.more);
+            more_of.extend(task.rows.into_iter().filter_map(|row| Some((row.key?, row.more))));
+        }
         let head = Head {
             epics: Entry::placed(table.epics.iter().map(|epic| (epic.place, &epic.facts.id))),
             hidden: table.hidden,
             bases: table.bases,
             unread_in: table.unread_in,
+            partly_in,
         };
         let rows = || table.epics.iter().flat_map(|epic| &epic.rows);
         let order = Entry::placed(rows().map(|row| (row.global, &row.facts.key)));
         let mut entries = vec![Entry::Table(head), Entry::Order(order)];
         for epic in table.epics {
             let rows = Entry::placed(epic.rows.iter().map(|row| (row.place, &row.facts.key)));
-            entries.push(Entry::Epic(StreamEpic {
+            entries.push(Entry::Epic(Box::new(StreamEpic {
+                more: tasks.remove(&epic.facts.id),
                 facts: epic.facts,
                 rows,
-            }));
-            entries.extend(
-                epic.rows
-                    .into_iter()
-                    .map(|TableRow { facts, .. }| Entry::Row(Box::new(facts))),
-            );
+            })));
+            for TableRow { facts, .. } in epic.rows {
+                let more = more_of.remove(&facts.key);
+                entries.push(Entry::Row(Box::new(StreamRow { facts, more })));
+            }
         }
         entries
     }

@@ -251,10 +251,10 @@ impl TestRuns {
     /// Since when checks of `pr` that its base branch requires go on or wait; none where none does.
     fn checking(&self, pr: &PullRequestRef) -> Option<At> {
         let pr = PrLink::from(pr.clone());
-        let request = self.requests.iter().find(|request| request.pr == pr)?;
-        let open = request.checks.iter().filter(|check| check.ended.is_none());
+        let request = self.requests.iter().find(|request| request.tested.pr == pr)?;
+        let open = request.tested.checks.iter().filter(|check| check.ended.is_none());
         let since = open.map(|check| check.since.unwrap_or(request.read)).min();
-        since.filter(|_| !request.through)
+        since.filter(|_| !request.tested.through)
     }
 }
 
