@@ -384,7 +384,7 @@ fn the_log_of_github_s_mac_says_how_the_picked_tests_ended() {
     ));
 }
 
-/// Break: take the first try's end for the answer, though it had no machine.
+/// Breaks: take the first try's end for the answer, though it had no machine; or the word of the last one.
 #[test]
 fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
     let mut case = Case::new();
@@ -399,6 +399,21 @@ fn a_try_without_a_machine_leaves_the_answer_to_the_next() {
     };
     (first.machine, second.machine) = (false, false);
     assert_eq!(case.pushed(NAMED), Said::Going(case.link(7)));
+
+    // The first had a machine, so the second was skipped.
+    let mut case = Case::new();
+    case.run(
+        7,
+        RunEvent::Other,
+        &[
+            (FIRST, 1, Some(Conclusion::Failure)),
+            (SECOND, 1, Some(Conclusion::Skipped)),
+        ],
+    );
+    case.log(7, LOG);
+    let jobs = case.github.attempts.get_mut(&(REPO.to_owned(), 7));
+    jobs.expect("the jobs")[1].machine = false;
+    assert!(matches!(case.pushed(NAMED), Said::Answered(_)));
 }
 
 /// Breaks: write for a commit that no run waits for; write of a run that goes on.
