@@ -56,7 +56,7 @@ use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
 use co_review::split::Needs;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{Directory, Roster};
+use co_store::roster::{Directory, Roster, Session};
 use co_store::spec::Spec;
 use co_store::store::{ReadStore, Store};
 use co_store::task::{Task, TaskFile, Tasks as _};
@@ -546,9 +546,8 @@ impl Post<'_, '_> {
         ended: &[String],
     ) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
-        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
-        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
-        if leads && writer == member {
+        let writer = Writer::of(&task, &co.session);
+        if writer.leads && writer.session == member {
             return Ok(());
         }
         let Some(last) = co.last_row(id, member, ended)? else {
@@ -559,23 +558,22 @@ impl Post<'_, '_> {
             self.tell_free(co, member, format!("{id}: no other row of yours is left to work on."))?;
         }
         let roster = co.store.roster()?;
-        self.notify_last_row(&task, &roster, &writer, leads, &last)
+        self.notify_last_row(&task, &roster, &writer, &last)
     }
 
-    /// Prints `last` for a lead writer, else notifies the leads or managers of `task`.
+    /// Prints `last` for a writer who leads `task`, else notifies its leads or managers.
     fn notify_last_row(
         &mut self,
         task: &Task,
         roster: &Roster,
-        writer: &str,
-        leads: bool,
+        writer: &Writer,
         last: &LastRow,
     ) -> Result<(), Refusal> {
         let text = format!("{}: {last}", task.id);
-        if leads {
+        if writer.leads {
             return self.out.print(format_args!("{text}\n"));
         }
-        for lead in Post::above(task, roster, writer) {
+        for lead in Post::above(task, roster, &writer.session) {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
@@ -792,9 +790,8 @@ impl Post<'_, '_> {
             return Ok(());
         }
         let task = &closed.task;
-        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
-        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
-        let skip_last = leads.then_some(writer.as_str());
+        let writer = Writer::of(task, &co.session);
+        let skip_last = writer.leads.then_some(writer.session.as_str());
         let after = co.after_ended(id, &ended, skip_last, closed.questions.clone())?;
         for ended in ended {
             let text = format!("{id} {ended}");
@@ -804,7 +801,7 @@ impl Post<'_, '_> {
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
             if let Some(last) = after.last.get(&ended.member) {
-                let told = self.notify_last_row(task, &roster, &writer, leads, last);
+                let told = self.notify_last_row(task, &roster, &writer, last);
                 Post::landed(
                     told,
                     format!("the word to the leads of {id} that {} has no row left", ended.member),
@@ -812,6 +809,25 @@ impl Post<'_, '_> {
             }
         }
         Ok(())
+    }
+}
+
+/// The member of a task that a command writes for.
+struct Writer {
+    /// Its session as the task names it, else its own.
+    session: String,
+    /// Whether it leads or manages the task.
+    leads: bool,
+}
+
+impl Writer {
+    fn of(task: &Task, session: &Session) -> Writer {
+        let session = task.member_of(session).unwrap_or(&session.id);
+        let role = task.members.get(session).map(String::as_str);
+        Writer {
+            session: session.to_owned(),
+            leads: matches!(role, Some(TEAM_LEAD | MANAGER)),
+        }
     }
 }
 
