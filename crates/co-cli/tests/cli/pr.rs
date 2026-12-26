@@ -1540,6 +1540,20 @@ impl Joining {
         }
     }
 
+    /// The request [`URL`] is for the row `Butter`.
+    fn theirs_goes_on(&self) {
+        let theirs = PrRow {
+            url: pull(URL),
+            row: "Butter".to_owned(),
+            beside: Vec::new(),
+        };
+        let (author, task) = (session("local_developer"), &self.case.task);
+        self.case
+            .folder
+            .append(task, &author, theirs.into(), None)
+            .expect("the request's own row");
+    }
+
     /// A plan whose row `Bread` the team lead took, and whose row `Butter` the developer took.
     fn plans(&self) {
         let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
@@ -1778,17 +1792,7 @@ fn a_change_of_a_held_row_joins_nothing() {
             joining.links_for_a_row(NEW);
         }
         let task = &joining.case.task;
-        let theirs = PrRow {
-            url: pull(URL),
-            row: "Butter".to_owned(),
-            beside: Vec::new(),
-        };
-        let author = session("local_developer");
-        joining
-            .case
-            .folder
-            .append(task, &author, theirs.into(), None)
-            .expect("the request's own row");
+        joining.theirs_goes_on();
         joining.case.holds_but(&["Butter"]);
         let ran = joining.joins();
         assert_ne!(ran.code, Some(0), "{}", ran.out);
@@ -1823,6 +1827,7 @@ fn a_change_for_no_row_joins_nothing_while_work_is_held() {
                 .append(task, &session("local_team-lead"), linked.into(), None)
                 .expect("the link");
         }
+        joining.theirs_goes_on();
         joining.case.holds_but(&["Butter"]);
         let ran = joining.joins();
         assert_ne!(ran.code, Some(0), "{}", ran.out);
