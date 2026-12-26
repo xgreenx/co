@@ -10,6 +10,7 @@
     clippy::unwrap_used
 )]
 
+pub mod ahead;
 pub mod allowance;
 pub mod answers;
 pub mod at_rest;
@@ -57,6 +58,7 @@ pub mod press;
 pub mod program;
 pub mod scope;
 pub mod sets;
+pub mod settled;
 pub mod split;
 pub mod state;
 pub mod step;

@@ -1,6 +1,6 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirEntry};
 use std::io;
 use std::os::fd::BorrowedFd;
@@ -18,8 +18,10 @@ use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
+use crate::github::answers::{Answers, Unread};
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
+use crate::github::connection::Connections;
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
@@ -33,14 +35,15 @@ use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
     PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, Tips, WrittenBy,
 };
+use crate::github::rate::Rates;
 use crate::github::reader::{AppLogin, ReadTokens};
 use crate::github::record::HeadRecord;
 use crate::github::rest::{
     self, Ahead, Approval, Comment, CommitName, Compared, GitCommit, Listed, ListedIssue, MergeBase, Pull, Pulled,
     Repository, Review, Runs, Side, Standing, Written,
 };
-use crate::github::touched::{Touched, TouchedRaw};
-use crate::github::{ByPr, GitHub, Result};
+use crate::github::touched::{COMMITS, CommitsAt, Touched, TouchedRaw};
+use crate::github::{GitHub, Result};
 use crate::mains::MainRow;
 
 /// The open issues one read of a watched label lists, newest first.
@@ -83,6 +86,9 @@ impl Gh {
                 counts: Counts::default(),
                 tokens: None,
                 reserve: false,
+                connections: None,
+                rates: Rates::default(),
+                heads: false,
             },
             files: Mutex::new(HashMap::new()),
             mains: Vec::new(),
@@ -118,6 +124,28 @@ impl Gh {
         Self {
             api: Api {
                 tokens: Some(Box::new(tokens)),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, the App's reads carried by `connections` in place of a program for each.
+    pub fn over(self, connections: Connections) -> Self {
+        Self {
+            api: Api {
+                connections: Some(connections),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Gh::told`].
+    pub fn hearing_limits(self) -> Self {
+        Self {
+            api: Api {
+                heads: true,
                 ..self.api
             },
             ..self
@@ -254,65 +282,84 @@ impl GitHub for Gh {
         self.api.holder().json(&args)
     }
 
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>> {
         self.api.each::<ActivityRaw, _>(prs)
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
-        let read = self.api.pull_requests::<TouchedRaw>(slice::from_ref(pr))?.remove(pr);
+        let read = self
+            .api
+            .pull_requests::<TouchedRaw>(slice::from_ref(pr))?
+            .whole()?
+            .remove(pr);
         let unshown = || GitHubError::Shape {
             what: format!("who touched {pr}"),
             answer: "no such pull request".to_owned(),
         };
-        read.ok_or_else(unshown)?.whole(pr)
+        let mut read = read.ok_or_else(unshown)?;
+        while let Some(after) = read.next() {
+            let page: CommitsAt = self
+                .api
+                .holder()
+                .graphql(COMMITS, &[("id", &read.id), ("after", after)])?;
+            read.add(page, pr)?;
+        }
+        read.whole(pr)
     }
 
     fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
         self.api.of(&pr.repo).head_record(pr)
     }
 
-    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        let read = self.api.pull_requests::<ChecksRaw>(prs)?;
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
+        let (mut read, mut unread) = self.api.pull_requests::<ChecksRaw>(prs)?.apart();
         let failed: Vec<&str> = read.values().flat_map(ChecksRaw::failed_runs).collect();
-        let refused = self.api.holder().refused_runs(&failed)?;
+        let refused = match self.api.holder().refused_runs(&failed) {
+            Ok(refused) => refused,
+            // A read of its own, on the login `gh` holds: a request without a failed run needs none of it.
+            Err(error) => {
+                let told = read.extract_if(.., |_, raw| ChecksRaw::failed_runs(raw).next().is_some());
+                let red: Vec<PullRequestRef> = told.map(|(pr, _)| pr).collect();
+                if read.is_empty() {
+                    return Err(error);
+                }
+                unread.extend(Unread::all(&red, error));
+                HashSet::new()
+            }
+        };
         let now = SystemClock.now().into();
-        Ok(read
-            .into_iter()
-            .filter_map(|(pr, raw)| {
-                let mut ci = Ci::of(raw, &refused, now)?;
-                ci.tests = self.tests(&pr.repo, &ci.base);
-                Some((pr, ci))
-            })
-            .collect())
+        Ok(Answers::new(read, unread).map(|pr, raw| {
+            let mut ci = Ci::of(raw, &refused, now)?;
+            ci.tests = self.tests(&pr.repo, &ci.base);
+            Some(ci)
+        }))
     }
 
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
         self.api.each::<MergeStateRaw, _>(prs)
     }
 
-    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>> {
         self.api.each::<HeadRaw, _>(prs)
     }
 
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>> {
         self.api.each::<StateRaw, _>(prs)
     }
 
-    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>> {
-        let read = self.api.each::<TipsRaw, Option<Tips>>(prs)?.into_iter();
-        Ok(read.filter_map(|(pr, tips)| Some((pr, tips?))).collect())
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>> {
+        Ok(self.api.each::<TipsRaw, Option<Tips>>(prs)?.map(|_, tips| tips))
     }
 
-    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>> {
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<Answers<Option<Vec<String>>>> {
         self.api.each::<PathsRaw, _>(prs)
     }
 
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
-        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
-        Ok(read.and_then(Look::of))
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
+        Ok(self.api.pull_requests::<LookRaw>(prs)?.map(|_, raw| Look::of(raw)))
     }
 
-    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
         self.api.each::<SettledRaw, _>(prs)
     }
 
@@ -410,7 +457,7 @@ impl GitHub for Gh {
     }
 
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
-        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
+        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?.whole()?;
         Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
     }
 

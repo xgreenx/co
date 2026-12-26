@@ -12,6 +12,7 @@ locked=
   case $id in "$CLAUDE_CODE_HOST_SESSION_ID" | "$CLAUDE_CODE_SESSION_ID") [ -n "$id" ] && locked=1 ;; esac
 done < "$D/sessions"
 [ -n "$locked" ] || exec "$shell" -c "$1"
+@VARS@
 for need in /usr/bin/sandbox-exec "$D/profile.sb" "$D/sign"; do
   [ -e "$need" ] || { echo "co lock: $need is missing, so nothing runs; tell your team lead, who runs \`co settings lay\`" >&2; exit 126; }
 done

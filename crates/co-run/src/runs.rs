@@ -16,7 +16,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{At, Home, IfThere as _, Refuses, Replace as _, TaskId};
-use co_sys::{NewSession as _, OwnFolder as _};
+use co_sys::{NewSession as _, OwnFolder as _, Used};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -38,6 +38,11 @@ pub const GRACE: Duration = Duration::from_secs(10);
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The most of a run's output that is read, from its end, in bytes.
 const OUTPUT: u64 = 4 << 20;
+/// How many ends say how long a command usually takes, and with how few nothing says it.
+const USUAL_OF: usize = 20;
+const USUAL_FROM: usize = 5;
+/// Among how many of the newest numbers they are looked for: each is a file to read.
+pub const USUAL_BACK: u64 = 2_000;
 /// The queue's folder, among the members' clones.
 const FOLDER: &str = "runs";
 
@@ -285,6 +290,7 @@ impl Runs {
             started: None,
             place: None,
             quiet: false,
+            slow_server: None,
             shut: None,
             ended: None,
             end: None,
@@ -376,6 +382,7 @@ impl Runs {
         let Some(bytes) = fs::read(path).if_there().map_err(RunsError::io(path))? else {
             return Ok(None);
         };
+        Used::file(bytes.len());
         serde_json::from_slice(&bytes)
             .map(Some)
             .map_err(|source| RunsError::Json {
@@ -507,15 +514,40 @@ impl Runs {
     /// The runs added at `since` or later, the newest first, by their files alone. One that does not read is left out with
     /// a warning.
     pub fn added_since(&self, since: At) -> Result<Vec<Entry>, RunsError> {
-        let mut found = Vec::new();
-        for id in self.ids()?.into_iter().rev() {
+        Ok(self.newest()?.take_while(|entry| entry.added >= since).collect())
+    }
+
+    /// Every run, the newest first, by its file alone, which is read once it is asked for. One that does not read is left
+    /// out with a warning.
+    pub fn newest(&self) -> Result<impl Iterator<Item = Entry> + use<>, RunsError> {
+        let runs = self.clone();
+        let read = move |id| {
+            Runs::read(&runs.file(id, "json"))
+                .inspect_err(|error| tracing::warn!(id, %error, "co_run::runs::Runs::newest: a run is left out"))
+                .ok()
+                .flatten()
+        };
+        Ok(self.ids()?.into_iter().rev().filter_map(read))
+    }
+
+    /// How long a run of `what` usually takes here from its turn on: the middle one of the last [`USUAL_OF`] of the same
+    /// repository, lane and words that came to an end of their own, quiet ones aside. None with fewer than
+    /// [`USUAL_FROM`] of them within the last [`USUAL_BACK`] numbers.
+    pub fn usual(&self, what: &What) -> Result<Option<SignedDuration>, RunsError> {
+        let mut took = Vec::new();
+        let ids = self.ids()?;
+        let newest = ids.last().copied().unwrap_or_default();
+        for id in ids.into_iter().rev().take_while(|id| id + USUAL_BACK > newest) {
             match Runs::read::<Entry>(&self.file(id, "json")) {
-                Ok(Some(entry)) if entry.added < since => break,
-                Ok(entry) => found.extend(entry),
-                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::added_since: a run is left out"),
+                Ok(entry) => took.extend(entry.and_then(|entry| entry.took_as(what))),
+                Err(error) => tracing::warn!(id, %error, "co_run::runs::Runs::usual: a run is left out"),
+            }
+            if took.len() == USUAL_OF {
+                break;
             }
         }
-        Ok(found)
+        took.sort_unstable();
+        Ok(took.get(took.len() / 2).copied().filter(|_| took.len() >= USUAL_FROM))
     }
 
     /// The tasks for which a run of the member named `owner` waits or goes on; none among them for a run that names no

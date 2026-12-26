@@ -33,6 +33,7 @@ pub use edits::Step;
 pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
 pub use second_look::SecondLook;
 
+use crate::github::answers::Answers;
 use crate::github::beside::Beside as _;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{Base, Compare, Tips};
@@ -49,10 +50,12 @@ pub const KEPT_PATCHES: usize = 32 << 20;
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
 /// carries, or None. It holds for good, and stays in this process: the merge gate reads it, so no file any session can
 /// write decides it.
+///
+/// What a look judged by the copies counts for no merge.
 static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// A merge judged: its repository, base branch and merge commit.
-type Judged = (Repo, String, Sha);
+/// A merge judged: its repository, base branch and merge commit, and whether GitHub told that the branch holds it.
+type Judged = (Repo, String, Sha, bool);
 
 /// A lock whose holder may have panicked: what it guards is written whole, or not at all.
 trait Entered<T> {
@@ -103,10 +106,15 @@ impl Known {
 
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
-        match &self.by {
-            Some(by) if !self.merges => by.holds(repo, newer, older),
-            _ => github.contains(repo, older, newer.as_str()),
+        match self.copies() {
+            Some(by) => by.holds(repo, newer, older),
+            None => github.contains(repo, older, newer.as_str()),
         }
+    }
+
+    /// Who tells which commit holds which in place of the GitHub at hand; none for who merges.
+    fn copies(&self) -> Option<&dyn TellsCompares> {
+        self.by.as_deref().filter(|_| !self.merges)
     }
 
     /// The same, whose commits `by` compares.
@@ -297,7 +305,7 @@ pub struct Carry<'a> {
 }
 
 /// Each answer by what was asked, with when it was read.
-type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
+type Answered<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 
 /// A PR's [`Base`], or why the read did not tell it.
 type KnownBase = Result<Base, Arc<GitHubError>>;
@@ -316,10 +324,10 @@ struct Read {
     /// What GitHub's events told; nothing in a carry that hears none.
     announced: Mutex<Announced>,
     /// Each commit GitHub did not find in a branch, by repository and branch.
-    apart: Answers<(Repo, String, Sha), ()>,
-    heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
+    apart: Answered<(Repo, String, Sha), ()>,
+    heads: Answered<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: Answers<(PullRequestRef, Sha), CarryError>,
+    failed: Answered<(PullRequestRef, Sha), CarryError>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
     below: Mutex<LruCache<(PullRequestRef, Sha, Sha), Vec<Below>>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
@@ -748,7 +756,7 @@ impl<'a> Carry<'a> {
     }
 
     /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
-    fn holds(&mut self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
+    fn holds(&self, repo: &Repo, line: &str, tip: &Sha, sha: &Sha) -> Result<bool> {
         let key = (repo.clone(), line.to_owned(), sha.clone());
         // Neither says when it was read.
         let anew = self.since > Duration::ZERO;
@@ -768,9 +776,15 @@ impl<'a> Carry<'a> {
         Ok(held)
     }
 
-    /// Whether `branch` holds `sha` at its tip. A no stands until a push to it, where events come.
-    fn in_branch(&self, repo: &Repo, branch: &str, sha: &Sha) -> Result<bool> {
-        let key = (repo.clone(), branch.to_owned(), sha.clone());
+    /// Whether the branch of `base` holds `sha`, which a head of the PR merged. The copies are asked about the base's
+    /// tip: GitHub names it anew with each push of the PR, so it holds what that head took from the branch. GitHub is
+    /// asked about the branch as it stands, and its no stands until a push to it, where events come.
+    fn in_branch(&self, repo: &Repo, base: &Base, sha: &Sha) -> Result<bool> {
+        let Base { branch, tip } = base;
+        if self.known.copies().is_some() {
+            return self.holds(repo, branch, tip, sha);
+        }
+        let key = (repo.clone(), branch.clone(), sha.clone());
         let now = (self.clock)();
         let apart = self.read.apart.enter().get(&key).map(|(asked, ())| *asked);
         if apart.is_some_and(|asked| asked >= self.since && self.stood(repo, branch, asked, now)) {
@@ -803,8 +817,9 @@ impl<'a> Carry<'a> {
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
         };
-        let base = self.base(pr)?.branch;
-        let key = (repo.to_owned(), base.clone(), merge.clone());
+        let base = self.base(pr)?;
+        let by_github = self.known.copies().is_none();
+        let key = (repo.to_owned(), base.branch.clone(), merge.clone(), by_github);
         if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }
@@ -955,9 +970,13 @@ impl<'a> Carry<'a> {
             return Ok(false);
         };
         let repo = &pr.repo;
+        let below = self.below(pr, base, head)?;
+        if below.is_empty() {
+            return Ok(false);
+        }
+        let now = self.lines(repo, &base.tip, head, true)?;
         let mut fits = 0;
-        for below in self.below(pr, base, head)? {
-            let now = self.lines(repo, &base.tip, head, true)?;
+        for below in below {
             if now != self.lines(repo, &below.head, given, true)? {
                 continue;
             }
@@ -1058,20 +1077,19 @@ impl<'a> Carry<'a> {
             .filter(|pr| self.known_base(&bases, pr, now).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let answer = self.github.tips(&asked).map_err(Arc::new);
-        for (pr, tips) in answer.iter().flatten() {
+        let (named, unread) = Answers::of(self.github.tips(&asked), &asked).apart();
+        for (pr, tips) in &named {
             self.keep_parents(&pr.repo, tips);
         }
         let at = (self.clock)();
-        let told = |pr: &PullRequestRef| match &answer {
+        let told = |pr: &PullRequestRef| match (named.get(pr), unread.why(pr)) {
+            (Some(tips), _) => Ok(tips.base.clone()),
+            (None, Some(error)) => Err(Arc::clone(error)),
             // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-            Ok(named) => named.get(pr).map(|tips| tips.base.clone()).ok_or_else(|| {
-                Arc::new(GitHubError::Failed {
-                    command: "gh api graphql".to_owned(),
-                    stderr: format!("GitHub names no base of {pr}"),
-                })
-            }),
-            Err(error) => Err(error.clone()),
+            (None, None) => Err(Arc::new(GitHubError::Failed {
+                command: "gh api graphql".to_owned(),
+                stderr: format!("GitHub names no base of {pr}"),
+            })),
         };
         bases.retain(|_, (at, _)| self.held || now.saturating_sub(*at) < STANDS);
         // What an event moves during the read is read again; how long a failure stands counts from its answer.

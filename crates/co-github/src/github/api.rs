@@ -1,4 +1,4 @@
-//! The calls of `gh`: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
+//! The calls of `gh`, and the App's reads over connections: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
 use std::collections::{BTreeMap, HashSet};
 use std::thread;
@@ -6,12 +6,16 @@ use std::thread;
 use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
 use serde::de::DeserializeOwned;
 
+use crate::github::answers::{Answers, Unread};
+use crate::github::asks::Asks;
 use crate::github::beside::Beside as _;
+use crate::github::connection::{Connections, Reply};
 use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Done, Run, Tool};
+use crate::github::rate::{Rate, Rates};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
 use crate::github::rest::{Jobs, RunJob};
 use crate::github::{ByPr, Result};
@@ -29,6 +33,12 @@ pub(crate) struct Api {
     pub(crate) tokens: Option<Box<dyn ReadTokens>>,
     /// Whether the login `gh` holds reads once the App's limit is used up.
     pub(crate) reserve: bool,
+    /// What carries the App's reads; without it `gh` does.
+    pub(crate) connections: Option<Connections>,
+    /// What the heads of the answers said of the limits.
+    pub(crate) rates: Rates,
+    /// Whether `gh` is asked for the head of each answer that it carries.
+    pub(crate) heads: bool,
 }
 
 impl Api {
@@ -76,12 +86,48 @@ impl Api {
 
     /// How `gh <args>` ended, run as `app` or on the login `gh` holds; `read` takes what it is asked for from it.
     fn asked<T>(&self, args: &[&str], app: Option<&AppLogin>, read: impl FnOnce(Done) -> Result<T>) -> Result<T> {
-        let mut command = self.tool.command(args);
+        // A list of pages has a head for each, in the middle of its answer.
+        let head = self.heads && matches!(args, ["api", first, ..] if *first != "--paginate");
+        let include: &[&str] = if head { &["--include"] } else { &[] };
+        let mut command = self.tool.command(&[args, include].concat());
         if let Some(app) = app {
             command = command.env(self.tool.env.clone().with_token(&app.token));
         }
         let account = app.map(|app| app.account.as_str());
-        self.unpaused(account, args, || read(command.within(&self.tool.process)?))
+        self.unpaused(account, args, || {
+            let mut done = command.within(&self.tool.process)?;
+            if head {
+                self.rates.note(account, Rate::cut(&mut done.stdout));
+            }
+            read(done)
+        })
+    }
+
+    /// What GitHub answers `asks`, asked as `app` over `connections`.
+    fn reply(&self, connections: &Connections, app: &AppLogin, asks: &Asks<'_>) -> Result<Reply> {
+        let reply = connections.read(asks, &app.token)?;
+        self.rates.note(Some(&app.account), reply.rate);
+        Ok(reply)
+    }
+
+    /// The text that GitHub answers `asks`, asked as `app` or on the login `gh` holds.
+    fn text(&self, asks: &Asks<'_>, app: Option<&AppLogin>) -> Result<String> {
+        let args = asks.args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let (Some(app), Some(connections)) = (app, &self.connections) {
+            return self.unpaused(Some(&app.account), &args, || {
+                Ok(self.reply(connections, app, asks)?.body)
+            });
+        }
+        self.printed(&args, app)
+    }
+
+    /// What `gh <args>` prints; an error when it fails.
+    fn printed(&self, args: &[&str], app: Option<&AppLogin>) -> Result<String> {
+        self.asked(args, app, |done| match done.ok() {
+            true => Ok(done.stdout),
+            false => Err(done.failed(self.tool.command(args).line())),
+        })
     }
 
     /// What `ask` answers, which runs `gh <args>` as the App on `account` or on the login `gh` holds: counted, and not
@@ -107,18 +153,36 @@ impl Api {
         texts: &[(&str, &str)],
         app: Option<&AppLogin>,
     ) -> Result<Told<T>> {
-        // gh keeps the last value of a repeated field, so the query goes last: no variable can stand in for it.
-        let fields = texts.iter().copied().chain([("query", query)]);
-        let fields: Vec<String> = fields.map(|(name, text)| format!("{name}={text}")).collect();
-        let args = ["api", "graphql"].into_iter();
-        let args: Vec<&str> = args.chain(fields.iter().flat_map(|field| ["-f", field])).collect();
+        let asks = Asks::Query { query, texts };
+        let args = asks.args();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let failed = |stderr: String| GitHubError::Failed {
+            command: "gh api graphql".into(),
+            stderr,
+        };
+        let read = |out: &str| -> Result<Answer<T>> {
+            serde_json::from_str(out).map_err(|e| failed(format!("{e}: {}", head(out))))
+        };
+        if let (Some(app), Some(connections)) = (app, &self.connections) {
+            return self.unpaused(Some(&app.account), &args, || {
+                let reply = self.reply(connections, app, &asks)?;
+                let answer = read(&reply.body)?;
+                let Some(data) = answer.data else {
+                    let said: Vec<&str> = answer.errors.iter().map(|error| error.message.as_str()).collect();
+                    let said = said.join("\n");
+                    return Err(match answer.errors.iter().any(Failure::limited) {
+                        true => reply.rate.limits(asks.to_string(), 200, said),
+                        false => failed(said),
+                    });
+                };
+                Ok(Told {
+                    data,
+                    errors: answer.errors,
+                })
+            });
+        }
         self.asked(&args, app, |done| {
-            let failed = |stderr: String| GitHubError::Failed {
-                command: "gh api graphql".into(),
-                stderr,
-            };
-            let out = if done.stdout.is_empty() { "{}" } else { &done.stdout };
-            let answer: Answer<T> = serde_json::from_str(out).map_err(|e| failed(format!("{e}: {}", head(out))))?;
+            let answer = read(if done.stdout.is_empty() { "{}" } else { &done.stdout })?;
             Ok(Told {
                 data: answer.data.ok_or_else(|| failed(done.stderr.trim().to_owned()))?,
                 errors: answer.errors,
@@ -129,7 +193,8 @@ impl Api {
     /// The fragment `F` of each PR; none of a PR GitHub cannot resolve or refuses a part of. The App is asked first,
     /// each account in queries of its own, and the login `gh` holds for the rest: what [`Fragment::READER`] keeps from
     /// the App, the accounts it is not on, and each PR of which it does not see all.
-    pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<ByPr<F>> {
+    pub(crate) fn pull_requests<F: Fragment>(&self, prs: &[PullRequestRef]) -> Result<Answers<F>> {
+        let mut failed: Vec<(&[PullRequestRef], GitHubError)> = Vec::new();
         let mut left = Vec::new();
         let mut accounts: BTreeMap<&str, Vec<PullRequestRef>> = BTreeMap::new();
         for pr in prs {
@@ -152,8 +217,12 @@ impl Api {
         let mut found = ByPr::new();
         for ((batch, _), read) in batches.iter().zip(self.batches::<F>(&batches)) {
             let read = match read {
+                Ok(read) => read,
                 Err(error) if error.hidden() || (self.reserve && error.limited()) => ByPr::new(),
-                read => read?,
+                Err(error) => {
+                    failed.push((*batch, error));
+                    continue;
+                }
             };
             let (whole, part): (Vec<_>, Vec<_>) = batch
                 .iter()
@@ -162,10 +231,24 @@ impl Api {
             found.extend(read.into_iter().filter(|(pr, _)| whole.contains(&pr)));
         }
         let batches: Vec<_> = left.chunks(F::BATCH).map(|batch| (batch, None)).collect();
-        for read in self.batches(&batches) {
-            found.extend(read?);
+        for ((batch, _), read) in batches.iter().zip(self.batches(&batches)) {
+            match read {
+                Ok(read) => found.extend(read),
+                Err(error) => failed.push((*batch, error)),
+            }
         }
-        Ok(found.into_iter().filter_map(|(pr, read)| Some((pr, read?))).collect())
+        // None was read: the first error says why, as it came.
+        if failed.iter().map(|(batch, _)| batch.len()).sum::<usize>() == prs.len()
+            && let Some((_, error)) = failed.drain(..).next()
+        {
+            return Err(error);
+        }
+        let mut unread = Unread::default();
+        for (batch, error) in failed {
+            unread.extend(Unread::all(batch, error));
+        }
+        let told = found.into_iter().filter_map(|(pr, read)| Some((pr, read?)));
+        Ok(Answers::new(told.collect(), unread))
     }
 
     /// The answer of [`Api::batch`] to each of `batches`, in their order, [`AT_ONCE`] of them asked together.
@@ -184,9 +267,8 @@ impl Api {
     }
 
     /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
-    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<ByPr<T>> {
-        let read = self.pull_requests::<F>(prs)?.into_iter();
-        Ok(read.map(|(pr, raw)| (pr, raw.into())).collect())
+    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<Answers<T>> {
+        Ok(self.pull_requests::<F>(prs)?.map(|_, raw| Some(raw.into())))
     }
 
     /// The fragment `F` of each PR of `batch` in one query, one aliased `repository` per PR, asked as `app` or on the
@@ -242,12 +324,7 @@ struct Told<T> {
 impl Calls<'_> {
     /// What `gh <args>` prints; an error when it fails.
     pub(crate) fn run(&self, args: &[&str]) -> Result<String> {
-        self.ask(|app| {
-            self.api.asked(args, app, |done| match done.ok() {
-                true => Ok(done.stdout),
-                false => Err(done.failed(self.api.tool.command(args).line())),
-            })
-        })
+        self.ask(|app| self.api.printed(args, app))
     }
 
     /// What `gh <args>` prints, read as JSON.
@@ -258,12 +335,13 @@ impl Calls<'_> {
 
     /// GitHub's REST answer at `route`.
     pub(crate) fn rest<T: DeserializeOwned>(&self, route: &str) -> Result<T> {
-        self.json(&["api", route])
+        let out = self.ask(|app| self.api.text(&Asks::Route(route), app))?;
+        Api::read(route, &out)
     }
 
     /// Every page of GitHub's REST answer at `route`: `gh` prints them one after the other, or a list's as one list.
     pub(crate) fn pages<T: DeserializeOwned>(&self, route: &str) -> Result<Vec<T>> {
-        let out = self.run(&["api", "--paginate", route])?;
+        let out = self.ask(|app| self.api.text(&Asks::Pages(route), app))?;
         let pages: serde_json::Result<Vec<T>> = serde_json::Deserializer::from_str(&out).into_iter().collect();
         pages
             .ok()

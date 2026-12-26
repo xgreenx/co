@@ -6,12 +6,16 @@ use std::io;
 use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
+use std::sync::Arc;
 
-use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
-use co_sys::FileLock;
+use co_core::{Build, Env, Home, ORIGIN_MAIN, Refusal, Sha};
+use co_github::FetchesMain as _;
 use co_watch::followmain::{Comes, Followed, Follows};
 
+use super::expected::{Expected, FILE};
 use super::head::HeadCheck;
+use super::staff::RollCall;
+use crate::cmd::update::turn::Turn;
 use crate::cmd::update::version::UNDER_WAY;
 use crate::provenance::Provenance;
 
@@ -30,6 +34,8 @@ pub struct MainCheckout<C> {
     pub comes: C,
     /// Where `co version` keeps its lock.
     pub versions: PathBuf,
+    /// The staff whose members the settings may name.
+    pub staff: Arc<dyn RollCall + Send + Sync>,
 }
 
 impl<C: Comes> Follows for MainCheckout<C> {
@@ -40,16 +46,13 @@ impl<C: Comes> Follows for MainCheckout<C> {
             checkout: &self.folder,
             home: &self.home,
             env: &env,
+            staff: &*self.staff,
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        git(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "origin",
-            &format!("+refs/heads/main:{ORIGIN_MAIN}"),
-        ])?;
+        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        self.folder
+            .fetches_main(|| git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop))?;
         let (here, main) = (git(&["rev-parse", "HEAD"])?, git(&["rev-parse", ORIGIN_MAIN])?);
         if here == main {
             return Ok(Followed::AtMain);
@@ -86,20 +89,27 @@ impl<C: Comes> Follows for MainCheckout<C> {
         }
         // Held until the move is over, so that no version begins in between.
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", self.versions.display()));
-        fs::create_dir_all(&self.versions).map_err(at)?;
-        let Some(no_version) = FileLock::try_open(&self.versions.join("lock")).map_err(at)? else {
+        let Some(turn) = Turn::of_a_move(&self.versions).map_err(at)? else {
             let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
             return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
         };
+        // Its text names no commit of main: each merge would make it another cause, which never stands at two looks.
         if let Some(faults) = check.new_between(&here, &main).map_err(Refusal::new)? {
             return held(format!(
-                "`co settings check` of {}, which runs here, finds at {main} what the checkout has not:{faults}",
+                "`co settings check` of {}, which runs here, finds on main what the checkout has not:{faults}",
                 Provenance::here()
             ));
         }
         let followed = self.forward(&env, &main);
-        drop(no_version);
+        drop(turn);
         followed
+    }
+
+    fn strangers(&self) -> Option<Vec<String>> {
+        let build = Build::at(self.folder.join("build"));
+        // One that does not read is told by `co settings check` as a fault, and holds the checkout back.
+        let expected = build.read::<Expected>(FILE).ok();
+        self.staff.roll().strangers(&build, expected.as_ref())
     }
 }
 

@@ -160,15 +160,16 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
-| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, and what a member never takes |
+| [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
+| [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
 | [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project |
-| [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, and the main branches that are watched |
+| [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
-| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early |
+| [`budget.toml`](crates/co-fixtures/build/budget.toml) | where the accounts' use of a weekly budget is read, for a word when it runs out early; how much of the owner's GitHub login the members' reads may take |
 | [`times.toml`](crates/co-fixtures/build/times.toml) | how long a row may take, by its points |
 | [`triggers.toml`](crates/co-fixtures/build/triggers.toml) | the hints a session gets at a certain command or output |
 | [`shell.toml`](crates/co-fixtures/build/shell.toml) | whose containers get labels, which commands are refused, and the folders macOS keeps from them |
@@ -178,7 +179,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`questions.toml`](crates/co-fixtures/build/questions.toml) | the questions about a whole change |
 | [`scopes.toml`](crates/co-fixtures/build/scopes.toml) | what a change touches, such as SQL, a lock or a stored shape |
 | [`fresh.toml`](crates/co-fixtures/build/fresh.toml) | after how many reviews a member's conversation begins anew |
-| [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows, and who gets in |
+| [`page.toml`](crates/co-fixtures/build/page.toml) | what the owner's page shows, the names of the two places that its versions run at, and who gets in |
 | [`version.toml`](crates/co-fixtures/build/version.toml) | what `co version` tries before a version serves and looks at after it |
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
 | [`acts/acts.toml`](crates/co-fixtures/build/acts/acts.toml), [`acts`](crates/co-fixtures/build/acts) | who merges, approves, starts a workflow and publishes a release on GitHub |
@@ -320,9 +321,25 @@ cargo test --locked
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
+`cargo run -p co-lints -- tell` names each free function whose first parameter is an object and that `free-functions.toml` does not name: it belongs on that type, as a method, or as a trait's where the type is another crate's. Without `tell` it fails where there is one. It reads any repository that git knows, from its root. That file, beside it, names the types that hold plain data, such as an id, and the functions that stood before; `co-lints list` writes these anew. A comment `// stays free: <why>` right above a function lets it stand, and each run shows it.
+
 With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
 
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
+
+## Try a change as the version before it will
+
+A program that updates itself is tried by the version that serves, before that installs it. `trial/` does the same for each pull request, in any project that keeps its versions as GitHub releases; a pre-release is one that did not go live yet. The project's `trial.toml` names the file by which a version tries the next one, and the command that tries the change with it, as this repository's does. In the workflow, one step stands before any code of the change runs, the other once the program is built:
+
+```yaml
+- uses: xgreenx/co/trial@<commit>
+  with: { do: versions }
+# the project's own build
+- uses: xgreenx/co/trial@<commit>
+  with: { do: try }
+```
+
+The command gets a file of each version that may serve, the newest first, and fails where one would refuse the change. It needs Python 3.11 and `gh`, which GitHub's machines have.
 
 ## Describe a change
 

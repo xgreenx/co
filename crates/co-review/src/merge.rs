@@ -13,8 +13,8 @@ use co_core::{
     PrState, PullRequestRef, Refusal, RowIdError, Ruling, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
 };
 use co_github::{
-    Act, ActError, Acting, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus,
-    Note, RequiredChecks, RollupState, Seen, TakenBack,
+    Act, ActError, Acting, Answers, AskAgain, Before, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState,
+    MergeStatus, Note, RequiredChecks, RollupState, Seen, TakenBack,
 };
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -22,7 +22,7 @@ use co_store::called::called;
 use co_store::task::{Judge, Listing, NoReviews, Pin, Proven, Task, Tasks};
 use thiserror::Error;
 
-use crate::answers::AskedAt;
+use crate::answers::{AskedAt, NoCallers};
 use crate::company::{Company, CompanyError};
 use crate::decided::Yes;
 use crate::holds::Held;
@@ -636,7 +636,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return looked;
         }
         by.again.until(|| {
-            let states = github.merge_states(&unsettled);
+            let states = github.merge_states(&unsettled).and_then(Answers::whole);
             states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
         });
         self.look(github, requests)
@@ -768,7 +768,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "GitHub shows no {part}, which {pr} links and which may not merge yet."
                 ))
             };
-            let head = github.heads(slice::from_ref(&part))?.remove(&part).ok_or_else(unread)?;
+            let head = github
+                .heads(slice::from_ref(&part))?
+                .whole()?
+                .remove(&part)
+                .ok_or_else(unread)?;
             if head.state == PrState::Merged {
                 continue;
             }
@@ -936,20 +940,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 RequiredChecks::Untested(untested)
             )));
         }
-        if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
-            // Read again at the merge: a pinned line whose five facts hold and that asks no role needs no approve.
-            let pin = state.pin(github, &self.config.approvals.merge, &NoReviews);
-            let why = match pin {
-                Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
-                Ok(Pin::Not | Pin::Proven(_)) => Some(format!("{pr} has {lacks}.")),
-                Ok(Pin::Unproven(fact)) => {
-                    Some(format!("{pr} has {lacks}, since its pinned line's fact fails: {fact}."))
-                }
-                Err(error) => Some(format!(
-                    "{pr} has {lacks}, since GitHub did not say whether its pinned line may move on no review: {error}."
-                )),
-            };
-            stops.extend(why.map(|why| Stop::new(StopKind::Review, why)));
+        if state.reviews.is_some() {
+            // Read again at the merge, where the store's reviews are not at hand.
+            let pin = || state.pin(github, &self.config.approvals.merge, &NoReviews);
+            let lacks = state.approved.lacks_beside(pin);
+            stops.extend(lacks.map(|lacks| Stop::new(StopKind::Review, format!("{pr} has {lacks}."))));
         }
         let runs = self.unnamed(github, request, state)?.into_iter();
         stops.extend(runs.map(|why| Stop::new(StopKind::Run, why)));
@@ -964,7 +959,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // itself passes over checks that no rule requires.
         let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
         if let (true, Some((task_id, _))) = (may_pass, &state.reviews)
-            && let Some(why) = self.unjudged(github, AskedAt { task_id, pr, sha })?
+            && let Some(why) = self.unjudged(
+                github,
+                AskedAt {
+                    task_id,
+                    pr,
+                    sha,
+                    callers: &NoCallers,
+                },
+            )?
         {
             stops.push(Stop::new(StopKind::Review, format!("{why}.")));
         }

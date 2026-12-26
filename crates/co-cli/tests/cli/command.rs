@@ -824,7 +824,12 @@ fn a_forward_step_whose_queue_the_daemon_cannot_name_is_refused() {
 #[test]
 fn a_stop_a_resolution_and_a_read_run_without_the_daemon() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
+    for check in [
+        QueueCheck::Stop(Stop::Hold),
+        QueueCheck::Resolve,
+        QueueCheck::Upkeep,
+        QueueCheck::Read,
+    ] {
         let (code, out) = case.run(Step(check)).expect("no queue check");
         assert_eq!(code, ExitCode::from(3), "{check:?}");
         assert_eq!(out, "ran\n", "{check:?}");
@@ -844,11 +849,11 @@ fn a_read_gets_no_store_to_write() {
 #[test]
 fn a_stop_and_a_resolution_write() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Block), QueueCheck::Resolve] {
+    for check in [QueueCheck::Stop(Stop::Block), QueueCheck::Resolve, QueueCheck::Upkeep] {
         let (code, _) = case.run(Note(check)).expect("a write");
         assert_eq!(code, ExitCode::SUCCESS, "{check:?}");
     }
-    assert_eq!(case.notes(), "Stop(Block)\nResolve\n");
+    assert_eq!(case.notes(), "Stop(Block)\nResolve\nUpkeep\n");
 }
 
 /// Break: let the writable store be a read's already open, and the hold's write is refused.
@@ -880,7 +885,12 @@ fn a_read_after_a_write_in_one_call_is_still_refused() {
 #[test]
 fn a_stop_s_check_runs_no_forward_step() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
+    for check in [
+        QueueCheck::Stop(Stop::Hold),
+        QueueCheck::Resolve,
+        QueueCheck::Upkeep,
+        QueueCheck::Read,
+    ] {
         let refused = case
             .run(HandsCheck(check, Step(QueueCheck::Forward)))
             .expect_err("another level");
@@ -952,6 +962,7 @@ impl Paths for clap::Command {
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
     let table = [
+        (QueueCheck::Upkeep, &["publish"] as &[&str]),
         (
             QueueCheck::Resolve,
             &[
@@ -1051,6 +1062,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "lock check",
                 "lock off",
                 "lock on",
+                "aws session test",
                 "staff card",
                 "staff list --json",
                 "harness run dev-2",
@@ -1064,7 +1076,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "costs",
                 "task copy trial",
                 "queue",
-                "publish",
                 "recall release",
                 "needs",
                 "decision list T-0001",

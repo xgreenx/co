@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refuses, Repo, Sha, Whole as _, WrittenOut};
-use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
+use co_github::{Act, Answers, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors, Refs, Unread};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
@@ -142,9 +142,21 @@ pub struct Request {
     /// The last commit of the base it was seen to merge into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clean: Option<Sha>,
+    /// The merge that `clean` and `conflict` tell of; none before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tried: Option<Tried>,
     /// The conflict it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conflict: Option<Conflict>,
+}
+
+/// Two commits whose merge was tried. The same two always give the same.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tried {
+    /// The commit of the base.
+    pub base: Sha,
+    /// The head.
+    pub head: Sha,
 }
 
 /// A conflict of a request with its base.
@@ -253,6 +265,9 @@ pub enum Untried {
     /// Nobody follows the pull request's conflicts.
     #[error("the conflicts of {0} are not followed")]
     NotFollowed(PullRequestRef),
+    /// The copy lacks the request's head or its base.
+    #[error("the copy holds no head or no base of {0}")]
+    NotHeld(PullRequestRef),
     /// The head fetched is another than GitHub names.
     #[error("GitHub names the head {named}, and the one fetched is {fetched}")]
     Moved {
@@ -336,13 +351,16 @@ impl<G: GitHub> Conflicts<G> {
     }
 
     /// Reads what GitHub says of each of `asked` into `told`: one that is closed, or whose head another's push can move,
-    /// leaves it.
-    fn read(&mut self, asked: Vec<PullRequestRef>, told: &mut ConflictsTold) -> Result<(), GitHubError> {
+    /// leaves it. One that is not read stands as it was told before; it answers those.
+    fn read(&mut self, asked: Vec<PullRequestRef>, told: &mut ConflictsTold) -> Result<Unread, GitHubError> {
         if asked.is_empty() {
-            return Ok(());
+            return Ok(Unread::default());
         }
-        let mut heads = self.github.heads(&asked)?;
-        for pr in asked {
+        let (mut heads, unread) = Answers::past_limit(self.github.heads(&asked), &asked)?.apart();
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::conflicts: they are asked about again");
+        }
+        for pr in asked.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let read = heads.remove(&pr).filter(Self::ours);
             let Some(read) = read else {
                 told.0.remove(&pr);
@@ -351,17 +369,19 @@ impl<G: GitHub> Conflicts<G> {
             };
             self.aside.remove(&pr);
             let before = told.0.remove(&pr).filter(|before| before.base == read.base);
-            let (clean, conflict) = before.map_or((None, None), |before| (before.clean, before.conflict));
+            let (clean, tried, conflict) =
+                before.map_or_else(Default::default, |before| (before.clean, before.tried, before.conflict));
             let request = Request {
                 base: read.base,
                 head: read.sha,
                 draft: read.draft,
                 clean,
+                tried,
                 conflict,
             };
             told.0.insert(pr, request);
         }
-        Ok(())
+        Ok(unread)
     }
 
     /// Whether a request is open, was opened by the company, and stands on a branch only the repository's people push
@@ -370,8 +390,8 @@ impl<G: GitHub> Conflicts<G> {
         head.state == PrState::Open && head.author.opened_by_us() && !head.fork
     }
 
-    /// Tries the merge of each of `due`, requests of `repo`, which keeps those not tried, and answers those with a
-    /// conflict to tell of now.
+    /// Tries the merge of each of `due`, requests of `repo`, all in one git and none whose two commits were tried
+    /// already. `due` keeps those not tried. Answers those with a conflict to tell of now.
     fn look(
         &self,
         repo: &Repo,
@@ -387,7 +407,12 @@ impl<G: GitHub> Conflicts<G> {
         let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
         let moved = held.filter(|(_, held)| gone.contains(&held.base));
         due.extend(moved.map(|(pr, _)| pr.clone()));
+        let refs = mirror.refs()?;
+        let untried = |pr: &PullRequestRef, error: Untried| {
+            tracing::warn!(%error, %pr, "co daemon: a request's merge was not tried");
+        };
         let mut tell = Vec::new();
+        let mut open = Vec::new();
         due.retain(|pr| {
             let Some(request) = told.0.get_mut(pr) else {
                 return false;
@@ -395,16 +420,45 @@ impl<G: GitHub> Conflicts<G> {
             if gone.contains(&request.base) {
                 return true;
             }
-            match request.look(&mirror, pr.number, now) {
-                Ok(true) => tell.push(pr.clone()),
-                Ok(false) => {}
+            match request.stands(&refs, pr) {
+                Ok(merge) if request.tried.as_ref() == Some(&merge) => {
+                    if request.readied() {
+                        tell.push(pr.clone());
+                    }
+                }
+                Ok(merge) => open.push((pr.clone(), merge)),
                 Err(error) => {
-                    tracing::warn!(%error, %pr, "co daemon: a request's merge was not tried");
+                    untried(pr, error);
                     return true;
                 }
             }
             false
         });
+        let pairs: Vec<(&Sha, &Sha)> = open.iter().map(|(_, merge)| (&merge.base, &merge.head)).collect();
+        let merges = match mirror.merges(&pairs) {
+            Ok(merges) => merges,
+            // The drafts found ready above are told all the same.
+            Err(error) => {
+                tracing::warn!(%error, %repo, "co daemon: the merges of a repository's requests were not tried");
+                due.extend(open.into_iter().map(|(pr, _)| pr));
+                return Ok(tell);
+            }
+        };
+        for ((pr, merge), merging) in open.into_iter().zip(merges) {
+            let request = told.0.get_mut(&pr);
+            match (request, merging) {
+                (Some(request), Ok(merging)) => {
+                    if request.look(&mirror, merge, merging, now) {
+                        tell.push(pr);
+                    }
+                }
+                (None, _) => {}
+                (_, Err(error)) => {
+                    untried(&pr, error.into());
+                    due.insert(pr);
+                }
+            }
+        }
         Ok(tell)
     }
 
@@ -432,7 +486,7 @@ impl<G: GitHub> Conflicts<G> {
             .keys()
             .filter(|pr| whole || due.requests.contains(*pr) || !told.0.contains_key(*pr) && !self.aside.contains(*pr));
         let asked: Vec<PullRequestRef> = asked.cloned().collect();
-        self.read(asked.clone(), told)?;
+        let unread = self.read(asked.clone(), told)?;
         self.heard.shared.lock().whole().watched = told
             .0
             .iter()
@@ -484,6 +538,8 @@ impl<G: GitHub> Conflicts<G> {
             Some((pr.clone(), mending))
         });
         self.room.conflicts(mended.collect());
+        // Only now: what git told of one that GitHub did not is kept and told above.
+        due.requests.extend(unread.prs().cloned());
         let tell = |pr: PullRequestRef| {
             let (owned, request) = (owned.get(&pr)?, told.0.get(&pr)?);
             let text = Told {
@@ -505,31 +561,50 @@ impl<G: GitHub> Conflicts<G> {
 }
 
 impl Request {
-    /// Tries its merge in `mirror`, where it is number `n`, and answers whether its author has to hear of a conflict: a
-    /// new one, or one of a draft that is a draft no longer.
-    fn look(&mut self, mirror: &Mirror<'_>, n: u64, now: Timestamp) -> Result<bool, Untried> {
-        let base = mirror.base(&self.base)?;
-        let fetched = mirror.head(n)?;
-        if fetched != self.head {
+    /// The merge that says whether it has a conflict now, by `refs` of the copy that holds it as `pr`.
+    fn stands(&self, refs: &Refs, pr: &PullRequestRef) -> Result<Tried, Untried> {
+        let (Some(base), Some(fetched)) = (refs.base(&self.base), refs.head(pr.number)) else {
+            return Err(Untried::NotHeld(pr.clone()));
+        };
+        if *fetched != self.head {
             return Err(Untried::Moved {
                 named: self.head.clone(),
-                fetched,
+                fetched: fetched.clone(),
             });
         }
-        let files = match mirror.merge(&base, &self.head)? {
+        Ok(Tried {
+            base: base.clone(),
+            head: fetched.clone(),
+        })
+    }
+
+    /// Takes it as told in full where its author has only the notice of a draft and it is a draft no longer; whether it was so.
+    fn readied(&mut self) -> bool {
+        let Some(conflict) = &mut self.conflict else {
+            return false;
+        };
+        let ready = conflict.noticed && !self.draft;
+        conflict.noticed &= !ready;
+        ready
+    }
+
+    /// Keeps what `tried` gave in `mirror`, and answers whether its author has to hear of a conflict: a new one, or one
+    /// of a draft that is a draft no longer.
+    fn look(&mut self, mirror: &Mirror<'_>, tried: Tried, merging: Merging, now: Timestamp) -> bool {
+        let base = tried.base.clone();
+        self.tried = Some(tried);
+        let files = match merging {
             Merging::Clean(_) => {
                 self.clean = Some(base);
                 self.conflict = None;
-                return Ok(false);
+                return false;
             }
             Merging::Conflicts { files, .. } => files,
         };
         let (files, more) = Conflict::files(&files);
         if let Some(conflict) = &mut self.conflict {
             (conflict.files, conflict.more) = (files, more);
-            let ready = conflict.noticed && !self.draft;
-            conflict.noticed &= !ready;
-            return Ok(ready);
+            return self.readied();
         }
         let cause = self.cause(mirror, &base).unwrap_or_else(|error| {
             tracing::warn!(%error, head = %self.head, "co daemon: what brought a conflict is not known");
@@ -543,7 +618,7 @@ impl Request {
             noticed: self.draft,
             untold: false,
         });
-        Ok(true)
+        true
     }
 
     /// What brought its conflict with `base`: its own push where the base it last merged into conflicts too, else the

@@ -1021,6 +1021,7 @@ fn a_file_that_guards_something_leaves_out_no_key_but_a_switch_at_its_top() {
         "acts.toml",
         "app.toml",
         "approvals.toml",
+        "aws.toml",
         "consents.toml",
         "disk.toml",
         "harness.toml",

@@ -3,11 +3,16 @@
 use std::io::{self, Write};
 
 use clap::Args;
-use co_callers::{Asked, Count, Shelf, Step, TraceShelf, Traces, Way};
+use co_callers::{Asked, Count, Step, TraceShelf, Traces, Way};
 use co_core::{PullRequestRef, Refusal, ShortSha as _, System};
 
-use super::{By, Here, name};
+use super::{By, Here, NoWay, name};
 use crate::Context;
+
+/// How many traces `--all` prints in one run: a name of a large project can have millions.
+const ALL: usize = 10_000;
+/// How many bytes they may be: one trace there can have a hundred steps.
+const BYTES: usize = 16 << 20;
 
 /// `co callers traces [<head or link>] [--since <base>] [--name <name>] [--all]`
 #[derive(Debug, Args)]
@@ -21,7 +26,7 @@ pub struct TracesArgs {
     /// Tell this changed name alone, once for each of several.
     #[arg(long, value_name = "NAME")]
     name: Vec<String>,
-    /// Print every trace, however many there are.
+    /// Print every trace, up to 10,000 or 16 MiB in all, and how many are left out.
     #[arg(long)]
     all: bool,
     /// How many traces of a name are printed without `--all`.
@@ -53,9 +58,12 @@ impl TracesArgs {
             base,
             head,
         };
-        let shelf: Shelf = here.shelf(ctx)?;
-        let traces = shelf.traces(&asked, &System::default())?;
-        traces.ok_or_else(|| Here::no_index(&asked.base))
+        for shelf in here.shelves(ctx)? {
+            if let Some(traces) = shelf.traces(&asked, &System::default())? {
+                return Ok(traces);
+            }
+        }
+        Err(Here::no_index(&asked.base))
     }
 
     fn write(&self, traces: &Traces, out: &mut dyn Write) -> io::Result<()> {
@@ -68,26 +76,54 @@ impl TracesArgs {
                 traces.head.short_sha()
             )?;
         }
-        let mut told: Vec<&str> = Vec::new();
+        let open_ends = traces.open_ends();
+        let (mut told, mut left, mut bytes) = (false, ALL, BYTES);
         for (changed, at) in traces.changed() {
-            if told.contains(&changed) || !(self.name.is_empty() || self.name.iter().any(|name| name == changed)) {
+            if !(self.name.is_empty() || self.name.iter().any(|name| name == changed)) {
                 continue;
             }
-            told.push(changed);
-            let count = traces.count(changed);
+            told = true;
+            let count = traces.count((changed, at));
             let few = matches!(count, Count::All(count) if count <= self.most);
             match count {
-                Count::All(0) => writeln!(out, "{changed}, {at}: no entry point known")?,
+                Count::All(0) => {
+                    let why = NoWay {
+                        name: changed,
+                        open_end: open_ends.get(at).copied(),
+                    };
+                    writeln!(out, "{changed}, {at}: {why}")?;
+                }
                 Count::All(1) => writeln!(out, "{changed}, {at}: 1 trace")?,
                 count => writeln!(out, "{changed}, {at}: {count} traces")?,
             }
-            if self.all || few {
-                for way in traces.each(changed) {
-                    writeln!(out, "  {}", OneLine(&way, changed))?;
+            // Once the bound is reached, each further name shows its shortest ones.
+            if few || self.all && left > 0 && bytes > 0 {
+                let mut printed = 0;
+                let mut each = traces.each((changed, at));
+                let mut whole = false;
+                while few || printed < left && bytes > 0 {
+                    let Some(way) = each.next() else {
+                        whole = true;
+                        break;
+                    };
+                    let line = OneLine(&way, changed).to_string();
+                    writeln!(out, "  {line}")?;
+                    bytes = bytes.saturating_sub(line.len());
+                    printed += 1;
+                }
+                left = left.saturating_sub(printed);
+                match count.without(printed) {
+                    _ if whole => {}
+                    Count::All(0) => {}
+                    Count::MoreThan(0) => writeln!(
+                        out,
+                        "  others may be left out: one run prints {ALL} or 16 MiB at the most"
+                    )?,
+                    rest => writeln!(out, "  {rest} left out: one run prints {ALL} or 16 MiB at the most")?,
                 }
                 continue;
             }
-            let shortest = traces.shortest(changed);
+            let shortest = traces.shortest((changed, at));
             let shown = shortest.len().min(self.most);
             writeln!(out, "  the shortest from {shown} of {} entry points:", shortest.len())?;
             for way in shortest.iter().take(self.most) {
@@ -99,7 +135,7 @@ impl TracesArgs {
                 self.of
             )?;
         }
-        if told.is_empty() {
+        if !told {
             writeln!(out, "It changes no such function and no such constant outside tests.")?;
         }
         for circle in traces.loops() {
@@ -110,7 +146,13 @@ impl TracesArgs {
             let names: Vec<&str> = circle.into_iter().take(self.most).collect();
             writeln!(out, "In a circle, each once on a trace: {}{more}.", names.join(", "))?;
         }
-        write!(out, "{}", By(&traces.index, traces.behind))
+        let by = By {
+            index: &traces.index,
+            source: traces.source,
+            behind: traces.behind,
+            gaps: &traces.gaps,
+        };
+        write!(out, "{by}")
     }
 }
 

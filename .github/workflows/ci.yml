@@ -58,6 +58,10 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # What only macOS compiles, its tests too. A check links nothing, so the C code of `ring` needs no compiler.
+              rustup target add aarch64-apple-darwin
+              CC_aarch64_apple_darwin=true AR_aarch64_apple_darwin=true \
+                cargo clippy --locked --all-targets --target aarch64-apple-darwin -- -D warnings
               # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
               python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
               # Fails for a change whose file has another name or shape than CHANGELOG.md takes.
@@ -72,8 +76,12 @@ jobs:
               cargo test --locked --doc
               # Built with the tests. Fails where a sample is not what its route answers.
               target/debug/examples/samples --check
+              # Names each new free function that takes an object first.
+              target/debug/co-lints tell
               # What a job of the build server makes of its own end, with a stand-in for qemu.
               python3 -I server/end_test.py
+              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
+              python3 -I trial/trial_test.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,6 +117,14 @@ jobs:
             fi
           done
           git reset --quiet --hard "$(git commit-tree -p "$base" -p "$own^2" -m Joined "$(git write-tree)")"
+
+      - name: Fetch what the versions that may serve try a change by
+        # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
+        # the token reads contents alone.
+        if: matrix.id == 'tests'
+        uses: ./trial
+        with:
+          do: versions
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
@@ -171,6 +187,12 @@ jobs:
           git config --global user.name CI
           git config --global user.email ci@users.noreply.github.com
           ${{ matrix.run }}
+
+      - name: Try the program as the versions that may serve will
+        if: matrix.id == 'tests'
+        uses: ./trial
+        with:
+          do: try
 
       - name: Leave the workspace's own output out of the cache
         if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'

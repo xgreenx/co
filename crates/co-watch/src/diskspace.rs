@@ -130,29 +130,51 @@ impl<D: Disk> Duty for DiskSpace<D> {
 /// `<member>/<folder>`, or `<member>` for the files beside its folders.
 struct Written(BTreeMap<PathBuf, u64>);
 
+/// A folder that the walk has not opened yet.
+struct Unopened {
+    /// The work folder it counts for.
+    owner: PathBuf,
+    path: PathBuf,
+    /// Whether an entry came into it or left it since the time that counts.
+    changed: bool,
+}
+
 impl Written {
     /// Of the files under `work`. A link is not followed, and a file with several names counts once. A folder that
     /// does not read, or goes while it is read, counts nothing. Blocks that a file shares with a clone count nowhere:
-    /// they stay on the disk when one of the two goes. One folder is open at a time.
+    /// they stay on the disk when one of the two goes. One folder is open at a time. A look at a file costs more than its
+    /// name, so in a folder that did not change since then only the folders are looked at: a file written in place there
+    /// counts nothing.
     fn since(work: &Path, since: Timestamp) -> io::Result<Written> {
         let mut written = Written(BTreeMap::new());
         let mut linked = BTreeSet::new();
         // A `work` that does not read is an error.
         fs::read_dir(work)?;
-        let mut folders = vec![(PathBuf::new(), work.to_path_buf())];
-        while let Some((owner, folder)) = folders.pop() {
-            let Ok(entries) = fs::read_dir(folder) else { continue };
+        let mut folders = vec![Unopened {
+            owner: PathBuf::new(),
+            path: work.to_path_buf(),
+            changed: true,
+        }];
+        while let Some(Unopened { owner, path, changed }) = folders.pop() {
+            let Ok(entries) = fs::read_dir(path) else { continue };
             for entry in entries.flatten() {
+                let is_folder = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if !changed && !is_folder {
+                    continue;
+                }
                 let Ok(found) = entry.metadata() else { continue };
+                let lately = found.mtime() >= since.as_second();
                 if found.is_dir() {
                     let owner = match owner.components().count() {
                         0 | 1 => owner.join(entry.file_name()),
                         _ => owner.clone(),
                     };
-                    folders.push((owner, entry.path()));
-                } else if found.is_file()
-                    && found.mtime() >= since.as_second()
-                    && (found.nlink() == 1 || linked.insert((found.dev(), found.ino())))
+                    folders.push(Unopened {
+                        owner,
+                        path: entry.path(),
+                        changed: lately,
+                    });
+                } else if found.is_file() && lately && (found.nlink() == 1 || linked.insert((found.dev(), found.ino())))
                 {
                     let own = entry.path().own_space().unwrap_or(found.blocks() * BLOCK);
                     if own > 0 {

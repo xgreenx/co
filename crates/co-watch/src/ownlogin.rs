@@ -1,7 +1,7 @@
 //! Reads of GitHub on the login `gh` holds, where the App has the account and gave no token for it. They use up the
 //! owner's own limit, so the leads hear of it, once a day at most for an account.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::sync::{Arc, Mutex};
@@ -18,22 +18,43 @@ const EVERY: Duration = Duration::from_secs(60);
 /// How long nobody is told again of an account.
 const QUIET: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The accounts the App gave no reading token for and nobody was told of yet, each with the last reason. Its clones share
-/// them.
+/// The accounts the App gave no reading token for. Its clones share them.
 #[derive(Clone, Debug, Default)]
-pub struct Refused(Arc<Mutex<BTreeMap<String, String>>>);
+pub struct Refused(Arc<Mutex<Accounts>>);
+
+#[derive(Debug, Default)]
+struct Accounts {
+    /// Those that nobody was told of yet, each with the last reason.
+    untold: BTreeMap<String, String>,
+    /// Those that the log names; none where nothing is logged.
+    logged: Option<BTreeSet<String>>,
+}
 
 impl Refused {
+    /// None yet; the log names each once.
+    pub fn logged() -> Refused {
+        let accounts = Accounts {
+            logged: Some(BTreeSet::new()),
+            ..Accounts::default()
+        };
+        Refused(Arc::new(Mutex::new(accounts)))
+    }
+
     /// Notes that no token came for `account`.
     pub fn note(&self, account: &str, why: &impl fmt::Display) {
-        self.0.lock().whole().insert(account.to_owned(), why.to_string());
+        let mut accounts = self.0.lock().whole();
+        accounts.untold.insert(account.to_owned(), why.to_string());
+        let logged = accounts.logged.as_mut();
+        if logged.is_some_and(|logged| logged.insert(account.to_owned())) {
+            tracing::warn!(account, %why, "the App gave no reading token: GitHub is read on the login that gh holds");
+        }
     }
 
     /// Those that `told` does not hold; the others are forgotten, since their message is out.
     fn untold(&self, told: &OwnLoginTold) -> BTreeMap<String, String> {
-        let mut refused = self.0.lock().whole();
-        refused.retain(|account, _| !told.0.contains_key(account));
-        refused.clone()
+        let mut accounts = self.0.lock().whole();
+        accounts.untold.retain(|account, _| !told.0.contains_key(account));
+        accounts.untold.clone()
     }
 }
 

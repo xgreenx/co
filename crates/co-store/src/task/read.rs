@@ -202,6 +202,12 @@ pub trait Tasks {
         self.fold(task_id, self.events_of(files)?)
     }
 
+    /// The task to look at alone. A store that keeps its tasks shares the one that it has, a last line cut short left out,
+    /// and reads no log that did not change.
+    fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
+        self.load(task_id).map(Arc::new)
+    }
+
     /// The task that `events`, the log of `task_id`, fold to.
     fn fold(&self, task_id: &str, events: Vec<Event>) -> Result<Task, LoadError> {
         Task::fold(task_id, events).map_err(|source| LoadError::Fold {

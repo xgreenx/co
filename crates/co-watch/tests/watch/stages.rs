@@ -1,6 +1,7 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
 use std::fs;
+use std::slice;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,18 +9,20 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
+use co_fixtures::cost::Cost;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Brought, Carry, Ci, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::Part;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
-use co_watch::stages::StageReads;
+use co_watch::stages::{Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -137,6 +140,7 @@ impl Epic {
         let github = Arc::new(github);
         let room = room(self._kept.path());
         let store = Arc::clone(self.folder.shared().reading());
+        let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
@@ -147,7 +151,7 @@ impl Epic {
             room,
             program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
-            line: Arc::new(PlaceLine::open(self._kept.path().join(PlaceLine::FILE)).expect("a line")),
+            line: Arc::new(line),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
     }
@@ -255,11 +259,44 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         },
         since: AT.parse().expect("a moment"),
         told: None,
+        mends: None,
+        room: false,
     }
 }
 
+/// Breaks: tell of no change of the line, and its author passes for writing until something else moves; or tell of one that
+/// leaves the same changes waiting.
+#[test]
+fn a_change_of_who_waits_for_a_place_is_told() {
+    let epic = Epic::open();
+    let reads = epic.unread(github());
+    let heard = Finished {
+        told: Some(AT.parse().expect("a moment")),
+        ..finished(None, HEAD)
+    };
+    let mut joined = [finished(None, HEAD), finished(None, HEAD), finished(None, MERGE), heard].into_iter();
+    let told = joined.by_ref().map(|change| {
+        let before = reads.room.moves(Part::Line);
+        reads.line.join(change);
+        reads.room.moves(Part::Line) - before
+    });
+    let told: Vec<u64> = told.collect();
+    assert_eq!(
+        told,
+        [1, 0, 1, 1],
+        "it joins, stands there, has another head, hears of a place"
+    );
+
+    reads.line.join(finished(None, HEAD));
+    let before = reads.room.moves(Part::Line);
+    for _ in 0..2 {
+        reads.line.leave(&pull(URL).repo, "oven");
+    }
+    assert_eq!(reads.room.moves(Part::Line), before + 1, "it leaves once");
+}
+
 /// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let the
-/// branch of another row, or one of which nobody knows the row, free this one.
+/// branch of another row free this one.
 #[test]
 fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
     let stood = |has_request: bool, github, waits: Finished| {
@@ -294,13 +331,57 @@ fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
     assert_eq!(stood(true, draft(), heard), works);
 
     assert_eq!(stood(false, github(), finished(None, HEAD)), rests);
-    for row in [None, Some("T-0001/Door".parse().expect("a row"))] {
-        let others = Finished {
-            row,
-            ..finished(None, HEAD)
-        };
-        assert_eq!(stood(false, github(), others), works);
-    }
+    let others = Finished {
+        row: Some("T-0001/Door".parse().expect("a row")),
+        ..finished(None, HEAD)
+    };
+    assert_eq!(stood(false, github(), others), works);
+}
+
+/// A branch joined the line while its author had two rows without a request. Breaks: never look again which of them it is
+/// for; free both while one is still to be written; or free the row of another member.
+#[test]
+fn a_branch_of_an_unclear_row_frees_the_last_one_left() {
+    let unclear = |name: &str| Finished {
+        name: name.to_owned(),
+        row: None,
+        ..finished(None, HEAD)
+    };
+    let writes = |rows: &[&str], waits: &[Finished]| {
+        let epic = Epic::open();
+        epic.closes(URL);
+        let owner = "dry-developer (took; was free (developer))";
+        let plan = format!(
+            "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | {owner} | | open |\n\
+             | Door: it opens | {owner} | | open |\n"
+        );
+        fs::write(epic.folder.root().join(&epic.task).join("plan.md"), plan).expect("a plan");
+        for row in rows {
+            epic.takes(row);
+        }
+        let reads = epic.reads(github());
+        for (at, one) in waits.iter().enumerate() {
+            let tip = Tip {
+                branch: format!("branch-{at}"),
+                ..one.tip.clone()
+            };
+            reads.line.join(Finished { tip, ..one.clone() });
+        }
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let writes = |id: &str| stages.rows.iter().find(|(key, _)| key.row == id)?.1.writes;
+        ["Oven", "Door"].map(writes)
+    };
+    let own = unclear("dry-developer");
+    let both = ["Oven", "Door"];
+    assert_eq!(writes(&both, slice::from_ref(&own)), [Some(true), Some(true)]);
+    assert_eq!(writes(&both, &[own.clone(), own.clone()]), [Some(false), Some(false)]);
+    assert_eq!(
+        writes(&both, &[own.clone(), finished(None, HEAD)]),
+        [Some(false), Some(false)],
+        "the other one's row is known"
+    );
+    assert_eq!(writes(&["Oven"], &[own])[0], Some(false));
+    assert_eq!(writes(&["Oven"], &[unclear("dry-peer")])[0], Some(true));
 }
 
 /// The author of the request has `Oven`, the member whose change it took in has `Door`. Breaks: leave `Door` with its member,
@@ -417,7 +498,7 @@ fn the_approves_its_files_ask_for_come_first() {
     github.add(URL, HEAD, &["src/oven.rs"]);
     let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-    let next = "approves by security-auditor, team-lead";
+    let next = "waits for the approval of security-auditor, team-lead";
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 
@@ -471,9 +552,27 @@ fn a_start_asks_github_nothing_for_each_merge() {
         program: Some(Arc::new(Newest)),
         ..epic.unread(github)
     };
+    let moves = || [Part::Served, Part::Looks].map(|part| reads.room.moves(part));
+    let [served, looks] = moves();
     reads.learn().expect("the merges");
+    assert_eq!(
+        moves(),
+        [served + 1, looks],
+        "whoever shows a stage looks again, and no look at GitHub ended"
+    );
     assert_eq!(reads.held.lock().expect("what was told").len(), 40);
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
+}
+
+/// Break: read a task's log for the steps of its rows, which the store holds already.
+#[test]
+fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
+    let epic = Epic::open();
+    let reads = epic.reads(github());
+    let first = reads.serve(Ask::default()).expect("the store reads");
+    let (again, cost) = Cost::of(&github(), || reads.serve(Ask::default()).expect("the store reads"));
+    assert_eq!(stage(&again, "Oven"), stage(&first, "Oven"));
+    assert_eq!(cost.used.files, 1, "its steps.jsonl");
 }
 
 /// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that
@@ -501,7 +600,7 @@ fn a_row_with_a_step_to_build_is_worked_on() {
         let oven = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
         oven.map(|(_, row)| (row.stage, row.next)).expect("the row")
     };
-    let next = "its member's next step: Print it".to_owned();
+    let next = "its next step is being written: Print it".to_owned();
     assert_eq!(told(&[]), (Stage::Working, next));
     assert_eq!(told(&["Print it"]).0, Stage::Merged);
 }
@@ -530,6 +629,28 @@ fn a_failed_read_waits_whatever_changes() {
     hands.pass(Duration::from_secs(5 * 60));
     reads.learn().expect_err("GitHub still does not tell");
     assert_eq!(reads.github.count(&of), 2);
+}
+
+/// A merge that was told of shows at once, also where the next one's read fails. Break: tell of what was learned at the end
+/// alone.
+#[test]
+fn what_was_learned_before_a_failure_is_told() {
+    let epic = Epic::open();
+    let mut github = github();
+    let [first, second] = [7, 8].map(|n| format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}"));
+    for program in [&first, &second] {
+        epic.links(program);
+        epic.merges(program);
+        merge(&mut github, program, true);
+    }
+    // GitHub tells nothing of this commit.
+    github.settled.get_mut(&second).expect("the merge").commit = Some(commit_id(HEAD));
+    let reads = epic.unread(github);
+    let before = reads.room.moves(Part::Served);
+    reads.learn().expect_err("GitHub does not tell of the second");
+    let held = reads.held.lock().expect("what was told").get(&pull(&first)).copied();
+    assert_eq!(held, Some(Learned::Holds(true)));
+    assert_eq!(reads.room.moves(Part::Served), before + 1);
 }
 
 /// Before the first look at GitHub the answer says so. A request that no look told of leaves its row out, and the answer

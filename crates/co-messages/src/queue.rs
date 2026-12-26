@@ -182,6 +182,8 @@ pub enum QueueCheck {
     Stop(Stop),
     /// Resolves a queue item, or asks the caller's lead.
     Resolve,
+    /// Never waits on the queue: a process that each write starts, which writes only what the store's logs already say.
+    Upkeep,
     /// Never waits on the queue, and gets the company's store open to read only: a read, or a server launchd starts.
     Read,
 }
@@ -234,6 +236,29 @@ impl Route for SelfMergeSwitchRoute {
     const NAME: &'static str = "self_merge.switch";
     type Ask = SelfMergeSwitch;
     type Answer = SelfMerge;
+}
+
+/// `self_merge.look`: what would keep a pull request from merging by itself.
+pub struct MergeLookRoute;
+
+impl Route for MergeLookRoute {
+    const NAME: &'static str = "self_merge.look";
+    type Ask = PullRequestRef;
+    type Answer = MergeLook;
+    const WRITES: bool = false;
+}
+
+/// How a pull request was judged last. No merge goes by it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeLook {
+    /// What keeps it from merging by itself, in words.
+    pub text: String,
+    /// When it was judged.
+    pub at: At,
+    /// Whether something of it changed since, or that was long ago: it is judged anew by now.
+    pub old: bool,
+    /// Why the last try to judge it anew failed; none where it did not.
+    pub failed: Option<String>,
 }
 
 /// `self_merge.standing`: whether they do.

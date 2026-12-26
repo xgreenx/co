@@ -1,5 +1,6 @@
 //! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
 
+use std::cell::OnceCell;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, OnceLock};
@@ -8,8 +9,8 @@ use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
 use co_core::daemon::{Handler, Serves as _};
-use co_core::{Acts, ActsError, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
-use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, MainRow, Mirrors, SecondLook};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -27,6 +28,7 @@ use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
 use co_messages::word::{FileRooms, Speakers};
+use co_review::ahead::Ahead;
 use co_review::by_itself::{Judging, MergeLines};
 use co_review::company::Company;
 use co_review::holds::{Holds, TellsStages};
@@ -37,6 +39,7 @@ use co_store::store::Store;
 use co_store::task::Tasks as _;
 use co_watch::event::GitHubEvent;
 use co_watch::leftapprovals::LeftApprovalsDuty;
+use co_watch::mergelooks::{LooksAtMerges, MergeLooks};
 use co_watch::offers::{Judges, OfferNews};
 use co_watch::ownmerges::Reviewed;
 use co_watch::prs::Hears;
@@ -45,16 +48,15 @@ use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
 
 use super::Daemon;
+use super::copies::CopyUse;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
+use crate::cmd::self_merge::Tried;
 use crate::cmd::settings::head::HeadCheck;
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::proofs::Proofs;
 use crate::cmd::update::version::Trials;
 use crate::main_head::MainHead;
-
-/// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
-const PRESSED: &str = "pressed-mirrors";
 
 /// An act or a merge line as GitHub and the store tell of it, read anew for each look.
 pub struct LiveLooks {
@@ -137,6 +139,11 @@ impl LiveLooks {
         }
     }
 
+    /// What it asks.
+    pub fn github(&self) -> &Gh {
+        &self.github
+    }
+
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())
@@ -159,6 +166,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &*self.store,
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -176,9 +184,52 @@ impl Reviewed for LiveLooks {
 /// in the main checkout nor what the daemon read as it started gives one a merge.
 pub struct LiveLines {
     looks: LiveLooks,
+    /// Where the words of each judgement are kept for whoever asks; none for what judges for these.
+    kept: Option<MergeLooks<LiveLines>>,
+}
+
+impl LooksAtMerges for LiveLines {
+    fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
+        self.judging(pr, &LinesAhead::default(), |company, by| {
+            let found = &company.tried(&*self.looks.github, by, pr)?;
+            Ok(Tried { url: pr, found }.to_string())
+        })
+    }
 }
 
 impl LiveLines {
+    /// What `judge` finds of `pr` by the rules of the main branch's newest commit, with what was read `ahead`.
+    fn judging<T>(
+        &self,
+        pr: &PullRequestRef,
+        ahead: &LinesAhead,
+        judge: impl FnOnce(&mut Company<'_>, &Judging<'_, RoomLines<'_>, HeadCheck<'_>>) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        let env = Env::current();
+        let main = MainHead::of(&env, &self.looks.main);
+        let set = self.looks.settings();
+        let Newest { head, config, mains } = ahead.newest(&main, &set)?;
+        let mut company = Company {
+            config,
+            ..self.looks.company(&set)
+        };
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.looks.main,
+            home: &self.looks.home,
+            env: &env,
+            staff: &*self.looks.store,
+        };
+        let by = Judging {
+            lines: &RoomLines(&self.looks.room),
+            mains,
+            files: &files,
+            ahead: &ahead.requests,
+            own: self.brings(pr, &main, head)?,
+        };
+        judge(&mut company, &by)
+    }
+
     /// Whether the daemon itself linked `pr` as the request of a version, and brings the versions still, as `newest` of
     /// the main branch says.
     fn brings(&self, pr: &PullRequestRef, main: &MainHead<'_>, newest: &str) -> Result<bool, Refusal> {
@@ -200,36 +251,62 @@ impl MergeLines for RoomLines<'_> {
     }
 }
 
-impl LineJudges for LiveLines {
-    fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let env = Env::current();
-        let main = MainHead::of(&env, &self.looks.main);
-        let head = main.newest()?;
-        let set = self.looks.settings();
-        let config = main.gated_at(&head, &set.config)?;
-        let brings = self.brings(pr, &main, &head)?;
-        if !brings && !config.approvals.merge.by_itself().contains(&pr.repo) {
-            return Ok(Standing::ByHand);
+/// What the main branch says of merges at its newest commit.
+struct Newest {
+    head: String,
+    config: Config,
+    mains: Vec<MainRow>,
+}
+
+/// What [`LiveLines`] reads once for many lines.
+#[derive(Default)]
+pub struct LinesAhead {
+    newest: OnceCell<Newest>,
+    requests: Ahead,
+}
+
+impl LinesAhead {
+    fn newest(&self, main: &MainHead<'_>, set: &SettingsSet) -> Result<&Newest, Refusal> {
+        if let Some(newest) = self.newest.get() {
+            return Ok(newest);
         }
-        let mains = main.mains(&head)?;
-        let mut company = Company {
-            config: &config,
-            ..self.looks.company(&set)
+        let head = main.newest()?;
+        let newest = Newest {
+            config: main.gated_at(&head, &set.config)?,
+            mains: main.mains(&head)?,
+            head,
         };
-        let files = HeadCheck {
-            repository: &REPOSITORY,
-            checkout: &self.looks.main,
-            home: &self.looks.home,
-            env: &env,
-        };
-        let by = Judging {
-            lines: &RoomLines(&self.looks.room),
-            mains: &mains,
-            files: &files,
-            own: brings,
-        };
-        let found = company.by_itself(&*self.looks.github, &by, pr)?;
-        Ok(found.standing())
+        Ok(self.newest.get_or_init(|| newest))
+    }
+}
+
+impl LineJudges for LiveLines {
+    type Ahead = LinesAhead;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> LinesAhead {
+        let set = self.looks.settings();
+        LinesAhead {
+            newest: OnceCell::new(),
+            requests: self.looks.company(&set).ahead(&*self.looks.github, prs),
+        }
+    }
+
+    fn standing(&self, pr: &PullRequestRef, ahead: &LinesAhead) -> Result<Standing, Refusal> {
+        self.judging(pr, ahead, |company, by| {
+            if !by.own && !company.config.approvals.merge.by_itself().contains(&pr.repo) {
+                return Ok(Standing::ByHand);
+            }
+            let mut found = || {
+                let found = company.by_itself(&*self.looks.github, by, pr)?;
+                let words = Tried { url: pr, found: &found }.to_string();
+                Ok((found, words))
+            };
+            let found = match &self.kept {
+                Some(kept) => kept.keeps(pr, found)?,
+                None => found()?.0,
+            };
+            Ok(found.standing())
+        })
     }
 
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
@@ -356,10 +433,19 @@ impl Daemon {
             room: Arc::clone(room),
             staff,
             stages: self.stages.clone(),
-            mirrors: self.mirrors(PRESSED),
+            mirrors: self.mirrors(CopyUse::Presses),
             main: self.main.clone(),
             home: self.home.clone(),
         }
+    }
+
+    /// The last judgement of each request, for whoever asks what keeps it from merging by itself.
+    pub fn merge_looks(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> MergeLooks<LiveLines> {
+        let judge = LiveLines {
+            looks: self.looks(room, &self.github(), Arc::clone(staff) as _),
+            kept: None,
+        };
+        MergeLooks::of(judge, Arc::clone(room), Arc::clone(staff), Arc::new(SystemClock))
     }
 
     /// What merges complete merge lines by themselves, with what the routes `news` hear.
@@ -368,7 +454,7 @@ impl Daemon {
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         sending: Sending,
-        news: OfferNews,
+        (news, kept): (OfferNews, MergeLooks<LiveLines>),
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
@@ -377,6 +463,7 @@ impl Daemon {
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github, Arc::clone(staff) as _),
+                kept: Some(kept),
             },
             acting: CompanyDoers::installed(&github, &self.build, &self.settings, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,

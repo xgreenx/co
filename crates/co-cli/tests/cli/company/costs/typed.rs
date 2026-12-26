@@ -20,6 +20,8 @@ pub(super) struct Asks {
     pub(super) by: &'static str,
     /// What follows `co`, as in [`Typed::args`].
     pub(super) args: &'static str,
+    /// Its standard input.
+    pub(super) input: &'static str,
     /// The routes, in order.
     pub(super) routes: &'static [&'static str],
 }
@@ -38,7 +40,19 @@ const fn typed(by: &'static str, args: &'static str) -> Typed {
 }
 
 const fn asks(by: &'static str, args: &'static str, routes: &'static [&'static str]) -> Asks {
-    Asks { by, args, routes }
+    Asks {
+        by,
+        args,
+        input: "",
+        routes,
+    }
+}
+
+impl Asks {
+    /// The same, given `input`.
+    const fn given(self, input: &'static str) -> Asks {
+        Asks { input, ..self }
+    }
 }
 
 impl Typed {
@@ -82,6 +96,21 @@ const STAMPS_TWICE: Grows = grows(
     2,
     "breach: the time of each task's log is asked for twice in one command",
 );
+const ASKED_OF_GITHUB: Grows = grows(
+    What::Calls,
+    0,
+    "GitHub tells what the daemon does not keep of the request",
+);
+const GH_AND_GIT: Grows = grows(
+    What::Programs,
+    0,
+    "gh, for each call, and git, which tells what the clone holds",
+);
+const VERDICTS: Grows = grows(
+    What::Tallies,
+    0,
+    "the verdicts on the request named, or on those of the task named",
+);
 const NAME_AND_ADDRESS: Grows = grows(
     What::Programs,
     0,
@@ -96,6 +125,9 @@ const BUILDS: &str = r#"{"session_id":"claude-developer","hook_event_name":"PreT
 const FAILED: &str = r#"{"session_id":"claude-developer","hook_event_name":"PostToolUseFailure","tool_name":"Bash","cwd":"/tmp","transcript_path":"$TRANSCRIPT","tool_input":{"command":"ls"},"error":"Exit code 1\nno"}"#;
 const START: &str = r#"{"session_id":"claude-developer","hook_event_name":"SessionStart","source":"startup"}"#;
 const STOP: &str = r#"{"session_id":"claude-developer","hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"$TRANSCRIPT"}"#;
+
+/// What git gives its hook before a push of a new branch.
+const PUSHED: &str = "refs/heads/the-page $HEAD refs/heads/the-page 0000000000000000000000000000000000000000\n";
 
 /// The command lines counted, those that run most often first. They run in this order over one store.
 pub(super) const TYPED: &[Typed] = &[
@@ -119,33 +151,17 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "assign --name team-lead $TASK team-lead local_team-lead").may(&[NAMED]),
     typed("manager", "unassign $TASK team-lead").may(&[NAMED]),
     typed("manager", "assign --name team-lead $TASK team-lead local_team-lead").may(&[NAMED]),
-    typed("developer", "next").may(&[PLANS, STAMPS]),
+    typed("developer", "next").may(&[LOGS, STAMPS]),
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
     typed("developer", "order $TASK").may(&[NAMED]),
-    typed("developer", "task show $TASK").may(&[LOGS, STAMPS_TWICE]),
+    typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
-    typed("developer", "pr link $TASK $PR").may(&[PLANS, STAMPS_TWICE]),
+    typed("developer", "pr link $TASK $PR").may(&[NAMED]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
-    typed("developer", "take $TASK Bar")
-        .may(&[
-            PLANS,
-            grows(
-                What::Looks,
-                4,
-                "breach: the time of each task's log is asked for four times in one take",
-            ),
-        ])
-        .then(&[
-            PLANS,
-            grows(
-                What::Looks,
-                3,
-                "breach: the time of each task's log is asked for three times before the take is refused",
-            ),
-        ]),
+    typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     typed(
         "developer",
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
@@ -169,7 +185,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
     typed("developer", "recall what is a page")
-        .may(&[grows(What::Files, 6, "each file of each task is searched"), STAMPS]),
+        .may(&[grows(What::Files, 5, "each file of each task is searched"), STAMPS]),
     typed("developer", "tell $TASK --body-file -")
         .given("hello")
         .may(&[NAMED]),
@@ -203,7 +219,41 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
+    typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
+        LOGS,
+        grows(
+            What::Looks,
+            5,
+            "breach: the time of each task's log is asked for five times in one verdict",
+        ),
+        VERDICTS,
+        ASKED_OF_GITHUB,
+        GH_AND_GIT,
+    ]),
+    typed("developer", "names push public").given(PUSHED).may(&[grows(
+        What::Programs,
+        0,
+        "git tells the commits that go out and their texts",
+    )]),
+    typed("developer", "commands"),
+    typed("developer", "settings acts ."),
+    typed("developer", "github"),
+    typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
+    typed(
+        "developer",
+        "leave --why w --done d --left l --tried t --known k --changes none --no-clone T-0003/Bar 'Which docs?'",
+    )
+    .may(&[PLANS])
+    .then(&[NAMED]),
+    typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
+    typed("manager", "task merges $TASK off").may(&[NAMED]),
+    typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),
 ];
+
+/// What git asks its credential helper before a push.
+const LOGIN: &str = "protocol=https\nhost=github.com\npath=ada/company.git\n";
 
 /// The commands that the daemon answers: each asks once by each of its routes and reads nothing itself.
 pub(super) const ASKS: &[Asks] = &[
@@ -211,6 +261,18 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "msg unread", &["msg.inbox"]),
     asks("developer", "msg list word", &["msg.find"]),
     asks("developer", "msg prompt", &["msg.prompt"]),
+    asks("developer", "msg taken M-0001", &["msg.taken"]),
+    asks(
+        "developer",
+        "msg send local_manager --notice --body-file -",
+        &["msg.send"],
+    ),
+    asks(
+        "developer",
+        "msg send local_manager --re M-0001 --body-file -",
+        &["queue.resolve"],
+    ),
+    asks("developer", "take", &["queue.open", "rows.free"]),
     asks("developer", "task list", &["store.board"]),
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
@@ -228,20 +290,49 @@ pub(super) const ASKS: &[Asks] = &[
     ),
     asks("manager", "page list", &["sign_in.list"]),
     asks("developer", "docker done $TASK", &["docker.done"]),
+    asks("developer", "aws session test", &["aws.session"]),
+    asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
+    asks("developer", "pr state $PR", &["pr.state", "calls.read"]),
+    asks("developer", "prs --json", &["prs.read"]).given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
+    asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "self-merge try $PR",
+        &["self_merge.look", "self_merge.standing"],
+    ),
+    asks("developer", "word show W-0001", &["word.show"]),
+    asks("developer", "answer Q-0001 yes", &["question.answer"]),
+    asks("developer", "docker extend $TASK", &["docker.extend"]),
+    asks("developer", "docker hold --because b $TASK", &["docker.look"]),
+    asks("manager", "page add K7P4-Q2MX", &["sign_in.enroll"]),
+    asks("manager", "page close", &["sign_in.close"]),
+    asks("manager", "page reopen", &["sign_in.reopen"]),
+    asks("manager", "page take-new", &["sign_in.take_new"]),
+    asks("manager", "page take-off 1", &["sign_in.take_off"]),
+    asks("developer", "msg wait", &["msg.wait"]),
+    asks(
+        "developer",
+        "msg park --until M-0002 --reason r M-0001",
+        &["queue.resolve"],
+    ),
+    asks("developer", "msg move M-0001", &["msg.move"]),
+    asks("manager", "msg gate on", &["queue.gate"]),
+    asks("developer", "wait add --recommend r look", &["wait.add"]),
+    asks("developer", "wait done 1", &["wait.done"]),
+    asks("developer", "wait edit --what look 1", &["wait.edit"]),
 ];
 
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
-/// tables for its main, so what they need is there in one checkout and not in another.
+/// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
+/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
-    "answer",
     "callers keep",
     "callers of",
     "callers traces",
     "cargo",
     "claude",
-    "commands",
     "costs",
     "daemon",
     "decision add",
@@ -252,48 +343,29 @@ pub(super) const UNMEASURED: &[&str] = &[
     "decision sort",
     "decision work",
     "disk",
-    "docker extend",
-    "docker hold",
     "forge",
     "gh-app gh",
-    "gh-app git-credential",
     "git",
-    "github",
     "handover",
     "harness run",
     "hook triggers",
-    "leave",
     "lock",
     "memory learned",
     "memory look",
     "memory propose",
     "memory read",
-    "msg gate",
     "msg hand",
-    "msg move",
-    "msg park",
     "msg ring",
-    "msg wait",
-    "names push",
     "needs",
     "note end",
     "note recheck",
-    "page add",
-    "page close",
     "page door",
     "page live",
-    "page reopen",
     "page secret",
-    "page take-new",
-    "page take-off",
     "playwright",
-    "pr diff",
     "pr halves",
     "pr join",
     "pr merge",
-    "pr state",
-    "pr take",
-    "prs",
     "publish",
     "resolve",
     "roles brief",
@@ -316,8 +388,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
-    "self-merge try",
-    "settings acts",
     "settings check",
     "settings lay",
     "settings web",
@@ -330,21 +400,13 @@ pub(super) const UNMEASURED: &[&str] = &[
     "staff hold",
     "staff let",
     "staff lift",
-    "staff quiet",
     "step",
     "task copy",
-    "task keep-back",
-    "task merges",
     "task new",
     "timeout",
     "update duties",
     "update fetch",
     "update try",
-    "verdict",
     "version",
-    "wait add",
-    "wait done",
-    "wait edit",
     "webhook",
-    "word show",
 ];

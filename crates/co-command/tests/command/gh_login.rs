@@ -4,8 +4,10 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::env;
 use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
@@ -947,4 +949,104 @@ fn without_an_app_every_write_runs_on_the_login_gh_holds() {
         assert_eq!(token(&env), None, "{args:?}");
     }
     assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
+}
+
+/// gh ends at a `hosts.yml` that it cannot open, whatever token it has. Break: leave it the owner's folder of settings,
+/// or ask it for the folder's repository on a login that is closed.
+#[test]
+fn a_closed_login_stops_no_write_of_the_app() {
+    let folder = GhFolder::new(None);
+    let home = tempfile::tempdir().expect("a home");
+    let (login, given) = (
+        home.path().join(".config/gh/hosts.yml"),
+        home.path().display().to_string(),
+    );
+    fs::create_dir_all(home.path().join(".config/gh")).expect("a folder");
+    fs::write(&login, "github.com:\n").expect("a login");
+    folder.dir.path().init("main");
+    let remote = ["remote", "add", "origin", "https://github.com/o/r.git"];
+    folder.dir.path().run(&remote);
+    let path = env::var("PATH").expect("a PATH");
+    let given = [("HOME", given.as_str()), ("PATH", path.as_str())];
+    let args = ["pr", "comment", "9", "--body", "b"];
+    let settings = |env: &Env| env.0.get(OsStr::new("GH_CONFIG_DIR")).cloned();
+
+    let why = folder
+        .env(&args, &given, &App::default())
+        .expect_err("gh names no repository");
+    assert!(why.to_string().contains("no git remotes found"), "{why}");
+    let named = [&args[..], &["-R", "o/r"]].concat();
+    let open = folder.env(&named, &given, &App::default()).expect("an environment");
+    assert_eq!(settings(&open), None);
+
+    fs::set_permissions(&login, Permissions::from_mode(0o000)).expect("it closes");
+    let closed = folder.env(&args, &given, &App::default()).expect("an environment");
+    assert_eq!(settings(&closed), Some("/var/empty".into()));
+    assert_eq!(token(&closed), Some(OsStr::new("app-token-for-o/r")));
+}
+
+/// Break: leave a read that the daemon doesn't run without any login, or give it the App's while the owner's is open.
+#[test]
+fn a_closed_login_leaves_a_read_the_app_s() {
+    let folder = GhFolder::new(Some("o/r"));
+    let home = tempfile::tempdir().expect("a home");
+    let login = home.path().join(".config/gh/hosts.yml");
+    fs::create_dir_all(home.path().join(".config/gh")).expect("a folder");
+    fs::write(&login, "github.com:\n").expect("a login");
+    let name = home.path().display().to_string();
+    let calls: [(&[&str], &str); 4] = [
+        (&["release", "download", "v1", "-R", "o/r"], "reads-o"),
+        (&["repo", "clone", "o/r", "folder"], "reads-o"),
+        (&["search", "prs", "--owner", "ada", "oven"], "reads-ada"),
+        (&["search", "code", "--owner=ada,o", "oven"], "reads-ada"),
+    ];
+    for mode in [0o600, 0o000] {
+        fs::set_permissions(&login, Permissions::from_mode(mode)).expect("the mode");
+        for (args, reads) in calls {
+            let env = folder.env(args, &[("HOME", &name)], &App::default());
+            let env = env.unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            let given = (mode == 0).then_some(OsStr::new(reads));
+            assert_eq!(token(&env), given, "{mode:o} {args:?}");
+        }
+    }
+}
+
+/// gh reads the branch's settings before its name. Breaks: hand on the name alone; or a name that gh takes for a number,
+/// or that the daemon refuses.
+#[test]
+fn a_branch_names_its_pull_request_as_gh_has_it() {
+    let folder = GhFolder::new(None);
+    let at = folder.dir.path();
+    at.init("main");
+    at.run(&["remote", "add", "origin", "https://github.com/o/r.git"]);
+    let path = env::var("PATH").expect("a PATH");
+    let env = Env([(OsString::from("PATH"), OsString::from(path))].into());
+    let (real, cwd) = (folder.gh.display().to_string(), at.display().to_string());
+    let shim = Shim {
+        real: &real,
+        env: &env,
+        cwd: &cwd,
+        public: None,
+        acts: &Acts::read(Path::new("no folder"), true),
+    };
+    for (merges, word) in [
+        (None, Some("main")),
+        (Some("refs/heads/main"), Some("main")),
+        (Some("refs/pull/9/head"), Some("9")),
+        (Some("refs/heads/another"), None),
+    ] {
+        if let Some(merges) = merges {
+            at.run(&["config", "branch.main.merge", merges]);
+        }
+        let args = ["pr", "view"].map(str::to_owned);
+        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        let last = read.as_ref().ok().and_then(|read| read.args().pop());
+        assert_eq!(last.as_deref(), word, "{merges:?}: {read:?}");
+    }
+    for branch in ["1234", "fix/#12"] {
+        at.run(&["checkout", "--quiet", "-b", branch]);
+        let args = ["pr", "view"].map(str::to_owned);
+        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        assert!(read.is_err(), "{branch}: {read:?}");
+    }
 }

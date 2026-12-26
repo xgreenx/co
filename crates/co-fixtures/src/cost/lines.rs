@@ -19,6 +19,12 @@ const STAMP: Grows = Grows {
     why: "a look at the store asks for the time of each task's log",
 };
 
+const TALLY: Grows = Grows {
+    what: What::Tallies,
+    each: 1,
+    why: "the verdicts on each request are gone through once",
+};
+
 /// What each measured piece may ask for.
 const LINES: &[Line] = &[
     Line {
@@ -31,8 +37,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Looks,
-                each: 12,
-                why: "breach: nine duties ask for the time of each task's log, three of them twice",
+                each: 8,
+                why: "eight duties ask for the time of each task's log once each",
             },
         ],
         again: &[],
@@ -60,6 +66,7 @@ const LINES: &[Line] = &[
                 each: 1,
                 why: "the ends of each request, all in one call",
             },
+            TALLY,
         ],
         again: &[],
     },
@@ -67,16 +74,13 @@ const LINES: &[Line] = &[
         of: "authorless",
         first: &[
             LOG,
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn that tells anything looks at each task's log twice",
-            },
+            STAMP,
             Grows {
                 what: What::Asked,
                 each: 3,
                 why: "the merge state, the checks and the ends of each request, each kind in one call",
             },
+            TALLY,
         ],
         again: &[],
     },
@@ -112,6 +116,11 @@ const LINES: &[Line] = &[
                 each: 3,
                 why: "the checks, the merge state and the activity of each open request, each kind in one call",
             },
+            Grows {
+                what: What::Tallies,
+                each: 2,
+                why: "whose turn each request is, and what counts at the head that GitHub names",
+            },
         ],
         again: &[
             STAMP,
@@ -122,8 +131,8 @@ const LINES: &[Line] = &[
             },
             Grows {
                 what: What::Asked,
-                each: 1,
-                why: "breach: the checks of every open request are asked for again, not only of the event's",
+                each: 0,
+                why: "only the checks and merge state of the event's request",
             },
         ],
     },
@@ -137,6 +146,7 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "the head and the ends of each approved request, each kind in one call",
             },
+            TALLY,
         ],
         again: &[
             Grows {
@@ -149,6 +159,7 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "the head and the base of each approved request",
             },
+            TALLY,
         ],
     },
     Line {
@@ -173,6 +184,11 @@ const LINES: &[Line] = &[
                 each: 3,
                 why: "the head, the ends and the files of each request, each kind in one call",
             },
+            Grows {
+                what: What::Tallies,
+                each: 2,
+                why: "the verdicts at each head, and what each reviewer has still to read",
+            },
         ],
         again: &[],
     },
@@ -196,17 +212,9 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "a start reads each task's log and plan once",
             },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
+            STAMP,
         ],
-        again: &[Grows {
-            what: What::Looks,
-            each: 2,
-            why: "breach: a turn asks twice for the time of each task's log",
-        }],
+        again: &[STAMP],
     },
     Line {
         of: "runs-over",
@@ -216,17 +224,9 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "a start reads each task's log and plan once",
             },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
+            STAMP,
         ],
-        again: &[Grows {
-            what: What::Looks,
-            each: 2,
-            why: "breach: a turn asks twice for the time of each task's log",
-        }],
+        again: &[STAMP],
     },
     Line {
         of: "still-needed",
@@ -248,13 +248,9 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "a start reads each task's log and plan once",
             },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
+            STAMP,
         ],
-        again: &[STAMP],
+        again: &[],
     },
     Line {
         of: "rowfree",
@@ -264,17 +260,9 @@ const LINES: &[Line] = &[
                 each: 2,
                 why: "a start reads each task's log and plan once",
             },
-            Grows {
-                what: What::Looks,
-                each: 2,
-                why: "breach: a turn asks twice for the time of each task's log",
-            },
+            STAMP,
         ],
-        again: &[Grows {
-            what: What::Looks,
-            each: 2,
-            why: "breach: a turn asks twice for the time of each task's log",
-        }],
+        again: &[STAMP],
     },
     Line {
         of: "gripes",
@@ -357,6 +345,28 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "selfmerge",
+        first: &[
+            Grows {
+                what: What::Calls,
+                each: 3,
+                why: "breach: the files of each request, its reviews and who touched it are asked for one by one",
+            },
+            Grows {
+                what: What::Asked,
+                each: 5,
+                why: "the same, and the checks of 25 requests and the state of 5, each in one call",
+            },
+            Grows {
+                what: What::Looks,
+                each: 4,
+                why: "breach: each judgement asks four times for the time of each task's log",
+            },
+            TALLY,
+        ],
+        again: &[],
+    },
+    Line {
         of: "offers",
         first: &[
             LOG,
@@ -404,10 +414,6 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("old-rehearsals", "it lists the folder of the rehearsals"),
     ("power", "it asks the machine for its battery"),
     ("safeguards", "it reads transcripts"),
-    (
-        "selfmerge",
-        "what judges a merge asks GitHub, and the tests would count a double of it",
-    ),
     (
         "slow-builds",
         "it reads the staff's log and one file, however many tasks there are",

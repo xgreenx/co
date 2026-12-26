@@ -46,6 +46,8 @@ struct Rules {
     against: Option<Refusal>,
     says: BTreeMap<String, Result<Standing, Refusal>>,
     asked: Vec<String>,
+    /// Of how many requests each judgement was told ahead.
+    ahead: Vec<usize>,
     /// What happens while the judgement of that number is made, the first being 1.
     meanwhile: Option<(usize, Box<dyn FnOnce() + Send>)>,
 }
@@ -60,8 +62,15 @@ impl Judge {
 }
 
 impl Judges for Judge {
-    fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
+    type Ahead = Vec<PullRequestRef>;
+
+    fn ahead(&self, prs: &[PullRequestRef]) -> Vec<PullRequestRef> {
+        prs.to_vec()
+    }
+
+    fn standing(&self, pr: &PullRequestRef, ahead: &Vec<PullRequestRef>) -> Result<Standing, Refusal> {
         let mut rules = self.rules();
+        rules.ahead.push(ahead.len());
         rules.asked.push(pr.to_string());
         let answer = rules.says[&pr.to_string()].clone();
         let asked = rules.asked.len();
@@ -1015,4 +1024,31 @@ fn a_line_that_cannot_be_judged_is_tried_three_times_and_then_told() {
     );
     desk.passes(300);
     assert_eq!(desk.judged(), 4);
+}
+
+/// Breaks: read each line of a turn by itself; look a second time by what was read ahead, or go on by it after a merge; or
+/// judge a line again though nothing tells of it.
+#[test]
+fn the_lines_of_a_turn_are_read_ahead_until_one_merges() {
+    let second = format!("M-{}", 900_000 + 2);
+    let mut desk = Desk::open();
+    desk.asks(&second, SECOND, LATER);
+    desk.says(URL, Ok(Standing::Waits));
+    desk.passes(0);
+    let read = |desk: &Desk| {
+        let rules = desk.judge.rules();
+        let judged = rules.asked.iter().cloned().zip(rules.ahead.iter().copied());
+        judged.collect::<Vec<(String, usize)>>()
+    };
+    let first = [(URL, 2), (SECOND, 2), (SECOND, 0)].map(|(url, ahead)| (url.to_owned(), ahead));
+    assert_eq!(read(&desk), first);
+    desk.passes(1);
+    assert_eq!(read(&desk), first, "nothing tells of the one that is left");
+
+    let mut desk = Desk::open();
+    desk.asks(&second, SECOND, LATER);
+    desk.says(SECOND, Ok(Standing::Waits));
+    desk.passes(0);
+    let after = [(URL, 2), (URL, 0), (SECOND, 0)].map(|(url, ahead)| (url.to_owned(), ahead));
+    assert_eq!(read(&desk), after, "the merge changed what was read");
 }

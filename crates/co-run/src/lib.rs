@@ -12,6 +12,7 @@
 
 mod away;
 mod builds;
+mod cache;
 mod copies;
 mod entry;
 mod lanes;
@@ -28,6 +29,7 @@ mod turn;
 
 pub use away::{Away, GITHUB, Goes, JOB, Job, Leaves, Machine, Parcel, Reach, Relayed, Search, Sends, Stays};
 pub use builds::PastBuilds;
+pub use cache::{CachePort, Listener, SlowServer};
 pub use copies::{Copies, CopyError};
 pub use entry::{End, Entry, Out, Shut, State, What};
 pub use lanes::{Ci, CommandLine, Front, Lane, Lanes, NamedTests, Places, ProgramRun};
@@ -35,6 +37,6 @@ pub use lent::{LentError, LentRepo};
 pub use parts::Parts;
 pub use quiet::Quiet;
 pub use room::RoomError;
-pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing};
+pub use runs::{GRACE, Over, Place, Runs, RunsError, Seen, Standing, USUAL_BACK};
 pub use tree::{Files, TreeError};
 pub use turn::{Follow, Starts, Stop, Turn, TurnError};

@@ -26,6 +26,7 @@ use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
 use co_watch::followmain::{MainBell, MainNews};
 use co_watch::hook::GitHubSettlements;
+use co_watch::mergelooks::MergeLooks;
 use co_watch::offers::OfferNews;
 use co_watch::placeline::PlaceLine;
 use co_watch::program::{Built, Program};
@@ -34,15 +35,14 @@ use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
+use super::copies::CopyUse;
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
+use super::pressing::LiveLines;
 use super::{BUILD, Daemon};
 use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
-
-/// The folder of the copy that tells what this program holds, in the daemon's state.
-const PROGRAMS: &str = "program-mirrors";
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
@@ -109,6 +109,8 @@ pub struct Common<'d> {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What keeps each request from merging by itself, as it was judged last.
+    pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
     pub calls: CallNews,
     /// Their open seats, by which an ask by hand is refused.
@@ -135,6 +137,7 @@ impl<'d> Common<'d> {
             &daemon.main,
             daemon.folder(),
             &daemon.home.state_dir(&daemon.id),
+            &daemon.home.members_dir(&daemon.id),
         );
         let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
@@ -190,13 +193,14 @@ impl<'d> Common<'d> {
             board: board.clone(),
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
+                Arc::clone(&room),
             )?),
             clock: clock.clone(),
         };
         let built = Provenance::here()
             .commit()
             .map(|commit| -> Result<Arc<dyn Program>, Refusal> {
-                let copies = daemon.mirrors(PROGRAMS);
+                let copies = daemon.mirrors(CopyUse::Programs);
                 Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
             });
         Ok(Common {
@@ -222,6 +226,7 @@ impl<'d> Common<'d> {
             main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
+            merge_looks: daemon.merge_looks(&room, &staff),
             calls: CallNews::of(Arc::clone(&room)),
             board,
             crowd: Arc::new(crowd),

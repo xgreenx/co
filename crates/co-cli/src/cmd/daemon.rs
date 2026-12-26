@@ -3,8 +3,11 @@
 pub mod calls;
 pub mod closedplaces;
 pub mod common;
+pub mod copies;
 pub mod deciding;
 pub mod duties;
+pub mod early;
+pub mod free;
 pub mod fresh;
 pub mod gaps;
 mod givesback;
@@ -13,7 +16,7 @@ pub mod installed;
 pub mod locked;
 pub mod managers;
 pub mod moving;
-mod needing;
+pub mod needing;
 pub mod news;
 pub mod now;
 mod open_files;
@@ -22,9 +25,11 @@ pub mod parts;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
+pub mod reads;
 pub mod rests;
 pub mod routes;
 pub mod serves;
+pub mod sessions;
 pub mod spent;
 pub mod staffed;
 pub mod states;
@@ -49,7 +54,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
+use co_command::aws::Sessions;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
+use co_command::reads::OwnersGh;
 use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
@@ -75,7 +82,7 @@ use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::called;
-use co_store::publish::{LOG, Spawn};
+use co_store::publish::{Logs, Spawn};
 use co_store::roster::Session;
 use co_store::settings::Settings;
 use co_store::store::{ReadStore, Store, Writers};
@@ -88,6 +95,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::mergelooks::HearsComplete;
 use co_watch::moves::{Moves, Sources};
 use co_watch::ownlogin::Refused;
 use co_watch::resolved::Resolved;
@@ -106,6 +114,7 @@ use super::slack::shelf::{ShelfSources, TellsShelf};
 use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use calls::{Calls, Refusals};
 use common::Common;
+use copies::{CopyUse, StateCopies};
 use duties::Starting;
 use hearing::StoreHearing;
 use installed::Installed;
@@ -113,7 +122,9 @@ use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
 use pressing::{LiveStages, Tended};
+use reads::OwnersReads;
 use serves::{Rehearsal, Serves};
+use sessions::AwsSessions;
 use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
@@ -126,10 +137,6 @@ use crate::{Checked, Command as CliCommand, Context};
 const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";
-/// The folder of the repositories' copies in the daemon's state.
-pub const MIRRORS: &str = "mirrors";
-/// The folder of the copies in which commits are compared, in the daemon's state: nothing else fetches into them.
-const COMPARED: &str = "compared";
 /// The file of GitHub's news that is taken and not told, in the daemon's state.
 const UNTOLD: &str = "github-untold.json";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
@@ -483,18 +490,18 @@ impl Daemon {
         let store = Arc::new(if serves == Serves::Company {
             let program =
                 env::current_exe().map_err(|e| Refusal::new(format!("co daemon: this binary's path: {e}")))?;
-            store.publishing(Spawn::new(program, home.state_dir(&id).join(LOG)))
+            store.publishing(Spawn::new(program, Logs::of(&home, &id).daemon))
         } else {
             store
         });
         let state = home.state_dir(&id);
         let copies = Copies::of(Mirrors {
-            folder: state.join(COMPARED),
+            folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
         });
         let known = Known::new(state).compared_by(Arc::new(copies));
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let (refused, asked) = (Refused::default(), Counts::default());
+        let (refused, asked) = (Refused::logged(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
@@ -529,6 +536,9 @@ impl Daemon {
         }
         System::tell_ended(Used::ended);
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        for unmoved in self.copies().take_over() {
+            tracing::warn!(%unmoved, "co daemon: a folder of copies stays where it is");
+        }
         let room = Arc::new(Room::opening());
         let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.store.reading())).calling(called.clone()));
@@ -553,7 +563,7 @@ impl Daemon {
         let slack = chat
             .map(|tasks| self.slack_door(common.slack_sources(), common.released(), tasks))
             .transpose()?;
-        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock))?;
+        let sends = self.sends(&common.room, &common.staff, Arc::clone(&common.clock));
         let calls = self.calls_door(Arc::clone(&common.identify), sends)?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -685,15 +695,16 @@ impl Daemon {
 
     /// The `watch.github` route: GitHub's events the webhook listener hands on, told as the watcher's notices in
     /// `room` after a read of the GitHub of `checks`, and each linked PR's merge, close or
-    /// reopening recorded in its tasks.
+    /// reopening recorded in its tasks. `complete` hears of each request whose reviews are all in.
     /// It reads the tasks and the roster through `staff`, the copy every other route reads.
     fn notices(
         &self,
         room: &Arc<Room>,
         staff: Arc<KeptStaff>,
         checks: Arc<HeadChecks<Gh>>,
-        clock: Arc<SystemClock>,
+        complete: Arc<dyn HearsComplete>,
     ) -> Result<Notices, Refusal> {
+        let clock = Arc::new(SystemClock);
         let reach = Arc::new(Wakeable {
             processes: Arc::new(Machine::of(self.home.clone(), Arc::clone(&staff), clock.clone())),
             ringer: RingState::file(&self.home),
@@ -727,6 +738,7 @@ impl Daemon {
                 notices: notify.clone(),
                 settles: notify,
                 records,
+                complete,
                 untold: self.home.state_dir(&self.id).join(UNTOLD),
             },
             unlinked,
@@ -765,7 +777,7 @@ impl Daemon {
         let Some((rows, config)) = self.parts.issues.clone() else {
             return Ok(None);
         };
-        let sends = Arc::new(self.sends(room, staff, clock.clone())?);
+        let sends = Arc::new(self.sends(room, staff, clock.clone()));
         let reader = ReportReader {
             runner: Arc::new(System::default()),
             program: self.home.claude(),
@@ -794,7 +806,7 @@ impl Daemon {
             home: self.home.clone(),
             file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
             store: Arc::clone(self.store.reading()),
-            sends: self.sends(room, staff, clock.clone())?,
+            sends: self.sends(room, staff, clock.clone()),
             secrets: Arc::new(self.settings.clone()),
             clock,
         };
@@ -804,18 +816,13 @@ impl Daemon {
     }
 
     /// The watcher's own messages to an address, logged in `room` and resolved by `staff`, the copy every route reads.
-    fn sends(
-        &self,
-        room: &Arc<Room>,
-        staff: &Arc<KeptStaff>,
-        clock: Arc<SystemClock>,
-    ) -> Result<WatcherSends, Refusal> {
-        Ok(WatcherSends {
+    fn sends(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>, clock: Arc<SystemClock>) -> WatcherSends {
+        WatcherSends {
             room: Arc::clone(room),
             staff: Arc::<KeptStaff>::clone(staff),
             clock,
             settings: self.settings.clone(),
-        })
+        }
     }
 
     /// The standing members with their state, their unread messages counted in `room`.
@@ -866,6 +873,7 @@ impl Daemon {
     pub fn resolved(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> Resolved<LiveOffers> {
         Resolved {
             store: Arc::clone(self.store.reading()),
+            staff: Arc::clone(kept),
             room: Arc::clone(room),
             offers: self.offers(room, kept),
         }
@@ -890,11 +898,15 @@ impl Daemon {
         }
     }
 
-    /// The copies of the repositories in which git tries merges, in the folder `name` of the daemon's state, signed in as
-    /// the App where it is installed.
-    pub fn mirrors(&self, name: &str) -> Mirrors {
+    /// The folders of the copies in the daemon's state.
+    fn copies(&self) -> StateCopies {
+        StateCopies::of(self.home.state_dir(&self.id))
+    }
+
+    /// The copies of the repositories for `used`, signed in as the App where it is installed.
+    pub fn mirrors(&self, used: CopyUse) -> Mirrors {
         Mirrors {
-            folder: self.home.state_dir(&self.id).join(name),
+            folder: self.copies().at(used),
             source: self.serves.source(self.build.fetches_as()),
         }
     }
@@ -916,6 +928,29 @@ impl Daemon {
         Tokens {
             mint: self.serves.app(&self.build),
             build: self.build.clone(),
+            installed: Installed { identify },
+        }
+    }
+
+    /// What hands out sessions of the company's AWS accounts, to the members that `identify` names; over a copy of the
+    /// store it signs in nowhere.
+    pub fn aws_sessions(&self, identify: Arc<dyn Identify>) -> AwsSessions<System, SystemClock> {
+        AwsSessions {
+            sessions: (self.serves == Serves::Company).then(|| Sessions::of(System::default(), SystemClock)),
+            main: self.main.clone(),
+            env: Env::current(),
+            installed: Installed { identify },
+        }
+    }
+
+    /// What reads on the owner's login for the members that `identify` names; over a copy of the store it reads nothing.
+    pub fn owners_reads(&self, identify: Arc<dyn Identify>, lead: WatcherSends) -> OwnersReads<System, SystemClock> {
+        let gh = Env::current().real_tool("gh", &self.main);
+        let gh = OwnersGh::of(System::default(), SystemClock, gh, self.home.path().to_owned());
+        OwnersReads {
+            lead: Arc::new(lead),
+            gh: (self.serves == Serves::Company).then_some(gh),
+            build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
     }

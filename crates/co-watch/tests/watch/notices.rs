@@ -13,7 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route as _, Serves as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
     Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal, Repo,
-    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict,
+    Routing, RunError, RunRef, Sha, StaffLimits, TakeSaid, Taken, Unassigned, Verdict, Whole as _,
 };
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Batch, FakeGitHub, app, ci_at};
@@ -45,6 +45,7 @@ use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
     Reviews, RoomNotices, Settles, TaskSettles, Unlinked, WorkerReads,
 };
+use co_watch::mergelooks::HearsComplete;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
@@ -320,6 +321,18 @@ pub(crate) struct Worker {
     panicking: Arc<AtomicUsize>,
     unread: Arc<AtomicUsize>,
     recorded: Receiver<Recorded>,
+    /// Each request it heard complete.
+    pub(crate) complete: Receiver<PullRequestRef>,
+}
+
+/// Sends on each request whose reviews are all in.
+struct Completed(Mutex<Sender<PullRequestRef>>);
+
+impl HearsComplete for Completed {
+    fn complete(&self, pr: &PullRequestRef) {
+        // A test that looks for none has dropped its end.
+        self.0.lock().whole().send(pr.clone()).ok();
+    }
 }
 
 impl Worker {
@@ -339,6 +352,7 @@ impl Worker {
             panicking: Arc::clone(&panicking),
             unread: Arc::clone(&unread),
         });
+        let (completed, complete) = mpsc::channel();
         let (sent, recorded) = mpsc::channel();
         let records = Arc::new(Recording {
             store: Arc::clone(&on.store),
@@ -349,7 +363,7 @@ impl Worker {
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
                 task,
-                owners: vec![OWNER_LOGIN.to_owned()],
+                owners: vec![OWNER_LOGIN.to_owned(), "elsewhere".to_owned()],
             }),
             reports: Some(Reports {
                 rows: vec![issue_watch()],
@@ -387,6 +401,7 @@ impl Worker {
                 notices: notify,
                 settles,
                 records,
+                complete: Arc::new(Completed(Mutex::new(completed))),
                 untold: on.home.path().with_file_name("news.json"),
             },
             unlinked,
@@ -400,6 +415,7 @@ impl Worker {
             panicking,
             unread,
             recorded,
+            complete,
         }
     }
 
@@ -575,6 +591,7 @@ struct Watched {
     panicking: Arc<AtomicUsize>,
     unread: Arc<AtomicUsize>,
     recorded: Receiver<Recorded>,
+    complete: Receiver<PullRequestRef>,
 }
 
 /// A store and the task in it that is staffed.
@@ -715,6 +732,7 @@ impl Watched {
             panicking: worker.panicking,
             unread: worker.unread,
             recorded: worker.recorded,
+            complete: worker.complete,
         }
     }
 
@@ -1484,6 +1502,9 @@ fn a_push_to_a_head_that_runs_no_check_tells_each_reviewer_it_left_behind_once()
 
         watched.event(Kind::PullRequest, Some(9));
         if restarted {
+            // Told of once the worker is done with the push.
+            watched.event(Kind::PullRequestReview, Some(9));
+            assert_eq!(watched.next(), watched.reviewed());
             let again = watched.again();
             assert_eq!(again.next(), watched.past("local_architect"));
             assert_eq!(again.next(), watched.past("local_peer"));
@@ -3330,7 +3351,7 @@ fn complete(watched: &Watched) -> Heard {
 }
 
 /// Breaks: say nothing at an approve, and the author waits though the checks passed before; let the last approve ride;
-/// tell each approve anew.
+/// tell each approve anew; or judge the merge of a request that still lacks a review.
 #[test]
 fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in() {
     let watched = Watched::with(passed_ci(false), false, |folder, task| {
@@ -3341,6 +3362,7 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
     decided(&watched.folder, &watched.task, LEAD, Decision::Approve);
     watched.approve();
     assert_eq!(watched.next(), complete(&watched));
+    assert_eq!(watched.complete.try_iter().collect::<Vec<_>>(), [pull(URL)]);
 
     watched.approve();
     watched.event(Kind::CheckSuite, Some(9));
@@ -4625,4 +4647,34 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         ),
         "both of a task that asks the owner, each the company's by its files"
     );
+}
+
+/// A pull request of another account than PR 9's.
+const ELSEWHERE: &str = "https://github.com/elsewhere/shop/pull/12";
+
+/// Break: hear of no merge that came before the start while one account's limit is used up.
+#[test]
+fn a_merge_before_the_start_is_heard_though_another_account_is_paused() {
+    let github = FakeGitHub {
+        paused: ["elsewhere".to_owned()].into(),
+        ..merged().answering_at_start()
+    };
+    let watched = Watched::with(github, false, |folder, task| folder.link(&task.id, ELSEWHERE));
+
+    assert_eq!(watched.next(), watched.merged());
+}
+
+/// Break: tell nobody of a requested review while the account of another one has its limit used up.
+#[test]
+fn a_requested_review_is_told_though_another_account_is_paused() {
+    let mut github = finding([12], heads([(pr(12), asking()), (ELSEWHERE.to_owned(), asking())]));
+    let elsewhere = SearchHit {
+        url: ELSEWHERE.to_owned(),
+        ..hit(12)
+    };
+    github.found.values_mut().for_each(|hits| hits.push(elsewhere.clone()));
+    github.paused.insert("elsewhere".to_owned());
+    let watched = Watched::reviewing(github);
+
+    assert_eq!(watched.next(), watched.requested(HEAD));
 }

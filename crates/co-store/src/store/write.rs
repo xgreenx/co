@@ -366,6 +366,10 @@ impl<'s> Write<'s> {
             let Some(now) = store.disk(path)? else {
                 continue;
             };
+            // The file at which the write failed may take no change now either, and would keep the others from theirs.
+            if old.as_ref() == Some(&now) {
+                continue;
+            }
             let wrote = after
                 .iter()
                 .find(|(p, _)| p == path)

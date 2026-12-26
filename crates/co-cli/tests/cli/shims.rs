@@ -5,8 +5,10 @@
 use co_cli::cmd::env_file::EnvFile;
 use co_cli::cmd::shims::OPENS;
 use co_command::git::GitSettings;
+use co_command::reads::{Answered, ReadRoute, Shown};
 use co_command::shim::{MOST_NESTED, NESTED};
 use co_core::company::CHECKOUT;
+use co_core::daemon::{Request, Route as _};
 use co_core::{Build, Home, Pid as ProcessId, Proc};
 use co_fixtures::Program;
 use co_fixtures::github::Repo as _;
@@ -20,7 +22,9 @@ use std::io::{BufRead as _, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::ran::short_home;
 use crate::settings::settings;
+use crate::stand_in::{Answer, StandIn};
 
 const ENV_FILE: &str = EnvFile::VAR;
 
@@ -370,6 +374,49 @@ fn a_comment_s_bare_number_is_named_on_standard_error() -> Result<(), Box<dyn Er
     );
     assert!(said.get(1).is_some_and(|line| line.contains("not someone")), "{stderr}");
     assert_eq!(done.status.code(), Some(1));
+    Ok(())
+}
+
+/// Break: end at the daemon's word that all the member's places are taken, or drop its word to the member.
+#[test]
+fn a_read_waits_for_a_place_and_shows_the_daemon_s_answer() -> Result<(), Box<dyn Error>> {
+    let folder = TaskFolder::open();
+    fs::create_dir_all(folder.root().join("T-0001"))?;
+    let company = Copied::new()?;
+    company.asks()?;
+    let home = short_home();
+    let stand_in = StandIn {
+        home: home.path(),
+        tasks: folder.root(),
+    };
+    let mut full = 2;
+    stand_in.serve(move |request: Request<Vec<String>>| {
+        if request.route != ReadRoute::NAME || request.ask != ["pr", "view", "--repo=o/r", "--", "9"] {
+            return Answer::refused(&request.route);
+        }
+        if full > 0 {
+            full -= 1;
+            return Answer::of(&Answered::Full);
+        }
+        Answer::of(&Answered::Shown(Shown {
+            out: "bread\n".to_owned(),
+            err: "said\n".to_owned(),
+            code: 8,
+            told: Some("too many".to_owned()),
+        }))
+    });
+    let bin = tempfile::tempdir()?;
+    bin.path().join("gh").script("#!/bin/sh\necho its own gh\n")?;
+    let done = Command::new(company.checkout.join("bin/co-test"))
+        .args(["gh-app", "gh", "pr", "view", "9", "-R", "o/r"])
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
+        .env("HOME", home.path())
+        .env("CO_STORE", folder.root())
+        .output()?;
+    assert_eq!(String::from_utf8(done.stdout)?, "bread\n");
+    assert_eq!(String::from_utf8(done.stderr)?, "gh-app: too many\nsaid\n");
+    assert_eq!(done.status.code(), Some(8));
     Ok(())
 }
 

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use std::{io, mem};
 
 use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
-use co_github::GitHub;
+use co_github::{Answers, ByPr, GitHub, Unread};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::presses::PressedAct;
@@ -16,6 +16,7 @@ use co_messages::messages::record::{MergeLine, PrHold};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Returned, Whose};
 use co_messages::send::Sending;
+use co_store::index::Index;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::conflicts::WHOLE;
@@ -157,7 +158,17 @@ pub(crate) struct Subject {
 impl Subject {
     /// Each request that a line or the owner's list asks about, as far as the log tells.
     fn logged(mailroom: &Mailroom) -> BTreeMap<PullRequestRef, Subject> {
-        let subject = |pr: &PullRequestRef| Subject {
+        let listed = mailroom.offers().filter_map(|item| item.link.as_ref());
+        let asked = mailroom.last_lines().map(|line| &line.pr);
+        listed
+            .chain(asked)
+            .map(|pr| (pr.clone(), Subject::told(mailroom, pr)))
+            .collect()
+    }
+
+    /// `pr` as far as the log tells.
+    fn told(mailroom: &Mailroom, pr: &PullRequestRef) -> Subject {
+        Subject {
             lines: mailroom.last_merge_lines(pr).cloned().collect(),
             said: 0,
             holds: mailroom.repo_holds(&pr.repo),
@@ -165,10 +176,24 @@ impl Subject {
                 .items_on(pr)
                 .any(|item| mailroom.press(item.n).is_some_and(PressedAct::is_open)),
             asks: false,
-        };
-        let listed = mailroom.offers().filter_map(|item| item.link.as_ref());
-        let asked = mailroom.last_lines().map(|line| &line.pr);
-        listed.chain(asked).map(|pr| (pr.clone(), subject(pr))).collect()
+        }
+    }
+
+    /// The same with what the tasks of `index` say of `pr`.
+    fn follow(&mut self, index: &Index, pr: &PullRequestRef) {
+        let on = pr.into();
+        let task = index.task_of(&on).ok().flatten();
+        let author = task.and_then(|task| task.prs.get(pr));
+        self.lines.retain(|line| author == Some(&line.by));
+        self.said = task.map_or(0, |task| task.thread(&on).len());
+        self.asks = task.is_some_and(|task| !task.merges_without_owner());
+    }
+
+    /// `pr`, whether anybody asks for its merge or not, with what the tasks that `staff` holds say of it.
+    pub(crate) fn on(room: &Room, staff: &KeptStaff, pr: &PullRequestRef) -> Result<Subject, Refusal> {
+        let mut subject = room.read(|mailroom| Subject::told(mailroom, pr));
+        staff.read(|index, _| subject.follow(index, pr))?;
+        Ok(subject)
     }
 
     /// The last open line of a followed one's author.
@@ -181,12 +206,7 @@ impl Subject {
         let mut followed = room.read(Subject::logged);
         staff.read(|index, _| {
             for (pr, subject) in &mut followed {
-                let on = pr.into();
-                let task = index.task_of(&on).ok().flatten();
-                let author = task.and_then(|task| task.prs.get(pr));
-                subject.lines.retain(|line| author == Some(&line.by));
-                subject.said = task.map_or(0, |task| task.thread(&on).len());
-                subject.asks = task.is_some_and(|task| !task.merges_without_owner());
+                subject.follow(index, pr);
             }
         })?;
         Ok(followed)
@@ -307,11 +327,20 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> = due.keys().cloned().collect();
-        let heads = self.github.heads(&prs);
+        let (heads, unread, failed) = match Answers::past_limit(self.github.heads(&prs), &prs) {
+            Ok(answers) => {
+                let (heads, unread) = answers.apart();
+                (heads, unread, None)
+            }
+            Err(error) => (ByPr::new(), Unread::default(), Some(error)),
+        };
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co_watch::offers: they wait");
+        }
         // One that does not read waits too: what stays wrong is not asked at each change.
         for (pr, subject) in due {
             let mut again = Some(AGAIN);
-            if let Ok(heads) = &heads {
+            if failed.is_none() && unread.why(&pr).is_none() {
                 let head = heads.get(&pr).filter(|head| head.state == PrState::Open);
                 let head = head.map(|head| head.sha.clone());
                 again = self.look(&pr, subject.line(), head.as_ref()).unwrap_or_else(|error| {
@@ -322,7 +351,6 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             let at = now;
             self.read.insert(pr, Read { subject, at, again });
         }
-        heads?;
-        Ok(Vec::new())
+        failed.map_or(Ok(Vec::new()), |error| Err(error.into()))
     }
 }

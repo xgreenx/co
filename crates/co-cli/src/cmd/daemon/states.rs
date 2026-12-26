@@ -1,20 +1,24 @@
-//! `pr.state` answered from what the daemon keeps of the open requests: it asks GitHub nothing.
+//! `pr.state` answered from what the daemon keeps: of an open request it asks GitHub nothing, of a merged one once.
 
 use std::sync::Arc;
 
-use co_core::{PullRequestRef, Refusal};
+use co_core::{PrState, PullRequestRef, Refusal};
+use co_github::MergeState;
 use co_messages::answer::{Answer, Asking};
+use co_review::settled::SettledStates;
 use co_review::state::{Head, Kept, Remembered, StateRoute};
-use co_watch::standings::OpenRequests;
+use co_watch::standings::{OpenRequests, Standing};
 
 use super::pressing::LiveLooks;
 
-/// Tells where an open request stands.
+/// Tells where an open or a merged request stands.
 pub struct States {
     /// The company over the daemon's mailroom, which holds the members' holds.
     pub looks: LiveLooks,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// What it told of the merged ones.
+    pub settled: SettledStates,
 }
 
 impl Answer<StateRoute> for States {
@@ -22,6 +26,11 @@ impl Answer<StateRoute> for States {
         let set = self.looks.settings();
         let (told, company) = (self.standings.told(), self.looks.company(&set));
         let now = company.store.now();
+        // One that is told as open is no merged one, however old that is.
+        let open = |(merge, _): (&MergeState, _)| merge.state == PrState::Open;
+        if !told.of(&pr).and_then(Standing::told).is_some_and(open) {
+            return Ok(company.once_merged(self.looks.github(), &self.settled, &pr)?);
+        }
         let kept = told.fresh(&pr, now).filter(|_| self.standings.hears());
         let Some((standing, since)) = kept else {
             return Ok(None);
@@ -41,10 +50,7 @@ impl Answer<StateRoute> for States {
         Ok(state.map(|state| Remembered {
             text: state.to_string(),
             at: state.at,
-            head: Some(Head {
-                sha: state.standing.ci.head,
-                branch: state.standing.ci.branch,
-            }),
+            head: Some(Head::from(&state.standing.ci)),
         }))
     }
 }

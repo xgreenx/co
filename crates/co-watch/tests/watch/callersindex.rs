@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::slice;
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_callers::{Count, Index, Shelf, TraceShelf, Traces};
 use co_core::{At, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_github::{Conclusion, FetchLogin, Mirrors, Source, WorkflowRun};
-use co_watch::callersindex::{CallersIndex, CallersIndexError, IndexNews, Reviewed, UnderReview};
+use co_watch::callersindex::{CallersIndex, CallersIndexError, IndexNews, Reviewed, UnderReview, Without};
 use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -79,7 +80,11 @@ impl Desk {
         for head in &heads {
             self.traces().keep(&Desk::traces_of(head)).expect("kept");
         }
-        assert_eq!(self.duty(github, &heads).pass(&mut (), Timestamp::UNIX_EPOCH)?, []);
+        assert_eq!(
+            self.duty(github, &heads)
+                .pass(&mut Without::default(), Timestamp::UNIX_EPOCH)?,
+            []
+        );
         Ok(())
     }
 
@@ -95,6 +100,24 @@ impl Desk {
             conclusion: Some(conclusion),
             attempt: 1,
         }
+    }
+
+    /// A GitHub on which a run at commit `a` of the main branch of each of `repos` passed.
+    fn passing(repos: &[&str]) -> FakeGitHub {
+        let mut github = FakeGitHub::new();
+        let head = Desk::commit("a");
+        for (id, repo) in (1..).zip(repos) {
+            github
+                .run_files
+                .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
+            let asked = [*repo, "callers.yml", "push", "trunk"].map(str::to_owned);
+            let runs = vec![WorkflowRun {
+                head_repo: (*repo).to_owned(),
+                ..Desk::run(id, &head, Conclusion::Success)
+            }];
+            github.workflow_runs.lock().expect("the runs").insert(asked, runs);
+        }
+        github
     }
 
     fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
@@ -119,6 +142,8 @@ impl Desk {
             reviewed: Arc::new(Open(open.collect())),
             heard,
             mains: BTreeMap::new(),
+            looked: None,
+            without: None,
         }
     }
 
@@ -149,7 +174,7 @@ impl Desk {
 
     /// The index of `commit` with `items`, as a file of a run holds it.
     fn index(commit: &Sha, items: &str) -> String {
-        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[],"test_modules":[]}}"#)
+        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#)
     }
 
     fn traces_of(head: &Sha) -> Traces {
@@ -159,7 +184,7 @@ impl Desk {
 
     /// The commits whose index is kept.
     fn kept(&self) -> Vec<String> {
-        self.kept_in("callers/o/r")
+        self.kept_in("indexes/o/r")
     }
 
     fn kept_in(&self, folder: &str) -> Vec<String> {
@@ -211,7 +236,7 @@ fn an_index_that_is_kept_is_not_fetched_again() {
 #[test]
 fn a_head_under_review_has_an_index_until_it_moves() {
     let desk = Desk::new();
-    let branches = "callers/o/r/branches";
+    let branches = "indexes/o/r/branches";
     let runs = [(1, "a", Conclusion::Success, "a"), (2, "b", Conclusion::Success, "b")];
 
     desk.pass_with("pull_request", "", &runs, &["a"]).expect("a pass");
@@ -240,8 +265,12 @@ fn a_run_from_a_fork_gives_no_index() {
         .expect("the runs")
         .insert(asked, vec![forked]);
     let mut duty = desk.duty(github, slice::from_ref(&head));
-    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
-    assert_eq!(desk.kept_in("callers/o/r/branches"), Vec::<String>::new());
+    assert_eq!(
+        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
+            .expect("a pass"),
+        []
+    );
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), Vec::<String>::new());
 }
 
 /// Break: make them of the base's index, or for a request whose head has no index.
@@ -259,7 +288,11 @@ fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
     origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
 
     let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
-    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(
+        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
+            .expect("a pass"),
+        []
+    );
     assert!(!desk.traces().holds(&head).expect("a look"));
 
     let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
@@ -267,7 +300,14 @@ fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
     let index = Index::read(Desk::index(&head, size).as_bytes()).expect("an index");
     let shelf = Shelf::of(desk.state.path(), &desk.repo);
     shelf.keep_branch(&index).expect("kept");
-    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert_eq!(
+        duty.pass(
+            &mut Without::default(),
+            Timestamp::UNIX_EPOCH + Duration::from_secs(15 * 60)
+        )
+        .expect("a pass"),
+        []
+    );
     let traces = desk.traces().newest().expect("a look").expect("they are kept");
     assert_eq!((&traces.head, traces.count("size")), (&head, Count::All(1)));
 }
@@ -282,8 +322,13 @@ fn the_indexes_of_branches_stay_while_the_requests_are_not_known() {
         reviewed: Arc::new(OpenRequests::of(room(desk.state.path()))),
         ..desk.duty(FakeGitHub::new(), &[])
     };
-    assert_eq!(starting.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
-    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
+    assert_eq!(
+        starting
+            .pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
+            .expect("a pass"),
+        []
+    );
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
 }
 
 /// Break: end the pass at the first index that does not come.
@@ -293,7 +338,7 @@ fn an_index_that_does_not_come_keeps_no_other_back() {
     let runs = [(2, "b", Conclusion::Success, "c"), (1, "a", Conclusion::Success, "a")];
     desk.pass_with("pull_request", "", &runs, &["a", "b"])
         .expect_err("one is another commit's");
-    assert_eq!(desk.kept_in("callers/o/r/branches"), ["a"]);
+    assert_eq!(desk.kept_in("indexes/o/r/branches"), ["a"]);
 }
 
 /// Break: take GitHub's word that there is no such workflow for a failure, which a lead would hear of.
@@ -307,37 +352,85 @@ fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
         .expect("them")
         .insert("callers.yml".to_owned());
     let mut duty = desk.duty(github, &[Desk::commit("a")]);
-    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    let mut told = Without::default();
+    assert_eq!(duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert_eq!(desk.kept(), Vec::<String>::new());
-    assert_eq!(duty.mains, BTreeMap::from([(desk.repo, None)]));
+    assert_eq!(told, Without([desk.repo].into()));
+}
+
+/// Breaks: ask about each of them again after a start; or never, though the workflow came and ran.
+#[test]
+fn a_repository_without_the_workflow_is_asked_about_once_a_run_of_it_ended() {
+    let desk = Desk::new();
+    let mut duty = desk.duty(Desk::passing(&["o/r"]), &[Desk::commit("b")]);
+    let (news, heard) = IndexNews::of();
+    duty.heard = heard;
+    let mut told = Without([desk.repo.clone()].into());
+    duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
+    assert_eq!(desk.kept(), Vec::<String>::new());
+    news.hear(&Desk::event("o/r", "callers.yml", false));
+    duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
+    assert_eq!((desk.kept(), told), (vec!["a".to_owned()], Without::default()));
+}
+
+/// The record gives a pass what the last one that did not fail left. Break: begin from that alone, and the repository
+/// whose workflow came goes back among those without one.
+#[test]
+fn a_failure_at_one_repository_loses_nothing_learned_of_another() {
+    let desk = Desk::new();
+    let mut github = Desk::passing(&["o/r", "p/q"]);
+    let file = (2, format!("callers-{}", Desk::commit("a")));
+    github.run_files.insert(file, Desk::index(&Desk::commit("b"), ""));
+    let mut duty = desk.duty(github, &[]);
+    let (news, heard) = IndexNews::of();
+    duty.heard = heard;
+    for repo in ["o/r", "p/q"] {
+        news.hear(&Desk::event(repo, "callers.yml", false));
+    }
+    let record = Without([desk.repo.clone()].into());
+    for _ in 0..2 {
+        let mut told = record.clone();
+        duty.pass(&mut told, Timestamp::UNIX_EPOCH)
+            .expect_err("the index of p/q is another commit's");
+        assert_eq!((desk.kept(), told), (vec!["a".to_owned()], Without::default()));
+    }
+}
+
+/// Breaks: look at every repository at each run's end; or at those alone, and one whose news was lost gets no index.
+#[test]
+fn a_run_s_end_brings_a_look_at_its_own_repository() {
+    let desk = Desk::new();
+    let mut duty = desk.duty(Desk::passing(&["o/r", "p/q"]), &[Desk::commit("b")]);
+    let (news, heard) = IndexNews::of();
+    duty.heard = heard;
+    let minute = |at: i64| Timestamp::from_second(at * 60).expect("a time");
+    duty.looked = Some(minute(0));
+    news.hear(&Desk::event("p/q", "callers.yml", false));
+    let kept = |desk: &Desk| (desk.kept().len(), desk.kept_in("indexes/p/q").len());
+    let mut told = Without::default();
+    duty.pass(&mut told, minute(1)).expect("a pass");
+    assert_eq!(kept(&desk), (0, 1));
+    duty.pass(&mut told, minute(15)).expect("a pass");
+    assert_eq!(kept(&desk), (1, 1));
 }
 
 /// Break: look at the first repository alone.
 #[test]
 fn each_repository_whose_workflow_ran_has_its_index() {
     let desk = Desk::new();
-    let mut github = FakeGitHub::new();
-    let head = Desk::commit("a");
-    for (id, repo) in [(1, "o/r"), (2, "p/q")] {
-        github
-            .run_files
-            .insert((id, format!("callers-{head}")), Desk::index(&head, ""));
-        let asked = [repo, "callers.yml", "push", "trunk"].map(str::to_owned);
-        let runs = vec![WorkflowRun {
-            head_repo: repo.to_owned(),
-            ..Desk::run(id, &head, Conclusion::Success)
-        }];
-        github.workflow_runs.lock().expect("the runs").insert(asked, runs);
-    }
-    let mut duty = desk.duty(github, &[]);
+    let mut duty = desk.duty(Desk::passing(&["o/r", "p/q"]), &[]);
     let (news, heard) = IndexNews::of();
     for repo in ["o/r", "p/q"] {
         news.hear(&Desk::event(repo, "callers.yml", false));
     }
     duty.heard = heard;
-    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert_eq!(
-        (desk.kept(), desk.kept_in("callers/p/q")),
+        duty.pass(&mut Without::default(), Timestamp::UNIX_EPOCH)
+            .expect("a pass"),
+        []
+    );
+    assert_eq!(
+        (desk.kept(), desk.kept_in("indexes/p/q")),
         (vec!["a".to_owned()], vec!["a".to_owned()])
     );
 }

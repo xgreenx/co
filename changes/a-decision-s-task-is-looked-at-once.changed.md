@@ -1,0 +1,1 @@
+- **Whether a decision holds is told from the task that is kept,** by a look at its log's time. It read the whole log at each ask.

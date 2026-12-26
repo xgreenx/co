@@ -23,6 +23,13 @@ checked_text!(CallKind, is_name, String, |text| format!(
     "a kind is lower-case words joined by `-`: {text:?}"
 ));
 
+impl CallKind {
+    /// The kind that the program itself calls `name`.
+    pub(crate) fn fixed(name: &'static str) -> CallKind {
+        CallKind(name.to_owned())
+    }
+}
+
 /// A question about a call, as the settings name it: `silent`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(try_from = "String", into = "String")]

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, TEAM_LEAD, WATCHER};
-use co_github::{Acting, AskAgain, GitHub, Seen};
+use co_github::{Acting, Answers, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{MergeLine, Wake};
@@ -41,9 +41,15 @@ const UNENDED: &str = "its checks have not ended for 6 hours (its author looks w
 
 /// Judges merge lines.
 pub trait Judges: Send + 'static {
-    /// What becomes of the merge line on `pr`, everything read anew: GitHub, the store, and the settings as they are on
-    /// the company's main branch. An error is a read that failed.
-    fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal>;
+    /// What it reads once for many lines. The default holds nothing.
+    type Ahead: Default;
+
+    /// What the lines on `prs` have in common, and how each request stands, read in one go.
+    fn ahead(&self, prs: &[PullRequestRef]) -> Self::Ahead;
+
+    /// What becomes of the merge line on `pr`: by GitHub, the store, and the settings as they are on the company's main
+    /// branch, each read anew unless `ahead` holds it. An error is a read that failed.
+    fn standing(&self, pr: &PullRequestRef, ahead: &Self::Ahead) -> Result<Standing, Refusal>;
 
     /// Refused where the store holds something against `complete` by now, though it held nothing when GitHub was read.
     fn unstopped(&self, complete: &Complete) -> Result<(), Refusal>;
@@ -141,7 +147,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
             Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(None),
             // GitHub's refusal and a merge by somebody else read alike there.
-            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
+            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)).and_then(Answers::whole) {
                 Ok(states) if states.get(pr) == Some(&PrState::Open) => refused,
                 Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
                 Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,
@@ -227,17 +233,21 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         Ok(rests.max((until > now).then_some(until)))
     }
 
-    /// Judges the line on `pr` at `now`, and merges it where nothing is missing at a second look either.
-    fn look(&mut self, pr: &PullRequestRef, now: Timestamp) -> Result<Standing, Refusal> {
-        let first = self.judge.standing(pr)?;
+    /// Judges the line on `pr` at `now` by what was read `ahead`, and merges it where nothing is missing at a second look
+    /// either, which reads all anew. What was read before a merge tells nothing of the lines after it.
+    fn look(&mut self, pr: &PullRequestRef, ahead: &mut J::Ahead, now: Timestamp) -> Result<Standing, Refusal> {
+        let first = self.judge.standing(pr, ahead)?;
         if let Standing::Merges(complete) = &first
             && let Some(until) = self.waits(complete, now)?
         {
             return Ok(Standing::Until(until));
         }
         match first {
-            Standing::Merges(_) => match self.judge.standing(pr)? {
-                Standing::Merges(complete) => self.merge(&complete, now),
+            Standing::Merges(_) => match self.judge.standing(pr, &J::Ahead::default())? {
+                Standing::Merges(complete) => {
+                    *ahead = J::Ahead::default();
+                    self.merge(&complete, now)
+                }
                 other => Ok(other),
             },
             other => Ok(other),
@@ -390,17 +400,24 @@ where
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
         let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for (line, subject) in lines {
+        let is_due = |(line, subject): &(MergeLine, Subject)| {
             let read = self.judged.reads.get(&line.pr);
-            if read.is_some_and(|read| !read.is_due(&line.pr, &subject, &named, now)) {
-                continue;
-            }
+            read.is_none_or(|read| read.is_due(&line.pr, subject, &named, now))
+        };
+        let due: Vec<(MergeLine, Subject)> = lines.into_iter().filter(is_due).collect();
+        let prs = due.iter().map(|(line, _)| &line.pr);
+        let prs: Vec<PullRequestRef> = prs.filter(|pr| !self.is_busy(&pr.repo)).cloned().collect();
+        let mut ahead = match prs.as_slice() {
+            [] | [_] => J::Ahead::default(),
+            prs => self.judge.ahead(prs),
+        };
+        for (line, subject) in due {
             if self.is_busy(&line.pr.repo) {
                 // What was heard of it is spent by now.
                 self.judged.reads.remove(&line.pr);
                 continue;
             }
-            let looked = self.look(&line.pr, now);
+            let looked = self.look(&line.pr, &mut ahead, now);
             if !self.is_on() {
                 break;
             }

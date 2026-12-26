@@ -14,11 +14,14 @@ layer = 5
 test = false
 
 [dependencies]
+co-callers.workspace = true
 co-core.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
 co-messages.workspace = true
 co-store.workspace = true
+# hex: the mark of a function that a reviewer answered for.
+hex.workspace = true
 indexmap.workspace = true
 # jiff: the days plan rows are due on.
 jiff.workspace = true
@@ -28,8 +31,10 @@ serde.workspace = true
 serde_json.workspace = true
 # serde_path_to_error: a record that does not decode names its field.
 serde_path_to_error.workspace = true
-# sha2: the half of a lot that a branch's name draws.
+# sha2: the half of a lot that a branch's name draws, and that mark.
 sha2.workspace = true
+# co-sys: the folders of a draft's words and of merged requests, for this user alone.
+co-sys.workspace = true
 # shlex: the call `co finish` asks to send again, quoted for the shell.
 shlex.workspace = true
 # similar: `co plan` refuses a moved base with the moved lines, printed as `difflib.unified_diff(n=0)` prints them.
@@ -42,8 +47,6 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# co-sys: the lock a doer in the tests hands out.
-co-sys.workspace = true
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 
 [lints]

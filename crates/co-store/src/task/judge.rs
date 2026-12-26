@@ -49,11 +49,11 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let last: IndexMap<&str, &Verdict> = self
-            .tally(&pr.into(), sha, None)?
+        let tally = self.tally(&pr.into(), sha, None)?;
+        let last: IndexMap<&str, &Verdict> = tally
             .whole
-            .into_iter()
-            .map(|((_, role), verdict)| (role, verdict))
+            .iter()
+            .map(|((_, role), verdict)| (*role, *verdict))
             .collect();
         let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
         let checks =
@@ -163,6 +163,23 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
         })
     }
 
+    /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line
+    /// of that repository; not a move of one where GitHub may have cut the list short.
+    pub fn pin_of<F: AsRef<[FileDiff]>>(
+        &self,
+        repo: &Repo,
+        files: impl FnOnce() -> Result<Option<F>, GitHubError>,
+        approvals: &dyn Approvals,
+    ) -> Result<Pin, GitHubError> {
+        if !self.table.pins.iter().any(|pin| pin.repo == *repo) {
+            return Ok(Pin::Not);
+        }
+        match files()? {
+            Some(files) => self.pin(repo, files.as_ref(), approvals),
+            None => Ok(Pin::Not),
+        }
+    }
+
     /// The five facts on which a change of `files` in `repo` moves a pinned line on that line's reviews alone: the four
     /// GitHub proves of the move and its new commit, and that each merge between its two commits had its reviews, as
     /// `approvals` says.
@@ -247,7 +264,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
                 None => return Ok(Some(format!("{} came to main through no pull request", one.commit))),
             }
         }
-        let settled = self.github.settlements(&prs)?;
+        let settled = self.github.settlements(&prs)?.whole()?;
         for pr in &prs {
             let Some(merge) = settled.get(pr) else {
                 return Ok(Some(format!("GitHub did not say how {pr} merged")));

@@ -44,6 +44,7 @@ use crate::hook::reach::Reach;
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
+use crate::mergelooks::HearsComplete;
 use crate::prs::Hears;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, Home, PrState, PullRequestRef, Refusal, Repo};
@@ -150,6 +151,8 @@ pub struct Ledgers {
     pub settles: Arc<dyn Settles>,
     /// A linked PR's merge, close or reopening, in its tasks.
     pub records: Arc<dyn TaskSettles>,
+    /// What hears of the requests whose reviews are all in.
+    pub complete: Arc<dyn HearsComplete>,
     /// The file of the news not told yet, which the next start tells.
     pub untold: PathBuf,
 }
@@ -174,6 +177,7 @@ impl Notices {
                     notices,
                     settles,
                     records,
+                    complete,
                     untold,
                 },
             unlinked,
@@ -205,6 +209,7 @@ impl Notices {
             co: home.co(),
             settles,
             records,
+            complete,
             requests,
             reports,
             trunk,
@@ -300,8 +305,8 @@ impl Serves for Notices {
 }
 
 /// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, who
-/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
-/// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
+/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, what
+/// hears of complete reviews, the review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
 /// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
 /// waits for its first workflow, by when that wait ends, and those pushed to, by when their head has a check if any.
@@ -312,6 +317,7 @@ struct Teller<G> {
     log: Logged,
     settles: Arc<dyn Settles>,
     records: Arc<dyn TaskSettles>,
+    complete: Arc<dyn HearsComplete>,
     requests: Option<Requests<G>>,
     reports: Option<Watch<G>>,
     trunk: Trunk<G>,
@@ -543,14 +549,15 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let read = match self.github.settlements(&Vec::from_iter(prs.iter().cloned())) {
-            Ok(read) => read,
+            Ok(answers) => answers,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
                 self.behind = true;
                 return;
             }
         };
-        for pr in prs {
+        let (read, unread) = read.apart();
+        for pr in prs.into_iter().filter(|pr| unread.why(pr).is_none()) {
             let settled = read.get(&pr);
             if settled.is_some_and(|settled| settled.state != PrState::Open) {
                 self.heard(Item::Pr(pr, News::Moved));
@@ -558,16 +565,26 @@ impl<G: GitHub> Teller<G> {
                 self.kept.push_back(Item::Pr(pr, News::Review));
             }
         }
+        if !unread.is_empty() {
+            tracing::warn!(%unread, "co watch.github: some PRs waited on or linked were not read");
+            // Only now: each one heard above would begin this look anew. Hearing one again at the next changes nothing.
+            self.behind = true;
+        }
     }
 
     /// How GitHub reads `pr` to stand now; none where it names no such PR.
     fn settlement(&self, pr: &PullRequestRef) -> Result<Option<Settlement>, GitHubError> {
-        Ok(self.github.settlements(slice::from_ref(pr))?.into_values().next())
+        Ok(self
+            .github
+            .settlements(slice::from_ref(pr))?
+            .whole()?
+            .into_values()
+            .next())
     }
 
     /// The commits, reviews and threads of `pr`; none where GitHub names no such PR.
     fn activity(&self, pr: &PullRequestRef) -> Result<Option<Activity>, GitHubError> {
-        Ok(self.github.activity(slice::from_ref(pr))?.into_values().next())
+        Ok(self.github.activity(slice::from_ref(pr))?.whole()?.into_values().next())
     }
 
     /// A read of the verdicts that count at a head.

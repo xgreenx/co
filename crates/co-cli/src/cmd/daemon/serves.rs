@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_core::{Build, Env, Home, Refusal};
-use co_github::{Counts, FetchLogin, Gh, Source};
+use co_github::{Connections, Counts, FetchLogin, Gh, Reach, Source};
 use co_watch::ownlogin::Refused;
 
 use super::BUILD;
@@ -40,7 +40,7 @@ impl Serves {
     }
 
     /// GitHub through the real `gh` of the main checkout `main`, past the shims, read as the App where it is installed;
-    /// for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for,
+    /// over connections of the daemon's own where they can be had; for a rehearsal a `gh` that never starts. `refused` hears of each account the App gives no token for,
     /// `asked` of each call.
     pub fn github(&self, main: &Path, refused: &Refused, asked: &Counts) -> Arc<Gh> {
         Arc::new(match self {
@@ -51,9 +51,16 @@ impl Serves {
                     build,
                     refused: refused.clone(),
                 };
-                reads
-                    .github(Env::current().real_tool("gh", main))
-                    .counted_in(asked.clone())
+                let env = Env::current();
+                let github = reads.github(env.real_tool("gh", main));
+                let github = github.counted_in(asked.clone()).hearing_limits();
+                match Reach::github(&env).and_then(Connections::to) {
+                    Ok(connections) => github.over(connections),
+                    Err(error) => {
+                        tracing::warn!(%error, "gh carries every read of GitHub");
+                        github
+                    }
+                }
             }
             Serves::Rehearsal(_) => Gh::new(NO_GH),
         })

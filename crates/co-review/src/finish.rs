@@ -15,6 +15,7 @@ use co_store::called::called;
 use co_store::order::Subtask;
 use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
+use co_store::store::Write;
 use co_store::task::{Task, Tasks};
 use co_store::{LastPlanned, Plan, Row, Wait, Waits};
 use jiff::Timestamp;
@@ -334,7 +335,7 @@ impl States {
             }
         }
         if let Some(github) = github.filter(|_| !unknown.is_empty()) {
-            let read = github.pr_states(&unknown)?;
+            let read = github.pr_states(&unknown)?.whole()?;
             settled.extend(unknown.into_iter().filter_map(|pr| {
                 let state = *read.get(&pr)?;
                 Some((pr, state))
@@ -602,17 +603,7 @@ impl Company<'_> {
             for text in results.iter().chain(&dropped).chain(&seen) {
                 self.clean(text)?;
             }
-            let last = LastPlanned::of(store, task_id.as_str())?;
-            let file = HandFile::Plan;
-            let (held, now) = write.replace(
-                task_id.as_str(),
-                file.file(),
-                |text| match last.refusal(text) {
-                    Some(refusal) => Err(CompanyError::from(refusal)),
-                    None => Ok(Plan::from(text).with_state(&row, state)),
-                },
-                file.name(),
-            )?;
+            let (held, now) = self.write_state(write, task_id, &row, state)?;
             self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
@@ -644,7 +635,7 @@ impl Company<'_> {
             }
             Ok(Finish::Closed(Box::new(Closed {
                 planned: Planned {
-                    file,
+                    file: HandFile::Plan,
                     before: held,
                     after: now,
                     owes: Vec::new(),
@@ -660,6 +651,23 @@ impl Company<'_> {
                 questions: told,
             })))
         })
+    }
+
+    /// Writes `state` into the plan's cell of `row`. Answers the plan before and after.
+    pub(crate) fn write_state(
+        &self,
+        write: &mut Write<'_>,
+        task: &TaskId,
+        row: &Row,
+        state: &str,
+    ) -> Result<(String, String), CompanyError> {
+        let last = LastPlanned::of(self.store, task.as_str())?;
+        let file = HandFile::Plan;
+        let over = |text: &str| match last.refusal(text) {
+            Some(refusal) => Err(CompanyError::from(refusal)),
+            None => Ok(Plan::from(text).with_state(row, state)),
+        };
+        write.replace(task.as_str(), file.file(), over, file.name())
     }
 
     /// The runs of this session's member for `row` of `task` since it was taken; none where nobody took it.

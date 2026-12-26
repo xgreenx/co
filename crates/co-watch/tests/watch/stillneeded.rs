@@ -158,6 +158,7 @@ impl Case {
                 words: words.to_owned(),
                 struck: Vec::new(),
             },
+            item: None,
         };
         self.desk.room.add(vec![Record::QuestionEnded(ended)]).expect("it logs");
     }

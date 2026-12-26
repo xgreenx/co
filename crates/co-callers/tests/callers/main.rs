@@ -2,8 +2,13 @@
 //! reach it.
 
 mod code;
+mod compiled;
+mod doors;
+mod lists;
+mod newcode;
+mod page;
 
-use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, TraceShelf, WIDE, Way};
+use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, Source, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};
 use code::{LIB, Post, TESTS, scip, scip_with};
 use std::time::{Duration, SystemTime};
@@ -444,9 +449,35 @@ fn an_index_of_the_head_answers_without_a_look_at_new_lines() {
     let by_head = callers(shelf.reaches(&asked, &System::default()).expect("an answer"));
     assert_eq!(by_head, (head.clone(), 0, vec!["checked".into()]));
 
+    // Of a commit that main has too.
+    let merged = tempfile::tempdir().expect("a folder");
+    let shelf_of_main = Shelf::of(merged.path(), &"a/post".parse().expect("a repository"));
+    for commit in [&post.base, &head] {
+        let index = post.indexed(commit, &scip()).expect("an index");
+        shelf_of_main.keep(&index).expect("kept");
+    }
+    let by_main = callers(shelf_of_main.reaches(&asked, &System::default()).expect("an answer"));
+    assert_eq!(by_main, by_head);
+
     shelf.keep_branches(&[post.base.clone()].into()).expect("let go");
     assert!(!shelf.holds(&head).expect("a look"));
     assert!(shelf.holds(&post.base).expect("a look"), "main's stays");
+}
+
+/// Break: answer by an index that a member made as by one of a run.
+#[test]
+fn an_answer_says_who_made_its_index() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;")]);
+    let state = tempfile::tempdir().expect("a folder");
+    let shelf = Shelf::of(state.path(), &"a/post".parse().expect("a repository"));
+    shelf.keep(&post.index).expect("kept");
+    for (shelf, source) in [(shelf.clone(), Source::Run), (shelf.by_hand(), Source::Member)] {
+        match shelf.reaches(&post.asked(&post.base, &head), &System::default()) {
+            Ok(Answer::Reaches(reaches)) => assert_eq!(reaches.source, source),
+            other => panic!("no answer: {other:?}"),
+        }
+    }
 }
 
 /// Files of other forms are passed over, and go.
@@ -462,9 +493,9 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
             .keep(&post.indexed(commit, &scip()).expect("an index"))
             .expect("kept");
     }
-    let folder = state.path().join("callers/a/post");
+    let folder = state.path().join("indexes/a/post");
     let file = |commit: &Sha| {
-        let path = folder.join(format!("{commit}.1.gz"));
+        let path = folder.join(format!("{commit}.2.gz"));
         std::fs::File::options().write(true).open(path).expect("it is kept")
     };
     // With the fourth all of them take more than they may.
@@ -499,7 +530,7 @@ fn a_shelf_keeps_the_last_days_within_its_room() {
         .map(|file| file.expect("a file").file_name().to_string_lossy().into_owned())
         .collect();
     kept.sort_unstable();
-    let mut last: Vec<String> = commits[4..].iter().map(|commit| format!("{commit}.1.gz")).collect();
+    let mut last: Vec<String> = commits[4..].iter().map(|commit| format!("{commit}.2.gz")).collect();
     last.sort_unstable();
     assert_eq!(kept, last);
 }
@@ -597,7 +628,7 @@ fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
         .expect("git answers");
     let changed: Vec<&str> = traces.changed().map(|(name, _)| name).collect();
     assert_eq!(changed, ["size", "Settings::from_str"]);
-    let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(name)).collect();
+    let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(*name)).collect();
     assert_eq!(ways.len(), 3);
     for step in ways.iter().flat_map(|way| &way.through) {
         assert_eq!(step.at.file, LIB, "{}", step.name);
@@ -615,6 +646,39 @@ fn a_changed_type_reaches_who_names_it() {
     let flag = ("pub struct SendArgs {}", "pub struct SendArgs {\n    loud: bool,\n}");
     let (name, ways) = only(Post::new().changed(&[flag]));
     assert_eq!((name.as_str(), ways), ("SendArgs", vec!["Command send: ".to_owned()]));
+}
+
+/// Breaks: see nothing where only the attributes above an item go; or take the item after one that goes whole for changed.
+#[test]
+fn an_attribute_that_goes_changes_the_item_below_it() {
+    let names = |old: &str, new: &str| {
+        let changed = Post::new().changed(&[(old, new)]);
+        changed.into_iter().map(|one| one.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names("#[derive(Parser)]\n", ""), ["Cli"]);
+    let hook = "pub enum HookArgs {\n    BeforeStop(StopArgs),\n}\n";
+    let with = format!("#[derive(Subcommand)]\n{hook}");
+    assert_eq!(names(&with, hook), ["HookArgs"]);
+    assert!(!names(&format!("{with}\n"), "").contains(&"SendArgs".to_owned()));
+}
+
+/// Break: count only the lines that begin as an attribute does as its item's, and see nothing of a change of the others.
+#[test]
+fn a_line_inside_an_attribute_is_of_the_item_below_it() {
+    let names = |old: &str, new: &str| {
+        let post = Post::new();
+        let wide = post.change(&[(
+            "#[derive(Parser)]",
+            "#[derive(\n    Parser,\n    Debug,\n)]\n#[must_use]",
+        )]);
+        let head = post.change(&[(old, new)]);
+        let changed = post.reaches(&wide, head).changed;
+        changed.into_iter().map(|one| one.name).collect::<Vec<_>>()
+    };
+    assert_eq!(names("    Debug,\n", "    Clone,\n"), ["Cli"]);
+    assert_eq!(names("    Debug,\n", ""), ["Cli"]);
+    assert_eq!(names("    Debug,\n", "    Debug,\n    Clone,\n"), ["Cli"]);
+    assert_eq!(names("#[derive(\n    Parser,\n    Debug,\n)]\n", ""), ["Cli"]);
 }
 
 /// A direct call does not hide those who reach the function by the type, as `parse` does.

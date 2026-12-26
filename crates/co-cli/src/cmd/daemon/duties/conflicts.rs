@@ -4,8 +4,8 @@ use co_core::Refusal;
 use co_watch::conflicts::Conflicts;
 
 use super::Starting;
-use crate::cmd::daemon::MIRRORS;
 use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::copies::CopyUse;
 
 impl Starting<'_> {
     /// Starts [`Conflicts`].
@@ -17,7 +17,7 @@ impl Starting<'_> {
             conflicts_heard,
             ..
         } = self.common;
-        let mirrors = daemon.mirrors(MIRRORS);
+        let mirrors = daemon.mirrors(CopyUse::Conflicts);
         let conflicts = Conflicts::of(
             daemon.github(),
             Arc::clone(staff),

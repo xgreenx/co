@@ -6,9 +6,7 @@ use co_watch::callersindex::{CallersIndex, Reviewed};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
-
-/// The folder of the copies that tell what a request changes, in the daemon's state.
-const TRACED: &str = "traced-mirrors";
+use crate::cmd::daemon::copies::CopyUse;
 
 impl Starting<'_> {
     /// Starts [`CallersIndex`].
@@ -22,10 +20,12 @@ impl Starting<'_> {
         self.start(CallersIndex {
             github: daemon.github(),
             state: daemon.home.state_dir(&daemon.id),
-            mirrors: daemon.mirrors(TRACED),
+            mirrors: daemon.mirrors(CopyUse::Callers),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),
+            looked: None,
+            without: None,
         })
     }
 }

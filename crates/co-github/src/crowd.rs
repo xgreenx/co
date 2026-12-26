@@ -14,6 +14,9 @@ use crate::mains::MainRow;
 /// How the text of a pull request begins the line that says why it is joined with no other.
 pub const ALONE: &str = "Alone:";
 
+/// How the text of a pull request begins the line that names the red run on the main branch that it mends, by its link.
+pub const MENDS: &str = "Mends:";
+
 /// How long nobody pushed to a draft whose checks passed before it counts as finished.
 const RESTS: SignedDuration = SignedDuration::from_mins(10);
 
@@ -33,14 +36,20 @@ pub struct Change<'a> {
 }
 
 impl Change<'_> {
-    /// Whether its text says why it stands alone.
+    /// What its text says in a line that begins with `label`; none where nothing follows it.
+    fn says(&self, label: &str) -> Option<&str> {
+        let said = |line| str::trim(line).strip_prefix(label).map(str::trim);
+        self.text.lines().filter_map(said).find(|said| !said.is_empty())
+    }
+
+    /// Whether its text says why it stands alone, or which red run it mends.
     pub fn alone(&self) -> bool {
-        let why = |line: &str| {
-            line.trim()
-                .strip_prefix(ALONE)
-                .is_some_and(|why| !why.trim().is_empty())
-        };
-        self.text.lines().any(why)
+        self.says(ALONE).or_else(|| self.mends()).is_some()
+    }
+
+    /// The run that it mends, by the link in its text.
+    pub fn mends(&self) -> Option<&str> {
+        self.says(MENDS)
     }
 
     /// The paths of `other` that it changes too.
@@ -82,7 +91,7 @@ impl OpenPull {
         if drafts.is_empty() {
             return Ok(open);
         }
-        let checks = github.checks(&drafts)?;
+        let checks = github.checks(&drafts)?.whole()?;
         for one in open.iter_mut().filter(|one| one.draft) {
             let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
             one.passed.take_if(|_| !checks.get(&one.pr).is_some_and(tested));

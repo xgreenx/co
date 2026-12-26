@@ -9,6 +9,8 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, URL, commit_id, linked, pull, session};
 use co_github::{Settlement, Title};
+use co_ledger::Reminders;
+use co_ledger::reminders::Look;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Record;
@@ -72,6 +74,11 @@ impl Case {
     /// A program built at `program` serves, on a GitHub where request `url` merged as `merge`, a commit that the
     /// program's history holds where `holds` says so.
     fn serves(&mut self, program: &str, url: &str, merge: Option<&str>, holds: bool) {
+        self.duty = Case::duty(&self.desk, Case::telling(program, url, merge, holds), Some(program));
+    }
+
+    /// The GitHub that [`Case::serves`] asks.
+    fn telling(program: &str, url: &str, merge: Option<&str>, holds: bool) -> FakeGitHub {
         let mut github = FakeGitHub::new();
         let settled = Settlement {
             state: PrState::Merged,
@@ -98,7 +105,7 @@ impl Case {
                 false => github.lacks.insert(asked),
             };
         }
-        self.duty = Case::duty(&self.desk, github, Some(program));
+        github
     }
 
     fn plan(&self, row: &str) {
@@ -279,9 +286,10 @@ fn a_row_of_co_is_asked_once_when_the_program_that_serves_holds_its_merges() {
     let text = format!(
         "Each request linked for your row `Menu` of T-0001 is merged, and the co that serves holds them:\n- {url}\nLook \
          at it live, once, 15 minutes: The page. Done: the page shows three dishes. Seen it work? `bin/co finish T-0001 \
-         Menu --seen \"<what, where, what it showed>\"` ends the row, what waits for it starts, and you are free. Does it \
-         have to show itself over days? It ends now all the same: `bin/co remind add <day> \"<what to see, and the number \
-         to compare>\" --row T-0001/Menu` asks you then. Is something left? Link its next request with `bin/co pr link`."
+         Menu --seen \"<what, where, what it showed>\"` ends the row, what waits for it starts, and you are free; whether \
+         it still works on a later day, `bin/co remind add <day> \"<what to see, and the number to compare>\" --row \
+         T-0001/Menu` asks you then. Not seen yet, since what shows it is still to come? The row stays open: with the same \
+         reminder for the day it comes nobody asks you before, and you are free until then. Is something left? Link its next request with `bin/co pr link`."
     );
     assert_eq!(case.told(), [(PEER.to_owned(), text)]);
     assert_eq!(case.told(), []);
@@ -335,6 +343,26 @@ impl Case {
         case
     }
 
+    /// The peer has itself reminded of a look at `row` on 19 December.
+    fn looks_later(&self, row: &str) {
+        let look = Look {
+            row: format!("{TASK}/{row}").parse().unwrap(),
+            by: "dry-peer".to_owned(),
+            role: "developer".to_owned(),
+        };
+        let day = "2026-12-19".parse().unwrap();
+        let at = AT.parse().unwrap();
+        let store = &self.desk.store;
+        let written = store.write(|write| {
+            let (_, line) = Reminders::of(write)
+                .unwrap()
+                .add_look(day, "a guest reads it", look, at)
+                .unwrap();
+            write.add_rows(&[line], "reminder")
+        });
+        written.unwrap();
+    }
+
     /// The row's steps are `list`, the first `done` of them marked.
     fn steps(&self, list: &[&str], done: usize) {
         let at = AT.parse().unwrap();
@@ -378,6 +406,22 @@ fn the_look_at_a_live_row_is_asked_for_each_hour_until_the_row_ends() {
     assert_eq!((case.told(), case.open()), (vec![], 0));
 }
 
+/// Breaks: ask each hour for a look whose day is still to come; leave the ask open that stands; take another row's look for
+/// this one's; or ask no more once the day is there.
+#[test]
+fn a_look_that_its_member_set_for_a_later_day_is_not_asked_for_before() {
+    let mut case = Case::live(TAKEN);
+    assert_eq!((case.told().len(), case.open()), (1, 1));
+    case.looks_later("Fee");
+    assert_eq!((case.told().len(), case.open()), (0, 1), "a look at another row");
+    case.looks_later("Menu");
+    assert_eq!((case.told().len(), case.open()), (0, 0));
+    case.desk.at("2026-12-18T23:00:00Z");
+    assert_eq!(case.told(), []);
+    case.desk.at("2026-12-19T00:05:00Z");
+    assert_eq!(case.told().len(), 1);
+}
+
 /// Break: ask for a look at a row that changes no program.
 #[test]
 fn a_row_that_changes_no_program_is_ended_without_a_look() {
@@ -390,4 +434,22 @@ fn a_row_that_changes_no_program_is_ended_without_a_look() {
         ),
         "{told:?}"
     );
+}
+
+/// Break: end the pass with an error where the limit of the account of co's code is used up, or ask as if that merge
+/// were live.
+#[test]
+fn a_merge_that_was_not_read_is_asked_about_once_its_accounts_limit_is_back() {
+    let url = &program();
+    let mut case = Case::new();
+    case.links(url);
+    case.settles(url, PrState::Merged);
+    let mut github = Case::telling("bb", url, Some("cc"), true);
+    github
+        .paused
+        .extend(PROGRAM_REPOSITORY.split('/').next().map(str::to_owned));
+    case.duty = Case::duty(&case.desk, github, Some("bb"));
+    assert_eq!(case.told(), []);
+    case.serves("bb", url, Some("cc"), true);
+    assert_eq!(case.told().len(), 1);
 }

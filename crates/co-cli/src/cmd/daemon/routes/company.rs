@@ -11,6 +11,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
+use co_page::gripes::GripeList;
 use co_page::look::Looks;
 use co_page::notes::LiveNotes;
 use co_page::roles::{Commits, RoleSetups};
@@ -19,7 +20,7 @@ use co_page::switches::Switched;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
 use co_store::board::Boards;
-use co_store::publish::LOG;
+use co_store::publish::Logs;
 use co_watch::queues::Queues;
 
 use super::Handlers;
@@ -42,7 +43,7 @@ impl Common<'_> {
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: Arc::clone(store.reading()),
-            publish_log: home.state_dir(id).join(LOG),
+            publish_logs: Logs::of(home, id),
             settings: self.daemon.settings.clone(),
             questions: self.room.clone(),
             decisions: Box::new(move |store| {
@@ -60,6 +61,11 @@ impl Common<'_> {
             settings: self.daemon.settings.clone(),
         };
         let standings = self.daemon.standings(&self.room);
+        let gripes = GripeList {
+            store: Arc::clone(store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
@@ -100,6 +106,7 @@ impl Common<'_> {
             Arc::new(self.request_merges()),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(gripes),
             Arc::new(learned),
             Arc::new(decisions),
             Arc::new(days),

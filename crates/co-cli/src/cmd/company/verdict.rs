@@ -16,11 +16,11 @@ use co_core::{
 use co_github::{GitHub, Lent, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
-use co_review::answers::{AskedAt, Ring};
+use co_review::answers::{AskedAt, Callers, NoCallers, Ring};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::{Company, CompanyError};
-use co_review::diff::DiffAsk;
-use co_review::early::{Early, EarlyFile};
+use co_review::diff::{DiffAsk, Whole};
+use co_review::early::{Early, EarlyAsk, EarlyDoes, EarlyRoute};
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
 use co_review::handed::Others;
@@ -33,6 +33,7 @@ use co_store::task::{Carries, CarryError, Task, Who};
 
 use super::{Asked, Keys, Post, Recorded};
 use crate::about::About;
+use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::{ANSWER, BodyFile, Print};
 use crate::{Checked, Command, Context};
@@ -154,6 +155,7 @@ impl VerdictArgs {
             None => co.diff(&DiffAsk {
                 pr: &pull,
                 clone,
+                whole: &Whole::of(&pull, clone)?,
                 since: false,
                 on_behalf: self.on_behalf.as_deref(),
             })?,
@@ -166,7 +168,7 @@ impl VerdictArgs {
         &self,
         place: &crate::Company<'_>,
         store: &Store,
-        github: &impl GitHub,
+        (github, source): (&impl GitHub, &Source),
         pr: &PullRequestRef,
     ) -> Result<Option<String>, Refusal> {
         let read = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
@@ -176,18 +178,26 @@ impl VerdictArgs {
         {
             return Err(refused);
         }
-        let head = read.head_sha;
+        let head = read.head_sha.clone();
         if let Some(sha) = self.sha.as_ref().filter(|sha| **sha != head) {
             return Err(Refusal::new(format!("{pr} is at {head}, not at {sha}.")));
         }
+        let commits: Vec<&Sha> = [&head].into_iter().chain(&read.base_sha).collect();
+        let clone = env::current_dir()
+            .ok()
+            .map(|here| AtHand::of(Checkout::at(here), source, &pr.repo, &commits));
+        let followed = InClone::now(place).zip(clone.as_ref());
+        let followed = followed.map(|(one, clone)| one.over(clone.checkout(), &read));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
         let at = AskedAt {
             task_id: self.id.as_str(),
             pr,
             sha: &head,
+            callers,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
         // The questions stand without the words of before.
-        let early = self.early(place, &co, pr).and_then(|early| Ok(early.read()?));
+        let early = self.early(place, pr, EarlyDoes::Read);
         let early = early.inspect_err(|error| {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
         });
@@ -197,13 +207,19 @@ impl VerdictArgs {
         })
     }
 
-    /// The file of what this session wrote on `pr` while it was a draft.
-    fn early(&self, place: &crate::Company<'_>, co: &Company<'_>, pr: &PullRequestRef) -> Result<EarlyFile, Refusal> {
-        let reviewer = match &self.on_behalf {
-            Some(position) => format!("{}-{position}", co.session.id),
-            None => co.session.id.clone(),
+    /// Asks the daemon for what this session wrote on `pr` while it was a draft, and `does` that with it.
+    fn early(
+        &self,
+        place: &crate::Company<'_>,
+        pr: &PullRequestRef,
+        does: EarlyDoes,
+    ) -> Result<Option<Early>, Refusal> {
+        let asked = EarlyAsk {
+            pr: pr.clone(),
+            on_behalf: self.on_behalf.clone(),
+            does,
         };
-        Ok(EarlyFile::of(&place.state_dir()?, &reviewer, pr))
+        Ok(ask::<EarlyRoute>(place.daemon()?, &asked, ANSWER)?)
     }
 
     /// What the task's team lead hears of `pr` where `--critical` says why the company does not merge it. Refuses an approve
@@ -271,7 +287,7 @@ impl VerdictArgs {
         place: &crate::Company<'_>,
         co: &Company<'_>,
         pr: &PullRequestRef,
-        words: &Early,
+        words: Early,
     ) -> Result<(), Refusal> {
         let Some(refused) = co.too_early(self.id.as_str(), pr, self.on_behalf.as_deref())? else {
             return Ok(());
@@ -279,7 +295,9 @@ impl VerdictArgs {
         if !words.speaks() {
             return Err(refused);
         }
-        self.early(place, co, pr)?.keep(words)?;
+        if let Err(error) = self.early(place, pr, EarlyDoes::Keep(words)) {
+            return Err(Refusal::new(format!("{refused} Your words are not kept: {error}")));
+        }
         Err(Refusal::new(format!(
             "{refused} Your words are kept: `co verdict {} {pr}` prints them once it is ready.",
             self.id
@@ -328,7 +346,7 @@ impl VerdictArgs {
             && bare
             && self.note.is_empty()
             && self.checks.0.is_empty()
-            && let Some(asked) = self.before(place, store, github, pr)?
+            && let Some(asked) = self.before(place, store, (github, &source), pr)?
         {
             return out.print(asked);
         }
@@ -382,7 +400,7 @@ impl VerdictArgs {
                 text: text.clone(),
                 findings,
             };
-            self.wait(place, &co, pr, &words)?;
+            self.wait(place, &co, pr, words)?;
         }
         let critical = match pr {
             Some(pr) => {
@@ -448,7 +466,7 @@ impl VerdictArgs {
         let Some(pr) = pr else {
             return Ok(());
         };
-        if let Err(error) = self.early(place, &co, pr).and_then(|early| Ok(early.done()?)) {
+        if let Err(error) = self.early(place, pr, EarlyDoes::Done) {
             tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft stay");
         }
         let member = task.member_id(recorded.session);

@@ -9,12 +9,13 @@ use co_github::{GitHub as _, GitReads as _};
 use co_ledger::Consent;
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
-use co_review::answers::{AskedAt, GivenAnswers};
+use co_review::answers::{AskedAt, Callers, GivenAnswers, NoCallers};
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::pr_row::OpenRow;
 
 use super::Post;
 use crate::about::About;
+use crate::cmd::callers::InClone;
 use crate::cmd::msg::{BodyFile, Print};
 use crate::{Checked, Command, Context};
 
@@ -81,6 +82,8 @@ impl Command for LinkArgs {
             .map(|text| text.parse())
             .transpose()
             .map_err(|e| Refusal::new(format!("--answers {e}")))?;
+        let followed = InClone::now(place);
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let co = &mut place.judging(place.store(&checked)?)?;
         let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
@@ -99,6 +102,7 @@ impl Command for LinkArgs {
                     task_id: id.as_str(),
                     pr: &url,
                     sha: &sha,
+                    callers,
                 };
                 let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
@@ -166,6 +170,7 @@ impl Command for LinkArgs {
             task_id: id.as_str(),
             pr: &url,
             sha: &sha,
+            callers,
         };
         let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
         post.out.print(asked)?;

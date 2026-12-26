@@ -1,7 +1,6 @@
 //! Whether a merge line merges by itself: the judge of `co pr merge`, and what leaves a request to a person.
 
 use co_store::store::ReadStore;
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
 
@@ -15,6 +14,7 @@ use co_messages::msg::self_merge::{Complete, Standing};
 use co_store::task::{Task, Tasks as _};
 use thiserror::Error;
 
+use crate::ahead::Ahead;
 use crate::company::{Company, CompanyError};
 use crate::merge::{Files, HeadFiles, MergeRequest, Stop, StopKind};
 use crate::state::State;
@@ -33,6 +33,8 @@ pub struct Judging<'a, L, F> {
     pub mains: &'a [MainRow],
     /// The check of the files its merge makes.
     pub files: &'a F,
+    /// What was read for it and others in one go; an empty one where it is read by itself.
+    pub ahead: &'a Ahead,
     /// Whether the daemon opened it: then what the settings leave to a person, by its repository or its paths, does not
     /// keep it. Everything else does.
     pub own: bool,
@@ -242,11 +244,11 @@ impl Leaves {
     /// A job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
     pub(crate) fn red(
         github: &impl GitHub,
-        repo: &Repo,
-        mains: &[MainRow],
+        ahead: &Ahead,
+        (repo, mains): (&Repo, &[MainRow]),
         spared: impl Fn(&str) -> bool,
     ) -> Result<Vec<Leaves>, GitHubError> {
-        let branch = github.repo_default_branch(repo)?;
+        let branch = ahead.branch(github, repo)?;
         let rows = mains.iter().filter(|row| row.repo == *repo && row.branch == branch);
         let workflows: Vec<_> = rows.flat_map(|row| &row.workflows).collect();
         if workflows.is_empty() {
@@ -254,34 +256,24 @@ impl Leaves {
         }
         let mut leaves = Vec::new();
         for (workflow, gate) in workflows {
-            let mut runs = github.runs(repo, workflow, "push", Some(&branch))?;
-            runs.sort_by_key(|run| Reverse(run.id));
-            let mut said = Some(Leaves::Unsaid {
-                branch: branch.clone(),
-                workflow: workflow.clone(),
-            });
-            for run in runs {
-                let job = match Gate(gate).ended(&run, || github.job_attempts(repo, run.id))? {
-                    Ended::Passed => None,
-                    Ended::Broken(name) => Some(name),
-                    Ended::Red { failed, unsaid } => match failed.into_iter().find(|job| !spared(&job.name)) {
-                        Some(job) => Some(job.name),
-                        None if unsaid.iter().all(|job| spared(&job.name)) => None,
-                        None => continue,
-                    },
-                    Ended::NoMachine | Ended::Silent => continue,
-                };
-                said = job.map(|job| Leaves::Red {
-                    branch: branch.clone(),
-                    job,
-                    run: RunRef {
-                        repo: repo.clone(),
-                        id: run.id,
-                    },
-                });
-                break;
-            }
-            leaves.extend(said);
+            let runs = ahead.runs(github, (repo, &branch), workflow)?;
+            let red = |ended: Ended| ended.red(&spared);
+            leaves.extend(
+                match Gate(gate).newest(runs, |run| ahead.jobs(github, repo, run), red)? {
+                    None => Some(Leaves::Unsaid {
+                        branch: branch.clone(),
+                        workflow: workflow.clone(),
+                    }),
+                    Some((run, job)) => job.map(|job| Leaves::Red {
+                        branch: branch.clone(),
+                        job,
+                        run: RunRef {
+                            repo: repo.clone(),
+                            id: run.id,
+                        },
+                    }),
+                },
+            );
         }
         Ok(leaves)
     }
@@ -430,6 +422,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             lines,
             mains,
             files,
+            ahead,
             own,
         } = *by;
         let listing = self.store.as_ref().tasks()?;
@@ -454,9 +447,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             leaves.push(Leaves::NoCommit(line.sha.clone()));
             return Ok(Found::short(Some(line), leaves));
         };
-        let state = self.state(github, pr)?;
+        let state = self.state_ahead(github, ahead, pr)?;
         let request = Self::request(&line, sha);
-        let (judged, act) = self.judged(github, mains, &request, &state)?;
+        let (judged, act) = self.judged(github, (mains, ahead), &request, &state)?;
         leaves.extend(judged);
         if own {
             leaves.retain(|why| !matches!(why, Leaves::ByHand(_)));
@@ -506,7 +499,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if let Some(task) = listing.task_of(&pr.into()) {
             leaves.extend(self.all_stopped(task, pr)?);
         }
-        let state = self.state(github, pr)?;
+        let state = self.state_ahead(github, by.ahead, pr)?;
         let request = MergeRequest {
             pr: pr.clone(),
             sha: state.standing.ci.head.clone(),
@@ -516,7 +509,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             decision: None,
             reverts: None,
         };
-        leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
+        leaves.extend(self.judged(github, (by.mains, by.ahead), &request, &state)?.0);
         leaves.extend(Leaves::files(by.files, &request, self.only_settings(&state))?.err());
         Ok(Found::short(None, leaves))
     }
@@ -559,11 +552,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What `request`, which stands as `state` has it, leaves to a person at the head it names, where `mains`
-    /// names the checks on each default branch; and its merge, none where its repository allows none of the kind.
+    /// names the checks on each default branch and `ahead` holds what was read before; and its merge, none where its
+    /// repository allows none of the kind.
     fn judged(
         &self,
         github: &impl GitHub,
-        mains: &[MainRow],
+        (mains, ahead): (&[MainRow], &Ahead),
         request: &MergeRequest,
         state: &State,
     ) -> Result<(Vec<Leaves>, Option<Act>), CompanyError> {
@@ -621,7 +615,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let files: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
-        let red = Leaves::red(github, &pr.repo, mains, spared)?.into_iter();
+        let red = Leaves::red(github, ahead, (&pr.repo, mains), spared)?.into_iter();
         // Where no job tests a request, none tests the branch.
         leaves.extend(red.filter(|why| !(only_settings && matches!(why, Leaves::Unwatched(_)))));
         let listing = self.store.as_ref().tasks()?;
@@ -640,7 +634,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         after: &[PullRequestRef],
     ) -> Result<Vec<Leaves>, CompanyError> {
-        let states = github.pr_states(after)?;
+        if after.is_empty() {
+            return Ok(Vec::new());
+        }
+        let states = github.pr_states(after)?.whole()?;
         let mut leaves = Vec::new();
         for other in after {
             let unread = || Refusal::new(format!("GitHub shows no {other}, which {pr} merges after."));

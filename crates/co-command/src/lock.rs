@@ -1,7 +1,7 @@
 //! The lock of macOS that a member's commands start under: what stands in a closed place is not read, listed, written
 //! or renamed, however a command spells it. co writes its files into one folder; a script there starts each command.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -17,6 +17,8 @@ use co_store::hooks::ReplaceAs as _;
 use regex::Regex;
 use serde::Deserialize;
 use thiserror::Error;
+
+pub mod rules;
 
 /// `[lock]` of `shell.toml`: what the lock closes, and what starts without it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -45,6 +47,32 @@ pub struct Lock {
     /// laying says nothing of it, nor of what lies below it.
     #[serde(default)]
     pub harmless: Vec<LockedPath>,
+    /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
+    /// one whose keys the lock closes. A command can set another value.
+    #[serde(default)]
+    pub vars: BTreeMap<Variable, LockedPath>,
+}
+
+/// The name of a variable of the environment.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Variable(String);
+
+/// A text that names no variable.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("`{0}` names no variable: capital letters, digits and `_` alone, a letter first")]
+pub struct NoVariable(String);
+
+impl TryFrom<String> for Variable {
+    type Error = NoVariable;
+
+    fn try_from(text: String) -> Result<Variable, NoVariable> {
+        let names = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+        match text.starts_with(|c: char| c.is_ascii_uppercase()) && text.chars().all(names) {
+            true => Ok(Variable(text)),
+            false => Err(NoVariable(text)),
+        }
+    }
 }
 
 /// An application's bundle identifier.
@@ -186,9 +214,14 @@ impl LockedPath {
 
     /// Whether it is `path`, or a folder that `path` lies below.
     fn holds(&self, path: &Path, home: &Path) -> bool {
+        self.reach(home)
+            .is_some_and(|reach| reach.is_match(&path.to_string_lossy()))
+    }
+
+    /// What it and each path below it matches.
+    fn reach(&self, home: &Path) -> Option<Regex> {
         let (fixed, names) = self.split(home);
-        let whole = format!("{}(/|$)", LockedPath::expression(&fixed, &names));
-        Regex::new(&whole).is_ok_and(|whole| whole.is_match(&path.to_string_lossy()))
+        Regex::new(&format!("{}(/|$)", LockedPath::expression(&fixed, &names))).ok()
     }
 
     /// What stands there: the path itself, or each that its names with a `*` stand for.
@@ -256,6 +289,14 @@ impl LockedPath {
         read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
+    /// It in `home`, each `*` as it is spelled.
+    fn spelled(&self, home: &Path) -> PathBuf {
+        match self.0.strip_prefix("~/") {
+            Some(below) => home.join(below),
+            None => PathBuf::from(&self.0),
+        }
+    }
+
     /// The filter of a sandbox profile that holds it and all below it.
     fn filter(&self, home: &Path) -> String {
         let (fixed, names) = self.split(home);
@@ -297,6 +338,11 @@ pub enum Remark {
         real: PathBuf,
     },
 }
+
+/// A path of the table that stood when the lock was laid and is gone.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[error("{0} stood there and is gone: write its new place into the table, or take its line out")]
+pub struct Gone(pub LockedPath);
 
 /// Something that the table closes and that can be read under the lock all the same, so that a person has to decide.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -359,6 +405,12 @@ impl Looked {
 }
 
 impl Lock {
+    /// Its closed and kept paths that name one thing each. Behind a `*` things come and go.
+    fn fixed(&self) -> impl Iterator<Item = &LockedPath> {
+        let paths = self.places.iter().chain(&self.kept);
+        paths.filter(|path| !path.0.contains('*'))
+    }
+
     /// The lock with the places it can hold in `home`, each of its paths by its real one too, and what there is to say of
     /// them. It looks at the places alone, at nothing in them: [`Lock::gaps`] does.
     pub fn standing(mut self, home: &Path) -> io::Result<(Lock, Vec<Remark>)> {
@@ -440,6 +492,9 @@ pub struct Turned {
     laid: Option<SystemTime>,
 }
 
+/// The file of the paths that stood when the lock was laid, a line each.
+const STOOD: &str = "stood";
+
 /// The folder of the lock's files on this machine.
 #[derive(Clone, Debug)]
 pub struct LockFolder {
@@ -472,7 +527,14 @@ impl LockFolder {
 
     /// Each file co lays there for `lock`: its name, its text and its mode.
     fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 3] {
-        let script = include_str!("lock/run.sh").replace("@FOLDER@", &self.folder.to_string_lossy());
+        // Neither a name nor a path can hold a quote.
+        let vars = lock.vars.iter().map(|(Variable(name), path)| {
+            let path = path.spelled(&self.home);
+            format!("export {name}='{}'\n", path.display())
+        });
+        let script = include_str!("lock/run.sh")
+            .replace("@FOLDER@", &self.folder.to_string_lossy())
+            .replace("@VARS@\n", &vars.collect::<String>());
         [
             ("profile.sb", self.profile(lock), 0o600),
             ("sign", "read outside the lock alone\n".to_owned(), 0o600),
@@ -487,10 +549,40 @@ impl LockFolder {
         if !lock.on {
             self.switch(false)?;
         }
+        let stood = self.stood()?;
+        let mut stands = String::new();
+        for path in lock.fixed() {
+            // One that is gone stays on the list until it is back or its line leaves the table.
+            if stood.contains(path) || !path.stands(&self.home)?.is_empty() {
+                stands += &format!("{path}\n");
+            }
+        }
+        self.folder.join(STOOD).replace_with(stands.as_bytes())?;
         for (name, text, mode) in self.files(lock) {
             self.folder.join(name).replace_as(text.as_bytes(), mode)?;
         }
         Ok(())
+    }
+
+    /// The paths that stood when a lock was laid.
+    fn stood(&self) -> io::Result<BTreeSet<LockedPath>> {
+        let lines = fs::read_to_string(self.folder.join(STOOD))
+            .if_there()?
+            .unwrap_or_default();
+        let read = lines.lines().map(str::parse).collect::<Result<_, _>>();
+        read.map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    }
+
+    /// The paths of `lock` that stood when it was laid and are gone.
+    pub fn gone(&self, lock: &Lock) -> io::Result<Vec<Gone>> {
+        let stood = self.stood()?;
+        let mut gone = Vec::new();
+        for path in lock.fixed().filter(|path| stood.contains(path)) {
+            if path.stands(&self.home)?.is_empty() {
+                gone.push(Gone(path.clone()));
+            }
+        }
+        Ok(gone)
     }
 
     /// Why `lock` holds nobody though its table says it is on; none where it holds, or is meant to be off.

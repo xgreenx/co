@@ -25,7 +25,7 @@ use co_fixtures::{account, name};
 use co_github::{Carry, CarryError, Known, PullRequest};
 use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
-use co_review::diff::DiffAsk;
+use co_review::diff::{DiffAsk, Whole};
 use co_review::findings::Findings;
 use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read, Reads};
@@ -1549,6 +1549,7 @@ impl Clone {
         self.bench.co(key).diff(&DiffAsk {
             pr: &pr,
             clone: &clone,
+            whole: &Whole::of(&pr, &clone)?,
             since,
             on_behalf,
         })

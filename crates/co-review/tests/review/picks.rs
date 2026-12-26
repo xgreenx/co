@@ -5,7 +5,7 @@ use std::iter;
 
 use co_core::{Assigned, PrLinked, PrRow, Sha, Verdict};
 use co_fixtures::tasks::{HEAD, URL, pull};
-use co_review::answers::AskedAt;
+use co_review::answers::{AskedAt, NoCallers};
 
 use crate::answers::{Case, OwnEntry};
 use crate::findings::{DROPPED, Found};
@@ -89,6 +89,7 @@ impl Case {
             task_id: &self.desk.task,
             pr: &pull(url),
             sha: &self.head,
+            callers: &NoCallers,
         };
         let said = self
             .desk

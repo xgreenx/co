@@ -9,6 +9,7 @@ use std::sync::LazyLock;
 use clap::CommandFactory as _;
 use co_command::laid::{Installed, InstalledUnlike, Laid, Places, Unlike};
 use co_command::lock::LockFolder;
+use co_command::lock::rules::ToolRules;
 use co_core::company::Settings;
 use co_core::{Build, Config, Env, Home, IfThere as _, Refusal, pattern};
 use co_ledger::Guide;
@@ -20,6 +21,7 @@ use regex::Regex;
 use super::checkout::{Checkout, Tables as _, Within as _};
 use super::commands::Texts;
 use super::expected::{Expected, FILE};
+use super::staff::StaffRoll;
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
@@ -56,13 +58,16 @@ pub struct Found {
     root: PathBuf,
     wrong: Vec<String>,
     told: Vec<String>,
+    /// The members its settings name that the staff lacks, each told too.
+    strangers: Vec<String>,
     /// What is wrong in the skills of the home: none of the checkout's, so no fault of it.
     skills: Vec<String>,
 }
 
 impl Found {
-    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`.
-    pub fn at(root: &Path, home: &Home, env: &Env) -> Result<Found, Refusal> {
+    /// What is wrong in the checkout `root` and in the skills and the lock of `home`; the page it names is fetched with `env`,
+    /// and the members it names are those of `staff`.
+    pub fn at(root: &Path, home: &Home, env: &Env, staff: &StaffRoll) -> Result<Found, Refusal> {
         let root = root
             .canonicalize()
             .map_err(|e| Refusal::new(format!("{}: {e}", root.display())))?;
@@ -79,6 +84,7 @@ impl Found {
             }
         };
         found.tables(&build, expected.as_ref())?;
+        found.members(&build, expected.as_ref(), staff);
         found.company(&root, &build, env);
         found.texts(&root, &build);
         found.page(&root, env);
@@ -98,6 +104,17 @@ impl Found {
     /// Each thing that is wrong.
     pub fn wrong(&self) -> &[String] {
         &self.wrong
+    }
+
+    /// The members its settings name that the staff lacks, as lines that stop no merge; empty where there are none.
+    pub fn strangers(&self) -> String {
+        match self.strangers.is_empty() {
+            true => String::new(),
+            false => format!(
+                "\nIt names members the staff lacks, which stop no merge: a limit on one of them holds for nobody.{}",
+                self.listed(&self.strangers)
+            ),
+        }
     }
 
     /// What is wrong here that `before` doesn't have, whatever line of a file and whatever checkout each names.
@@ -157,6 +174,26 @@ impl Found {
         Ok(())
     }
 
+    /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
+    /// who left; a line may name one who left for a case of the past. None of it is wrong.
+    fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
+        let StaffRoll::Known { now, left } = staff else {
+            self.told.push(format!(
+                "the members of build/limits.toml and build/{FILE} are not asked: no company's staff is here"
+            ));
+            return;
+        };
+        let limits = build.limits().map(|limits| limits.limits).unwrap_or_default();
+        let gone = limits
+            .iter()
+            .map(|limit| limit.member.as_str())
+            .filter(|name| !now.contains(*name) && left.contains(*name));
+        self.told
+            .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
+        self.strangers = staff.strangers(build, expected).unwrap_or_default();
+        self.told.extend(self.strangers.iter().cloned());
+    }
+
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.
     fn company(&mut self, root: &Path, build: &Build, env: &Env) {
         let (what, file) = (format!("build/{COMPANY}"), build.path().join(COMPANY));
@@ -187,6 +224,11 @@ impl Found {
             .extend(own.map(|hook| format!("{SETTINGS}: a hook that co does not print: {hook}")));
     }
 
+    /// The fault of `laid`, a file that co lays, where another text stands there.
+    pub(crate) fn differs(laid: &str) -> String {
+        format!("{laid}: {}; `co settings lay` lays it", Unlike::Differs)
+    }
+
     /// The files co lays stand as it lays them in the checkout `root`, but for one whose setting is missing, which is
     /// told; and the hooks git runs in its repository are co's. An older text of co's in a hook is told: the program
     /// that serves laid it, and `co update` lays the new one.
@@ -199,6 +241,7 @@ impl Found {
             }
             match laid.unlike(root, places) {
                 Ok(None) => {}
+                Ok(Some(Unlike::Differs)) => self.wrong.push(Found::differs(laid.path())),
                 Ok(Some(unlike)) => self.wrong.push(format!("{laid}: {unlike}; `co settings lay` lays it")),
                 Err(e) => self.wrong.push(format!("{laid}: {e}")),
             }
@@ -237,17 +280,27 @@ impl Found {
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What
     /// reads all the same in a closed place is no state of the checkout: `co lock check` looks for it. A table that does not
-    /// read is told with the others.
+    /// read is told with the others. A path of the table without a rule of Claude Code's
+    /// is told too: as a fault it would keep each new place out of the table until somebody changed the other file.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
         };
+        // Whether that file reads is told with the hooks.
+        let rules = fs::read_to_string(self.root.join(SETTINGS)).ok();
+        if let Some(rules) = rules.and_then(|text| serde_json::from_str::<ToolRules>(&text).ok()) {
+            let unruled = rules.unruled(&lock, home);
+            self.told
+                .extend(unruled.iter().map(|path| format!("{SETTINGS}: {path}")));
+        }
         let compared = LockFolder::of(home).and_then(|parts| {
+            let gone = parts.gone(&lock)?;
             let (lock, said) = lock.standing(parts.home())?;
-            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?))
+            Ok((parts.unlike(&lock)?, said, parts.idle(&lock)?, gone))
         });
         match compared {
-            Ok((unlike, said, idle)) => {
+            Ok((unlike, said, idle, gone)) => {
+                self.wrong.extend(gone.iter().map(|gone| format!("the lock: {gone}")));
                 self.told.extend(idle.map(|idle| idle.to_string()));
                 self.told.extend(unlike.iter().map(|part| {
                     format!(

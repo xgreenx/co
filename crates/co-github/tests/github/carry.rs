@@ -1341,6 +1341,27 @@ fn a_pr_with_no_base_named_is_not_read() {
         .expect_err("no base is named");
 }
 
+/// Break: refuse every expected PR for the account whose limit is used up.
+#[test]
+fn a_paused_accounts_bases_leave_the_others_named() {
+    let cache = TempDir::new().expect("a folder");
+    let (sha, elsewhere) = ("d".repeat(40), "https://github.com/elsewhere/shop/pull/10");
+    let mut github = FakeGitHub::new();
+    github.add(URL, &sha, &[]);
+    github.add(elsewhere, &sha, &[]);
+    github.paused.insert("elsewhere".to_owned());
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    carry.expect(&[&pull(URL), &pull(elsewhere)]);
+    let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
+    let error = carry
+        .kept(&pull(elsewhere), &commit_id(&sha), &given)
+        .expect_err("its account is paused");
+    assert!(error.source.limited(), "{error}");
+    let named = carry.kept(&pull(URL), &commit_id(&sha), &given);
+    assert!(named.is_ok(), "{named:?}");
+    assert_eq!(github.pulls(), 1, "one query names all");
+}
+
 /// A daemon that answers `answers` questions of a carry, then none.
 struct Lends {
     carry: KeptCarry,

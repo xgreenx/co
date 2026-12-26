@@ -338,6 +338,49 @@ fn a_member_marks_what_was_merged_before_the_list() {
     assert!(why.contains(&saw), "{why}");
 }
 
+/// Breaks: refuse the owner the live step that `co finish` marked; leave the row done with it open; or say nothing of the
+/// row, which has to end again.
+#[test]
+fn a_row_ended_too_early_is_opened_again_with_its_live_step() {
+    let desk = Rows::new();
+    let task = desk.0.task().to_owned();
+    desk.writes("developer", "Sign", "- live: a guest reads it\n")
+        .expect("steps");
+    let end = [
+        "finish",
+        &task,
+        "Sign",
+        "--result",
+        "https://example.org/left",
+        "--seen",
+        "the sign there: it hangs",
+        "--part",
+        "1=done",
+    ];
+    desk.0.runs("developer", &end).expect("an end");
+    let state = |state: &str| {
+        desk.0
+            .plan()
+            .contains(&format!("| Sign: a word | dry-developer |  | 1 | {state} |"))
+    };
+    assert!(state("done"), "{}", desk.0.plan());
+
+    let why = desk
+        .steps("peer", "Sign", &["--open", "1"])
+        .expect_err("another member's row");
+    assert!(why.contains("by its owner"), "{why}");
+    assert!(state("done"));
+    let told = desk.steps("developer", "Sign", &["--open", "1"]).expect("a mark");
+    assert_eq!(
+        told,
+        format!(
+            "0 of 1 steps done\n1. open: live: a guest reads it\nThe row is open again: `co finish {task} Sign --seen \
+             \"<what, where, what it showed>\"` ends it once you saw it work.\n"
+        )
+    );
+    assert!(state("open"), "{}", desk.0.plan());
+}
+
 /// Breaks, each in turn: take a new row without steps, ask for those of a row that was there, or refuse them where the
 /// company asks for none; name no example that fits the row's size; or refuse a renamed row that takes its steps along.
 #[test]

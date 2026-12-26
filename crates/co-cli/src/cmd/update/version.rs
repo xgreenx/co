@@ -23,7 +23,6 @@ use co_github::Commit;
 use co_messages::queue::QueueCheck;
 use co_store::order::Subtask;
 use co_store::store::Store;
-use co_sys::FileLock;
 use co_watch::train::{End, Opened};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -37,6 +36,7 @@ use super::main_git::MainGit;
 use super::pin::{FOLDER, LOCKED, PIN, Pin};
 use super::proofs::{CHECKOUT, Proofs, Tried};
 use super::trial::{Trial, Tries};
+use super::turn::Turn;
 use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
 use crate::cmd::msg::Print as _;
 use crate::{Checked, Command as CliCommand, Context};
@@ -270,6 +270,11 @@ impl Trials {
         toml::from_str(text).map_err(|e| Refusal::new(format!("{}: {e}", Trials::FILE)))
     }
 
+    /// The commands that try a version, each as a line.
+    fn commands(&self) -> Vec<String> {
+        self.trial.iter().map(|command| command.join(" ")).collect()
+    }
+
     /// Those in `build`; without the file nothing is tried and nothing looked at.
     pub fn of(build: &Build) -> Result<Trials, Refusal> {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
@@ -333,7 +338,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
-        let trial = Trial::at(home);
+        let trial = Trial::at(home, &main);
         let way = Way {
             update: Update {
                 checkout: main.clone(),
@@ -373,12 +378,11 @@ impl Way<'_> {
     pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Halt> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
-        fs::create_dir_all(&folder).map_err(unwritten)?;
-        let (lock, under_way) = (folder.join("lock"), folder.join(UNDER_WAY));
-        let Some(_held) = FileLock::try_open(&lock).map_err(unwritten)? else {
+        let Some(_turn) = Turn::of_a_way(&folder).map_err(unwritten)? else {
             return Ok(None);
         };
-        under_way
+        folder
+            .join(UNDER_WAY)
             .replace_with(args.to.to_string().as_bytes())
             .map_err(unwritten)?;
         let way = if args.to == To::Next {
@@ -450,12 +454,23 @@ impl Way<'_> {
             let open = self.update.github.pull_request(Some(&request), None, main.main);
             let open = open.at(Stage::Request)?;
             let tried = self.proofs().tried(&next.commit).at(Stage::Merge)?;
-            if tried.is_none_or(|tried| tried.head != open.head_sha) {
+            let Some(tried) = tried.filter(|tried| tried.head == open.head_sha) else {
                 let why = format!(
                     "{request} stands at {}, which no trial of this machine passed: close it and call again",
                     open.head_sha
                 );
                 return Err(why).at(Stage::Merge);
+            };
+            if args.by_itself && open.draft {
+                // As it was opened: the call that did ended before it told the daemon, which makes it ready.
+                out.print(format_args!("{request} is open and not offered yet\n"))?;
+                let trials = Trials::of(&Build::at(main.main.join(BUILT))).at(Stage::Request)?;
+                return Ok(End::Opened(Opened {
+                    laid: tried.laid,
+                    pr: open.reference,
+                    head: open.head_sha,
+                    passed: trials.commands(),
+                }));
             }
             if args.by_itself {
                 out.print(format_args!("{request} waits to merge\n"))?;
@@ -638,7 +653,14 @@ impl Way<'_> {
         let program = bin.join(Tree::in_files(&checkout)?.binary());
         fs::rename(&laid, &program).at(Stage::Pin)?;
         fs::copy(checkout.join(SETTINGS), Settings::beside(&program)).at(Stage::Pin)?;
-        there.git(&["add", "--", PIN, LOCKED]).at(Stage::Pin)?;
+        let laid = match next.made {
+            Made::Release(_) => self.lays(&program, &checkout).at(Stage::Pin)?,
+            // Its commit undoes them with the pin.
+            Made::Merge(_) => Vec::new(),
+        };
+        let files = [PIN, LOCKED].into_iter().chain(laid.iter().map(String::as_str));
+        let add: Vec<&str> = ["add", "--"].into_iter().chain(files).collect();
+        there.git(&add).at(Stage::Pin)?;
         there
             .git(&["commit", "--quiet", "--signoff", "-m", &next.title()])
             .at(Stage::Pin)?;
@@ -657,9 +679,12 @@ impl Way<'_> {
         let took = match next.made {
             Made::Release(_) => {
                 let began = Instant::now();
-                self.trial.run(&program).at(Stage::Trial)?;
+                let passed = self.trial.run(&program).at(Stage::Trial)?;
                 let took = began.elapsed();
-                out.print(format_args!("served a store of its own in {} s\n", took.as_secs()))?;
+                out.print(format_args!(
+                    "served a store of its own in {} s and {passed}\n",
+                    took.as_secs()
+                ))?;
                 Some(took)
             }
             Made::Merge(_) => None,
@@ -668,6 +693,7 @@ impl Way<'_> {
         let record = Tried {
             head: tried.clone(),
             back: matches!(next.made, Made::Merge(_)),
+            laid: laid.clone(),
         };
         self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
@@ -675,7 +701,7 @@ impl Way<'_> {
         let to = format!("+{tried}:refs/heads/{}", next.branch);
         main.git(&["push", "--quiet", &main.address()?, &to])
             .at(Stage::Request)?;
-        let body = next.body(&trials, took);
+        let body = next.body(&trials, &laid, took);
         let offer = Offer {
             repo: &main.repository()?,
             branch: &next.branch,
@@ -687,8 +713,19 @@ impl Way<'_> {
         Ok(Opened {
             pr: request,
             head: tried,
-            passed: trials.trial.iter().map(|command| command.join(" ")).collect(),
+            passed: trials.commands(),
+            laid,
         })
+    }
+
+    /// Has `program` lay its own texts in `checkout`: the files that it wrote.
+    fn lays(&self, program: &Path, checkout: &Path) -> Result<Vec<String>, Refusal> {
+        let lay = [&program.display().to_string(), "settings", "lay", "."].map(str::to_owned);
+        let done = self.ran(&lay, checkout, &[])?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Runs `commands` in `checkout`, each told of the `program` under trial.
@@ -944,8 +981,8 @@ impl Next {
         }
     }
 
-    /// The text of its request; `took` is how long the program's own trial ran.
-    fn body(&self, trials: &Trials, took: Option<Duration>) -> String {
+    /// The text of its request, which brings the texts `laid` too; `took` is how long the program's own trial ran.
+    fn body(&self, trials: &Trials, laid: &[String], took: Option<Duration>) -> String {
         let (why, changes) = match &self.made {
             Made::Release(version) => (
                 format!("The company's `co` moves to version {version}."),
@@ -956,6 +993,10 @@ impl Next {
                 format!("All else that {merge} changed is undone with it."),
             ),
         };
+        let laid: String = laid
+            .iter()
+            .map(|file| format!("\n- `{file}` is the text that this version lays."))
+            .collect();
         let served = took.map_or_else(String::new, |took| {
             let took = took.as_secs();
             format!("- The program served a manager and two members on a store of its own, in {took} s.\n")
@@ -966,7 +1007,7 @@ impl Next {
             .map(|command| format!("- `{}`: passed.\n", command.join(" ")))
             .collect();
         format!(
-            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}\n\n\
+            "{why}\n\n**Changes**\n- `{PIN}` names {}/commit/{} in place of `{}`. {changes}{laid}\n\n\
              **Verified**\n- The commit is on `main` of its repository, and its checks passed there.\n- The program reads \
              the settings of this request.\n{served}{passed}\n**Not verified**\n- The program on the live store: `co version` \
              looks at it once it serves.\n",

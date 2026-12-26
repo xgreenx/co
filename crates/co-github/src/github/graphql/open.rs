@@ -27,6 +27,7 @@ struct OpenPullRaw {
     is_draft: bool,
     created_at: Stamp,
     head_ref_name: String,
+    base_ref_name: String,
     is_cross_repository: bool,
     additions: u64,
     deletions: u64,
@@ -77,6 +78,7 @@ impl OpenRaw {
                 draft: raw.is_draft,
                 opened: raw.created_at.0,
                 branch: raw.head_ref_name,
+                base: raw.base_ref_name,
                 fork: raw.is_cross_repository,
                 lines: raw.additions + raw.deletions,
                 files: raw

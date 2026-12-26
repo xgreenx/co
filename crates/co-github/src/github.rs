@@ -1,14 +1,17 @@
-//! GitHub's reads and writes through `gh`: pull requests, checks, merge states and files. `Gh`
+//! GitHub's reads and writes through `gh`, and those of the App over connections where a [`gh::Gh`] has them: pull requests, checks, merge states and files. `Gh`
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
 pub mod acts;
 pub mod again;
 pub mod ancestry;
+pub mod answers;
 pub(crate) mod api;
+mod asks;
 pub mod beside;
 pub mod checkout;
 pub mod commit;
+pub mod connection;
 mod copied;
 pub mod counts;
 pub mod error;
@@ -23,6 +26,7 @@ pub mod object;
 pub mod pause;
 mod process;
 pub mod pull_request;
+mod rate;
 pub mod reader;
 pub mod record;
 pub(crate) mod rest;
@@ -37,6 +41,7 @@ use std::path::Path;
 use co_core::{PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha};
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
+use crate::github::answers::Answers;
 use crate::github::commit::Commit;
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
@@ -53,36 +58,36 @@ pub type Result<T, E = GitHubError> = std::result::Result<T, E>;
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
-/// open PR's file list may be kept for its last base and head.
+/// open PR's file list may be kept for its last base and head. A read of many PRs fails where none of them was read.
 pub trait GitHub: Sync {
     /// The PR `pr` names (a link, a number, a branch, or the checkout's own where None), in `repo` where named.
     fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest>;
     /// Open PRs or issues on `owners` that match `flags`, as `gh search` lists them; at most 100.
     fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>>;
     /// Each PR's newest commits, comments and reviews.
-    fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>>;
+    fn activity(&self, prs: &[PullRequestRef]) -> Result<Answers<Activity>>;
     /// Everybody who touched `pr`. An error where GitHub lists only some of them.
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched>;
     /// What GitHub itself records of `pr`'s head: whose pushes made its branch, and which app's checks ran there.
     fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord>;
     /// How CI stands on each PR's head; a PR with no commit is left out.
-    fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>>;
+    fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>>;
     /// Each PR's merge state.
-    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>>;
+    fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>>;
     /// Each PR's head commit and size, its state and opener, and whose review it asks.
-    fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>>;
+    fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>>;
     /// Each PR's state.
-    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>>;
+    fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>>;
     /// The base branch of each PR with the commit GitHub compares it with, and its head with that commit's parents; a PR
     /// with no commit is left out.
-    fn tips(&self, prs: &[PullRequestRef]) -> Result<ByPr<Tips>>;
+    fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>>;
     /// Every path each PR changes, with the old path of each rename; none of a PR whose files take a question of their
     /// own ([`GitHub::whole_files`]): it renames one, or changes more than one answer lists.
-    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<ByPr<Option<Vec<String>>>>;
-    /// `pr` as one answer shows it; none where GitHub does not show it, or it has no commit.
-    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>>;
+    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<Answers<Option<Vec<String>>>>;
+    /// Each PR as one answer shows it; one that GitHub does not show, or that has no commit, is left out.
+    fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>>;
     /// How each PR merged or closed.
-    fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>>;
+    fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>>;
     /// Every path the PR changes at its head, with the old path of each rename.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>>;
     /// The PR's own file list, at most 3000; a list at that cap is an error.

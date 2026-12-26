@@ -15,14 +15,22 @@ use co_core::{TakeSaid, Taken};
 use co_fixtures::Program as _;
 use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY};
 use co_fixtures::github::Called;
-use co_fixtures::tasks::step;
-use co_messages::queue::OpenRoute;
+use co_fixtures::store;
+use co_fixtures::tasks::{AT, step};
+use co_messages::queue::{MergeLook, MergeLookRoute, OpenRoute};
+use co_review::state::{Remembered, StateRoute};
 use co_sys::Used;
 use serde::de::IgnoredAny;
 
 use self::typed::{ASKS, TYPED, UNMEASURED};
 use super::*;
 
+/// The folder of the clone beside the programs.
+const CLONE: &str = "clone";
+/// The file of a review, beside them.
+const REVIEW: &str = "review.json";
+/// A review that finds nothing.
+const FINDS_NOTHING: &str = r#"{"decision":"approve","read":"whole","findings":[],"components":[{"name":"callers","held":true,"why":"none changed"}]}"#;
 /// The line that `co` logs as it ends, before its counts.
 const ASKED: &str = "what the command asked of the system ";
 /// How the kernel names the bytes that a process and those it waited for read.
@@ -42,6 +50,8 @@ struct Firm {
     programs: TempDir,
     path: OsString,
     transcript: String,
+    /// The head of each request.
+    head: String,
 }
 
 /// A run of a command.
@@ -54,6 +64,39 @@ struct Counted {
     read: Option<u64>,
     /// The calls of `gh` and `git`, in order.
     calls: Vec<String>,
+}
+
+/// What `gh` answers of each open request: one commit, `head`, on `base`.
+struct GitHubAnswers<'a> {
+    head: &'a str,
+    base: &'a str,
+}
+
+impl GitHubAnswers<'_> {
+    /// The shell lines that answer a call of `gh` from the files that this writes to `folder`; any other call fails.
+    fn script(&self, folder: &Path) -> String {
+        let viewed = r#"{"url":"$URL","headRefOid":"$HEAD","baseRefName":"main","baseRefOid":"$BASE","author":{"login":"ada"},"changedFiles":1,"state":"OPEN","headRefName":"the-page","isDraft":false}"#
+            .replace("$URL", &format!("https://github.com/{REPO}/pull/100"));
+        let files = r#"[{"filename":"a.txt","status":"modified","patch":"@@ -1 +1 @@\n-one\n+two","additions":1,"deletions":1,"changes":2}]"#;
+        let compared = format!(
+            r#"{{"status":"ahead","ahead_by":1,"behind_by":0,"files":{files},"merge_base_commit":{{"sha":"$BASE"}}}}"#
+        );
+        let answers = [
+            ("view", "'pr view '*", viewed.as_str()),
+            ("compare", "'api repos/'*/compare/*", &compared),
+            ("files", "'api '*/pulls/*/files*", files),
+            ("graphql", "'api graphql '*", include_str!("costs/graphql.json")),
+            ("repository", "'api repos/'*", r#"{"default_branch":"main"}"#),
+        ];
+        let mut script = "case \"$*\" in\n".to_owned();
+        for (name, call, answer) in answers {
+            let file = folder.join(name);
+            let answer = answer.replace("$HEAD", self.head).replace("$BASE", self.base);
+            fs::write(&file, answer).expect("an answer");
+            script += &format!("{call}) cat '{}' ;;\n", file.display());
+        }
+        script + "*) exit 1 ;;\nesac"
+    }
 }
 
 impl Firm {
@@ -86,6 +129,8 @@ impl Firm {
             }
         }
         let programs = TempDir::new().expect("a folder");
+        fs::write(programs.path().join(REVIEW), FINDS_NOTHING).expect("a review");
+        let [base, head] = Firm::commits(&programs.path().join(CLONE));
         let line = format!("{{\"type\":\"user\",\"message\":\"{}\"}}\n", "x".repeat(1000));
         let answer = r#"{"type":"assistant","message":{"usage":{"input_tokens":9}}}"#;
         let transcript = case.home.path().join("transcript.jsonl");
@@ -95,10 +140,15 @@ impl Firm {
             .map(|at| at.join("git"))
             .find(|git| git.exists());
         let git = format!("exec '{}' \"$@\"", git.expect("a git").display());
-        for (name, then) in [("gh", "exit 1"), ("git", git.as_str())] {
+        let gh = GitHubAnswers {
+            head: &head,
+            base: &base,
+        };
+        for (name, then) in [("gh", gh.script(programs.path()).as_str()), ("git", git.as_str())] {
             let calls = programs.path().join("calls");
+            // One write for each call: two may go out at once.
             let script = format!(
-                "#!/bin/sh\necho {name} $* | tr '\\n' ' ' >> '{0}'\necho >> '{0}'\n{then}\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$(echo {name} $* | tr '\\n' ' ')\" >> '{}'\n{then}\n",
                 calls.display()
             );
             programs.path().join(name).script(&script).expect("a program");
@@ -107,9 +157,31 @@ impl Firm {
         Firm {
             path: env::join_paths(paths).expect("a path"),
             transcript: transcript.display().to_string(),
+            head,
             case,
             programs,
         }
+    }
+
+    /// Makes `clone` a clone of the company's repository at the head of a request: the commit it starts from, and the
+    /// head. Its remote `public` is one that strangers read.
+    fn commits(clone: &Path) -> [String; 2] {
+        clone.init("main");
+        let address = format!("https://github.com/{REPO}.git");
+        clone.run(&["remote", "add", "origin", &address]);
+        clone.run(&["remote", "add", "public", "https://github.com/ada/co.git"]);
+        let mail = ["AUTHOR", "COMMITTER"].map(|who| (format!("GIT_{who}_EMAIL"), "ada@users.noreply.github.com"));
+        let commits = ["one\n", "two\n"].map(|text| {
+            fs::write(clone.join("a.txt"), text).expect("a file");
+            for args in [&["add", "."][..], &["commit", "-q", "-m", "The page"]] {
+                let mut git = store::command(clone);
+                let ended = git.args(args).envs(mail.clone()).status();
+                assert!(ended.expect("git runs").success(), "{args:?}");
+            }
+            clone.head()
+        });
+        clone.run(&["update-ref", "refs/remotes/origin/main", &commits[0]]);
+        commits
     }
 
     /// `co <args>` typed by `local_<key>` in a shell, `input` on its standard input.
@@ -120,7 +192,7 @@ impl Firm {
         let ran = Ran::given(
             Command::new("/bin/sh")
                 .args(["-c", &script])
-                .current_dir(self.programs.path())
+                .current_dir(self.programs.path().join(CLONE))
                 .env_clear()
                 .env("CO", Path::new(env!("CARGO_BIN_EXE_co")))
                 .env("PATH", &self.path)
@@ -130,8 +202,12 @@ impl Firm {
                 .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
                 .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
                 .env("TASK", "T-0002")
+                .env("HEAD", &self.head)
+                .env("REVIEW", self.programs.path().join(REVIEW))
                 .env("PR", format!("https://github.com/{REPO}/pull/100")),
-            &input.replace("$TRANSCRIPT", &self.transcript),
+            &input
+                .replace("$TRANSCRIPT", &self.transcript)
+                .replace("$HEAD", &self.head),
         );
         let calls = fs::read_to_string(&calls).expect("the calls");
         let calls: Vec<String> = calls.lines().map(str::to_owned).collect();
@@ -158,6 +234,7 @@ impl Firm {
                 files: count("files"),
                 bytes: count("bytes"),
                 looks: count("looks"),
+                tallies: count("tallies"),
                 ..Used::default()
             },
         };
@@ -248,7 +325,7 @@ fn the_end_of_a_turn_reads_a_transcript_once() {
     assert!(read.is_none_or(|read| read < once), "{read:?} of {}", lines.len());
 }
 
-/// Break: have `co msg inbox` read the store before it asks.
+/// Breaks: have `co msg inbox` read the store before it asks; or judge a request in `co self-merge try` itself.
 #[test]
 fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     let firm = Firm::of(FEW);
@@ -258,16 +335,29 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     };
     let asked = Arc::new(Mutex::new(Vec::new()));
     let routes = Arc::clone(&asked);
+    let kept = Remembered {
+        text: "it is open\n".to_owned(),
+        at: AT.parse().expect("a moment"),
+        head: None,
+    };
+    let judged = MergeLook {
+        text: "nothing keeps it\n".to_owned(),
+        at: AT.parse().expect("a moment"),
+        old: false,
+        failed: None,
+    };
     stand_in.serve(move |request: Request<IgnoredAny>| {
         routes.lock().expect("the routes").push(request.route.clone());
-        match request.route == OpenRoute::NAME {
-            true => Answer::of(&Vec::<Item>::new()),
-            false => Answer::refused("not today"),
+        match request.route.as_str() {
+            OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+            StateRoute::NAME => Answer::of(&Some(&kept)),
+            MergeLookRoute::NAME => Answer::of(&judged),
+            _ => Answer::refused("not today"),
         }
     });
     let mut faults = Vec::new();
     for line in ASKS {
-        let Counted { ran, said, cost, .. } = firm.types(line.by, line.args, "");
+        let Counted { ran, said, cost, .. } = firm.types(line.by, line.args, line.input);
         let asked: Vec<String> = asked.lock().expect("the routes").drain(..).collect();
         let whole = said && cost.used == Used::default() && asked == line.routes;
         if !whole {

@@ -4,6 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
+use co_review::early::{EarlyRoute, EarlyWords};
+use co_review::free::FreeRoute;
+use co_review::settled::SettledStates;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::crowded::CrowdRoute;
@@ -11,7 +14,11 @@ use co_watch::duty::Records;
 use co_watch::next::{NextRoute, Nexts};
 
 use super::Handlers;
+use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::copies::CopyUse;
+use crate::cmd::daemon::early::KeptEarly;
+use crate::cmd::daemon::free::Free;
 use crate::cmd::daemon::fresh::Freshness;
 use crate::cmd::daemon::moving::Moving;
 use crate::cmd::daemon::news::News;
@@ -19,7 +26,6 @@ use crate::cmd::daemon::own_runs::OwnRuns;
 use crate::cmd::daemon::pieces::Pieces;
 use crate::cmd::daemon::rests::Rests;
 use crate::cmd::daemon::states::States;
-use crate::cmd::daemon::{Daemon, MIRRORS};
 
 impl Common<'_> {
     /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
@@ -45,9 +51,12 @@ impl Common<'_> {
             identify: identify.clone(),
             on_the_way: Mutex::default(),
         };
+        let free = Free { looks: looks() };
+        let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
         let states = States {
             looks: looks(),
             standings: Arc::clone(&self.standings),
+            settled: SettledStates(home.state_dir(id).join("merged")),
         };
         let news = News {
             looks: looks(),
@@ -74,6 +83,7 @@ impl Common<'_> {
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
+            staff: Arc::clone(&self.staff),
             standings: Arc::clone(&self.standings),
             holds: Arc::new(sending),
             items: Arc::new(reading.clone()),
@@ -85,12 +95,19 @@ impl Common<'_> {
         };
         let givens = Givens {
             records: Records::of(home, id),
-            mirrors: self.daemon.mirrors(MIRRORS),
+            mirrors: self.daemon.mirrors(CopyUse::Conflicts),
         };
         let tokens = self.daemon.tokens(identify.clone());
+        let sessions = self.daemon.aws_sessions(identify.clone());
+        let reads = self.daemon.owners_reads(
+            identify.clone(),
+            self.daemon.sends(&self.room, &self.staff, Arc::clone(&self.clock)),
+        );
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
+            Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),
@@ -98,6 +115,8 @@ impl Common<'_> {
             Arc::new(pieces),
             Arc::new(news),
             Arc::new(tokens),
+            Arc::new(sessions),
+            Arc::new(reads),
         ]
     }
 }

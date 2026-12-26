@@ -5,13 +5,14 @@ use std::{fmt, slice};
 
 use co_core::company::OWNER;
 use co_core::{Account, Decision, Doer, MANAGER, Message, PrState, RoleKey, Sha};
-use co_github::{Before, GitHubReview, MergeState};
+use co_github::{Answers, Before, GitHubReview, MergeState};
 use co_store::store::{Store, Write};
 
 use super::{
     Act, ActError, Acting, AskedAt, Blocked, Company, CompanyError, GitHub, MergeMethod, MergeRequest, MergeStatus,
     Merged, Merging, Reading, Refusal, Seen, State, Stop, StopKind, Tasks as _, Yes, called,
 };
+use crate::answers::NoCallers;
 
 /// A request that every look found ready for the approval.
 struct Approvable {
@@ -131,7 +132,7 @@ impl Company<'_, Store> {
                 )
         };
         let settled = || {
-            let states = by.github.merge_states(one);
+            let states = by.github.merge_states(one).and_then(Answers::whole);
             states.is_ok_and(|states| !states.values().any(late))
         };
         if !settled() {
@@ -189,6 +190,7 @@ impl Company<'_, Store> {
             task_id: &task.id,
             pr,
             sha,
+            callers: &NoCallers,
         };
         if let Some(why) = self.unjudged(github, asked)? {
             return Err(no(why));
@@ -252,6 +254,7 @@ impl Company<'_, Store> {
         let merged = by
             .github
             .merge_states(slice::from_ref(pr))
+            .and_then(Answers::whole)
             .is_ok_and(|states| states.get(pr).is_some_and(|merge| merge.state == PrState::Merged));
         let ends = match merged {
             true => format!("GitHub shows {pr} as merged now, so its approval stays."),

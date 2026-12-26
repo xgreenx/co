@@ -12,7 +12,7 @@ use co_store::index::Index;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
-use co_store::{Label, Plan, Row, RowState, Waits};
+use co_store::{Label, Needed, Plan, Row, RowState, Stands, Waits};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use named::{Named, named, tasks};
@@ -90,6 +90,13 @@ impl RowsNow {
     /// The rows of the open task `task`.
     pub(crate) fn rows(&self, task: &str) -> &[Row] {
         self.0.rows(task)
+    }
+
+    /// What `row` of the open `task` waits for that has not come.
+    pub(crate) fn awaited(&self, task: &TaskId, row: &Row) -> Vec<Needed> {
+        let mut needed = self.0.needed(task.as_str(), row);
+        needed.retain(|one| one.stands != Stands::Done);
+        needed
     }
 
     /// Where `row`, an open one of the open `task`, stands.

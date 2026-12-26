@@ -2,6 +2,8 @@
 //! read and answer, the gate holds a take and the end of a turn, a request is linked and gets its verdict, and the ringer
 //! ticks. It starts no claude and reaches neither GitHub nor the company's store.
 
+use std::collections::BTreeSet;
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::os::unix::fs::{PermissionsExt as _, symlink};
@@ -19,6 +21,8 @@ use co_sys::FileLock;
 use jiff::Timestamp;
 use rustix::process::{Pid, Signal, kill_process};
 
+use super::CURRENT;
+use super::duties::{Handover, Left};
 use super::version::Tail;
 use crate::unwound::Unwound;
 
@@ -30,6 +34,10 @@ pub(crate) const TOOLS: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 pub(crate) const CALL: Duration = Duration::from_secs(120);
 /// How long the daemon may take to serve, and the ringer to tick: on a busy machine a new program starts slowly.
 const START: Duration = Duration::from_secs(120);
+/// How the line of a daemon's log begins that says it serves.
+pub(crate) const SERVES: &str = "co daemon: serving on ";
+/// How long the daemon of each version runs for the records of its duties, which each opens at its first turn, at once.
+const TURNS: Duration = Duration::from_secs(20);
 /// How long either may take to end once told.
 const END: Duration = Duration::from_secs(10);
 
@@ -48,7 +56,28 @@ const THREAD: &str = "threads/trial-trial-1.md";
 /// Who tries the program of a version.
 pub trait Tries {
     /// Tries `program`, which reads its settings beside it. Refused at the first step that fails, by its name.
-    fn run(&self, program: &Path) -> Result<(), Refusal>;
+    fn run(&self, program: &Path) -> Result<Passed, Refusal>;
+}
+
+/// What a program that passed its trial read of the records that the duties of the version before left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Passed {
+    /// All of them, so many.
+    Read(usize),
+    /// None: no version serves here.
+    NoneServes,
+    /// None: no sandbox to run the duties in starts here.
+    NoSandbox,
+}
+
+impl fmt::Display for Passed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Passed::Read(records) => write!(f, "read the {records} records that the version before left"),
+            Passed::NoneServes => f.write_str("read no record, for no version serves here"),
+            Passed::NoSandbox => f.write_str("read no record, for no sandbox for the duties starts here"),
+        }
+    }
 }
 
 /// What answers a trial's program for GitHub: a shell script after the lines that set `base`, `head` and `link`.
@@ -60,20 +89,42 @@ pub struct Trial {
     pub home: Home,
     /// What answers for GitHub: [`GITHUB`], or that of another version.
     pub github: String,
+    /// The program that serves, whose records the next one has to read; none there on a machine that no version serves.
+    pub before: PathBuf,
 }
 
 impl Trial {
-    /// The trial under `home` as a version gives it to the next one.
-    pub fn at(home: Home) -> Trial {
+    /// The trial under `home` of a program for the checkout `main`, as a version gives it to the next one.
+    pub fn at(home: Home, main: &Path) -> Trial {
         Trial {
             home,
             github: GITHUB.to_owned(),
+            before: main.join("bin").join(CURRENT),
         }
+    }
+
+    /// What the program of `place` reads of the one that serves.
+    fn reads(&self, place: &Place) -> Result<Passed, Refusal> {
+        if !self.before.exists() {
+            return Ok(Passed::NoneServes);
+        }
+        if !Handover::has_sandbox().map_err(|why| Refusal::new(format!("records: the sandbox: {why}")))? {
+            return Ok(Passed::NoSandbox);
+        }
+        let handover = Handover {
+            home: &self.home,
+            store: &place.store(),
+            turns: TURNS,
+        };
+        let left = handover.left_by(&self.before, &place.program, &place.folder.join("r"));
+        left.and_then(Left::read)
+            .map(Passed::Read)
+            .map_err(|why| Refusal::new(format!("records: {why}")))
     }
 }
 
 impl Tries for Trial {
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         let folder = self.home.path().join(FOLDER);
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         fs::create_dir_all(folder.parent().unwrap_or(&folder)).map_err(at)?;
@@ -93,10 +144,11 @@ impl Tries for Trial {
         };
         let _member = Beside::lay(program, &place.claude)?;
         place.lay().map_err(at)?;
-        place
-            .steps()
-            .map_err(|why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display())))?;
-        fs::remove_dir_all(&folder).map_err(at)
+        let stays = |why| Refusal::new(format!("{why}\n{}its folder stays: {}", place.logs(), folder.display()));
+        let passed = self.reads(&place).map_err(stays)?;
+        place.steps().map_err(stays)?;
+        fs::remove_dir_all(&folder).map_err(at)?;
+        Ok(passed)
     }
 }
 
@@ -303,7 +355,7 @@ impl Place<'_> {
 
     fn daemon(&self) -> Result<Running<'_>, Refusal> {
         let mut daemon = self.starts(&DAEMON)?;
-        daemon.until(&["co daemon: serving on "])?;
+        daemon.until(&[SERVES])?;
         Ok(daemon)
     }
 
@@ -397,7 +449,9 @@ impl Place<'_> {
     fn ringer(&self) -> Result<(), Refusal> {
         let mut ringer = self.starts(&RINGER)?;
         self.asked(Who::Second)?;
-        ringer.until(&["no wake reaches this member", Who::Second.name()])
+        ringer
+            .until(&["no wake reaches this member", Who::Second.name()])
+            .map(drop)
     }
 
     /// The manager's message to `who`: its id.
@@ -542,19 +596,21 @@ impl<'a> Running<'a> {
         self.ended || matches!(self.child.try_wait(), Ok(Some(_)))
     }
 
-    /// Waits for the line of its log that holds each of `words`.
-    pub(crate) fn until(&mut self, words: &[&str]) -> Result<(), Refusal> {
-        let mut last = String::new();
+    /// Waits for the line of its log that holds each of `words`: the lines that came by then, that one the last.
+    pub(crate) fn until(&mut self, words: &[&str]) -> Result<Vec<String>, Refusal> {
+        let mut lines = Vec::new();
         let why = match self.hears(START, |line| {
-            last = line;
-            words.iter().all(|word| last.contains(word))
+            let heard = words.iter().all(|word| line.contains(word));
+            lines.push(line);
+            heard
         }) {
-            Waited::Heard => return Ok(()),
+            Waited::Heard => return Ok(lines),
             Waited::Passed => format!("ran {START:?}"),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
         let (name, words) = (&self.name, words.join("…"));
+        let last = lines.into_iter().rfind(|line| Self::tells(line)).unwrap_or_default();
         Err(Refusal::new(format!(
             "`{name}` {why} before it said `{words}`; its last line: {last}"
         )))
@@ -562,12 +618,23 @@ impl<'a> Running<'a> {
 
     /// Lets it run for `time`.
     pub(crate) fn runs(&mut self, time: Duration) -> Result<(), Refusal> {
+        self.says(time, |_| false).map(drop)
+    }
+
+    /// Lets it run for `time`: the lines of its log that `takes` wants, each once.
+    pub(crate) fn says(&mut self, time: Duration, takes: impl Fn(&str) -> bool) -> Result<BTreeSet<String>, Refusal> {
+        let mut said = BTreeSet::new();
         let mut last = String::new();
         let why = match self.hears(time, |line| {
-            last = line;
+            if takes(&line) {
+                said.insert(line.clone());
+            }
+            if Self::tells(&line) {
+                last = line;
+            }
             false
         }) {
-            Waited::Heard | Waited::Passed => return Ok(()),
+            Waited::Heard | Waited::Passed => return Ok(said),
             Waited::Ended => "ended".to_owned(),
             Waited::Signal(signal) => format!("is left, for signal {signal} came,"),
         };
@@ -575,6 +642,11 @@ impl<'a> Running<'a> {
             "`{}` {why} before {time:?} were over; its last line: {last}",
             self.name
         )))
+    }
+
+    /// Whether a line can be the reason of an end: settings that don't parse are told with an empty line at the end.
+    fn tells(line: &str) -> bool {
+        !line.trim().is_empty()
     }
 
     /// Hands each line of its log to `heard` until that takes one, or `time` is over.
