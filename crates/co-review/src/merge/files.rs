@@ -16,7 +16,7 @@ pub trait HeadFiles {
 pub enum Files {
     /// Nothing found at the merge, and the line that tells so.
     Clean(String),
-    /// Faults that main has already, which stop no merge, in words.
+    /// What stops no merge, in words: faults that main has already, or members the settings name that the staff lacks.
     Pass(String),
     /// Nothing was checked: the request goes into a repository whose files the check does not know.
     Elsewhere,

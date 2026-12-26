@@ -106,7 +106,7 @@ pub struct FollowTold {
     /// What a lead was told holds the checkout back; none once it stands at main.
     held: Option<String>,
     /// What the settings at main name that the staff lacks, as a lead was told of it.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     strangers: BTreeSet<String>,
 }
 
