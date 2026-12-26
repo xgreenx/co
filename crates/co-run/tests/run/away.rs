@@ -415,7 +415,10 @@ fn a_clone_that_fetches_on_demand_fetches_no_head_it_lacks() -> Outcome {
         Bench::git_in(&github, &["config", key, "true"])?;
     }
     let from = format!("file://{}", github.display());
-    Bench::git_in(bench.folder.path(), &["clone", "-q", "--filter=blob:none", &from, "partial"])?;
+    Bench::git_in(
+        bench.folder.path(),
+        &["clone", "-q", "--filter=blob:none", &from, "partial"],
+    )?;
     let theirs = bench.commit(&[("theirs.txt", "of another branch\n")])?;
     bench.push("theirs")?;
     let partial = Bench {
