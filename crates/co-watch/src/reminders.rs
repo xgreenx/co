@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::MANAGER;
 use co_ledger::reminders::Look;
-use co_ledger::{LogError, Reminder, Reminders};
+use co_ledger::{Reminder, Reminders};
 use co_messages::messages::record::Wake;
 use co_store::roster::RosterError;
 use co_store::store::ReadStore;
@@ -15,10 +15,9 @@ use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::day::NextDay as _;
-use crate::duty::{Duty, Tell};
+use crate::day::{DAY, NextDay as _};
+use crate::duty::{Duty, PassError, Tell};
 
 /// The due reminders duty: one pass as each UTC day starts. A reminder added or moved to a day already told of is
 /// not told: the manager wrote it that day.
@@ -52,17 +51,6 @@ impl DueReminders {
     }
 }
 
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum RemindersError {
-    /// The reminders did not read.
-    #[error(transparent)]
-    Log(#[from] LogError),
-    /// The roster did not read.
-    #[error(transparent)]
-    Roster(#[from] RosterError),
-}
-
 impl DueReminders {
     /// What asks for each of the later looks due by `today`: their writer, or a member of their role once they are gone.
     fn looks(&self, reminders: &Reminders, today: Date) -> Result<Vec<Tell>, RosterError> {
@@ -90,15 +78,16 @@ impl DueReminders {
 
 impl Duty for DueReminders {
     const NAME: &'static str = "reminders";
+    const EVERY: Duration = DAY;
     type Told = RemindersTold;
-    type Error = RemindersError;
+    type Error = PassError;
 
-    /// Until the next UTC day starts.
-    fn every(&self, now: Timestamp) -> Duration {
-        now.until_next_day()
+    /// When the next UTC day starts.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
+        now.next_day()
     }
 
-    fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, RemindersError> {
+    fn pass(&mut self, told: &mut RemindersTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let (today, last) = (now.utc_day(), told.at.map(|at| at.utc_day()));
         let reminders = Reminders::of(&*self.store)?;
         let mut text = String::new();

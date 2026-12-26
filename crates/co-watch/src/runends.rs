@@ -218,13 +218,13 @@ impl RunEnds {
 impl Duty for RunEnds {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "run-ends";
+    const EVERY: Duration = EVERY;
 
     type Told = RunEndsTold;
     type Error = Refusal;
 
-    fn every(&self, now: Timestamp) -> Duration {
-        let due = self.due.map(|due| now.duration_until(due));
-        due.map_or(EVERY, |due| due.try_into().unwrap_or(Duration::ZERO).min(EVERY))
+    fn next(&self, _: Timestamp) -> Option<Timestamp> {
+        self.due
     }
 
     fn follows(&self) -> Vec<PathBuf> {
