@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
-pub(crate) const FORM: u32 = 1;
+pub(crate) const FORM: u32 = 2;
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

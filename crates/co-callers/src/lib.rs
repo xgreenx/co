@@ -12,9 +12,11 @@
 )]
 
 mod added;
+mod arguments;
 mod build;
 mod change;
 mod commands;
+mod doors;
 mod graph;
 mod index;
 mod reaches;

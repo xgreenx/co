@@ -107,6 +107,11 @@ impl<'s> Symbol<'s> {
         self.is_type() && around.is_none_or(|part| !matches!(part.kind, PartKind::Type | PartKind::Of))
     }
 
+    /// Whether it is a function.
+    pub(crate) fn is_function(&self) -> bool {
+        self.last().is_some_and(|part| part.kind == PartKind::Method)
+    }
+
     /// Whether it is a type, a trait or a variant.
     pub(crate) fn is_type(&self) -> bool {
         self.last().is_some_and(|part| part.kind == PartKind::Type)

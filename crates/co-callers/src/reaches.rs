@@ -200,6 +200,14 @@ pub enum Kind {
     Button,
     /// A file whose form is read.
     FileForm,
+    /// Work that goes on beside the rest, on a thread or a task of its own.
+    Task,
+    /// What a library calls with a message, an event or a request.
+    Handler,
+    /// A function that a program in another language calls.
+    Export,
+    /// A public function of a library, whose callers are elsewhere.
+    Public,
 }
 
 /// A caller on a way.

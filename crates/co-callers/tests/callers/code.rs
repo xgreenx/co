@@ -296,7 +296,11 @@ fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
         // A needle of several lines names its first, but for a comment's or an attribute's.
         let at = line(text, needle);
         let (package, path) = symbol.split_once(' ').unwrap_or(("post", symbol));
-        let mut name = field(1, &[at, 0, 1]);
+        let own = path.trim_end_matches(['(', ')', '.', '#', '/']);
+        let own = own.rsplit([']', '/', '#']).next().unwrap_or(own);
+        let named = text.lines().nth(usize::from(at)).and_then(|line| line.rfind(own));
+        let column = u8::try_from(named.unwrap_or_default()).expect("a short line");
+        let mut name = field(1, &[at, column, column + 1]);
         name.extend(field(2, format!("scip cargo {package} 1.0.0 {path}").as_bytes()));
         if let Some(item) = item {
             let first = line(text, item);
@@ -330,14 +334,28 @@ pub(crate) struct Post {
 
 impl Post {
     pub(crate) fn new() -> Post {
+        Post::of(&[(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)], &scip())
+    }
+
+    /// Another program, of `files`, of which an indexer wrote `scip`.
+    fn of(files: &[(&str, &str)], scip: &[u8]) -> Post {
         let folder = tempfile::tempdir().expect("a folder");
         folder.path().init("main");
-        for (file, text) in [(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)] {
+        for (file, text) in files {
             write(folder.path(), file, text);
         }
         let base: Sha = folder.path().commit_all("the program").parse().expect("a commit");
-        let index = Index::of(folder.path(), base.clone(), &scip(), &System::default()).expect("an index");
+        let index = Index::of(folder.path(), base.clone(), scip, &System::default()).expect("an index");
         Post { folder, base, index }
+    }
+
+    /// A program of the text `code` alone, in which the `names` stand, beside a test of the text `test`; it has no file
+    /// that tells its entry points.
+    pub(crate) fn plain(code: &str, names: &[Name], test: &str) -> Post {
+        let mut scip = field(1, b"");
+        scip.extend(field(2, &document(LIB, code, names)));
+        scip.extend(field(2, &document(TESTS, test, &[])));
+        Post::of(&[(LIB, code), (TESTS, test)], &scip)
     }
 
     /// A commit that no longer tells the entry points.

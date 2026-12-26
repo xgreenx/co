@@ -1,6 +1,7 @@
 //! Makes an index out of a SCIP file and the text of the code it was made from.
 
 use crate::commands::Commands;
+use crate::doors::{Door, Doors};
 use crate::index::{Call, How, Index, Item};
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
@@ -25,11 +26,11 @@ struct Defined<'s> {
 
 /// The names of the code and where each stands.
 pub(crate) struct Code<'s> {
-    texts: &'s Texts,
+    pub(crate) texts: &'s Texts,
     tests: TestCode<'s>,
-    documents: Vec<Document<'s>>,
+    pub(crate) documents: Vec<Document<'s>>,
     defined: HashMap<&'s str, Defined<'s>>,
-    symbols: HashMap<&'s str, Symbol<'s>>,
+    pub(crate) symbols: HashMap<&'s str, Symbol<'s>>,
     /// The types that derive clap's traits, by the trait.
     derives: BTreeMap<&'static str, BTreeSet<&'s str>>,
 }
@@ -191,6 +192,16 @@ impl<'s> Code<'s> {
         lines.join("\n")
     }
 
+    /// The text of the definition of `symbol` down to its name, its comment and attributes included.
+    pub(crate) fn head(&self, symbol: &str) -> String {
+        let text = self.text(symbol);
+        let lines = self
+            .defined
+            .get(symbol)
+            .map_or(0, |defined| defined.line + 1 - defined.lines.start());
+        text.lines().take(lines as usize).collect::<Vec<_>>().join("\n")
+    }
+
     /// The text that the constant `symbol` holds.
     fn literal(&self, symbol: &str) -> Option<String> {
         Some(self.text(symbol).split_once("= \"")?.1.split_once('"')?.0.to_owned())
@@ -201,9 +212,9 @@ impl<'s> Code<'s> {
 type Type<'s> = (&'s str, &'s str);
 
 /// The items of an index in the making.
-struct Items<'c, 's> {
-    code: &'c Code<'s>,
-    items: Vec<Item>,
+pub(crate) struct Items<'c, 's> {
+    pub(crate) code: &'c Code<'s>,
+    pub(crate) items: Vec<Item>,
     /// The symbol of each item.
     symbols: Vec<&'s str>,
     by_symbol: HashMap<&'s str, u32>,
@@ -256,7 +267,7 @@ impl<'c, 's> Items<'c, 's> {
         items
     }
 
-    fn symbol(&self, item: u32) -> Option<&'c Symbol<'s>> {
+    pub(crate) fn symbol(&self, item: u32) -> Option<&'c Symbol<'s>> {
         self.code.symbols.get(self.symbols.get(item as usize)?)
     }
 
@@ -399,7 +410,7 @@ impl<'c, 's> Items<'c, 's> {
                 let of = (symbol.package, of);
                 let name = names.get(&of).cloned().unwrap_or_else(|| of.1.to_owned());
                 entries.push((item, kind, name, started.contains(&of)));
-            } else if symbol.shown() == "main" && !known.at.file.ends_with("build.rs") {
+            } else if self.is_main(item) {
                 entries.push((item, Kind::Command, symbol.package.to_owned(), true));
             }
         }
@@ -413,15 +424,100 @@ impl<'c, 's> Items<'c, 's> {
             }
         }
         for (item, kind, name, tested) in entries {
-            if let Some(item) = self.items.get_mut(item as usize)
-                && item.entry.is_none()
-            {
-                item.entry = Some((kind, name));
-                item.tested = tested;
-            }
+            self.enters(item, kind, name, tested);
         }
         self.cut_above_entries();
+        let doors = Doors {
+            items: &self,
+            spoken: &spoken,
+        };
+        for Door {
+            item,
+            kind,
+            name,
+            tested,
+        } in doors.all()
+        {
+            self.enters(item, kind, name, tested);
+        }
         self
+    }
+
+    /// Marks an entry point, where the item is none yet.
+    fn enters(&mut self, item: u32, kind: Kind, name: String, tested: bool) {
+        if let Some(item) = self.items.get_mut(item as usize)
+            && item.entry.is_none()
+        {
+            item.entry = Some((kind, name));
+            item.tested = tested;
+        }
+    }
+
+    /// Whether a program begins at the item.
+    fn is_main(&self, item: u32) -> bool {
+        let known = self.items.get(item as usize);
+        self.symbol(item).is_some_and(|symbol| symbol.shown() == "main")
+            && known.is_some_and(|known| !known.test && !known.at.file.ends_with("build.rs"))
+    }
+
+    /// The functions outside the tests, each with its symbol.
+    pub(crate) fn functions(&self) -> impl Iterator<Item = (u32, &'s str)> {
+        self.numbers().filter_map(|number| {
+            let symbol = *self.symbols.get(number as usize)?;
+            let item = self.items.get(number as usize)?;
+            (!item.test && self.symbol(number)?.is_function()).then_some((number, symbol))
+        })
+    }
+
+    /// The function of this repository that `symbol` names.
+    pub(crate) fn function(&self, symbol: &str) -> Option<u32> {
+        let number = *self.by_symbol.get(symbol)?;
+        self.symbol(number)?.is_function().then_some(number)
+    }
+
+    /// The innermost function around the line `line` of `file`.
+    pub(crate) fn around(&self, file: &str, line: u32) -> Option<u32> {
+        let holds = self.functions().filter_map(|(number, _)| {
+            let item = self.items.get(number as usize)?;
+            (item.at.file == file && (item.first..=item.last).contains(&line)).then_some((item.first, number))
+        });
+        holds.max().map(|(_, number)| number)
+    }
+
+    /// Whether the repository defines a type or a trait of the name `name`.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.numbers()
+            .filter_map(|number| self.symbol(number))
+            .any(|symbol| symbol.is_type() && symbol.name() == name)
+    }
+
+    /// Whether a test names the item, or whoever names it.
+    pub(crate) fn is_tested(&self, item: u32) -> bool {
+        let callers = |item: u32| self.items.get(item as usize).map_or(&[][..], |item| &item.callers);
+        let named = |item: u32| callers(item).iter().any(|call| self.is_test(call.by));
+        named(item) || callers(item).iter().any(|call| named(call.by))
+    }
+
+    /// The packages that hold a program of the repository, or that one of these uses.
+    pub(crate) fn used_packages(&self) -> BTreeSet<&'s str> {
+        let package = |item: u32| self.symbol(item).map(|symbol| symbol.package);
+        let mut uses: BTreeMap<&str, BTreeSet<&'s str>> = BTreeMap::new();
+        for (number, item) in self.numbers().zip(&self.items) {
+            for call in item.callers.iter().filter(|call| !self.is_test(call.by)) {
+                if let (Some(of), Some(by)) = (package(number), package(call.by)) {
+                    uses.entry(by).or_default().insert(of);
+                }
+            }
+        }
+        let programs = self.numbers().filter(|number| self.is_main(*number));
+        let mut open: Vec<&'s str> = programs.filter_map(package).collect();
+        let mut used = BTreeSet::new();
+        while let Some(package) = open.pop() {
+            if used.insert(package) {
+                open.extend(uses.get(package).into_iter().flatten());
+            }
+        }
+        used
     }
 
     fn is_test(&self, item: u32) -> bool {

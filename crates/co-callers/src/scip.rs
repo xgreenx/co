@@ -22,6 +22,8 @@ pub(crate) struct Document<'s> {
 pub(crate) struct Occurrence<'s> {
     /// The line, from 1.
     pub(crate) line: u32,
+    /// The column, from 0.
+    pub(crate) column: u32,
     /// What it names.
     pub(crate) symbol: &'s str,
     /// The lines of the whole item, where the name is defined here.
@@ -61,10 +63,10 @@ impl<'s> Occurrence<'s> {
     const DEFINITION: u64 = 1;
 
     fn read(bytes: &'s [u8]) -> Result<Self, NotScip> {
-        let (mut at, mut symbol, mut roles, mut whole) = (None, "", 0, None);
+        let (mut at, mut column, mut symbol, mut roles, mut whole) = (None, 0, "", 0, None);
         for field in Fields(bytes) {
             match field? {
-                (1, Value::Bytes(range)) => at = Some(lines(range)?),
+                (1, Value::Bytes(range)) => (at, column) = (Some(lines(range)?), self::column(range)?),
                 (2, Value::Bytes(name)) => symbol = text(name)?,
                 (3, Value::Number(set)) => roles = set,
                 (7, Value::Bytes(range)) => whole = Some(lines(range)?),
@@ -74,6 +76,7 @@ impl<'s> Occurrence<'s> {
         let at = at.ok_or(NotScip)?;
         Ok(Occurrence {
             line: *at.start(),
+            column,
             symbol,
             defines: (roles & Occurrence::DEFINITION != 0).then(|| whole.unwrap_or(at)),
         })
@@ -82,6 +85,12 @@ impl<'s> Occurrence<'s> {
 
 fn text(bytes: &[u8]) -> Result<&str, NotScip> {
     std::str::from_utf8(bytes).map_err(|_| NotScip)
+}
+
+/// The column at which a range begins, the second of its numbers.
+fn column(mut bytes: &[u8]) -> Result<u32, NotScip> {
+    varint(&mut bytes)?;
+    u32::try_from(varint(&mut bytes)?).map_err(|_| NotScip)
 }
 
 /// The lines of a range, which is written as line, column, column or as line, column, line, column, from 0.

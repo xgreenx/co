@@ -1,0 +1,244 @@
+//! The entry points that a program shows without a file that tells them: each kind in a small program of its own.
+
+use crate::code::{Name, Post};
+use crate::told;
+
+/// The ways from the one function that the change of `old` changes in `code`, up to its entry points.
+fn ways(code: &str, names: &[Name], test: &str, old: &str) -> Vec<String> {
+    let changed = Post::plain(code, names, test).changed(&[(old, &format!("{old} // Changed."))]);
+    let ways = changed.iter().flat_map(|one| &one.ways);
+    ways.map(told).collect()
+}
+
+const SERVER: &str = r#"fn app() {
+    Router::new()
+        .route("/status", get(status))
+        .route(
+            "/say/{word}",
+            post(Talk::say).layer(limit(")")),
+        )
+        .route("/raw", get(|| async { raw() }))
+        .route(PATH, any(rest))
+        .layer(from_fn_with_state(state.clone(), admit));
+}
+
+async fn status() {
+    1;
+}
+
+impl Talk {
+    async fn say() {
+        2;
+    }
+}
+
+fn raw() {
+    3;
+}
+
+async fn rest() {
+    4;
+}
+
+async fn admit() {
+    5;
+}
+
+fn limit() {
+    6;
+}
+"#;
+
+const SERVER_NAMES: &[Name] = &[
+    ("fn app()", "app().", Some("fn app()")),
+    (".route(\"/status\"", "axum routing/method_routing/get().", None),
+    ("get(status)", "status().", None),
+    ("post(Talk::say)", "axum routing/method_routing/post().", None),
+    ("post(Talk::say)", "impl#[Talk]say().", None),
+    ("post(Talk::say)", "limit().", None),
+    (".route(\"/raw\"", "axum routing/method_routing/get().", None),
+    ("async { raw() }", "raw().", None),
+    ("any(rest)", "axum routing/method_routing/any().", None),
+    ("any(rest)", "rest().", None),
+    (".layer(from_fn", "axum middleware/from_fn/from_fn_with_state().", None),
+    (".layer(from_fn", "admit().", None),
+    ("async fn status()", "status().", Some("async fn status()")),
+    ("async fn say()", "impl#[Talk]say().", Some("async fn say()")),
+    ("fn raw()", "raw().", Some("fn raw()")),
+    ("async fn rest()", "rest().", Some("async fn rest()")),
+    ("async fn admit()", "admit().", Some("async fn admit()")),
+    ("fn limit()", "limit().", Some("fn limit()")),
+];
+
+/// Breaks, each in turn: name a route by its function; take the function that a handler's layer calls for the handler;
+/// close a call at a bracket inside a string; or pass over a closure.
+#[test]
+fn what_a_server_is_given_is_a_route() {
+    let test = "#[test]\nfn it_answers() {\n    ask(\"/say/hello\");\n}\n";
+    let ways = |old| ways(SERVER, SERVER_NAMES, test, old);
+    assert_eq!(
+        ways("    1;"),
+        ["Route GET /status, untested: ", "Route GET /raw, untested: app"]
+    );
+    assert_eq!(ways("        2;")[0], "Route POST /say/{word}: ");
+    assert_eq!(ways("    3;")[0], "Route GET /raw, untested: app");
+    assert_eq!(ways("    4;")[0], "Route PATH, untested: ");
+    assert_eq!(ways("    5;")[0], "Route admit, untested: ");
+    assert!(
+        !ways("    6;").iter().any(|way| way.contains("limit")),
+        "{:?}",
+        ways("    6;")
+    );
+}
+
+const TASKS: &str = r#"fn main() {
+    tokio::spawn(watch(first()));
+    thread::spawn(|| {
+        counted();
+    });
+    Command::new("ls").spawn();
+}
+
+async fn watch() {
+    1;
+}
+
+fn first() {
+    2;
+}
+
+fn counted() {
+    3;
+}
+"#;
+
+const TASK_NAMES: &[Name] = &[
+    ("fn main()", "main().", Some("fn main()")),
+    ("tokio::spawn", "tokio task/spawn/spawn().", None),
+    ("tokio::spawn", "watch().", None),
+    ("tokio::spawn", "first().", None),
+    ("thread::spawn", "std thread/functions/spawn().", None),
+    ("    counted();", "counted().", None),
+    ("Command::new", "std process/impl#[Command]spawn().", None),
+    ("async fn watch()", "watch().", Some("async fn watch()")),
+    ("fn first()", "first().", Some("fn first()")),
+    ("fn counted()", "counted().", Some("fn counted()")),
+];
+
+/// Breaks, each in turn: end the way up at the task, and the program that starts it is told no more; or take what the
+/// task is given for a task.
+#[test]
+fn what_goes_on_beside_the_rest_is_a_task() {
+    let ways = |old| ways(TASKS, TASK_NAMES, "", old);
+    assert_eq!(ways("    1;"), ["Task watch, untested: ", "Command post: main"]);
+    assert_eq!(ways("    2;"), ["Command post: main"]);
+    assert_eq!(
+        ways("    3;"),
+        ["Command post: main"],
+        "the program itself holds the closure"
+    );
+}
+
+const OPEN: &str = r#"#[rpc(server, namespace = "eth")]
+pub trait Eth {
+    async fn balance(&self);
+}
+
+impl EthServer for Node {
+    async fn balance(&self) {
+        1;
+    }
+}
+
+#[tonic::async_trait]
+impl greeter_server::Greeter for Node {
+    async fn hello(&self) {
+        2;
+    }
+}
+
+#[get("/hello/{name}")]
+async fn greets() {
+    3;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn door() {
+    4;
+}
+
+#[wasm_bindgen]
+impl Held {
+    pub fn opens(&self) {
+        5;
+    }
+
+    fn inner(&self) {
+        6;
+    }
+}
+
+impl Handler<Ping> for Node {
+    fn handle(&self) {
+        7;
+    }
+}
+
+pub fn offered() {
+    8;
+}
+
+pub(crate) fn kept() {
+    9;
+}
+"#;
+
+const OPEN_NAMES: &[Name] = &[
+    ("pub trait Eth", "Eth#", Some("pub trait Eth")),
+    (
+        "    async fn balance(&self) {",
+        "impl#[Node]balance().",
+        Some("    async fn balance(&self) {"),
+    ),
+    ("async fn hello", "impl#[Node]hello().", Some("async fn hello")),
+    ("async fn greets()", "greets().", Some("#[get(\"/hello")),
+    ("fn door()", "door().", Some("#[unsafe(no_mangle)]")),
+    ("fn opens", "impl#[Held]opens().", Some("pub fn opens")),
+    ("fn inner", "impl#[Held]inner().", Some("fn inner")),
+    ("fn handle", "impl#[Node][`Handler<Ping>`]handle().", Some("fn handle")),
+    ("fn offered()", "offered().", Some("pub fn offered()")),
+    ("fn kept()", "kept().", Some("pub(crate) fn kept()")),
+];
+
+/// Break, for each: leave its rule out.
+#[test]
+fn what_other_programs_call_is_an_entry_point() {
+    let cases = [
+        ("        1;", &["Route EthServer::balance, untested: "][..]),
+        ("        2;", &["Route Greeter::hello, untested: "]),
+        ("    3;", &["Route GET /hello/{name}, untested: "]),
+        ("    4;", &["Export door, untested: "]),
+        ("        5;", &["Export Held::opens, untested: "]),
+        ("        6;", &[]),
+        ("        7;", &["Handler Node::handle, untested: "]),
+        ("    8;", &["Public offered, untested: "]),
+        ("    9;", &[]),
+    ];
+    for (old, told) in cases {
+        assert_eq!(ways(OPEN, OPEN_NAMES, "", old), told, "{old}");
+    }
+}
+
+/// Break: offer each public function, and those that a program of the repository uses are called entry points too.
+#[test]
+fn a_public_function_that_a_program_uses_is_none() {
+    let code = "fn main() {\n    kit::cut();\n}\n\npub fn cut() {\n    1;\n}\n\npub fn sewn() {\n    2;\n}\n";
+    let names: &[Name] = &[
+        ("fn main()", "main().", Some("fn main()")),
+        ("kit::cut()", "kit cut().", None),
+        ("pub fn cut()", "kit cut().", Some("pub fn cut()")),
+        ("pub fn sewn()", "yarn sewn().", Some("pub fn sewn()")),
+    ];
+    assert_eq!(ways(code, names, "", "    1;"), ["Command post: main"]);
+    assert_eq!(ways(code, names, "", "    2;"), ["Public sewn, untested: "]);
+}

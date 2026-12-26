@@ -10,7 +10,7 @@ use std::fmt;
 use std::ops::Range;
 
 /// The form that [`Traces::written`] writes. A later form reads this one too: it adds fields that may be missing.
-const FORM: u32 = 1;
+const FORM: u32 = 2;
 /// Where [`Traces::count`] stops where names call each other in a circle, so that it has to go each way.
 pub const COUNTED: usize = 100_000;
 /// How many steps it takes there at the most: ways that end nowhere take steps too.
