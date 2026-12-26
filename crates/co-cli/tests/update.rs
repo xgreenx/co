@@ -26,7 +26,7 @@ use co_cli::cmd::settings::{Read, Setting};
 use co_cli::cmd::update::faults::{Faults, Grown};
 use co_cli::cmd::update::live::{Live, Offer, Offered, Requests};
 use co_cli::cmd::update::proofs::Proofs;
-use co_cli::cmd::update::trial::Tries;
+use co_cli::cmd::update::trial::{Passed, Tries};
 use co_cli::cmd::update::version::{VersionArgs, Way};
 use co_cli::cmd::update::waited::Waited;
 use co_cli::cmd::update::{
@@ -1962,7 +1962,8 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     assert_eq!(checkout.builds(), 1);
 }
 
-/// Break: mark every job once any noted setting changed, and a new limit starts the page anew.
+/// Breaks: mark every job once any noted setting changed, and a new limit starts the page anew; or leave out the file that
+/// did it.
 #[test]
 fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     let checkout = Checkout::open();
@@ -1985,6 +1986,9 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
         "{}",
         ran.out
     );
+    let limits = checkout.root.join("build/limits.toml");
+    let why = format!("{} read {} as it no longer is\n", Job::Daemon, limits.display());
+    assert!(ran.out.contains(&why), "{}", ran.out);
 }
 
 /// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
@@ -4080,11 +4084,11 @@ impl Versions {
 
 impl Tries for Versions {
     /// Notes the program, and passes unless the trial is to fail.
-    fn run(&self, program: &Path) -> Result<(), Refusal> {
+    fn run(&self, program: &Path) -> Result<Passed, Refusal> {
         self.tried.lock().whole().push(program.to_owned());
         match self.faulty {
             true => Err(Refusal::new("gate: a take is not refused")),
-            false => Ok(()),
+            false => Ok(Passed::Read(3)),
         }
     }
 }

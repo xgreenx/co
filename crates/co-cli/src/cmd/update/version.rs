@@ -338,7 +338,7 @@ impl CliCommand for VersionArgs {
         let env = ctx.company.env();
         let home = ctx.company.home()?.clone();
         let work = home.work();
-        let trial = Trial::at(home);
+        let trial = Trial::at(home, &main);
         let way = Way {
             update: Update {
                 checkout: main.clone(),
@@ -681,9 +681,12 @@ impl Way<'_> {
         let took = match next.made {
             Made::Release(_) => {
                 let began = Instant::now();
-                self.trial.run(&program).at(Stage::Trial)?;
+                let passed = self.trial.run(&program).at(Stage::Trial)?;
                 let took = began.elapsed();
-                out.print(format_args!("served a store of its own in {} s\n", took.as_secs()))?;
+                out.print(format_args!(
+                    "served a store of its own in {} s and {passed}\n",
+                    took.as_secs()
+                ))?;
                 Some(took)
             }
             Made::Merge(_) => None,
