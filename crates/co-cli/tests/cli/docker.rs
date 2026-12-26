@@ -84,8 +84,8 @@ impl Desk {
     }
 }
 
-/// Breaks: start the stand-in; answer with an exit code of co's own; change words that start no container; or add
-/// nothing where one starts.
+/// Breaks: start the stand-in; answer with an exit code of co's own; change words that start no container; add nothing
+/// where one starts; or name the task of the row its member took first, or of one that has ended.
 #[test]
 fn docker_gets_its_own_words_and_a_container_says_whose_it_is() -> Outcome {
     let desk = Desk::open()?;
@@ -95,7 +95,16 @@ fn docker_gets_its_own_words_and_a_container_says_whose_it_is() -> Outcome {
         session: "local_developer",
     };
     member.hired("ada");
-    let task = desk.tasks.takes("ada", "The menu", "open")?;
+    let idle = desk.docker("local_developer", &["run", "postgres"])?;
+    assert!(
+        idle.out.contains("--label shop.member=ada") && !idle.out.contains("test-of"),
+        "without a row: {} {}",
+        idle.out,
+        idle.err
+    );
+    desk.tasks.takes("ada", "The menu", "open")?;
+    let task = desk.tasks.takes("ada", "The shop", "open")?;
+    desk.tasks.takes("ada", "The page", "done")?;
 
     let listed = desk.docker("local_developer", &["ps", "-a", "--format", "{{.ID}}"])?;
     assert_eq!(

@@ -56,15 +56,9 @@ use rustix::fs::{
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::member::{
-    Member,
-    Takes as _,
-};
+use crate::member::Member;
 
 type Outcome = Result<(), Box<dyn Error>>;
-
-/// A table that refuses closed paths and labels every member's containers.
-const LABELLED: &str = "closed = true\non = true\n[container]\ntest_of = \"shop.test-of\"\nkeep = \"shop.keep\"\n";
 
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
 const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Read(//open/safe/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
@@ -115,7 +109,8 @@ impl Desk {
         let home = self.home.path();
         let state = Home::at(home).state_dir(&StoreId::of(self.tasks.root())?);
         fs::create_dir_all(&state)?;
-        let closed = Closed::of(self.main.path(), home)?.listed_in(Some(state.clone()));
+        let closed = Closed::of(self.main.path(), home)?
+            .listed_in(Some(state.clone()), Timestamp::now());
         closed.places(began)?.save(&state)?;
         Ok(state)
     }
@@ -178,13 +173,6 @@ struct Decision {
     permission_decision: Option<String>,
     permission_decision_reason: Option<String>,
     additional_context: Option<String>,
-    updated_input: Option<Given>,
-}
-
-/// The call as it runs.
-#[derive(Debug, PartialEq, Eq, Deserialize)]
-struct Given {
-    command: String,
 }
 
 /// Break: have the hook load the approvals before it judges the line.
@@ -1186,23 +1174,6 @@ fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
     Ok(())
 }
 
-/// Break: let the change of a line stand before its refusal.
-#[test]
-fn a_labelled_line_that_is_refused_stays_refused() -> Outcome {
-    let desk = Desk::open(SETTINGS)?;
-    desk.switch(LABELLED)?;
-    desk.tasks.takes("dry-developer", "The menu", "open")?;
-    let labelled = desk.answer("docker run redis")?.ok_or("no label")?;
-    assert_eq!(labelled.permission_decision, None);
-    assert!(labelled.updated_input.is_some());
-    let answer = desk
-        .answer("docker run redis; cat ~/.vault/a")?
-        .ok_or("runs")?;
-    assert_eq!(answer.permission_decision.as_deref(), Some("deny"));
-    assert_eq!(answer.updated_input, None);
-    Ok(())
-}
-
 /// Break: leave the path, the rule or the settings' own word out of the answer.
 #[test]
 fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
@@ -1214,7 +1185,6 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
         permission_decision: Some("deny".to_owned()),
         permission_decision_reason: Some(why),
         additional_context: None,
-        updated_input: None,
     };
     assert_eq!(
         desk.answer("cat ~/.vault/a")?,
@@ -1924,8 +1894,8 @@ fn a_walk_finds_what_came_below_a_folder_that_did_not_change() -> Outcome {
     // The folders were made just now: a walk that begins as they change keeps none of them.
     let calm = |seconds| Timestamp::now() + SignedDuration::from_secs(seconds);
     let state = desk.listed(calm(10))?;
-    let closed =
-        Closed::of(desk.main.path(), desk.home.path())?.listed_in(Some(state.clone()));
+    let closed = Closed::of(desk.main.path(), desk.home.path())?
+        .listed_in(Some(state.clone()), Timestamp::now());
     let found = |now: Timestamp| -> Result<_, Box<dyn Error>> {
         let mut walk = closed.places(now)?;
         walk.save(&state)?;
@@ -2002,7 +1972,7 @@ fn a_walk_opens_every_folder_where_the_last_one_says_nothing_sure() -> Outcome {
     let state = desk.listed(Timestamp::now())?;
     let opened = |seconds| -> Result<usize, Box<dyn Error>> {
         let mut walk = Closed::of(desk.main.path(), home)?
-            .listed_in(Some(state.clone()))
+            .listed_in(Some(state.clone()), Timestamp::now())
             .places(later(seconds))?;
         walk.save(&state)?;
         Ok(walk.counts().1)
@@ -2309,16 +2279,6 @@ fn settings_that_do_not_read_are_told() -> Outcome {
         "{told}"
     );
     assert!(told.contains("/.claude/settings.json: "), "{told}");
-
-    desk.switch(LABELLED)?;
-    desk.tasks.takes("dry-developer", "The menu", "open")?;
-    let answer = desk.answer("docker run redis")?.ok_or("nothing said")?;
-    assert!(answer.updated_input.is_some());
-    let told = answer.additional_context.ok_or("no word to the member")?;
-    assert!(
-        told.contains("--label shop.test-of=") && told.contains("No command is checked"),
-        "{told}"
-    );
 
     desk.switch("closed = maybe")?;
     let answer = desk.answer("ls")?.ok_or("nothing said")?;

@@ -534,6 +534,32 @@ fn a_route_with_too_many_pages_ends_at_the_most() {
     let more = reads.read(&all, on_ada);
     assert!(matches!(more, Err(ReadError::More)), "{more:?}");
     assert_eq!(gh.started.lock().expect("the calls").len(), MOST / 100);
+    assert!(
+        more.is_err_and(|more| more.denied()),
+        "the read asks for too much"
+    );
+}
+
+/// GitHub's pages, each of which takes a minute.
+struct Slow(Pages, Hands);
+
+impl CommandRunner for Slow {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        self.1.pass(SignedDuration::from_mins(1));
+        self.0.run(command)
+    }
+}
+
+/// Break: take GitHub's slowness for a read that asks for too much, and no log warns of it.
+#[test]
+fn pages_that_come_too_slowly_are_no_fault_of_the_read() {
+    let clock = Hands::at(noon());
+    let gh = Slow(Pages::of(3), clock.clone());
+    let reads = OwnersGh::of(gh, clock, "gh".into(), "/".into());
+    let all = read("api repos/ada/company/pulls --paginate").expect("a read");
+    let late = reads.read(&all, on_ada).expect_err("more pages");
+    assert!(matches!(late, ReadError::Slow(1)), "{late}");
+    assert!(!late.denied());
 }
 
 /// Break: let reads hold every connection of the daemon, or keep the place of one that ended.
