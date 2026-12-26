@@ -100,6 +100,7 @@ use crate::{
         Apart,
         Finished,
         First,
+        KEPT,
         PlaceLine,
         Places,
         Taken,
@@ -121,6 +122,9 @@ use help::{
 const PACE: Duration = Duration::from_secs(10 * 60);
 /// How long a list of open requests stands where no event told of a change: one may have been lost.
 const STANDS: SignedDuration = SignedDuration::from_mins(15);
+
+/// How long after it was added a run keeps the place of its draft at most: one may stand as going on though it is over.
+const RUN_KEEPS: SignedDuration = SignedDuration::from_hours(1);
 
 /// The open requests of each repository as GitHub last told them, asked again only once an event of the repository came.
 pub struct OpenPulls<G> {
@@ -908,8 +912,8 @@ impl<G: GitHub> Crowd<G> {
         })?)
     }
 
-    /// When the last run at `head` of `repo` that was added at `since` or later ended, `now` for one that waits or goes on;
-    /// none where there is none.
+    /// Until when the runs at `head` of `repo` that were added at `since` or later moved it: to their end, or to `now` for one
+    /// that waits or goes on, and none keeps a place for longer than [`RUN_KEEPS`]. None where there is none.
     fn last_run(&self, repo: &Repo, head: &Sha, since: At, now: Timestamp) -> Option<At> {
         let runs = self.runs.as_ref()?;
         let added = runs.added_since(since).inspect_err(|error| {
@@ -920,7 +924,9 @@ impl<G: GitHub> Crowd<G> {
         });
         own.filter_map(|run| {
             let goes = || runs.one(run.id).is_ok_and(|seen| seen.state.open());
-            run.ended.or_else(|| goes().then(|| now.into()))
+            let moved = run.ended.or_else(|| goes().then(|| now.into()))?;
+            let most = Timestamp::from(run.added) + RUN_KEEPS - KEPT;
+            Some(moved.min(most.into()))
         })
         .max()
     }

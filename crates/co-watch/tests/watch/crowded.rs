@@ -970,7 +970,8 @@ fn a_group_ends_with_the_place_of_its_opener() {
     }
 }
 
-/// Break: let a place run out while its draft is tested; or keep it for a run of another commit.
+/// Breaks: let a place run out while its draft is tested; keep it for a run of another commit; or keep it without end for a
+/// run that stands as going on.
 #[test]
 fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
     let mut crowding = Crowding::with_a_place();
@@ -1001,6 +1002,12 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_tested() {
     let goes = add(&crowding, "a", "10:05");
     assert_eq!(crowding.who_hears("10:14"), [""; 0]);
     assert_eq!(crowding.who_hears("10:30"), [""; 0]);
+    let mut held = Crowding::with_a_place();
+    let _stays = add(&held, "a", "10:01");
+    assert_eq!(held.who_hears("10:50"), [""; 0]);
+    assert_eq!(held.who_hears("10:56"), ["change-9 runs out"]);
+    assert_eq!(held.who_hears("11:01"), ["late has one"]);
+
     drop(goes);
     let _other = add(&crowding, "b", "10:31");
     assert_eq!(crowding.who_hears("10:40"), ["change-9 runs out"]);

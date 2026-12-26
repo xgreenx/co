@@ -75,7 +75,7 @@ pub use group::{
 };
 
 /// How long a free place is kept for whoever heard of it, and after each move of its draft.
-const KEPT: SignedDuration = SignedDuration::from_mins(15);
+pub(crate) const KEPT: SignedDuration = SignedDuration::from_mins(15);
 
 /// How long before the end of a place its author hears that it runs out.
 const WARNED: SignedDuration = SignedDuration::from_mins(5);
