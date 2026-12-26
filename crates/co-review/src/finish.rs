@@ -640,7 +640,7 @@ impl Company<'_> {
                 });
                 return Ok(Finish::Over { row: Box::new(row), at });
             }
-            if let (How::Done(_), Some(look)) = (how, task.look_at(row.id())) {
+            if let (How::Done(_), Some(look)) = (how, task.open_look(row.id())) {
                 let who = look.holder.as_ref().map_or_else(
                     || "whoever takes the look".to_owned(),
                     |holder| holder.name.clone(),

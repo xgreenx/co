@@ -114,7 +114,7 @@ fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
     assert!(early.contains("nobody has the look at row A"), "{early}");
 
     let (after, _) = desk.co("rel-1").take_look(desk.id(), "A")?;
-    let holder = after.look_at("A").and_then(|look| look.holder.as_ref());
+    let holder = after.open_look("A").and_then(|look| look.holder.as_ref());
     assert_eq!(holder.map(|one| &*one.name), Some("rel-1"));
     let second = desk.co("dev-3").take_look(desk.id(), "A").refused();
     assert!(second.contains("rel-1 has the look at row A"), "{second}");
@@ -144,7 +144,7 @@ fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
         .refused();
     assert!(own.contains("nobody has the look at row A"), "{own}");
     desk.co("team-lead").settle_look(desk.id(), "A", works())?;
-    assert_eq!(desk.store().load(&desk.task)?.look_at("A"), None);
+    assert_eq!(desk.store().load(&desk.task)?.open_look("A"), None);
     Ok(())
 }
 
@@ -158,7 +158,7 @@ fn a_row_that_waits_for_a_merged_one_begins_beside_its_look() -> Outcome {
         task.row_takes.get("B").map(|take| &*take.name),
         Some("dev-3")
     );
-    assert!(task.look_at("A").is_some());
+    assert!(task.open_look("A").is_some());
     Ok(())
 }
 
@@ -182,7 +182,7 @@ fn a_row_that_works_is_over_with_what_was_seen() -> Outcome {
         "{plan}"
     );
     let task = desk.store().load(&desk.task)?;
-    assert_eq!(task.look_at("A"), None);
+    assert_eq!(task.open_look("A"), None);
     let again = desk
         .co("rel-1")
         .settle_look(desk.id(), "A", works())
@@ -249,7 +249,7 @@ fn a_look_that_waits_stays_with_its_holder() -> Outcome {
     let (after, _) = desk
         .co("rel-1")
         .look_waits(desk.id(), "A", "the next push")?;
-    let look = after.look_at("A").ok_or("the look")?;
+    let look = after.open_look("A").ok_or("the look")?;
     assert_eq!(look.waits.as_deref(), Some("the next push"));
     assert!(look.holder.is_some());
     Ok(())

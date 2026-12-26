@@ -467,7 +467,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
         self.look_up(&unknown.into_iter().collect::<Vec<_>>())?;
         let looked = rows
             .iter()
-            .any(|(task, row, _)| task.look_at(row.id()).is_some());
+            .any(|(task, row, _)| task.open_look(row.id()).is_some());
         let days = if looked {
             self.later_days(now)?
         } else {
@@ -487,7 +487,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 steps: &|| self.steps(task, &tasks),
                 now,
             };
-            let Some(look) = task.look_at(row.id()) else {
+            let Some(look) = task.open_look(row.id()) else {
                 merged.opens(before, &self.looks, &mut round);
                 continue;
             };

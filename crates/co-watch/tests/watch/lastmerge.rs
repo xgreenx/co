@@ -310,7 +310,7 @@ impl Case {
 
     /// Whether the look at `Menu` is open.
     fn looked(&self) -> bool {
-        self.task().look_at("Menu").is_some()
+        self.task().open_look("Menu").is_some()
     }
 
     /// Whom one turn told, in order.
@@ -409,7 +409,7 @@ fn the_last_merge_of_a_row_opens_its_look_once() {
         [],
         "nobody is at rest, and its builder hears nothing"
     );
-    let look = case.task().look_at("Menu").cloned().expect("a look");
+    let look = case.task().open_look("Menu").cloned().expect("a look");
     assert_eq!(look.requests, BTreeSet::from([pull(URL), pull(OTHER)]));
     let events = case.task().events.len();
     case.told();

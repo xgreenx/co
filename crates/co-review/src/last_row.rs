@@ -336,7 +336,7 @@ impl<'r> Board<'r> {
             let rows: Vec<Row> = rows.collect();
             // One that somebody looks at live counts among nobody's rows.
             let built =
-                |row: &Row| sole(row).filter(|_| task.look_at(row.id()).is_none());
+                |row: &Row| sole(row).filter(|_| task.open_look(row.id()).is_none());
             let owners = rows.iter().map(built).collect();
             OpenTask { task, rows, owners }
         };

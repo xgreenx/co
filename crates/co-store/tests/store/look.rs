@@ -85,7 +85,7 @@ fn about(prs: &[&str]) -> BTreeSet<PullRequestRef> {
 fn a_look_keeps_who_has_it_and_what_it_waits_for() {
     let case = Case::new();
     let task = case.opened(&[ONE]);
-    let look = task.look_at("Menu").expect("a look");
+    let look = task.open_look("Menu").expect("a look");
     assert_eq!(look.requests, about(&[ONE]));
     assert_eq!((&look.holder, &look.waits), (&None, &None));
 
@@ -99,7 +99,7 @@ fn a_look_keeps_who_has_it_and_what_it_waits_for() {
         on: "the next refused push".into(),
     };
     let task = case.after("local_other", waits);
-    let look = task.look_at("Menu").expect("the same look");
+    let look = task.open_look("Menu").expect("the same look");
     let holder = look.holder.as_ref().expect("a holder");
     assert_eq!((&*holder.member, &*holder.name), ("local_other", "rel-1"));
     assert_eq!(look.waits.as_deref(), Some("the next refused push"));
@@ -113,7 +113,7 @@ fn the_same_merges_open_one_look_and_another_merge_opens_the_next() {
     let task = case.opened(&[ONE]);
     assert_eq!(task.opens_look("Menu", about(&[ONE])), None);
     let task = case.ended(Found::Works("both rows show".into()));
-    assert_eq!(task.look_at("Menu"), None);
+    assert_eq!(task.open_look("Menu"), None);
     assert_eq!(task.opens_look("Menu", about(&[ONE])), None, "it was seen");
     let next = task.opens_look("Menu", about(&[ONE, TWO]));
     assert_eq!(next.expect("another merge").requests, about(&[ONE, TWO]));
@@ -129,7 +129,7 @@ fn a_row_that_does_not_work_is_nobodys_and_one_that_works_keeps_its_builder() {
         let case = Case::new();
         case.opened(&[ONE]);
         let task = case.ended(found);
-        assert_eq!(task.look_at("Menu"), None);
+        assert_eq!(task.open_look("Menu"), None);
         assert_eq!(task.row_takes.contains_key("Menu"), kept);
     }
 }
@@ -140,7 +140,7 @@ fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
     let case = Case::new();
     case.opened(&[ONE]);
     let task = case.taken("local_other", "dev-2");
-    assert_eq!(task.look_at("Menu"), None);
+    assert_eq!(task.open_look("Menu"), None);
 
     let case = Case::new();
     case.opened(&[ONE]);
@@ -152,5 +152,8 @@ fn a_look_goes_with_a_new_take_and_with_the_rows_end() {
         parts: Vec::new(),
         met: Vec::new(),
     };
-    assert_eq!(case.after("local_builder", finished).look_at("Menu"), None);
+    assert_eq!(
+        case.after("local_builder", finished).open_look("Menu"),
+        None
+    );
 }

@@ -182,11 +182,11 @@ impl Standing {
 
     /// This, with what the last look at `row` of `task` came to so far.
     #[must_use]
-    pub fn looked_at(mut self, task: &Task, row: &str) -> Standing {
+    pub fn with_look(mut self, task: &Task, row: &str) -> Standing {
         let Some(tells) = task.look_tells(row) else {
             return self;
         };
-        let look = task.look_at(row);
+        let look = task.open_look(row);
         self.next = match look {
             Some(_) => tells,
             None => format!("{tells}; {}", self.next),

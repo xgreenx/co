@@ -112,6 +112,7 @@ pub use last_look::{
     LastLook,
     Later,
     Looker,
+    RowLook,
 };
 pub use missing::{
     ChangedPaths,
@@ -380,14 +381,8 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
-    /// The open look at each plan row whose work is merged, by row id.
-    pub last_looks: BTreeMap<String, LastLook>,
-    /// What the builder of a plan row said is still to come there after its merges, by row id.
-    pub later: BTreeMap<String, Later>,
-    /// The plan rows that a look found not to work and that nobody took since.
-    pub failed_looks: BTreeMap<String, FailedLook>,
-    /// The merged requests that the last look at each plan row was about, by row id.
-    pub looked_at: BTreeMap<String, BTreeSet<PullRequestRef>>,
+    /// The last look at each plan row whose work merged, by row id.
+    pub row_looks: BTreeMap<String, RowLook>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.

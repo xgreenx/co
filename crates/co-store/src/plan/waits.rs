@@ -643,7 +643,7 @@ impl Waits {
             .filter(|task| task.open())
             .map(|task| (task.id.clone(), Waits::linked(task)));
         let looked = tasks.iter().filter(|task| task.open()).map(|task| {
-            let rows = task.last_looks.keys().cloned().collect();
+            let rows = task.looked_rows().map(str::to_owned).collect();
             (task.id.clone(), rows)
         });
         Ok(Waits {

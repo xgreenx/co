@@ -71,7 +71,7 @@ impl Company<'_> {
     ) -> Result<(Row, &'t LastLook), CompanyError> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
-        let look = task.look_at(row.id()).ok_or_else(|| {
+        let look = task.open_look(row.id()).ok_or_else(|| {
             Refusal::new(format!("no look at row {} of {task_id} is open.", row.id()))
         })?;
         Ok((row, look))
@@ -194,7 +194,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let look = task.look_at(row.id());
+            let look = task.open_look(row.id());
             if let Some(holder) = look.and_then(|look| look.holder.as_ref()) {
                 return Err(Refusal::new(format!(
                     "{} has the look at row {} of {task_id} already: tell them what comes.",
