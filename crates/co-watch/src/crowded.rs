@@ -920,16 +920,17 @@ impl<G: GitHub> Crowd<G> {
             self.staff.read(|index, roster| {
                 for one in drafts {
                     let author = roster.goes_on(index.open(), &one.pr);
-                    if let Some((author, head)) = author.zip(one.commits.last()) {
-                        let tip = Tip {
-                            branch: one.branch.clone(),
-                            head: head.clone(),
-                        };
-                        self.line.gives_back(Finished {
-                            own: Some(one.pr.clone()),
-                            ..Finished::of(author, repo, tip, &one.change(), now.into())
-                        });
-                    }
+                    let Some((author, head)) = author.zip(one.commits.last()) else {
+                        continue;
+                    };
+                    let tip = Tip {
+                        branch: one.branch.clone(),
+                        head: head.clone(),
+                    };
+                    self.line.gives_back(Finished {
+                        own: Some(one.pr.clone()),
+                        ..Finished::of(author, repo, tip, &one.change(), now.into())
+                    });
                 }
             })?;
         }
