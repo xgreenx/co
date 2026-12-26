@@ -14,11 +14,11 @@ use co_core::company::APP_LOGIN;
 use co_core::{At, Doer, PrState, PullRequestRef, ReleaseRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
-    Act, ActError, Acting, ActionsRun, Activity, Annotation, Answers, Base, Before, COMPARE_FILES, Ci, Commit, Compare,
-    FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
-    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, OpenPull,
-    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
-    Settlement, TakenBack, Tips, Touched, Unread, WorkflowRun,
+    Act, ActError, Acting, ActionsRun, Activity, Annotation, Answers, Base, Before, ByPr, COMPARE_FILES, Ci, Commit,
+    Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue,
+    IssueText, JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
+    OpenPull, Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
+    Seen, Settlement, TakenBack, Tips, Touched, Unread, WorkflowRun,
 };
 use tempfile::TempDir;
 
