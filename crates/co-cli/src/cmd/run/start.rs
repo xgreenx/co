@@ -75,7 +75,15 @@ impl Program {
     /// Its commands that build nothing and are quick: they start at once.
     fn light(self) -> &'static [&'static str] {
         match self {
-            Program::Cargo => &["metadata", "tree", "pkgid", "locate-project", "read-manifest", "version", "help"],
+            Program::Cargo => &[
+                "metadata",
+                "tree",
+                "pkgid",
+                "locate-project",
+                "read-manifest",
+                "version",
+                "help",
+            ],
             Program::Forge => &["config", "remappings", "tree", "help"],
         }
     }
@@ -83,7 +91,13 @@ impl Program {
     /// Its short names of commands, each with the long name it stands for.
     fn aliases(self) -> &'static [(&'static str, &'static str)] {
         match self {
-            Program::Cargo => &[("b", "build"), ("c", "check"), ("d", "doc"), ("r", "run"), ("t", "test")],
+            Program::Cargo => &[
+                ("b", "build"),
+                ("c", "check"),
+                ("d", "doc"),
+                ("r", "run"),
+                ("t", "test"),
+            ],
             Program::Forge => &[("b", "build"), ("t", "test")],
         }
     }
@@ -101,12 +115,22 @@ impl Program {
         let (toolchain, words): (Vec<&String>, Vec<&String>) = words
             .iter()
             .partition(|word| self == Program::Cargo && word.starts_with('+'));
-        let line: Vec<String> = iter::once(self.name().to_owned()).chain(words.into_iter().cloned()).collect();
+        let line: Vec<String> = iter::once(self.name().to_owned())
+            .chain(words.into_iter().cloned())
+            .collect();
         let Some(at) = line.verb_at(self.valued()) else {
-            return Asked { verb: None, command: line };
+            return Asked {
+                verb: None,
+                command: line,
+            };
         };
         let verb = line[at].as_str();
-        let verb = self.aliases().iter().find(|(short, _)| *short == verb).map_or(verb, |(_, long)| long).to_owned();
+        let verb = self
+            .aliases()
+            .iter()
+            .find(|(short, _)| *short == verb)
+            .map_or(verb, |(_, long)| long)
+            .to_owned();
         // The command first and the options after it, as the queue's list names commands.
         let command = iter::once(self.name().to_owned())
             .chain(toolchain.into_iter().cloned())
@@ -114,7 +138,10 @@ impl Program {
             .chain(line[1..at].iter().cloned())
             .chain(line[at + 1..].iter().cloned())
             .collect();
-        Asked { verb: Some(verb), command }
+        Asked {
+            verb: Some(verb),
+            command,
+        }
     }
 }
 
@@ -129,12 +156,19 @@ struct Asked {
 impl Asked {
     /// The command as the queue's list judges it: without the toolchain that rustup reads.
     fn judged(&self) -> Vec<String> {
-        self.command.iter().filter(|word| !word.starts_with('+')).cloned().collect()
+        self.command
+            .iter()
+            .filter(|word| !word.starts_with('+'))
+            .cloned()
+            .collect()
     }
 
     /// Whether it asks for help, a version or a list alone.
     fn asks(&self) -> bool {
-        self.command.iter().take_while(|word| *word != "--").any(|word| ASKS.contains(&word.as_str()))
+        self.command
+            .iter()
+            .take_while(|word| *word != "--")
+            .any(|word| ASKS.contains(&word.as_str()))
     }
 }
 

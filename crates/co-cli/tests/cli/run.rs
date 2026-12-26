@@ -1105,7 +1105,11 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
     let now = cargo(&["metadata", "--no-deps"]);
     assert!(now.status.success(), "{}", String::from_utf8_lossy(&now.stderr));
     let configured = start("forge", &["--root", "x", "config"]);
-    assert!(configured.status.success(), "{}", String::from_utf8_lossy(&configured.stderr));
+    assert!(
+        configured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&configured.stderr)
+    );
     let ran = "cargo test -q -p engine a_name\ncargo metadata --no-deps\nforge --root x config\n";
     assert_eq!(case.journal(), ran);
     let listed = case.passes("ada", &["list", "--all"]);
@@ -1124,7 +1128,10 @@ fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_res
         let refused = start(program, words);
         assert!(!refused.status.success(), "{program} {words:?}");
         let said = String::from_utf8_lossy(&refused.stderr);
-        assert!(said.contains("is neither started by the queue nor light"), "{words:?}: {said}");
+        assert!(
+            said.contains("is neither started by the queue nor light"),
+            "{words:?}: {said}"
+        );
     }
     let owners: [&[&str]; 5] = [
         &["publish"],
