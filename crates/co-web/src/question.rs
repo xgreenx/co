@@ -1,6 +1,6 @@
 //! A question of the page to the daemon: a route on a closed list, and its ask from the address's query.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +24,7 @@ use co_page::roles::RolesRoute;
 use co_page::rows::RowsRoute;
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
-use co_page::stream::{Held, Stream, StreamRoute};
+use co_page::stream::{Held, Stream, StreamRoute, Topic};
 use co_page::switches::SwitchesRoute;
 use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
@@ -156,10 +156,7 @@ pub(crate) const QUESTIONS: [Question; 26] = [
         sample: include_str!("../answers/page.stream.json"),
         holds: Holds::Nothing,
         read: |fields, daemon, _| {
-            let ask = Stream {
-                known: fields.held()?,
-                poll: StreamRoute::POLL,
-            };
+            let ask = fields.stream()?;
             answer_within::<StreamRoute>(&ask, daemon, StreamRoute::POLL.saturating_add(DEADLINE))
         },
     },
@@ -301,16 +298,32 @@ impl Fields {
         self.none().map(|()| Some(marks))
     }
 
-    /// The state a page holds, or none where it names none.
-    fn held(mut self) -> Result<Option<Held>, NoAnswer> {
-        if self.0.is_empty() {
-            return Ok(None);
-        }
-        let held = Held {
-            started: self.take("started")?,
-            change: self.take("change")?,
+    /// What a page asks of the stream: `topics`, all where it names none, and the state it holds, which is `of` some.
+    fn stream(mut self) -> Result<Stream, NoAnswer> {
+        let topics = match self.0.contains_key("topics") {
+            true => Some(self.topics("topics")?),
+            false => None,
         };
-        self.none().map(|()| Some(held))
+        let known = match self.0.is_empty() {
+            true => None,
+            false => Some(Held {
+                started: self.take("started")?,
+                change: self.take("change")?,
+                topics: self.topics("of")?,
+            }),
+        };
+        self.none().map(|()| Stream {
+            known,
+            topics,
+            poll: StreamRoute::POLL,
+        })
+    }
+
+    /// Takes out the topics that the field `name` lists, with commas between them.
+    fn topics(&mut self, name: &str) -> Result<BTreeSet<Topic>, NoAnswer> {
+        let listed: String = self.take(name)?;
+        let topics = listed.split(',').map(str::parse);
+        topics.collect::<Result<_, _>>().map_err(|_| NoAnswer::Unfit)
     }
 
     /// What a page asks of the disk: the last look, unless it asks for another.
