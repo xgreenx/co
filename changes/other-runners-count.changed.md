@@ -1,1 +1,1 @@
-- **The end of a run says how many tests ran for pytest, unittest, jest and `go test` too.** `tests.toml` names how each runner prints them, and a company adds its own. A run of tests that passed and tells no number says so, since it may have run none.
+- **The end of a run says how many tests ran for pytest, unittest, jest, vitest, forge and `go test` too.** `tests.toml` names how each runner prints them, and a company adds its own. A run of tests that passed and tells no number says so, since it may have run none.

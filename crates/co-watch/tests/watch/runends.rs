@@ -662,7 +662,7 @@ fn a_passed_run_says_how_many_tests_ran() {
     }
 }
 
-/// The logs are what each program printed over two small tests, or over none. Breaks: count a skipped test or a test's own
+/// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
 /// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
 #[test]
 fn the_settings_tell_how_other_runners_count() {
@@ -705,6 +705,32 @@ fn the_settings_tell_how_other_runners_count() {
             "go test -v ./...",
             include_str!("logs/go.log"),
             ", 2 tests ran",
+        ),
+        (
+            "pnpm test",
+            include_str!("logs/vitest.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "vitest run lid --passWithNoTests",
+            include_str!("logs/vitest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "pnpm -r test",
+            "packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed | 6 skipped (22)\n",
+            ", 42 tests ran",
+        ),
+        (
+            "forge test",
+            include_str!("logs/forge.log"),
+            ", 3 tests ran",
+        ),
+        (
+            "forge test --match-contract Lid",
+            include_str!("logs/forge-none.log"),
+            ", no test ran",
         ),
         ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
         ("node_modules/.bin/jest", "", untold),

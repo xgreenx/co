@@ -17,6 +17,16 @@ name = "jest"
 summary = '^Tests: +.*\d+ total$|^No tests found, exiting with code \d+$'
 number = '(\d+) (?:passed|failed)\b'
 
+[[runner]]
+name = "vitest"
+summary = '^(?:\S+ \S+: )? *Tests +\d+ \w+(?: \| \d+ \w+)* \(\d+\)$|^(?:\S+ \S+: )?No test files found, exiting with code \d+$'
+number = '(\d+) (?:passed|failed)\b'
+
+[[runner]]
+name = "forge"
+summary = '^Ran \d+ test suites? in .+ \(\d+ total tests\)$|^Warning: no tests match the provided pattern'
+number = '(\d+) (?:tests passed|failed)\b'
+
 # It tells its tests with `-v` alone.
 [[runner]]
 name = "go test"
