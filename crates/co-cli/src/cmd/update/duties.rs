@@ -107,8 +107,10 @@ const AT_REST: u32 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Fault {
-    /// It ended before its time; its log says why.
+    /// The daemon ended before its time; its log says why.
     Stopped,
+    /// The rehearsal itself did not run through, which tells nothing of the version.
+    Unrehearsed,
     /// The watcher sent this many messages, over [`MOST`].
     Flood(usize),
     /// Nobody was told of the ask that nobody began.
@@ -130,7 +132,8 @@ pub enum Fault {
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Fault::Stopped => write!(f, "it ended before its time"),
+            Fault::Stopped => write!(f, "its daemon ended before its time"),
+            Fault::Unrehearsed => write!(f, "the rehearsal itself did not run through"),
             Fault::Flood(sent) => write!(f, "the watcher sent {sent} messages, and {MOST} is the most"),
             Fault::Untold => write!(
                 f,
@@ -172,6 +175,14 @@ pub struct Rehearsed {
 impl fmt::Display for Rehearsed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Rehearsed { version, commit, .. } = self;
+        if self.faults == [Fault::Unrehearsed] {
+            return write!(
+                f,
+                "**co {version} was not rehearsed.** The rehearsal of its duties over a copy of the store did not run \
+                 through, by a fault that is not the version's as far as it shows. So nobody knows whether they flood or \
+                 rest; nothing says that the version is bad.\n\nIt was built of {commit}."
+            );
+        }
         write!(
             f,
             "**co {version} failed the rehearsal of its duties over a copy of the store.** Hold it, or go back with \
@@ -235,14 +246,16 @@ impl Company<'_> {
         let folder = self.home.path().join(FOLDER).join(process::id().to_string());
         let today = || Zoned::now().date();
         let began = today();
-        let found = Copy::lay(self, program, &folder).and_then(|copy| copy.faults(self.pace));
+        let laid = Copy::lay(self, program, &folder).map_err(Broken::Rehearsal);
+        let found = laid.and_then(|copy| copy.faults(self.pace));
         let (faults, why) = match found {
             Ok((faults, _)) if faults.is_empty() => {
                 fs::remove_dir_all(&folder).map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
                 return Ok(format!("co {version} passed the rehearsal of its duties\n"));
             }
             Ok((faults, said)) => (faults, format!("What the watcher said:\n{said}")),
-            Err(why) => (vec![Fault::Stopped], format!("{why}\n")),
+            Err(Broken::Daemon(why)) => (vec![Fault::Stopped], format!("{why}\n")),
+            Err(Broken::Rehearsal(why)) => (vec![Fault::Unrehearsed], format!("{why}\n")),
         };
         let rehearsed = Rehearsed {
             version,
@@ -269,6 +282,20 @@ impl Company<'_> {
             SystemClock.sleep(self.pace.again);
         }
         lead.tell(rehearsed)
+    }
+}
+
+/// Why a rehearsal has no answer.
+enum Broken {
+    /// The daemon under rehearsal ended by itself.
+    Daemon(Refusal),
+    /// Something of the rehearsal failed.
+    Rehearsal(Refusal),
+}
+
+impl From<Refusal> for Broken {
+    fn from(why: Refusal) -> Broken {
+        Broken::Rehearsal(why)
     }
 }
 
@@ -445,7 +472,7 @@ impl Copy {
 
     /// Serves the copy, has a team lead ask a developer, and reads what the watcher said by the end: what was wrong, and
     /// what it said.
-    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Refusal> {
+    fn faults(&self, pace: Pace) -> Result<(Vec<Fault>, Said), Broken> {
         let log = self.state().join(MESSAGES).join(LOG);
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", log.display()));
         // A company that sent no message yet has no log; the daemon starts one.
@@ -464,17 +491,15 @@ impl Copy {
             .envs(self.env().0);
         let name = "co daemon --rehearse".to_owned();
         let mut daemon = Running::start(name, daemon, &self.folder.join(DAEMON_LOG), &self.unwound)?;
-        daemon.until(&["co daemon: serving on "])?;
-        let asked = self.asked(&mut daemon, pace.again)?;
-        daemon.runs(pace.begins)?;
-        let began = Worked::of(&daemon)?;
-        daemon.runs(pace.rests)?;
-        let rested = Worked::of(&daemon)?;
-        daemon.runs(pace.tells)?;
+        let served = self.serves(&mut daemon, pace);
+        let (asked, restless) = served.map_err(|why| match daemon.has_ended() {
+            true => Broken::Daemon(why),
+            false => Broken::Rehearsal(why),
+        })?;
         drop(daemon);
         let said = Said::since(&log, before).map_err(unread)?;
         let mut faults = said.faults(asked);
-        faults.extend(rested.since(began).restless(pace.rests));
+        faults.extend(restless);
         // A company that watches no runs has no such record.
         let watched = self.checkout().join(BUILT).join(Setting::Runs.file()).exists();
         let records = Records::of(&self.home(), &self.id);
@@ -504,6 +529,18 @@ impl Copy {
         let id = told.lines().find_map(|line| line.strip_prefix("sent "));
         id.and_then(|rest| rest.split_whitespace().next()?.parse().ok())
             .ok_or_else(|| Refusal::new(format!("the rehearsal's ask was not taken: {told}")))
+    }
+
+    /// Lets `daemon` serve for its time: the ask that nobody began, and what it took too much of at rest.
+    fn serves(&self, daemon: &mut Running<'_>, pace: Pace) -> Result<(MessageId, Option<Fault>), Refusal> {
+        daemon.until(&["co daemon: serving on "])?;
+        let asked = self.asked(daemon, pace.again)?;
+        daemon.runs(pace.begins)?;
+        let began = Worked::of(daemon)?;
+        daemon.runs(pace.rests)?;
+        let rested = Worked::of(daemon)?;
+        daemon.runs(pace.tells)?;
+        Ok((asked, rested.since(began).restless(pace.rests)))
     }
 
     /// Runs `co <args>` in the sandbox as the session `session` does, `input` on its standard input.

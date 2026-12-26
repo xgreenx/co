@@ -3211,7 +3211,7 @@ fn a_failure_tells_each_manager_once_until_its_tree_or_step_changes() {
     assert_eq!(office.inbox("local_dev"), []);
 }
 
-/// Break: send it to the managers.
+/// Breaks: send it to the managers; name no report; take a rehearsal that did not run through for a bad version.
 #[test]
 fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
     let office = Office::open();
@@ -3223,13 +3223,32 @@ fn a_team_lead_hears_what_the_rehearsal_of_a_version_found() {
         faults: vec![Fault::Flood(11), Fault::Restless(6)],
         midnight: true,
     };
+    let unrehearsed = Rehearsed {
+        faults: vec![Fault::Unrehearsed],
+        ..rehearsed.clone()
+    };
 
     leads.serve(rehearsed).expect("it is told");
+    leads.serve(unrehearsed).expect("it is told");
 
     let inbox = office.inbox("local_lead");
-    let [sent] = inbox.as_slice() else {
-        panic!("one message: {inbox:?}");
+    let [sent, unknown] = inbox.as_slice() else {
+        panic!("two messages: {inbox:?}");
     };
+    let report = office
+        .home
+        .work()
+        .join("co-update/versions")
+        .join(&commit)
+        .join("duties.log");
+    for told in [sent, unknown] {
+        assert!(told.text.contains(&report.display().to_string()), "{}", told.text);
+    }
+    assert!(
+        unknown.text.contains("co 0.3.0 was not rehearsed") && !unknown.text.contains("go back"),
+        "{}",
+        unknown.text
+    );
     assert!(sent.sender == WATCHER && !sent.notice, "{sent:?}");
     for words in [
         "co 0.3.0 failed",
@@ -4029,6 +4048,22 @@ fn next_waits_for_an_answer_after_a_trial_that_failed() {
     assert!(done.starts_with("nothing newer than "), "{done}");
     assert!(unasked.contains("nothing waits for --done"), "{unasked}");
     assert_eq!(versions.tried.lock().whole().len(), 1);
+}
+
+/// Break: wait for an answer about the version that serves.
+#[test]
+fn next_goes_on_once_a_version_that_failed_its_trial_went_live_by_its_number() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    versions.go("next").expect_err("the trial fails");
+    versions.faulty = false;
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.go("0.3.0").expect("live");
+
+    let next = versions.go("next").expect("an answer");
+
+    assert!(next.starts_with("nothing newer than "), "{next}");
 }
 
 /// Break: take the version that the company left for the newest.

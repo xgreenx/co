@@ -41,7 +41,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
-use filtered::Filtered as _;
+pub(crate) use filtered::Reads;
 use outbox::Outbox;
 
 /// What a member reads whose message or mark ended a question's ask, but not the question.
@@ -106,7 +106,7 @@ impl Command for MsgArgs {
                     outbox: &|| company.outbox(),
                     home: &desk.home,
                     session: &desk.session,
-                    filtered: company.filtered(),
+                    filtered: company.reads() != Reads::Out,
                     out: &mut *ctx.out,
                 })
             }
@@ -116,9 +116,12 @@ impl Command for MsgArgs {
 }
 
 impl Company<'_> {
-    /// Whether a filter may drop some of what the command prints before the session that ran it sees it.
-    pub(crate) fn filtered(&self) -> bool {
-        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered()
+    /// What the session that ran the command reads whole of what it prints.
+    pub(crate) fn reads(&self) -> Reads {
+        match self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {
+            true => Reads::of(&io::stdout(), &io::stderr()),
+            false => Reads::Out,
+        }
     }
 }
 

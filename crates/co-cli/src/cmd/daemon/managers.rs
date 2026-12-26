@@ -2,7 +2,8 @@
 //! tells a team lead what the rehearsal of a version's duties found.
 
 use crate::cmd::update::duties::{Rehearsed, RehearsedRoute};
-use crate::cmd::update::{Failed, FailedRoute, Told};
+use crate::cmd::update::version::Way;
+use crate::cmd::update::{BUILDS, Failed, FailedRoute, Told};
 use co_core::daemon::Serves;
 use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, TEAM_LEAD, WATCHER, Whole as _};
 use co_messages::members::Staff;
@@ -28,6 +29,8 @@ pub struct Managers {
     staff: Arc<dyn Staff>,
     secrets: Arc<dyn Secrets>,
     clock: Arc<dyn Clock + Send + Sync>,
+    /// The folder that the updates build in.
+    builds: PathBuf,
     log: PathBuf,
     told: PathBuf,
     last: Mutex<Option<Failed>>,
@@ -42,12 +45,14 @@ impl Managers {
         let last = fs::read_to_string(&told)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok());
+        let builds = home.work().join(BUILDS);
         Managers {
             room: Arc::clone(&sending.room),
             staff: Arc::clone(&sending.staff),
             secrets: Arc::clone(&sending.secrets),
             clock: Arc::clone(&sending.clock),
-            log: home.work().join("co-update").join("update.log"),
+            log: builds.join("update.log"),
+            builds,
             told,
             last: Mutex::new(last),
         }
@@ -156,6 +161,11 @@ impl Serves for Leads {
     type Error = Refusal;
 
     fn serve(&self, rehearsed: Rehearsed) -> Result<(), Refusal> {
-        self.0.send(TEAM_LEAD, &rehearsed.to_string())
+        let report = Way::report(&self.0.builds, &rehearsed.commit);
+        let text = format!(
+            "{rehearsed}\nWhat the watcher said, and each fault: `{}`",
+            report.display()
+        );
+        self.0.send(TEAM_LEAD, &text)
     }
 }

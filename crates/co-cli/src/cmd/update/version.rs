@@ -473,6 +473,12 @@ impl Way<'_> {
         Proofs::folder_in(&self.update.builds)
     }
 
+    /// The report of the last rehearsal that `co version` began of the version of `commit`, in the update's folder
+    /// `builds`.
+    pub(crate) fn report(builds: &Path, commit: &Sha) -> PathBuf {
+        Proofs::folder_in(builds).join(commit.as_str()).join(REHEARSED)
+    }
+
     /// What this machine kept of the versions.
     pub(crate) fn proofs(&self) -> Proofs<'_> {
         let Update {

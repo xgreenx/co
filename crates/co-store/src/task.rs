@@ -247,6 +247,15 @@ pub struct Pause {
     pub word: WordId,
 }
 
+/// The owner's cancel of a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cancelled {
+    /// Since when.
+    pub at: At,
+    /// The owner's word that said so.
+    pub word: WordId,
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -321,6 +330,8 @@ pub struct Task {
     /// Where its last move placed each plan row, by row id; a row that the plan has no more, or as closed, stands there
     /// no longer.
     pub row_places: IndexMap<String, Place>,
+    /// The rows the owner cancelled, by their ids.
+    pub cancelled: IndexMap<String, Cancelled>,
     /// The owner's pause that stands; none while it goes on.
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
@@ -570,6 +581,21 @@ impl Task {
                     }
                 }
             }
+            Body::RowCancelled(cancelled) => {
+                let row = Row::id_of(&cancelled.row).to_owned();
+                match cancelled.state {
+                    Some(_) => {
+                        let by = Cancelled {
+                            at: event.at,
+                            word: cancelled.word,
+                        };
+                        self.cancelled.insert(row, by);
+                    }
+                    None => {
+                        self.cancelled.shift_remove(&row);
+                    }
+                }
+            }
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -718,6 +744,15 @@ impl Task {
     /// Each PR of it that neither merged nor closed.
     pub fn unsettled(&self) -> impl Iterator<Item = &PullRequestRef> {
         self.unsettled_links().map(|(pr, _)| pr)
+    }
+
+    /// The requests for the row with the id `row` that have neither merged nor closed.
+    pub fn open_requests_of(&self, row: &str) -> impl Iterator<Item = &PullRequestRef> {
+        let of_row = self
+            .pr_rows
+            .iter()
+            .filter(move |(_, rows)| rows.iter().any(|one| one == row));
+        of_row.map(|(pr, _)| pr).filter(|pr| !self.settled.contains_key(*pr))
     }
 
     /// The ids of the plan rows that the linked `pr` is for; none where its link names no row.

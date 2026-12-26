@@ -182,6 +182,9 @@ impl Way<'_> {
         if self.went_back(&stands.named)? {
             let left = Next::of(&To::Back, &self.main(), (&stands.head, &stands.named))?;
             known.leave(&left.commit.rev, "the company went back from it".to_owned());
+        } else if known.left.remove(&stands.named.rev).is_some() {
+            // It passed its look since, by its number.
+            self.keep_known(known)?;
         }
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
