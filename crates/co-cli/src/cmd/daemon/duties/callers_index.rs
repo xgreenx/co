@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use co_core::Refusal;
@@ -22,6 +22,7 @@ impl Starting<'_> {
             state: daemon.home.state_dir(&daemon.id),
             mirrors: daemon.mirrors(CopyUse::Callers),
             beside: daemon.mirrors(CopyUse::Names),
+            due: BTreeSet::new(),
             build: daemon.build.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             heard: indexes_heard.clone(),

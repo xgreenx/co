@@ -152,6 +152,7 @@ impl Desk {
                 folder: self.state.path().join("beside"),
                 source: self.origin(),
             },
+            due: BTreeSet::new(),
             build: Build::at(build),
             reviewed: Arc::new(Open(open.collect())),
             heard,
@@ -356,6 +357,28 @@ fn the_newest_commit_of_each_repository_beside_one_under_review_is_brought() {
     }
     copy.run(&["pack-refs", "--all"]);
     assert!(Mirror::has_newest(&copy));
+}
+
+/// Breaks: call a pass good while a repository beside does not come, so that nobody hears of it; or wait for the next round.
+#[test]
+fn a_repository_beside_that_does_not_come_is_asked_for_at_the_next_pass() {
+    let desk = Desk::new();
+    let head = Desk::commit("a");
+    desk.traces().keep(&Desk::traces_of(&head)).expect("kept");
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    let projects = desk.state.path().join("build/projects.toml");
+    fs::write(projects, "shop = [\"o/r\", \"o/scripts\"]\n").expect("written");
+    let mut told = Without::default();
+    let mut pass = |seconds| duty.pass(&mut told, Timestamp::UNIX_EPOCH + Duration::from_secs(seconds));
+    pass(0).expect_err("nothing stands there");
+    pass(60).expect_err("nor now");
+    let scripts = desk.state.path().join("origin/o/scripts.git");
+    fs::create_dir_all(&scripts).expect("a folder");
+    scripts.init("trunk");
+    fs::write(scripts.join("run.sh"), "send\n").expect("written");
+    scripts.commit_all("a script");
+    pass(120).expect("it comes");
+    assert!(Mirror::has_newest(&desk.state.path().join("beside/o/scripts.git")));
 }
 
 /// Break: take requests that are not read yet for none, as at each start of the daemon.

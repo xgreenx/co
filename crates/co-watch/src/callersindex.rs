@@ -112,6 +112,8 @@ pub struct CallersIndex<G> {
     pub mirrors: Mirrors,
     /// The copies that a name is looked for in, of the newest commit alone. Nobody else fetches into them.
     pub beside: Mirrors,
+    /// The repositories whose newest commit is still to come into `beside`.
+    pub due: BTreeSet<Repo>,
     /// Tells which repositories make a project.
     pub build: Build,
     /// Tells whose branches have one.
@@ -203,23 +205,25 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
             }
         }
         self.without = Some(told.clone());
-        if all {
-            kept = kept.and(self.fetch_beside());
-        }
-        kept.map(|()| Vec::new())
+        kept.and(self.fetch_beside(all)).map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
-    /// Brings the newest commit of each repository that stands beside one under review. One that does not come keeps none
-    /// of the others back.
-    fn fetch_beside(&self) -> Result<(), CallersIndexError> {
-        let projects = Projects::of(&self.build)?;
-        let reviewed = self.reviewed.repositories();
-        let beside: BTreeSet<Repo> = reviewed.iter().flat_map(|repo| projects.beside(repo)).collect();
+    /// Brings the newest commit of what is due, which is with `all` each repository that stands beside one under review.
+    /// One that does not come stays due and keeps none of the others back.
+    fn fetch_beside(&mut self, all: bool) -> Result<(), CallersIndexError> {
+        if all {
+            let projects = Projects::of(&self.build)?;
+            let reviewed = self.reviewed.repositories();
+            self.due = reviewed.iter().flat_map(|repo| projects.beside(repo)).collect();
+        }
         let mut fetched = Ok(());
-        for repo in beside {
-            fetched = fetched.and(self.beside.of(&repo).fetch_newest().map_err(CallersIndexError::from));
+        for repo in mem::take(&mut self.due) {
+            if let Err(error) = self.beside.of(&repo).fetch_newest() {
+                self.due.insert(repo);
+                fetched = fetched.and(Err(error.into()));
+            }
         }
         fetched
     }
