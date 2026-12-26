@@ -968,6 +968,17 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     Ok(())
 }
 
+/// Break: fail for ever at the lock that a killed git left in the checkout.
+#[test]
+fn a_checkout_that_was_cut_off_is_made_anew() -> Outcome {
+    let program = Program::new()?;
+    program.indexed()?;
+    fs::write(program.kept.path().join("code/.git/index.lock"), "")?;
+    program.write("shop/src/lib.rs", &SHOP.replace("    80\n", "    81\n"))?;
+    program.indexed()?;
+    Ok(())
+}
+
 /// Breaks: compile the files as they lie in the clone; or set the times of its files, by which its own build goes.
 #[test]
 fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {

@@ -4,6 +4,7 @@ use crate::Files;
 use co_core::{
     Command,
     Env,
+    IfThere as _,
     Refuses,
     RunError,
 };
@@ -42,6 +43,20 @@ impl Files<'_> {
     /// Brings the checkout in `folder` to them: git writes only what differs from the commit before. The clone stays as it
     /// is, with its edits. The checkout holds no commit itself: it reads them from the clone.
     pub(crate) fn lay(&self, folder: &Path) -> Result<(), CheckoutError> {
+        if self.fill(folder).is_ok() {
+            return Ok(());
+        }
+        // A git that was killed leaves its lock there, which stops each later one. What fails in a new folder too is told.
+        fs::remove_dir_all(folder)
+            .if_there()
+            .map_err(|source| CheckoutError::Io {
+                path: folder.to_owned(),
+                source,
+            })?;
+        self.fill(folder)
+    }
+
+    fn fill(&self, folder: &Path) -> Result<(), CheckoutError> {
         let failed = |path: &Path| {
             let path = path.to_owned();
             move |source| CheckoutError::Io { path, source }
