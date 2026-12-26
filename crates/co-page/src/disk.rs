@@ -305,7 +305,7 @@ impl DiskLooks {
             .spawn(move || Worker::here().does(|| work(&kept)));
         begun
             .map(|_| ())
-            .map_err(|error| Refusal::new(format!("the clean-up didn't start: {error}")))
+            .map_err(|error| Refusal::new(format!("the work on the disk didn't start: {error}")))
     }
 }
 
