@@ -19,7 +19,7 @@ use co_fixtures::tasks::{HEAD, commit_id, pull, session, subject};
 use co_github::{Activity, AskAgain, Carry, Login, MergeMethod, MergeState, MergeStatus, RollupState};
 use co_messages::queue::{HeldPr, Item};
 use co_review::company::{Assignment, Company, CompanyError};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, Untold};
 use co_review::link::{Link, LinkedFrom};
 use co_review::live::{Live, Reads};
 use co_review::merge::{MergeRequest, Merging, Trunk};
@@ -279,6 +279,7 @@ impl Office {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Quiet),
             questions: Box::new(Quiet),
+            stages: Box::new(Untold),
         }
     }
 

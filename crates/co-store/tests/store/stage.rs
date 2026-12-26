@@ -166,3 +166,26 @@ fn a_row_that_stands_still_says_why() {
         (Stage::Waiting, "is held for the key; co cannot follow that")
     );
 }
+
+/// What leaves a member something to write: a piece not begun, one without a request, one that a check or a reviewer sent
+/// back. What waits for others doesn't. Break: count a request in review, or one that merged, as written.
+#[test]
+fn a_member_writes_where_nobody_else_is_awaited() {
+    let taken = RowState::Taken("ada");
+    for (stands, writes) in [
+        (vec![], true),
+        (vec![open(Checks::Failing, lead())], true),
+        (vec![open(Checks::Passing, Lacks::Changes)], true),
+        (vec![Requested::Draft], false),
+        (vec![open(Checks::Pending, lead())], false),
+        (vec![open(Checks::Pending, Lacks::Nothing)], false),
+        (vec![open(Checks::Passing, Lacks::Nothing)], false),
+        (vec![Requested::Merged(Served::Lacking)], false),
+        (vec![Requested::Merged(Served::Untold)], false),
+        (vec![Requested::Merged(Served::Held)], false),
+    ] {
+        let next = Next::of(&taken, &requests(&stands), None);
+        assert_eq!(next.writes(None), writes, "{stands:?}");
+        assert!(!next.stopped().writes(None), "{stands:?}");
+    }
+}

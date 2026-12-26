@@ -8,6 +8,7 @@ use co_core::{At, Every, ForWhom, Moved, Orbit, Paused, PrLinked, PrRow, PrSettl
 use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_review::at_rest::Moves;
+use co_review::at_work::SENT_BACK;
 use co_review::next_piece::{Looking, NextPiece, OnTheWay, PieceAsk};
 use co_store::roster::{Change, Roster};
 use co_store::task::Tasks as _;
@@ -76,8 +77,9 @@ fn a_member_that_takes_none_of_many_free_rows_goes_on_once() -> Outcome {
     assert_eq!(
         first.to_string(),
         format!(
-            "Your next piece, which nothing holds: `co take {task} R1`: Work\nGo on with it now. If it can't start, tell \
-             your team lead what it waits for and end the turn: it is not named again today.",
+            "You are free: you have nothing open.\nYour next piece, which nothing holds: `co take {task} R1`: Work\nGo on \
+             with it now. If it can't start, tell your team lead what it waits for and end the turn: it is not named again \
+             today. {SENT_BACK}",
             task = desk.task
         )
     );
@@ -202,7 +204,7 @@ fn two_members_that_rest_at_once_hear_of_two_rows() -> Outcome {
     Ok(())
 }
 
-/// Breaks: put a free row before the member's own, or pass over no queued run.
+/// Breaks: put a free row before the member's own, or give one to a member whose own rows wait for a run.
 #[test]
 fn an_own_row_comes_before_a_free_one() -> Outcome {
     let desk = desk()?;
@@ -223,7 +225,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
         },
         ..Beside::default()
     };
-    assert_eq!(named(&running)?.as_deref(), Some("F"), "its own rows wait for the run");
+    assert_eq!(named(&running)?, None, "its own rows wait for the run");
     assert_eq!(named(&Beside::default())?.as_deref(), Some("A"));
     Ok(())
 }
@@ -401,31 +403,22 @@ fn a_hold_names_the_rows_it_leaves_out_alone() -> Outcome {
     Ok(())
 }
 
-/// Breaks: name a free row to a member whose own rows have all the points it may hold; or count one that is held, and a
-/// member with less hears of none.
+/// Breaks: name a free row to a member that has one of its own to work on; or count one that is held.
 #[test]
-fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
+fn a_member_with_a_row_in_work_hears_of_no_free_one() -> Outcome {
     let desk = desk()?;
-    let own = |last: &str| -> Outcome {
+    let own = |state: &str| -> Outcome {
         desk.plan(&[
-            ("A", "dev-row", "any", "open"),
-            ("B", "dev-row", "any", "open"),
-            ("C", "dev-row", "any", "open"),
-            ("D", "dev-row", "any", "open"),
-            ("E", "dev-row", "any", last),
+            ("A", "dev-row", "any", state),
+            ("B", "dev-row", "any", "held (until run 128)"),
             ("F", "free (developer)", "any", "open"),
         ])
     };
     own("open")?;
-    let named = || {
-        (0..6)
-            .map(|_| desk.piece("dev-row", Ended))
-            .collect::<Outcome<Vec<_>>>()
-    };
-    let [a, b, c, d, e, f] = ["A", "B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
-    assert_eq!(named()?, [a, b, c, d, e, None]);
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("A"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
     own("held (until run 128)")?;
-    assert_eq!(desk.piece("dev-row", Ended)?, f);
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     Ok(())
 }
 
@@ -437,10 +430,6 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     let desk = desk()?;
     desk.plan(&[
         ("A", "free (developer)", "any", "open"),
-        ("B", "dev-row", "any", "open"),
-        ("C", "dev-row", "any", "open"),
-        ("D", "dev-row", "any", "open"),
-        ("E", "dev-row", "any", "open"),
         ("F", "free (developer)", "any", "open"),
     ])?;
     desk.co("dev-row").take(desk.id(), "A")?;
@@ -450,9 +439,8 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     desk.write_as("dev-row", PrRow { url, row, beside })?;
     let (url, state) = (pull(FIRST), PrState::Merged);
     desk.write_as("manager", PrSettled { url, state })?;
-    let named: Vec<Option<String>> = (0..6).map(|_| desk.piece("dev-row", Ended)).collect::<Outcome<_>>()?;
-    let [b, c, d, e, f] = ["B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
-    assert_eq!(named, [b, c, d, e, f, None]);
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
 }
 

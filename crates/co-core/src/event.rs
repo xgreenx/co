@@ -227,6 +227,9 @@ pub struct TakeSaid {
     /// Why nobody else can do a part of a big one now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
+    /// What of its own broke live, which it mends before the piece it has in work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mend: Option<String>,
 }
 
 /// A row of the task's plan ended.

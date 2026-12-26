@@ -505,6 +505,7 @@ impl Pen<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             questions: Box::new(Untold),
+            stages: Box::new(Untold),
         }
     }
 

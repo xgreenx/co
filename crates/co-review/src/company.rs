@@ -29,9 +29,10 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::allowance::InWork;
+use crate::at_work::Known;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
-use crate::holds::Holds;
+use crate::holds::{Holds, TellsStages};
 use crate::live::ReadFirst;
 use crate::plan::{HandFile, Planned, Rewrite};
 use crate::sets::QuestionsError;
@@ -246,6 +247,8 @@ pub struct Company<'a, S = Store> {
     pub holds: Box<dyn Holds + 'a>,
     /// The open questions of a task, which keep it from closing.
     pub questions: Box<dyn TellsQuestions + 'a>,
+    /// How far the open rows are.
+    pub stages: Box<dyn TellsStages + 'a>,
 }
 
 /// The questions that rows wait for, of whoever tells them.
@@ -410,11 +413,27 @@ impl Company<'_> {
     /// moved, so no write reverts them.
     pub fn plan(&mut self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let store = self.store;
-        let planned = store.write(|write| self.planned(write, rewrite));
+        let known = self.known_for(rewrite)?;
+        let planned = store.write(|write| self.written(write, rewrite, known));
         planned.map_err(|error| self.counted(error))
     }
 
-    /// [`Company::plan`] inside `write`.
+    /// [`Company::planned`], refused where it gives a row to a member with a piece in work, as `known` tells it.
+    pub(crate) fn written(
+        &mut self,
+        write: &mut Write<'_>,
+        rewrite: &Rewrite<'_>,
+        known: Option<Known>,
+    ) -> Result<Planned, CompanyError> {
+        if let Some(known) = known
+            && let Some(refusal) = self.hands_to_busy(write, rewrite, known)?
+        {
+            return Err(refusal.into());
+        }
+        self.planned(write, rewrite)
+    }
+
+    /// The write itself, inside `write`.
     pub(crate) fn planned(&mut self, write: &mut Write<'_>, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         let task = write.load(rewrite.task_id.as_str())?;
         self.member(&task, rewrite.file.writers())?;
@@ -653,8 +672,13 @@ impl Company<'_> {
     /// whole.
     pub fn take(&mut self, task_id: &TaskId, wanted: impl Into<Wanted>) -> Result<Took, CompanyError> {
         let wanted = wanted.into();
-        let TakeSaid { alone, because, whole } = &wanted.said;
-        for said in [alone, because, whole].into_iter().flatten() {
+        let TakeSaid {
+            alone,
+            because,
+            whole,
+            mend,
+        } = &wanted.said;
+        for said in [alone, because, whole, mend].into_iter().flatten() {
             if said.trim().is_empty() {
                 return Err(Refusal::new("say why in a few words: it is kept with the take.").into());
             }
@@ -670,9 +694,9 @@ impl Company<'_> {
             .into());
         }
         let store = self.store;
-        let told = self.questions_of(&store.tasks()?.tasks)?;
+        let known = self.known_now()?;
         store.write(|write| {
-            let board = self.board_in(write, &roster, &told)?;
+            let board = self.board_in(write, &roster, known)?;
             let taking = Taking {
                 member,
                 limits: &limits,
@@ -786,6 +810,11 @@ impl Company<'_> {
             if let Some(board) = board {
                 let rows = || given.iter().map(|(_, row)| row);
                 let before = rows().fold(board.in_work(member), |sum, row| sum.without(task_id.as_str(), row));
+                if wanted.said.mend.is_none()
+                    && let Some(refusal) = before.refuses(task_id.as_str(), first)
+                {
+                    return Err(refusal);
+                }
                 let open = plan.open_rows();
                 let on_offer = board.on_offer(member, (&task.id, first.id()), now);
                 let free = FreeRow::among(member, &open, &task, limits, None).filter(|row| {
@@ -855,6 +884,7 @@ impl Company<'_> {
                     alone: said.alone.take(),
                     because: said.because.take(),
                     whole: said.whole.clone().filter(|_| InWork::big(row)),
+                    mend: said.mend.take(),
                 },
             };
             now = self.append(write, task_id.as_str(), taken.into(), None)?;
