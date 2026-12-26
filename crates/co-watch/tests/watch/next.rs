@@ -33,7 +33,7 @@ use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::raised::TaskQuestions;
 use co_store::roster::FOLDER;
 use co_store::task::{Carries, Judge, KeptFiles, NoCarry, NoReviews, Said, Tasks as _};
-use co_watch::callersindex::Reviewed as _;
+use co_watch::callersindex::{Reviewed as _, UnderReview};
 use co_watch::conflicts::{Conflict, ConflictsTold, Request};
 use co_watch::duty::Records;
 use co_watch::event::{GitHubEvent, PrChange};
@@ -1541,14 +1541,14 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
     assert_eq!(files(), Some(vec!["b.rs".to_owned()]));
 }
 
-/// The heads under review are told once a look has read them, a draft's left out. Break: tell none before the first look
+/// The requests under review are told once a look has read them, a draft's left out. Break: tell none before the first look
 /// as if no request were open.
 #[test]
-fn the_heads_under_review_are_not_known_before_the_first_look() {
+fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
     let cache = TempDir::new().expect("a folder");
     let standings = OpenRequests::of(room(cache.path()));
-    let heads = |ci: Ci| {
+    let look = |ci: Ci| {
         let github = Arc::new(github(ci));
         let reading = github.clone();
         let looks = RequestSources {
@@ -1559,16 +1559,21 @@ fn the_heads_under_review_are_not_known_before_the_first_look() {
             checks: Box::new(move |prs| reading.checks(prs)),
         };
         standings.look(&looks, &KeptFiles::default()).expect("a look");
-        standings.heads(&pull(URL).repo)
+        standings.under_review(&pull(URL).repo)
     };
-    assert_eq!(standings.heads(&pull(URL).repo), None);
+    assert_eq!(standings.under_review(&pull(URL).repo), None);
     let ready = ci(HEAD, RollupState::Success, &[]);
     let draft = Ci {
         draft: true,
         ..ready.clone()
     };
-    assert_eq!(heads(draft), Some(BTreeSet::new()));
-    assert_eq!(heads(ready), Some(BTreeSet::from([HEAD.parse().expect("a commit")])));
+    let open = UnderReview {
+        pr: pull(URL),
+        head: ready.head.clone(),
+        base: ready.base.clone(),
+    };
+    assert_eq!(look(draft), Some(Vec::new()));
+    assert_eq!(look(ready), Some(vec![open]));
 }
 
 /// The merge table and the list of a request's files read GitHub once between them, also after a push the reviews are not

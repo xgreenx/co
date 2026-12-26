@@ -14,6 +14,10 @@ use co_messages::queue::QueueCheck;
 
 use crate::{Checked, Command, Context};
 
+mod traces;
+
+use traces::TracesArgs;
+
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
 
@@ -22,6 +26,8 @@ const GIT: Duration = Duration::from_secs(10);
 pub enum CallersArgs {
     /// Print where a person or a program comes in to what a change changes, each with its shortest way there.
     Of(OfArgs),
+    /// Print every trace between what a change changes and the entry points, how many there are first.
+    Traces(TracesArgs),
     /// Keep the index of a commit, made from what an indexer such as rust-analyzer wrote of it.
     Keep(KeepArgs),
 }
@@ -81,6 +87,29 @@ impl Here {
         Ok(Shelf::of(&ctx.company.state_dir()?, &self.repo))
     }
 
+    /// The first and the last commit of the change that ends at `head`: from `since`, else from where it left origin's
+    /// main.
+    fn ends(&self, head: &str, since: Option<&str>) -> Result<(Sha, Sha), Refusal> {
+        let named = |name: &str| {
+            let commit = format!("{name}^{{commit}}");
+            self.commit(&["rev-parse", "--verify", "--end-of-options", &commit])
+        };
+        let head = named(head)?;
+        let base = match since {
+            Some(since) => named(since)?,
+            None => self.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])?,
+        };
+        Ok((base, head))
+    }
+
+    fn no_index(base: &Sha) -> Refusal {
+        Refusal::new(format!(
+            "co callers: there is no index of {} nor of a commit shortly before it, so nobody can say who calls what \
+             changed",
+            base.short_sha()
+        ))
+    }
+
     /// The commit that git answers `args` with.
     fn commit(&self, args: &[&str]) -> Result<Sha, Refusal> {
         let done = System::default()
@@ -96,19 +125,7 @@ impl Here {
 impl OfArgs {
     fn text(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let here = Here::now()?;
-        let named = |name: &str| {
-            here.commit(&[
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                &format!("{name}^{{commit}}"),
-            ])
-        };
-        let head = named(&self.head)?;
-        let base = match &self.since {
-            Some(since) => named(since)?,
-            None => here.commit(&["merge-base", ORIGIN_MAIN, head.as_str()])?,
-        };
+        let (base, head) = here.ends(&self.head, self.since.as_deref())?;
         let asked = Asked {
             clone: &here.clone,
             base,
@@ -123,11 +140,7 @@ impl OfArgs {
                 most: self.most,
             }
             .to_string()),
-            Answer::NoIndex { base } => Err(Refusal::new(format!(
-                "co callers: there is no index of {} nor of a commit shortly before it, so nobody can say who calls what \
-                 changed",
-                base.short_sha()
-            ))),
+            Answer::NoIndex { base } => Err(Here::no_index(&base)),
         }
     }
 }
@@ -151,6 +164,7 @@ impl Command for CallersArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let text = match self {
             CallersArgs::Of(of) => of.text(ctx)?,
+            CallersArgs::Traces(traces) => return traces.tell(ctx).map(|()| ExitCode::SUCCESS),
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
         };
         ctx.out
@@ -184,8 +198,17 @@ impl fmt::Display for Told<'_> {
         } else {
             self.entries(f)?;
         }
-        let index = self.reaches.index.short_sha();
-        match self.reaches.behind {
+        By(&self.reaches.index, self.reaches.behind).fmt(f)
+    }
+}
+
+/// The commit whose index served, and how many commits before the change's base it is.
+struct By<'i>(&'i Sha, u32);
+
+impl fmt::Display for By<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let index = self.0.short_sha();
+        match self.1 {
             0 => writeln!(f, "By the index of {index}."),
             1 => writeln!(
                 f,

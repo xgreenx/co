@@ -4,13 +4,14 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_callers::{Index, Shelf, ShelfError};
-use co_core::{Repo, RunRef, Sha, Whole as _};
-use co_github::{Conclusion, GitHub, GitHubError, WorkflowRun};
+use co_callers::{Asked, Index, Shelf, ShelfError, TraceShelf};
+use co_core::{PullRequestRef, Repo, RunRef, Sha, System, Whole as _};
+use co_github::{Conclusion, GitHub, GitHubError, Mirror, Mirrors, WorkflowRun};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -27,16 +28,27 @@ const EVERY: Duration = Duration::from_secs(15 * 60);
 /// The most bytes that an index may have.
 const MOST: u64 = 64 * 1024 * 1024;
 
+/// A request under review.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnderReview {
+    /// Which.
+    pub pr: PullRequestRef,
+    /// Its last commit.
+    pub head: Sha,
+    /// The branch it goes into.
+    pub base: String,
+}
+
 /// Tells the requests under review.
 pub trait Reviewed: Send + Sync {
-    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own; none while they
-    /// are not known.
-    fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>>;
+    /// Each open request of `repo` that is no draft and whose branch is the repository's own; none while they are not
+    /// known.
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>>;
 }
 
 impl Reviewed for OpenRequests {
-    fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>> {
-        self.told().heads(repo)
+    fn under_review(&self, repo: &Repo) -> Option<Vec<UnderReview>> {
+        self.told().under_review(repo)
     }
 }
 
@@ -71,8 +83,10 @@ pub struct CallersIndex<G> {
     pub github: Arc<G>,
     /// The repository.
     pub repo: Repo,
-    /// Where the indexes are kept.
-    pub shelf: Shelf,
+    /// The folder below which the indexes and the traces are kept.
+    pub state: PathBuf,
+    /// The copies that tell what a request changes. Nobody else fetches into them.
+    pub mirrors: Mirrors,
     /// Tells whose branches have one.
     pub reviewed: Arc<dyn Reviewed>,
     /// What tells of a run that ended.
@@ -82,7 +96,7 @@ pub struct CallersIndex<G> {
 /// Why no index came.
 #[derive(Debug, Error)]
 pub enum CallersIndexError {
-    /// GitHub did not tell the runs or give the file.
+    /// GitHub did not tell the runs, give the file or let the commits be fetched.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
     /// The index was not kept.
@@ -114,41 +128,89 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     /// One index that does not come keeps none of the others back.
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
         let mut kept = self.keep_main();
-        let Some(heads) = self.reviewed.heads(&self.repo) else {
+        let Some(requests) = self.reviewed.under_review(&self.repo) else {
             return kept.map(|()| Vec::new());
         };
-        self.shelf.keep_branches(&heads)?;
+        let heads: BTreeSet<Sha> = requests.iter().map(|request| request.head.clone()).collect();
+        self.shelf().keep_branches(&heads)?;
         let missing = self.missing(heads)?;
         if !missing.is_empty() {
             for run in self.passed("pull_request", None)? {
-                if missing.contains(&run.head) && !self.shelf.holds(&run.head)? {
+                if missing.contains(&run.head) && !self.shelf().holds(&run.head)? {
                     kept = kept.and(self.keep_branch(&run));
                 }
             }
         }
-        kept.map(|()| Vec::new())
+        kept.and(self.trace(&requests)).map(|()| Vec::new())
     }
 }
 
 impl<G: GitHub> CallersIndex<G> {
+    fn shelf(&self) -> Shelf {
+        Shelf::of(&self.state, &self.repo)
+    }
+
+    /// Keeps the traces of each of `requests` at a head that has its own index. One that gets none keeps none of the
+    /// others back.
+    fn trace(&self, requests: &[UnderReview]) -> Result<(), CallersIndexError> {
+        let shelf = self.shelf();
+        let mut due = Vec::new();
+        for request in requests {
+            let traces = TraceShelf::of(&self.state, &request.pr);
+            if shelf.holds(&request.head)? && !traces.holds(&request.head)? {
+                due.push((request, traces));
+            }
+        }
+        if due.is_empty() {
+            return Ok(());
+        }
+        let copy = self.mirrors.of(&self.repo);
+        let bases = due.iter().map(|(request, _)| request.base.clone()).collect();
+        copy.fetch(&bases, &due.iter().map(|(request, _)| request.pr.number).collect())?;
+        let mut kept = Ok(());
+        for (request, traces) in &due {
+            kept = kept.and(self.trace_one(&shelf, &copy, request, traces));
+        }
+        kept
+    }
+
+    fn trace_one(
+        &self,
+        shelf: &Shelf,
+        copy: &Mirror<'_>,
+        request: &UnderReview,
+        kept: &TraceShelf,
+    ) -> Result<(), CallersIndexError> {
+        let head = request.head.clone();
+        let Some(base) = copy.fork(&copy.base(&request.base)?, &head)? else {
+            return Ok(());
+        };
+        let clone = copy.git_dir();
+        let asked = Asked { clone, base, head };
+        if let Some(traces) = shelf.traces(&asked, &System::default())? {
+            kept.keep(&traces)?;
+        }
+        Ok(())
+    }
+
     fn keep_main(&self) -> Result<(), CallersIndexError> {
         if let Some(newest) = self.passed("push", Some("main"))?.first()
-            && !self.shelf.holds(&newest.head)?
+            && !self.shelf().holds(&newest.head)?
         {
-            self.shelf.keep(&self.index(newest)?)?;
+            self.shelf().keep(&self.index(newest)?)?;
         }
         Ok(())
     }
 
     fn keep_branch(&self, run: &WorkflowRun) -> Result<(), CallersIndexError> {
-        Ok(self.shelf.keep_branch(&self.index(run)?)?)
+        Ok(self.shelf().keep_branch(&self.index(run)?)?)
     }
 
     /// Those of `heads` that have no index yet.
     fn missing(&self, heads: BTreeSet<Sha>) -> Result<BTreeSet<Sha>, ShelfError> {
         let mut missing = BTreeSet::new();
         for head in heads {
-            if !self.shelf.holds(&head)? {
+            if !self.shelf().holds(&head)? {
                 missing.insert(head);
             }
         }

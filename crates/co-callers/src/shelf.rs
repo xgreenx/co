@@ -20,6 +20,8 @@ const KEPT: usize = 5;
 const BEHIND: &str = "--max-count=400";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
+/// The ending of a file of traces.
+const TRACES: &str = ".json.gz";
 /// The ending of every index's file, whatever its form.
 const ENDING: &str = ".gz";
 
@@ -165,7 +167,7 @@ impl Shelf {
 
     /// Lets go of the files that a program with another form of the index wrote.
     fn drop_other_forms(&self) -> Result<(), ShelfError> {
-        for (name, path) in self.files()? {
+        for (name, path) in self.0.files()? {
             if name.ends_with(ENDING) && !name.ends_with(&Shelf::ending()) {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
@@ -173,23 +175,10 @@ impl Shelf {
         Ok(())
     }
 
-    /// What the folder holds, each with its name.
-    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
-        let Some(files) = fs::read_dir(&self.0).if_there().map_err(failed(&self.0))? else {
-            return Ok(Vec::new());
-        };
-        files
-            .map(|file| {
-                let file = file.map_err(failed(&self.0))?;
-                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
-            })
-            .collect()
-    }
-
     /// The files of the indexes by their commits, each with when it was written.
     fn kept(&self) -> Result<BTreeMap<Sha, (SystemTime, PathBuf)>, ShelfError> {
         let mut kept = BTreeMap::new();
-        for (name, path) in self.files()? {
+        for (name, path) in self.0.files()? {
             let commit = name
                 .strip_suffix(&Shelf::ending())
                 .and_then(|commit| commit.parse::<Sha>().ok());
@@ -237,13 +226,30 @@ impl TraceShelf {
         self.path(head).unpack(Traces::read)
     }
 
+    /// Those kept last; none where none are.
+    pub fn newest(&self) -> Result<Option<Traces>, ShelfError> {
+        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        for (name, path) in self.0.files()? {
+            if name.ends_with(TRACES)
+                && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
+            {
+                let written = about.modified().map_err(failed(&path))?;
+                newest = newest.max(Some((written, path)));
+            }
+        }
+        Ok(newest.map(|(_, path)| path.unpack(Traces::read)).transpose()?.flatten())
+    }
+
     fn path(&self, head: &Sha) -> PathBuf {
-        self.0.join(format!("{head}.json.gz"))
+        self.0.join(format!("{head}{TRACES}"))
     }
 }
 
-/// A file that is packed as gzip.
+/// A folder of packed files, or one of them.
 trait Packed {
+    /// What the folder holds, each with its name; nothing where there is no folder.
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError>;
+
     /// Writes what `bytes` hold.
     fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError>;
 
@@ -252,6 +258,18 @@ trait Packed {
 }
 
 impl Packed for PathBuf {
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
+        let Some(files) = fs::read_dir(self).if_there().map_err(failed(self))? else {
+            return Ok(Vec::new());
+        };
+        files
+            .map(|file| {
+                let file = file.map_err(failed(self))?;
+                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
+            })
+            .collect()
+    }
+
     fn pack(&self, bytes: serde_json::Result<Vec<u8>>) -> Result<(), ShelfError> {
         let bytes = bytes.map_err(|source| ShelfError::Garbled {
             path: self.clone(),

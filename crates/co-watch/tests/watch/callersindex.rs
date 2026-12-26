@@ -1,14 +1,14 @@
 //! The duty that keeps the index of who calls whom at the newest state of main.
 
-use std::collections::BTreeSet;
 use std::fs;
+use std::slice;
 use std::sync::Arc;
 
-use co_callers::Shelf;
-use co_core::{At, Repo, Sha};
-use co_fixtures::github::FakeGitHub;
-use co_github::{Conclusion, WorkflowRun};
-use co_watch::callersindex::{CallersIndex, CallersIndexError, IndexNews, Reviewed};
+use co_callers::{Count, Index, Shelf, TraceShelf, Traces};
+use co_core::{At, PullRequestRef, Repo, Sha};
+use co_fixtures::github::{FakeGitHub, Repo as _};
+use co_github::{Conclusion, FetchLogin, Mirrors, Source, WorkflowRun};
+use co_watch::callersindex::{CallersIndex, CallersIndexError, IndexNews, Reviewed, UnderReview};
 use co_watch::duty::Duty as _;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -19,12 +19,12 @@ use tempfile::TempDir;
 
 use crate::moves::room;
 
-/// The heads under review.
-struct Heads(Vec<Sha>);
+/// The requests under review.
+struct Open(Vec<UnderReview>);
 
-impl Reviewed for Heads {
-    fn heads(&self, _: &Repo) -> Option<BTreeSet<Sha>> {
-        Some(self.0.iter().cloned().collect())
+impl Reviewed for Open {
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        Some(self.0.clone())
     }
 }
 
@@ -63,7 +63,7 @@ impl Desk {
         let mut listed = Vec::new();
         for (id, head, conclusion, told) in runs {
             let (head, told) = (Desk::commit(head), Desk::commit(told));
-            let index = format!(r#"{{"commit":"{told}","items":[],"traits":[]}}"#);
+            let index = Desk::index(&told, "");
             github.run_files.insert((*id, format!("callers-{head}")), index);
             listed.push(WorkflowRun {
                 id: *id,
@@ -78,18 +78,54 @@ impl Desk {
         }
         let asked = ["o/r", "callers.yml", event, branch].map(str::to_owned);
         github.workflow_runs.lock().expect("the runs").insert(asked, listed);
-        assert_eq!(self.duty(github, heads).pass(&mut (), Timestamp::UNIX_EPOCH)?, []);
+        let heads: Vec<Sha> = heads.iter().map(|head| Desk::commit(head)).collect();
+        // Their traces are kept already: no repository stands behind them.
+        for head in &heads {
+            self.traces().keep(&Desk::traces_of(head)).expect("kept");
+        }
+        assert_eq!(self.duty(github, &heads).pass(&mut (), Timestamp::UNIX_EPOCH)?, []);
         Ok(())
     }
 
-    fn duty(&self, github: FakeGitHub, heads: &[&str]) -> CallersIndex<FakeGitHub> {
+    fn duty(&self, github: FakeGitHub, heads: &[Sha]) -> CallersIndex<FakeGitHub> {
+        let open = heads.iter().map(|head| UnderReview {
+            pr: self.pr(),
+            head: head.clone(),
+            base: "main".to_owned(),
+        });
         CallersIndex {
             github: Arc::new(github),
             repo: self.repo.clone(),
-            shelf: Shelf::of(self.state.path(), &self.repo),
-            reviewed: Arc::new(Heads(heads.iter().map(|head| Desk::commit(head)).collect())),
+            state: self.state.path().to_owned(),
+            mirrors: Mirrors {
+                folder: self.state.path().join("copies"),
+                source: Source {
+                    address: format!("file://{}/", self.state.path().join("origin").display()),
+                    protocol: "file",
+                    login: FetchLogin::Nobody,
+                },
+            },
+            reviewed: Arc::new(Open(open.collect())),
             heard: IndexNews::of().1,
         }
+    }
+
+    fn pr(&self) -> PullRequestRef {
+        "https://github.com/o/r/pull/7".parse().expect("a request")
+    }
+
+    fn traces(&self) -> TraceShelf {
+        TraceShelf::of(self.state.path(), &self.pr())
+    }
+
+    /// The index of `commit` with `items`, as a file of a run holds it.
+    fn index(commit: &Sha, items: &str) -> String {
+        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[]}}"#)
+    }
+
+    fn traces_of(head: &Sha) -> Traces {
+        let text = format!(r#"{{"form":1,"head":"{head}","index":"{head}","behind":0,"items":[],"calls":[]}}"#);
+        Traces::read(text.as_bytes()).expect("traces")
     }
 
     /// The commits whose index is kept.
@@ -155,6 +191,34 @@ fn a_head_under_review_has_an_index_until_it_moves() {
     assert_eq!(desk.kept_in(branches), ["b"]);
 }
 
+/// Break: make them of the base's index, or for a request whose head has no index.
+#[test]
+fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
+    let desk = Desk::new();
+    let origin = desk.state.path().join("origin/o/r.git");
+    fs::create_dir_all(origin.join("src")).expect("a folder");
+    origin.init("main");
+    fs::write(origin.join("src/lib.rs"), "fn size() {\n    1;\n}\n").expect("written");
+    origin.commit_all("the base");
+    origin.run(&["checkout", "--quiet", "-b", "wider"]);
+    fs::write(origin.join("src/lib.rs"), "fn size() {\n    2;\n}\n").expect("written");
+    let head: Sha = origin.commit_all("the change").parse().expect("a commit");
+    origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
+
+    let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
+    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    assert!(!desk.traces().holds(&head).expect("a look"));
+
+    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"test":false,
+        "entry":["command","fit"],"tested":true,"callers":[]}"#;
+    let index = Index::read(Desk::index(&head, size).as_bytes()).expect("an index");
+    let shelf = Shelf::of(desk.state.path(), &desk.repo);
+    shelf.keep_branch(&index).expect("kept");
+    assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
+    let traces = desk.traces().newest().expect("a look").expect("they are kept");
+    assert_eq!((&traces.head, traces.count("size")), (&head, Count::All(1)));
+}
+
 /// Break: take requests that are not read yet for none, as at each start of the daemon.
 #[test]
 fn the_indexes_of_branches_stay_while_the_requests_are_not_known() {
@@ -189,7 +253,7 @@ fn a_repository_without_the_workflow_has_no_index_and_no_failure() {
         .lock()
         .expect("them")
         .insert("callers.yml".to_owned());
-    let mut duty = desk.duty(github, &["a"]);
+    let mut duty = desk.duty(github, &[Desk::commit("a")]);
     assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert_eq!(desk.kept(), Vec::<String>::new());
 }
@@ -200,11 +264,8 @@ fn the_end_of_the_workflow_s_run_brings_the_next_pass() {
     let desk = Desk::new();
     let (news, heard) = IndexNews::of();
     let duty = CallersIndex {
-        github: Arc::new(FakeGitHub::new()),
-        repo: desk.repo.clone(),
-        shelf: Shelf::of(desk.state.path(), &desk.repo),
-        reviewed: Arc::new(Heads(Vec::new())),
         heard,
+        ..desk.duty(FakeGitHub::new(), &[])
     };
     let mut bell = duty.news().expect("news").expect("a bell");
     let event = |workflow: &str, going| GitHubEvent {

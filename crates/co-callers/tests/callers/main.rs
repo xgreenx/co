@@ -5,7 +5,7 @@ mod code;
 
 use co_callers::{Answer, BuildError, Changed, Count, Entries, Index, Kind, Shelf, TraceShelf, WIDE, Way};
 use co_core::{Sha, System};
-use code::{LIB, Post, scip};
+use code::{LIB, Post, TESTS, scip};
 
 /// A way in one line: its entry point, then its callers from the changed name on, an unsure one with a `?`.
 fn told(way: &Way) -> String {
@@ -484,6 +484,16 @@ fn every_way_is_kept_and_read_again() {
         ]
     );
     assert_eq!(traces.count("size"), Count::All(3));
+    let shortest = traces.shortest("size");
+    let shortest: Vec<String> = shortest.iter().map(crate::told).collect();
+    assert_eq!(
+        shortest,
+        [
+            "Command send: checked < SendArgs::run",
+            "Duty the drill, untested: checked < deliver < Drill::pass",
+        ]
+    );
+    assert_eq!(kept.newest().expect("read").as_ref(), Some(&traces));
     assert!(traces.passes(LIB) && !traces.passes("crates/post/src/other.rs"));
     let path = state.path().join(format!("traces/a/post/7/{head}.json.gz"));
     assert!(path.exists(), "{}", path.display());
@@ -502,6 +512,7 @@ fn a_loop_is_named_and_gone_through_once() {
         .traces(&post.asked(&post.base, &head), &System::default())
         .expect("git answers");
     let mut circle = traces.loops();
+    assert_eq!(traces.count("size"), Count::All(2));
     circle.iter_mut().for_each(|names| names.sort_unstable());
     assert_eq!(circle, [["checked", "deliver", "size"]]);
     let mut told: Vec<String> = traces.each("size").map(|way| told(&way)).collect();
@@ -513,4 +524,23 @@ fn a_loop_is_named_and_gone_through_once() {
             "Duty the drill, untested: checked < deliver < Drill::pass",
         ]
     );
+}
+
+/// The code has a test that calls `size`, and hands `Settings` to another repository's function.
+#[test]
+fn a_trace_holds_the_repository_s_own_code_alone_and_no_test() {
+    let post = Post::new();
+    let head = post.change(&[("    1;", "    4;"), ("        3;", "        5;")]);
+    let traces = post
+        .index
+        .traces(&post.asked(&post.base, &head), &System::default())
+        .expect("git answers");
+    let changed: Vec<&str> = traces.changed().map(|(name, _)| name).collect();
+    assert_eq!(changed, ["size", "Settings::from_str"]);
+    let ways: Vec<Way> = changed.iter().flat_map(|name| traces.each(name)).collect();
+    assert_eq!(ways.len(), 3);
+    for step in ways.iter().flat_map(|way| &way.through) {
+        assert_eq!(step.at.file, LIB, "{}", step.name);
+    }
+    assert!(!traces.passes(TESTS));
 }

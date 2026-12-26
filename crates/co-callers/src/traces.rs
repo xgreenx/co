@@ -5,16 +5,16 @@ use crate::walk::Above;
 use crate::{Entry, Kind, Place, Step, Way};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque, hash_map};
 use std::fmt;
 use std::ops::Range;
 
 /// The form that [`Traces::written`] writes. A later form reads this one too: it adds fields that may be missing.
 const FORM: u32 = 1;
-/// Where [`Traces::count`] stops.
+/// Where [`Traces::count`] stops where names call each other in a circle, so that it has to go each way.
 pub const COUNTED: usize = 100_000;
-/// How many steps it takes at the most: ways that end nowhere take steps too.
-const STEPS: usize = 5_000_000;
+/// How many steps it takes there at the most: ways that end nowhere take steps too.
+const STEPS: usize = 500_000;
 
 /// All ways between the names that a change changes and the entry points.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,20 +165,10 @@ impl Traces {
     /// Every way from the changed names `name` up to an entry point, one after the other. A function stands once on a
     /// way.
     pub fn each<'t>(&'t self, name: &str) -> Each<'t> {
-        let mut above: Vec<Vec<&Link>> = vec![Vec::new(); self.items.len()];
-        for link in &self.calls {
-            if let Some(callers) = above.get_mut(link.to) {
-                callers.push(link);
-            }
-        }
-        let starts = self.items.iter().enumerate();
-        let starts = starts
-            .filter(|(_, item)| item.changed && item.name == name)
-            .map(|(at, _)| at);
         Each {
             traces: self,
-            above,
-            starts: starts.collect(),
+            above: self.above(),
+            starts: self.starts(name).collect(),
             open: Vec::new(),
             way: Vec::new(),
             on: vec![false; self.items.len()],
@@ -186,8 +176,131 @@ impl Traces {
         }
     }
 
-    /// How many ways [`Traces::each`] gives, up to [`COUNTED`].
+    /// The shortest of them to each entry point, the shortest first.
+    pub fn shortest(&self, name: &str) -> Vec<Way> {
+        let above = self.above();
+        let mut came: HashMap<usize, Option<&Link>> = self.starts(name).map(|start| (start, None)).collect();
+        let mut open: VecDeque<usize> = self.starts(name).collect();
+        let mut arrived = HashSet::new();
+        let mut ways = Vec::new();
+        while let Some(item) = open.pop_front() {
+            let known = self.items.get(item).and_then(|item| item.entry.as_ref());
+            if known.is_some_and(|known| arrived.insert((known.kind, &known.name))) {
+                let mut links = Vec::new();
+                let mut at = item;
+                while let Some(Some(link)) = came.get(&at) {
+                    links.push(*link);
+                    at = link.to;
+                }
+                links.reverse();
+                ways.extend(self.way(item, &links));
+            }
+            for link in above.get(item).into_iter().flatten() {
+                if let hash_map::Entry::Vacant(first) = came.entry(link.by) {
+                    first.insert(Some(link));
+                    open.push_back(link.by);
+                }
+            }
+        }
+        ways
+    }
+
+    /// Who names each item.
+    fn above(&self) -> Vec<Vec<&Link>> {
+        let mut above: Vec<Vec<&Link>> = vec![Vec::new(); self.items.len()];
+        for link in &self.calls {
+            if let Some(callers) = above.get_mut(link.to) {
+                callers.push(link);
+            }
+        }
+        above
+    }
+
+    /// The changed items that have the name `name`.
+    fn starts(&self, name: &str) -> impl Iterator<Item = usize> {
+        let items = self.items.iter().zip(0..);
+        items
+            .filter(move |(item, _)| item.changed && item.name == name)
+            .map(|(_, at)| at)
+    }
+
+    /// The way up by `links`, which ends at the entry point `last`.
+    fn way(&self, last: usize, links: &[&Link]) -> Option<Way> {
+        let last = self.items.get(last)?;
+        let known = last.entry.as_ref()?;
+        let step = |link: &&Link| {
+            let by = self.items.get(link.by)?;
+            Some(Step {
+                name: by.name.clone(),
+                at: Place {
+                    file: by.at.file.clone(),
+                    line: link.line,
+                },
+                body: by.body.clone(),
+                unsure: link.unsure,
+            })
+        };
+        Some(Way {
+            entry: Entry {
+                kind: known.kind,
+                name: known.name.clone(),
+                at: last.at.clone(),
+            },
+            through: links.iter().filter_map(step).collect(),
+            tested: known.tested,
+        })
+    }
+
+    /// How many ways [`Traces::each`] gives: all of them, or more than [`COUNTED`] where names above `name` call each
+    /// other in a circle.
     pub fn count(&self, name: &str) -> Count {
+        let above = self.above();
+        let mut known = HashMap::new();
+        let sum = self.starts(name).try_fold(0_usize, |sum, start| {
+            sum.checked_add(self.sum(start, &above, &mut known)?)
+        });
+        sum.map_or_else(|| self.counted(name), Count::All)
+    }
+
+    /// How many ways lead up from `start`, by those from each of its callers, which `known` keeps; none where they come
+    /// back in a circle, or are too many for a number.
+    fn sum(&self, start: usize, above: &[Vec<&Link>], known: &mut HashMap<usize, usize>) -> Option<usize> {
+        // Each item that is open, with how many of its callers are summed, and that sum.
+        let mut open: Vec<(usize, usize, usize)> = Vec::new();
+        let mut on: HashSet<usize> = HashSet::new();
+        let mut next = Some(start);
+        loop {
+            if let Some(item) = next.take() {
+                let own = self.items.get(item)?.entry.is_some();
+                if !on.insert(item) {
+                    return None;
+                }
+                open.push((item, 0, usize::from(own)));
+            }
+            let (item, tried, sum) = open.last_mut()?;
+            match above.get(*item)?.get(*tried) {
+                Some(link) => match known.get(&link.by) {
+                    Some(count) => {
+                        *sum = sum.checked_add(*count)?;
+                        *tried += 1;
+                    }
+                    None => next = Some(link.by),
+                },
+                None => {
+                    let (item, sum) = (*item, *sum);
+                    known.insert(item, sum);
+                    on.remove(&item);
+                    open.pop();
+                    if open.is_empty() {
+                        return Some(sum);
+                    }
+                }
+            }
+        }
+    }
+
+    /// How many there are, by going each of them.
+    fn counted(&self, name: &str) -> Count {
         let mut each = self.each(name);
         let mut count = 0;
         loop {
@@ -321,28 +434,8 @@ impl Iterator for Each<'_> {
     type Item = Way;
 
     fn next(&mut self) -> Option<Way> {
-        let known = self.advance(usize::MAX)?;
+        self.advance(usize::MAX)?;
         let (last, _) = self.open.last()?;
-        let step = |link: &&Link| {
-            let by = self.traces.items.get(link.by)?;
-            Some(Step {
-                name: by.name.clone(),
-                at: Place {
-                    file: by.at.file.clone(),
-                    line: link.line,
-                },
-                body: by.body.clone(),
-                unsure: link.unsure,
-            })
-        };
-        Some(Way {
-            entry: Entry {
-                kind: known.kind,
-                name: known.name.clone(),
-                at: self.traces.items.get(*last)?.at.clone(),
-            },
-            through: self.way.iter().filter_map(step).collect(),
-            tested: known.tested,
-        })
+        self.traces.way(*last, &self.way)
     }
 }
