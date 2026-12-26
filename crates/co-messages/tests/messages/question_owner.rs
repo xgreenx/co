@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::details::{Belongs, Choice, Draft, His, Hold};
 use co_core::{Build, Config, DecisionId, Limit, MemberName, Never, QuestionId, Refusal, StaffLimits, TaskId, WordId};
+use co_fixtures::settings::{configured, settings};
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, step};
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Join, JoinRoute, Link, Others};
@@ -21,6 +22,7 @@ use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{About, Answered, Asking, Reply};
 use co_messages::send::Sending;
 use co_messages::word::{Company, Form, Said, Word, WordMail, Worded, Words, WorkNotices};
+use co_store::settings::Settings;
 use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 
@@ -63,7 +65,6 @@ pub(crate) fn questioning(
     Questioning {
         sending,
         store: Arc::clone(folder.shared().reading()),
-        routing: folder.routing().clone(),
         deciding: Arc::new(Deciding::by(decides, words)),
         build: Build::compiled(),
     }
@@ -128,7 +129,7 @@ impl Office {
             words: Arc::clone(&kitchen.words),
             room: Arc::clone(&sending.room),
             staff: Arc::clone(&sending.staff),
-            limits: Arc::clone(&sending.limits),
+            settings: sending.settings.clone(),
             notices: WorkNotices {
                 room: Arc::clone(&sending.room),
                 staff: Arc::clone(&sending.staff),
@@ -136,7 +137,6 @@ impl Office {
                 turn: Mutex::default(),
             },
             questions: kitchen.questioning.clone(),
-            routing: kitchen.folder.routing().clone(),
             clock: sending.clock,
             wakes,
         };
@@ -316,8 +316,8 @@ impl Office {
 }
 
 /// The member `name` is off.
-fn off(name: &str) -> Arc<StaffLimits> {
-    Arc::new(StaffLimits {
+fn off(name: &str) -> Settings {
+    settings(StaffLimits {
         limits: vec![Limit {
             member: name.parse().expect("a name"),
             never: Never::Anything,
@@ -445,7 +445,7 @@ fn the_owners_press_ends_a_question_wakes_who_needs_it_and_is_recorded_once() {
 #[test]
 fn the_managers_read_who_needs_an_answer_and_is_off() {
     let mut office = Office::new();
-    office.mail.questions.sending.limits = off("dry-architect");
+    office.mail.questions.sending.settings = off("dry-architect");
     let mut question = office.kitchen.question();
     question.needs = whom(&["role:architect"]);
     let id = office.kitchen.ask(DEVELOPER, &question).expect("a question").id;
@@ -762,12 +762,11 @@ fn no_member_gives_the_answer_that_ends_a_decision_of_the_owners() {
 #[test]
 fn a_members_question_that_is_the_owners_to_answer_goes_straight_to_the_owner() {
     let mut office = Office::new();
-    office
-        .kitchen
-        .questioning
-        .routing
-        .topic
-        .insert("prices".to_owned(), "owner".to_owned());
+    let sending = &mut office.kitchen.questioning.sending;
+    let set = sending.settings.now();
+    let mut config = set.config.clone();
+    config.routing.topic.insert("prices".to_owned(), "owner".to_owned());
+    sending.settings = configured(config, set.limits.clone());
     let hour = SignedDuration::from_hours(1);
     let task = office.kitchen.task.clone();
     let kept = office.keeps(&task, whole(&task), hour, Some("each new menu"));
@@ -1273,7 +1272,7 @@ fn a_managers_item_of_an_open_task_is_a_question_unless_its_link_ends_it() {
 #[test]
 fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
     let mut office = Office::new();
-    office.mail.questions.sending.limits = off("dry-architect");
+    office.mail.questions.sending.settings = off("dry-architect");
     let Kitchen {
         questioning,
         task,

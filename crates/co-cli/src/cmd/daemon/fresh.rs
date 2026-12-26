@@ -34,7 +34,8 @@ impl Freshness {
     fn due(&self, caller: &Caller, asked: FreshAsk) -> Result<Option<Due>, Refusal> {
         let session = self.identify.asking(caller)?.member;
         let session = session.as_str();
-        let company = self.looks.company();
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
         let roster = self.store.reading().roster()?;
         let served = &company.config.routing.fresh_start;
         let Some(member) = roster

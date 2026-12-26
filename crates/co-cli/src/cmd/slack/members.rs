@@ -239,7 +239,7 @@ impl Members {
 impl Answer<SayRoute> for Members {
     /// Has the words said in the task's thread. The application reads them again before they leave.
     fn answer(&self, asking: &Asking, Said { task, words }: Said) -> Result<(), Refusal> {
-        Leaving::of(&words, Vec::new(), [], &self.tasks.approvals)
+        Leaving::of(&words, Vec::new(), [], &self.tasks.tables.now().config.approvals)
             .map_err(|why| Refusal::new(format!("these words do not leave: {why}.")))?;
         let news = self.news(asking, &task, TaskNewsKind::Says { words })?;
         let now = self.tasks.clock.now().into();

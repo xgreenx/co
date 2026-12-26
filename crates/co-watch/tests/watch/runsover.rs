@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{At, Build, Config, WATCHER};
+use co_core::{At, StaffLimits, WATCHER};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_messages::messages::mailroom::Mailroom;
 use co_run::{Lane, Place, Runs, What};
@@ -39,12 +40,11 @@ impl Desk {
         let plan = tasks.root().join(TASK).join(TaskFile::Plan.to_string());
         std::fs::write(plan, text).expect("a plan");
         let queue = tempfile::tempdir().expect("a folder");
-        let config = Config::load(&Build::compiled()).expect("the build's config");
         let duty = RunsOver {
             runs: Runs::at(queue.path()).expect("a queue"),
             store: Arc::new(Store::folder(tasks.root())),
             room: Arc::clone(&company.room),
-            routing: config.routing,
+            settings: settings(StaffLimits::default()),
         };
         Desk {
             tasks,

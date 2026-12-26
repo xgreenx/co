@@ -47,7 +47,7 @@ pub struct Doers<'a, S, C> {
     /// The App's sign-in.
     pub app: S,
     /// The company's own programs.
-    pub programs: Programs<'a>,
+    pub programs: Programs,
     /// The folder of the locks: whoever starts an act holds the one of its page, in whatever process.
     pub locks: PathBuf,
     /// How GitHub is asked again whether a pull request merges, or for a run it has just made.

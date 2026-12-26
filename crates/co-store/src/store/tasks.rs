@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
+use co_sys::Used;
 
 use super::{CURRENT, ReadStore, Store, StoreError, Write};
 use crate::Template;
@@ -220,6 +221,7 @@ impl ReadStore {
                 stamps.insert(id, stamp);
             }
         }
+        Used::looks(stamps.len());
         Ok(stamps)
     }
 

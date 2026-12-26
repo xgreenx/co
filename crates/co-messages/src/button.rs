@@ -59,6 +59,7 @@ impl Told for Act {
             Act::Approve { .. } => "Approve",
             Act::StartWorkflow { .. } => "Start the workflow",
             Act::Rerun { .. } => "Run it again",
+            Act::Cancel { .. } => "End the run",
             Act::ApproveRun { .. } => "Let it run",
             Act::PublishRelease { .. } => "Publish the release",
         }
@@ -104,6 +105,11 @@ impl Told for Act {
             Act::Rerun { run, attempt, head } => vec![
                 ShownPart::new("Run", run),
                 ShownPart::new("Attempt that ended", attempt),
+                ShownPart::new("Commit", head),
+            ],
+            Act::Cancel { run, attempt, head } => vec![
+                ShownPart::new("Run", run),
+                ShownPart::new("Attempt that runs", attempt),
                 ShownPart::new("Commit", head),
             ],
             Act::ApproveRun {

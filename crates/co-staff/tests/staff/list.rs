@@ -9,6 +9,7 @@ use co_core::{
     At, Build, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, RoleNames, SessionRecord, SessionRecords,
     StaffLimits, StaffList, Wakes,
 };
+use co_fixtures::settings::settings;
 use co_fixtures::{Suite, member_name};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
@@ -72,14 +73,14 @@ impl Staff {
             records: SessionRecords(suite.root().join("sessions")),
             wakes: Wakes(wakes),
             launchers: Launchers(suite.root().join("co-harness")),
-            limits: StaffLimits {
+            settings: settings(StaffLimits {
                 limits: vec![Limit {
                     member: member_name("dev-1"),
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
                 ..StaffLimits::default()
-            },
+            }),
         };
         Ok(Staff { standings, suite })
     }
@@ -268,13 +269,15 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
 #[test]
 fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
     let mut staff = Staff::open()?;
-    staff.standings.limits.limits = ["dev-1", "lead-1"]
-        .map(|name| Limit {
-            member: member_name(name),
-            never: Never::Anything,
-            reason: "a test".into(),
-        })
-        .into();
+    let off = |name| Limit {
+        member: member_name(name),
+        never: Never::Anything,
+        reason: "a test".into(),
+    };
+    staff.standings.settings = settings(StaffLimits {
+        limits: ["dev-1", "lead-1"].map(off).into(),
+        ..StaffLimits::default()
+    });
     let table = staff.standings.list()?.table(&RoleNames::default());
     let lines: Vec<&str> = table.lines().filter(|line| line.contains("a test")).collect();
     assert_eq!(

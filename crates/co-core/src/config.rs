@@ -66,6 +66,8 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
+/// The files a service takes anew as it runs, as one set.
+pub const SET_FILES: [&str; 4] = [APPROVALS, LIMITS, Build::ROLES, ROUTING];
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
 /// The roles and gates.
@@ -266,8 +268,13 @@ impl Build {
     /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
     /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
+        self.pinning(&LAUNCHER_FILES)
+    }
+
+    /// This build with each of `names` kept as [`Build::pinned`] keeps the launcher's.
+    pub fn pinning(&self, names: &[&str]) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
-        for name in LAUNCHER_FILES {
+        for &name in names {
             let path = self.root.join(name);
             let text = match Build::on_disk(name, &path) {
                 Err(ConfigError::Read { source, .. })

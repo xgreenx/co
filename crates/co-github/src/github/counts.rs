@@ -16,6 +16,7 @@ use crate::github::error::GitHubError;
 use crate::github::gh::Gh;
 use crate::github::pause::Quota;
 use crate::github::process::Run as _;
+use crate::github::work::Working;
 
 /// The calls since they were last taken. Its clones share them. A list read through all its pages is one call.
 #[derive(Clone, Debug, Default)]
@@ -72,7 +73,7 @@ impl Part {
     }
 
     /// The part that runs here: the one the thread works for, else by the thread's name.
-    pub(crate) fn here() -> Part {
+    pub fn here() -> Part {
         PART.with_borrow(Option::clone).unwrap_or_else(|| {
             let thread = thread::current();
             let name = thread.name().unwrap_or("unnamed");
@@ -82,8 +83,20 @@ impl Part {
 
     /// What `work` answers, its calls on this thread counted for this part.
     pub fn does<T>(self, work: impl FnOnce() -> T) -> T {
-        let before = PART.replace(Some(self));
+        self.works(1, work)
+    }
+
+    /// [`Part::does`] for what belongs to a turn that is counted already: on a thread beside it, or once it answered.
+    pub fn goes_on<T>(self, work: impl FnOnce() -> T) -> T {
+        self.works(0, work)
+    }
+
+    fn works<T>(self, turns: u64, work: impl FnOnce() -> T) -> T {
+        let before = PART.replace(Some(self.clone()));
+        // A part inside another is on the outer one's time.
+        let working = before.is_none().then(|| Working::begins(self, turns));
         let answer = work();
+        drop(working);
         PART.set(before);
         answer
     }

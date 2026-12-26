@@ -13,6 +13,7 @@ use co_core::{
     At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
     PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
 };
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
@@ -589,7 +590,7 @@ fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
         let boards = Boards {
             store: Arc::new(ReadStore::folder(folder.store.root().to_owned())),
             publish_log: LOG.into(),
-            limits: StaffLimits::default(),
+            settings: settings(StaffLimits::default()),
             decisions: Box::new(|_| BTreeMap::new()),
             questions: Arc::new(questions),
         };

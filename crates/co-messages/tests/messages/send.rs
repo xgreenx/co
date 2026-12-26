@@ -12,9 +12,12 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{
+    At, Build, Clock, CompanyRoles, CompanySession, Config, Limit, Never, PullRequestRef, Refusal, StaffLimits,
+};
 use co_fixtures::clock::Hands;
 use co_fixtures::member_name;
+use co_fixtures::settings::configured;
 use co_messages::answer::{Asking, Served};
 use co_messages::doubles::OpenPrs;
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
@@ -203,6 +206,7 @@ impl Desk {
         })));
         let clock = Arc::new(Hands::at(at));
         let hearing = Arc::new(Ear::default());
+        let config = Config::load(&Build::compiled()).expect("the settings");
         let sending = Sending {
             room: Arc::clone(&room),
             staff: staff.clone(),
@@ -210,8 +214,7 @@ impl Desk {
             settlements: Arc::new(OpenPrs),
             hearing: hearing.clone(),
             clock: clock.clone(),
-            limits: Arc::new(limits),
-            roles: Arc::new(roles),
+            settings: configured(Config { roles, ..config }, limits),
         };
         Desk {
             _folder: folder,

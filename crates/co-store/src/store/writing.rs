@@ -8,7 +8,7 @@ use std::fs::{self, File, OpenOptions};
 use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
@@ -34,10 +34,11 @@ pub(crate) enum Kept {
 }
 
 /// The files only co writes, and how; everything else in the store is also edited by hand.
-const OWNED: [(&str, Kept); 9] = [
+const OWNED: [(&str, Kept); 10] = [
     ("*/events.jsonl", Kept::Appended),
     ("*/events-*.jsonl", Kept::Appended),
     ("*/answers.jsonl", Kept::Appended),
+    ("*/answers/*", Kept::Appended),
     ("*/steps.jsonl", Kept::Appended),
     ("messages/*.jsonl", Kept::Appended),
     ("*/status.md", Kept::Rewritten),
@@ -189,17 +190,10 @@ impl Store {
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
             read: Arc::new(ReadStore {
-                root: self.read.root.clone(),
                 git: self.read.git,
                 process: Arc::clone(&self.read.process),
                 clock: Arc::new(clock),
-                writing: Mutex::default(),
-                index: Mutex::default(),
-                guarded: OnceLock::new(),
-                identity: OnceLock::new(),
-                plans: Mutex::default(),
-                roster: Mutex::default(),
-                read_plans: Mutex::default(),
+                ..ReadStore::folder(&self.read.root)
             }),
             ..self
         }

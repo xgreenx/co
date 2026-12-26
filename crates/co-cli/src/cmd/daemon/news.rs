@@ -40,7 +40,8 @@ impl News {
         let Some(member) = roster.by_session(asking.member.as_str()) else {
             return Ok(None);
         };
-        let company = self.looks.company();
+        let set = self.looks.settings();
+        let company = self.looks.company(&set);
         // Every turn of every member ends here: the page is read only for one the company names news to.
         if !company.config.routing.news.serves(&member.name, &member.role) {
             return Ok(None);
@@ -69,7 +70,7 @@ impl Handler for News {
         let recorded = serde_json::from_str::<Option<GivenNews>>(answer.get())
             .map_err(|error| Refusal::new(format!("the named news does not read: {error}")))
             .and_then(|news| match news {
-                Some(news) => Ok(self.looks.company().news_reached(news)?),
+                Some(news) => Ok(self.looks.company(&self.looks.settings()).news_reached(news)?),
                 None => Ok(()),
             });
         if let Err(error) = recorded {

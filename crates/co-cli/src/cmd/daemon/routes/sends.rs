@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use co_core::StaffLimits;
 use co_messages::answer::Served;
 use co_messages::awaited;
 use co_messages::envelope::SendRoute;
@@ -24,6 +23,7 @@ use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::managers::Managers;
 use crate::cmd::daemon::present::Present;
+use crate::cmd::daemon::taking::Taking;
 
 impl Common<'_> {
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
@@ -65,16 +65,21 @@ impl Common<'_> {
                 room: self.room.clone(),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
-                limits: self.limits.clone(),
+                settings: self.daemon.settings.clone(),
             },
         };
         let by_hand = MovesByHand {
             sends: takes.sends.clone(),
             begun: self.begun.clone(),
             staff: self.staff.clone(),
-            attendance: Present(self.daemon.standings(&self.room, StaffLimits::clone(&self.limits))),
+            attendance: Present(self.daemon.standings(&self.room)),
         };
         vec![
+            Arc::new(Taking {
+                build: self.daemon.build.clone(),
+                settings: self.daemon.settings.clone(),
+                calls: self.calls.clone(),
+            }),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),

@@ -6,7 +6,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{Build, Config, MANAGER, PrLinked};
+use co_core::{Build, MANAGER, PrLinked, StaffLimits};
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{REPO, TaskFolder, pull, session};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -35,14 +36,13 @@ impl Page {
         let build = folder.suite().root().join("page");
         fs::create_dir(&build).expect("the settings folder");
         let store = Arc::clone(folder.shared());
-        let approvals = Config::load(&Build::compiled()).expect("the sample loads").approvals;
         let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let room = room(&folder.suite().root().join("messages"));
         let page = Page {
             list: build.join("page.toml"),
             screens: Arc::new(StoreScreens::of(
                 Build::at(build),
-                approvals,
+                settings(StaffLimits::default()),
                 staff,
                 Arc::clone(store.reading()),
                 Arc::clone(&room),

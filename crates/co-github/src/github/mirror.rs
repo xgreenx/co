@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Done, PrState, PullRequestRef, Repo, RunError, Sha};
+use co_core::{Command, CommandRunner as _, Done, IfThere as _, PrState, PullRequestRef, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 
 use crate::act::TakenBack;
@@ -229,6 +229,15 @@ impl<'a> Step<'a> {
             written,
         })
     }
+}
+
+/// A request that brought a base on, and the files it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Brought {
+    /// The request.
+    pub pr: PullRequestRef,
+    /// The files, from the repository's root.
+    pub files: Vec<String>,
 }
 
 /// The copy of one repository.
@@ -518,6 +527,27 @@ impl Mirror<'_> {
         }
     }
 
+    /// What `git grep` with `how` prints of the files under `folder` at `commit`, which [`Mirror::hold`] holds, a
+    /// line each without the commit's name; none where nothing matches.
+    pub fn grep(&self, commit: &Sha, folder: &str, how: &[&str]) -> Result<Vec<String>> {
+        let mut args = vec!["grep", "--no-color", "-I"];
+        args.extend(how);
+        args.extend(["--end-of-options", commit.as_str(), "--", folder]);
+        let failed = |source| GitHubError::Run {
+            command: format!("git {}", args.join(" ")),
+            source,
+        };
+        let done = self.git.process.run(&self.command(&args)).map_err(failed)?;
+        if done.code == Some(1) && done.stderr.is_empty() {
+            return Ok(Vec::new());
+        }
+        let done = done.checked().map_err(failed)?;
+        let prefix = format!("{commit}:");
+        let printed = String::from_utf8_lossy(&done.stdout);
+        let line = |line: &str| line.strip_prefix(&prefix).unwrap_or(line).to_owned();
+        Ok(printed.lines().map(line).collect())
+    }
+
     /// Every commit that the one named `commit` holds, itself too.
     pub fn history(&self, commit: &str) -> Result<HashSet<Sha>> {
         let printed = self.git(&["rev-list", "--end-of-options", commit])?;
@@ -538,6 +568,20 @@ impl Mirror<'_> {
         printed.lines().map(landing).collect()
     }
 
+    /// The requests that brought the base from `since` to `tip`, the oldest first, with the files each changed.
+    pub fn brought(&self, since: &str, tip: &str) -> Result<Vec<Brought>> {
+        let range = format!("{since}..{tip}");
+        let shape = ["--first-parent", "-m", "--reverse", "--name-only", "--format=%x00%s"];
+        let printed = self.git(&[&["log"], &shape[..], &["--end-of-options", &range]].concat())?;
+        let requests = printed.split('\0').filter_map(|landed| {
+            let mut lines = landed.lines();
+            let pr = self.named(lines.next()?)?;
+            let files = lines.filter(|line| !line.is_empty()).map(str::to_owned).collect();
+            Some(Brought { pr, files })
+        });
+        Ok(requests.collect())
+    }
+
     /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
     fn named(&self, subject: &str) -> Option<PullRequestRef> {
         let squashed = subject
@@ -554,9 +598,15 @@ impl Mirror<'_> {
         })
     }
 
-    /// Whether the copy stands. The file is written last, so one whose making was cut short is made again.
+    /// The file that says that the copy stands. It is written last and removed first, so a copy whose making or removal was
+    /// cut short is made again.
+    fn stands(&self) -> PathBuf {
+        self.path.join("info/attributes")
+    }
+
+    /// Whether the copy stands.
     fn made(&self) -> bool {
-        self.path.join("info/attributes").exists()
+        self.stands().exists()
     }
 
     /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
@@ -566,8 +616,10 @@ impl Mirror<'_> {
             if self.size()? < first.parse().unwrap_or(0) + GROWN {
                 return Ok(());
             }
-            fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
+            fs::remove_file(self.stands()).map_err(|error| self.unmade(&error))?;
         }
+        let gone = fs::remove_dir_all(&self.path).if_there();
+        gone.map_err(|error| self.unmade(&error))?;
         self.path.make_own().map_err(|error| self.unmade(&error))?;
         self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
         Merging::prepare(&self.path).map_err(|error| self.unmade(&error))

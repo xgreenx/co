@@ -6,7 +6,7 @@ use std::io::Write as _;
 use std::sync::{Arc, Mutex, mpsc};
 
 use co_core::company::OWNER;
-use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
+use co_core::{Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
@@ -78,14 +78,13 @@ pub(crate) struct Post {
 impl Post {
     fn of(desk: Desk) -> Post {
         let folder = tempfile::tempdir().expect("a folder");
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let clock = desk.sending.clock.clone();
         let tasks = TaskFolder::open();
         tasks.staffed();
         let words = Arc::new(Words::open(
             folder.path(),
             Arc::new(Everybody),
-            approvals,
+            desk.sending.settings.clone(),
             clock.clone(),
         ));
         let mail = WordMail {
@@ -93,7 +92,7 @@ impl Post {
             words: Arc::clone(&words),
             room: Arc::clone(&desk.room),
             staff: Arc::clone(&desk.sending.staff),
-            limits: Arc::clone(&desk.sending.limits),
+            settings: desk.sending.settings.clone(),
             notices: WorkNotices {
                 room: Arc::clone(&desk.room),
                 staff: Arc::clone(&desk.sending.staff),
@@ -101,7 +100,6 @@ impl Post {
                 turn: Mutex::default(),
             },
             questions: questioning(desk.sending.clone(), &tasks, Arc::<Book>::default(), words),
-            routing: tasks.routing().clone(),
             clock,
             wakes: mpsc::sync_channel(1).0,
         };
@@ -127,15 +125,19 @@ impl Post {
 
     /// The words as the next daemon opens them.
     fn next(&self) -> WordMail {
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let clock = self.desk.sending.clock.clone();
-        let words = Words::open(self.folder.path(), Arc::new(Everybody), approvals, clock);
+        let words = Words::open(
+            self.folder.path(),
+            Arc::new(Everybody),
+            self.mail.settings.clone(),
+            clock,
+        );
         WordMail {
             store: Arc::clone(self.tasks.shared()),
             words: Arc::new(words),
             room: Arc::clone(&self.mail.room),
             staff: Arc::clone(&self.mail.staff),
-            limits: Arc::clone(&self.mail.limits),
+            settings: self.mail.settings.clone(),
             notices: WorkNotices {
                 room: Arc::clone(&self.mail.room),
                 staff: Arc::clone(&self.mail.staff),
@@ -143,7 +145,6 @@ impl Post {
                 turn: Mutex::default(),
             },
             questions: self.mail.questions.clone(),
-            routing: self.mail.routing.clone(),
             clock: self.mail.clock.clone(),
             wakes: self.mail.wakes.clone(),
         }

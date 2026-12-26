@@ -48,6 +48,8 @@ pub enum End {
     Newest,
     /// It opened this request.
     Opened(Opened),
+    /// It opened the request of a number, beside the way.
+    Numbered(Opened),
     /// The open request waits to merge.
     Waits,
     /// It stopped, and says why.
@@ -80,6 +82,8 @@ pub trait Drives: Send + 'static {
     /// Links `opened` in the watcher's name, opens it to its reviewers, and asks for its merge; done before, nothing
     /// changes.
     fn offer(&self, opened: &Opened) -> Result<(), Refusal>;
+    /// The same for `opened`, the request of a number.
+    fn number(&self, opened: &Opened) -> Result<(), Refusal>;
 }
 
 /// Hears what may let the program go on: the end of the workflow that releases `co`, and a push to the main branch of the
@@ -224,12 +228,14 @@ impl<D: Drives> Duty for Train<D> {
         let new = last.filter(|last| told.read != Some(last.at));
         let first = !mem::replace(&mut self.started, true);
         let mut tells = Vec::new();
-        // Its own end brings a pass too, and only one that brought a version live is a reason to begin again.
+        // Its own end brings a pass too, and only one that brought a version live, or cut a number before it looked for a
+        // version, is a reason to begin again.
         let again = match &new {
             None => true,
             Some(LastCall { end, .. }) => {
                 match end {
                     End::Opened(opened) => self.drives.offer(opened)?,
+                    End::Numbered(opened) => self.drives.number(opened)?,
                     End::Missed(_) if !told.missed => {}
                     End::Stopped(why) | End::Missed(why) if told.told.as_ref() != Some(why) => {
                         tells.push(Tell::ask(
@@ -243,7 +249,7 @@ impl<D: Drives> Duty for Train<D> {
                     End::Live | End::Newest => told.told = None,
                 }
                 told.missed = matches!(end, End::Missed(_));
-                *end == End::Live
+                matches!(end, End::Live | End::Numbered(_))
             }
         };
         told.read = new.map(|last| last.at).or(told.read);

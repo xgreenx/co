@@ -102,16 +102,16 @@ impl Runnable for ProgramFile {
 
 /// The company's own programs.
 #[derive(Clone, Debug)]
-pub struct Programs<'a> {
+pub struct Programs {
     /// Their folder.
     pub folder: PathBuf,
     /// The home of the account they run in.
     pub home: PathBuf,
     /// Knows a credential in what one prints.
-    pub approvals: &'a Approvals,
+    pub approvals: Approvals,
 }
 
-impl Programs<'_> {
+impl Programs {
     /// Runs `file` on `act` with `lock` held until it has ended.
     pub(crate) fn run(&self, file: &ProgramFile, act: &Act, lock: BorrowedFd<'_>) -> Ended {
         let (program, input) = match (file.ready(&self.folder), serde_json::to_vec(&Asked { v: VERSION, act })) {

@@ -74,7 +74,7 @@ impl Asks {
                 room: Arc::clone(&sends.room),
                 staff: Arc::new(Unasked),
                 clock: Arc::clone(&sends.clock),
-                limits: Arc::clone(&sends.limits),
+                settings: sends.settings.clone(),
             },
             begun: Arc::new(Begun::default()),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),

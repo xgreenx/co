@@ -47,7 +47,7 @@ impl Pieces {
             on_the_way: &on_the_way,
             now,
         };
-        let piece = self.looks.company().next_piece(&looking)?;
+        let piece = self.looks.company(&self.looks.settings()).next_piece(&looking)?;
         let piece = piece.map(|piece| piece.given(member));
         if let Some(piece) = &piece {
             on_the_way.add(piece.clone(), now);
@@ -70,7 +70,7 @@ impl Handler for Pieces {
             .map_err(|error| Refusal::new(format!("the named piece does not read: {error}")))
             .and_then(|piece| match piece {
                 Some(piece) => {
-                    self.looks.company().piece_reached(&piece)?;
+                    self.looks.company(&self.looks.settings()).piece_reached(&piece)?;
                     let mut on_the_way = self.on_the_way.lock().whole();
                     on_the_way.reached(&piece);
                     Ok(())

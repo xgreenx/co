@@ -205,21 +205,24 @@ struct Staffed<'a> {
 impl Staffed<'_> {
     /// Who may take `over` in `reader`'s place: a free member of its role that may get it.
     fn able(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
-        let ask = &over.ask;
+        let (ask, set) = (&over.ask, sends.settings.now());
         let takes = |row: &&StaffRow| {
             row.role == reader.role
                 && row.session != reader.session
                 && row.session != ask.sender
                 && review.is_none_or(|review| row.session != review.author && !review.judged.contains(&row.session))
                 && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
-                && sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
+                && set.limits.over(&row.name, Work::Message(&ask.text)).is_none()
         };
         self.rows.iter().filter(takes).map(|row| row.session.as_str()).collect()
     }
 
     /// To whom its asker may give `over`; nobody where it stays with `reader`.
     fn by_hand(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
-        match over.stays(review, reader) || sends.limits.alone.named_in(&over.ask.text) || reader.role == MANAGER {
+        match over.stays(review, reader)
+            || sends.settings.now().limits.alone.named_in(&over.ask.text)
+            || reader.role == MANAGER
+        {
             true => Vec::new(),
             false => self.able(sends, over, review, reader),
         }

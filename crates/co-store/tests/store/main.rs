@@ -28,6 +28,7 @@ mod queue;
 mod recalls;
 mod renamed;
 mod roster;
+mod settings;
 mod snapshot;
 mod stage;
 mod steps;

@@ -7,7 +7,8 @@ use std::{io, iter};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
+use co_core::{At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
+use co_store::settings::Settings;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -179,7 +180,8 @@ pub struct Words {
     log: Result<Mutex<Log>, String>,
     files: Files,
     company: Arc<dyn Company>,
-    approvals: Approvals,
+    /// Whose approvals tell a credential, which no word may hold.
+    settings: Settings,
     clock: Arc<dyn Clock + Send + Sync>,
 }
 
@@ -189,7 +191,7 @@ impl Words {
     pub fn open(
         folder: &Path,
         company: Arc<dyn Company>,
-        approvals: Approvals,
+        settings: Settings,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Words {
         let log = Log::open(folder).map(Mutex::new).map_err(|error| {
@@ -200,7 +202,7 @@ impl Words {
             log,
             files: Files::beside(folder),
             company,
-            approvals,
+            settings,
             clock,
         }
     }
@@ -347,7 +349,8 @@ impl Words {
     fn asked(&self, word: &Word, files: &[Picked], log: &Log, now: Timestamp) -> Result<Asked, NotSaid> {
         let sentence = word.sentence(&self.about(word, log, now)?, files.len());
         let mut texts = iter::once(sentence.clone()).chain(files.iter().map(|file| file.name.to_string()));
-        match texts.any(|text| self.approvals.split_secret(&text).is_some()) {
+        let set = self.settings.now();
+        match texts.any(|text| set.config.approvals.split_secret(&text).is_some()) {
             true => Err(NotSaid::Secret),
             false => Asked::of(word, files, sentence).map_err(NotSaid::Unmarked),
         }
