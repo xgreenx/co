@@ -631,6 +631,8 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
         "set -o pipefail; cargo test | tail -3 && git push",
         "cargo test | tail -3 && [ ${pipestatus[1]} = 0 ]",
         "git -C /w log --oneline | head -3 && git status",
+        "co pr show 7 | awk 'NR>=32 && f'",
+        "cargo test 'a|b' && git push",
         "echo 'cargo test | tail -1 && git push'",
         "python3 -I rows.py | head -3 && git status",
     ] {

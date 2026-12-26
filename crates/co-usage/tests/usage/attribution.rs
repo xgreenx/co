@@ -197,8 +197,8 @@ fn a_verdict_that_a_message_quotes_makes_no_review() {
     assert_eq!(Inputs::of(&company.answer(&co()), "T-0002").kinds, [("work", 1)]);
 }
 
-/// Breaks: count a listed member's review by the name of its role, and an architect's verdict is work; or by any member's
-/// verdict at that time.
+/// Breaks: count a listed member's review by the name of its role, and an architect's verdict is work; by any member's
+/// verdict at that time; or by a verdict from before the turn.
 #[test]
 fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
     let company = Company::new();
@@ -231,6 +231,7 @@ fn a_turn_with_a_verdict_is_a_review_on_its_task_whoever_gave_it() {
     company.verdict("local_m", "T-0002", "12:10");
     company.verdict("local_m", "T-0002", "12:20");
     company.verdict("local_d", "T-0001", "12:00");
+    company.verdict("local_m", "T-0001", "11:50");
     let spent = company.answer(&co());
     assert_eq!(Inputs::of(&spent, "T-0001").kinds, [("work", 3)]);
     assert_eq!(Inputs::of(&spent, "T-0002").kinds, [("review", 4)]);
