@@ -16,9 +16,9 @@ use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
 use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_core::{Command as Run, CommandRunner as _, System};
+use co_github::crowd::{Change, Few};
 use co_github::{GitHub as _, MainRow};
 use co_messages::queue::QueueCheck;
-use co_review::crowd::{Change, Few};
 
 use crate::cmd::env_file::EnvFile;
 use crate::{Checked, Command, Company, Context};

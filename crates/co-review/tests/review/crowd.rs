@@ -2,8 +2,9 @@
 
 use co_core::At;
 use co_fixtures::tasks::{REPO, URL, pull};
+use co_github::crowd::{Change, Few};
 use co_github::{MainRow, OpenPull};
-use co_review::crowd::{Change, Crowded, Few};
+use co_review::crowd::Crowded;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::{Desk, Outcome};

@@ -12,6 +12,7 @@
 
 mod act;
 pub mod carry;
+pub mod crowd;
 pub mod github;
 mod mains;
 

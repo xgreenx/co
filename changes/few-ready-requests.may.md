@@ -6,3 +6,5 @@
   request's text lists the piece, its author is told, and your own request is closed with a link. A conflict pushes nothing
   and names the files.
 - **One that has to stand alone says why** in a line of its text: `Alone: <why>`.
+- **Where a repository has more already, the authors of the youngest hear which older one to join,** once for each request,
+  with the command.
