@@ -302,7 +302,8 @@ fn a_command_asks_for_what_its_line_says() {
             ));
         }
         if !wrong.is_empty() {
-            faults.push(format!("co {}: {wrong:#?}", typed.args));
+            let calls = [few, many].map(|size| size.each_ref().map(|ran| &ran.calls));
+            faults.push(format!("co {}: {wrong:#?}, by the calls {calls:#?}", typed.args));
         }
     }
     assert!(faults.is_empty(), "{}", faults.join("\n"));
