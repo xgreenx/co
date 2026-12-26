@@ -708,7 +708,7 @@ fn what_was_last_known_goes_with_its_row_alone() {
     epic.reads(github()).serve(Ask::default()).expect("the store reads");
     let started = epic.unread(github());
     let other = Ask {
-        task: Some("T-0999".parse().expect("a task")),
+        task: Some("T-0002".parse().expect("a task")),
     };
     assert_eq!(started.serve(other).expect("the store reads").before, [].into());
     assert_eq!(started.serve(Ask::default()).expect("the store reads").before.len(), 1);
