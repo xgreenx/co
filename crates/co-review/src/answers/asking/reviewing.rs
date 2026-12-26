@@ -551,7 +551,7 @@ impl Company<'_, Store> {
             let mut rows = AnswerLog::rows(
                 &*write,
                 at.task_id,
-                asker.task.prs.keys().chain([at.pr]),
+                asker.task.linked_prs().chain([at.pr]),
             )?;
             // They come pull request by pull request, and a line's place counts as its age.
             rows.sort_by_key(|row| row.at);

@@ -231,6 +231,8 @@ impl Hands {
             Body::KeptBack(_) => Hands::Keepers,
             Body::Dispatched(_)
             | Body::DispatchStarted(_)
+            | Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
             | Body::Ran(_)
             | Body::Merged(_)
             | Body::Standing(_)

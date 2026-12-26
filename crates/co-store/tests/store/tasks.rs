@@ -16,6 +16,9 @@ use co_core::{
     Assigned,
     Body,
     Build,
+    ChangeId,
+    ChangeOpened,
+    ChangeShown,
     Config,
     Created,
     Decision,
@@ -944,6 +947,55 @@ fn a_members_name_with_a_bar_stays_in_its_cell() {
         status.contains("| developer | local_d | dev \\| 1 |  |"),
         "{status}"
     );
+}
+
+/// Breaks: write a verdict as it was given, and one change has two threads; look a thread or a holder up by the name that was
+/// asked for alone; or rename the link of a request that shows no numbered change.
+#[test]
+fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed();
+    let author = session("local_d");
+    let number: ChangeId = "C-0001".parse().expect("a number");
+    let opened = ChangeOpened {
+        change: number,
+        repo: REPO.parse().expect("a repository"),
+        branch: "brakes".into(),
+        base: commit_id(OLD),
+        head: commit_id(HEAD),
+    };
+    let link = "https://github.com/acme/site/pull/77";
+    let shown = ChangeShown {
+        change: number,
+        url: pull(link),
+    };
+    for body in [opened.into(), shown.into()] {
+        folder
+            .append(&task.id, &author, body, None)
+            .expect("a write");
+    }
+    let given = |on: &str| Verdict {
+        subject: subject(on),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    for on in ["C-0001", link, URL] {
+        folder
+            .append(&task.id, &author, given(on).into(), Some("read whole"))
+            .expect("a write");
+    }
+    let task = folder.store().load(&task.id).expect("a task");
+    let judged: Vec<String> = task
+        .verdicts()
+        .map(|given| given.body.subject.to_string())
+        .collect();
+    assert_eq!(judged, ["C-0001", "C-0001", URL]);
+    for on in ["C-0001", link] {
+        assert_eq!(task.thread(&subject(on)).len(), 2, "{on}");
+        assert!(task.holds(&subject(on)), "{on}");
+    }
+    assert!(!task.holds(&subject("C-0002")));
+    let thread = folder.file(&task.id, "threads/C-0001.md");
+    assert_eq!(thread.matches("read whole").count(), 2, "{thread}");
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     PullRequestRef,
     Refusal,
 };
@@ -272,7 +273,7 @@ impl Roster {
     pub fn keeps_rows<'r>(
         &self,
         task: &Task,
-        pr: &PullRequestRef,
+        pr: &ChangeName,
         mut dropped: impl Iterator<Item = &'r String>,
     ) -> Result<(), Refusal> {
         let held = self.hold.as_ref();

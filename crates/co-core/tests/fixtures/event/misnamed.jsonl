@@ -30,3 +30,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r","push":{"repo":"o/r","branch":"fix"},"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r/pull/2","push":{"repo":"o/r","branch":"fix"},"sha":"head","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r/pull/2","push":{"repo":"o/r","branch":"fix"},"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"main"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-opened","session":"local_s","change":"C-1","repo":"acme/site","branch":"brakes","base":"cccccccccccccccccccccccccccccccccccccccc","head":"dddddddddddddddddddddddddddddddddddddddd"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-opened","session":"local_s","change":"C-0001","repo":"acme/site","branch":"brakes","base":"cccccccccccccccccccccccccccccccccccccccc","head":"main"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"change-shown","session":"local_s","change":"C-0001","url":"https://github.com/acme/site"}
+{"v":1,"at":"2026-12-26T21:00:00+00:00","kind":"settled","session":"local_s","url":"C-1","state":"merged"}

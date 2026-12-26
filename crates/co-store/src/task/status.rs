@@ -8,6 +8,8 @@ use std::{
 use co_core::{
     At,
     Cell as _,
+    ChangeName,
+    NamesChange,
     PrHelped,
     PullRequestRef,
     Routing,
@@ -22,13 +24,14 @@ use super::{
 };
 
 impl Task {
-    /// A PR's review thread inside its task folder: `threads/<owner>-<repo>-<n>.md`.
-    pub fn thread_path(pr: &PullRequestRef) -> String {
-        format!(
-            "threads/{}-{}.md",
-            pr.repo.as_str().replace('/', "-"),
-            pr.number
-        )
+    /// A change's review thread inside its task folder: `threads/C-<n>.md`, a PR's `threads/<owner>-<repo>-<n>.md`.
+    pub fn thread_path(name: &impl NamesChange) -> String {
+        match name.name() {
+            ChangeName::Number(number) => format!("threads/{number}.md"),
+            ChangeName::PullRequest(PullRequestRef { repo, number }) => {
+                format!("threads/{}-{number}.md", repo.as_str().replace('/', "-"))
+            }
+        }
     }
 
     /// `status.md`: its step, route, repos, pin, steps, members, triage answers, verdicts by subject with each PR's
