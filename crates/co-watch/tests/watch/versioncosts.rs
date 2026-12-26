@@ -13,7 +13,7 @@ use co_fixtures::tasks::{linked, session};
 use co_github::{Brought, GitHubError};
 use co_messages::members::KeptStaff;
 use co_watch::costs::{Compared, Cost, Costs, CostsTold, Hour, Hours, Part, Ran, Serving, Table};
-use co_watch::duty::Duty as _;
+use co_watch::duty::{Duty as _, Running};
 use co_watch::program::Program;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -152,6 +152,19 @@ fn a_part_costs_its_own_time_and_its_programs() {
     assert!(kneads.children_us > 10_000 && kneads.own_us > 0, "{kneads:?}");
     assert!(!parts.contains_key("duty inside"), "{parts:?}");
     assert!(!Part::take().contains_key("duty kneads"), "it is taken once");
+    drop(meter);
+}
+
+/// Break: take a duty's turns outside the meter.
+#[test]
+fn a_duty_s_turns_are_a_part() {
+    let meter = meter();
+    let kitchen = Kitchen::open();
+    let mut running = Running::default();
+    let duty = kitchen.duty("1.0", at(0));
+    running.start(&kitchen.desk.duties, duty).expect("a thread");
+    running.stop();
+    assert_eq!(Part::take()["duty costs"].turns, 1);
     drop(meter);
 }
 
