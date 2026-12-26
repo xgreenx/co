@@ -3,6 +3,7 @@
 mod alerts;
 mod approved;
 mod authorless;
+mod callers_index;
 mod calls;
 mod checks;
 mod closed_places;
@@ -83,6 +84,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["crowded"],
         start: |starting| starting.crowded(),
+    },
+    Timed {
+        names: &["callers-index"],
+        start: |starting| starting.callers_index(),
     },
     Timed {
         names: &["calls"],
