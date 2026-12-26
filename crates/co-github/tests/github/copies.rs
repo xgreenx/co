@@ -1,6 +1,7 @@
 //! What two commits differ by, as the daemon's copy of their repository tells it, and which reviews count by that.
 
 use std::{
+    collections::HashMap,
     fs::{
         self,
         File,
@@ -155,6 +156,34 @@ fn a_copy_half_removed_is_made_again() {
         .expect("it goes");
     let compare = shelf.compared(&head, &next).expect("the copy tells again");
     assert_eq!(compare.files.len(), 1, "{compare:?}");
+}
+
+/// Files read from the copy as GitHub tells them. Breaks, each in turn: take a commit that the copy lacks for one without
+/// these files; give a folder's list for a text; or decode a picture.
+#[test]
+fn a_copy_tells_the_texts_of_a_commit() {
+    let shelf = Shelf::open();
+    shelf.write("a folder/a b.txt", "one\n");
+    shelf.write("empty.txt", "");
+    shelf.write("picture.png", [0x89, b'P', 0, 0xff]);
+    let first = shelf.commit("start");
+    shelf.write("a folder/a b.txt", "two\n");
+    let second = shelf.commit("the change");
+    let copies = shelf.copies();
+    let texts = |at: &Sha, paths: &[&str]| copies.texts(&repo(REPO), at, paths);
+
+    let asked = ["a folder/a b.txt", "none.txt", "empty.txt", "a folder"];
+    for (at, text) in [(&first, "one\n"), (&second, "two\n")] {
+        let told = texts(at, &asked).expect("the copy tells");
+        let told = asked.map(|path| told[path].as_deref());
+        assert_eq!(told, [Some(text), None, Some(""), None]);
+    }
+    let picture = texts(&second, &["picture.png"]).expect_err("no text");
+    assert!(matches!(picture, GitHubError::NoText { .. }), "{picture:?}");
+    let two = texts(&second, &["a\nb"]).expect_err("two names");
+    assert!(two.to_string().contains("one line"), "{two}");
+    let nowhere = commit_id(&"a".repeat(40));
+    texts(&nowhere, &asked).expect_err("GitHub has no such commit");
 }
 
 /// `text` numbered from one, `lines` lines of it.
@@ -476,6 +505,15 @@ impl TellsCompares for Long {
 
     fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
         Ok(false)
+    }
+
+    fn texts(
+        &self,
+        _: &Name,
+        _: &Sha,
+        _: &[&str],
+    ) -> Result<HashMap<String, Option<String>>, GitHubError> {
+        Ok(HashMap::new())
     }
 }
 

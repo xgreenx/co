@@ -135,7 +135,9 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let installed = |account: &str| accounts.contains_key(account);
         // A copy holds a repository's whole history, so only those of the App's accounts are copied.
         let copies = match read {
-            Read::Copied { repo, .. } => Some(repo.owner()),
+            Read::Copied { repo, .. } | Read::CopiedTexts { repo, .. } => {
+                Some(repo.owner())
+            }
             _ => None,
         };
         let allowed =
@@ -158,6 +160,10 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let told = Part::member(&member).goes_on(|| match read {
             Read::Copied { repo, base, head } => {
                 Told::of(self.compares.compare(repo, (base, head)))
+            }
+            Read::CopiedTexts { repo, paths, at } => {
+                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+                Told::of(self.compares.texts(repo, at, &paths))
             }
             read => read.of(&self.github),
         });
