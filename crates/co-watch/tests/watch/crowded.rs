@@ -214,7 +214,7 @@ fn the_nearest_shares_files_then_folders_and_takes_others_in() {
     let crowding = Crowding::new(vec![file, none]);
     let read = verdict_of("developer", Decision::Changes);
     let read = Verdict {
-        subject: pull(LEADS).into(),
+        subject: (&pull(LEADS)).into(),
         ..read
     };
     crowding
@@ -283,7 +283,7 @@ fn a_draft_whose_tests_did_not_run_is_not_finished() {
     let draft = OpenPull {
         draft: true,
         passed: Some("2026-12-17T08:00:00+00:00".parse().expect("a time or a repository")),
-        ..open(1, &["a.rs"])
+        ..open(1, "a.rs")
     };
     let read = |tested: &[&str]| -> bool {
         let ci = Ci {

@@ -360,13 +360,13 @@ impl RealGh<'_> {
             Some(_) => Vec::new(),
             None => self.changed(&cwd, &Few::of(&rows, repo).base)?,
         };
-        let ask = CrowdAsk {
+        let change = CrowdAsk {
             repo: repo.parse()?,
             own,
             files,
             text: text.to_owned(),
         };
-        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &ask, JUDGED)?;
+        let crowded = ask::<CrowdRoute>(self.company.daemon()?, &change, JUDGED)?;
         Ok(crowded.map(|why| format!("nothing is opened. {why}")))
     }
 
