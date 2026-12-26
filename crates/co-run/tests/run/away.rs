@@ -521,8 +521,8 @@ fn whoever_adds_a_run_hears_why_it_stays_and_what_to_mend() -> Outcome {
 }
 
 /// Breaks: leave out the names a run picks tests by; count a function that is no test, a test of another program, or a part of
-/// a name where a whole one stands; keep a test of such a file here; let a check of it go; or count what `cfg!` alone tells
-/// apart.
+/// a name where a whole one stands; keep a test or a check of such a file here; miss it among the files left unbuilt; or
+/// count what `cfg!` alone tells apart.
 #[test]
 fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
     let bench = Bench::open()?;
