@@ -123,8 +123,8 @@ impl Job {
     }
 
     /// Whether a find of a setting that this job noted in `bin` and keeps from its start now reads otherwise, or it has no
-    /// notes that read, so it must start anew to read what stands. `now` says what a read of a path from a source finds now, in the kind of the
-    /// note; none where it cannot tell.
+    /// notes that read, so it must start anew to read what stands. `now` says what a read of a path from a source finds
+    /// now, in the kind of the note; none where it cannot tell.
     pub(crate) fn unsettled(self, bin: &Path, now: impl Fn(Source, &Path, &Found) -> Option<Found>) -> bool {
         let Some(noted) = Noted::of(&bin.join(self.notes())) else {
             return true;
