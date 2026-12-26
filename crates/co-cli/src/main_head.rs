@@ -4,11 +4,13 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System};
+use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System, WATCHER};
 use co_github::{FetchesMain as _, Git, GitReads, MainRow};
 use co_page::merges::MergesAlone;
 use co_store::origin::{Origin, REWRITES};
 use co_store::settings::Settings;
+
+use crate::cmd::update::version::Trials;
 
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
@@ -85,6 +87,15 @@ impl<'m> MainHead<'m> {
         let approvals = self.file(head, "build/approvals.toml")?;
         let routing = self.file(head, "build/routing.toml")?;
         Ok(config.with_merge_gate(&approvals, &routing)?)
+    }
+
+    /// Whether the daemon brings the versions of co, by `version.toml` in `head`, a commit of origin/main, and so the one
+    /// whose request `linked_by` linked.
+    pub(crate) fn brings(&self, head: &str, linked_by: Option<&str>) -> Result<bool, Refusal> {
+        if linked_by != Some(WATCHER) {
+            return Ok(false);
+        }
+        Ok(Trials::read(&self.file(head, Trials::FILE)?)?.next.is_some())
     }
 
     /// The main branches whose checks `head`, a commit of origin/main, has watched.

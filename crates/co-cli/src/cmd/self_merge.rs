@@ -162,13 +162,18 @@ impl Judged {
             home: place.home()?,
             env: place.env(),
         };
-        let by = Judging {
-            lines: &Told(place),
-            mains: &mains,
-            files: &files,
-            own: false,
-        };
-        let found = prs.iter().map(|pr| co.tried(&github, &by, pr)).collect();
+        let tasks = co.store.tasks()?;
+        let mut found = Vec::new();
+        for pr in prs {
+            let task = tasks.task_of(&pr.into());
+            let by = Judging {
+                lines: &Told(place),
+                mains: &mains,
+                files: &files,
+                own: main.brings(&head, task.and_then(|task| task.prs.get(pr)).map(String::as_str))?,
+            };
+            found.push(co.tried(&github, &by, pr));
+        }
         Ok(Judged { mains, found })
     }
 }

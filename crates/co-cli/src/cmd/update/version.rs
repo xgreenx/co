@@ -79,9 +79,12 @@ pub struct VersionArgs {
     /// back. It is kept, and `next` goes on past it.
     #[arg(long, value_name = "WHAT", conflicts_with = "seen")]
     pub done: Option<String>,
+    /// With `next`: try the version again that a failed trial left, once what stopped it is mended elsewhere.
+    #[arg(long, conflicts_with_all = ["seen", "done"])]
+    pub again: bool,
     /// With `next`, as the daemon calls it: an open request is left to the daemon, which merges it, and how far this call
     /// came is written down for it.
-    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "row"])]
+    #[arg(long, hide = true, conflicts_with_all = ["seen", "done", "again", "row"])]
     pub by_itself: bool,
     /// The row of a task that its request is for, such as T-0001/Menu: the call that opens the request links it there, with
     /// its caller as the author, and prints the questions on it.
@@ -367,7 +370,11 @@ impl CliCommand for VersionArgs {
 impl Way<'_> {
     /// Goes as far as it can, saying each step on `out`. Refused while another one is under way.
     pub fn go(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
-        if self.goes(args, out)?.is_some() {
+        if let Some(end) = self.goes(args, out)? {
+            // The daemon goes on from here: it offers a request that nobody linked, and looks for the next version.
+            if args.row.is_none() && self.by_daemon()? {
+                self.ended(end)?;
+            }
             return Ok(());
         }
         let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
@@ -390,6 +397,8 @@ impl Way<'_> {
             self.next(args, out)
         } else if args.done.is_some() {
             Err(Refusal::new("--done is for what stopped `co version next`").into())
+        } else if args.again {
+            Err(Refusal::new("--again is for `co version next`").into())
         } else if args.by_itself {
             Err(Refusal::new("--by-itself is for `co version next`").into())
         } else {
@@ -438,6 +447,12 @@ impl Way<'_> {
     /// Whether main came to `version` by a way back.
     pub(crate) fn went_back(&self, version: &Commit) -> Result<bool, Refusal> {
         Ok(self.proofs().tried(version)?.is_some_and(|tried| tried.back))
+    }
+
+    /// Whether the settings have the daemon bring the versions.
+    fn by_daemon(&self) -> Result<bool, Refusal> {
+        let trials = Trials::of(&Build::at(self.update.checkout.join(BUILT)))?;
+        Ok(trials.next.is_some())
     }
 
     /// Whether `version` passed its look.
@@ -493,6 +508,12 @@ impl Way<'_> {
         let link = &opened.pr;
         out.print(format_args!("{link} names {}\n", next.commit))?;
         if args.by_itself {
+            return Ok(End::Opened(opened));
+        }
+        if args.row.is_none() && self.by_daemon().at(Stage::Request)? {
+            out.print(format_args!(
+                "the daemon links it, opens it to its reviewers and goes on\n"
+            ))?;
             return Ok(End::Opened(opened));
         }
         let offered = Offered {

@@ -74,8 +74,8 @@ impl Way<'_> {
     pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
-            if args.done.is_some() {
-                return Err("nothing waits for --done").at(Stage::Checks);
+            if args.done.is_some() || args.again {
+                return Err("nothing waits for --done or --again").at(Stage::Checks);
             }
             return self.to(to, &stands, args, out);
         }
@@ -86,6 +86,9 @@ impl Way<'_> {
             return Ok(End::Numbered(opened));
         }
         let mut known = self.known().at(Stage::Checks)?;
+        if args.again {
+            self.tries_again(&mut known).at(Stage::Checks)?;
+        }
         let mut done = args.done.as_deref();
         self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
@@ -126,6 +129,7 @@ impl Way<'_> {
             to,
             seen: args.seen.clone(),
             done: None,
+            again: false,
             row: args.row.clone(),
             by_itself: args.by_itself,
         };
@@ -144,6 +148,11 @@ impl Way<'_> {
         if let End::Stopped(why) | End::Missed(why) = &end {
             out.print(format_args!("{why}\n"))?;
         }
+        self.ended(end)
+    }
+
+    /// Writes for the daemon how far a call came.
+    pub(crate) fn ended(&self, end: End) -> Result<(), Refusal> {
         let file = Way::last_call(&self.update.builds);
         let last = LastCall {
             at: Timestamp::now(),
@@ -200,6 +209,16 @@ impl Way<'_> {
         };
         for (_, left) in open {
             left.done = Some(what.to_owned());
+        }
+        self.keep_known(known)
+    }
+
+    /// Forgets that a version was left which waits for an answer, so it is tried again. Refused where none does.
+    fn tries_again(&self, known: &mut Known) -> Result<(), Refusal> {
+        let before = known.left.len();
+        known.left.retain(|_, left| left.done.is_some());
+        if known.left.len() == before {
+            return Err(Refusal::new("nothing waits for --again"));
         }
         self.keep_known(known)
     }
@@ -372,7 +391,8 @@ impl Way<'_> {
 }
 
 /// How the way goes on past a version that was left.
-const WAITS: &str = "nothing newer comes before `co version next --done \"<what you did>\"`, which passes it over";
+const WAITS: &str = "nothing newer comes before `co version next --done \"<what you did>\"`, which passes it over, or \
+                     `co version next --again`, which tries it anew";
 
 impl Known {
     /// Leaves `version` for `why`, unless it was left before.

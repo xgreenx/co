@@ -3728,6 +3728,8 @@ struct Versions {
     closed: bool,
     /// Whether the daemon calls.
     by_itself: bool,
+    /// Whether a call says `--again`.
+    again: bool,
     /// Whether GitHub tells what became of them.
     told: bool,
     /// How many days after now the calls are made.
@@ -3851,6 +3853,7 @@ impl Versions {
             draft: "0.4.0",
             closed: false,
             by_itself: false,
+            again: false,
             told: true,
             later: 0,
             drafts: false,
@@ -3992,6 +3995,7 @@ impl Versions {
             to: to.parse().expect("a version, back or next"),
             seen: seen.map(str::to_owned),
             done: done.map(str::to_owned),
+            again: self.again,
             row: self.row.clone(),
             by_itself: self.by_itself,
         };
@@ -4301,6 +4305,55 @@ fn next_does_not_bring_back_what_the_company_went_back_from() {
         "{waits}"
     );
     assert!(done.starts_with("nothing newer than "), "{done}");
+}
+
+/// Its trial failed for a cause elsewhere, which is mended. Breaks: pass the version over; take `--again` where nothing waits.
+#[test]
+fn next_tries_a_version_again_once_its_cause_is_mended() {
+    let mut versions = Versions::open("");
+    versions.faulty = true;
+    let failed = versions.go("next").expect_err("the trial fails").to_string();
+    versions.faulty = false;
+    versions.again = true;
+    let opened = versions.go("next").expect("a request");
+    let unasked = versions.go("next").expect_err("nothing waits").to_string();
+
+    assert!(failed.contains("`co version next --again`"), "{failed}");
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+    assert!(unasked.contains("nothing waits for --done or --again"), "{unasked}");
+    assert_eq!(versions.tried.lock().whole().len(), 2);
+}
+
+/// Where the daemon brings the versions it goes on after a call by hand. Breaks: write nothing of a call by hand; write of
+/// a request that the call links itself, or in a company whose members bring the versions.
+#[test]
+fn the_daemon_goes_on_where_a_call_by_hand_ended() {
+    let ends = |versions: &Versions| {
+        let file = versions.checkout._folder.path().join("co-update/versions/next.json");
+        let last = fs::read(file).ok()?;
+        Some(serde_json::from_slice::<LastCall>(&last).expect("its end").end)
+    };
+    let mut versions = Versions::open("[next]\nrow = \"T-0001/Menu\"\n");
+    let opened = versions.go("0.3.0").expect("a request");
+    let offered = ends(&versions);
+    versions.approved = true;
+    versions.go("0.3.0").expect("live");
+
+    assert!(opened.contains("the daemon links it"), "{opened}");
+    assert!(
+        matches!(&offered, Some(End::Opened(opened)) if opened.pr == Origin::link(1)),
+        "{offered:?}"
+    );
+    assert_eq!(ends(&versions), Some(End::Live));
+
+    let mut linked = Versions::open("[next]\nrow = \"T-0001/Menu\"\n");
+    linked.row = Some("T-0001/Menu".parse().expect("a row"));
+    linked.go("0.3.0").expect("a request");
+    assert_eq!(ends(&linked), None);
+
+    let by_members = Versions::open("");
+    by_members.go("0.3.0").expect("a request");
+    assert_eq!(ends(&by_members), None);
 }
 
 /// Breaks: write nothing where a trial fails; take a question that had no answer for a stop, or a wait for
