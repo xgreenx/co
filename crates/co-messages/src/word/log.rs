@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::Said;
-use crate::lines::{LinesError, OwnLines};
+use crate::lines::{OwnLines, OwnLinesError};
 
 /// The version of a line.
 const VERSION: u8 = 1;
@@ -20,7 +20,7 @@ const FILE: &str = "words.jsonl";
 pub enum LogError {
     /// It could not be read or written.
     #[error(transparent)]
-    Io(#[from] LinesError),
+    Io(#[from] OwnLinesError),
     /// A line is no word.
     #[error("{path} line {line}: {source}")]
     Line {

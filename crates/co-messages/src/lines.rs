@@ -12,7 +12,7 @@ use thiserror::Error;
 /// A log that could not be read or written.
 #[derive(Debug, Error)]
 #[error("{path}: {source}")]
-pub struct LinesError {
+pub struct OwnLinesError {
     path: PathBuf,
     source: io::Error,
 }
@@ -28,7 +28,7 @@ pub struct OwnLines {
 impl OwnLines {
     /// The log `name` in `folder`, both made where they are missing, and its lines. A last line without its end, which
     /// the daemon was writing when it stopped and never answered, is cut off.
-    pub fn open(folder: &Path, name: &str) -> Result<(OwnLines, Vec<u8>), LinesError> {
+    pub fn open(folder: &Path, name: &str) -> Result<(OwnLines, Vec<u8>), OwnLinesError> {
         let path = folder.join(name);
         let read = || {
             folder.make_own()?;
@@ -54,7 +54,7 @@ impl OwnLines {
                 let end = text.len() as u64;
                 Ok((OwnLines { path, file, end }, text))
             }
-            Err(source) => Err(LinesError { path, source }),
+            Err(source) => Err(OwnLinesError { path, source }),
         }
     }
 
@@ -69,7 +69,7 @@ impl OwnLines {
     }
 
     /// How long the file is on the disk.
-    pub fn on_disk(&self) -> Result<u64, LinesError> {
+    pub fn on_disk(&self) -> Result<u64, OwnLinesError> {
         self.file
             .metadata()
             .map(|file| file.len())
@@ -77,7 +77,7 @@ impl OwnLines {
     }
 
     /// Writes `line` as the last one, on disk before it returns. A write that fails is cut off again.
-    pub fn add(&mut self, line: &impl Serialize) -> Result<(), LinesError> {
+    pub fn add(&mut self, line: &impl Serialize) -> Result<(), OwnLinesError> {
         let mut text = serde_json::to_vec(line).map_err(|source| self.error(source.into()))?;
         text.push(b'\n');
         if let Err(source) = self.file.write_all(&text).and_then(|()| self.file.sync_all()) {
@@ -92,8 +92,8 @@ impl OwnLines {
     }
 
     /// `source`, met at this log.
-    pub fn error(&self, source: io::Error) -> LinesError {
-        LinesError {
+    pub fn error(&self, source: io::Error) -> OwnLinesError {
+        OwnLinesError {
             path: self.path.clone(),
             source,
         }

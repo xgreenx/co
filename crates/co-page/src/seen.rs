@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{At, Clock, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::RowName;
-use co_messages::lines::{LinesError, OwnLines};
+use co_messages::lines::{OwnLines, OwnLinesError};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::KeepsSeen;
 use serde::{Deserialize, Serialize};
@@ -70,7 +70,7 @@ struct Log {
 impl Log {
     /// The log in `folder`; a new one begins at `now`. The page sends a mark that was cut off again. A line of a kind
     /// that a later `co` wrote is passed over.
-    fn open(folder: &Path, now: At) -> Result<Log, LinesError> {
+    fn open(folder: &Path, now: At) -> Result<Log, OwnLinesError> {
         let (lines, text) = OwnLines::open(folder, FILE)?;
         let text =
             String::from_utf8(text).map_err(|error| lines.error(io::Error::new(io::ErrorKind::InvalidData, error)))?;
@@ -109,7 +109,7 @@ impl Log {
     }
 
     /// Writes `line` as the last one, on disk before it returns.
-    fn add(&mut self, line: Line) -> Result<(), LinesError> {
+    fn add(&mut self, line: Line) -> Result<(), OwnLinesError> {
         self.lines.add(&line)?;
         self.fold(line);
         Ok(())
