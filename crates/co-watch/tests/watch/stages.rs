@@ -504,7 +504,7 @@ fn the_approves_its_files_ask_for_come_first() {
     github.add(URL, HEAD, &["src/oven.rs"]);
     let stages = epic.reads(github).serve(Ask::default()).expect("the store reads");
     let oven = stages.rows.values().find(|row| row.requests == [pull(URL)]);
-    let next = "waits for the approval of security-auditor, team-lead";
+    let next = "waits for the approval of a security-auditor and a team-lead";
     assert_eq!(oven.map(|row| row.next.as_str()), Some(next), "{stages:#?}");
 }
 

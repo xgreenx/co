@@ -493,6 +493,7 @@ impl<'t> Open<'t> {
         let label = self.told.reader.label(row, &self.repos);
         let shown = self.told.stages.and_then(|stages| stages.shown(&key));
         let standing = shown.map(|shown| shown.standing);
+        let words = standing.and_then(|standing| standing.for_owner.as_ref());
         let place = spot.map(|spot| spot.place);
         let global = self.told.lineup.global(&key);
         let facts = RowFacts {
@@ -506,10 +507,8 @@ impl<'t> Open<'t> {
             after: row.needs.iter().filter_map(|need| self.line(&need.text)).collect(),
             stage: standing.map(|standing| standing.stage),
             last_known: shown.is_some_and(|shown| shown.last_known),
-            next: standing.and_then(|standing| self.line(standing.unnamed.as_ref().unwrap_or(&standing.next))),
-            waits: standing
-                .and_then(|standing| standing.unnamed.as_ref())
-                .map(|_| self.awaited(row)),
+            next: standing.and_then(|standing| self.line(words.map_or(&standing.next, |words| &words.says))),
+            waits: words.filter(|words| words.lists).map(|_| self.awaited(row)),
             steps: standing.and_then(|standing| standing.steps),
             moved: standing.and_then(|standing| standing.moved),
             requests: standing.map_or_else(Vec::new, |standing| self.requests(standing)),
