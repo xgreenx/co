@@ -1425,7 +1425,7 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let table = || BTreeSet::from([Topic::Table]);
     let without_topics = Held {
         topics: table(),
-        ..held.clone()
+        ..held
     };
     for (query, known, topics) in [
         (String::new(), None, table()),
