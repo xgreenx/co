@@ -841,7 +841,8 @@ fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
 /// The lines an older co wrote into the task's one file count for their pull request, and the first line written for it
 /// brings them into its own file; the one file stays as it was.
 ///
-/// Break: read a pull request's own file alone, or write its first new line without the older ones.
+/// Breaks: read a pull request's own file alone; write its first new line without the older ones; or read the one file where
+/// the pull request has its own.
 #[test]
 fn lines_of_the_tasks_one_file_count_and_move_with_the_first_new_line() -> Outcome {
     let case = Case::open("held")?;
@@ -865,6 +866,9 @@ fn lines_of_the_tasks_one_file_count_and_move_with_the_first_new_line() -> Outco
         "asked once at this head: {record}"
     );
     assert_eq!(std::fs::read_to_string(&shared)?, older);
+
+    std::fs::write(&shared, "no line of ours\n")?;
+    case.link("developer", None)?;
     Ok(())
 }
 
