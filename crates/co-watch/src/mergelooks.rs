@@ -97,12 +97,12 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         self.0.slots.lock().whole()
     }
 
-    /// Begins to judge `pr`; none while somebody does.
-    fn begins(&self, pr: &PullRequestRef) -> Result<Option<Begun>, Refusal> {
+    /// Begins to judge `pr` where what is kept of it `wants` that; none while somebody does.
+    fn begins(&self, pr: &PullRequestRef, wants: impl FnOnce(&Slot) -> bool) -> Result<Option<Begun>, Refusal> {
         let subject = Subject::on(&self.0.room, &self.0.staff, pr)?;
         let mut slots = self.slots();
         let slot = slots.entry(pr.clone()).or_default();
-        if slot.runs.is_some() {
+        if slot.runs.is_some() || !wants(slot) {
             return Ok(None);
         }
         slot.runs = Some(false);
@@ -149,7 +149,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
         pr: &PullRequestRef,
         judges: impl FnOnce() -> Result<(T, String), Refusal>,
     ) -> Result<T, Refusal> {
-        match self.begins(pr)? {
+        match self.begins(pr, |_| true)? {
             Some(begun) => self.ends(pr, begun, judges),
             None => judges().map(|(found, _)| found),
         }
@@ -165,7 +165,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
     /// Judges `pr` beside the caller, unless somebody does already.
     fn judges_beside(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
-        let Some(begun) = self.begins(pr)? else {
+        let Some(begun) = self.begins(pr, |_| true)? else {
             return Ok(());
         };
         let (looks, of) = (self.clone(), pr.clone());
@@ -192,7 +192,7 @@ impl<J: LooksAtMerges> MergeLooks<J> {
 
     /// The first judgement of `pr`, which the caller waits for; whoever else asks meanwhile waits for the same.
     fn first(&self, pr: &PullRequestRef) -> Result<Made, Refusal> {
-        if let Some(begun) = self.begins(pr)? {
+        if let Some(begun) = self.begins(pr, |slot| slot.made.is_none())? {
             self.judges(pr, begun);
         }
         let runs = |slots: &mut BTreeMap<PullRequestRef, Slot>| slots.get(pr).is_some_and(|slot| slot.runs.is_some());

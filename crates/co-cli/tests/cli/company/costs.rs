@@ -17,7 +17,7 @@ use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY};
 use co_fixtures::github::Called;
 use co_fixtures::store;
 use co_fixtures::tasks::{AT, step};
-use co_messages::queue::OpenRoute;
+use co_messages::queue::{MergeLook, MergeLookRoute, OpenRoute};
 use co_review::state::{Remembered, StateRoute};
 use co_sys::Used;
 use serde::de::IgnoredAny;
@@ -324,7 +324,7 @@ fn the_end_of_a_turn_reads_a_transcript_once() {
     assert!(read.is_none_or(|read| read < once), "{read:?} of {}", lines.len());
 }
 
-/// Break: have `co msg inbox` read the store before it asks.
+/// Breaks: have `co msg inbox` read the store before it asks; or judge a request in `co self-merge try` itself.
 #[test]
 fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
     let firm = Firm::of(FEW);
@@ -339,11 +339,17 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
         at: AT.parse().expect("a moment"),
         head: None,
     };
+    let judged = MergeLook {
+        text: "nothing keeps it\n".to_owned(),
+        at: AT.parse().expect("a moment"),
+        old: false,
+    };
     stand_in.serve(move |request: Request<IgnoredAny>| {
         routes.lock().expect("the routes").push(request.route.clone());
         match request.route.as_str() {
             OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
             StateRoute::NAME => Answer::of(&Some(&kept)),
+            MergeLookRoute::NAME => Answer::of(&judged),
             _ => Answer::refused("not today"),
         }
     });

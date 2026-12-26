@@ -291,7 +291,7 @@ impl LineJudges for LiveLines {
             if !by.own && !company.config.approvals.merge.by_itself().contains(&pr.repo) {
                 return Ok(Standing::ByHand);
             }
-            let found = || {
+            let mut found = || {
                 let found = company.by_itself(&*self.looks.github, by, pr)?;
                 let words = Tried { url: pr, found: &found }.to_string();
                 Ok((found, words))

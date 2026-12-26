@@ -62,7 +62,8 @@ impl Command for SelfMergeCommand {
 
     fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        if place.copy_folder().is_some() {
+        let of_company = !matches!(self, SelfMergeCommand::Try { .. });
+        if of_company && place.copy_folder().is_some() {
             return Err(Refusal::new(
                 "merge lines and their switch are in the company's own messages, never beside a CO_STORE folder.",
             ));

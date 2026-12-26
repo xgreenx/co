@@ -1,7 +1,8 @@
 //! What keeps a request from merging by itself, as a member hears it: from the last judgement, and which events, verdicts
 //! and lines make that old.
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::cell::Cell;
+use std::sync::mpsc::{self, Receiver, RecvError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -23,15 +24,37 @@ use crate::moves::room;
 const NOW: &str = "2026-12-20T10:00:00Z";
 const OTHER: &str = pr!(10);
 
+thread_local! {
+    /// Goes when the thread of the last look on it ends.
+    static LOOKS: Cell<Option<Sender<()>>> = const { Cell::new(None) };
+}
+
+/// A look that began.
+struct Look {
+    pr: PullRequestRef,
+    /// Closes once the look's thread ended.
+    ended: Receiver<()>,
+}
+
+impl Look {
+    /// Waits until a look beside has ended and its words are kept.
+    fn ends(&self) {
+        assert_eq!(self.ended.recv(), Err(RecvError));
+    }
+}
+
 /// GitHub's judge, who tells of each look that began and gives what the test sends for it.
 struct Judge {
-    began: Mutex<Sender<PullRequestRef>>,
+    began: Mutex<Sender<Look>>,
     says: Mutex<Receiver<Result<String, Refusal>>>,
 }
 
 impl LooksAtMerges for Judge {
     fn look(&self, pr: &PullRequestRef) -> Result<String, Refusal> {
-        self.began.lock().whole().send(pr.clone()).expect("the test listens");
+        let (looks, ended) = mpsc::channel();
+        LOOKS.set(Some(looks));
+        let look = Look { pr: pr.clone(), ended };
+        self.began.lock().whole().send(look).expect("the test listens");
         self.says.lock().whole().recv().expect("the test answers")
     }
 }
@@ -40,7 +63,7 @@ struct Desk {
     tasks: TaskFolder,
     clock: Hands,
     looks: MergeLooks<Judge>,
-    began: Receiver<PullRequestRef>,
+    began: Receiver<Look>,
     says: Sender<Result<String, Refusal>>,
 }
 
@@ -98,12 +121,11 @@ impl Desk {
     /// Holds that the kept words are told as old, and `second` once the look beside has ended.
     fn is_judged_anew(&self) {
         assert_eq!(self.told(), ("first".to_owned(), true));
-        assert_eq!(self.began.recv().expect("a look beside"), pull(URL));
+        let look = self.began.recv().expect("a look beside");
+        assert_eq!(look.pr, pull(URL));
+        assert_eq!(self.told(), ("first".to_owned(), true), "nobody waits for it");
         self.says("second");
-        // Whoever asks while it runs is answered with the words before.
-        while self.ask().expect("a judgement").text == "first" {
-            thread::yield_now();
-        }
+        look.ends();
         assert_eq!(self.told(), ("second".to_owned(), false));
         assert_eq!(self.looked(), 0, "one look for all who asked");
     }
@@ -226,8 +248,10 @@ fn a_request_is_judged_before_anybody_asks_once_it_is_ready_or_reviewed() {
         } else {
             desk.looks.complete(&pull(URL));
         }
-        assert_eq!(desk.began.recv().expect("a look"), pull(URL));
+        let look = desk.began.recv().expect("a look");
+        assert_eq!(look.pr, pull(URL));
         desk.says("first");
+        look.ends();
         assert_eq!(desk.told(), ("first".to_owned(), false));
         desk.looks.complete(&pull(URL));
         assert_eq!(desk.looked(), 0);
