@@ -78,7 +78,9 @@ impl Index {
             None => Rules::default(),
         };
         let is_script = |document: &Document<'_>| script::is_script(document.file);
-        let (scripts, others) = (documents.iter().any(is_script), !documents.iter().all(is_script));
+        let scripts = documents.iter().any(is_script);
+        // An index without a file was read from code too.
+        let others = !scripts || !documents.iter().all(is_script);
         let mut index = Index::build(commit, documents, &texts, &rules);
         let gaps = [
             (
