@@ -960,8 +960,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         );
         let checks = state.unread_checks(request.look(state.at));
         stops.extend(checks.map(|why| Stop::new(StopKind::Checks, why)));
-        // Read last and only where nothing else stops it, since an unread head is read from GitHub.
-        if let (true, Some((task_id, _))) = (stops.is_empty(), &state.reviews)
+        // Read last and only where nothing else stops it for sure, since an unread head is read from GitHub: a merge by
+        // itself passes over checks that no rule requires.
+        let may_pass = stops.iter().all(|stop| stop.kind == StopKind::Checks);
+        if let (true, Some((task_id, _))) = (may_pass, &state.reviews)
             && let Some(why) = self.unjudged(github, AskedAt { task_id, pr, sha })?
         {
             stops.push(Stop::new(StopKind::Review, format!("{why}.")));
