@@ -83,6 +83,9 @@ impl Cell for str {
 pub trait Beginning {
     /// Its first `most` characters, with `…` after them where it goes on.
     fn beginning(&self, most: usize) -> String;
+
+    /// Its first words, `most` characters at most, with `…` after them where it goes on.
+    fn first_words(&self, most: usize) -> String;
 }
 
 impl Beginning for str {
@@ -91,6 +94,18 @@ impl Beginning for str {
             Some((end, _)) => format!("{}…", &self[..end]),
             None => self.to_owned(),
         }
+    }
+
+    fn first_words(&self, most: usize) -> String {
+        let Some((end, next)) = self.char_indices().nth(most) else {
+            return self.to_owned();
+        };
+        let begun = &self[..end];
+        let words = match begun.rfind(' ') {
+            Some(at) if next != ' ' => &begun[..at],
+            _ => begun,
+        };
+        format!("{}…", words.trim_end())
     }
 }
 

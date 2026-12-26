@@ -104,7 +104,7 @@ impl Desk {
     /// The id of the row named to the member `name` that asks `ask` now.
     pub(crate) fn piece(&self, name: &str, ask: PieceAsk) -> Outcome<Option<String>> {
         let piece = self.piece_beside(name, ask, &Beside::default())?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     }
 }
 
@@ -212,7 +212,7 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
         .ok_or("none")?;
     assert_eq!(
         desk.piece("dev-row", Ended)?.as_deref(),
-        Some(lost.row.id())
+        Some(lost.free.row.id())
     );
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
@@ -242,7 +242,7 @@ fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
         .add(piece.given(member), desk.store().now());
     let hears = || -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-two", Ended, &second)?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
     assert_eq!(
         [hears()?.as_deref(), hears()?.as_deref()],
@@ -275,7 +275,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     ];
     let named = |beside: &Beside| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-row", Ended, beside)?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
     desk.plan(&rows)?;
     let running = Beside {
@@ -313,7 +313,7 @@ fn a_taken_row_is_not_named_while_its_member_waits_for_an_answer() -> Outcome {
                 ..Beside::default()
             };
             let piece = desk.piece_beside("dev-row", ask, &beside)?;
-            Ok(piece.map(|piece| piece.row.id().to_owned()))
+            Ok(piece.map(|piece| piece.free.row.id().to_owned()))
         };
     assert_eq!(named(Ended, None, true)?.as_deref(), Some("A"));
     assert_eq!(

@@ -147,7 +147,7 @@ impl fmt::Display for AtRest {
                  `co msg send {to} --body-file -`."
             )?;
         }
-        for FreeRow { task, row } in &self.rows {
+        for FreeRow { task, row, .. } in &self.rows {
             let label = Label::from(row.label.as_str());
             writeln!(
                 f,

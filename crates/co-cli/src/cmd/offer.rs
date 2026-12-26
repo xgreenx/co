@@ -85,6 +85,8 @@ pub struct Offered<'a> {
     pub task: &'a str,
     /// The row, and who takes it.
     pub freed: &'a Freed,
+    /// What a last look found that opened it again.
+    pub reopened: Option<&'a str>,
     /// The small free rows that a take gives with it.
     pub beside: &'a [Row],
     /// The names of all who hear of it at once, whoever comes first in front.
@@ -99,9 +101,9 @@ impl fmt::Display for Offered<'_> {
         if let Some(rest) = self.rest {
             writeln!(f, "{rest}")?;
         }
-        write!(
+        writeln!(
             f,
-            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.\n{}",
+            "{task} row {}{FREE}{}: run `{} take {task} {}{}`.",
             row.id(),
             called(&self.freed.free_for),
             self.co.display(),
@@ -110,8 +112,11 @@ impl fmt::Display for Offered<'_> {
                 .iter()
                 .map(|row| format!(" --with {}", row.id()))
                 .collect::<String>(),
-            called::row(&row.line)
         )?;
+        if let Some(reopened) = self.reopened {
+            writeln!(f, "It is {reopened}")?;
+        }
+        f.write_str(&called::row(&row.line))?;
         if !self.beside.is_empty() {
             let points = [row]
                 .into_iter()
@@ -391,10 +396,7 @@ impl LiveOffers {
         round
             .first
             .extend(hearers.first().map(|member| member.session.clone()));
-        let row = FreeRow {
-            task: one.task.id.clone(),
-            row: one.row.clone(),
-        };
+        let row = FreeRow::of(one.task, one.row);
         let beside: Vec<Vec<Row>> = hearers
             .iter()
             .map(|member| {
@@ -426,6 +428,7 @@ impl LiveOffers {
                 rest: round.rest.get(&member.session),
                 task: &one.task.id,
                 freed,
+                reopened: row.reopened.as_deref(),
                 beside,
                 hearers: &names,
                 co: &self.co,
