@@ -295,8 +295,9 @@ impl Store {
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
     /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
-    /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and again under it where
-    /// another write came in between; the commit is then the one git that starts under it.
+    /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and the commit is then
+    /// the one git that starts under it. Where another write was at work meanwhile, git is asked under it for the files
+    /// that write changed, and nothing more.
     pub fn write<T, E: From<StoreError>>(
         &self,
         decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>,
@@ -319,13 +320,20 @@ impl Store {
         writing.hold(lock, turn);
         let tip = match look {
             None => String::new(),
-            // A write by a co that does not count its turns shows in the branch.
-            Some(Some(look)) if Some(look.turn) == before && self.tip()? == look.tip => {
-                look.tip
-            }
-            Some(_) => {
-                self.settle()?;
-                self.tip()?
+            Some(look) => {
+                // An odd number, or none, is a write that was cut.
+                let look = look.filter(|_| before.is_some_and(Turn::is_whole));
+                let standing = match look {
+                    Some(look) => self.standing(&look)?,
+                    None => None,
+                };
+                match standing {
+                    Some(tip) => tip,
+                    None => {
+                        self.settle()?;
+                        self.tip()?
+                    }
+                }
             }
         };
         let mut write = Write::new(self);
