@@ -315,6 +315,11 @@ impl Standing {
         Some((&self.state.as_ref()?.told, &self.activity.as_ref()?.told))
     }
 
+    /// Whether it merges, as GitHub last told it.
+    pub(crate) fn merges(&self) -> Option<&MergeState> {
+        self.state.as_ref().map(|kept| &kept.told)
+    }
+
     /// Whether it is open, or that is not told yet.
     pub fn open(&self) -> bool {
         self.told()

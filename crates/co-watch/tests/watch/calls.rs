@@ -1353,8 +1353,14 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     let judge = Judge::over(&seats.desk, Arc::new(github), seats.duty.board.clone());
     seats.turn();
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
+    let first = || judge.open_ones(FIRST, &[PLAIN]).swap_remove(0);
+    let gives =
+        format!("needs a review by developer, which you can give: `co pr take {URL}`.");
+    assert!(first().contains(&gives), "{}", first());
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+    let read = first();
+    assert!(!read.contains("co pr take"), "{read}");
 }
 
 /// Breaks: let a word at an older commit stand, though another of that role approved the newest since; or say of a request
@@ -1386,7 +1392,7 @@ fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
 }
 
 /// Breaks: go by the commit that the changes name: those at an older one may stand still, and those at the newest may be
-/// ended by another's review.
+/// ended by another's review; or name nobody who asked for them where a request says what it needs.
 #[test]
 fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     let older = Verdict {
@@ -1401,6 +1407,7 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
     for (changes, lifted) in [(older, false), (newest, true)] {
         let mut seats = Seats::of(READY);
         seats.second("dry-second", Presence::Idle);
+        seats.requests(10..=10);
         seats.verdict(LEAD, "team-lead", Decision::Approve);
         seats.write(FIRST, changes);
         if lifted {
@@ -1416,13 +1423,18 @@ fn the_changes_that_stand_say_whether_its_author_has_to_push() {
             commits: vec![commit_id(NEXT), commit_id(HEAD)],
             ..open(9, PLAIN)
         };
-        github.open_in.insert(REPO.to_owned(), vec![ninth]);
+        github
+            .open_in
+            .insert(REPO.to_owned(), vec![ninth, open(10, "elsewhere.rs")]);
         let board = seats.duty.board.clone();
         let judge = Judge::over(&seats.desk, Arc::new(github), board.clone());
         seats.turn();
         let open = board.seats(&pull(URL)).map(|followed| followed.seats.len());
         assert_eq!(open, Some(0), "lifted: {lifted}");
         assert_eq!(judge.through(9).is_some(), lifted);
+        let help = judge.open_ones(SECOND, &[PLAIN]).swap_remove(0);
+        let asked = format!("needs the changes that {} asked for", name(FIRST));
+        assert_eq!(help.contains(&asked), !lifted, "{help}");
     }
 }
 
