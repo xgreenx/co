@@ -5,22 +5,18 @@ use crate::lists::{COMPILER, ENDING, FOLDER, List};
 use crate::source::Target;
 use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 /// How long the whole build may take.
 const BUILD: Duration = Duration::from_secs(60 * 60);
 /// How long git, or the compiler asked for its version, may take.
 const ASK: Duration = Duration::from_secs(60);
-/// The time of a file that is as it was: older than any build.
-const OLD: Duration = Duration::from_secs(1_000_000_000);
 /// What is compiled where all of it compiles. `--tests` alone leaves out a program whose own tests are off.
 const TARGETS: [&str; 3] = ["--lib", "--bins", "--tests"];
-/// The file that names the commit of a build that passed.
-const PASSED: &str = "commit";
 
 /// Why a repository gave no lists.
 #[derive(Debug, thiserror::Error)]
@@ -28,14 +24,6 @@ pub enum CompileError {
     /// The code does not compile, or git or cargo gave no answer.
     #[error(transparent)]
     Run(#[from] RunError),
-    /// The clone does not stand at the commit.
-    #[error("the clone is at {at}, not at {asked}")]
-    Elsewhere {
-        /// Where it stands.
-        at: String,
-        /// The commit that was asked for.
-        asked: Sha,
-    },
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
@@ -79,7 +67,9 @@ pub struct Compiled {
     pub(crate) tests: bool,
 }
 
-/// A clone and the folder that its build is kept in.
+/// A clone and the folder that its build is kept in, beside a checkout of its own: the clone stays as it is, with its
+/// edits and its own build, and git writes to the checkout only what differs from the commit before. By the times of its
+/// files cargo then compiles what those reach.
 #[derive(Clone, Copy, Debug)]
 pub struct Build<'b> {
     /// The clone.
@@ -91,23 +81,11 @@ pub struct Build<'b> {
 }
 
 impl Build<'_> {
-    /// Compiles `commit`, at which the clone stands.
+    /// Compiles `commit`, which the clone holds.
     pub fn run(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<Compiled, CompileError> {
-        let at = self.git(&["rev-parse", "HEAD"], runner)?;
-        if at.trim() != commit.to_string() {
-            return Err(CompileError::Elsewhere {
-                at: at.trim().to_owned(),
-                asked: commit.clone(),
-            });
-        }
         let lists = self.folder.join("lists");
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
-        let passed = self.folder.join(PASSED);
-        if let Ok(kept) = fs::read_to_string(&passed) {
-            self.keep_times(kept.trim(), runner)?;
-            // A build that breaks off leaves crates of this commit beside those of the last one.
-            fs::remove_file(&passed).map_err(io_at(&passed))?;
-        }
+        self.check_out(commit, runner)?;
         let env = self.env(&lists, runner)?;
         let (said, tests) = match self.check(&TARGETS, &env, runner) {
             Ok(said) => (said, true),
@@ -117,19 +95,18 @@ impl Build<'_> {
             tests,
             ..Compiled::default()
         };
-        let clone = self.clone.canonicalize().map_err(io_at(self.clone))?;
+        let code = self.code().canonicalize().map_err(io_at(&self.code()))?;
         for message in said
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &clone, &lists, &mut compiled)?;
+            self.take(message, &code, &lists, &mut compiled)?;
         }
-        fs::write(&passed, format!("{commit}\n")).map_err(io_at(&passed))?;
         Ok(compiled)
     }
 
     /// Takes in the crate that `message` tells of.
-    fn take(&self, message: Message, clone: &Path, lists: &Path, into: &mut Compiled) -> Result<(), CompileError> {
+    fn take(&self, message: Message, code: &Path, lists: &Path, into: &mut Compiled) -> Result<(), CompileError> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
@@ -137,7 +114,7 @@ impl Build<'_> {
             return Ok(());
         }
         let (package, name) = (package(&id).to_owned(), built.name.replace('-', "_"));
-        let Some(root) = built.src_path.strip_prefix(clone).ok().and_then(Path::to_str) else {
+        let Some(root) = built.src_path.strip_prefix(code).ok().and_then(Path::to_str) else {
             into.packages.insert(name, package);
             return Ok(());
         };
@@ -168,12 +145,17 @@ impl Build<'_> {
         Ok(())
     }
 
+    /// The checkout.
+    fn code(&self) -> PathBuf {
+        self.folder.join("code")
+    }
+
     fn target(&self) -> PathBuf {
         self.folder.join("target")
     }
 
     fn env(&self, lists: &Path, runner: &dyn CommandRunner) -> Result<Env, CompileError> {
-        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(self.clone);
+        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(self.code());
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
         let compiler = told.lines().find_map(|line| line.strip_prefix("commit-hash: "));
@@ -202,40 +184,28 @@ impl Build<'_> {
             "--message-format=json-render-diagnostics",
         ];
         let argv = words.iter().chain(targets).map(|word| (*word).to_owned());
-        let command = Command::new(argv, BUILD).cwd(self.clone).env(env.clone());
+        let command = Command::new(argv, BUILD).cwd(self.code()).env(env.clone());
         let said = runner.run(&command)?.checked()?.stdout;
         Ok(String::from_utf8_lossy(&said).into_owned())
     }
 
-    fn git(&self, args: &[&str], runner: &dyn CommandRunner) -> Result<String, RunError> {
-        let done = runner.run(&Command::git(args, ASK).cwd(self.clone))?.checked()?;
-        Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-    }
-
-    /// Gives an old time to each file that is as it was at the commit `kept`, and to each folder without a change below
-    /// it, which a build script can watch. A new clone gives all of them its own time, and cargo compiles what is newer
-    /// than its build. Where git does not know `kept`, all stay new.
-    fn keep_times(&self, kept: &str, runner: &dyn CommandRunner) -> Result<(), CompileError> {
-        let Ok(changed) = self.git(&["diff", "--name-only", "--no-renames", "-z", kept], runner) else {
-            return Ok(());
-        };
-        let changed: BTreeSet<&Path> = changed.split('\0').map(Path::new).collect();
-        let moved: BTreeSet<&Path> = changed.iter().flat_map(|file| file.ancestors()).collect();
-        let files = self.git(&["ls-files", "-z"], runner)?;
-        let same = files.split('\0').filter(|file| !file.is_empty()).map(Path::new);
-        let same: BTreeSet<&Path> = same
-            .flat_map(Path::ancestors)
-            .filter(|path| !moved.contains(path))
-            .collect();
-        let old = SystemTime::UNIX_EPOCH + OLD;
-        for path in same.into_iter().map(|path| self.clone.join(path)) {
-            // A link's own time counts for nothing, and a file that is gone has none.
-            if fs::symlink_metadata(&path).is_ok_and(|told| !told.is_symlink()) {
-                File::open(&path)
-                    .and_then(|file| file.set_modified(old))
-                    .map_err(io_at(&path))?;
-            }
-        }
+    /// Brings the checkout to `commit`. It holds no commit itself: it reads them from the clone.
+    fn check_out(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<(), CompileError> {
+        let code = self.code();
+        fs::create_dir_all(&code).map_err(io_at(&code))?;
+        let git = |args: &[&str], at: &Path| runner.run(&Command::git(args, ASK).cwd(at));
+        let objects = ["rev-parse", "--path-format=absolute", "--git-path", "objects"];
+        let objects = git(&objects, self.clone)?.checked()?.stdout;
+        git(&["init", "--quiet"], &code)?.checked()?;
+        let from = code.join(".git/objects/info/alternates");
+        fs::write(&from, objects).map_err(io_at(&from))?;
+        // It answers with a failure where a file differs, which the next one mends. Without it, git writes each file anew
+        // in a folder that was copied, and all would compile again.
+        git(&["update-index", "-q", "--refresh"], &code)?;
+        let commit = commit.to_string();
+        git(&["read-tree", "--reset", "-u", &commit], &code)?.checked()?;
+        // For a build script that asks which commit it is.
+        git(&["update-ref", "--no-deref", "HEAD", &commit], &code)?.checked()?;
         Ok(())
     }
 }

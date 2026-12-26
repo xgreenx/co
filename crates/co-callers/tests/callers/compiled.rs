@@ -679,12 +679,12 @@ fn tests_that_do_not_compile_are_told_as_missing() -> Outcome {
     Ok(())
 }
 
-/// Break: take a list for the crate's own that an earlier commit left, or build what did not change.
+/// Breaks: take a list for the crate's own that an earlier commit left; or have git write each file anew.
 #[test]
 fn the_next_commit_compiles_what_it_reaches() -> Outcome {
     let program = Program::new()?;
     program.indexed()?;
-    // As a new clone would have them.
+    // A new clone has other times, which count for nothing.
     let fresh = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
     for (file, _) in FILES {
         let path = program.clone.path().join(file);
@@ -703,6 +703,12 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
         times.sort();
         Ok(times)
     };
+    // A cache gives the folder back as a copy: the files' times are the same, and to git each looks changed.
+    let (kept, away) = (program.kept.path(), program.clone.path().with_extension("away"));
+    fs::rename(kept, &away)?;
+    let copied = Command::new("cp").arg("-Rp").args([&*away, kept]).status()?;
+    assert!(copied.success());
+    fs::remove_dir_all(&away)?;
     let before = times()?;
     program.write("shop/src/lib.rs", &SHOP.replace("    80\n", "    81\n"))?;
     program.indexed()?;
@@ -713,6 +719,28 @@ fn the_next_commit_compiles_what_it_reaches() -> Outcome {
         .map(|((name, _), _)| name.split('-').next().unwrap_or(name))
         .collect();
     assert!(anew.contains(&"shop") && !anew.contains(&"lend"), "{anew:?}");
+    Ok(())
+}
+
+/// Breaks: compile the files as they lie in the clone; or set the times of its files, by which its own build goes.
+#[test]
+fn the_clone_stays_as_it_is_and_its_edits_out_of_the_index() -> Outcome {
+    let program = Program::new()?;
+    let commit = program.clone.path().commit_all("the program");
+    program.write("shop/src/main.rs", "fn main() {\n    shop::plain();\n    broken(\n")?;
+    let times = || -> Outcome<Vec<std::time::SystemTime>> {
+        let path = |(file, _): &(&str, &str)| program.clone.path().join(file);
+        let times = FILES.iter().map(|file| fs::metadata(path(file))?.modified());
+        Ok(times.collect::<Result<_, _>>()?)
+    };
+    let before = times()?;
+    let made = program.compile(&commit)?;
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let own = Index::read(&INDEX)?.commit().to_string();
+    let without_edit = String::from_utf8(INDEX.clone())?.replace(&own, &commit);
+    assert_eq!(fs::read_to_string(program.index())?, without_edit);
+    assert_eq!(times()?, before);
+    assert!(!program.clone.path().join("target").exists());
     Ok(())
 }
 
