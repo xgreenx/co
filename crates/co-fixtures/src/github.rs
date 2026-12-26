@@ -282,6 +282,8 @@ pub struct FakeGitHub {
     pub newest_in: BTreeMap<String, Vec<Headline>>,
     /// The open pull requests of each repository.
     pub open_in: BTreeMap<String, Vec<OpenPull>>,
+    /// The same as a test shows them while the program runs, in place of the first ones.
+    pub open_now: Mutex<BTreeMap<String, Vec<OpenPull>>>,
     /// How often it told them.
     pub open_told: AtomicUsize,
     /// GitHub's compares by base and head.
@@ -1531,10 +1533,15 @@ impl GitHub for FakeGitHub {
             return Err(Self::none(format!("no repository {repo}")));
         }
         self.open_told.fetch_add(1, Ordering::Relaxed);
-        Ok(self
-            .open_in
-            .get(&repo.to_string())
-            .cloned()
+        let repo = repo.to_string();
+        let now = self
+            .open_now
+            .lock()
+            .expect("the requests")
+            .get(&repo)
+            .cloned();
+        Ok(now
+            .or_else(|| self.open_in.get(&repo).cloned())
             .unwrap_or_default())
     }
 

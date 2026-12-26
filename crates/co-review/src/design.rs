@@ -1,15 +1,20 @@
 //! `co pr design`: a row's design, a draft request that calls the roles named for it before anybody writes code.
 
+use std::fmt;
+
 use co_core::{
     ARCHITECT,
+    ChangeName,
     DEVELOPER,
     Designs,
     Group,
+    InScope,
     MANAGER,
     PrTagged,
     PullRequestRef,
     Refusal,
     Repo,
+    RowsDesigned,
     ScopePlaces,
     TEAM_LEAD,
 };
@@ -24,6 +29,12 @@ use crate::company::{
     Company,
     CompanyError,
 };
+
+pub mod rows;
+
+/// The scope of a change to a row that came from a merged design, for a question to its reviewers: no line of the change
+/// puts it there, so `scopes.toml` does not hold it.
+pub(crate) const DESIGNED: &str = "designed";
 
 /// How many roles write a design at most.
 const MOST: usize = 5;
@@ -44,7 +55,17 @@ pub struct Design {
 impl Design {
     /// Its name, that of its folder.
     fn name(&self) -> String {
-        format!("{}-{}", self.row.task, self.row.row)
+        Design::name_of(&self.row)
+    }
+
+    /// The name of the design of `row`.
+    fn name_of(row: &Subtask) -> String {
+        format!("{}-{}", row.task, row.row)
+    }
+
+    /// The file that lists the rows into which the design of `row` splits it.
+    pub(crate) fn rows_of(row: &Subtask) -> String {
+        Designs::rows(&Design::name_of(row))
     }
 
     /// Its branch.
@@ -82,6 +103,38 @@ impl Design {
     }
 }
 
+/// The design of the row that `design` split, at the commit of its merge, as the link of its file.
+#[derive(Clone, Copy, Debug)]
+pub struct Behind<'a> {
+    /// The task.
+    pub task: &'a str,
+    /// What the task's log keeps of it.
+    pub design: &'a RowsDesigned,
+}
+
+impl Behind<'_> {
+    /// It as what puts a change in [`DESIGNED`].
+    pub(crate) fn scope(&self) -> Result<InScope, Refusal> {
+        Ok(InScope {
+            scope: DESIGNED.parse().map_err(Refusal::of)?,
+            file: self.to_string(),
+            line: None,
+            lines: 1,
+            texts: None,
+        })
+    }
+}
+
+impl fmt::Display for Behind<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let RowsDesigned {
+            of, url, commit, ..
+        } = self.design;
+        let file = Designs::file(&format!("{}-{of}", self.task));
+        write!(f, "https://github.com/{}/blob/{commit}/{file}", url.repo)
+    }
+}
+
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The design of `row`, which `named` write beside an architect and a developer. Refused where the settings name no
     /// place for designs, to all but the task's team lead and the manager, for a task whose texts stay with its members, where
@@ -107,7 +160,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .into());
         }
         let mut open = task.unsettled_links().map(|(pr, _)| pr);
-        let is_its = |pr: &&PullRequestRef| {
+        let is_its = |pr: &&ChangeName| {
             task.designs
                 .get(*pr)
                 .is_some_and(|rows| rows.contains(&row.row))
@@ -162,7 +215,7 @@ impl Company<'_> {
             self.link_for(write, &design.row, pr, String::new())?;
             for role in &design.roles {
                 let seat = PrTagged {
-                    url: pr.clone(),
+                    url: pr.clone().into(),
                     importance: Designs::seat(role),
                     groups: vec![vec![role.clone()]],
                     holds: ScopePlaces::default(),

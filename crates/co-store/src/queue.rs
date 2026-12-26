@@ -102,10 +102,10 @@ impl Queue {
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
         let open = || listing.iter().filter(|task| task.open());
-        carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
+        carry.expect(&open().flat_map(Task::unsettled_prs).collect::<Vec<_>>());
         for task in open() {
             let mut turns = task.turns(carry);
-            for url in task.unsettled().filter(|url| !skips(url)) {
+            for url in task.unsettled_prs().filter(|url| !skips(url)) {
                 let seats = match turns.seats(url, standing) {
                     Ok(seats) => seats,
                     Err(error) => {

@@ -217,7 +217,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
         desk.co("manager").untag(&pull(DRAFT), &tag, why)?;
     }
     let merged = |url: &str| PrSettled {
-        url: pull(url),
+        url: pull(url).into(),
         state: PrState::Merged,
     };
     desk.write_as("manager", merged(DRAFT))?;
@@ -226,12 +226,12 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     assert!(task.merged_rows(None).is_empty());
 
     let code = PrLinked {
-        url: pull(CODE),
+        url: pull(CODE).into(),
         author: String::new(),
     };
     desk.write_as("developer", code)?;
     let of_row = PrRow {
-        url: pull(CODE),
+        url: pull(CODE).into(),
         row: "Menu".to_owned(),
         beside: Vec::new(),
     };
@@ -242,7 +242,7 @@ fn no_work_of_a_row_is_in_its_design() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     let merged = task.merged_rows(None);
     let merged: Vec<_> = merged["Menu"].iter().map(|(pr, _)| *pr).collect();
-    assert_eq!(merged, [&pull(CODE)]);
+    assert_eq!(merged, [&pull(CODE).into()]);
     Ok(())
 }
 

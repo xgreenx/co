@@ -1105,12 +1105,12 @@ impl Desk {
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.
     pub(crate) fn merged(&self, url: &str, row: &str) {
         let of = PrRow {
-            url: pull(url),
+            url: pull(url).into(),
             row: row.to_owned(),
             beside: Vec::new(),
         };
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state: PrState::Merged,
         };
         for body in [linked(url), of.into(), settled.into()] {
@@ -1317,11 +1317,11 @@ fn a_misspelt_task_or_link_is_no_command() {
                 "http://github.com/o/r/pull/9",
                 "approve",
             ],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (
             &["verdict", "T-0001", "release:one", "approve"],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),

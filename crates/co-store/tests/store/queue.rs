@@ -252,7 +252,7 @@ impl Case {
     /// The author links `url`.
     fn link(self, url: &str) -> Case {
         let linked = PrLinked {
-            url: pull(url),
+            url: pull(url).into(),
             author: String::new(),
         };
         self.by("developer", linked);
@@ -304,7 +304,7 @@ impl Case {
     /// GitHub's word that `url` is now `state`.
     fn settled(&self, url: &str, state: PrState) -> &Case {
         let settled = PrSettled {
-            url: pull(url),
+            url: pull(url).into(),
             state,
         };
         self.by("manager", settled)

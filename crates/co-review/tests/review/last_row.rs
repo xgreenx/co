@@ -61,7 +61,7 @@ impl Desk {
             task,
             "dev-row",
             PrLinked {
-                url: pull(url),
+                url: pull(url).into(),
                 author: String::new(),
             },
         )
@@ -115,7 +115,7 @@ fn a_row_with_no_open_pull_request_is_left_to_start() -> Outcome {
     desk.write_as(
         "manager",
         PrSettled {
-            url: pull(ONE),
+            url: pull(ONE).into(),
             state: PrState::Merged,
         },
     )?;
@@ -269,7 +269,7 @@ fn the_end_of_one_of_the_rows_heard_of_is_not_heard_again() -> Outcome {
         desk.write_as(
             "manager",
             PrSettled {
-                url: pull(url),
+                url: pull(url).into(),
                 state: PrState::Merged,
             },
         )?;

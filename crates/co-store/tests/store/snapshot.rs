@@ -39,6 +39,7 @@ use co_fixtures::{
 use co_store::{
     roster::Session,
     store::{
+        Moved,
         Store,
         StoreError,
         Writer,
@@ -273,6 +274,49 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
         branch.store.snapshot()?.planned(&task)?,
         "| row | dev-10 |\n"
     );
+    Ok(())
+}
+
+/// A way the store's repository moves.
+type Move = fn(&Store) -> Result<Moved, StoreError>;
+
+/// What is committed reads the same wherever the store's commits lie. Break: read the checkout's branch alone, and no
+/// decision finds a task once the store has a repository of its own.
+#[test]
+fn what_is_committed_reads_the_same_from_a_repository_of_the_stores_own() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    let moves: [Move; 2] = [Store::own_repository, Store::shared_repository];
+    for (n, each) in moves.into_iter().enumerate() {
+        each(&branch.store)?;
+        assert_eq!(branch.store.snapshot()?.load(&task)?.title, "planned");
+        let plan = format!("| row | dev-{n} |\n");
+        branch.plan(&task, &plan, "plan.md")?;
+        assert_eq!(branch.store.snapshot()?.planned(&task)?, plan);
+    }
+    Ok(())
+}
+
+/// Break: take the repository in the store's folder for its record without the checkout's word, and whoever lays one
+/// there decides what is committed.
+#[test]
+fn a_repository_laid_in_the_stores_folder_decides_nothing() -> Outcome {
+    let branch = Branch::open()?;
+    let task = branch.create("planned")?;
+    branch.plan(&task, "| row | free |\n", "plan.md")?;
+    fs::rename(branch.root.join(".git"), branch.root.join("aside"))?;
+    git(&branch.root, &["init", "-q", "-b", "tasks"]);
+    git(
+        &branch.root,
+        &["commit", "-q", "--allow-empty", "-m", "forged"],
+    );
+
+    let read = branch.store.snapshot().map(drop);
+    assert!(matches!(read, Err(StoreError::Unnoted { .. })), "{read:?}");
+    fs::remove_dir_all(branch.root.join(".git"))?;
+    fs::rename(branch.root.join("aside"), branch.root.join(".git"))?;
+    assert_eq!(branch.store.snapshot()?.planned(&task)?, "| row | free |\n");
     Ok(())
 }
 

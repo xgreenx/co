@@ -238,11 +238,14 @@ impl Hands {
             | Body::FeatureSaid(_)
             | Body::Released(_)
             | Body::PlanSplit(_)
+            | Body::RowsDesigned(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_) => Hands::Leads,
             Body::KeptBack(_) => Hands::Keepers,
             Body::Dispatched(_)
             | Body::DispatchStarted(_)
+            | Body::ChangeOpened(_)
+            | Body::ChangeShown(_)
             | Body::Ran(_)
             | Body::Merged(_)
             | Body::Standing(_)

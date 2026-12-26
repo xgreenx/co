@@ -119,7 +119,7 @@ impl Case {
             .append(&case.task, &lead, linked(REQUEST), None)
             .expect("a link");
         let row = PrRow {
-            url: pull(REQUEST),
+            url: pull(REQUEST).into(),
             row: "Lights".to_owned(),
             beside: Vec::new(),
         };
@@ -467,7 +467,7 @@ fn a_push_of_a_request_for_a_held_row_and_one_that_goes_on_names_a_request_of_it
     case.holds_but(&["Brakes"]);
     let lead = session("local_manager");
     let rows = PrRow {
-        url: pull(REQUEST),
+        url: pull(REQUEST).into(),
         row: "Lights".to_owned(),
         beside: vec!["Brakes".to_owned()],
     };
@@ -490,7 +490,7 @@ fn a_push_of_a_request_for_a_held_row_and_one_that_goes_on_names_a_request_of_it
         .append(&case.task, &lead, linked(BRAKES), None)
         .expect("a link");
     let row = PrRow {
-        url: pull(BRAKES),
+        url: pull(BRAKES).into(),
         row: "Brakes".to_owned(),
         beside: Vec::new(),
     };
@@ -515,13 +515,13 @@ fn a_push_of_a_repair_goes_where_the_ended_row_that_it_repairs_goes_on() {
         case.ends("Lights");
         let ada = session("local_ada");
         let row = PrRow {
-            url: pull(BRAKES),
+            url: pull(BRAKES).into(),
             row: "Lights".to_owned(),
             beside: Vec::new(),
         };
         let mends = PrMends {
-            url: pull(BRAKES),
-            mends: pull(REQUEST),
+            url: pull(BRAKES).into(),
+            mends: pull(REQUEST).into(),
         };
         for body in [linked(BRAKES), row.into(), mends.into()] {
             case.folder

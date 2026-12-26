@@ -260,7 +260,7 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
         "| task | owner | files | state |\n|---|---|---|---|\n| Lock: the lock | dev-8 | company: build/co | open |\n",
     )?;
     let row = PrRow {
-        url: pr(),
+        url: pr().into(),
         row: "Lock".to_owned(),
         beside: Vec::new(),
     };

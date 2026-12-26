@@ -1,6 +1,6 @@
 //! The rows that a pull request is for, over many tasks.
 
-use co_core::PullRequestRef;
+use co_core::NamesChange;
 
 use super::Task;
 
@@ -9,12 +9,12 @@ pub trait Named<'t>: IntoIterator<Item = &'t Task> + Sized {
     /// Each open task that links or joined `pr`, with the rows it names for it: none where the link names no row.
     fn rows_for(
         self,
-        pr: &PullRequestRef,
+        pr: &impl NamesChange,
     ) -> impl Iterator<Item = (&'t Task, &'t [String])> {
         self.into_iter()
             .filter(|task| task.open())
             .filter(move |task| {
-                task.prs.contains_key(pr) || task.joined().any(|joined| joined == pr)
+                task.prs.contains_key(pr) || task.joined().any(|joined| pr.is(joined))
             })
             .map(move |task| (task, task.rows_of(pr)))
     }

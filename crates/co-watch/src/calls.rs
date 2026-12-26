@@ -21,6 +21,7 @@ use std::{
 
 use co_core::{
     At,
+    ChangeName,
     CompanyRoles,
     Config,
     Decision,
@@ -339,7 +340,7 @@ impl Open {
         let mut open = Vec::new();
         for task in &index.shared() {
             let events = task.events.len();
-            for (pr, author) in task.unsettled_links() {
+            for (pr, author) in task.unsettled_pr_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
                     && task.calls_reviewers(pr, &set.config.routing);
@@ -358,7 +359,11 @@ impl Open {
                     task: task.id.clone(),
                     title: task.title.clone(),
                     rows: task.rows_of(pr).to_vec(),
-                    mends: task.mends.get(pr).cloned(),
+                    mends: task
+                        .mends
+                        .get(pr)
+                        .and_then(ChangeName::pull_request)
+                        .cloned(),
                     author: author.to_owned(),
                     outside: task.outside.get(pr).cloned(),
                     wrote: task.wrote.get(pr).cloned().unwrap_or_default(),

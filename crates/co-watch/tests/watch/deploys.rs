@@ -443,7 +443,7 @@ fn a_run_that_belongs_to_no_task_is_said_in_the_log() {
 fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
     let mut desk = Desk::with_rows(&[]);
     let linked = PrLinked {
-        url: pull(URL),
+        url: pull(URL).into(),
         author: String::new(),
     };
     desk.tasks

@@ -11,9 +11,9 @@ use std::{
 
 use co_core::{
     Body,
+    ChangeName,
     Decision,
     Event,
-    PullRequestRef,
     Sha,
 };
 use jiff::{
@@ -282,7 +282,7 @@ impl Task {
                 if finished.dropped.is_none() && week.contains(&event.at.into()) =>
             {
                 let requests = self.settled.iter().filter(|(pr, _)| {
-                    self.merged(pr) && self.work_in(pr).contains(&finished.row)
+                    self.merged(*pr) && self.work_in(*pr).contains(&finished.row)
                 });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.
@@ -377,14 +377,14 @@ impl Task {
     }
 
     /// When `pr` merged or closed, at the latest `until`.
-    fn end_of(&self, pr: &PullRequestRef, until: Timestamp) -> Timestamp {
+    fn end_of(&self, pr: &ChangeName, until: Timestamp) -> Timestamp {
         self.settled
             .get(pr)
             .map_or(until, |settled| until.min(settled.at.into()))
     }
 
     /// What `pr` waited for, stretch by stretch, until its end or `until`.
-    fn waited(&self, pr: &PullRequestRef, until: Timestamp) -> Vec<Stretch> {
+    fn waited(&self, pr: &ChangeName, until: Timestamp) -> Vec<Stretch> {
         let end = self.end_of(pr, until);
         let author = self.self_reviewer(pr);
         let own = |event: &Event| author == Some(self.member_id(&event.session));

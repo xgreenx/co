@@ -1186,12 +1186,12 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
         .parse()
         .expect("a request");
     let link = PrLinked {
-        url: url.clone(),
+        url: url.clone().into(),
         author: String::new(),
     };
     desk.write("local_developer", link.into());
     let named = PrRow {
-        url: url.clone(),
+        url: url.clone().into(),
         row: "Till".into(),
         beside: Vec::new(),
     };
@@ -1216,7 +1216,7 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
     assert_eq!(states(), ["done", "open", "open"]);
 
     let settled = PrSettled {
-        url,
+        url: url.into(),
         state: PrState::Closed,
     };
     desk.write("local_developer", settled.into());
