@@ -1,1 +1,0 @@
-- **A write that landed is no longer told as failed** where git ended badly after it and the branch could not be read just then. Its caller might have written the same again.

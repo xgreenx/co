@@ -1,1 +1,0 @@
-- The message of a full disk costs the daemon about half as much: it looks at files only in folders that something entered or left within the last day. A file written in place in any other folder counts nothing.

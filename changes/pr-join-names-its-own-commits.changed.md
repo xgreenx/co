@@ -1,1 +1,0 @@
-- **`co pr join` names your commits alone** under "Joined": those that came to your branch from the base are left out.
