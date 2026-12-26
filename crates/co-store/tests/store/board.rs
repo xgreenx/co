@@ -24,6 +24,7 @@ use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{ReadStore, Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Tasks as _, Turn, Who};
+use co_sys::Used;
 use serde::Deserialize;
 
 use crate::turns::{Case, On, id};
@@ -496,7 +497,8 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         untold: None,
         rows: [("A".to_owned(), "working: its member opens a request".to_owned())].into(),
     };
-    let page = |stages| Page::of(&folder.store, &loaded, Some(&TaskQuestions::default()), stages);
+    let index = folder.store.index()?;
+    let page = |stages| Page::of(&folder.store, &index, &loaded, Some(&TaskQuestions::default()), stages);
     let untold = page(None)?.to_string();
     assert!(untold.contains("how far they are is not told yet"), "{untold}");
     let late = RowStages {
@@ -508,7 +510,9 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         late.contains("how far they are, as GitHub stood 3 min ago: 1 working; 1 not started\n"),
         "{late}"
     );
+    let before = Used::so_far().looks;
     let page = page(Some(&stages))?;
+    assert_eq!(Used::so_far().looks - before, 0);
 
     assert_eq!(
         page.to_string(),
@@ -524,7 +528,8 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     // As in the work tree of a branch.
     fs::write(folder.store.root().join(".git"), "")?;
     let committed = ReadStore::branch(folder.store.root(), Nothing);
-    let ordered = Page::of(&committed, &loaded, None, None)?.to_string();
+    let index = committed.index()?;
+    let ordered = Page::of(&committed, &index, &loaded, None, None)?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"
@@ -617,12 +622,13 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let task = folder.store.load(&task)?;
-    let told = Page::of(&folder.store, &task, Asked::open()?.0.as_ref(), None)?.to_string();
+    let index = folder.store.index()?;
+    let told = Page::of(&folder.store, &index, &task, Asked::open()?.0.as_ref(), None)?.to_string();
     assert!(
         told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
         "{told}"
     );
-    let untold = Page::of(&folder.store, &task, None, None)?.to_string();
+    let untold = Page::of(&folder.store, &index, &task, None, None)?.to_string();
     assert!(untold.contains("whether a question holds it is not known"), "{untold}");
     Ok(())
 }

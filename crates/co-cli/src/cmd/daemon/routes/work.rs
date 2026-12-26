@@ -81,6 +81,7 @@ impl Common<'_> {
         };
         let nexts = Nexts {
             store: Arc::clone(store.reading()),
+            staff: Arc::clone(&self.staff),
             standings: Arc::clone(&self.standings),
             holds: Arc::new(sending),
             items: Arc::new(reading.clone()),

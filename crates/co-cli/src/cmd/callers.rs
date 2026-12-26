@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Step, Trace, Way};
+use co_callers::{Answer, Asked, Caller, Changed, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
 use co_core::{
     Command as Run, CommandRunner as _, GitDir, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha, ShortSha as _, System,
 };
@@ -168,7 +168,7 @@ impl Here {
     /// The indexes that this session made.
     fn own(&self, ctx: &Context<'_>) -> Result<Shelf, Refusal> {
         let session = &ctx.company.session()?.id;
-        Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo))
+        Ok(Shelf::of(&ctx.company.members_dir()?.join(session), &self.repo).by_hand())
     }
 
     /// Where the change that ends at `head` left origin's main.
@@ -295,6 +295,7 @@ impl fmt::Display for Told<'_> {
         }
         By {
             index: &self.reaches.index,
+            source: self.reaches.source,
             behind: self.reaches.behind,
             gaps: &self.reaches.gaps,
         }
@@ -306,6 +307,7 @@ impl fmt::Display for Told<'_> {
 struct By<'i> {
     /// The commit whose index served.
     index: &'i Sha,
+    source: Source,
     /// How many commits before the change's base it is.
     behind: u32,
     /// What is missing from it, a sentence each.
@@ -314,7 +316,10 @@ struct By<'i> {
 
 impl fmt::Display for By<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let index = self.index.short_sha();
+        let index = match self.source {
+            Source::Run => self.index.short_sha().to_string(),
+            Source::Member => format!("{} that a member made by hand", self.index.short_sha()),
+        };
         match self.behind {
             0 => writeln!(f, "By the index of {index}."),
             1 => writeln!(
@@ -373,6 +378,8 @@ impl Told<'_> {
         }
         let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
         let (off, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached.partition(|changed| changed.off);
+        let (open, unreached): (Vec<&Changed>, Vec<&Changed>) =
+            unreached.into_iter().partition(|changed| changed.open_end.is_some());
         for (what, changed) in [
             ("No entry point known for", unreached),
             (
@@ -384,6 +391,9 @@ impl Told<'_> {
             if !names.is_empty() {
                 writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
             }
+        }
+        for changed in open {
+            writeln!(f, "{}: {}.", changed.name, NoWay::of(changed))?;
         }
         Ok(())
     }
@@ -415,6 +425,9 @@ impl Told<'_> {
                 f,
                 "  not compiled where the index was made, so its callers are not known"
             );
+        }
+        if changed.ways.is_empty() && changed.open_end.is_some() {
+            return writeln!(f, "  {}", NoWay::of(changed));
         }
         if changed.ways.is_empty() {
             let what = if changed.callers.is_empty() {
@@ -457,6 +470,38 @@ impl Told<'_> {
         match changed.ways.len().saturating_sub(self.most) {
             0 => Ok(()),
             more => writeln!(f, "  and {more} longer ways"),
+        }
+    }
+}
+
+/// Why the changed name `name` has no trace.
+struct NoWay<'c> {
+    name: &'c str,
+    /// The name, itself or one above it, that the index does not hold and that nothing was found to call.
+    open_end: Option<&'c str>,
+}
+
+impl<'c> NoWay<'c> {
+    fn of(changed: &'c Changed) -> NoWay<'c> {
+        NoWay {
+            name: &changed.name,
+            open_end: changed.open_end.as_deref(),
+        }
+    }
+}
+
+impl fmt::Display for NoWay<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.open_end {
+            None => f.write_str("no entry point known"),
+            Some(name) if name == self.name => {
+                f.write_str("newer than the index, and no call of it was found in the changed files")
+            }
+            Some(name) => write!(
+                f,
+                "no entry point known, since `{name}` above it is newer than the index and no call of that was found in \
+                 the changed files"
+            ),
         }
     }
 }

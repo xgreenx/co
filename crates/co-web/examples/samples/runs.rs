@@ -117,6 +117,7 @@ impl Queue {
             started: started.map(at).transpose()?,
             place: None,
             quiet: false,
+            slow_server: None,
             shut: None,
             ended: ended.map(at).transpose()?,
             end,
