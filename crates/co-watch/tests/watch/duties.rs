@@ -723,7 +723,7 @@ struct Heard {
 
 impl Duty for Heard {
     const NAME: &'static str = "heard";
-    const EVERY: Duration = BOUND * 100;
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = mpsc::SendError<()>;
 
@@ -759,12 +759,9 @@ struct Rests(Heard);
 impl Duty for Rests {
     const REST: Duration = Duration::from_millis(300);
     const NAME: &'static str = "rests";
+    const EVERY: Duration = Heard::EVERY;
     type Told = ();
     type Error = mpsc::SendError<()>;
-
-    fn every(&self, now: Timestamp) -> Duration {
-        self.0.every(now)
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         self.0.news()
@@ -801,7 +798,7 @@ struct Deaf;
 
 impl Duty for Deaf {
     const NAME: &'static str = "deaf";
-    const EVERY: Duration = BOUND * 100;
+    const EVERY: Duration = BOUND.saturating_mul(100);
     type Told = ();
     type Error = io::Error;
 
@@ -1009,7 +1006,7 @@ fn the_run_watch_starts_from_its_record_and_asks_the_managers_about_a_billing_bl
 }
 
 /// A duty whose next look is at the moment it holds, and whose passes all fail.
-struct Due(Option<Timestamp>, mpsc::Sender<()>);
+struct Due(Option<Timestamp>, Sender<()>);
 
 impl Duty for Due {
     const NAME: &'static str = "due";

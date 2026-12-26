@@ -6,16 +6,15 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Build, ConfigError, PullRequestRef, Refusal};
+use co_core::{Build, PullRequestRef};
 use co_github::github::GitHub;
-use co_github::{GitHubError, MainRow, OpenPull};
+use co_github::{MainRow, OpenPull};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 
 /// How often the duty looks.
 const PACE: Duration = Duration::from_secs(10 * 60);
@@ -33,20 +32,6 @@ pub struct Crowded<G> {
 /// The requests whose authors heard, while they are open.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrowdedTold(BTreeSet<PullRequestRef>);
-
-/// Why a pass told nothing.
-#[derive(Debug, Error)]
-pub enum CrowdedError {
-    /// The rows did not read.
-    #[error(transparent)]
-    Rows(#[from] ConfigError),
-    /// The tasks did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
 
 /// The open requests of a repository that may have fewer.
 struct Crowd<'a> {
@@ -90,14 +75,11 @@ impl<'a> Crowd<'a> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     const NAME: &'static str = "crowded";
+    const EVERY: Duration = PACE;
     type Told = CrowdedTold;
-    type Error = CrowdedError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
-
-    fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, CrowdedError> {
+    fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let mut tells = Vec::new();
         let mut unread = None;
         let mut read = false;
