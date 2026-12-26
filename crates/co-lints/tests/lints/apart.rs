@@ -1,6 +1,7 @@
 //! Files read in a process of their own, which some of them end.
 
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc,
         atomic::{
@@ -49,12 +50,16 @@ impl Scripted {
     }
 }
 
+/// A file's path, and its text before and after a change.
+type Texts = (String, Option<String>, Option<String>);
+
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let files: Vec<(String, Option<String>, Option<String>)> =
+        let mut given: BTreeMap<String, Vec<Texts>> =
             serde_json::from_slice(&given).expect("the files");
-        let ends = |file: &(String, Option<String>, Option<String>)| {
+        let files = given.remove("files").expect("the files");
+        let ends = |file: &Texts| {
             let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
                 .into_iter()
@@ -71,7 +76,9 @@ impl Answers for Scripted {
         }
         let mut stdout = Vec::new();
         Sides::answer(
-            serde_json::to_vec(read).expect("the files").as_slice(),
+            serde_json::to_vec(&BTreeMap::from([("files", read)]))
+                .expect("the files")
+                .as_slice(),
             &mut stdout,
         )
         .expect("they are read");

@@ -232,6 +232,33 @@ fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_noth
     );
 }
 
+/// Breaks: hand the lints the changed files alone; or leave out that they looked, and an answer to them ends.
+#[test]
+fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
+    let mut case = Case::new();
+    let block = |name: &str| {
+        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
+        format!("const {name}: u8 = {{\n{}}};\n", lines.collect::<String>())
+    };
+    case.base = case.push("onchain/there.rs", &block("THERE"));
+    let linted = case.says(&case.push("onchain/here.rs", &block("HERE")));
+    let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();
+    let [find] = finds.as_slice() else {
+        panic!("one place: {linted:?}")
+    };
+    assert!(
+        find.starts_with("onchain/here.rs:") && find.contains("onchain/there.rs:"),
+        "{find}"
+    );
+    assert!(
+        linted
+            .read
+            .iter()
+            .any(|lint| lint.as_str() == "copied-block"),
+        "{linted:?}"
+    );
+}
+
 /// Breaks: leave the old name of a renamed file out.
 #[test]
 fn a_file_that_is_renamed_adds_nothing() {

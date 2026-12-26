@@ -57,11 +57,10 @@ fn the_settings_say_what_a_lint_does() {
     assert!(asks.hold());
     assert_eq!(asks.question("free-function"), Some("Whose is it?"));
 
-    let off: String = Lint::ALL
-        .iter()
-        .map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name))
-        .collect();
-    assert!(!rules(&off).expect("they read").ask());
+    let off = Lint::ALL.iter();
+    let off = off.map(|lint| format!("[lint.{}]\nmode = \"off\"\n", lint.name));
+    let off = rules(&off.collect::<String>()).expect("they read");
+    assert!(!off.ask());
     let unknown = rules("[lint.free-functions]\n").expect_err("no such lint");
     assert_eq!(unknown, "lints.toml: there is no lint free-functions");
 }
@@ -128,4 +127,25 @@ fn unused_code_is_looked_for_where_the_settings_name_what_starts() {
 
     let odd = rules(&entries.replace("unused-code", "copied-block"));
     assert!(odd.expect_err("another lint").contains("copied-block"));
+}
+
+/// Breaks: read a whole repository for a lint that is off, or for a change of files that no such lint reads.
+#[test]
+fn a_repository_is_read_for_the_lints_that_run_over_it() {
+    let repo = "acme/r".parse().expect("a repository");
+    let names = |rules: &LintRules, path: &str| {
+        let lints = rules.over_tree(&repo, &[path]).lints.into_iter();
+        lints
+            .map(|lint| lint.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let started = rules("").expect("they read");
+    assert_eq!(names(&started, "a.rs"), ["copied-block"]);
+    assert_eq!(
+        names(&started, "a.sol"),
+        ["copied-block", "untested-solidity"]
+    );
+    assert_eq!(names(&started, "a.md"), [""; 0]);
+    let off = rules("[lint.copied-block]\nmode = \"off\"\n").expect("they read");
+    assert_eq!(names(&off, "a.rs"), [""; 0]);
 }
