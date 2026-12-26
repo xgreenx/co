@@ -1,15 +1,17 @@
 //! `build/expected.toml`: what a company's own settings and texts must answer. `co settings check` asks each line. A
 //! line gives one or more cases of a kind, and in `why` what they hold.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::{Changed, GateName, Group, Repo, Ruling, Work};
 use co_roles::roles::Role;
+use regex::Regex;
 use serde::Deserialize;
 
-use super::checkout::{Checkout, HOME, Within as _};
+use super::checkout::{Checkout, HOME, Tables as _, Within as _};
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::closed::Refused;
 
@@ -67,6 +69,9 @@ struct TextLine {
     /// None stands there.
     #[serde(default)]
     lacks: Vec<String>,
+    /// No line there has what one of these patterns finds.
+    #[serde(default, rename = "lacks-like")]
+    lacks_like: Vec<String>,
 }
 
 /// The texts of a `[[text]]`.
@@ -81,6 +86,8 @@ enum Texts {
     Review(Lines<String>),
     /// These files of the checkout.
     File(Lines<String>),
+    /// Every `.toml` of `build/` but these.
+    TablesBut(BTreeSet<String>),
 }
 
 /// `[[trigger]]`: a call and the rules of `triggers.toml` that it fires, no others.
@@ -325,6 +332,18 @@ impl TextLine {
                     Ok((file.clone(), text, String::new()))
                 })
                 .collect(),
+            Texts::TablesBut(names) => {
+                let folder = checkout.build.path();
+                let tables = folder.tables().map_err(|e| format!("{}: {e}", folder.display()))?;
+                if let Some(gone) = names.difference(&tables).next() {
+                    return Err(format!("build/ has no {gone}"));
+                }
+                let asked = tables.difference(names).map(|table| {
+                    let text = fs::read_to_string(folder.join(table)).map_err(|e| format!("build/{table}: {e}"))?;
+                    Ok((format!("build/{table}"), text, String::new()))
+                });
+                asked.collect()
+            }
         }
     }
 }
@@ -337,18 +356,27 @@ impl Asked for TextLine {
     }
 
     fn unmet(&self, checkout: &Checkout) -> Result<Vec<String>, String> {
-        if self.has.is_empty() && self.lacks.is_empty() {
+        if self.has.is_empty() && self.lacks.is_empty() && self.lacks_like.is_empty() {
             return Err("it names no phrase".to_owned());
         }
-        let mut phrases = self.has.iter().chain(&self.lacks).chain(self.between.iter().flatten());
+        let mut phrases = self
+            .has
+            .iter()
+            .chain(&self.lacks)
+            .chain(&self.lacks_like)
+            .chain(self.between.iter().flatten());
         if phrases.any(String::is_empty) {
             return Err("an empty phrase asks nothing".to_owned());
         }
+        let patterns = self.lacks_like.iter().map(|pattern| Regex::new(pattern));
+        let patterns: Vec<Regex> = patterns.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
         let mut unmet = Vec::new();
         for (name, text, role) in self.texts(checkout)? {
             let mut part = text.as_str();
+            let mut above = 0;
             if let Some([from, to]) = &self.between {
                 let start = part.find(from).ok_or_else(|| format!("{name} has no {from:?}"))?;
+                above = part[..start].matches('\n').count();
                 part = &part[start..];
                 let end = part[from.len()..]
                     .find(to)
@@ -371,6 +399,10 @@ impl Asked for TextLine {
                 if part.contains(&phrase) {
                     unmet.push(format!("{name} has {phrase:?}"));
                 }
+            }
+            for (at, line) in part.lines().enumerate() {
+                let found = patterns.iter().flat_map(|pattern| pattern.find_iter(line));
+                unmet.extend(found.map(|found| format!("{name}:{}: has {:?}", above + at + 1, found.as_str())));
             }
         }
         Ok(unmet)
