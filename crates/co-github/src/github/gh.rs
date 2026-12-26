@@ -127,7 +127,6 @@ use crate::{
             Tips,
             WrittenBy,
         },
-        rate::Rates,
         reader::{
             AppLogin,
             ReadTokens,
@@ -207,7 +206,6 @@ impl Gh {
                 reserve: false,
                 app_alone: false,
                 connections: None,
-                rates: Rates::default(),
                 heads: false,
             },
             files: Mutex::new(HashMap::new()),
@@ -261,7 +259,7 @@ impl Gh {
         }
     }
 
-    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Gh::told`].
+    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Counts::told`].
     pub fn hearing_limits(self) -> Self {
         Self {
             api: Api {

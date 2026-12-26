@@ -5,6 +5,7 @@ use std::{
         BTreeMap,
         HashSet,
     },
+    mem,
     thread,
 };
 
@@ -52,10 +53,7 @@ use crate::github::{
         Run,
         Tool,
     },
-    rate::{
-        Rate,
-        Rates,
-    },
+    rate::Rate,
     reader::{
         AppLogin,
         Calls,
@@ -85,8 +83,6 @@ pub(crate) struct Api {
     pub(crate) app_alone: bool,
     /// What carries the App's reads; without it `gh` does.
     pub(crate) connections: Option<Connections>,
-    /// What the heads of the answers said of the limits.
-    pub(crate) rates: Rates,
     /// Whether `gh` is asked for the head of each answer that it carries.
     pub(crate) heads: bool,
 }
@@ -153,22 +149,28 @@ impl Api {
         self.unpaused(account, args, || {
             let mut done = command.within(&self.tool.process)?;
             if head {
-                self.rates.note(account, Rate::cut(&mut done.stdout));
+                self.counts.hears(account, Rate::cut(&mut done.stdout));
             }
             read(done)
         })
     }
 
-    /// What GitHub answers `asks`, asked as `app` over `connections`.
+    /// What GitHub answers `asks`, which `gh <args>` would ask, asked as `app` over `connections`. Each page after the
+    /// first counts here.
     fn reply(
         &self,
         connections: &Connections,
         app: &AppLogin,
-        asks: &Asks<'_>,
+        (asks, args): (&Asks<'_>, &[&str]),
     ) -> Result<Reply> {
-        let reply = connections.read(asks, &app.token)?;
-        self.rates.note(Some(&app.account), reply.rate);
-        Ok(reply)
+        let account = Some(app.account.as_str());
+        let mut first = true;
+        connections.read(asks, &app.token, |rate| {
+            self.counts.hears(account, rate);
+            if !mem::take(&mut first) {
+                self.counts.turns(Payer::of(account), args);
+            }
+        })
     }
 
     /// The text that GitHub answers `asks`, asked as `app` or on the login `gh` holds.
@@ -177,7 +179,7 @@ impl Api {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         if let (Some(app), Some(connections)) = (app, &self.connections) {
             return self.unpaused(Some(&app.account), &args, || {
-                Ok(self.reply(connections, app, asks)?.body)
+                Ok(self.reply(connections, app, (asks, &args))?.body)
             });
         }
         self.printed(&args, app)
@@ -229,7 +231,7 @@ impl Api {
         };
         if let (Some(app), Some(connections)) = (app, &self.connections) {
             return self.unpaused(Some(&app.account), &args, || {
-                let reply = self.reply(connections, app, &asks)?;
+                let reply = self.reply(connections, app, (&asks, &args))?;
                 let answer = read(&reply.body)?;
                 let Some(data) = answer.data else {
                     let said: Vec<&str> = answer
