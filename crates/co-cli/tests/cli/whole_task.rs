@@ -63,7 +63,7 @@ fn a_new_or_changed_row_needs_its_points_and_an_old_one_does_not() {
     assert!(why.contains("Fee") && !why.contains("Menu"), "{why}");
 }
 
-/// Breaks: take a new row without plain words; ask a row that stands for them; ask in a table without their columns; or let
+/// Breaks: take a new row without plain words; ask a row that stood before for them, once it changes; ask in a table without their columns; or let
 /// the columns go.
 #[test]
 fn a_new_row_says_in_plain_words_what_it_does() {
@@ -99,7 +99,8 @@ fn a_new_row_says_in_plain_words_what_it_does() {
     );
     let why = refused(format!("{HEAD}| Fee: its part | free (developer) |  | 1 |  | open |\n"));
     assert!(why.contains("loses its column `what`"), "{why}");
-    let whole = plan(format!("{head}{old}{}", row("Menu", "You see what we sell.")));
+    let changed = old.replace("its part", "its other part");
+    let whole = plan(format!("{head}{changed}{}", row("Menu", "You see what we sell.")));
     case.co("team-lead", &whole.each_ref().map(String::as_str));
 }
 
