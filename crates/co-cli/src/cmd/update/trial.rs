@@ -220,8 +220,8 @@ impl Tries for Trial {
         passed.ok_or_else(|| {
             Refusal::new(
                 "not tried: the records that the version before left. Their duties run in a sandbox, and none starts \
-                 inside another one, such as the lock on this session's commands. Each other step passed. Have the \
-                 daemon try the program, by `co version next`, or run this from a session or a terminal outside the lock",
+                 inside another one, such as the lock on this session's commands. Each other step passed. Run it from a \
+                 session or a terminal outside the lock, or leave it to the daemon, which tries each version it brings",
             )
         })
     }
