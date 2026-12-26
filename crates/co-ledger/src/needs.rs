@@ -52,6 +52,9 @@ pub enum NeedsError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// Nobody asked GitHub yet.
+    #[error("GitHub has not told yet what is open: ask again in a minute")]
+    Untold,
     /// The store could not be read.
     #[error(transparent)]
     Store(#[from] StoreError),
