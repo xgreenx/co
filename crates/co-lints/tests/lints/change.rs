@@ -5,7 +5,10 @@ use co_lints::{
     Found,
 };
 
-use crate::apart::Scripted;
+use crate::apart::{
+    Scripted,
+    functions,
+};
 
 /// The functions that the change of `files` adds, each as `file: name on Type`; each file is its path and its two texts.
 fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
@@ -17,7 +20,9 @@ fn added(files: &[(&str, Option<&str>, Option<&str>)]) -> Vec<String> {
             after,
         })
         .collect();
-    let added = Scripted::reader().added(&files).expect("they are read");
+    let added = Scripted::reader()
+        .added(&files, functions())
+        .expect("they are read");
     let new = added.new.iter();
     new.map(|(path, free)| format!("{path}: {} on {}", free.name, free.on))
         .collect()
@@ -82,16 +87,19 @@ fn a_file_that_does_not_read_is_told_and_adds_nothing() {
         [""; 0]
     );
     let broken = Scripted::reader()
-        .added(&[Edited {
-            path: "a.rs",
-            before: None,
-            after: Some("fn ("),
-        }])
+        .added(
+            &[Edited {
+                path: "a.rs",
+                before: None,
+                after: Some("fn ("),
+            }],
+            functions(),
+        )
         .expect("it is read");
     assert!(broken.new.is_empty());
     let unread = broken.linted().unread().unwrap_or_default();
     assert!(
-        unread.starts_with("- a.rs does not read, so nothing is said of it: line 1"),
+        unread.starts_with("- a.rs does not read, so a lint says nothing of it: line 1"),
         "{unread}"
     );
 }
@@ -100,11 +108,14 @@ fn a_file_that_does_not_read_is_told_and_adds_nothing() {
 #[test]
 fn what_is_told_names_the_place_the_type_and_what_to_do() {
     let added = Scripted::reader()
-        .added(&[Edited {
-            path: "src/a.rs",
-            before: None,
-            after: Some("\nfn next(row: &Row) {}"),
-        }])
+        .added(
+            &[Edited {
+                path: "src/a.rs",
+                before: None,
+                after: Some("\nfn next(row: &Row) {}"),
+            }],
+            functions(),
+        )
         .expect("it is read");
     let finds: Vec<String> = added.linted().finds.iter().map(Found::to_string).collect();
     assert_eq!(
