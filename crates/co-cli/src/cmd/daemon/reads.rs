@@ -1,5 +1,7 @@
 //! Members' reads on the owner's login of GitHub, which the daemon alone holds: gh's, and those of `co`'s own commands.
 
+use std::sync::Arc;
+
 use co_command::{
     ghapp::AppConfig,
     reads::{
@@ -32,6 +34,7 @@ use co_github::{
     GitHubReadRoute,
     Part,
     Read,
+    TellsCompares,
     Told,
 };
 use serde_json::value::RawValue;
@@ -74,6 +77,8 @@ pub struct OwnersReads<R, C> {
     pub gh: Option<OwnersGh<R, C>>,
     /// What answers the reads of `co`'s own commands.
     pub github: Gh,
+    /// What compares two commits, in copies of the repositories.
+    pub compares: Arc<dyn TellsCompares>,
     /// The build whose `app.toml` names the accounts that the App is on.
     pub build: Build,
     /// Which callers may read.
@@ -141,7 +146,12 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
                 return Err(error.into());
             }
         };
-        let told = Part::member(&member).goes_on(|| read.of(&self.github));
+        let told = Part::member(&member).goes_on(|| match read {
+            Read::Copied { repo, base, head } => {
+                Told::of(self.compares.compare(repo, (base, head)))
+            }
+            read => read.of(&self.github),
+        });
         drop(running);
         tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match told {

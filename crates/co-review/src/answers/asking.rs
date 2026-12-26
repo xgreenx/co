@@ -2,12 +2,14 @@
 //! `co verdict`, with the questions of each reviewer's role.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
     },
     fmt,
     rc::Rc,
+    slice,
 };
 
 use co_callers::{
@@ -25,6 +27,7 @@ use co_core::{
     Sha,
 };
 use co_github::{
+    Answers,
     FileDiff,
     GitHub,
 };
@@ -70,6 +73,7 @@ use crate::{
         CompanyError,
     },
     findings::Line,
+    layout::Patch,
     outside::{
         CallId,
         ChangedFile,
@@ -143,8 +147,33 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         if let Some(files) = &self.files {
             return Ok(files.clone());
         }
-        let files = self.github.whole_files(self.at.pr)?.map(Rc::from);
-        Ok(self.files.insert(files).clone())
+        let mut files = self.github.whole_files(self.at.pr)?;
+        // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes.
+        let lacks = |files: &Vec<FileDiff>| files.iter().any(|file| file.patch.is_none());
+        if files.as_ref().is_none_or(lacks) {
+            files = self.compared().or(files);
+        }
+        Ok(self.files.insert(files.map(Rc::from)).clone())
+    }
+
+    /// What the change does to each file as a copy of the repository tells it; none where that can't be asked, and the
+    /// log says why.
+    fn compared(&self) -> Option<Vec<FileDiff>> {
+        let AskedAt { pr, sha, .. } = self.at;
+        let tips = self.github.tips(slice::from_ref(pr));
+        let compared = tips.and_then(Answers::whole).and_then(|tips| {
+            let Some(tips) = tips.get(pr).filter(|tips| tips.head == *sha) else {
+                return Ok(None);
+            };
+            let compare = self.github.whole_compare(&pr.repo, &tips.base.tip, sha)?;
+            Ok(Some(compare.files))
+        });
+        compared
+            .inspect_err(|error| {
+                tracing::warn!(%pr, %error, "co: the patches that GitHub leaves out are not read");
+            })
+            .ok()
+            .flatten()
     }
 
     /// Reads the text of each of `files` that is not read yet, in one call.
@@ -215,16 +244,25 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         let changed = files
             .iter()
             .filter(|file| file.moved().is_none() && questions.reads(&file.filename));
+        // A file that is only laid out anew is asked nothing, so its text is not read either.
+        let changed: Vec<(&FileDiff, Option<Cow<'_, str>>)> = changed
+            .map(|file| {
+                let path = file.filename.as_str();
+                let patch = file.patch.as_deref();
+                (file, patch.map(|text| Patch { path, text }.beside_layout()))
+            })
+            .filter(|(_, patch)| patch.as_deref() != Some(""))
+            .collect();
         let answers = log.answers(self.at.sha);
         // What the change holds at the head, and what an answer given before points to.
-        let held = changed.clone().filter(|file| file.status != "removed");
+        let held = changed.iter().filter(|(file, _)| file.status != "removed");
         let shown = answers.values().filter_map(|(grounds, _)| match grounds {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        self.fetch(held.map(|file| file.filename.as_str()).chain(shown))?;
+        self.fetch(held.map(|(file, _)| file.filename.as_str()).chain(shown))?;
         let mut read = Vec::new();
-        for file in changed {
+        for (file, patch) in &changed {
             let path = file.filename.as_str();
             // A file that the change removes has no text at the head.
             let removed = file.status == "removed";
@@ -232,7 +270,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
                 true => Some(String::new()),
                 false => self.text(path)?.map(str::to_owned),
             };
-            match (file.patch.as_deref(), text) {
+            match (patch.as_deref(), text) {
                 (Some(patch), Some(text)) => read.push((path, patch, text)),
                 _ if removed => {}
                 _ => asked.unread.push(path.to_owned()),

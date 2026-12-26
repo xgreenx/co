@@ -30,7 +30,9 @@ use co_core::{
     CommandRunner,
     Done,
     Refusal,
+    Repo,
     RunError,
+    Sha,
     SystemClock,
     daemon::{
         Caller,
@@ -47,10 +49,13 @@ use co_fixtures::{
     logs::Warnings,
 };
 use co_github::{
+    Compare,
     Counts,
+    GitHubError,
     GitHubReadRoute,
     Payer,
     Read,
+    TellsCompares,
     Told,
 };
 use co_messages::answer::{
@@ -67,6 +72,23 @@ struct Nobody;
 impl Identify for Nobody {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Err(Refusal::new("nobody's session"))
+    }
+}
+
+/// Copies in which each two commits are alike.
+#[derive(Debug)]
+struct Alike;
+
+impl TellsCompares for Alike {
+    fn compare(&self, _: &Repo, (base, _): (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+        Ok(Compare {
+            files: Vec::new(),
+            merge_base: base.to_string(),
+        })
+    }
+
+    fn holds(&self, _: &Repo, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
+        Ok(true)
     }
 }
 
@@ -135,6 +157,7 @@ impl<R: CommandRunner + Send + Sync> Desk<R> {
                     "/home/ada".into(),
                 )),
                 github: github.gh().counted_in(counts.clone()),
+                compares: Arc::new(Alike),
                 build: Build::at(build.path()),
                 installed: Installed {
                     identify: Arc::new(Nobody),
@@ -299,6 +322,25 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
+}
+
+/// Breaks: ask GitHub for a compare that the copy is asked for; or give one of a repository that the caller may not read.
+#[test]
+fn a_compare_comes_from_the_copy_within_the_same_bounds() {
+    let desk = Desk::new();
+    let compared = |repo: &str| {
+        let [base, head] =
+            ["a", "b"].map(|one| one.repeat(40).parse().expect("a commit"));
+        let repo = repo.parse().expect("a repository");
+        desk.own(process::id(), &Read::Copied { repo, base, head })
+    };
+    let own = compared("ada/company").expect("an answer");
+    let Told::Read(answer) = own else {
+        panic!("{own:?}");
+    };
+    assert!(answer.get().contains(&"a".repeat(40)), "{answer}");
+    let outside = compared("eve/secret").expect_err("a refusal");
+    assert!(outside.contains("eve/secret"), "{outside}");
 }
 
 /// A look at a new version takes a warning for its fault. Breaks: warn of a read that the member may not make, by either

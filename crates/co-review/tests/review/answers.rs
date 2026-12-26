@@ -27,6 +27,7 @@ use co_fixtures::{
         FakeGitHub,
     },
     tasks::{
+        BASE_TIP,
         HEAD,
         REPO,
         URL,
@@ -36,6 +37,8 @@ use co_fixtures::{
     },
 };
 use co_github::{
+    Compare,
+    FileDiff,
     PR_FILES,
     RollupState,
 };
@@ -1260,6 +1263,123 @@ fn a_file_github_gives_no_patch_of_is_named() -> Outcome {
         said,
         "not read for the questions: src/net.rs, GitHub gives no patch\n"
     );
+    Ok(())
+}
+
+/// Breaks: name the file as unread where the repository's copy holds its patch, or take the copy's word on another head.
+#[test]
+fn a_patch_that_github_leaves_out_comes_from_the_copy() -> Outcome {
+    let with_patches = Case::open("told")?.link("developer", None)?;
+    let mut case = Case::open("told")?;
+    let patch = case.github.patches.remove("src/net.rs");
+    let file = FileDiff {
+        filename: "src/net.rs".to_owned(),
+        status: "added".to_owned(),
+        previous_filename: None,
+        blob: None,
+        changes: 4,
+        patch,
+    };
+    let compare = Compare {
+        files: vec![file],
+        merge_base: BASE_TIP.to_owned(),
+    };
+    let base = commit_id(BASE_TIP).to_string();
+    let ends = (base, case.head.to_string());
+    case.github.compares.insert(ends, compare);
+    assert_eq!(case.link("developer", None)?, with_patches);
+    Ok(())
+}
+
+/// Breaks: ask about a call that a formatter only broke anew, or read its file; pass over a call whose code changed.
+#[test]
+fn a_file_that_is_only_laid_out_anew_is_asked_nothing() -> Outcome {
+    // Each is the line before, those after, and whether the code is the same.
+    let changes: &[(&str, &[&str], bool)] = &[
+        (
+            "http.get(first, second);",
+            &["http.get(", "    first,", "    second,", ");"],
+            true,
+        ),
+        ("http.get(first);", &["http", "    .get(first);"], true),
+        ("http.get(first)", &["http.get(", "    first,", ")"], true),
+        ("http.get([1, 2]);", &["http.get([", "  1, 2,", "]);"], true),
+        ("http.get((1, 2));", &["http.get((", "  1, 2,", "));"], true),
+        ("http.get(first);", &["http.get(second);"], false),
+        ("http.get(first);", &["http.get(first, second);"], false),
+        // A group is no tuple of one.
+        ("http.get((first));", &["http.get((first,));"], false),
+        ("http.get(\"a b\");", &["http.get(\"a  b\");"], false),
+        (
+            "http.get(r#\"a \" b\"#);",
+            &["http.get(r#\"a \"  b\"#);"],
+            false,
+        ),
+        ("http.get('\"', a );", &["http.get('\"', a);"], true),
+        ("http.get(a & &b);", &["http.get(a && b);"], false),
+        ("http.get(a as u8);", &["http.get(asu8);"], false),
+        // The braces of a lone expression mean nothing, and those of a statement do.
+        (
+            "go(|a| http.get(a));",
+            &["go(|a| {", "    http.get(a)", "});"],
+            true,
+        ),
+        (
+            "go(|a| -http.get(a));",
+            &["go(|a| {", "    -http.get(a)", "});"],
+            true,
+        ),
+        (
+            "go(|a| http.get(a));",
+            &["go(|a| {", "    http.get(a);", "});"],
+            false,
+        ),
+        (
+            "A => http.get(a), B => 1,",
+            &["A => {", "  http.get(a)", "}", "B => 1,"],
+            true,
+        ),
+        (
+            "A => http.get(a), B => 1,",
+            &["A => {", "  http.get(a);", "}", "B => 1,"],
+            false,
+        ),
+        ("loop { http.get(a) }", &["loop http.get(a)"], false),
+        // A comment ends with its line.
+        ("http.get(a); // b", &["http.get(a);", "// b"], true),
+        ("// a", &["//", "http.get(a);"], false),
+        ("// a http.get(b);", &["// a", "http.get(b);"], false),
+    ];
+    for (before, after, same) in changes {
+        let mut case = Case::open("told")?;
+        case.push(HEAD, after);
+        let added: String = after.iter().map(|line| format!("+{line}\n")).collect();
+        let patch = format!("@@ -1 +1,{} @@\n-{before}\n{added}", after.len());
+        case.github.patches.insert("src/net.rs".to_owned(), patch);
+        case.github.take_calls();
+        let asked = case.link("developer", None)?;
+        let read = case.github.take_calls().contains_key("file_texts");
+        assert_eq!(!read, *same, "{before} -> {after:?}: {asked}");
+        assert_eq!(!asked.contains("http.get("), *same, "{before}: {asked}");
+    }
+    Ok(())
+}
+
+/// Break: take the layout of a language for nothing where it means something.
+#[test]
+fn the_layout_of_another_language_is_code() -> Outcome {
+    let mut case = Case::open("told")?;
+    let settings = SETTINGS.replace("MODE", "told");
+    case.set("outside.toml", &settings.replace("\".rs\"", "\".py\""))?;
+    case.github.add(URL, HEAD, &["src/net.py"]);
+    let patch = "@@ -1 +1,2 @@\n-http.get(first);\n+http.get(\n+    first);\n";
+    let file = "src/net.py".to_owned();
+    case.github.patches.insert(file.clone(), patch.to_owned());
+    let key = (REPO.to_owned(), file, HEAD.to_owned());
+    let text = "http.get(\n    first);".to_owned();
+    case.github.texts.insert(key, text);
+    let asked = case.link("developer", None)?;
+    assert!(asked.contains("src/net.py:1 `http.get(`"), "{asked}");
     Ok(())
 }
 
