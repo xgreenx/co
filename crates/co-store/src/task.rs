@@ -6,7 +6,9 @@ mod clock;
 mod file;
 mod judge;
 mod judged;
+mod last_look;
 mod missing;
+mod named;
 mod owners;
 mod pins;
 mod read;
@@ -26,7 +28,10 @@ use std::{
     sync::Arc,
 };
 
-use crate::Row;
+use crate::{
+    Row,
+    steps::Mark,
+};
 use co_core::{
     At,
     Blocker,
@@ -43,6 +48,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    PushCounts,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -50,6 +56,7 @@ use co_core::{
     Resolved,
     Route,
     RouteName,
+    Routing,
     RunRef,
     Sha,
     Subject,
@@ -107,11 +114,19 @@ pub use judge::{
     Said,
 };
 pub(crate) use judged::Judged;
+pub use last_look::{
+    FailedLook,
+    LastLook,
+    Later,
+    Looker,
+    RowLook,
+};
 pub use missing::{
     ChangedPaths,
     MissingError,
     OwnChecks,
 };
+pub use named::Named;
 pub use owners::{
     Merger,
     Merges,
@@ -374,6 +389,10 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// The last look at each plan row whose work merged, by row id.
+    pub row_looks: BTreeMap<String, RowLook>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -409,11 +428,16 @@ pub struct Task {
     pub pr_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The plan rows each linked PR was last for, whoever linked it: a link by another member names none itself.
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
+    /// Each PR that a change of its rows went into, with when and by whom each row's did.
+    pub joins: IndexMap<PullRequestRef, IndexMap<String, Mark>>,
     /// The merged PR that each linked PR mends.
     pub mends: IndexMap<PullRequestRef, PullRequestRef>,
+    /// The push whose verdicts at one commit count on each linked PR.
+    pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
     pub looks: BTreeMap<String, PrLook>,
-    /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
+    /// Each PR it links or joined that GitHub reported merged or closed and not reopened since, with the event that
+    /// recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
     pub published: BTreeSet<ReleaseRef>,
@@ -658,8 +682,47 @@ impl Task {
                     rows.retain(|row| *row != left.row);
                 }
             }
+            Body::PrJoined(joined) => {
+                let joins = self.joins.entry(joined.url.clone()).or_default();
+                for row in &joined.rows {
+                    joins.entry(row.clone()).or_insert_with(|| Mark {
+                        at: event.at,
+                        session: session.clone(),
+                    });
+                }
+                self.last_rows
+                    .insert(joined.url.clone(), joined.rows.clone());
+                self.names_rows(&joined.url, Some(joined.rows.clone()));
+            }
             Body::PrMends(mend) => {
                 self.mends.insert(mend.url.clone(), mend.mends.clone());
+            }
+            Body::PushCounts(counts) => {
+                let subject = Subject::Push(counts.push.clone());
+                let given: Vec<usize> = self
+                    .threads
+                    .get(&subject)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&at| {
+                        self.events
+                            .get(at)
+                            .and_then(Entry::of)
+                            .is_some_and(|entry| {
+                                entry.verdict().is_some()
+                                    && entry.sha() == Some(&counts.sha)
+                                    && Some(self.member_id(&entry.event.session))
+                                        != self.requester(&subject)
+                            })
+                    })
+                    .collect();
+                let thread = self.threads.entry((&counts.url).into()).or_default();
+                // The last verdict of a member counts, and a second link of the PR brings them again.
+                thread.extend(given);
+                thread.sort_unstable();
+                thread.dedup();
+                self.pushed.insert(counts.url.clone(), (**counts).clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
@@ -789,8 +852,14 @@ impl Task {
             | Body::PrHeld(_)
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PushLetGo(_)
             | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)
@@ -805,6 +874,8 @@ impl Task {
                 }
             }
         }
+        let member = self.member_id(&event.session).to_owned();
+        self.hears_of_look(&event, &member);
         let row = match &event.body {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),
@@ -974,6 +1045,29 @@ impl Task {
         self.unsettled_links().map(|(pr, _)| pr)
     }
 
+    /// Each PR of another task that a change of its rows went into. Its author, its thread and its reviews are that
+    /// task's.
+    pub fn joined(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.joins
+            .keys()
+            .filter(|pr| !self.prs.contains_key(*pr) && !self.rows_of(pr).is_empty())
+    }
+
+    /// Those of [`Task::joined`] that neither merged nor closed.
+    pub fn joined_open(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.joined().filter(|pr| !self.settled.contains_key(*pr))
+    }
+
+    /// Each PR whose merge or close it waits for: those it links, then those it joined.
+    pub fn awaited(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.unsettled().chain(self.joined_open())
+    }
+
+    /// When the change of the row with the id `row` went into `pr`, and by whom; none where it is no PR it joined.
+    pub fn join_of(&self, pr: &PullRequestRef, row: &str) -> Option<&Mark> {
+        self.joins.get(pr)?.get(row)
+    }
+
     /// The requests for the row with the id `row` that have neither merged nor closed.
     pub fn open_requests_of(&self, row: &str) -> impl Iterator<Item = &PullRequestRef> {
         self.prs_of(row)
@@ -981,7 +1075,7 @@ impl Task {
             .filter(|pr| !self.settled.contains_key(*pr))
     }
 
-    /// The ids of the plan rows that the linked `pr` is for; none where its link names no row.
+    /// The ids of the plan rows that `pr`, linked or joined, is for; none where its link names no row.
     pub fn rows_of(&self, pr: &PullRequestRef) -> &[String] {
         self.pr_rows.get(pr).map_or(&[], Vec::as_slice)
     }
@@ -994,6 +1088,15 @@ impl Task {
             |event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr),
         )?;
         Some(linked.at)
+    }
+
+    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
+    /// company, who asks nobody by hand.
+    pub fn calls_reviewers(&self, pr: &PullRequestRef, routing: &Routing) -> bool {
+        self.outside.contains_key(pr)
+            || self
+                .linked_at(pr)
+                .is_some_and(|at| routing.calls_reviewers(at))
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with

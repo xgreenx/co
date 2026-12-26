@@ -102,10 +102,7 @@ impl Group<'_> {
         let (Some(left), [repo]) = (left, &first.repos_in(&task.repos)[..]) else {
             return Vec::new();
         };
-        let requested = |row: &Row| {
-            let mut open = task.unsettled();
-            open.any(|request| task.rows_of(request).iter().any(|one| one == row.id()))
-        };
+        let requested = |row: &Row| task.open_requests_of(row.id()).next().is_some();
         if requested(first) {
             return Vec::new();
         }

@@ -108,6 +108,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for task in &tasks {
             for (pr, settled) in &task.settled {
                 if settled.body.state != PrState::Merged
+                    || !task.prs.contains_key(pr)
                     || Timestamp::from(settled.at) < from
                 {
                     continue;

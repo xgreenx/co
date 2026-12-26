@@ -133,6 +133,11 @@ impl KeptStaff {
         KeptStaff { called, ..self }
     }
 
+    /// The store that the staff stands in.
+    pub fn store(&self) -> &Arc<ReadStore> {
+        &self.store
+    }
+
     /// The store's folder.
     pub fn root(&self) -> &Path {
         self.store.root()

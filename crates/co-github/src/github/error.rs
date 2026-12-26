@@ -92,6 +92,16 @@ pub enum GitHubError {
         /// The answer, or its first part.
         answer: String,
     },
+    /// Files that one read does not give together, for their length.
+    #[error("{what} hold {bytes} bytes, and one read gives {most} at most")]
+    TooLong {
+        /// The files.
+        what: String,
+        /// How many bytes they hold.
+        bytes: u64,
+        /// How many one read gives.
+        most: u64,
+    },
     /// A list at GitHub's cap, which may be cut short with no page to follow.
     #[error(
         "{what} lists {listed} files, and GitHub lists at most {cap}: the list may be cut short."

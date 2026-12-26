@@ -54,6 +54,10 @@ use crate::{
     },
 };
 
+mod near;
+
+use near::NearRows;
+
 /// So many shared files are named; the rest are counted.
 const NAMED: usize = 5;
 
@@ -414,6 +418,7 @@ pub struct Asks {
     needs: Needs,
     /// None where they were not read.
     split: Option<Split>,
+    near: NearRows,
 }
 
 impl fmt::Display for Asks {
@@ -423,17 +428,24 @@ impl fmt::Display for Asks {
             rows,
             needs,
             split,
+            near,
         } = self;
         let counts = split.as_ref().map(Split::to_string);
         write!(
             f,
-            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{needs}{}Answer in a file, \
+            "Is this the split that delivers {task} soonest in solid quality? New or split anew: {}.\n{needs}{}{near}Answer in a file, \
              which `co plan {task} {}` takes with `--split-file <file>`:\nfirst = \"which shared part comes first\"\nbeside = \
              \"what then runs side by side\"\ntests = \"who tests while others write\"",
             rows.join(", "),
             counts.as_deref().unwrap_or(UNREAD),
             HandFile::Plan,
-        )
+        )?;
+        match near.is_empty() {
+            true => Ok(()),
+            false => f.write_str(
+                "\nnear = \"which near row is extended, or what differs, and which row owns a part that both need\"",
+            ),
+        }
     }
 }
 
@@ -508,6 +520,10 @@ impl GivenWhy for SplitWhy {
             first: read.first.trim().to_owned(),
             beside: read.beside.trim().to_owned(),
             tests: read.tests.trim().to_owned(),
+            near: read
+                .near
+                .map(|near| near.trim().to_owned())
+                .filter(|near| !near.is_empty()),
         };
         let parts = [
             ("first", &why.first),
@@ -555,13 +571,23 @@ impl Rewrite<'_> {
             SplitAnswer::Owed => return Ok(Some(PlanSplit { rows, answer: None })),
             SplitAnswer::Missing => "nothing is written yet".to_owned(),
         };
-        Err(Unanswered {
+        Err(self.unanswered(rows, (held, text), why))
+    }
+
+    /// This write, which makes `text` of the plan `held`, without the answer on `rows` that it needs, by `why`.
+    fn unanswered(
+        &self,
+        rows: Vec<String>,
+        (held, text): (&str, &str),
+        why: String,
+    ) -> Unanswered {
+        Unanswered {
             task: self.task_id.clone(),
             rows,
             held: held.to_owned(),
             text: text.to_owned(),
             why,
-        })
+        }
     }
 }
 
@@ -599,11 +625,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let split = split.inspect_err(
             |error| tracing::warn!(%error, %task, "the counts of a plan's split"),
         );
+        let near = self.near_rows(task, rows, (held, text));
+        let near = near.inspect_err(
+            |error| tracing::warn!(%error, %task, "the open rows near a plan's new ones"),
+        );
         Asks {
             task: task.clone(),
             rows: rows.to_vec(),
             needs: Needs::of(held, text),
             split: split.ok(),
+            near: near.unwrap_or_default(),
         }
     }
 

@@ -218,6 +218,11 @@ use co_store::{
     },
 };
 use co_watch::{
+    alsochanged::{
+        AlsoChanged,
+        AlsoChangedRoute,
+        NamedFiles,
+    },
     calls::{
         HearRoute,
         ReadingRoute,
@@ -307,6 +312,9 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// The files that a take asked about, and who changes their functions.
+    begun: Option<NamedFiles>,
+    also: AlsoChanged,
 }
 
 /// The line of a next piece.
@@ -341,6 +349,7 @@ enum Written {
     Files(Vec<Picked>),
     Laid(LaidName),
     Question(Box<Asking>),
+    Begun(NamedFiles),
 }
 
 impl Post {
@@ -551,6 +560,11 @@ impl Case {
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
+                }
+                (AlsoChangedRoute::NAME, Some(Written::Begun(begun)), _) => {
+                    let mut queue = taken.1.lock().expect("the queue");
+                    queue.begun = Some(begun);
+                    Answer::of(&queue.also)
                 }
                 (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
@@ -1076,6 +1090,13 @@ impl Desk {
     /// Writes `text` as that plan, past the command.
     pub(crate) fn plans(&self, text: &str) {
         fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Opens tasks up to `id`, whose plan is then `text`.
+    pub(crate) fn beside(&self, id: &str, text: &str) {
+        let folder = &self.case.folder;
+        folder.create_up_to(id, "Another", &session("local_manager"));
+        fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.

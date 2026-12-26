@@ -6,9 +6,11 @@ use std::{
 };
 
 use co_core::{
+    Clock as _,
     Repo,
     RunRef,
     Sha,
+    SystemClock,
 };
 use co_github::{
     Conclusion,
@@ -19,11 +21,17 @@ use co_github::{
 };
 use co_run::{
     Ci,
+    Hosted,
+    Job,
     NamedTests,
+    Runs,
 };
 
 use crate::{
+    event::GitHubEvent,
+    hook::Kind,
     listed::FirstFew,
+    prs::Hears,
     runwatch::{
         JobLog,
         Results,
@@ -86,10 +94,30 @@ impl Answer {
 
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
-        match &self.tests {
+        write!(
+            f,
+            "on GitHub, on Linux, with the commit merged into its base, {}",
+            self.ended()
+        )
+    }
+}
+
+impl Answer {
+    /// How the tests ended, and the workflow run that tells it.
+    pub fn ended(&self) -> impl fmt::Display {
+        Ended(self)
+    }
+}
+
+/// How the tests of an answer ended.
+struct Ended<'a>(&'a Answer);
+
+impl fmt::Display for Ended<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let answer = self.0;
+        match &answer.tests {
             None => f.write_str("every job passed")?,
-            Some(Results { passed, .. }) if self.passed() => write!(
+            Some(Results { passed, .. }) if answer.passed() => write!(
                 f,
                 "these passed: {}",
                 FirstFew::<FEW>::of(passed.iter().cloned())
@@ -100,7 +128,86 @@ impl fmt::Display for Answer {
                 FirstFew::<FEW>::of(failed.iter().cloned())
             )?,
         }
-        write!(f, ": {}", self.run)
+        write!(f, ": {}", answer.run)
+    }
+}
+
+impl Said {
+    /// What the log of the job `tests` of `run` says of those that `named` picks.
+    fn listed(
+        run: RunRef,
+        tests: &JobAttempt,
+        named: &NamedTests,
+        github: &dyn GitHub,
+    ) -> Result<Said, GitHubError> {
+        let failed = match tests.conclusion {
+            None => return Ok(Said::Going(run)),
+            Some(Conclusion::Success) => false,
+            Some(Conclusion::Failure) => true,
+            Some(_) => return Ok(Said::Silent(run)),
+        };
+        let log = github.job_log(&run.repo, tests.id)?;
+        let Some(results) = JobLog(&log).results(named) else {
+            return Ok(Said::Silent(run));
+        };
+        // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
+        if failed && results.failed.is_empty() && named.whole_crates() {
+            return Ok(Said::Red {
+                run,
+                jobs: vec![tests.name.clone()],
+            });
+        }
+        Ok(Said::Answered(Answer {
+            run,
+            tests: Some(results),
+        }))
+    }
+
+    /// What the jobs of `hosted` say of the tests that `job` picks, whose commit a branch of its own holds.
+    pub fn of_pushed(
+        hosted: &Hosted,
+        job: &Job,
+        github: &dyn GitHub,
+    ) -> Result<Said, GitHubError> {
+        let Some(named) = NamedTests::of(&job.command) else {
+            return Ok(Said::Unseen);
+        };
+        for run in github.head_runs(&job.repo, &job.commit)? {
+            let attempts = github.job_attempts(&job.repo, run.id)?;
+            // Of the jobs that stand in for one another the last that had a machine ran the tests.
+            let listing = hosted.jobs.iter().filter_map(|name| {
+                let tries = attempts.iter().filter(|job| job.name == *name);
+                tries.max_by_key(|job| job.attempt)
+            });
+            let run = RunRef {
+                repo: job.repo.clone(),
+                id: run.id,
+            };
+            let listing: Vec<_> = listing.collect();
+            if let Some(tests) = listing.iter().rfind(|job| job.machine) {
+                return Said::listed(run, tests, &named, github);
+            }
+            if listing.iter().any(|job| job.conclusion.is_none()) {
+                return Ok(Said::Going(run));
+            }
+            if !listing.is_empty() {
+                return Ok(Said::Silent(run));
+            }
+        }
+        Ok(Said::Unseen)
+    }
+}
+
+impl Hears for Runs {
+    fn hear(&self, event: &GitHubEvent) {
+        let (Kind::WorkflowRun, false, Some(head)) =
+            (event.kind, event.going, &event.head)
+        else {
+            return;
+        };
+        if let Err(error) = self.ended_on_github(head, SystemClock.now().into()) {
+            tracing::warn!(%error, "co_watch::runqueue: a run does not hear that GitHub ended its tests");
+        }
     }
 }
 
@@ -161,27 +268,7 @@ impl Asked<'_> {
             let Some(tests) = self.tests(jobs) else {
                 return Ok(Said::Silent(run));
             };
-            let failed = match tests.conclusion {
-                None => return Ok(Said::Going(run)),
-                Some(Conclusion::Success) => false,
-                Some(Conclusion::Failure) => true,
-                Some(_) => return Ok(Said::Silent(run)),
-            };
-            let log = github.job_log(self.repo, tests.id)?;
-            let Some(results) = JobLog(&log).results(&named) else {
-                return Ok(Said::Silent(run));
-            };
-            // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
-            if failed && results.failed.is_empty() && named.whole_crates() {
-                return Ok(Said::Red {
-                    run,
-                    jobs: vec![tests.name.clone()],
-                });
-            }
-            return Ok(Said::Answered(Answer {
-                run,
-                tests: Some(results),
-            }));
+            return Said::listed(run, tests, &named, github);
         }
         if check == Some(&Conclusion::Success) {
             return Ok(Said::Answered(Answer { run, tests: None }));

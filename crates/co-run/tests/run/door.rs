@@ -92,6 +92,7 @@ impl Door {
             commit: "1".repeat(40).parse()?,
             command: ["cargo", "test"].map(str::to_owned).into(),
             shown: None,
+            hosted: false,
         };
         let machine = Machine {
             silent,
@@ -232,6 +233,7 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         commit: "1".repeat(40).parse()?,
         command: vec!["cargo".to_owned()],
         shown: None,
+        hosted: false,
     };
     let waits = folder.path().join("waits");
     let ended = nowhere.run(

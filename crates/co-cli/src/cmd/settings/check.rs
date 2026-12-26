@@ -1,7 +1,10 @@
 //! `co settings check`: all that is wrong in a checkout's settings and texts, as a list.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     fs,
     path::{
@@ -35,6 +38,7 @@ use co_core::{
     company::Settings,
     pattern,
 };
+use co_github::Mirror;
 use co_ledger::Guide;
 use co_roles::roles::Templates;
 use co_store::hooks::HookFolder;
@@ -163,6 +167,31 @@ impl Found {
             Err(why) => found.wrong.push(why.to_string()),
         }
         Ok(found)
+    }
+
+    /// Tells each file that `routing.toml` names by its whole path and the newest main of its repository, as the daemon's
+    /// `copies` hold it, does not have: renamed, split or gone, nobody is asked to review it. It is not wrong, since a file
+    /// may come later than its reviewers. A repository without a copy is told as not
+    /// looked at.
+    pub fn paths(&mut self, copies: &Path) {
+        // Settings that do not load are told as a fault.
+        let Ok(config) = Config::load(&Build::at(self.root.join("build"))) else {
+            return;
+        };
+        let (mut mains, mut told) = (BTreeMap::new(), BTreeSet::new());
+        for rule in &config.routing.paths {
+            let repo = &rule.repo;
+            let main = mains
+                .entry(repo)
+                .or_insert_with(|| Mirror::newest_files(copies, &repo.parse().ok()?));
+            told.extend(rule.globs.globs.iter().filter_map(|path| match main {
+                _ if path.contains(['*', '?', '[', '{']) => None,
+                Some(main) if main.contains(path) => None,
+                Some(_) => Some(format!("build/routing.toml: {path} is no file on the main of {repo}, so nobody is asked to review it")),
+                None => Some(format!("build/routing.toml: the paths of {repo} are not looked at: the daemon has no copy of it")),
+            }));
+        }
+        self.told.extend(told);
     }
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
@@ -662,6 +691,7 @@ impl fmt::Display for Found {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // A reader's error may have several lines.
         let below = |line: &String| line.trim_end().replace('\n', "\n  ");
+        writeln!(f, "Read in {}.", self.root.display())?;
         self.wrong
             .iter()
             .try_for_each(|line| writeln!(f, "- {}", below(line)))?;

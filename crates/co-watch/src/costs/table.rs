@@ -2,6 +2,7 @@
 
 use std::{
     cmp::Reverse,
+    collections::BTreeSet,
     fmt,
 };
 
@@ -47,6 +48,7 @@ impl fmt::Display for Table {
             whole,
             parts,
             commands,
+            refused,
             ..
         } = &self.stretch;
         writeln!(
@@ -67,16 +69,24 @@ impl fmt::Display for Table {
         }
         writeln!(
             f,
-            "\n{:<34} {:>8} {:>9} {:>10}",
-            "command", "runs", "middle ms", "slowest ms"
+            "\n{:<34} {:>8} {:>9} {:>10} {:>8}",
+            "command", "runs", "middle ms", "slowest ms", "refused"
         )?;
-        let mut commands: Vec<_> = commands
-            .iter()
-            .map(|(name, times)| (name, times.len(), Middle::of(times)))
+        let names: BTreeSet<&String> = commands.keys().chain(refused.keys()).collect();
+        let mut commands: Vec<_> = names
+            .into_iter()
+            .map(|name| {
+                let done = commands.get(name).map_or(&[][..], Vec::as_slice);
+                let refused = refused.get(name).map_or(0, Vec::len);
+                (name, done.len(), refused, Middle::of(done))
+            })
             .collect();
         commands.sort_by_key(|(.., times)| Reverse((times.middle, times.slowest)));
-        for (name, runs, Middle { middle, slowest }) in commands {
-            writeln!(f, "{name:<34} {runs:>8} {middle:>9} {slowest:>10}")?;
+        for (name, runs, refused, Middle { middle, slowest }) in commands {
+            writeln!(
+                f,
+                "{name:<34} {runs:>8} {middle:>9} {slowest:>10} {refused:>8}"
+            )?;
         }
         let Some(compared) = &self.compared else {
             return writeln!(

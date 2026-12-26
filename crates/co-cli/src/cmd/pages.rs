@@ -9,6 +9,7 @@ use std::{
 
 use co_core::{
     Build,
+    Found,
     Refusal,
     TaskId,
     daemon::{
@@ -176,10 +177,17 @@ impl Pages<'_> {
                 let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
                 let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
                 let answer = match &last.answer {
-                    Some(why) => format!(
-                        "- First: {}\n- Side by side: {}\n- Tests: {}\n",
-                        why.first, why.beside, why.tests
-                    ),
+                    Some(why) => {
+                        let near = why.near.iter();
+                        let near = near.map(|near| format!("- Near rows: {near}\n"));
+                        format!(
+                            "- First: {}\n- Side by side: {}\n- Tests: {}\n{}",
+                            why.first,
+                            why.beside,
+                            why.tests,
+                            near.collect::<String>()
+                        )
+                    }
                     None => {
                         "- Nobody said yet why no other split is faster.\n".to_owned()
                     }
@@ -201,6 +209,10 @@ impl Pages<'_> {
             }
         }
         for (look, found) in reminders.looked(id.as_str()).take(LOOKED_SHOWN) {
+            let found = match found {
+                Found::Works(seen) => format!("still works: {seen}"),
+                Found::Fails(finding) => format!("works no more: {finding}"),
+            };
             looks += &format!("  {} {found}\n", look.row);
         }
         if !looks.is_empty() {
