@@ -3,6 +3,8 @@
 
 #[macro_use]
 mod handed;
+
+mod apart;
 mod assign;
 pub mod design;
 mod diff;
@@ -22,6 +24,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
+mod shape;
 mod state;
 mod step;
 mod tag;
@@ -120,6 +123,7 @@ use co_store::{
 };
 use co_watch::event::ApprovedRoute;
 
+pub use apart::ApartArgs;
 pub use assign::AssignArgs;
 pub use design::DesignArgs;
 pub use diff::DiffArgs;
@@ -142,6 +146,7 @@ pub use push::{
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
+pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -210,6 +215,7 @@ handed! {
         Finish(FinishArgs),
         Leave(Box<LeaveArgs>),
         Look(LookArgs),
+        Shape(ShapeArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
         Plan(PlanArgs),
@@ -233,6 +239,7 @@ handed! {
         Helped(HelpedArgs),
         Take(SeatArgs),
         First(FirstArgs),
+        Apart(ApartArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }

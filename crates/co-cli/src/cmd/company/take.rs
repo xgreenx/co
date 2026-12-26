@@ -205,6 +205,9 @@ impl Command for TakeArgs {
                 out.print(format_args!("The time for this is not known: {why}\n"))?
             }
         }
+        for row in [row].into_iter().chain(&took.joined) {
+            out.print(co.asks_words(task, row)?)?;
+        }
         if let Some(with) = took.with() {
             out.print(format_args!(
                 "With it you took {with}: one branch, one pull request, one commit for each row.\n"

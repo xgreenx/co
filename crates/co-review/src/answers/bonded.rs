@@ -1,0 +1,324 @@
+//! The other side of each bond of a change: a row of another repository with which its row does one thing. Its author
+//! says what of it they compared, and at which commit.
+
+use std::fmt;
+
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Sha,
+    ShortSha as _,
+    TaskId,
+};
+use co_github::GitHub;
+use co_store::{
+    store::ReadStore,
+    task::Tasks as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use super::{
+    AnswerLog,
+    AskedHead,
+    AskedHere,
+    AskedLine,
+    AskedPlace,
+    AskedPoint,
+    Question,
+    RowBody,
+    SetName,
+};
+use crate::{
+    bonds::Bond,
+    company::{
+        Company,
+        CompanyError,
+    },
+    outside::{
+        CallId,
+        CallKind,
+        QuestionName,
+    },
+};
+
+/// The other side of a bond, as an author is asked about it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct AskedBond {
+    /// The other row and its request, by which a later head knows it. An earlier version reads these fields as a line's.
+    #[serde(flatten)]
+    known: AskedLine,
+    /// What both hold to.
+    shares: String,
+    /// The newest commit of the request: its open head, or what its merge made. None while the row has no request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    commit: Option<Sha>,
+    /// Whether that request merged.
+    #[serde(default)]
+    merged: bool,
+}
+
+/// The request of a bond's other row, at its newest commit.
+struct Request<'r> {
+    link: &'r PullRequestRef,
+    commit: Sha,
+    merged: bool,
+}
+
+/// How the other sides are read for a head's questions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sides {
+    /// Each at its newest commit.
+    Newest,
+    /// One that was put before at the commit it was put with, which is what its author saw.
+    AsPut,
+    /// Not at all: nobody who reads the questions here is asked about them.
+    Unread,
+}
+
+impl AskedBond {
+    fn of(bond: &Bond, request: Option<Request<'_>>) -> AskedBond {
+        AskedBond {
+            known: AskedLine {
+                id: CallId {
+                    file: bond.with.to_string(),
+                    text: request
+                        .as_ref()
+                        .map(|request| request.link.to_string())
+                        .unwrap_or_default(),
+                    nth: 1,
+                },
+                of: CallKind::fixed("bond"),
+                line: 0,
+                says: None,
+            },
+            shares: bond.what.clone(),
+            merged: request.as_ref().is_some_and(|request| request.merged),
+            commit: request.map(|request| request.commit),
+        }
+    }
+
+    /// What it is known by at a later head.
+    pub(crate) fn id(&self) -> &CallId {
+        &self.known.id
+    }
+
+    /// The commit it stands at.
+    pub(crate) fn commit(&self) -> Option<&Sha> {
+        self.commit.as_ref()
+    }
+}
+
+impl fmt::Display for AskedBond {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let CallId { file, text, .. } = &self.known.id;
+        write!(f, "{file} shares {}: ", self.shares)?;
+        match &self.commit {
+            Some(commit) if self.merged => {
+                write!(f, "{text}, merged as {}", commit.short_sha())
+            }
+            Some(commit) => write!(f, "{text} at {}", commit.short_sha()),
+            None => f.write_str("it has no request yet, so its row tells"),
+        }
+    }
+}
+
+/// An answer about a bond whose other side has moved since.
+#[derive(Clone, Debug)]
+pub(crate) struct Moved {
+    /// The number of its place.
+    pub(crate) place: usize,
+    pub(crate) question: QuestionName,
+    /// The other side as it stands now.
+    bond: AskedBond,
+    /// The commit it was compared at.
+    compared: Sha,
+}
+
+impl fmt::Display for Moved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}. {}. You compared it at {}, which is no longer its newest commit",
+            self.place,
+            self.bond,
+            self.compared.short_sha()
+        )
+    }
+}
+
+impl AskedHere {
+    /// What a head is asked once `sides`, the other sides of its bonds as they are now, stand among its places: `asked`,
+    /// else `here`, what it was asked before. Each keeps its number. None where nothing is new.
+    pub(crate) fn bonded(
+        asked: Option<AskedHere>,
+        here: Option<&AskedHere>,
+        sides: Vec<AskedPoint>,
+        read: Sides,
+    ) -> Option<AskedHere> {
+        if read == Sides::Unread {
+            return asked;
+        }
+        let is_new = asked.is_some();
+        // The answers that ended at this head ended with its first line; one given since stands.
+        let before = asked.or_else(|| {
+            here.map(|here| AskedHere {
+                lost: Vec::new(),
+                ..here.clone()
+            })
+        })?;
+        let mut sides = sides;
+        let mut points = Vec::new();
+        for point in &before.points {
+            if point.set != SetName::bonds() {
+                points.push(point.clone());
+                continue;
+            }
+            let same = |side: &AskedPoint| side.place.id() == point.place.id();
+            // A side that is gone, as a dropped row is, is asked about no more.
+            if let Some(at) = sides.iter().position(same) {
+                let newest = sides.remove(at);
+                points.push(match read {
+                    Sides::Newest => newest,
+                    Sides::AsPut | Sides::Unread => point.clone(),
+                });
+            }
+        }
+        points.extend(sides);
+        (is_new || points != before.points).then_some(AskedHere { points, ..before })
+    }
+
+    /// Its places that are other sides of bonds.
+    pub(crate) fn bonds(&self) -> impl Iterator<Item = &AskedPoint> {
+        self.points
+            .iter()
+            .filter(|point| point.set == SetName::bonds())
+    }
+}
+
+impl AskedHead {
+    /// The commit at which `question` puts the other side of a bond.
+    pub(crate) fn side_of(&self, question: &Question) -> Option<&Sha> {
+        self.points.iter().find_map(|(place, asked)| match place {
+            AskedPlace::Bond(bond) if asked.iter().any(|(one, _)| one == question) => {
+                bond.commit()
+            }
+            _ => None,
+        })
+    }
+}
+
+impl AnswerLog {
+    /// The newest answer about each bond in `asked` whose other side stands at another commit than it was compared at.
+    pub(crate) fn moved(&self, asked: &AskedHere) -> Vec<Moved> {
+        let answers = self.0.iter().rev().filter_map(|row| match &row.body {
+            RowBody::Answered { answers } => Some(answers.iter().rev()),
+            _ => None,
+        });
+        let answers: Vec<_> = answers.flatten().collect();
+        let mut moved = Vec::new();
+        for (place, point) in (1..).zip(&asked.points) {
+            let AskedPlace::Bond(bond) = &point.place else {
+                continue;
+            };
+            for name in &point.questions {
+                let question = point.question(name);
+                let newest = answers.iter().find(|answer| answer.to == question);
+                let compared = newest.and_then(|answer| answer.compared.as_ref());
+                if let Some(compared) = compared.filter(|at| Some(*at) != bond.commit()) {
+                    moved.push(Moved {
+                        place,
+                        question: name.clone(),
+                        bond: bond.clone(),
+                        compared: compared.clone(),
+                    });
+                }
+            }
+        }
+        moved
+    }
+}
+
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The other sides of the bonds of the rows that `pr` is for, each with `question`: a place for each request of the
+    /// other row that is open or merged, or the row alone where it has none. A row that no plan has any more is none of
+    /// them, and one of another task whose texts stay with its members is not told of.
+    pub(crate) fn sides_of(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        question: &QuestionName,
+    ) -> Result<Vec<AskedPoint>, CompanyError> {
+        let tasks = self.store.as_ref().tasks()?.tasks;
+        let closed = self.build.closed_tasks()?;
+        let mut bonds: Vec<Bond> = Vec::new();
+        for task in tasks.iter().filter(|task| !task.rows_of(pr).is_empty()) {
+            let Ok(id) = task.id.parse::<TaskId>() else {
+                continue;
+            };
+            let of_task = self.bonds_of(&id)?;
+            for bond in task.rows_of(pr).iter().flat_map(|row| of_task.of(row)) {
+                let other = &bond.with.task;
+                let is_told = *other == id || closed.named(other.as_str()).is_none();
+                if !bond.gone && is_told && !bonds.contains(bond) {
+                    bonds.push(bond.clone());
+                }
+            }
+        }
+        let requests = |bond: &Bond| -> Vec<PullRequestRef> {
+            let other = tasks.iter().find(|task| task.id == bond.with.task.as_str());
+            let named = other.map_or(&[][..], |task| task.prs_of(&bond.with.row));
+            named.iter().filter(|one| *one != pr).cloned().collect()
+        };
+        let sides: Vec<(&Bond, Vec<PullRequestRef>)> =
+            bonds.iter().map(|bond| (bond, requests(bond))).collect();
+        let named: Vec<PullRequestRef> = sides
+            .iter()
+            .flat_map(|(_, requests)| requests)
+            .cloned()
+            .collect();
+        let stand = match named.is_empty() {
+            true => Default::default(),
+            false => github.settlements(&named)?.whole()?,
+        };
+        let mut points: Vec<AskedPoint> = Vec::new();
+        for (bond, requests) in &sides {
+            let live = requests.iter().filter_map(|link| {
+                let stands = stand
+                    .get(link)
+                    .filter(|stands| stands.state != PrState::Closed)?;
+                let made = stands.commit.as_ref().unwrap_or(&stands.head);
+                Some(Request {
+                    link,
+                    commit: made.clone(),
+                    merged: stands.state == PrState::Merged,
+                })
+            });
+            let mut places: Vec<AskedBond> = live
+                .map(|request| AskedBond::of(bond, Some(request)))
+                .collect();
+            if places.is_empty() {
+                places.push(AskedBond::of(bond, None));
+            }
+            for mut place in places {
+                // Two rows may share two things.
+                let same = |point: &&AskedPoint| match &point.place {
+                    AskedPlace::Bond(before) => {
+                        let (before, id) = (before.id(), place.id());
+                        before.file == id.file && before.text == id.text
+                    }
+                    _ => false,
+                };
+                place.known.id.nth += points.iter().filter(same).count();
+                points.push(AskedPoint {
+                    set: SetName::bonds(),
+                    place: AskedPlace::Bond(place),
+                    questions: vec![question.clone()],
+                });
+            }
+        }
+        Ok(points)
+    }
+}

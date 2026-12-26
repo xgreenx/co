@@ -67,7 +67,8 @@ impl CommandRunner for Quiet {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let program = command.argv()[0].clone();
         let stdout = match program.as_str() {
-            "lsof" => "p1\ncinit\nn/\n",
+            // By its place on macOS.
+            lsof if lsof.ends_with("lsof") => "p1\ncinit\nn/\n",
             "docker" => "",
             _ => return AnySystem.run(command),
         };

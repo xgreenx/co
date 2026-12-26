@@ -49,6 +49,7 @@ use crate::{
 };
 use clap::Subcommand;
 use co_core::{
+    ARCHITECT,
     Build,
     CLAUDE_CHILD,
     CompanySession,
@@ -71,7 +72,10 @@ use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::Checkout;
 use co_store::{
-    roster::Session,
+    roster::{
+        Roster,
+        Session,
+    },
     store::Store,
 };
 use std::{
@@ -161,7 +165,11 @@ impl Command for MsgArgs {
                     folder: Checkout::on_disk("."),
                     company: Checkout::on_disk(company.build().checkout()),
                 };
-                msg.run(&mut Mail {
+                let to = match &msg {
+                    Msg::Send(send) if send.asks_anew() => Some(send.to.clone()),
+                    _ => None,
+                };
+                let code = msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
@@ -172,7 +180,17 @@ impl Command for MsgArgs {
                     session: &desk.session,
                     filtered: company.reads() != Reads::Out,
                     out: &mut *ctx.out,
-                })
+                })?;
+                if let Some(to) = to {
+                    // The message is sent, whatever the store says.
+                    match company.shape_beside(&to) {
+                        Ok(said) => ctx.out.print(said)?,
+                        Err(error) => {
+                            tracing::warn!(%error, "co msg send: whether a row's shape was meant is not known");
+                        }
+                    }
+                }
+                Ok(code)
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
@@ -180,6 +198,16 @@ impl Command for MsgArgs {
 }
 
 impl Company<'_> {
+    /// What the caller reads after it asked `to` something; empty where that is no architect.
+    fn shape_beside(&self, to: &str) -> Result<String, Refusal> {
+        let staff = Roster::of(&**self.reader()?)?;
+        let member = staff.member(to).or_else(|| staff.by_session(to));
+        match to == ARCHITECT || member.is_some_and(|member| member.role == ARCHITECT) {
+            true => Ok(self.reviewing()?.asks_beside()?),
+            false => Ok(String::new()),
+        }
+    }
+
     /// What the session that ran the command reads whole of what it prints.
     pub(crate) fn reads(&self) -> Reads {
         match self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) {

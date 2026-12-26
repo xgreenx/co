@@ -64,7 +64,10 @@ use co_store::{
     order::Subtask,
     roster::Roster,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Named as _,
+        Tasks as _,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -92,6 +95,7 @@ use crate::{
         Tested,
     },
     placeline::{
+        Apart,
         Finished,
         First,
         PlaceLine,
@@ -202,6 +206,9 @@ pub struct CrowdAsk {
     /// Its branch; none where the caller stands on none, or an older co asks.
     #[serde(default)]
     pub tip: Option<Tip>,
+    /// Whether a draft is to be opened, which takes no place.
+    #[serde(default)]
+    pub draft: bool,
 }
 
 /// `pr.through`: what a join into an open request starts anew, where that merges within minutes without it; else none.
@@ -224,14 +231,23 @@ impl Route for FirstRoute {
     type Answer = usize;
 }
 
-/// Which change goes first.
+/// `pr.apart`: a team lead has the finished change on a branch go in by itself, not in one request with others in line.
+pub struct ApartRoute;
+
+impl Route for ApartRoute {
+    const NAME: &'static str = "pr.apart";
+    type Ask = PutFirst;
+    type Answer = ();
+}
+
+/// Which change a team lead speaks of.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutFirst {
     /// Its branch.
     pub branch: String,
     /// Its repository; none where one line alone holds the branch.
     pub repo: Option<Repo>,
-    /// Why, for those it goes past.
+    /// Why, for the others in line.
     pub because: String,
 }
 
@@ -500,6 +516,42 @@ impl<G: GitHub> Crowd<G> {
         let open = self.changes(&ask.repo, now)?;
         self.let_go(&ask.repo, &open)?;
         let own = open.iter().find(|one| Some(&one.pr) == ask.own.as_ref());
+        let change = own.map_or(
+            Change {
+                own: None,
+                files: &ask.files,
+                text: &ask.text,
+            },
+            OpenPull::change,
+        );
+        if let Some(tip) = &ask.tip {
+            let mends = || {
+                let named = change.mends()?;
+                self.stopped_by(&ask.repo, named)
+            };
+            if let Some(opener) = self.line.taken_in_by(&ask.repo, &tip.branch)
+                && mends().is_none()
+            {
+                let how = match &opener.own {
+                    Some(own) => {
+                        format!("run `co pr join {own}` from the folder of your branch")
+                    }
+                    None => format!(
+                        "{} opens it as a draft, and you hear its link",
+                        opener.name
+                    ),
+                };
+                return Ok(Some(format!(
+                    "Refused: `{}` goes into one request with `{}`, {}'s, which gets the place: {how}. A team lead alone has \
+                     it go in by itself: `co pr apart {} --because \"<why>\"`",
+                    tip.branch, opener.tip.branch, opener.name, tip.branch
+                )));
+            }
+            // The others in line put their commits into it.
+            if ask.draft && self.line.takes_others_in(&ask.repo, &tip.branch) {
+                return Ok(None);
+            }
+        }
         // GitHub is asked for the checks only where the ask is refused: a place that is free needs none.
         let free = self.staff.read(|index, roster| {
             let look = Look::of((index, roster), &self.board, &open, now);
@@ -509,14 +561,6 @@ impl<G: GitHub> Crowd<G> {
             true => BTreeMap::new(),
             false => self.tested(&open, now),
         };
-        let change = own.map_or(
-            Change {
-                own: None,
-                files: &ask.files,
-                text: &ask.text,
-            },
-            OpenPull::change,
-        );
         let refused = self.staff.read(|index, roster| {
             let look =
                 Look::of((index, roster), &self.board, &open, now).with_tested(tested);
@@ -570,6 +614,8 @@ impl<G: GitHub> Crowd<G> {
                  one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
                  not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
                  a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \
+                 \"<why>\"`. \
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
@@ -595,6 +641,11 @@ impl<G: GitHub> Crowd<G> {
             room: false,
             works: None,
             first: None,
+            files: change.files.to_vec(),
+            alone: change.alone(),
+            took: change.joined(),
+            together: None,
+            apart: None,
         };
         Ok(match refused {
             None => {
@@ -748,6 +799,69 @@ impl<G: GitHub> Crowd<G> {
         plan.map_or_else(|_| Vec::new(), |plan| plan.open_rows())
     }
 
+    /// Whether one of two changes waits for the other, as the plans of their rows say; those that do not read count as such.
+    fn in_order(&self, index: &Index, one: &Finished, other: &Finished) -> bool {
+        // A request that took others in is for several rows.
+        let rows = |change: &Finished| {
+            let named = change.own.iter().flat_map(|own| {
+                let rows = index.open().rows_for(own);
+                rows.flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)))
+            });
+            let named: Vec<(String, String)> = named
+                .map(|(task, row)| (task.id.clone(), row.clone()))
+                .collect();
+            if !named.is_empty() {
+                return named;
+            }
+            let row = change.row.iter();
+            row.map(|row| (row.task.to_string(), row.row.clone()))
+                .collect()
+        };
+        let (one, other) = (rows(one), rows(other));
+        let waits = |rows: &[(String, String)], others: &[(String, String)]| {
+            rows.iter()
+                .any(|(task, row)| self.waits_for(task, row, others))
+        };
+        waits(&one, &other) || waits(&other, &one)
+    }
+
+    /// Whether the `row` of `task` waits for one of `others`, each a task with its row.
+    fn waits_for(&self, task: &str, row: &str, others: &[(String, String)]) -> bool {
+        let plan = self.store.plan(task).inspect_err(|error| {
+            tracing::warn!(%error, "crowded: whether a finished change waits for another did not read");
+        });
+        let Ok(plan) = plan else { return true };
+        let rows = plan.open_rows();
+        let needs = rows
+            .iter()
+            .filter(|one| one.id() == row)
+            .flat_map(|one| &one.needs);
+        let mut needs = needs.filter_map(|need| need.row(task));
+        needs.any(|(task, row)| {
+            others.iter().any(|other| other.0 == task && other.1 == row)
+        })
+    }
+
+    /// The team lead who asks, by name, with the reason `because` as it may be kept.
+    fn lead_says(
+        &self,
+        asking: &Asking,
+        because: &str,
+    ) -> Result<(String, String), Refusal> {
+        let reach = self.staff.reach()?;
+        if !reach
+            .directory
+            .held_by(asking.member.as_str())
+            .any(|role| role == TEAM_LEAD)
+        {
+            return Err(Refusal::new(format!(
+                "how a change goes in line is a {}'s word",
+                called(TEAM_LEAD)
+            )));
+        }
+        Ok((asking.name.to_string(), self.secrets.reason(because)?))
+    }
+
     /// Takes out of the line what needs no place of `repo` any more, by its `open` requests and the cancelled rows.
     fn let_go(&self, repo: &Repo, open: &[OpenPull]) -> Result<(), PassError> {
         Ok(self.staff.read(|index, _| {
@@ -786,7 +900,9 @@ impl<G: GitHub> Crowd<G> {
                     done: &look.done,
                     now,
                 };
-                self.line.call(&places, &open)
+                let in_order =
+                    |one: &Finished, other: &Finished| self.in_order(index, one, other);
+                self.line.call(&places, &open, in_order)
             })?);
         }
         Ok(tells)
@@ -807,24 +923,23 @@ impl<G: GitHub + Send + Sync + 'static> Answer<ThroughRoute> for Arc<Crowd<G>> {
 
 impl<G: GitHub + Send + Sync + 'static> Answer<FirstRoute> for Arc<Crowd<G>> {
     fn answer(&self, asking: &Asking, ask: PutFirst) -> Result<usize, Refusal> {
-        let reach = self.staff.reach()?;
-        if !reach
-            .directory
-            .held_by(asking.member.as_str())
-            .any(|role| role == TEAM_LEAD)
-        {
-            return Err(Refusal::new(format!(
-                "which change goes first in line is a {}'s word",
-                called(TEAM_LEAD)
-            )));
-        }
+        let (by, because) = self.lead_says(asking, &ask.because)?;
         let first = First {
-            by: asking.name.to_string(),
-            because: self.secrets.reason(&ask.because)?,
+            by,
+            because,
             told: false,
         };
         let put = self.line.put_first(&ask.branch, ask.repo.as_ref(), first);
         put.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
+    }
+}
+
+impl<G: GitHub + Send + Sync + 'static> Answer<ApartRoute> for Arc<Crowd<G>> {
+    fn answer(&self, asking: &Asking, ask: PutFirst) -> Result<(), Refusal> {
+        let (by, because) = self.lead_says(asking, &ask.because)?;
+        let apart = Apart { by, because };
+        let set = self.line.set_apart(&ask.branch, ask.repo.as_ref(), apart);
+        set.map_err(|why| Refusal::new(format!("the branch {}: {why}", ask.branch)))
     }
 }
 

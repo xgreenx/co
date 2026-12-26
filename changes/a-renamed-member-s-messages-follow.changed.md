@@ -1,0 +1,1 @@
+- **The stream sends the messages of a renamed member again,** under the new name, at once.

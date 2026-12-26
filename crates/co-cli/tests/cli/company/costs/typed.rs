@@ -302,6 +302,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
     asks("developer", "pr first oven --because main", &["pr.first"]),
+    asks("developer", "pr apart oven --because main", &["pr.apart"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
     asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(
@@ -434,6 +435,9 @@ pub(super) const UNMEASURED: &[&str] = &[
     "settings check",
     "settings lay",
     "settings web",
+    "shape ask",
+    "shape not",
+    "shape taken",
     "slack drop",
     "slack forget",
     "slack key",
