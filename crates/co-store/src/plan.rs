@@ -97,6 +97,10 @@ static RULE: LazyLock<Regex> = pattern!(r"^\s*\|[\s:|]*-[\s:|-]*\|\s*$");
 /// A fenced code block's opening or closing line: its run of three or more backticks or tildes, which a closing line
 /// matches in character and at least in length.
 static FENCE: LazyLock<Regex> = pattern!(r"^\s{0,3}(`{3,}|~{3,})");
+/// A row's name behind the words that say that its own row waits for it: `once Core has merged`.
+static BEHIND: LazyLock<Regex> = pattern!(
+    r"\b(?i:once|after|waits\s+for|wait\s+for)\s+(?:(?:the\s+)?row\s+)?`?(?P<row>[A-Z][\w-]*)"
+);
 /// A markdown link with its text, or a bare URL: it points at a repository without saying the row works in it.
 static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|<?https?://[^\s>]+>?");
 /// A path or glob in a files cell, `build/co/task.py` or `docs/*.md`, or a file name with its extension.
@@ -252,6 +256,16 @@ impl Row {
         self.needs.iter().any(
             |need| matches!(&need.what, What::Row { task: None, id } if id == other.id()),
         )
+    }
+
+    /// Whether its text says that it comes after `other`: `once Core has merged`.
+    fn says_after(&self, other: &Row) -> bool {
+        let mut named = BEHIND.captures_iter(&self.label);
+        named.any(|found| {
+            found
+                .name("row")
+                .is_some_and(|row| Row::id_of(row.as_str()) == other.id())
+        })
     }
 
     /// Whether its name, with or without its id, starts with `release` or `report`.
@@ -1003,6 +1017,23 @@ impl Plan {
     /// rows' ids; without a release or a report, which has nothing to start with before the others end. A row is
     /// matched as [`Plan::new_to`] matches one.
     pub fn waiting_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
+        self.opened_behind(before, Row::waits_for)
+    }
+
+    /// The same rows, each with the other open rows here that its text says it comes after and its `after` cell leaves out.
+    pub fn said_to_wait_since(&self, before: &Plan) -> Vec<(Row, BTreeSet<String>)> {
+        self.opened_behind(before, |row, other| {
+            row.id() != other.id() && row.says_after(other) && !row.waits_for(other)
+        })
+    }
+
+    /// The open rows here that `before` did not hold open, each with the open rows here that it is `behind`; none that is
+    /// behind no row.
+    fn opened_behind(
+        &self,
+        before: &Plan,
+        behind: impl Fn(&Row, &Row) -> bool,
+    ) -> Vec<(Row, BTreeSet<String>)> {
         let (old, rows) = (before.open_rows(), self.open_rows());
         let key = Key::of(before, self);
         let held: BTreeSet<&str> = old.iter().map(|row| key.row(row)).collect();
@@ -1011,7 +1042,7 @@ impl Plan {
             .filter(|row| !held.contains(key.row(row)) && !row.comes_last());
         opened
             .map(|row| {
-                let first = rows.iter().filter(|other| row.waits_for(other));
+                let first = rows.iter().filter(|other| behind(row, other));
                 (
                     row.clone(),
                     first

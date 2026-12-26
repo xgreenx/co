@@ -93,7 +93,8 @@ use crate::github::{
 pub const FRESH: Duration = Duration::from_secs(60);
 /// The compares of commit pairs a [`Known`] keeps: they never change, and each pass asks for the same few.
 pub const KEPT_COMPARES: NonZeroUsize = NonZeroUsize::new(256).expect("not zero");
-/// How many bytes of patches those hold at most: past it the ones asked for longest ago go.
+/// How many bytes of patches those hold at most where nobody says otherwise ([`Known::holding`]): past it the ones asked for
+/// longest ago go.
 pub const KEPT_PATCHES: usize = 32 << 20;
 
 /// Each merge of a base commit already judged, by repository, base branch and merge commit: the earlier head it
@@ -146,6 +147,19 @@ impl Known {
             compares: Arc::new(Mutex::new(Compares::default())),
             by: None,
             merges: false,
+        }
+    }
+
+    /// The same with compares that hold up to `patches` bytes of patches: whoever asks for the same pairs again and again
+    /// needs room for all of them, or each look reads every pair anew.
+    pub fn holding(self, patches: usize) -> Self {
+        let compares = Compares {
+            most: patches,
+            ..Compares::default()
+        };
+        Self {
+            compares: Arc::new(Mutex::new(compares)),
+            ..self
         }
     }
 
@@ -438,6 +452,8 @@ struct Compares {
     kept: LruCache<(Repo, Sha, Sha), Compared>,
     /// How many bytes their patches hold.
     patches: usize,
+    /// How many they may.
+    most: usize,
 }
 
 impl Default for Compares {
@@ -445,6 +461,7 @@ impl Default for Compares {
         Compares {
             kept: LruCache::new(KEPT_COMPARES),
             patches: 0,
+            most: KEPT_PATCHES,
         }
     }
 }
@@ -459,13 +476,13 @@ impl Compares {
             .sum()
     }
 
-    /// Keeps `compared` for `pair`, and lets go of what goes past [`KEPT_COMPARES`] or [`KEPT_PATCHES`].
+    /// Keeps `compared` for `pair`, and lets go of what goes past [`KEPT_COMPARES`] or the most bytes.
     fn put(&mut self, pair: (Repo, Sha, Sha), compared: Compared) {
         self.patches += Compares::weight(&compared);
         if let Some((_, left)) = self.kept.push(pair, compared) {
             self.patches -= Compares::weight(&left);
         }
-        while self.patches > KEPT_PATCHES
+        while self.patches > self.most
             && let Some((_, left)) = self.kept.pop_lru()
         {
             self.patches -= Compares::weight(&left);

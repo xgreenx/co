@@ -47,16 +47,14 @@ use co_ledger::{
 use co_store::{
     Plan,
     log::LogRow as _,
+    stamp::UtcDay as _,
     store::{
         CURRENT,
         ReadStore,
     },
     task::Tasks as _,
 };
-use jiff::{
-    Timestamp,
-    tz::TimeZone,
-};
+use jiff::Timestamp;
 use serde::{
     Deserialize,
     Serialize,
@@ -286,7 +284,7 @@ impl StoreDecisions {
     /// `now`, with the plans `look` read.
     fn moment(&self, look: &Look, now: Timestamp) -> Moment<'_, ReadStore> {
         look.plans.iter().fold(
-            Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
+            Moment::at(&*self.store, now.utc_day()),
             |moment, (task, plan)| moment.open(task, Arc::clone(plan)),
         )
     }

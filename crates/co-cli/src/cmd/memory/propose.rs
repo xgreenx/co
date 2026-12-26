@@ -19,7 +19,6 @@ use std::{
 };
 
 use co_core::{
-    Approvals,
     At,
     NoteId,
     Refusal,
@@ -42,6 +41,7 @@ use co_ledger::{
         Source,
         State,
         Without,
+        refuse_secret,
     },
 };
 use co_memory::search::Bm25;
@@ -51,8 +51,10 @@ use co_session::{
     session::SessionId,
     transcript::Transcript,
 };
-use co_store::store::Store;
-use co_usage::stamp::UtcDay as _;
+use co_store::{
+    stamp::UtcDay as _,
+    store::Store,
+};
 use jiff::Timestamp;
 
 pub use answers::{
@@ -442,7 +444,8 @@ impl Proposal<'_> {
     /// What the member reads: the questions, the places its event would have come at, or the note's id once it waits
     /// for its reader. A refusal names every line that is wrong.
     pub fn run(self, desk: &Desk<'_>, checks: &Checks<'_>) -> Result<String, Refusal> {
-        Checks::clean(self.body, desk.screen.approvals)?;
+        // Before anything of it is kept, in a log too.
+        refuse_secret([self.body], desk.screen.approvals)?;
         let answers = Answers::from(self.body);
         if answers.only_the_note() {
             answers
@@ -518,16 +521,6 @@ impl Desk<'_> {
 }
 
 impl Checks<'_> {
-    /// Whether `body` holds a credential of `approvals`: asked before anything of it is kept, in a log too.
-    pub fn clean(body: &str, approvals: &Approvals) -> Result<(), Refusal> {
-        match approvals.note_secret(body) {
-            Some(leak) => Err(Refusal::new(format!(
-                "the note holds a credential ({leak}): say where it is kept, never the value"
-            ))),
-            None => Ok(()),
-        }
-    }
-
     /// The form `answers` give and the event that brings it, once every line they name stands where they say; else
     /// everything wrong with them.
     pub fn form(&self, answers: &Answers) -> Result<(Event, Form), Back> {

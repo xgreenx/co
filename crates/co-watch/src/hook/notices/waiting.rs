@@ -17,7 +17,6 @@ use serde::{
 };
 use std::{
     collections::VecDeque,
-    fs,
     path::PathBuf,
     sync::{
         Condvar,
@@ -145,12 +144,8 @@ impl Untaken {
 impl Waiting {
     /// With the news the last daemon left in the file at `untold`. A file that does not read is set aside.
     pub(crate) fn of(untold: PathBuf) -> Waiting {
-        let opened = StateFile::<Vec<Item>>::open(untold.clone()).or_else(|error| {
+        let opened = StateFile::<Vec<Item>>::open_or_set_aside(untold, |error| {
             tracing::error!(%error, "co watch.github: the news left at the last end does not read");
-            if let Err(error) = fs::rename(&untold, untold.with_extension("unread")) {
-                tracing::error!(%error, "co watch.github: the file that does not read stands where it was");
-            }
-            StateFile::open(untold)
         });
         let file = opened
             .inspect_err(|error| tracing::error!(%error, "co watch.github: no news is kept over a restart"))

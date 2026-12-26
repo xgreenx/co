@@ -74,7 +74,10 @@ use co_messages::{
         SentTo,
     },
     messages::record::MergeLine,
-    queue::Item,
+    queue::{
+        Item,
+        OpenRoute,
+    },
 };
 use co_review::{
     merge::{
@@ -107,6 +110,7 @@ use co_watch::{
     crowded::{
         CrowdAsk,
         CrowdRoute,
+        ThroughRoute,
     },
     lints::{
         LintAsk,
@@ -455,6 +459,61 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
         case.sent.lock().expect("the messages").is_empty(),
         "a first link replaces nobody"
     );
+}
+
+/// Breaks: drop the words of the first link, or of a later one; let a later one's row stand in place of the request's rows;
+/// or take how to look without what that has to show.
+#[test]
+fn a_link_takes_how_to_see_each_row_live() {
+    let case = Case::new();
+    let plan = "| task | owner | state |\n|---|---|---|\n| Lock: one key | dry-developer | open |\n\
+                | Door: it is red | dry-developer | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan)
+        .expect("the plan");
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+    let link = |words: &[&str]| {
+        let mut call = vec!["pr", "link", &case.task, NEW];
+        call.extend(words);
+        case.co("developer", &call, &checkout.path())
+    };
+    let looks = || {
+        let looks = case.task().looks.into_values();
+        looks
+            .map(|look| (look.row, look.how, look.shows))
+            .collect::<Vec<_>>()
+    };
+    let said = |row: &str, how: &str, shows: &str| {
+        (row.to_owned(), how.to_owned(), shows.to_owned())
+    };
+
+    assert_eq!(link(&["--look", "co costs"]).code, Some(2));
+    let words = ["--row", "Lock", "--look", "co costs", "--shows", "a line"];
+    let first = link(&words);
+    assert_eq!(first.code, Some(0), "{}", first.err);
+    assert_eq!(looks(), [said("Lock", "co costs", "a line")]);
+
+    let both = link(&["--row", "Lock", "--row", "Door"]);
+    assert_eq!(both.code, Some(0), "{}", both.err);
+    let words = [
+        "--row",
+        "Door",
+        "--look",
+        "the door",
+        "--shows",
+        "it is red",
+    ];
+    let later = link(&words);
+    assert_eq!(later.code, Some(0), "{}", later.err);
+    let of_both = [
+        said("Door", "the door", "it is red"),
+        said("Lock", "co costs", "a line"),
+    ];
+    assert_eq!(looks(), of_both);
+    let mut rows = case.task().rows_of(&pull(NEW)).to_vec();
+    rows.sort();
+    assert_eq!(rows, ["Door", "Lock"]);
 }
 
 /// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
@@ -1519,6 +1578,47 @@ fn a_join_names_no_commit_that_the_base_brought() {
         fs::read_to_string(joining.case.tools.path().join("body")).expect("the text");
     let line = format!("**Joined**\n\n- c.txt, from the branch `{BRANCH}`\n");
     assert!(body.ends_with(&line), "{body}");
+}
+
+/// Breaks: push to a request that merges within minutes; leave out what starts anew; refuse with `--anew` too; or refuse
+/// a join whose commits stand there already, which starts nothing.
+#[test]
+fn a_join_into_a_request_that_merges_within_minutes_asks_once_more() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt")];
+    let mut joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.plans();
+    joining.links_for_a_row(URL);
+    joining.case.home = short_home();
+    let stand_in = StandIn {
+        home: joining.case.home.path(),
+        tasks: joining.case.folder.root(),
+    };
+    stand_in.serve(|asked: Request<Box<RawValue>>| match asked.route.as_str() {
+        OpenRoute::NAME => Answer::of(&Vec::<Item>::new()),
+        ThroughRoute::NAME => {
+            assert_eq!(asked.ask.get(), format!("\"{URL}\""));
+            Answer::of(&Some("its reviews (1 given)"))
+        }
+        other => Answer::refused(other),
+    });
+    let before = joining.theirs();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(1), "{}", ran.out);
+    assert!(
+        ran.err.contains("starts its reviews (1 given) anew")
+            && ran.err.contains("--anew"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(joining.theirs(), before);
+    let ran = joining.joins_with(&["--row", "Bread", "--anew"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let after = joining.theirs();
+    assert_ne!(after, before);
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.starts_with("nothing new put onto"), "{}", ran.out);
+    assert_eq!(joining.theirs(), after);
 }
 
 /// Breaks: refuse a large one; push nothing; leave out the piece in the text; tell the author nothing; leave the row behind;
