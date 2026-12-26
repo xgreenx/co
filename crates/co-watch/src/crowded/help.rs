@@ -1,17 +1,14 @@
 //! What an open request needs to come to its merge, and the command by which another member helps it there.
 
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     fmt,
     slice,
 };
 
-use co_core::{
-    Decision,
-    PullRequestRef,
-    Subject,
-};
+use co_core::PullRequestRef;
 use co_github::{
+    NoCarry,
     OpenPull,
     github::{
         pull_request::Checks,
@@ -136,30 +133,21 @@ impl<'l> Need<'l> {
         }
     }
 
-    /// Who asks for changes at the newest commit of `one`, by name: each by their last verdict in a position.
+    /// Who asks for changes at the newest commit of `one`, by name.
     fn asked(look: &Look<'l>, one: &OpenPull) -> Vec<&'l str> {
         let Some(head) = one.commits.last() else {
             return Vec::new();
         };
-        let mut last = BTreeMap::new();
+        let mut asked = BTreeSet::new();
         for task in look.index.open() {
-            let given = task.verdicts().filter(|given| {
-                given.body.subject == Subject::PullRequest(one.pr.clone())
-                    && given.body.sha.as_ref() == Some(head)
-            });
-            for given in given {
-                let member = task.member_id(given.session);
-                let name = task.names.get(member).map_or(member, String::as_str);
-                last.insert((name, &given.body.role), given.body.decision);
-            }
+            let Ok(objectors) =
+                task.turns(&mut NoCarry)
+                    .objectors(&one.pr, Some(head), None);
+            asked.extend(objectors.into_iter().map(|(member, _)| {
+                task.names.get(member).map_or(member, String::as_str)
+            }));
         }
-        let mut asked: Vec<&str> = last
-            .into_iter()
-            .filter(|(_, decision)| *decision == Decision::Changes)
-            .map(|((name, _), _)| name)
-            .collect();
-        asked.dedup();
-        asked
+        asked.into_iter().collect()
     }
 }
 

@@ -518,11 +518,11 @@ fn a_change_waits_in_line_only_with_a_reason() {
             why.contains("`Waits: <why>`, and ask again") && !why.contains("before it"),
             "{why}"
         );
-        assert_eq!(in_line(&crowding), Vec::<String>::new());
+        assert_eq!(crowding.in_line(), Vec::<String>::new());
     }
     assert!(asks(LAST).contains("in line for a place, 0 before it"));
     assert!(asks("").contains("in line for a place, 0 before it"));
-    assert_eq!(in_line(&crowding), ["oven"]);
+    assert_eq!(crowding.in_line(), ["oven"]);
 }
 
 /// Break: take a draft for finished that its author has not approved at its last commit.
@@ -1461,8 +1461,8 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
 }
 
 /// Breaks, one for each line: say of one that conflicts, whose reviewer asks for changes or whose check failed that it waits
-/// for its checks; go by a verdict on an earlier commit; ask for the checks of one that is ready at its author's word; or
-/// send a change into one whose checks passed.
+/// for its checks; go by a verdict on an earlier commit, or by one that another's review ended; ask for the checks of one that
+/// is ready at its author's word; or send a change into one whose checks passed.
 #[test]
 fn each_open_request_says_what_it_needs() {
     let head: Sha = HEAD.parse().expect("a commit");
@@ -1509,15 +1509,25 @@ fn each_open_request_says_what_it_needs() {
     );
     crowding.judge = judge;
     let old: Sha = "b".repeat(40).parse().expect("a commit");
-    for (n, sha) in [(4, head), (6, old)] {
-        let verdict = Verdict {
-            subject: (&open(n, "").pr).into(),
-            sha: Some(sha),
-            ..verdict_of("developer", Decision::Changes)
-        };
+    let on = |n: u64, sha: &Sha, decision| Verdict {
+        subject: (&open(n, "").pr).into(),
+        sha: Some(sha.clone()),
+        ..verdict_of("developer", decision)
+    };
+    let given: At = "2026-12-17T09:00:00+00:00".parse().expect("a time");
+    let ended = Verdict {
+        lifts: [("local_peer".to_owned(), given)].into(),
+        ..on(13, &head, Decision::Approve)
+    };
+    for (by, verdict) in [
+        ("local_peer", on(4, &head, Decision::Changes)),
+        ("local_peer", on(6, &old, Decision::Changes)),
+        ("local_peer", on(13, &head, Decision::Changes)),
+        ("local_second", ended),
+    ] {
         let tasks = &crowding.desk.tasks;
         tasks
-            .append(TASK, &session("local_peer"), verdict.into(), None)
+            .append(TASK, &session(by), verdict.into(), None)
             .expect("a verdict");
     }
     crowding.looks();
