@@ -290,6 +290,7 @@ pub use seen::{
     WrittenOut,
 };
 pub use sha::{
+    LOCAL_MAIN,
     NotASha,
     ORIGIN_MAIN,
     Sha,
