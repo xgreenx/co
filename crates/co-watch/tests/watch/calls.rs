@@ -558,6 +558,36 @@ fn a_draft_and_a_request_linked_before_the_switch_call_nobody() {
     assert_eq!(seats.called(), [FIRST, LEAD]);
 }
 
+/// Breaks: go by when a request from outside was linked, and its new commit calls nobody; or leave out whose verdict is
+/// of an older one.
+#[test]
+fn a_new_commit_from_outside_calls_the_reviewers_whenever_it_was_linked() {
+    let mut seats = Seats::of(READY);
+    let mut config = seats.duty.settings.now().config.clone();
+    config.routing.reviewers_called =
+        Some(NOW.parse::<jiff::Timestamp>().unwrap().into());
+    seats.duty.settings = configured(config, StaffLimits::default());
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "grace".to_owned(),
+    };
+    seats.write(WATCHER, outside);
+    seats.called();
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    seats.called();
+    assert!(seats.take(SECOND, Some(URL)).is_err(), "every review is in");
+
+    seats.second("dry-second", Presence::Idle);
+    seats.is(FIRST, "developer", Presence::Working);
+    seats.github(Told { sha: NEXT, ..READY });
+    let calls = seats.turn();
+    let told: Vec<&str> = calls.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(told, [SECOND, LEAD]);
+    let ask = seats.take(SECOND, Some(URL)).unwrap();
+    assert!(ask.contains("there is of an older commit"), "{ask}");
+}
+
 /// Breaks: keep the open seats whichever settings they were found by, and the architect hears of it with the next event
 /// alone; or take the seats that changed so for a push, and it is written down once more.
 #[test]

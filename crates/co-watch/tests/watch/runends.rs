@@ -98,6 +98,7 @@ impl Case {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         }
     }

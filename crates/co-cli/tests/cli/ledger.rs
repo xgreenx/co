@@ -596,6 +596,38 @@ fn a_decision_that_says_not_what_to_build_records_nothing() -> Outcome {
     Ok(())
 }
 
+/// Break: refuse a decision's new row near an open one and leave out which that is.
+#[test]
+fn a_decision_s_row_near_an_open_one_is_told_which() -> Outcome {
+    let mut desk = Desk::open();
+    desk.config.routing.asks_split = true;
+    let words = "the porter counts the letters that come in by hour, day and street, and writes the number on a board";
+    let plan = format!(
+        "{PLAN}| Counter: {words} in the hall | free (developer) | Talk | open |\n"
+    );
+    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), plan)?;
+    let row = FILEVIEW.replace("pictures open", words);
+    let split = desk.folder.root().join("split.toml");
+    fs::write(
+        &split,
+        "first = \"Core\"\nbeside = \"none\"\ntests = \"the peer\"\n",
+    )?;
+    let asked = DecisionAdd {
+        split_file: Some(split.display().to_string().parse()?),
+        ..desk.asks_for(&format!("\"{}\"", desk.task), &row)?
+    };
+    let refused = desk
+        .add("manager", asked)
+        .expect_err("a question")
+        .to_string();
+    let near = format!(
+        "- `Fileview` asks for much the same as:\n  - {}/Counter: ",
+        desk.task
+    );
+    assert!(refused.contains(&near), "{refused}");
+    Ok(())
+}
+
 /// Break: record the words and leave the line or the row to a later write.
 #[test]
 fn a_decided_feature_becomes_a_subtask_at_once() -> Outcome {

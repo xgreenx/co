@@ -134,6 +134,8 @@ pub use event::{
     PrTagged,
     PrUntagged,
     Published,
+    PushCounts,
+    PushLetGo,
     Ran,
     Released,
     ReposAdded,

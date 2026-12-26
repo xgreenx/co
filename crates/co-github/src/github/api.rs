@@ -12,7 +12,6 @@ use co_core::{
     PullRequestRef,
     Repo,
     ScopedAnswer,
-    UrlPath,
 };
 use serde::de::DeserializeOwned;
 
@@ -462,17 +461,6 @@ impl Calls<'_> {
             .into_iter()
             .flat_map(|page| page.jobs)
             .collect())
-    }
-
-    /// GitHub's compare of `base...head`, read as a `T`.
-    pub(crate) fn compared<T: DeserializeOwned>(
-        &self,
-        repo: &Repo,
-        base: &str,
-        head: &str,
-    ) -> Result<T> {
-        let (base, head) = (UrlPath(base), UrlPath(head));
-        self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
     }
 
     /// A GraphQL query's data, null where GitHub resolves nothing.

@@ -12,6 +12,7 @@
 
 pub mod alertwatch;
 pub mod alone;
+pub mod alsochanged;
 pub mod approved;
 pub mod authorless;
 mod awaited;
@@ -39,6 +40,7 @@ pub mod lastmerge;
 pub mod leadlast;
 pub mod leadless;
 pub mod leftapprovals;
+pub mod leftbranches;
 pub mod leftrows;
 pub mod lints;
 pub mod listed;

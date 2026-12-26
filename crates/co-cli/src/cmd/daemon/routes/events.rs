@@ -184,6 +184,7 @@ impl Common<'_> {
         let queue = Runs::home(home)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
             .ok();
+        let hosted = queue.clone();
         let runs = RecentRuns::of(
             Arc::new(LastChecks(checks)),
             queue.map(|queue| Arc::new(queue) as Arc<dyn RunQueue>),
@@ -220,6 +221,7 @@ impl Common<'_> {
             self.crowd.line.clone(),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
+        hears.extend(hosted.map(|runs| Arc::new(runs) as Arc<dyn Hears>));
         let approves = route.approves();
         let arrivals = Arrivals {
             route,
@@ -243,7 +245,7 @@ impl Common<'_> {
         let mut sources: Vec<Arc<dyn Source>> = vec![
             Arc::new(work),
             crews.clone(),
-            runs.clone(),
+            runs,
             Arc::new(self.request_merges()),
             Arc::new(unread),
         ];
@@ -272,7 +274,6 @@ impl Common<'_> {
             Arc::new(wakes),
             Arc::new(titles),
             crews,
-            runs,
         ])
     }
 
@@ -339,7 +340,7 @@ impl Common<'_> {
     }
 
     /// The list of the requests on hold and of those that merged by themselves.
-    pub fn request_merges(&self) -> RequestMerges {
+    fn request_merges(&self) -> RequestMerges {
         RequestMerges {
             room: self.room.clone(),
             staff: self.staff.clone(),

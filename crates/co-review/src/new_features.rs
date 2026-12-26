@@ -419,9 +419,7 @@ impl Company<'_> {
             .into());
         }
         let store = self.store;
-        let planned =
-            store.write(|write| self.write_features(write, task_id, (new, split), None));
-        planned.map_err(|error| self.counted(error))
+        store.write(|write| self.write_features(write, task_id, (new, split), None))
     }
 
     /// The features that words recorded for `own` name: `stays`, which stand, and `new`, whose task is opened in
@@ -563,7 +561,8 @@ impl Company<'_> {
                     _ => &[],
                 },
             };
-            planned.push(self.planned(write, &rewrite)?);
+            let made = self.planned(write, &rewrite);
+            planned.push(made.map_err(|error| self.counted(error))?);
         }
         Ok(planned)
     }
