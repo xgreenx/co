@@ -148,8 +148,9 @@ impl Leaves {
         }
     }
 
-    /// Whether a person's merge settles it: it keeps the line from merging by itself, not from a merge by hand.
-    fn is_for_a_person(&self) -> bool {
+    /// Whether a person's merge settles it on `repo`: it keeps the line from merging by itself, not from a merge by hand.
+    /// A red branch stops a merge by hand only where a `[[main]]` row of `mains` for it says `stops_merges`.
+    fn is_for_a_person(&self, repo: &Repo, mains: &[MainRow]) -> bool {
         match self {
             Leaves::NoWord
             | Leaves::Joint
@@ -158,8 +159,13 @@ impl Leaves {
             | Leaves::Commit { .. }
             | Leaves::Person { .. }
             | Leaves::Stranger { .. }
-            | Leaves::Unchecked => true,
-            Leaves::Stop(stop) => matches!(stop.kind, StopKind::Company | StopKind::Owners(_) | StopKind::ToRead),
+            | Leaves::Unchecked
+            | Leaves::Unwatched(_)
+            | Leaves::Unsaid { .. } => true,
+            Leaves::Stop(stop) => !stop.kind.stands(),
+            Leaves::Red { branch, .. } => !mains
+                .iter()
+                .any(|row| row.stops_merges && row.repo == *repo && row.branch == *branch),
             Leaves::Unlinked
             | Leaves::NoLine
             | Leaves::NoCommit(_)
@@ -172,10 +178,7 @@ impl Leaves {
             | Leaves::Moved(_)
             | Leaves::Owner(_)
             | Leaves::Method(_)
-            | Leaves::Headless(_)
-            | Leaves::Red { .. }
-            | Leaves::Unwatched(_)
-            | Leaves::Unsaid { .. } => false,
+            | Leaves::Headless(_) => false,
         }
     }
 
@@ -302,6 +305,8 @@ impl Leaves {
 pub enum Hand {
     /// Only a person's merge is missing: why it is left to one, a line each.
     Ready(Vec<String>),
+    /// Only a person's merge is missing, once they read what stops it: it merges in a call of its own with `--read`.
+    Read(Vec<String>),
     /// Something else is missing first, with who clears it.
     Missing(String),
 }
@@ -329,14 +334,20 @@ impl Found {
 
     /// Where the line stands for a person who merges it; none where it has no line, or nothing but time and events keeps
     /// it from merging by itself.
-    pub fn by_hand(&self) -> Option<Hand> {
-        self.line.as_ref()?;
-        if !self.leaves.iter().any(Leaves::is_for_a_person) {
+    pub fn by_hand(&self, mains: &[MainRow]) -> Option<Hand> {
+        let repo = &self.line.as_ref()?.pr.repo;
+        let personal = |why: &&Leaves| why.is_for_a_person(repo, mains);
+        if !self.leaves.iter().any(|why| personal(&why)) {
             return None;
         }
-        Some(match self.leaves.iter().find(|why| !why.is_for_a_person()) {
-            Some(why) => Hand::Missing(format!("{why} ({})", why.clears())),
-            None => Hand::Ready(self.leaves.iter().map(ToString::to_string).collect()),
+        if let Some(why) = self.leaves.iter().find(|why| !personal(why)) {
+            return Some(Hand::Missing(format!("{why} ({})", why.clears())));
+        }
+        let why = self.leaves.iter().map(ToString::to_string).collect();
+        let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if stop.kind == StopKind::ToRead);
+        Some(match self.leaves.iter().any(read) {
+            true => Hand::Read(why),
+            false => Hand::Ready(why),
         })
     }
 

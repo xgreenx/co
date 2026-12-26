@@ -574,6 +574,12 @@ impl Mailroom {
         self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
     }
 
+    /// [`Mailroom::last_lines`] but for those whose merge by itself was started at their heads.
+    pub fn unstarted_lines(&self) -> impl Iterator<Item = &MergeLine> {
+        let started = |line: &MergeLine| line.sha.parse().is_ok_and(|head| self.was_self_merged(&line.pr, &head));
+        self.last_lines().filter(move |line| !started(line))
+    }
+
     /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
     pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))

@@ -7,6 +7,7 @@ use std::slice;
 use clap::Subcommand;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
+use co_github::MainRow;
 use co_messages::messages::record::MergeLine;
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
@@ -82,7 +83,7 @@ impl SelfMergeCommand {
     /// Runs `co self-merge try`.
     fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let judged = Self::judged(place, slice::from_ref(&url))?.pop();
+        let judged = Judged::of(place, slice::from_ref(&url))?.found.pop();
         let found = judged.ok_or_else(|| Refusal::new(format!("{url} was not judged")))??;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
@@ -90,28 +91,58 @@ impl SelfMergeCommand {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Runs `co self-merge hand`. A line that cannot be judged stands among the others, with why.
+    /// Runs `co self-merge hand`: each request once, by the line the judge reads. A request that cannot be judged
+    /// stands among the others, with why, by its oldest standing line.
     fn hands(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let lines = ask::<StandingLinesRoute>(place.daemon()?, &(), ANSWER)?;
-        let prs: Vec<PullRequestRef> = lines.iter().map(|line| line.pr.clone()).collect();
-        let judged = Self::judged(place, &prs)?;
+        let mut lines = ask::<StandingLinesRoute>(place.daemon()?, &(), ANSWER)?;
+        lines.sort_by_key(|line| line.id);
+        let mut prs: Vec<PullRequestRef> = Vec::new();
+        for line in &lines {
+            if !prs.contains(&line.pr) {
+                prs.push(line.pr.clone());
+            }
+        }
+        let Judged { mains, found } = Judged::of(place, &prs)?;
         let mut hands = Hands::default();
-        for (line, found) in lines.into_iter().zip(judged) {
-            match found.map(|found| found.by_hand()) {
-                Ok(Some(Hand::Ready(why))) => hands.ready.push((line, why.join("; "))),
-                Ok(Some(Hand::Missing(why))) => hands.missing.push((line, why)),
-                Ok(None) => {}
-                Err(error) => hands.missing.push((line, format!("it can't be judged: {error}"))),
+        for (pr, found) in prs.iter().zip(found) {
+            let found = match found {
+                Ok(found) => found,
+                Err(error) => {
+                    if let Some(line) = lines.iter().find(|line| line.pr == *pr) {
+                        hands
+                            .missing
+                            .push((line.clone(), format!("it can't be judged: {error}")));
+                    }
+                    continue;
+                }
+            };
+            let (Some(hand), Some(line)) = (found.by_hand(&mains), found.line) else {
+                continue;
+            };
+            match hand {
+                Hand::Ready(why) => hands.ready.push((line, why.join("; "))),
+                Hand::Read(why) => hands.read.push((line, why.join("; "))),
+                Hand::Missing(why) => hands.missing.push((line, why)),
             }
         }
         ctx.out.print(hands)?;
         Ok(ExitCode::SUCCESS)
     }
+}
 
-    /// What keeps each of `prs` from merging by itself, in their order, by the rules of the newest commit of the main
-    /// branch; a read that fails for one leaves the others judged.
-    fn judged(place: &crate::Company<'_>, prs: &[PullRequestRef]) -> Result<Vec<Result<Found, CompanyError>>, Refusal> {
+/// Requests judged by the rules of the newest commit of the main branch.
+struct Judged {
+    /// The `[[main]]` rows there.
+    mains: Vec<MainRow>,
+    /// What keeps each request from merging by itself, in the order asked; a read that fails for one leaves the others
+    /// judged.
+    found: Vec<Result<Found, CompanyError>>,
+}
+
+impl Judged {
+    /// Judges each of `prs`.
+    fn of(place: &crate::Company<'_>, prs: &[PullRequestRef]) -> Result<Judged, Refusal> {
         let github = place.github()?.with_reserve();
         let checkout = place.main_checkout()?;
         let main = MainHead::of(place.env(), &checkout);
@@ -123,20 +154,28 @@ impl SelfMergeCommand {
             carry: Box::new(place.carry(&github)?),
             ..place.looking()?
         };
-        Ok(prs.iter().map(|pr| co.tried(&github, &Told(place), &mains, pr)).collect())
+        let found = prs
+            .iter()
+            .map(|pr| co.tried(&github, &Told(place), &mains, pr))
+            .collect();
+        Ok(Judged { mains, found })
     }
 }
 
 /// What `co self-merge hand` prints: each line with why it is left to a person, or what is missing first.
 #[derive(Default)]
-struct Hands {
-    ready: Vec<(MergeLine, String)>,
-    missing: Vec<(MergeLine, String)>,
+pub struct Hands {
+    /// The lines only a person's merge is missing for, each with why it is left to one.
+    pub ready: Vec<(MergeLine, String)>,
+    /// The lines only a person's merge is missing for once they read what stops it, each with why.
+    pub read: Vec<(MergeLine, String)>,
+    /// The lines something else is missing for first, each with what.
+    pub missing: Vec<(MergeLine, String)>,
 }
 
 impl fmt::Display for Hands {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.ready.is_empty() && self.missing.is_empty() {
+        if self.ready.is_empty() && self.read.is_empty() && self.missing.is_empty() {
             return writeln!(f, "no merge line waits for a person");
         }
         let each = |f: &mut fmt::Formatter<'_>, lines: &[(MergeLine, String)]| {
@@ -149,7 +188,17 @@ impl fmt::Display for Hands {
             writeln!(f, "Only a person's merge is missing:")?;
             each(f, &self.ready)?;
             let ids: Vec<String> = self.ready.iter().map(|(line, _)| line.id.to_string()).collect();
-            writeln!(f, "co pr merge {}", ids.join(" "))?;
+            writeln!(f, "co pr merge --re {}", ids.join(" "))?;
+        }
+        if !self.read.is_empty() {
+            writeln!(
+                f,
+                "Read first, each in a call of its own, then again with --read and the moment it prints:"
+            )?;
+            each(f, &self.read)?;
+            self.read
+                .iter()
+                .try_for_each(|(line, _)| writeln!(f, "co pr merge --re {}", line.id))?;
         }
         if !self.missing.is_empty() {
             writeln!(f, "Something else is missing first:")?;

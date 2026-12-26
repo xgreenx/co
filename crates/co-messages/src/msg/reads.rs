@@ -186,13 +186,7 @@ impl Answer<LastMergeLinesRoute> for Reading {
 impl Answer<StandingLinesRoute> for Reading {
     /// For any caller, as [`MergeLinesRoute`] is.
     fn answer(&self, _asking: &Asking, (): ()) -> Result<Vec<MergeLine>, Refusal> {
-        Ok(self.room.read(|mailroom| {
-            let started = |line: &MergeLine| {
-                let head = line.sha.parse();
-                head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
-            };
-            mailroom.last_lines().filter(|line| !started(line)).cloned().collect()
-        }))
+        Ok(self.room.read(|mailroom| mailroom.unstarted_lines().cloned().collect()))
     }
 }
 

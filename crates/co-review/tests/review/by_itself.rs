@@ -247,23 +247,40 @@ fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
 }
 
 /// Breaks: count a line that merges by itself as one for a person; put a line whose checks still run among the ready;
-/// or leave out of a ready line why a person merges it.
+/// leave out of a ready line why a person merges it; keep a line from the ready ones for a branch nobody watches or for a
+/// red one whose row lets a merge by hand through; or count red as a person's where its row stops merges.
 #[test]
 fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome {
-    assert_eq!(Complete::open()?.found()?.by_hand(), None, "it merges by itself");
+    let by_hand = |request: &Complete| request.found().map(|found| found.by_hand(&request.mains));
+    assert_eq!(by_hand(&Complete::open()?)?, None, "it merges by itself");
     let mut unworded = Complete::open()?;
     unworded.line()?.by_itself = None;
     let unsaid = "its author's last merge line does not carry `--by-itself`".to_owned();
-    assert_eq!(unworded.found()?.by_hand(), Some(Hand::Ready(vec![unsaid])));
+    assert_eq!(by_hand(&unworded)?, Some(Hand::Ready(vec![unsaid])));
     let mut locked = Complete::open()?;
     locked.changes("Cargo.lock");
-    let Some(Hand::Ready(why)) = locked.found()?.by_hand() else {
+    let Some(Hand::Ready(why)) = by_hand(&locked)? else {
         return Err("a change of Cargo.lock is not left to a person".into());
     };
     assert!(matches!(&why[..], [one] if one.contains("Cargo.lock")), "{why:?}");
+    let mut unwatched = Complete::open()?;
+    unwatched.mains.clear();
+    let unwatched_why = format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+    assert_eq!(by_hand(&unwatched)?, Some(Hand::Ready(vec![unwatched_why])));
+    let mut red_trunk = Complete::open()?;
+    red_trunk.pushes("macos.yml", vec![pushed(7, "macos.yml", Conclusion::Failure)?]);
+    red_trunk.runs_jobs(7, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(
+        by_hand(&red_trunk)?,
+        Some(Hand::Ready(red("Tests on macOS", 7).to_vec()))
+    );
+    red_trunk.mains[0].stops_merges = true;
+    let [red_why] = red("Tests on macOS", 7);
+    let missing = Some(Hand::Missing(format!("{red_why} (a run that passes there clears it)")));
+    assert_eq!(by_hand(&red_trunk)?, missing);
     unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
     assert_eq!(
-        unworded.found()?.by_hand(),
+        by_hand(&unworded)?,
         Some(Hand::Missing("its checks still run (it passes)".to_owned()))
     );
     Ok(())

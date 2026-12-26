@@ -409,13 +409,8 @@ impl<G, J, A> SelfMerging<G, J, A> {
     fn lines(&self) -> Result<Vec<(MergeLine, Subject)>, Refusal> {
         let room = &self.sending.room;
         let mut asked: Vec<MergeLine> = room.read(|mailroom| {
-            let started = |line: &MergeLine| {
-                let head = line.sha.parse();
-                head.is_ok_and(|head| mailroom.was_self_merged(&line.pr, &head))
-            };
-            let lines = mailroom.last_lines();
-            let lines = lines.filter(|line| line.by_itself.is_some() && !started(line));
-            lines.cloned().collect()
+            let lines = mailroom.unstarted_lines();
+            lines.filter(|line| line.by_itself.is_some()).cloned().collect()
         });
         asked.sort_by_key(|line| line.id);
         let mut followed = Subject::followed(room, &self.staff)?;
