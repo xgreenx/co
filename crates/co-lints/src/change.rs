@@ -2,7 +2,13 @@
 
 use crate::{
     apart::Sides,
+    find::{
+        Find,
+        Found,
+        LintName,
+    },
     free::Free,
+    lints::FREE_FUNCTION,
     standing::MEND,
 };
 use std::fmt;
@@ -25,6 +31,8 @@ pub struct Added {
     pub new: Vec<(String, Free)>,
     /// The files that do not read as Rust after the change, each with why; nothing is said of their functions.
     pub unread: Vec<(String, String)>,
+    /// What the lints that read one file at a time find.
+    pub found: Vec<Found>,
 }
 
 impl Added {
@@ -36,11 +44,17 @@ impl Added {
         let mut stood = Vec::new();
         let mut new = Vec::new();
         for (path, sides) in files {
-            let Some(Sides { before, after }) = sides else {
+            let Some(Sides {
+                before,
+                after,
+                found,
+            }) = sides
+            else {
                 let why = "it nests too deep or takes too long".to_owned();
                 added.unread.push((path.to_owned(), why));
                 continue;
             };
+            added.found.extend(found);
             // What a file held that did not read is not known, so nothing in it is called new.
             let Some(before) = before else { continue };
             let mut before: Vec<Option<Free>> = before.into_iter().map(Some).collect();
@@ -71,6 +85,20 @@ impl Added {
             }
         }
         added
+    }
+
+    /// Every find of the change, the free functions it adds first.
+    pub fn finds(&self) -> Vec<Found> {
+        let free = self.new.iter().map(|(file, free)| Found {
+            lint: LintName::fixed(FREE_FUNCTION),
+            file: file.clone(),
+            find: Find {
+                line: free.line,
+                key: format!("fn {}", free.name),
+                says: format!("{free}: {MEND}"),
+            },
+        });
+        free.chain(self.found.iter().cloned()).collect()
     }
 }
 

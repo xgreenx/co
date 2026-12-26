@@ -1,4 +1,4 @@
-//! What clippy has no lint for: a free function whose first parameter is an object, in any Rust repository.
+//! What clippy has no lint for, in any repository: each lint gives the places of a change that it asks about.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -12,8 +12,10 @@
 
 mod apart;
 mod change;
+mod find;
 mod foreign;
 mod free;
+mod lints;
 mod standing;
 mod taken;
 
@@ -28,9 +30,19 @@ pub use change::{
     Added,
     Edited,
 };
+pub use find::{
+    Find,
+    Found,
+    LintName,
+};
 pub use free::{
     Free,
     NotRust,
+};
+pub use lints::{
+    LintMode,
+    LintRules,
+    LintsError,
 };
 pub use standing::{
     Judged,
