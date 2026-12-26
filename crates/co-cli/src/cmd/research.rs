@@ -226,7 +226,7 @@ impl Command for ResearchCommand {
                     judged: &judged,
                     took: began.elapsed(),
                 };
-                let table = folder.table(&plan, &ran.drawn)?;
+                let table = research.table(&plan, &folder)?;
                 ctx.out.print(format_args!("{told}{table}"))?;
             }
             ResearchCommand::Show { name } => {
