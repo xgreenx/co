@@ -1,0 +1,1 @@
+- **A test that starts a macOS sandbox is found by the words of its file.** `starts` of `[leaves.hosted."<owner>/<repository>"]` in `lanes.toml` lists them, such as `sandbox-exec`: a new test file that holds one goes to GitHub's macOS machines without a change of the settings. `files` names those that hold none of the words. Only tests for macOS alone count, as before.
