@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::process::ExitCode;
+use std::slice;
 
 use clap::Subcommand;
 use co_core::daemon::ask;
@@ -81,8 +82,8 @@ impl SelfMergeCommand {
     /// Runs `co self-merge try`.
     fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let judged = Self::judged(place, vec![url.clone()])?.pop();
-        let found = judged.ok_or_else(|| Refusal::new(format!("{url} was not judged")))?.1?;
+        let judged = Self::judged(place, slice::from_ref(&url))?.pop();
+        let found = judged.ok_or_else(|| Refusal::new(format!("{url} was not judged")))??;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
         ctx.out.print(Stands(stands))?;
@@ -93,9 +94,10 @@ impl SelfMergeCommand {
     fn hands(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let lines = ask::<StandingLinesRoute>(place.daemon()?, &(), ANSWER)?;
-        let judged = Self::judged(place, lines.iter().map(|line| line.pr.clone()).collect())?;
+        let prs: Vec<PullRequestRef> = lines.iter().map(|line| line.pr.clone()).collect();
+        let judged = Self::judged(place, &prs)?;
         let mut hands = Hands::default();
-        for (line, (_, found)) in lines.into_iter().zip(judged) {
+        for (line, found) in lines.into_iter().zip(judged) {
             match found.map(|found| found.by_hand()) {
                 Ok(Some(Hand::Ready(why))) => hands.ready.push((line, why.join("; "))),
                 Ok(Some(Hand::Missing(why))) => hands.missing.push((line, why)),
@@ -107,12 +109,9 @@ impl SelfMergeCommand {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// What keeps each of `prs` from merging by itself, by the rules of the newest commit of the main branch, each with
-    /// its pull request; a read that fails for one leaves the others judged.
-    fn judged(
-        place: &crate::Company<'_>,
-        prs: Vec<PullRequestRef>,
-    ) -> Result<Vec<(PullRequestRef, Result<Found, CompanyError>)>, Refusal> {
+    /// What keeps each of `prs` from merging by itself, in their order, by the rules of the newest commit of the main
+    /// branch; a read that fails for one leaves the others judged.
+    fn judged(place: &crate::Company<'_>, prs: &[PullRequestRef]) -> Result<Vec<Result<Found, CompanyError>>, Refusal> {
         let github = place.github()?.with_reserve();
         let checkout = place.main_checkout()?;
         let main = MainHead::of(place.env(), &checkout);
@@ -124,13 +123,7 @@ impl SelfMergeCommand {
             carry: Box::new(place.carry(&github)?),
             ..place.looking()?
         };
-        Ok(prs
-            .into_iter()
-            .map(|pr| {
-                let found = co.tried(&github, &Told(place), &mains, &pr);
-                (pr, found)
-            })
-            .collect())
+        Ok(prs.iter().map(|pr| co.tried(&github, &Told(place), &mains, pr)).collect())
     }
 }
 
