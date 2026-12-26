@@ -1,3 +1,10 @@
+# Whose turn is held while a reply of theirs asks the owner for something that stands on no item of the owner's list:
+# `holds = ["manager"]`, by role.
+# A manager puts it on the list.
+# Any other asks it with `co ask`, and a question it has open counts as listed.
+# A small model call reads each such reply, about a cent or two.
+# Without the file nobody is held.
+
 # Whose turn goes on while a reply of theirs asks the owner for something off the owner's list: roles, such as
 # "manager". A model reads each such reply. Empty: nobody is held.
 holds = []

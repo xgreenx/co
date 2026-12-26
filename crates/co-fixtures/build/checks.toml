@@ -1,3 +1,6 @@
+# What the daemon checks on a timer and who hears of it: your own programs, what Docker keeps on its disk, the
+# containers that tests of closed tasks left, and what the daemon itself costs.
+
 # The company's own checks. The co daemon runs each `run`, the name of a program in `build/checks/`, in the main
 # checkout, at its pace `every` ("10m", "1d"), with HOME, PATH and the locale for its environment. What a check prints,
 # up to 4,000 characters, goes to `to` as one notice, as `co msg send` addresses it; one that prints nothing sends

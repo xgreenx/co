@@ -1,3 +1,33 @@
+# What the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request.
+# A row does not bring its pull request, so list its link beside it.
+# `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as
+# `x.example` in `x.example/name` and `name.x.example`.
+# `versions`, which workflow's report tells the versions pinned for testnet and mainnet.
+# `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`,
+# `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`,
+# `what happens` and `said`.
+# `quiet`, if set, the file that keeps this machine's builds quiet while it stands.
+# `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it (a `localhost`
+# name goes with `http://`), `asked`, the header in which the proxy before the page hands that on, as `Host` or
+# `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and
+# `outside`, the header that marks a request from the open internet.
+# `[proxy]`, for `co page door`: `asked`, `login` and `outside` once more, as the proxy's own documents spell them, so
+# that a name spelt wrongly under `[site]` shows.
+# `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows
+# that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account
+# over OpenID Connect, a passkey being one more kind.
+# A provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and
+# your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it
+# joins, and `nonce = false` where its answer repeats none.
+# You register `https://<host>/door/back/<its name here>` there as the address to come back to.
+# And `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the
+# proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets
+# nothing but the sign-in before it is signed in, and you register that address with each provider too.
+# `stumbles`, if set, the member or the role that is told of a fault the open page met, once for each place of a
+# commit's page: every report stands in the log of `co page`.
+# Without `page.toml`, the page gets no answer.
+# And, where a company wants its own, the creature of each role and the name of each orbit.
+
 # What the owner's page never shows: a task with every pull request it links, a row of a plan, a pull request, or a
 # decision. A record that names one of them stays out whole.
 unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T-0005/P-0009"]
