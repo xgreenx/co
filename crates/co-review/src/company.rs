@@ -17,13 +17,13 @@ use co_ledger::LogError;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
-use co_store::order::OrderError;
+use co_store::order::{OrderError, PutError};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{DirectoryError, Member, Roster, RosterError, Session};
 use co_store::steps::StepsError;
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
-use co_store::{Need, Plan, Row, RowState, Stands, Waits, What};
+use co_store::{LastPlanned, Need, Plan, Row, RowState, Stands, Waits, What};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -33,7 +33,7 @@ use crate::at_work::Known;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
 use crate::holds::{Holds, TellsStages};
-use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::plan::{HandFile, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::split::{SplitAnswer, Unanswered};
 use crate::take::{Taker, Takes, Taking};
@@ -103,6 +103,9 @@ pub enum CompanyError {
     /// The orders of the work do not read, or one is not written.
     #[error(transparent)]
     Order(#[from] OrderError),
+    /// A task or a row was not put at its place.
+    #[error(transparent)]
+    Put(#[from] PutError),
     /// The staff's roster does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),

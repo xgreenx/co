@@ -6,8 +6,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{io, slice, thread};
 
+use co_core::company::REPOSITORY;
 use co_core::daemon::{Handler, Serves as _};
-use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors, SecondLook};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::button::Buttons;
@@ -24,7 +25,7 @@ use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
 use co_messages::word::{FileRooms, Speakers};
-use co_review::by_itself::MergeLines;
+use co_review::by_itself::{Judging, MergeLines};
 use co_review::company::Company;
 use co_review::holds::{Holds, TellsStages};
 use co_store::roster::Session;
@@ -39,6 +40,7 @@ use co_watch::stages::StageReads;
 use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
+use crate::cmd::settings::head::HeadCheck;
 use crate::main_head::MainHead;
 
 /// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
@@ -56,6 +58,10 @@ pub struct LiveLooks {
     stages: LiveStages,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The main checkout.
+    main: PathBuf,
+    /// The home whose skills the check of the company's settings knows.
+    home: Home,
 }
 
 /// The daemon's own reads of how far the rows are, once it has made them.
@@ -125,7 +131,14 @@ impl LiveLooks {
 
 impl Judges for LiveLooks {
     fn whose(&self, line: &MergeLine) -> Result<Whose, Refusal> {
-        Ok(self.company().whose(&*self.github, &self.buttons(), line)?)
+        let env = Env::current();
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.main,
+            home: &self.home,
+            env: &env,
+        };
+        Ok(self.company().whose(&*self.github, &self.buttons(), &files, line)?)
     }
 }
 
@@ -133,8 +146,6 @@ impl Judges for LiveLooks {
 /// in the main checkout nor what the daemon read as it started gives one a merge.
 pub struct LiveLines {
     looks: LiveLooks,
-    /// The main checkout.
-    main: PathBuf,
 }
 
 /// The merge lines in the daemon's own mailroom.
@@ -148,7 +159,8 @@ impl MergeLines for RoomLines<'_> {
 
 impl LineJudges for LiveLines {
     fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let main = MainHead::of(&Env::current(), &self.main);
+        let env = Env::current();
+        let main = MainHead::of(&env, &self.looks.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
         if !config.approvals.merge.by_itself().contains(&pr.repo) {
@@ -159,7 +171,18 @@ impl LineJudges for LiveLines {
             config: &config,
             ..self.looks.company()
         };
-        let found = company.by_itself(&*self.looks.github, &RoomLines(&self.looks.room), &mains, pr)?;
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.looks.main,
+            home: &self.looks.home,
+            env: &env,
+        };
+        let by = Judging {
+            lines: &RoomLines(&self.looks.room),
+            mains: &mains,
+            files: &files,
+        };
+        let found = company.by_itself(&*self.looks.github, &by, pr)?;
         Ok(found.standing())
     }
 
@@ -214,6 +237,8 @@ impl Daemon {
             room: Arc::clone(room),
             stages: self.stages.clone(),
             mirrors: self.mirrors(PRESSED),
+            main: self.main.clone(),
+            home: self.home.clone(),
         }
     }
 
@@ -233,7 +258,6 @@ impl Daemon {
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github),
-                main: self.main.clone(),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,

@@ -3,6 +3,7 @@
 use std::fs;
 use std::sync::Arc;
 
+use co_core::RowCancelled;
 use co_core::daemon::Serves as _;
 use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
 use co_page::table::{Table, WorkTable};
@@ -18,6 +19,7 @@ const SHOP: &str = "\
 | Basket **Seeds by weight** | dev-2, rev-1 | any | 3 | A customer types how many grams of a seed they want. | Until now they could only buy whole bags. | Small gardens buy too. | open |
 | Receipt | dev-1 | any | 2 | | | | open |
 | Search | free (developer) | any | | | | | open |
+| Voucher **A voucher as a present** | free (developer) | any | 3 | Customers buy a voucher and give it to somebody. | Many asked for one before a birthday. | | dropped |
 ";
 /// The plan of the bus times.
 const BUSES: &str = "\
@@ -92,6 +94,12 @@ pub(crate) fn sample() -> Outcome<Table> {
     }
     fs::create_dir_all(tasks.join("order"))?;
     fs::write(tasks.join("order/events.jsonl"), ORDERS)?;
+    let cancelled = RowCancelled {
+        row: "Voucher".into(),
+        state: Some("open".into()),
+        word: "W-0009".parse()?,
+    };
+    company.log("T-0001", "2026-05-04T09:30:00+00:00", "owner", cancelled.into())?;
     let mut stages = Stages {
         rows: [].into(),
         failed: Some("https://github.com/acme/app/pull/8 is not read yet".to_owned()),

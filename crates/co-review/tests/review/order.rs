@@ -83,7 +83,7 @@ fn the_manager_alone_places_an_open_row() -> Outcome {
     assert_eq!(place("team-lead", "Menu").refused(), "the manager orders the work");
     for row in ["Oven", "Till"] {
         let refused = place("manager", row).refused();
-        assert_eq!(refused, format!("{} has no open row {row}", desk.task));
+        assert_eq!(refused, format!("{}/{row} is no open row", desk.task));
     }
     assert_eq!(desk.co("manager").row_order(desk.id())?.base, Base::default());
 

@@ -1,0 +1,163 @@
+//! `co pr link`: a pull request linked to a task by its author, and the questions it puts to them.
+
+use std::env;
+use std::process::ExitCode;
+
+use clap::Args;
+use co_core::{PullRequestRef, Refusal, Sha, TaskId};
+use co_github::{GitHub as _, GitReads as _};
+use co_ledger::Consent;
+use co_messages::envelope::Kind;
+use co_messages::queue::QueueCheck;
+use co_review::answers::{AskedAt, GivenAnswers};
+use co_review::link::{Link, LinkedFrom, Linking};
+use co_review::pr_row::OpenRow;
+
+use super::Post;
+use crate::about::About;
+use crate::cmd::msg::{BodyFile, Print};
+use crate::{Checked, Command, Context};
+
+/// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
+/// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
+#[derive(Debug, Args)]
+pub struct LinkArgs {
+    /// The task.
+    id: TaskId,
+    /// https://github.com/<owner>/<repo>/pull/<n>
+    url: PullRequestRef,
+    /// The checkout's commit, with --branch, as a harness member's client reads them inside its sandbox; read from
+    /// the working folder otherwise.
+    #[arg(long)]
+    head: Option<Sha>,
+    /// The checkout's branch, empty when detached; goes with --head.
+    #[arg(long, requires = "head")]
+    branch: Option<String>,
+    /// The row of the task's plan it is for, once for each of several, in place of those named before; your only open
+    /// row there without it. The link takes it for you.
+    #[arg(long)]
+    row: Vec<String>,
+    /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
+    #[arg(long)]
+    answers: Option<BodyFile>,
+    /// Print the questions past the limit too.
+    #[arg(long)]
+    all: bool,
+}
+
+impl Command for LinkArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(About::requests([&self.url]).rows(&self.row).within(&self.id))
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let LinkArgs {
+            id,
+            url,
+            head,
+            branch,
+            row,
+            answers,
+            all,
+        } = self;
+        let place = &ctx.company;
+        let github = place.github()?.with_reserve();
+        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let mut post = Post {
+            place,
+            out: &mut *ctx.out,
+        };
+        let answers = answers.as_ref().map(BodyFile::read).transpose()?;
+        let answers: Option<GivenAnswers> = answers
+            .map(|text| text.parse())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("--answers {e}")))?;
+        let co = &mut place.judging(place.store(&checked)?, &github)?;
+        let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
+        let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
+        let linking = co.may_link(id.as_str(), &url)?;
+        if linking == Linking::Again {
+            post.out
+                .print(format_args!("{url} is linked to {id} already, by you.\n"))?;
+            post.rows_of(co, &id, &url, rows)?;
+            if answers.is_some() || co.asks_authors()? {
+                let sha = github.pull_request(Some(&url.to_string()), None, &cwd)?.head_sha;
+                let at = AskedAt {
+                    task_id: id.as_str(),
+                    pr: &url,
+                    sha: &sha,
+                };
+                let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
+                post.out.print(asked)?;
+            }
+            post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        let named = |branch: String| Some(branch).filter(|branch| !branch.is_empty());
+        let from = match head {
+            Some(head) => LinkedFrom {
+                branch: branch.and_then(named),
+                head: Some(head),
+            },
+            None => {
+                let git = place.git()?;
+                LinkedFrom {
+                    branch: named(git.current_branch(&cwd)?),
+                    head: git.commit(&cwd, "HEAD")?,
+                }
+            }
+        };
+        let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
+        let default = if co.base_rule(&pr) {
+            Some(github.repo_default_branch(&pr.reference.repo)?)
+        } else {
+            None
+        };
+        let linked = Link {
+            files: github.changed_files(&pr)?,
+            default,
+            pr,
+            from,
+        };
+        let sha = linked.pr.head_sha.clone();
+        let linked = co.link(id.as_str(), &linked)?;
+        let task = &linked.task;
+        if linked.routed {
+            let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
+            post.routed(task, &url, linker)?;
+        }
+        post.rows_of(co, &id, &url, rows)?;
+        let author = co.session.id.clone();
+        post.last_row(co, &id, &author, &[]);
+        if let Linking::Corrects(before) = linking {
+            let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
+            let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
+            post.out.print(format_args!(
+                "{url} is linked to {id} by you now, no longer by {was}: a verdict {was} gave there does not \
+                 count; it records its review again.\n"
+            ))?;
+            let text = format!(
+                "{id}: {author} is the author of {url} now, in your place, and a verdict you gave there does \
+                 not count. If you review it, record your review again. If you wrote it, give no verdict: run \
+                 `co pr link {id} {url}` from the checkout of its branch before {author} self-reviews it."
+            );
+            Post::landed(
+                post.tell(&before, text, Kind::Notice),
+                format!("the notice to {before}"),
+            );
+        }
+        let at = AskedAt {
+            task_id: id.as_str(),
+            pr: &url,
+            sha: &sha,
+        };
+        let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
+        post.out.print(asked)?;
+        post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
