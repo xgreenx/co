@@ -155,6 +155,17 @@ impl Company<'_> {
         })
     }
 
+    /// Why nobody takes `row` of `task` or lets go of it now: its last look is open, and only that look ends it or frees
+    /// it.
+    pub(crate) fn held_by_look(task: &Task, row: &Row) -> Option<Refusal> {
+        task.open_look(row.id())?;
+        let (task, row) = (&task.id, row.id());
+        Some(Refusal::new(format!(
+            "row {row} of {task} is merged, and somebody looks whether it works: `co look take {task} {row}` makes that look \
+             yours, unless you built the row."
+        )))
+    }
+
     /// Opens the look that `opened` tells, unless the log had one about the same merges since it was worked out.
     pub fn open_look(
         &mut self,

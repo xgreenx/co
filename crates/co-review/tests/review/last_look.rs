@@ -27,6 +27,7 @@ use co_review::{
         How,
     },
     last_look::Settled,
+    leave::Leaving,
     wanted::Wanted,
 };
 use co_store::{
@@ -145,6 +146,26 @@ fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
     assert!(own.contains("nobody has the look at row A"), "{own}");
     desk.co("team-lead").settle_look(desk.id(), "A", works())?;
     assert_eq!(desk.store().load(&desk.task)?.open_look("A"), None);
+    Ok(())
+}
+
+/// Breaks: let the builder, or anybody once the plan says free, take the row away from its look and end it without one.
+#[test]
+fn a_row_with_an_open_look_is_neither_let_go_of_nor_taken() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let left = desk
+        .co("dev-9")
+        .leave(desk.id(), "A", Leaving::back("it is merged".into(), None)?)
+        .refused();
+    assert!(left.contains("co look take"), "{left}");
+    let plan = desk.file("plan.md");
+    let free = plan.replace("dev-9 (took; was free (developer))", "free (developer)");
+    fs::write(desk.path("plan.md"), free)?;
+    for member in ["dev-9", "dev-3"] {
+        let taken = desk.co(member).take(desk.id(), alone("A")).refused();
+        assert!(taken.contains("co look take"), "{member}: {taken}");
+    }
+    assert!(desk.store().load(&desk.task)?.open_look("A").is_some());
     Ok(())
 }
 
