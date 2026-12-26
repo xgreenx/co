@@ -8,6 +8,7 @@ use co_fixtures::tasks::{
     pull,
 };
 use co_messages::answer::Answer;
+use co_store::roster::Change;
 use co_watch::{
     calls::CallNews,
     designdrafts::{
@@ -184,6 +185,60 @@ fn the_drafts_go_out_when_their_time_is_over() {
     assert!(late.contains("went out at"), "{late}");
     seats.starts_anew();
     assert_eq!(seats.sent("2026-12-20T11:30:00Z"), []);
+}
+
+/// A pass that began before a draft came gives the seat to another member of the role. Break: take a second draft of one
+/// role, and it stands beside the first as if a role more had been called.
+#[test]
+fn a_role_hands_in_one_draft_whoever_has_its_seat() {
+    let seats = Seats::designing(CALLED);
+    seats.second("dry-second", Presence::Idle);
+    seats.hand_in(FIRST, draft(OURS)).unwrap();
+    let board = &seats.duty.board;
+    let mut followed = board.seats(&pull(URL)).unwrap();
+    for seat in &mut followed.seats {
+        if seat.to.as_deref() == Some(FIRST) {
+            seat.to = Some(SECOND.to_owned());
+        }
+    }
+    let author = followed.author.clone();
+    board.show([(pull(URL), followed)].into(), [(pull(URL), author)].into());
+
+    let refused = seats.hand_in(SECOND, draft(THEIRS)).unwrap_err();
+
+    assert!(refused.contains("waits for no draft of yours"), "{refused}");
+    assert_eq!(
+        seats.hand_in(ARCHITECT, draft(THEIRS)).unwrap(),
+        "2 of 2 are in"
+    );
+}
+
+/// Breaks: send the drafts of a design whose row a stop holds; or lose them, and nobody hears once it ends.
+#[test]
+fn a_stop_of_its_row_keeps_the_drafts_until_it_ends() {
+    let seats = Seats::designing(CALLED);
+    seats.hand_in(ARCHITECT, draft(OURS)).unwrap();
+    let at = SOON.parse::<jiff::Timestamp>().unwrap().into();
+    let held = Change::Held {
+        at,
+        entry: "u-1".into(),
+        words: "every task but one".into(),
+        except: ["T-0999".to_owned()].into(),
+    };
+    seats.desk.roster(held, "staff hold");
+    assert_eq!(seats.sent(AT_THE_END), []);
+
+    let lifted = Change::Lifted {
+        at,
+        entry: "u-2".into(),
+        words: "go on".into(),
+        stops: None,
+    };
+    seats.desk.roster(lifted, "staff lift");
+    let sent = seats.sent("2026-12-20T10:45:00Z");
+
+    let to: Vec<&str> = sent.iter().map(|(to, _)| to.as_str()).collect();
+    assert_eq!(to, [ARCHITECT, LEAD]);
 }
 
 /// Breaks: count a reason as a draft, and nobody is asked who writes the design; or send the reason to nobody.
