@@ -97,7 +97,9 @@ impl Command for LinkArgs {
                 None => post.rows_of(co, &id, &url, rows)?,
             }
             if answers.is_some() || co.asks_authors()? {
-                let sha = github.pull_request(Some(&url.to_string()), None, &cwd)?.head_sha;
+                let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
+                post.added(&pr)?;
+                let sha = pr.head_sha;
                 let at = AskedAt {
                     task_id: id.as_str(),
                     pr: &url,
@@ -137,6 +139,7 @@ impl Command for LinkArgs {
             from,
         };
         let sha = linked.pr.head_sha.clone();
+        let pr = linked.pr.clone();
         let linked = co.link(id.as_str(), &linked)?;
         let task = &linked.task;
         if linked.routed {
@@ -166,6 +169,7 @@ impl Command for LinkArgs {
                 format!("the notice to {before}"),
             );
         }
+        post.added(&pr)?;
         let at = AskedAt {
             task_id: id.as_str(),
             pr: &url,

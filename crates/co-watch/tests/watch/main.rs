@@ -34,6 +34,7 @@ mod leadlast;
 mod leadless;
 mod leftapprovals;
 mod leftrows;
+mod lints;
 mod mcpserver;
 mod mergelooks;
 mod moves;

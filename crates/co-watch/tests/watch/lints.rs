@@ -1,0 +1,204 @@
+//! What the lint says of a request's change, and which author hears of it, over a repository whose Rust code lies in a
+//! folder of its own.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use co_core::daemon::Serves as _;
+use co_core::{Repo, Sha};
+use co_fixtures::github::{FakeGitHub, Repo as _, TRUNK};
+use co_fixtures::tasks::{REPO, URL, commit_id};
+use co_github::{Copies, FetchLogin, Mirrors, Source};
+use co_messages::members::KeptStaff;
+use co_watch::callersindex::{Reviewed, UnderReview};
+use co_watch::duty::{Duty as _, Tell};
+use co_watch::lints::{LintAsk, Linted, Linter, Lints, LintsTold};
+use jiff::Timestamp;
+
+use crate::duties::Desk;
+
+/// The requests under review; none while they are not known.
+#[derive(Default)]
+struct Open(Mutex<Option<Vec<UnderReview>>>);
+
+impl Reviewed for Open {
+    fn repositories(&self) -> BTreeSet<Repo> {
+        [REPO.parse().expect("a repository")].into()
+    }
+
+    fn under_review(&self, _: &Repo) -> Option<Vec<UnderReview>> {
+        self.0.lock().expect("the requests").clone()
+    }
+}
+
+/// The staffed task, whose developer wrote PR 9, and the repository of it as GitHub serves it.
+struct Case {
+    desk: Desk,
+    base: Sha,
+    open: Arc<Open>,
+    told: LintsTold,
+}
+
+impl Case {
+    fn new() -> Case {
+        let desk = Desk::planned(&[]);
+        let mut case = Case {
+            desk,
+            base: commit_id("b"),
+            open: Arc::default(),
+            told: LintsTold::default(),
+        };
+        fs::create_dir_all(case.origin()).expect("the repository");
+        case.origin().init(TRUNK);
+        case.write("onchain/program/src/lib.rs", "pub fn old(row: &Row) {}\n");
+        case.write("README.md", "one\n");
+        case.base = commit_id(&case.origin().commit_all("start"));
+        case
+    }
+
+    fn root(&self) -> PathBuf {
+        self.desk.tasks.root().join("lints")
+    }
+
+    fn origin(&self) -> PathBuf {
+        self.root().join("origin").join(format!("{REPO}.git"))
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let at = self.origin().join(path);
+        fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
+        fs::write(at, text).expect("a file");
+    }
+
+    /// A commit of `text` in the file at `path`, which is under review from now on.
+    fn push(&self, path: &str, text: &str) -> Sha {
+        self.write(path, text);
+        let head = commit_id(&self.origin().commit_all("a change"));
+        *self.open.0.lock().expect("the requests") = Some(vec![UnderReview {
+            pr: URL.parse().expect("a pull request"),
+            head: head.clone(),
+            base: TRUNK.to_owned(),
+        }]);
+        head
+    }
+
+    fn linter(&self) -> Linter {
+        Linter {
+            copies: Arc::new(Copies::of(Mirrors {
+                folder: self.root().join("copies"),
+                source: Source {
+                    address: format!("file://{}/", self.root().join("origin").display()),
+                    protocol: "file",
+                    login: FetchLogin::Nobody,
+                },
+            })),
+        }
+    }
+
+    fn says(&self, head: &Sha) -> Option<Linted> {
+        let ask = LintAsk {
+            repo: REPO.parse().expect("a repository"),
+            base: self.base.clone(),
+            head: head.clone(),
+        };
+        self.linter().serve(ask).expect("the lint reads it")
+    }
+
+    /// One pass, where GitHub tells the request at `head` and where it left its base; the duty starts anew for it.
+    fn pass(&mut self, head: &Sha) -> (Vec<Tell>, bool) {
+        let mut github = FakeGitHub::default();
+        github.add(URL, head.as_str(), &[]);
+        github.prs.get_mut(URL).expect("the request").base_sha = Some(self.base.clone());
+        let mut duty = Lints {
+            github: Arc::new(github),
+            linter: self.linter(),
+            reviewed: Arc::clone(&self.open) as Arc<dyn Reviewed>,
+            staff: Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading()))),
+            unread: false,
+        };
+        let tells = duty.pass(&mut self.told, Timestamp::UNIX_EPOCH).expect("a pass");
+        (tells, duty.unread)
+    }
+}
+
+/// Breaks: look only below a `Cargo.toml` or `src` in the root; or compare with the base's own commit in place of nothing.
+#[test]
+fn a_change_is_read_wherever_its_rust_lies() {
+    let case = Case::new();
+    let text = "pub fn old(row: &Row) {}\npub fn next(row: &Row) {}\n";
+    let head = case.push("onchain/program/src/lib.rs", text);
+    let linted = case.says(&head).expect("it says something");
+    assert!(linted.refused);
+    assert!(
+        linted
+            .says
+            .starts_with("- onchain/program/src/lib.rs:2: fn next belongs on Row: "),
+        "{}",
+        linted.says
+    );
+    assert_eq!(linted.says.lines().count(), 1, "{}", linted.says);
+}
+
+/// Breaks: read every file as Rust; or refuse for a file that does not read.
+#[test]
+fn a_change_without_rust_says_nothing_and_a_file_that_does_not_read_refuses_nothing() {
+    let case = Case::new();
+    assert_eq!(case.says(&case.push("README.md", "fn (\n")), None);
+    let linted = case.says(&case.push("onchain/new.rs", "fn (\n")).expect("it is told");
+    assert!(
+        !linted.refused && linted.says.contains("onchain/new.rs does not read"),
+        "{}",
+        linted.says
+    );
+}
+
+/// Breaks: leave the old name of a renamed file out.
+#[test]
+fn a_file_that_is_renamed_adds_nothing() {
+    let case = Case::new();
+    fs::remove_file(case.origin().join("onchain/program/src/lib.rs")).expect("it was there");
+    let head = case.push("onchain/program/src/rows.rs", "pub fn old(row: &Row) {}\n");
+    assert_eq!(case.says(&head), None);
+}
+
+/// Breaks: tell of a head at each pass; or tell somebody else than the author.
+#[test]
+fn the_author_hears_once_of_each_head_that_adds_one() {
+    let mut case = Case::new();
+    assert_eq!(
+        case.pass(&commit_id("c")),
+        (Vec::new(), false),
+        "no request is known yet"
+    );
+    let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
+    let (tells, unread) = case.pass(&head);
+    let [tell] = tells.as_slice() else {
+        panic!("one message: {tells:?}")
+    };
+    assert!(!unread && !tell.notice);
+    assert_eq!(tell.address, "local_developer");
+    assert!(
+        tell.text
+            .contains("onchain/program/src/next.rs:1: fn next belongs on Row"),
+        "{}",
+        tell.text
+    );
+    assert_eq!(case.pass(&head), (Vec::new(), false), "the same head");
+    let mended = case.push("onchain/program/src/next.rs", "impl Row { pub fn next(&self) {} }\n");
+    assert_eq!(case.pass(&mended), (Vec::new(), false), "a head that adds none");
+}
+
+/// Break: take a head for read whose commit nobody could fetch.
+#[test]
+fn a_head_that_can_not_be_read_is_read_later() {
+    let mut case = Case::new();
+    let head = case.push("onchain/program/src/next.rs", "pub fn next(row: &Row) {}\n");
+    let origin = case.origin();
+    let aside = case.root().join("aside");
+    fs::rename(&origin, &aside).expect("it moves");
+    assert_eq!(case.pass(&head), (Vec::new(), true));
+    fs::rename(&aside, &origin).expect("it moves back");
+    assert_eq!(case.pass(&head).0.len(), 1);
+}

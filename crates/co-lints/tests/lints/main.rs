@@ -1,5 +1,6 @@
 //! co-lints' suite: small files, and the functions it names in them.
 
+mod change;
 mod standing;
 
 use co_lints::{Free, NotRust};

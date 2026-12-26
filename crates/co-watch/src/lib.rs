@@ -40,6 +40,7 @@ pub mod leadlast;
 pub mod leadless;
 pub mod leftapprovals;
 pub mod leftrows;
+pub mod lints;
 pub mod listed;
 pub mod mergelooks;
 pub mod moves;

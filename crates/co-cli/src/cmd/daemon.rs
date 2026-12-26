@@ -63,7 +63,7 @@ use co_core::{
     At, Build, CLAUDE_CHILD, Clock, Command, CommandRunner, Env, Home, PrState, PullRequestRef, Refusal,
     SessionRecords, System, SystemClock, Wakes,
 };
-use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_github::{Carry, Copies, Counts, Gh, KeptCarry, Known, Mirrors, SecondLook, TellsCompares};
 use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
@@ -95,6 +95,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::lints::Linter;
 use co_watch::mergelooks::HearsComplete;
 use co_watch::moves::{Moves, Sources};
 use co_watch::ownlogin::Refused;
@@ -412,6 +413,8 @@ pub struct Daemon {
     home: Home,
     /// What it read of commits, for each of its parts that judges a pull request.
     known: Known,
+    /// Reads what a request adds, from the copies that commits are compared in.
+    linter: Linter,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
     /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
@@ -495,17 +498,18 @@ impl Daemon {
             store
         });
         let state = home.state_dir(&id);
-        let copies = Copies::of(Mirrors {
+        let copies = Arc::new(Copies::of(Mirrors {
             folder: StateCopies::of(state.clone()).at(CopyUse::Compares),
             source: serves.source(build.fetches_as()),
-        });
-        let known = Known::new(state).compared_by(Arc::new(copies));
+        }));
+        let known = Known::new(state).compared_by(Arc::clone(&copies) as Arc<dyn TellsCompares>);
         let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let (refused, asked) = (Refused::logged(), Counts::default());
         let github = serves.github(&main, &refused, &asked);
         let carry = KeptCarry::new(github, known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
+            linter: Linter { copies },
             refused,
             asked,
             carry: Arc::new(carry),

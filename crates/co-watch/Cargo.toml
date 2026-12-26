@@ -21,6 +21,7 @@ co-core.workspace = true
 co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
+co-lints.workspace = true
 co-messages.workspace = true
 # co-reader: a visitor's report, summed up by a session with no tool.
 co-reader.workspace = true

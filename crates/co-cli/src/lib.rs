@@ -27,6 +27,7 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
+    mod lints;
     pub mod listening;
     pub mod lock;
     pub mod memory;

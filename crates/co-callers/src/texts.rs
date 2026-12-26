@@ -12,10 +12,13 @@ const GIT: Duration = Duration::from_secs(60);
 pub(crate) type Texts = BTreeMap<String, String>;
 
 /// The files of a commit in a clone.
-pub(crate) struct Files<'c> {
-    pub(crate) clone: &'c Path,
-    pub(crate) commit: &'c Sha,
-    pub(crate) runner: &'c dyn CommandRunner,
+pub struct Files<'c> {
+    /// The clone, or its git folder.
+    pub clone: &'c Path,
+    /// The commit.
+    pub commit: &'c Sha,
+    /// What starts git.
+    pub runner: &'c dyn CommandRunner,
 }
 
 impl Files<'_> {
@@ -28,8 +31,8 @@ impl Files<'_> {
         Ok(String::from_utf8_lossy(&listed).into_owned())
     }
 
-    /// The text of each of `files`.
-    pub(crate) fn texts<'f>(&self, files: impl IntoIterator<Item = &'f str>) -> Result<Texts, RunError> {
+    /// The text of each of `files` that the commit holds.
+    pub fn texts<'f>(&self, files: impl IntoIterator<Item = &'f str>) -> Result<Texts, RunError> {
         let files: Vec<&str> = files.into_iter().filter(|file| !file.contains('\n')).collect();
         if files.is_empty() {
             return Ok(Texts::new());
