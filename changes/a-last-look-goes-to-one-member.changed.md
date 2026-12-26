@@ -3,5 +3,5 @@
   developers. While they have it, no other row is offered to them. A look that nobody settled in an hour goes to the next at
   rest, and the first one hears so.
 - **`co look waits` says when it can be seen, and frees whoever has the look:** `co look waits <task> <row> "<for what>" --at
-  <time>`, or `--event "<what has to happen>"` where nobody knows the hour. The look is given again at that time, or after a
-  day for an event; until then `co order <task>` and the page show what it waits for.
+  <time>`, or `--event "<what has to happen>"` where nobody knows the hour. The look is given again at that time, a week
+  ahead at most, or after a day for an event; until then `co order <task>` and the page show what it waits for.
