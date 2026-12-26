@@ -45,6 +45,7 @@ pub(crate) fn open(n: u64, file: &str) -> OpenPull {
         draft: false,
         opened: opened.parse::<At>().expect("a time"),
         branch: format!("change-{n}"),
+        base: "main".to_owned(),
         fork: false,
         lines: 1,
         files: vec![file.to_owned()],
