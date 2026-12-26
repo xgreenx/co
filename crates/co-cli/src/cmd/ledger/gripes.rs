@@ -3,16 +3,14 @@
 use std::fmt;
 
 use clap::{ArgGroup, Args, Subcommand};
-use co_core::daemon::ask;
 use co_core::{DecisionId, Refusal};
 use co_ledger::Signature;
 use co_ledger::decisions::Ledger;
 use co_ledger::gripes::{End, Gripe, GripeId, Gripes, Mend, Minutes, Named, Naming, Shown, Standing, Which};
-use co_messages::envelope::{Kind, Outgoing, SendRoute};
+use co_messages::envelope::Kind;
 use co_store::order::Subtask;
 
 use super::{Office, Pen};
-use crate::cmd::msg::ANSWER;
 
 /// How many near gripes are shown.
 const NEAR: usize = 5;
@@ -206,19 +204,11 @@ impl Answered {
     /// Tells `member` the reason. Answers who got it.
     pub fn tell(&self, member: &str, company: &crate::Company<'_>) -> Result<String, Refusal> {
         let Answered { gripe, end, .. } = self;
-        let outgoing = Outgoing {
-            address: member.to_owned(),
-            text: format!(
-                "Your gripe {id} ({text}) is ended by {end}. Met again? `co gripe \"<what it cost>\" --same {id}` opens it.",
-                id = gripe.id,
-                text = gripe.text(),
-            ),
-            kind: Kind::Notice,
-            no_deadline: false,
-            merge: None,
-        };
-        let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
-        Ok(format!("{} with {}", names.join(", "), sent.id))
+        let text = format!(
+            "Your gripe {id} ({text}) is ended by {end}. Met again? `co gripe \"<what it cost>\" --same {id}` opens it.",
+            id = gripe.id,
+            text = gripe.text(),
+        );
+        company.tell(member, text, Kind::Notice)
     }
 }

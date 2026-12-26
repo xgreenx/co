@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use co_core::{Acts, Clock, Doer, Refusal, Sha};
+use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
 use co_fixtures::github::nothing_before;
 use co_fixtures::staff::{held, lifted};
 use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, Seen};
@@ -22,6 +22,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
+use co_messages::msg::requests::{Asked, KeptRequests, Stood};
 use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -156,6 +157,22 @@ impl Looks for World {
     }
 }
 
+impl KeptRequests for World {
+    fn stood(&self, _: &PullRequestRef) -> Option<Stood> {
+        None
+    }
+
+    fn look(&self, _: &Act) -> Result<Option<Look>, Refusal> {
+        Ok(None)
+    }
+
+    fn ask(&self, _: &PullRequestRef) {}
+
+    fn moves(&self) -> u64 {
+        0
+    }
+}
+
 impl Acting for World {
     fn before(&self, _: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
         assert!(pressed, "the owner pressed it");
@@ -239,6 +256,8 @@ impl Page {
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
+            requests: world.clone(),
+            asked: Asked::default(),
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),

@@ -38,8 +38,7 @@ impl Git {
     }
 
     fn run(&self, clone: &Path, args: &[&str], input: impl Into<Vec<u8>>) -> Result<Done, RunError> {
-        let argv = ["git", "--no-replace-objects"].iter().chain(args);
-        let command = Command::new(argv.map(|&arg| arg.to_owned()), TIMEOUT);
+        let command = Command::git(["--no-replace-objects"].iter().chain(args), TIMEOUT);
         System::default().run(&command.cwd(clone).env(self.env.clone()).input(input))
     }
 

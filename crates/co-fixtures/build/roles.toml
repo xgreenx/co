@@ -1,3 +1,7 @@
+# The roles, and the texts their prompts are made from.
+# A role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers,
+# `records = true` for one that may write a knowledge record.
+
 # The sample company's roles: the material each prompt is composed from, and one table per role.
 [personality]
 repo = "ada/personality"

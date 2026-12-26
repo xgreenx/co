@@ -365,10 +365,7 @@ impl<O: Owner> StillNeeded<O> {
             let questions = self.sends.room.of(&id)?;
             let words = questions.answer(&question).and_then(Answer::words);
             if words.is_some_and(|words| words.starts_with("yes")) {
-                let session = Session {
-                    id: WATCHER.to_owned(),
-                    claude: None,
-                };
+                let session = Session::watcher();
                 let writer = Writer {
                     session: &session,
                     routing: &self.routing,

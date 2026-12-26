@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::details::Details;
-use co_core::{Acts, Clock, Doer, Refusal, Sha, TaskId};
+use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha, TaskId};
 use co_fixtures::github::nothing_before;
 use co_github::{Act, ActError, Acting, Before, HeldBack, MergeMethod, RequiredChecks, Rules, Seen, WaitsOn};
 use co_messages::awaited::Item;
@@ -25,6 +25,7 @@ use co_messages::messages::record::{
 };
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing, Waiting};
+use co_messages::msg::requests::{Asked, KeptRequests, Stood};
 use co_messages::queue::HeldPr;
 use co_store::roster::Directory;
 use co_store::store::ReadStore;
@@ -161,6 +162,12 @@ pub(crate) struct World {
     /// What the pull request ends at, where that covers the press; an error where nobody can tell.
     mended: Mutex<Option<Result<Sha, Refusal>>>,
     room: Mutex<Option<Arc<Room>>>,
+    /// How the daemon keeps every pull request; none before GitHub told of one.
+    pub(crate) stood: Mutex<Option<Stood>>,
+    /// The pull requests it was to ask of once more.
+    pub(crate) anew: Mutex<Vec<PullRequestRef>>,
+    /// How often GitHub was asked what holds back a press that waits.
+    held_back: Mutex<usize>,
 }
 
 impl World {
@@ -197,6 +204,24 @@ impl Looks for World {
     }
 }
 
+impl KeptRequests for World {
+    fn stood(&self, _: &PullRequestRef) -> Option<Stood> {
+        *self.stood.lock().expect("how it stood")
+    }
+
+    fn look(&self, act: &Act) -> Result<Option<Look>, Refusal> {
+        Looks::look(self, act).map(Some)
+    }
+
+    fn ask(&self, pr: &PullRequestRef) {
+        self.anew.lock().expect("the pull requests").push(pr.clone());
+    }
+
+    fn moves(&self) -> u64 {
+        0
+    }
+}
+
 impl Acting for World {
     fn before(&self, act: &Act, _: &Doer, pressed: bool) -> Result<Before, ActError> {
         assert!(pressed, "the owner pressed it");
@@ -219,6 +244,7 @@ impl Acting for World {
     }
 
     fn waits(&self, _: &Act, _: &Before) -> Option<HeldBack> {
+        *self.held_back.lock().expect("the count") += 1;
         self.waits.lock().expect("what holds it back").clone()
     }
 }
@@ -266,6 +292,8 @@ impl Page {
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),
+            requests: world.clone(),
+            asked: Asked::default(),
             acting: world.clone(),
             secrets: Arc::new(Password),
             busy: Busy::default(),
@@ -287,6 +315,7 @@ impl Page {
     fn restarted(&self) -> Pressing {
         Pressing {
             busy: Busy::default(),
+            asked: Asked::default(),
             waiting: Waiting::open(self.file()),
             ..self.pressing.clone()
         }
@@ -833,6 +862,38 @@ struct NextWeek;
 impl Clock for NextWeek {
     fn now(&self) -> Timestamp {
         "2026-05-11T12:00:00Z".parse().expect("a time")
+    }
+}
+
+/// Break: ask GitHub at each look, or let only another state count, and one that failed to answer is never asked again.
+#[test]
+fn a_press_that_waits_asks_github_again_only_once_its_pull_request_moved() {
+    let page = Page::with(merge(false), vec![waits(WaitsOn::Conflict)]);
+    let told = |since: &str, read: &str| {
+        let at = |text: &str| text.parse().expect("a time");
+        *page.world.stood.lock().expect("how it stood") = Some(Stood {
+            since: at(since),
+            read: at(read),
+        });
+    };
+    let asked = || *page.world.held_back.lock().expect("the count");
+    *page.world.waits.lock().expect("what holds it back") = Some(HeldBack {
+        on: WaitsOn::Conflict,
+        why: "It conflicts.".to_owned(),
+        rules: None,
+    });
+    page.press();
+    let (noon, later) = ("2026-05-04T12:00:00Z", "2026-05-04T12:05:00Z");
+    for (since, read, asks) in [
+        (noon, noon, 1),
+        (noon, noon, 1),
+        (noon, later, 2),
+        (later, later, 3),
+        (later, later, 3),
+    ] {
+        told(since, read);
+        page.pressing.read_again(signed_in);
+        assert_eq!(asked(), asks, "{since} {read}");
     }
 }
 

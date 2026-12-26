@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_messages::answer::Served;
 use co_messages::queue::{
     HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, SelfMergeRoute, SelfMergeSwitchRoute, SelfMergesRoute,
-    UnholdRoute,
+    StandingLinesRoute, UnholdRoute,
 };
 
 use super::Handlers;
@@ -25,7 +25,8 @@ impl Common<'_> {
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending, identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
-            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading, identify.clone())),
+            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<StandingLinesRoute, _>::of(reading, identify.clone())),
         ]
     }
 }
