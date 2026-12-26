@@ -42,7 +42,7 @@ pub use judge::{Approvals, FilesAt, Judge, KeptFiles, MergedAlready, NoReviews, 
 pub(crate) use judged::Judged;
 pub use missing::{ChangedPaths, MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
-pub use read::{Listing, LoadError, Tasks};
+pub use read::{Listing, LoadError, LogFile, Tasks};
 pub use recall::{Look, Recall};
 pub use turn::{Asking, Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
 

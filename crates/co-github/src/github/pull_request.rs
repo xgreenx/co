@@ -886,19 +886,6 @@ pub struct Settlement {
     pub commit: Option<Sha>,
 }
 
-/// A PR's state, whether it is a draft, and its opener.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkState {
-    /// Open, merged or closed.
-    pub state: PrState,
-    /// Whether GitHub marks it a draft.
-    pub draft: bool,
-    /// Who opened it.
-    pub author: Login,
-    /// Whether GitHub marks the opener a bot.
-    pub bot: bool,
-}
-
 /// An open PR or issue as `gh search` gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]

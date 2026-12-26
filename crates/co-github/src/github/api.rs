@@ -6,6 +6,7 @@ use std::thread;
 use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
 use serde::de::DeserializeOwned;
 
+use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
 use crate::github::pause::{Pauses, Quota};
@@ -21,6 +22,8 @@ const AT_ONCE: usize = 8;
 pub(crate) struct Api {
     pub(crate) tool: Tool,
     pub(crate) pauses: Pauses,
+    /// The calls it asked.
+    pub(crate) counts: Counts,
     /// The App's reading tokens; none in a company without an App.
     pub(crate) tokens: Option<Box<dyn ReadTokens>>,
     /// Whether the login `gh` holds reads once the App's limit is used up.
@@ -77,8 +80,22 @@ impl Api {
             command = command.env(self.tool.env.clone().with_token(&app.token));
         }
         let account = app.map(|app| app.account.as_str());
-        self.pauses
-            .ask(account, Quota::of(args), || read(command.within(&self.tool.process)?))
+        self.unpaused(account, args, || read(command.within(&self.tool.process)?))
+    }
+
+    /// What `ask` answers, which runs `gh <args>` as the App on `account` or on the login `gh` holds: counted, and not
+    /// asked while a pause holds it.
+    pub(crate) fn unpaused<T>(
+        &self,
+        account: Option<&str>,
+        args: &[&str],
+        ask: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.pauses.ask(account, Quota::of(args), || {
+            let answer = ask();
+            self.counts.note(Payer::of(account), args, &answer);
+            answer
+        })
     }
 
     /// A GraphQL query's answer, asked as `app` or on the login `gh` holds. A field GitHub cannot resolve, such as a PR

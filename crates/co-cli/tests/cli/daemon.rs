@@ -35,7 +35,8 @@ use co_core::{
 };
 use co_fixtures::staff::{held, hired};
 use co_fixtures::store::{GitStore, git};
-use co_fixtures::tasks::{REPO, session};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, session};
+use co_github::{CarryAsk, CarryQuestion, CarryRoute};
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
@@ -1226,6 +1227,22 @@ fn a_turn_s_end_names_once_a_question_to_a_manager_that_holds_nobody() {
     assert_eq!(says(), None, "the manager wrote back");
     send("local_peer", "boss", "Which one goes first? Please say!");
     assert_eq!(says(), None, "the manager has to answer");
+    drop(serving);
+}
+
+/// The daemon lends a command its carry; where GitHub answers it nothing, it says so and refuses nothing. Break: leave the
+/// carry out of the daemon's handlers, and each verdict asks GitHub itself without a word.
+#[test]
+fn the_daemon_answers_what_a_carry_is_asked() {
+    let lab = Lab::open();
+    let serving = lab.serving_by_home();
+    let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
+    let asked = CarryAsk {
+        pr: pull(URL),
+        asked: CarryQuestion::Heads(commit_id(HEAD)),
+    };
+    let answer = ask::<CarryRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("carry: {e}"));
+    assert_eq!(answer, None);
     drop(serving);
 }
 
