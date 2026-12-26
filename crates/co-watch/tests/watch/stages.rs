@@ -473,12 +473,13 @@ fn a_start_asks_github_nothing_for_each_merge() {
         program: Some(Arc::new(Newest)),
         ..epic.unread(github)
     };
-    let looks = reads.room.moves(Part::Looks);
+    let moves = || [Part::Served, Part::Looks].map(|part| reads.room.moves(part));
+    let [served, looks] = moves();
     reads.learn().expect("the merges");
     assert_eq!(
-        reads.room.moves(Part::Looks),
-        looks + 1,
-        "whoever shows a stage looks again"
+        moves(),
+        [served + 1, looks],
+        "whoever shows a stage looks again, and no look at GitHub ended"
     );
     assert_eq!(reads.held.lock().expect("what was told").len(), 40);
     assert!(reads.github.asked.lock().expect("the asks").is_empty());
