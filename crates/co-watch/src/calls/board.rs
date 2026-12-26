@@ -131,8 +131,10 @@ impl OpenSeat {
 pub struct Followed {
     /// The session of the member that linked it.
     pub author: String,
-    /// Its open seats.
+    /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
+    /// Whether a reviewer's changes stand at its newest commit, so that its author has to push.
+    pub changes: bool,
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
@@ -460,7 +462,8 @@ impl SeatTakes {
             let Some(pr) = pr else {
                 return Err(NotTaken::Nothing);
             };
-            let Some(followed) = self.board.seats(pr) else {
+            let open = |followed: &Followed| !followed.seats.is_empty();
+            let Some(followed) = self.board.seats(pr).filter(open) else {
                 return Err(NotTaken::NoSeat(pr.clone()));
             };
             let seats: Vec<String> =

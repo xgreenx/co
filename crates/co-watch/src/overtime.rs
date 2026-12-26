@@ -18,6 +18,7 @@ use co_core::{
 };
 use co_ledger::{
     gripes::Minutes,
+    stages::TimeParts,
     times::Times,
 };
 use co_messages::messages::{
@@ -144,8 +145,9 @@ impl fmt::Display for Used {
         }
         write!(
             f,
-            " `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
+            " Most of it went to {}: `co` saw {} in reviews and {} in queues. Name each other blocker: `co gripe \"<one line>\" --lost 20m --row \
              {row}`, so that it is mended for everybody. Leave out no review and no test for the time.",
+            TimeParts::of(clock, None).longest(),
             Minutes::from(clock.reviews),
             Minutes::from(clock.queue)
         )

@@ -16,6 +16,7 @@ use co_watch::{
     alertwatch::AlertSource,
     checks::Check,
     deploys::DeployRow,
+    diskspace::Room,
     hook::IssueWatch,
     pace::Budget,
     runwatch::Watched,
@@ -52,6 +53,8 @@ pub struct Parts {
     pub alerts: Option<AlertSource>,
     /// The checks of `checks.toml`.
     pub checks: Vec<Check>,
+    /// The free disk that `[room]` of `checks.toml` asks for; the defaults where it does not read.
+    pub room: Room,
     /// Where `budget.toml` has the accounts' use read.
     pub budget: Budget,
     /// The workflows whose runs deploy something, by `deploys.toml`.
@@ -98,6 +101,10 @@ impl Parts {
                 AlertSource::of(build),
             ),
             checks: starts.part("the company's own checks do not run", Check::all(build)),
+            room: starts.part(
+                "the disk is watched by the default room",
+                Room::in_build(build),
+            ),
             budget: starts
                 .part("the weekly budget's pace is not told", Budget::of(build)),
             deploys: starts

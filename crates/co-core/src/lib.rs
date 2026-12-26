@@ -119,6 +119,7 @@ pub use event::{
     PrHeld,
     PrJoined,
     PrLinked,
+    PrLook,
     PrMends,
     PrOutside,
     PrRow,

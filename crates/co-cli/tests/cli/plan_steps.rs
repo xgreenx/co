@@ -527,3 +527,56 @@ fn a_new_row_without_steps_is_refused_where_the_company_asks_for_them() {
     desk.plans(&renamed, &["--steps-file", &from])
         .expect("a renamed row");
 }
+
+/// Breaks: let a row end with a measure over a time; or refuse one before the last step, or a last step that names a limit.
+#[test]
+fn a_row_ends_with_one_look_and_not_with_a_measure() {
+    let desk = Rows::new();
+    let lasting =
+        "draw it\nmerged: the page\nlive: its calls of a busy hour, counted again";
+    let why = desk
+        .writes("developer", "Page", lasting)
+        .expect_err("a refusal");
+    let row = format!("{}/Page", desk.0.task());
+    assert!(
+        why.contains(&format!("the last step of {row} takes `a busy hour`")),
+        "{why}"
+    );
+    assert!(why.contains(&format!("--row {row}")), "{why}");
+    assert_eq!(
+        desk.steps("developer", "Page", &[]).as_deref(),
+        Ok("0 of 0 steps done\n")
+    );
+
+    let look = "count its calls of an hour on a copy\nmerged: the page\nlive: it answers within an hour";
+    desk.writes("developer", "Page", look).expect("steps");
+}
+
+/// Breaks: say nothing of a row with several merges, in either command that writes its steps; or ask it of one with one, or
+/// of a row whose steps are only read.
+#[test]
+fn a_row_of_several_requests_is_asked_whether_it_is_several_rows() {
+    let desk = Rows::new();
+    let asks = "has 2 open steps `merged:`. Does it need more than one request?";
+    let two = "draw it\nmerged: the page\nmerged: its print\nlive: a guest reads it";
+    let told = desk.writes("developer", "Page", two).expect("steps");
+    assert!(told.contains(asks), "{told}");
+    let read = desk.steps("developer", "Page", &[]).expect("its steps");
+    assert!(!read.contains(asks), "{read}");
+    let one = desk.writes(
+        "developer",
+        "Page",
+        &two.replace("merged: its print", "print it"),
+    );
+    assert!(!one.expect("steps").contains(asks));
+
+    let file = desk.0.saved(
+        "shelf.md",
+        &format!("Shelf:\n- {}\n", two.replace('\n', "\n- ")),
+    );
+    let text = [PLAN, SHELF].concat();
+    let told = desk
+        .plans(&text, &["--steps-file", &file])
+        .expect("the plan with its steps");
+    assert_eq!(told.matches(asks).count(), 1, "{told}");
+}

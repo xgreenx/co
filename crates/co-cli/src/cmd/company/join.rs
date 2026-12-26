@@ -22,6 +22,7 @@ use co_core::{
     Refusal,
     RunError,
     System,
+    daemon::ask,
 };
 use co_github::{
     FetchesMain as _,
@@ -37,13 +38,18 @@ use co_messages::{
 };
 use co_review::company::Company;
 
+use co_watch::crowded::ThroughRoute;
+
 use super::Post;
 use crate::{
     Checked,
     Command,
     Context,
     about::About,
-    cmd::msg::Print,
+    cmd::msg::{
+        ANSWER,
+        Print,
+    },
 };
 
 /// The most a call of git or gh may take.
@@ -65,6 +71,9 @@ pub struct JoinArgs {
     /// merged.
     #[arg(long)]
     row: Vec<String>,
+    /// Join it although it merges within minutes: its reviews and its tests start anew.
+    #[arg(long)]
+    anew: bool,
 }
 
 impl Command for JoinArgs {
@@ -81,7 +90,7 @@ impl Command for JoinArgs {
         ctx: &mut Context<'_>,
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
-        let JoinArgs { url, row } = self;
+        let JoinArgs { url, row, anew } = self;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let cwd = env::current_dir()
@@ -154,7 +163,20 @@ impl Command for JoinArgs {
         };
         co.may_go_along(&along, &url)?;
         let goes_on = own.is_some() || !row.is_empty();
-        let joined = here.join(&into, goes_on)?;
+        // It saves time alone: where the daemon does not tell, the join goes on.
+        let starts_anew = || {
+            let told = place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<ThroughRoute>(daemon, &url, ANSWER)?));
+            told.unwrap_or_else(|why| {
+                tracing::debug!(%why, "co pr join: how far the request is was not told");
+                None
+            })
+        };
+        let joined = here.join(&into, goes_on, || match anew {
+            true => None,
+            false => starts_anew(),
+        })?;
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
             joined.counted(),
@@ -275,8 +297,14 @@ impl Tools<'_> {
     }
 
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
-    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused.
-    fn join(&self, into: &OpenPull, goes_on: bool) -> Result<Joined, Refusal> {
+    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused. Where a
+    /// push would start anew what `starts_anew` names, nothing is pushed.
+    fn join(
+        &self,
+        into: &OpenPull,
+        goes_on: bool,
+        starts_anew: impl FnOnce() -> Option<String>,
+    ) -> Result<Joined, Refusal> {
         if !self
             .git(&["status", "--porcelain", "--untracked-files=no"])?
             .is_empty()
@@ -304,6 +332,13 @@ impl Tools<'_> {
             return Err(Refusal::new(format!(
                 "{} has every commit of this folder's branch",
                 into.pr
+            )));
+        }
+        if let Some(through) = starts_anew() {
+            let url = &into.pr;
+            return Err(Refusal::new(format!(
+                "nothing is joined: {url} merges within minutes, and a join starts {through} anew. Ask for a place of your \
+                 own with `gh pr create`: one comes free once it merged. To join all the same, add --anew"
             )));
         }
         // What the base brought is no work of this branch, by a merge of it or because the branch began there later.

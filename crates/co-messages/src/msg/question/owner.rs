@@ -43,10 +43,10 @@ use co_ledger::decisions::{
     Reach,
     RowName,
 };
+use co_store::stamp::UtcDay as _;
 use jiff::{
     SignedDuration,
     Timestamp,
-    tz::TimeZone,
 };
 
 use super::{
@@ -438,7 +438,7 @@ impl Questioning {
             return Ok(());
         }
         let ledger = Ledger::of(&*self.store)?;
-        let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
+        let today = self.sending.clock.now().utc_day();
         let moment = Moment::at(&*self.store, today);
         replaced.try_for_each(|id| {
             let refused =
@@ -645,7 +645,7 @@ impl Questioning {
         if let Some(other) = taken.reaches_only().filter(|only| *only != task) {
             return Err(refused(format!("it holds for {other} alone")).into());
         }
-        let today = now.to_zoned(TimeZone::UTC).date();
+        let today = now.utc_day();
         match ledger.hold(taken, &Moment::at(&*self.store, today)) {
             decisions::Hold::Holds | decisions::Hold::Over(Over::Used) => {}
             decisions::Hold::Over(_) | decisions::Hold::Unsorted => {

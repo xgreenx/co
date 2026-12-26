@@ -15,6 +15,7 @@ use co_core::{
     SessionRecord,
     Sessions,
 };
+use co_store::stamp::UtcDay;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
@@ -48,7 +49,6 @@ use crate::{
     },
     reviews::Reviews,
     spend::Counted,
-    stamp::UtcDay,
     transcript::AgentRead,
     turn::{
         ClosedTurn,

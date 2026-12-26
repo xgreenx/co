@@ -34,6 +34,7 @@ use co_fixtures::{
         FakeGitHub,
         ci_at,
     },
+    pr,
     settings::settings,
     tasks::{
         AT,
@@ -108,6 +109,8 @@ use crate::{
     program::Holding,
 };
 
+/// A second request of `Oven`.
+const OTHER: &str = pr!(10);
 const AUTHOR: &str = "local_developer";
 const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// The commit this program was built at, as a release build names it.
@@ -620,8 +623,8 @@ fn a_change_that_another_task_s_request_took_in_leaves_nothing_to_write() {
     assert_eq!(roof.map(|(_, row)| row.writes), Some(Some(false)));
 }
 
-/// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the
-/// merge; give a row of no taker a time; take the points of one row alone where two were taken together.
+/// The time counts from the take and stops with the last merge, which the row then tells how long ago it was; a row that
+/// nobody took has none. Breaks: count on after the merge; give a row of no taker a time; take the points of one row alone where two were taken together.
 #[test]
 fn a_taken_row_says_how_much_of_its_time_is_used() {
     let epic = Epic::open();
@@ -645,24 +648,37 @@ fn a_taken_row_says_how_much_of_its_time_is_used() {
         ["Door", "Oven", "Sign"]
             .map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())))
     };
-    assert_eq!(shown(40), rows("40 min of 55 min used, 15 min left"));
-    assert_eq!(shown(70), rows("1 h 10 min of 55 min used, 15 min over"));
+    let work = |used: &str| {
+        format!(
+            "{used} of 55 min used: {used} of work, 0 min for reviews, 0 min in queues;"
+        )
+    };
+    assert_eq!(shown(40), rows(&format!("{} 15 min left", work("40 min"))));
+    assert_eq!(
+        shown(70),
+        rows(&format!("{} 15 min over", work("1 h 10 min")))
+    );
 
     epic.merges(URL);
     let merged = shown(70);
     assert_eq!(
-        merged[0].1.as_deref(),
-        Some("1 h 10 min of 55 min used, 15 min over")
+        merged[0].1,
+        Some(format!("{} 15 min over", work("1 h 10 min")))
     );
     assert_eq!(
-        merged[1].1.as_deref(),
-        Some("0 min of 55 min used, 55 min left")
+        merged[1].1,
+        Some(format!(
+            "{} 55 min left; merged 1 h 10 min ago",
+            work("0 min")
+        ))
     );
 }
 
-/// Break: let a merge from before the take end the time of the take.
+/// A row taken again after its last merge uses none of its time while nothing new is open, and tells how long ago it
+/// merged; a request opened after that take starts its time. Breaks: count the wait for a version as used; or let the old
+/// merge end the time of the new request.
 #[test]
-fn a_row_taken_again_after_its_merge_starts_its_time_anew() {
+fn a_row_taken_again_after_its_merge_counts_only_a_new_request() {
     let epic = Epic::open();
     let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
                 | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n";
@@ -675,12 +691,29 @@ fn a_row_taken_again_after_its_merge_starts_its_time_anew() {
     epic.takes("Oven");
 
     let mut reads = epic.reads(github());
-    reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
-    let stages = reads.serve(Ask::default()).expect("the store reads");
-    let used = stages.rows.values().next().and_then(|row| row.time);
+    let used = |reads: &mut StageReads<FakeGitHub>| {
+        reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let used = stages.rows.values().next().and_then(|row| row.time);
+        used.map(|used| used.to_string())
+    };
     assert_eq!(
-        used.map(|used| used.to_string()).as_deref(),
-        Some("5 min of 40 min used, 35 min left")
+        used(&mut reads).as_deref(),
+        Some(
+            "0 min of 40 min used: 0 min of work, 0 min for reviews, 0 min in queues; 40 min left; merged 10 h 5 min ago"
+        )
+    );
+
+    epic.links(OTHER);
+    let mut both = github();
+    let ci = ci_at(HEAD, Some(RollupState::Success), "oven", "main");
+    both.ci.insert(OTHER.to_owned(), ci);
+    let mut reads = epic.reads(both);
+    assert_eq!(
+        used(&mut reads).as_deref(),
+        Some(
+            "5 min of 40 min used: 5 min of work, 0 min for reviews, 0 min in queues; 35 min left"
+        )
     );
 }
 

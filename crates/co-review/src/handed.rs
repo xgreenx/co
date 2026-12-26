@@ -1,6 +1,7 @@
 //! What a reviewer is handed beside a change, so that a memory that knows nothing of it can judge it: what the change is
 //! for, what the owner decided about that, and what others found. None of the request's own title, description or thread:
-//! a reviewer judges the change and not its author's account of it.
+//! a reviewer judges the change and not its author's account of it. How to see it live is its builder's word too, and is
+//! judged with the change.
 
 use std::{
     fmt::{
@@ -256,6 +257,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     }
                     Err(why) => writeln!(lines, "row {id}{of}: {why}"),
                 };
+                if let Some(look) = one.look_of(id) {
+                    let _ = writeln!(
+                        lines,
+                        "how to see {id} live, in its builder's words: `{}`, which has to show: {}",
+                        look.how, look.shows
+                    );
+                }
             }
         }
         let beside: Vec<&str> = files
