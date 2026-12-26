@@ -69,7 +69,7 @@ const NOTES: &str = "notes.toml";
 /// The files a service takes anew as it runs, as one set.
 pub const SET_FILES: [&str; 4] = [APPROVALS, LIMITS, Build::ROLES, ROUTING];
 /// What the members never take.
-const LIMITS: &str = "limits.toml";
+pub const LIMITS: &str = "limits.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
