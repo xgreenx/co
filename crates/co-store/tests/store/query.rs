@@ -99,6 +99,25 @@ fn a_line_no_commit_holds_is_as_old_as_the_files_last_change() -> Outcome {
     Ok(())
 }
 
+/// git is asked once for a line that a commit holds. Breaks: ask it each time, which fails here once its history is gone;
+/// or keep the time of a line that no commit holds yet.
+#[test]
+fn the_first_commit_of_a_line_is_asked_for_once() -> Outcome {
+    let store = GitStore::open();
+    store.ask(&format!("{ASKED}\n"), "2026-12-01T10:00:00+00:00")?;
+    fs::write(store.root().join(FILE), format!("{ASKED}\n{LATER}\n"))?;
+    touch(&store.root().join(FILE), "2026-12-09T12:00:00Z")?;
+    let store_ = store.store();
+    let added = |line| store_.line_added("T-0001", TaskFile::Questions, line);
+    assert_eq!(added(LATER)?, "2026-12-09T12:00:00Z".parse()?);
+    store.ask(&format!("{ASKED}\n{LATER}\n"), "2026-12-10T08:00:00+00:00")?;
+    let told = (added(ASKED)?, added(LATER)?);
+    assert_eq!(told.1, "2026-12-10T08:00:00Z".parse()?);
+    fs::rename(store.root().join(".git"), store.root().join("gone"))?;
+    assert_eq!((added(ASKED)?, added(LATER)?), told);
+    Ok(())
+}
+
 /// A store without git dates each line by the file's last change.
 #[test]
 fn a_store_without_git_dates_a_line_by_the_files_last_change() -> Outcome {
