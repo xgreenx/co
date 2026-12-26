@@ -557,10 +557,16 @@ impl<'r> Board<'r> {
         !self.looks(member) && self.tasks.iter().all(|open| to_start(open) == 0)
     }
 
-    /// Whether `member` has the last look at a row, of whatever task.
+    /// Whether `member` has the last look at a row, of whatever task, that neither the owner's hold nor a person holds.
     pub(crate) fn looks(&self, member: &Member) -> bool {
         self.tasks.iter().any(|open| {
-            let looks = open.task.looked_rows();
+            let task = &open.task.id;
+            let held = |row: &str| {
+                let mut rows = open.rows.iter().filter(|one| one.id() == row);
+                self.hold.is_some_and(|hold| hold.holds(task, row))
+                    || rows.any(|one| !one.closed() && one.on_hold().is_some())
+            };
+            let looks = open.task.looked_rows().filter(|row| !held(row));
             let mut looks = looks.filter_map(|row| open.task.open_look(row));
             looks.any(|look| {
                 let holder = look.holder.as_ref();

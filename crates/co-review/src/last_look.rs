@@ -214,6 +214,26 @@ impl Company<'_> {
         Ok((row, look))
     }
 
+    /// Refuses a look at `row` of `task` that the owner's stop holds, or a person where the row is not done.
+    fn seen_now(
+        id: &TaskId,
+        task: &Task,
+        staff: &Roster,
+        row: &Row,
+    ) -> Result<(), CompanyError> {
+        if let Some(hold) = staff.hold.as_ref().filter(|hold| hold.stops(task, row)) {
+            return Err(Refusal::of(hold).into());
+        }
+        if let Some(state) = row.on_hold().filter(|_| !row.closed()) {
+            return Err(Refusal::new(format!(
+                "row {} of {id} is {state}: nobody looks at it meanwhile.",
+                row.id()
+            ))
+            .into());
+        }
+        Ok(())
+    }
+
     /// This session's member and its name, as `task` and `staff` know it.
     fn looker(&self, task: &Task, staff: &Roster) -> (String, String) {
         let own = self.member_of(task, staff).unwrap_or(&self.session.id);
@@ -273,16 +293,7 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            if let Some(hold) = staff.hold.as_ref().filter(|hold| hold.stops(&task, &row)) {
-                return Err(Refusal::of(hold).into());
-            }
-            if let Some(state) = row.on_hold().filter(|_| !row.closed()) {
-                return Err(Refusal::new(format!(
-                    "row {} of {task_id} is {state}: nobody looks at it meanwhile.",
-                    row.id()
-                ))
-                .into());
-            }
+            Company::seen_now(task_id, &task, &staff, &row)?;
             let other = look.holder.as_ref().filter(|one| one.member != own);
             if let Some(holder) = other.filter(|one| staff.member(&one.name).is_some()) {
                 return Err(Refusal::new(format!(
@@ -468,7 +479,7 @@ impl Company<'_> {
     }
 
     /// Gives the look at `row` to `member`, a member of the staff that never took the row, in place of `from`, who had it
-    /// until now; none where nobody had. Refused where that is no longer so.
+    /// until now; none where nobody had. Refused where that is no longer so, and for a row that is held.
     pub fn give_look(
         &mut self,
         task_id: &TaskId,
@@ -481,6 +492,7 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let (row, look) = self.looked(write, task_id, &task, row)?;
+            Company::seen_now(task_id, &task, &staff, &row)?;
             let holder = look.holder.as_ref();
             let holder = holder.filter(|one| staff.member(&one.name).is_some());
             let built = task.built_by(&row, &member.session, &member.name);

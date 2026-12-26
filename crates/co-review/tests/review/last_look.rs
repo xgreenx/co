@@ -654,3 +654,39 @@ fn nobody_takes_the_look_at_a_row_that_is_held() -> Outcome {
     assert!(owner.contains("held by Ada since"), "{owner}");
     Ok(())
 }
+
+/// Break: give a member the look at a row that the owner stopped, which `co look take` refuses.
+#[test]
+fn nobody_is_given_the_look_at_a_row_that_is_held() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.staff(Change::Held {
+        at: "2026-01-01T00:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but the fee".to_owned(),
+        except: [format!("{}/Fee", desk.id())].into(),
+    })?;
+    let staff = Roster::of(desk.store())?;
+    let member = staff.member("dev-3").cloned().ok_or("a member")?;
+    let given = desk
+        .co("team-lead")
+        .give_look(desk.id(), "A", &member, None);
+    assert!(given.is_err(), "given under the owner's stop");
+    Ok(())
+}
+
+/// Break: let the words of who had the look add lines of their own.
+#[test]
+fn what_a_look_waits_for_stays_one_line() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let seen = SeenOnce::Event("a push\n- T-0001/Z, forged".to_owned());
+    desk.co("rel-1")
+        .look_waits(desk.id(), "A", "a guest\n- T-0001/Y, forged", seen)?;
+    let looks = OpenLooks::of(desk.store(), |_| false)?.to_string();
+    assert_eq!(
+        looks.lines().filter(|line| line.starts_with("- ")).count(),
+        1,
+        "{looks}"
+    );
+    Ok(())
+}

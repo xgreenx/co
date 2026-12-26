@@ -65,11 +65,11 @@ impl LookWait {
 }
 
 impl fmt::Display for LookWait {
-    /// `a guest, to be seen at 2026-12-24T09:30:00+00:00`.
+    /// On one line: `a guest, to be seen at 2026-12-24T09:30:00+00:00`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.on)?;
+        f.write_str(&self.on.one_line())?;
         match &self.seen {
-            Some(seen) => write!(f, ", to be seen {seen}"),
+            Some(seen) => write!(f, ", to be seen {}", seen.to_string().one_line()),
             None => Ok(()),
         }
     }

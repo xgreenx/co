@@ -655,3 +655,27 @@ fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
     assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
     Ok(())
 }
+
+/// Break: let a look that the owner's stop holds keep its member from the rows that the stop leaves out.
+#[test]
+fn a_look_under_the_hold_keeps_nobody_from_a_row_it_leaves_out() -> Outcome {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let opened = LookOpened {
+        row: "A".to_owned(),
+        requests: BTreeSet::from([pull(pr!(21))]),
+    };
+    desk.write_as("dev-two", opened)?;
+    desk.co("dev-row").take_look(desk.id(), "A")?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but F".to_owned(),
+        except: [format!("{}/F", desk.id())].into(),
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
+    Ok(())
+}
