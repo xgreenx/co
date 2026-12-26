@@ -10,7 +10,8 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-use co_command::lock::{Gap, Idle, Lock, LockFolder, LockedPath, LockedPathError, Remark};
+use co_command::lock::rules::ToolRules;
+use co_command::lock::{Gap, Gone, Idle, Lock, LockFolder, LockedPath, LockedPathError, Remark};
 use co_core::Home as HomeFolder;
 use tempfile::TempDir;
 
@@ -421,6 +422,32 @@ fn a_part_that_is_changed_missing_or_can_t_be_run_is_named_and_a_lay_mends_it() 
     Ok(())
 }
 
+/// Breaks: call each path that is not there gone; forget one at the next lay; or look at the closed places alone.
+#[test]
+fn a_path_that_stood_when_the_lock_was_laid_is_gone_until_it_is_back() -> Outcome {
+    let home = Home::open()?;
+    let mut lock: Lock = toml::from_str(TABLE)?;
+    lock.places.push("~/never".parse()?);
+    home.lock.lay(&lock)?;
+    assert_eq!(home.lock.gone(&lock)?, []);
+
+    for tool in ["tool-a", "tool-b"] {
+        fs::remove_dir_all(home.folder.join(tool))?;
+    }
+    fs::rename(home.folder.join("keys/shut"), home.folder.join("keys/moved"))?;
+    fs::remove_file(home.folder.join("settings.json"))?;
+
+    let gone = [Gone("~/keys/shut".parse()?), Gone("~/settings.json".parse()?)];
+    assert_eq!(home.lock.gone(&lock)?, gone);
+    home.lock.lay(&lock)?;
+    assert_eq!(home.lock.gone(&lock)?, gone);
+
+    fs::rename(home.folder.join("keys/moved"), home.folder.join("keys/shut"))?;
+    lock.kept.clear();
+    assert_eq!(home.lock.gone(&lock)?, []);
+    Ok(())
+}
+
 /// Break: read the names alone, and a role in the table locks nobody, or frees nobody.
 #[test]
 fn a_member_is_locked_by_name_or_role_or_with_all_but_some() -> Outcome {
@@ -556,5 +583,46 @@ fn a_place_whose_link_leads_out_of_the_home_keeps_the_folders_above_it() -> Outc
     let (went, said) = home.runs("member", &line)?;
 
     assert!(!went && !said.contains("made up"), "{said}");
+    Ok(())
+}
+
+/// Breaks, each in turn: ask no rule for `places` or for `kept`; take a rule for a folder's contents as one for a file; take a
+/// `Write` rule for an `Edit` rule; or leave out a wider rule.
+#[test]
+fn each_path_of_the_table_has_its_rule() -> Outcome {
+    let home = Home::open()?;
+    let lock: Lock = toml::from_str(TABLE)?;
+    let open = |rules: &[&str]| -> Result<Vec<String>, Box<dyn Error>> {
+        let rules: ToolRules = toml::from_str(&format!("[permissions]\ndeny = {rules:?}"))?;
+        let open = rules.unruled(&lock, &HomeFolder::at(&home.folder));
+        Ok(open.iter().map(ToString::to_string).collect())
+    };
+    let shut = "~/keys/shut is in `places` of the lock and has no rule of Claude Code's: add `\"Read(~/keys/shut/**)\"` to `permissions.deny`";
+    let tools = "~/tool* is in `places` of the lock and has no rule of Claude Code's: add `\"Read(~/tool*)\"` for a file or `\"Read(~/tool*/**)\"` for a folder to `permissions.deny`";
+    let kept = "~/settings.json is in `kept` of the lock and has no rule of Claude Code's: add `\"Edit(~/settings.json)\"` to `permissions.deny`";
+    let idle = "~/settings.json has a `Write` rule and no `Edit` rule: Claude Code goes by `Edit` for each tool that writes a file";
+    assert_eq!(open(&[])?, [shut, tools, kept]);
+    assert_eq!(
+        open(&["Bash(ls ~/keys/shut)", "Read(/keys/shut/**)", "Read(~/**/shut)"])?,
+        [shut, tools, kept]
+    );
+
+    let all = ["Read(~/keys/shut/**)", "Read(~/tool*/**)", "Edit(~/settings.json)"];
+    assert_eq!(open(&all)?, [""; 0]);
+    let above = format!("Read(/{}/keys/**)", home.folder.display());
+    assert_eq!(
+        open(&[
+            &above,
+            "Read(~/tool*)",
+            "Read(~/settings.json)",
+            "Write(~/settings.json)"
+        ])?,
+        [""; 0]
+    );
+    assert_eq!(
+        open(&["Edit(~/keys/shut)", all[1], "Edit(~/settings.json/**)"])?,
+        [shut, kept]
+    );
+    assert_eq!(open(&[all[0], all[1], "Write(~/settings.json)"])?, [kept, idle]);
     Ok(())
 }
