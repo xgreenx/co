@@ -791,7 +791,10 @@ fn the_locked_sessions_follow_a_table_that_is_still_to_come() {
     };
     assert!(!table.exists());
     assert_eq!(duty.follows()[0], build);
-    Company::write(&table, "[lock]\non = true\nwho = { only = [] }\nplaces = []\n");
+    Company::write(
+        &table,
+        "[lock]\non = true\nwho = { only = [] }\nplaces = []\n",
+    );
     assert_eq!(duty.follows()[0], table);
 }
 
