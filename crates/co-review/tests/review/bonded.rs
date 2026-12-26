@@ -466,13 +466,13 @@ fn one_reviewer_compares_it_for_the_merge() -> Outcome {
     case.opened("c")?;
     case.desk = case.desk.approved(URL)?.later();
     case.author_compares()?;
-    case.before("lead")?;
-    assert_eq!(case.verdict("lead", BESIDE)?, Ok(String::new()));
+    case.before("team-lead")?;
+    assert_eq!(case.verdict("team-lead", BESIDE)?, Ok(String::new()));
     case.peer_compares()?;
     case.other(PrState::Open, &commit("d"), None);
     case.author_compares()?;
-    case.before("lead")?;
-    assert_eq!(case.verdict("lead", BESIDE)?, Ok(String::new()));
+    case.before("team-lead")?;
+    assert_eq!(case.verdict("team-lead", BESIDE)?, Ok(String::new()));
     assert_eq!(case.unfitting()?, []);
     Ok(())
 }
