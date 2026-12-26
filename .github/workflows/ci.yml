@@ -170,7 +170,7 @@ jobs:
             fi
             files=$(grep -vxE "$aside" <<< "$files" || true)
             if ! grep -qvE '^(crates/[a-z-]+/.*)?$' <<< "$files"; then
-              tests='package(co-cli) & test(/^layers::/)'
+              tests='test(/^layers::/)'
               while read -r crate; do
                 tests+=" | rdeps($crate)"
               done < <(sed -nE 's|^crates/([^/]+)/.*|\1|p' <<< "$files" | sort -u)
