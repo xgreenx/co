@@ -73,7 +73,6 @@ use co_page::{
         TestedRequest,
     },
     stream::{
-        Answer,
         Changes,
         Entry,
         Held,
@@ -84,7 +83,6 @@ use co_page::{
         StreamRoute,
         Streams,
         Topic,
-        TopicChanges,
     },
     table::TableRoute,
     tasks::{
@@ -153,6 +151,33 @@ struct Page {
     clock: Hands,
 }
 
+/// What a caller of some topics hears of them all, side by side.
+#[derive(Debug, Serialize)]
+struct Heard {
+    held: Held,
+    /// Whether each topic in it is whole.
+    whole: bool,
+    set: Vec<Entry>,
+    gone: Vec<Key>,
+}
+
+impl From<Changes> for Heard {
+    fn from(Changes { held, topics }: Changes) -> Heard {
+        let whole = !topics.is_empty() && topics.values().all(|change| change.whole);
+        let (mut set, mut gone) = (Vec::new(), Vec::new());
+        for change in topics.into_values() {
+            set.extend(change.set);
+            gone.extend(change.gone);
+        }
+        Heard {
+            held,
+            whole,
+            set,
+            gone,
+        }
+    }
+}
+
 impl Page {
     /// T-0001 has `rows`, which stand at `stages`.
     fn open(rows: &[&str], stages: Result<Stages, &'static str>) -> Page {
@@ -182,7 +207,7 @@ impl Page {
         self.desk.said.mail.room.moved(Part::Store);
     }
 
-    fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Changes, String> {
+    fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Heard, String> {
         self.asks(known, &ALL, poll)
     }
 
@@ -192,36 +217,30 @@ impl Page {
         known: Option<&Held>,
         topics: &[Topic],
         poll: Duration,
-    ) -> Result<Changes, String> {
+    ) -> Result<Heard, String> {
         let answer = self.streams.serve(Stream {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll,
             anew: false,
-            by_topic: false,
         });
-        match answer.map_err(|refusal| refusal.to_string())? {
-            Answer::Together(changes) => Ok(changes),
-            Answer::ByTopic(changes) => panic!("it asked for all as one: {changes:?}"),
-        }
+        answer
+            .map(Heard::from)
+            .map_err(|refusal| refusal.to_string())
     }
 
-    /// What a caller of `topics` hears now that holds each by itself.
-    fn each(&self, known: Option<&Held>, topics: &[Topic]) -> TopicChanges {
+    /// What a caller of `topics` hears now, each by itself.
+    fn each(&self, known: Option<&Held>, topics: &[Topic]) -> Changes {
         let answer = self.streams.serve(Stream {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll: Duration::ZERO,
             anew: true,
-            by_topic: true,
         });
-        match answer.expect("the changes") {
-            Answer::ByTopic(changes) => changes,
-            Answer::Together(changes) => panic!("it asked for each topic: {changes:?}"),
-        }
+        answer.expect("the changes")
     }
 
-    fn since(&self, known: Option<&Held>) -> Changes {
+    fn since(&self, known: Option<&Held>) -> Heard {
         self.ask(known, StreamRoute::POLL).expect("the changes")
     }
 }
@@ -230,7 +249,7 @@ fn row(name: &str) -> Key {
     Key::Row(format!("T-0001/{name}").parse().expect("a key"))
 }
 
-fn keys(changes: &Changes) -> Vec<Key> {
+fn keys(changes: &Heard) -> Vec<Key> {
     changes.set.iter().map(Entry::key).collect()
 }
 
@@ -253,7 +272,9 @@ fn a_change_of_one_row_sends_that_row_alone() {
             epic("T-0001"),
             row("Menu"),
             row("Oven"),
-            Key::Last(task("T-0001"))
+            Key::Last(task("T-0001")),
+            Key::Decided(task("T-0001")),
+            Key::Requests(task("T-0001"))
         ]
     );
 
@@ -332,7 +353,7 @@ fn whoever_was_away_gets_all_it_missed_and_from_another_daemon_the_whole() {
     let whole = page.since(Some(&earlier));
     assert_eq!(
         (whole.whole, whole.set.len(), whole.gone),
-        (true, 6, vec![])
+        (true, 8, vec![])
     );
 }
 
@@ -353,7 +374,7 @@ fn whoever_holds_a_state_from_before_a_forgotten_entry_gets_the_whole() {
     let near = page.since(Some(&second.held));
     assert_eq!((near.whole, near.gone.len()), (false, 1000));
     let far = page.since(Some(&first.held));
-    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 5, 0));
+    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 7, 0));
 }
 
 /// An answer that the test changes, and how often it was asked for.
@@ -459,7 +480,7 @@ impl Company {
     }
 
     /// What a caller that holds all hears once `part` moved.
-    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Changes {
+    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Heard {
         let first = self.page.since(None);
         change(self);
         self.moved(part);
@@ -655,6 +676,8 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         Entry::Epic(epic),
         Entry::Row(till),
         Entry::Last(_),
+        Entry::Decided(_),
+        Entry::Requests(_),
     ] = &first.set[..]
     else {
         panic!("{:?}", first.set)
@@ -697,12 +720,7 @@ fn a_review_that_moves_no_request_on_sends_the_time_of_the_last_event_alone() {
     review(61);
     let first = page.since(None);
     let requests = first.set.iter().find_map(|entry| match entry {
-        Entry::Epic(epic) => epic
-            .more
-            .as_ref()?
-            .lists
-            .as_ref()
-            .map(|lists| lists.prs.len()),
+        Entry::Requests(requests) => Some(requests.prs.len()),
         _ => None,
     });
     assert_eq!(requests, Some(1));
@@ -818,39 +836,17 @@ fn what_went_and_what_does_not_read_stands_in_its_topic() {
     );
 }
 
-/// Whoever holds all topics as one reads the lists in the task's entry. Breaks: leave them out of it; send nothing where
-/// a list alone changed; or name an entry that such a caller doesn't know.
+/// Break: send nothing where a list alone changed, or its task with it.
 #[test]
-fn a_list_that_changed_comes_in_its_task_for_who_holds_all_as_one() {
+fn a_list_that_changed_comes_alone() {
     let company = decided(&[]);
-    let apart = company.page.each(None, &[Topic::Table]);
-    let first = company.page.since(None);
-    company.tasks(|tasks| tasks[0].lists.decisions.truncate(1));
-    company.moved(Part::Store);
-
-    let next = company.page.since(Some(&first.held));
-    let [Entry::Epic(epic)] = &next.set[..] else {
-        panic!("one task: {:?}", next.set)
-    };
-    let lists = epic.more.as_ref().and_then(|more| more.lists.as_ref());
-    assert_eq!(lists.map(|lists| lists.decisions.len()), Some(1));
-
-    let alone = company.page.each(Some(&apart.held), &[Topic::Table]);
-    let [Entry::Decided(decided)] = &alone.topics[&Topic::Table].set[..] else {
-        panic!("one list: {alone:?}")
+    let news = company.news(Part::Store, |company| {
+        company.tasks(|tasks| tasks[0].lists.decisions.truncate(1));
+    });
+    let [Entry::Decided(decided)] = &news.set[..] else {
+        panic!("one list: {news:?}")
     };
     assert_eq!(decided.decisions.len(), 1);
-
-    company.tasks(Vec::clear);
-    company.moved(Part::Store);
-    let unread = company.page.since(Some(&next.held));
-    assert!(
-        !unread
-            .gone
-            .iter()
-            .any(|key| matches!(key, Key::Decided(_) | Key::Requests(_))),
-        "{unread:?}"
-    );
 }
 
 /// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
@@ -863,8 +859,9 @@ fn a_row_whose_other_half_is_not_read_yet_says_so_to_its_reader() {
     let mut open = company.open.answer.lock().expect("the tasks");
     open.as_mut().expect("the tasks").tasks.clear();
     drop(open);
-    let told = company.page.since(None);
-    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &told.set[..] else {
+    let told = company.page.each(None, &[Topic::Table]);
+    let table = &told.topics[&Topic::Table].set;
+    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &table[..] else {
         panic!("{told:?}");
     };
     assert_eq!((&epic.more, &menu.more), (&None, &None));
@@ -888,7 +885,6 @@ fn a_held_state_reads_back_as_it_was_written() {
         topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
         anew: true,
-        by_topic: true,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
     assert_eq!(serde_json::from_str::<Stream>(&text).expect("an ask"), ask);
@@ -966,28 +962,6 @@ fn a_topic_is_worked_out_once_it_moved_and_only_for_those_who_ask() {
     );
 }
 
-/// Break: take the state of one topic for that of others, and what was there before is never sent.
-#[test]
-fn whoever_asks_for_other_topics_gets_the_whole_of_those() {
-    let company = Company::of(&["ada"]);
-    let ask = |known: Option<&Held>, topics: &[Topic]| {
-        let answer = company.page.asks(known, topics, Duration::ZERO);
-        answer.expect("an answer")
-    };
-    let table = ask(None, &[Topic::Table]);
-    let both = ask(Some(&table.held), &[Topic::Table, Topic::Staff]);
-    assert!(
-        both.whole
-            && keys(&both).contains(&Key::Table)
-            && keys(&both).contains(&Key::Staff)
-    );
-    let staff = ask(Some(&both.held), &[Topic::Staff]);
-    assert_eq!(
-        (keys(&staff), staff.whole),
-        (vec![Key::Staff, member("ada")], true)
-    );
-}
-
 /// Breaks: refuse all for one topic that does not read; say nothing of it, and an empty staff passes for the present one;
 /// or drop what was read before.
 #[test]
@@ -997,7 +971,7 @@ fn a_topic_that_does_not_read_is_called_unread_and_the_others_go_on() {
     let unread = Key::Unread(Topic::Staff);
     company.staff.is(Err("no session reads"));
     let first = page.since(None);
-    let of_staff = |changes: &Changes| -> Vec<Key> {
+    let of_staff = |changes: &Heard| -> Vec<Key> {
         let staff =
             |key: &Key| matches!(key, Key::Staff | Key::Member(_) | Key::Unread(_));
         keys(changes).into_iter().filter(staff).collect()
@@ -1063,19 +1037,7 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
 fn an_ask_for_a_new_look_waits_for_no_rest() {
     let company = Company::of(&["ada"]);
     let first = company.page.since(None);
-    let anew = |topic| {
-        let answer = company.page.streams.serve(Stream {
-            known: None,
-            topics: [topic].into(),
-            poll: Duration::ZERO,
-            anew: true,
-            by_topic: false,
-        });
-        let Ok(Answer::Together(state)) = answer else {
-            panic!("{answer:?}")
-        };
-        keys(&state)
-    };
+    let anew = |topic| keys(&company.page.each(None, &[topic]).into());
     company.staff.is(Ok(crew(&["ada", "bo"])));
     assert!(!anew(Topic::Mail).contains(&member("bo")));
     let old = company
@@ -1337,7 +1299,7 @@ fn an_item_put_off_comes_back_though_nothing_moves() {
         .clock
         .set(until - SignedDuration::from_millis(200));
     let first = company.page.since(None);
-    let head = |changes: &Changes| {
+    let head = |changes: &Heard| {
         changes.set.iter().find_map(|entry| match entry {
             Entry::Waits(head) => Some((head.items.clone(), head.later.len())),
             _ => None,
