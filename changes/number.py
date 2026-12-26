@@ -7,12 +7,12 @@
     co pr link <task> <its link>        links it to the task that it is for, from its branch
     gh pr ready <its link>              has it tested and reviewed
 
-It tells the notes of the newest state of `main` whose release is no pre-release, for a state loses that mark once it
-served and passed its look. The branch begins at the tip of `main`. A note that was added or changed since that state
-stays there for the next number. A note that ends with `.do.md` grows the middle number, any other the last one. It
-opens nothing and says why while the last number is on its way or a number's request is open, and where that state has
-no note. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch
-waits for it. Where the request conflicts with `main`, one of its notes was changed after the cut: close it, delete its
+A number is due where the newest state of `main` whose release is no pre-release has a note, for a state loses that mark
+once it served and passed its look. The number begins at the tip of `main` and tells every note there, since the release
+is built from the merged commit; the request says which commit served. A note that ends with `.do.md` grows the middle
+number, any other the last one. It opens nothing and says why while the last number is on its way or a number's request
+is open. It needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch
+waits for it. Where the request conflicts with `main`, or a `.do.md` came to `main` after the cut, close it, delete its
 branch and call this again.
 """
 
@@ -30,8 +30,8 @@ MANIFEST = "crates/co-cli/Cargo.toml"
 LOCKED = "Cargo.lock"
 # How the branch of a number begins.
 BRANCH = "version-"
-# How the line of a number's commit begins that names the state whose notes it tells.
-SOURCE = "Notes-of: "
+# How the line of a number's commit begins that names the newest state that had served.
+SERVED = "Served: "
 STATE = re.compile(r"main-([0-9a-f]{8})")
 
 
@@ -53,14 +53,12 @@ def ran(*command: str, at: Path | None = None) -> str:
 
 @dataclass(frozen=True)
 class Number:
-    """A number to cut, with the notes of the state of `main` at `commit`."""
+    """A number to cut from `main` at `commit`, whose newest state that served is `served`."""
 
     last: str
     next: str
     commit: str
-    # The tip of `main`, and its notes that are not as they were at `commit`.
-    main: str
-    later: tuple[str, ...]
+    served: str
 
     @property
     def branch(self) -> str:
@@ -73,8 +71,8 @@ class Number:
 
     @property
     def source(self) -> str:
-        """The line of its commit that names the state, for a later call."""
-        return f"{SOURCE}{self.commit}"
+        """The line of its commit that names the state that served, for a later call."""
+        return f"{SERVED}{self.served}"
 
     @property
     def body(self) -> str:
@@ -89,11 +87,12 @@ Whoever takes `co` from its releases gets what `main` has got since {self.last}.
 **What the merge starts:** `release.yml` tests and builds the merged commit and publishes it.
 
 **Verified**
-- `main` at {self.commit[:8]} served and passed its look.
+- `main` at {self.served[:8]} served and passed its look.
 
 **Not verified**
-- What `main` got after {self.commit[:8]}. The release holds that too, and the notes that were added or changed since \
-stay in `changes/` for the next number.
+- What `main` got after {self.served[:8]}. The release holds that too, and `CHANGELOG.md` tells it up to \
+{self.commit[:8]}. Did a `.do.md` come to `main` since? Then close this and cut the number again, or no \
+version tells that step before the update.
 """
 
     def moved(self, text: str, before: str) -> str:
@@ -119,6 +118,11 @@ def served() -> str:
     raise NotDue("no state of main has served")
 
 
+def notes(rev: str) -> list[str]:
+    """The notes that `rev` holds."""
+    return [name for name in ran("git", "ls-tree", "--name-only", rev, "changes/").split() if name.endswith(".md")]
+
+
 def due() -> Number:
     """The number that is due."""
     # Of any number: the next one changes with the notes, and two requests would change the same lines.
@@ -135,25 +139,19 @@ def due() -> Number:
         raise NotDue(f"{number_at(main)} is on its way: no state of main that holds it has served")
     if not ran("git", "tag", "--list", last).strip():
         raise NotDue(f"{last} is not published yet")
-    since = ("--name-only", "--no-renames", "--diff-filter=d", commit, main)
-    later = ran("git", "diff", *since, "--", "changes/*.md").split()
-    held = ran("git", "ls-tree", "--name-only", main, "changes/").split()
-    notes = [name for name in held if name.endswith(".md") and name not in later]
-    if not notes:
-        raise NotDue(f"main at {commit[:8]} has no note that stands unchanged")
+    if not notes(commit):
+        raise NotDue(f"main at {commit[:8]} has no note")
+    told = notes(main)
+    if not told:
+        raise NotDue("main has no note left")
     first, middle, end = map(int, last.split("."))
-    asks = any(note.endswith(".do.md") for note in notes)
-    following = f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}"
-    return Number(last, following, commit, main, tuple(later))
+    asks = any(note.endswith(".do.md") for note in told)
+    return Number(last, f"{first}.{middle + 1}.0" if asks else f"{first}.{middle}.{end + 1}", main, commit)
 
 
 def cut(number: Number, at: Path) -> None:
     """Commits `number` in the checkout `at`."""
-    for note in number.later:
-        (at / note).unlink()
     ran(sys.executable, "-I", "changes/changes.py", "cut", number.next, at=at)
-    if number.later:
-        ran("git", "checkout", "--quiet", "--", *number.later, at=at)
     for file, before in ((MANIFEST, "\n"), (LOCKED, '\nname = "co-cli"\n')):
         path = at / file
         path.write_text(number.moved(path.read_text(), before))
@@ -167,13 +165,13 @@ def pushed(number: Number) -> Number:
     if ran("git", "ls-remote", "origin", ref):
         ran("git", "fetch", "--quiet", "origin", ref)
         said = ran("git", "log", "-1", "--format=%B", "FETCH_HEAD").splitlines()
-        sources = [line.removeprefix(SOURCE) for line in said if line.startswith(SOURCE)]
-        if len(sources) != 1:
+        states = [line.removeprefix(SERVED) for line in said if line.startswith(SERVED)]
+        if len(states) != 1:
             raise Failed(f"the branch {number.branch} names no state: delete it and call this again")
-        return replace(number, commit=sources[0])
+        return replace(number, commit=ran("git", "rev-parse", "FETCH_HEAD^").strip(), served=states[0])
     with tempfile.TemporaryDirectory() as folder:
         at = Path(folder) / "co"
-        ran("git", "worktree", "add", "--quiet", "--detach", str(at), number.main)
+        ran("git", "worktree", "add", "--quiet", "--detach", str(at), number.commit)
         try:
             cut(number, at)
             ran("git", "push", "--quiet", "origin", f"HEAD:{ref}", at=at)

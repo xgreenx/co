@@ -369,7 +369,7 @@ python3 -I changes/changes.py             # prints the next version's part
 python3 -I changes/changes.py cut 0.3.0   # writes it into CHANGELOG.md and deletes the files
 ```
 
-`python3 -I changes/number.py` gives `co` its next number: it opens a draft with the notes of the newest state of `main` that served, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
+`python3 -I changes/number.py` gives `co` its next number: once a state of `main` with a note has served, it opens a draft with every note at the tip, and the draft's merge publishes the version. A note that ends with `.do.md` grows the middle number, any other the last one. The script's own text names the steps after it.
 
 ## Layout
 

@@ -94,11 +94,6 @@ class Numbers(unittest.TestCase):
         self.released((f"main-{commit[:8]}", False), ("0.3.0", False))
         return commit
 
-    def notes(self, branch: str) -> list[str]:
-        """The notes that `branch` holds."""
-        held = self.git("ls-tree", "--name-only", branch, "changes/", at=self.origin).splitlines()
-        return [file for file in held if file.endswith(".md")]
-
     def cut(self) -> str:
         """What the script prints."""
         with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -144,36 +139,28 @@ class Numbers(unittest.TestCase):
                 self.assertEqual(self.git("worktree", "list").count("\n"), 0, "its checkout is gone")
                 (self.clone / "changes" / note).unlink()
 
-    def test_the_newest_state_that_served_is_numbered(self) -> None:
-        """Break: tell the notes of the newest state, which nobody has tried."""
+    def test_a_number_tells_every_note_of_the_tip(self) -> None:
+        """Break: leave a note that came or changed after the state that served, whose change the release holds too."""
+        self.write("changes/edited.changed.md", "- An early text.\n")
         served = self.noted("a.changed.md")
-        self.write("changes/b.do.md", "- Three.\n")
-        untried = self.state()
-        self.released((f"main-{untried[:8]}", True), (f"main-{served[:8]}", False), ("0.3.0", False))
-
-        self.cut()
-
-        self.assertIn("- Two.", self.git("show", "version-0.3.1:CHANGELOG.md", at=self.origin))
-        self.assertNotIn("- Three.", self.git("show", "version-0.3.1:CHANGELOG.md", at=self.origin))
-        self.assertEqual(self.notes("version-0.3.1"), ["changes/b.do.md"])
-
-    def test_a_note_edited_since_waits_for_the_next_number(self) -> None:
-        """Break: cut the number from the state that served, and it conflicts with main from the start."""
-        self.write("changes/edited.do.md", "- An early text.\n")
-        self.write("changes/renamed.changed.md", "- A text that moves.\n")
-        self.noted("a.changed.md")
-        self.write("changes/edited.do.md", "- A later text.\n")
-        self.git("mv", "changes/renamed.changed.md", "changes/moved.changed.md")
+        self.write("changes/edited.changed.md", "- A later text.\n")
+        self.write("changes/new.do.md", "- A step to take.\n")
         main = self.state()
+        self.released((f"main-{main[:8]}", True), (f"main-{served[:8]}", False), ("0.3.0", False))
 
         self.cut()
 
-        self.assertEqual(self.git("rev-parse", "version-0.3.1^", at=self.origin), main)
-        log = self.git("show", "version-0.3.1:CHANGELOG.md", at=self.origin)
-        self.assertIn("- Two.", log)
-        self.assertNotIn("text", log)
-        self.assertEqual(self.notes("version-0.3.1"), ["changes/edited.do.md", "changes/moved.changed.md"])
-        self.assertEqual(self.git("show", "version-0.3.1:changes/edited.do.md", at=self.origin), "- A later text.")
+        self.assertEqual(self.git("rev-parse", "version-0.4.0^", at=self.origin), main)
+        log = self.git("show", "version-0.4.0:CHANGELOG.md", at=self.origin)
+        for told in ("- Two.", "- A later text.", "- A step to take."):
+            self.assertIn(told, log)
+        self.assertNotIn("early", log)
+        self.assertEqual(self.git("ls-tree", "--name-only", "version-0.4.0", "changes/", at=self.origin).splitlines(),
+                         ["changes/changes.py", "changes/number.py"])
+        opened = self.gh.with_name("gh.opened").read_text()
+        self.assertIn(f"`main` at {served[:8]} served", opened)
+        self.assertIn(f"from `main` at {main[:8]}", opened)
+        self.assertIn(f"tells it up to {main[:8]}", opened)
 
     def test_a_look_alone_opens_nothing(self) -> None:
         """Breaks: cut what it names; print why no number is due where a caller reads the number."""
@@ -202,7 +189,7 @@ class Numbers(unittest.TestCase):
         self.assertIn(f"`main` at {served[:8]} served", self.gh.with_name("gh.opened").read_text())
 
     def test_a_branch_that_names_no_state_is_not_opened(self) -> None:
-        """Break: open a request whose text names a state that its notes are not of."""
+        """Break: open a request whose text names a state that nobody knows to have served."""
         self.noted("a.changed.md")
         self.git("push", "--quiet", "origin", "HEAD:refs/heads/version-0.3.1")
 
@@ -219,11 +206,11 @@ class Numbers(unittest.TestCase):
             commit = self.git("rev-parse", "HEAD")
             self.released((f"main-{commit[:8]}", False))
             self.assertIn("has no note", self.not_due())
-        with self.subTest("each note edited since"):
-            self.noted("a.do.md")
-            self.write("changes/a.do.md", "- Another text.\n")
+        with self.subTest("a note taken back since"):
+            self.noted("a.changed.md")
+            self.git("rm", "--quiet", "changes/a.changed.md")
             self.state()
-            self.assertIn("has no note", self.not_due())
+            self.assertIn("main has no note", self.not_due())
         with self.subTest("an open request"):
             # The note makes the next number another one than the open request has.
             self.noted("a.do.md")
