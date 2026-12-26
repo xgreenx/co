@@ -563,11 +563,15 @@ fn a_test_goes_beside_code_for_macos_unless_macos_alone_runs_it() -> Outcome {
         bench.stays("picks tests for macOS", &bench.run(command)?)?;
     }
     for verb in ["check", "clippy"] {
-        bench.stays("a change in src/disk.rs", &bench.run(&["cargo", verb])?)?;
+        let files = bench.unbuilt(&bench.run(&["cargo", verb])?)?;
+        assert!(files.contains("src/disk.rs"), "{files:?}");
     }
     bench.fetched()?;
     bench.push("main")?;
-    bench.job(&bench.run(&["cargo", "check"])?)?;
+    assert!(
+        bench.unbuilt(&bench.run(&["cargo", "check"])?)?.is_empty(),
+        "main holds it"
+    );
     Ok(())
 }
 
