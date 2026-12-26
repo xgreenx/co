@@ -665,11 +665,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         };
         self.carry.told(pr, &tips, asked.elapsed());
+        let (reviews, helps) = self.reviews_and_helps(pr)?;
         let state = State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
-            reviews: self.reviews(pr)?,
-            helps: self.helps(pr)?,
+            reviews,
+            helps,
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
@@ -772,6 +773,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(MissingError::Carry(_)) => return Ok(None),
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
+        let (reviews, helps) = self.reviews_and_helps(pr)?;
         Ok(Some(State {
             at: kept.at,
             standing: Standing {
@@ -780,8 +782,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 merge: kept.merge.clone(),
                 activity: kept.activity.clone(),
             },
-            reviews: self.reviews(pr)?,
-            helps: self.helps(pr)?,
+            reviews,
+            helps,
             approved,
             holds: self.holds.on(pr),
             waits: Ok(None),
@@ -899,12 +901,23 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         pr: &PullRequestRef,
     ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
+        Ok(self.reviews_and_helps(pr)?.0)
+    }
+
+    /// Those of [`Company::reviews`], and what members did for `pr` beside a review, by one read of the store.
+    fn reviews_and_helps(
+        &self,
+        pr: &PullRequestRef,
+    ) -> Result<(Option<(String, Vec<LastVerdict>)>, Vec<PrHelped>), CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
-        Ok(listing.task_of(&subject).map(|task| {
+        let task = listing.task_of(&subject);
+        let reviews = task.map(|task| {
             let own = |member: &str| task.self_reviewer(pr) == Some(member);
             (task.id.clone(), LastVerdict::all(task, &subject, own))
-        }))
+        });
+        let helps = task.into_iter().flat_map(|task| task.helps_of(pr));
+        Ok((reviews, helps.map(|help| help.body.clone()).collect()))
     }
 }
 

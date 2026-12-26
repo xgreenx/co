@@ -18,7 +18,6 @@ use co_core::{
 use co_ledger::gripes::Minutes;
 use co_store::{
     stamp::UtcDay as _,
-    store::ReadStore,
     task::{
         Task,
         Tasks as _,
@@ -49,19 +48,6 @@ pub struct Help {
     pub what: OneLine,
     /// How long it took them.
     pub took: Minutes,
-}
-
-impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// What members did for `pr` beside a review, as the task that links it has it.
-    pub(crate) fn helps(
-        &self,
-        pr: &PullRequestRef,
-    ) -> Result<Vec<PrHelped>, CompanyError> {
-        let listing = self.store.as_ref().tasks()?;
-        let helps = listing.task_of(&pr.into()).into_iter();
-        let helps = helps.flat_map(|task| task.helps_of(pr));
-        Ok(helps.map(|help| help.body.clone()).collect())
-    }
 }
 
 impl Company<'_> {
