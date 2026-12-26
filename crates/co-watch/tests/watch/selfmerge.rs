@@ -566,6 +566,7 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
                 by: "local_architect".to_owned(),
                 at: NOW.parse().expect("a moment"),
                 reason: "I look into it".to_owned(),
+                finder: None,
             });
             room.add(vec![hold]).expect("a record");
         }),

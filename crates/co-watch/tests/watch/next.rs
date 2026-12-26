@@ -336,6 +336,7 @@ fn hold(pr: &str) -> HeldPr {
         by: "dev-4".to_owned(),
         at: AT.parse().expect("a moment"),
         reason: "it drops a store".to_owned(),
+        finder: None,
     }
 }
 

@@ -5,17 +5,21 @@ use std::process::ExitCode;
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
-use co_messages::queue::{QueueCheck, UnholdRoute};
+use co_messages::messages::record::MessageId;
+use co_messages::queue::{HoldsRoute, QueueCheck, UnholdPr, UnholdRoute};
 
 use crate::about::About;
 use crate::cmd::msg::{ANSWER, Print};
 use crate::{Checked, Command, Context};
 
-/// Let a PR go that you hold; the manager ends every hold on it.
+/// Let a PR go that you hold, or that is held for your finding; the manager ends every hold on it.
 #[derive(Debug, Args)]
 pub struct UnholdArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
+    /// The message, such as `M-…`, by which the member whose finding you hold it for lets it go
+    #[arg(long, value_name = "MESSAGE")]
+    yes: Option<MessageId>,
 }
 
 impl Command for UnholdArgs {
@@ -28,8 +32,13 @@ impl Command for UnholdArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        for hold in ask::<UnholdRoute>(ctx.company.daemon()?, &self.url, ANSWER)? {
+        let UnholdArgs { url: pr, yes } = self;
+        let daemon = ctx.company.daemon()?;
+        for hold in ask::<UnholdRoute>(daemon, &UnholdPr { pr: pr.clone(), yes }, ANSWER)? {
             ctx.out.print(format_args!("let go: {hold}\n"))?;
+        }
+        for hold in ask::<HoldsRoute>(daemon, &vec![pr], ANSWER)? {
+            ctx.out.print(format_args!("held still: {hold}\n"))?;
         }
         Ok(ExitCode::SUCCESS)
     }

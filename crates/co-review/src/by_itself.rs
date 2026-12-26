@@ -214,7 +214,7 @@ impl Leaves {
                 StopKind::ForGood | StopKind::Conflict | StopKind::Rule | StopKind::Draft | StopKind::Run => {
                     "its author clears it"
                 }
-                StopKind::Held => "who holds it lets it go",
+                StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Review => "a reviewer clears it",
                 StopKind::Company | StopKind::Owners(_) | StopKind::ToRead => {
                     "read it, then merge by hand or have it cleared"
