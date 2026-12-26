@@ -166,7 +166,7 @@ impl Company<'_> {
         roster: &Roster,
         moves: &Moves,
     ) -> Result<Vec<FreeRow>, CompanyError> {
-        let board = self.board(roster, self.store.now())?;
+        let board = self.board(roster)?;
         let mut rows = board.to_start(member);
         rows.retain(|begun| {
             let take = board.take(begun).filter(|take| take.name == member.name);

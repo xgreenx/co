@@ -1650,28 +1650,6 @@ fn a_plan_write_prints_its_diff_and_refuses_a_base_that_moved() {
     );
 }
 
-/// Break: print nothing of a row's day, and a lead learns that a date it wrote rings nobody only by missing it.
-#[test]
-fn a_plan_write_prints_which_due_days_ring() {
-    let case = Case::new();
-    case.daemon();
-    let held = case
-        .folder
-        .store()
-        .text(&case.task, TaskFile::Plan)
-        .expect("the held plan");
-    let base = case.saved("base.md", &held);
-    let args = ["plan", &case.task, "plan.md", "--body-file", "-", "--base-file", &base];
-    let plan = PLAN.replace("A. the docs", "A. the docs, due 2026-12-01, then due 9999-01-01");
-    let ran = case.co("manager", &args, &plan);
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let said = format!(
-        "\n{0}: A never rings on 2026-12-01: the day is not after today\n{0}: A rings on 9999-01-01\n",
-        case.task
-    );
-    assert!(ran.out.contains(&said), "{}", ran.out);
-}
-
 /// Breaks: print the route without the roles that agree it, and the manager does not learn whom to ask; parse an
 /// unknown step as some other step, and the task moves where nobody asked.
 #[test]
@@ -2257,7 +2235,8 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
     let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
                   local_developer --body-file -`\n";
-    assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
+    let told = recorded(&out, "changes").unwrap_or_default();
+    assert!(told.starts_with(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
@@ -2306,7 +2285,8 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
-/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody.
+/// without trimming, and a spaced list records ` lint`; print no `notify` line, and the writer wakes nobody; let the next
+/// verdict through without `--met`, or lose what it says, and nobody answers for what a review missed.
 #[test]
 fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
     let desk = Desk::new();
@@ -2320,8 +2300,10 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
         )
     );
     let out = desk.judge("peer", &["changes", "--note", "a race"]);
+    let owed = format!("\n1. you took your yes on {URL} back at the same commit\n");
+    let (told, asked) = out.split_once("Your reviews missed something:").expect("a question");
     assert_eq!(
-        out,
+        told,
         format!(
             "recorded: developer changes on {URL} at {HEAD}\nthread: {path}\n\
              notify local_team-lead (dry-team-lead): your turn: {path} at {}\n",
@@ -2329,6 +2311,13 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             path = desk.thread().display()
         )
     );
+    assert!(asked.starts_with(&owed), "{asked}");
+    let next = [URL, "approve", "--sha", HEAD];
+    let refused = desk.verdict("peer", &next).expect_err("an answer is owed").to_string();
+    assert!(refused.contains(&owed), "{refused}");
+    let answer = ["--met", "1=once the race shows only under load"];
+    let out = desk.verdict("peer", &[&next[..], &answer].concat()).expect("recorded");
+    assert!(!out.contains("Your reviews missed"), "{out}");
 }
 
 /// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what

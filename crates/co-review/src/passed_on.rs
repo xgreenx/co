@@ -45,7 +45,7 @@ impl Company<'_> {
     /// When each member last heard of a piece today, by its session.
     pub fn last_heard(&self, roster: &Roster) -> Result<BTreeMap<String, Timestamp>, CompanyError> {
         let now = self.store.reading().now();
-        let board = self.board(roster, now)?;
+        let board = self.board(roster)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         Ok(named.into_iter().map(|one| (one.member.to_owned(), one.at)).collect())
     }
@@ -69,7 +69,7 @@ impl Company<'_> {
 
     /// The rows free at `now` that somebody heard of today, each with the last one who did.
     fn heard_of(&self, roster: &Roster, now: Timestamp) -> Result<Vec<(PassedOn, LastHeard)>, CompanyError> {
-        let board = self.board(roster, now)?;
+        let board = self.board(roster)?;
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let heard = board.vacant().filter_map(|(task, row)| {
             let of_it = named.iter().filter(|one| one.task == task.id && one.row == row.id());

@@ -15,6 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
+use crate::places::Leaves as _;
 
 const NOW: &str = "2026-12-18T00:00:00+00:00";
 const ADA: &str = "dry-ada";
@@ -71,7 +72,7 @@ impl Case {
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
-        drop(place);
+        self.runs.leaves(place);
     }
 
     /// Whom a pass told, and what.
@@ -113,12 +114,43 @@ fn now() -> At {
     NOW.parse().expect("a moment")
 }
 
-/// Breaks: wake a member at each passed run while it waits for its others; or let a failed one, the last one or one beside
-/// a hold of the queue ride too, and the member rests with its answer in.
+/// Breaks: tell each passed run by itself; keep it past a failed one, past the last one, or for a run of another member;
+/// or forget it as the next pass comes.
+#[test]
+fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() {
+    let case = Case::new();
+    let [first, second, third, fourth, other] = [ADA, ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let texts = |notices: &[(u64, &str)]| -> Vec<(String, String)> {
+        let each = notices.iter().flat_map(|(id, state)| case.notice(*id, state));
+        let text: Vec<String> = each.map(|(_, text)| text).collect();
+        vec![("local_ada".to_owned(), text.join("\n\n"))]
+    };
+    assert_eq!(case.told(), []);
+    case.end(first, End::Passed);
+    assert_eq!(case.told(), []);
+    assert_eq!(case.told(), []);
+    case.end(second, End::Failed(Some(101)));
+    assert_eq!(case.told(), texts(&[(1, "passed"), (2, "failed, exit code 101")]));
+    case.end(third, End::Passed);
+    assert_eq!(case.told(), []);
+    case.end(fourth, End::Passed);
+    assert_eq!(case.told(), texts(&[(3, "passed"), (4, "passed")]));
+    assert_eq!(case.told(), []);
+    drop(other);
+}
+
+/// Breaks: wake a member at each passed run while it waits for one in another clone; or let a failed one, the last one or
+/// one beside a hold of the queue ride too, and the member rests with its answer in.
 #[test]
 fn a_passed_run_wakes_its_owner_once_none_of_its_others_is_open() {
     let case = Case::new();
-    let [first, second, third, other] = [ADA, ADA, ADA, "dev"].map(|owner| case.add(owner));
+    let [second, third] = [ADA, ADA].map(|owner| case.add(owner));
+    let elsewhere = What {
+        clone: PathBuf::from("/work/pages"),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    let first = case.runs.add(elsewhere, now()).expect("a place");
+    let other = case.add("dev");
     let wakes = || -> Vec<Wake> { case.sent().iter().map(Sent::wakes).collect() };
     wakes();
     case.end(first, End::Passed);
@@ -172,7 +204,7 @@ fn a_member_hears_that_its_run_died() {
     let case = Case::new();
     let place = case.add(ADA);
     assert_eq!(case.told(), []);
-    drop(place);
+    case.runs.leaves(place);
     assert_eq!(case.told(), case.notice(1, "died"));
 }
 
@@ -188,7 +220,7 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
             at: now(),
         };
         case.runs.take_out(place.id(), &out, GRACE).expect("it is out");
-        drop(place);
+        case.runs.leaves(place);
     }
     assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
 }
@@ -257,7 +289,7 @@ fn a_hold_somebody_else_ended_is_told_without_a_command() {
         at: now(),
     };
     case.runs.take_out(hold.id(), &out, GRACE).expect("it is out");
-    drop(hold);
+    case.runs.leaves(hold);
     let text = "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
     assert_eq!(case.told(), [("local_ada".to_owned(), text.to_owned())]);
 }

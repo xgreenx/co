@@ -4,7 +4,6 @@ use co_core::{At, QuestionId, TaskId};
 use co_store::raised::{self, Answer, Raised, RaisedId, TaskQuestions};
 use co_store::task::Task;
 use co_store::{Need, Outside, Plan, Row, What};
-use jiff::Timestamp;
 
 /// The rows of a plan whose lines give the label, the owner, the `after` cell and the state.
 fn rows(lines: &[&str]) -> Vec<Row> {
@@ -142,9 +141,9 @@ fn a_day_a_release_and_an_unknown_request_hold_the_row() {
         "https://github.com/o/r/releases/tag/v1.2",
     );
     let own = rows(&[&format!(
-        "| Last | dev-1 | 2026-12-31, {release} and <{request}> | waiting |"
+        "| Last | dev-1 | run 128, {release} and <{request}> | waiting |"
     )]);
-    let said = format!("waits for `2026-12-31`, `{release}`, `{request}` (linked in no task)");
+    let said = format!("waits for `run 128`, `{release}`, `{request}` (linked in no task)");
     assert_eq!(wait(&own, &[], "Last"), said);
 }
 
@@ -158,7 +157,7 @@ fn a_run_holds_the_row_until_a_log_tells_that_it_is_over() {
         runs_over: [run].into(),
         ..Task::default()
     };
-    let waits = |task: Task| wait_outside(&own, "Last", &Outside::of(&own, &[&task], Timestamp::UNIX_EPOCH));
+    let waits = |task: Task| wait_outside(&own, "Last", &Outside::of(&own, &[&task]));
     assert_eq!(waits(over(127)), "waits for `run 128`");
     assert_eq!(waits(over(128)), "");
 

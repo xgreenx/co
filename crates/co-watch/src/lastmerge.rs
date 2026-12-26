@@ -1,7 +1,7 @@
 //! Rows whose requests are all in: the member who took a row whose linked pull requests are all settled, one at least
 //! merged, gets one open ask to end the row or to say what is left. A row with a request of co's own code is asked once
 //! the program that serves holds each of its merges, as GitHub tells by the merge commits, with the row's name and its
-//! `Done:` sentence as what to look at; a merge whose commit GitHub does not tell yet is looked up again at the next
+//! `Done:` sentence as what to look at, and again each hour while the row stands with none of its steps left; a merge whose commit GitHub does not tell yet is looked up again at the next
 //! pass, and a program that knows no commit of its own asks once at the merge. Any other row is asked at the merge and
 //! again each day. The ask ends with `co finish`, and the watcher takes it back once the row ends, changes hands or has
 //! an open request again; one asked because the program held its merges stays when an older program serves again.
@@ -17,6 +17,7 @@ use co_github::{GitHub, GitHubError};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Take, Task, TaskFile, Tasks as _};
 use co_store::{Label, Plan, Row};
@@ -32,6 +33,9 @@ use crate::leadlast::TaskNews;
 pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
 /// How often the rows are read with no change of a task, at least: a plan that did not read is read again.
 const EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How long after an ask for the look at a live row the same is asked again.
+const LOOK_AGAIN: SignedDuration = SignedDuration::from_hours(1);
 
 /// How long after the last merge, and after each ask since, a row that changes other code than co's is asked about again.
 const EACH: SignedDuration = SignedDuration::from_hours(24);
@@ -100,6 +104,17 @@ struct Ask {
     /// What it came with; none in a line of an earlier version.
     #[serde(default)]
     with: Option<With>,
+    /// When it asked for the look at a live row; none for any other ask, and in a line of an earlier version.
+    #[serde(default)]
+    looked: Option<At>,
+}
+
+impl Ask {
+    /// Whether it asked for the look at a live row so long ago that it is due again.
+    fn looks_again(&self, now: Timestamp) -> bool {
+        let since = |looked: At| now.duration_since(looked.into());
+        self.with == Some(With::Held) && self.looked.is_none_or(|looked| since(looked) >= LOOK_AGAIN)
+    }
 }
 
 /// Why a pass told nothing.
@@ -209,6 +224,11 @@ impl Merged {
         let links: String = merged.iter().map(|pr| format!("- {pr}\n")).collect();
         let finish = format!("`bin/co finish {task} {id} --seen \"<what, where, what it showed>\"`");
         let text = match with {
+            With::Held if row.builds() == Some(false) => format!(
+                "Each request linked for your row `{id}` of {task} is merged, and the co that serves holds them:\n\
+                 {links}It changes no program, so there is nothing to look at: `bin/co finish {task} {id}` ends it, and \
+                 you are free. Is something left? Link its next request with `bin/co pr link`."
+            ),
             With::Held => {
                 let label = Label::from(row.label.as_str());
                 let done = row
@@ -218,8 +238,10 @@ impl Merged {
                 let look = done.map_or(String::new(), |done| format!(" {}.", done.trim_end_matches('.')));
                 format!(
                     "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
-                     {links}Look at it live: {}.{look} Seen it work? {finish} ends the row, and what waits for it \
-                     starts. Is something left? Link its next request with `bin/co pr link`.",
+                     {links}Look at it live, once, 15 minutes: {}.{look} Seen it work? {finish} ends the row, what \
+                     waits for it starts, and you are free. Does it have to show itself over days? It ends now all the \
+                     same: `bin/co remind add <day> \"<what to see, and the number to compare>\" --row {task}/{id}` asks \
+                     you then. Is something left? Link its next request with `bin/co pr link`.",
                     label.name
                 )
             }
@@ -240,6 +262,7 @@ impl Merged {
             member: member.to_owned(),
             text,
             merged,
+            looked: (with == With::Held).then(|| moment.now.into()),
             with: Some(with),
         })
     }
@@ -259,9 +282,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
     }
 
     fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, LastMergeError> {
-        let merged: Vec<Merged> = self
-            .staff
-            .read(|index, _| index.tasks().filter_map(Merged::of).collect())?;
+        let (merged, hold): (Vec<Merged>, _) = self.staff.read(|index, roster| {
+            let merged = index.tasks().filter_map(Merged::of).collect();
+            (merged, roster.hold.clone())
+        })?;
         let directory = self.staff.reach()?.directory;
         let of_co = merged.iter().flat_map(|merged| merged.of_co(told.0.get(&merged.task)));
         let unknown: BTreeSet<PullRequestRef> = of_co.filter(|pr| !self.holds.contains_key(*pr)).cloned().collect();
@@ -273,13 +297,19 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
         let mut wanted = BTreeMap::new();
         for merged in merged {
             let id = merged.task.clone();
-            let asks = match self.plan(&id) {
+            let mut asks = match self.plan(&id) {
                 Ok(plan) => merged.asks(&plan, moment, told.0.get(&id)),
                 Err(error) => {
                     tracing::warn!(task = %id, %error, "co_watch::lastmerge: a plan did not read");
                     told.0.get(&id).cloned().unwrap_or_default()
                 }
             };
+            for (row, ask) in &mut asks {
+                let held = hold.as_ref().is_some_and(|hold| hold.holds(&id, row));
+                if ask.looks_again(now) && !held && self.all_but_live(&id, row) {
+                    ask.looked = Some(now.into());
+                }
+            }
             wanted.insert(id, asks);
         }
         let mut tells = Vec::new();
@@ -322,6 +352,17 @@ impl<G: GitHub> LastMerge<G> {
             github,
             program,
             holds: HashMap::new(),
+        }
+    }
+
+    /// Whether nothing is left of `row` of `task` but the look at it live: no step of it that builds something is open.
+    fn all_but_live(&self, task: &str, row: &str) -> bool {
+        match RowSteps::of(&*self.store, task) {
+            Ok(steps) => steps.of_row(row).is_none_or(|steps| steps.to_build().is_none()),
+            Err(error) => {
+                tracing::warn!(%task, %error, "co_watch::lastmerge: the steps did not read");
+                false
+            }
         }
     }
 
