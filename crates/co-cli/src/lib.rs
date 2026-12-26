@@ -18,6 +18,7 @@ pub mod cmd {
     pub mod callers;
     pub mod claude;
     pub mod company;
+    mod counted;
     pub mod daemon;
     pub mod disk;
     pub mod docker;
@@ -62,6 +63,7 @@ pub mod cmd {
 pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch, co_web};
 
 pub mod about;
+mod git_in;
 mod landing;
 pub mod main_head;
 pub mod piped;

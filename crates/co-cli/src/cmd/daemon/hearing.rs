@@ -21,15 +21,16 @@ use co_messages::msg::prompt::SLOW_POST;
 use co_messages::msg::stands::Stops;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_session::conversation::{Conversations, Reads};
-use co_session::cuts::{Spent, Staff, Stopped};
+use co_session::cuts::{Spent, Stopped};
 use co_session::prompt::Prompted;
 use co_session::transcript::Transcript;
 use co_session::typed::Typed;
 use co_staff::wakes::Wakes;
 use co_watch::ring::RingState;
 use co_watch::state::StateError;
-use jiff::Timestamp;
 use thiserror::Error;
+
+use crate::cmd::counted::Counted;
 
 /// A person's stop of a member, as one look judged it.
 enum Stop {
@@ -250,35 +251,9 @@ impl StoreHearing {
                 return Stop::Unread(e.into());
             }
         };
-        let directory = &company.directory;
-        let counted: BTreeSet<String> = directory
-            .staff
-            .keys()
-            .chain(directory.roles.get(MANAGER).into_iter().flatten())
-            .cloned()
-            .collect();
-        let sessions = counted
-            .iter()
-            .map(String::as_str)
-            .chain([member.as_str()])
-            .filter_map(|one| {
-                let current = state.current(records, directory, one)?;
-                Some((one.to_owned(), current))
-            })
-            .collect();
+        let counted = Counted::of(&state, records, &company.directory, &[member.as_str()]);
         parts.ring = parts.lap();
-        let staff = Staff {
-            projects: self.projects.clone(),
-            sessions,
-            counted,
-            lifted: company
-                .roster
-                .lifted
-                .iter()
-                .map(|(one, at)| (one.clone(), SystemTime::from(Timestamp::from(*at))))
-                .collect(),
-            co: self.co.clone(),
-        };
+        let staff = counted.staff(&company.roster, self.projects.clone(), self.co.clone());
         let now = SystemTime::from(self.clock.now());
         parts.staff = parts.lap();
         let cuts = staff.at(now, &self.reads);

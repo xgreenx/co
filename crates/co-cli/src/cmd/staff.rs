@@ -28,8 +28,8 @@ use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Began, Change, Directory, Except, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::{ReadStore, Store};
 use co_store::task::Tasks as _;
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -672,7 +672,7 @@ impl<'w> Words<'w> {
             Given::Word(id) => word(&id)?,
             Given::Decision(id) => {
                 let ledger = Ledger::of(&**store.reading())?;
-                let today = company.clock().now().to_zoned(TimeZone::UTC).date();
+                let today = company.clock().now().utc_day();
                 let decision = ledger.in_force(id, &Moment::at(&**store.reading(), today))?;
                 match &decision.word {
                     Some(said) => word(&said.id)?,

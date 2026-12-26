@@ -17,10 +17,10 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::fetch::Version;
-use super::main_git::MainGit;
 use super::proofs::Proofs;
 use super::version::{At as _, BRANCH, Halt, Next, REQUEST, Stage, Stands, To, VersionArgs, Way};
 use crate::cmd::msg::Print as _;
+use crate::git_in::GitIn;
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
@@ -243,10 +243,7 @@ impl Way<'_> {
             return Ok(());
         }
         let history = self.history(named)?;
-        let there = MainGit {
-            main: &history,
-            env: self.update.env,
-        };
+        let there = GitIn::of(&history, self.update.env);
         for rev in open {
             let more = there.git(&["rev-list", "--count", rev.as_str(), &format!("^{}", named.rev)])?;
             if more.trim() == "0" {
@@ -348,10 +345,7 @@ impl Way<'_> {
         if !history.exists() {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
-        let there = MainGit {
-            main: &history,
-            env: self.update.env,
-        };
+        let there = GitIn::of(&history, self.update.env);
         there.git(&["fetch", "--quiet", address.trim(), "+refs/heads/main:refs/heads/main"])?;
         Ok(history)
     }
@@ -359,10 +353,7 @@ impl Way<'_> {
     /// The notes that came between `from` and `to`, those that a release took away again too.
     fn notes(&self, from: &Commit, to: &Commit) -> Result<Vec<Note>, Refusal> {
         let history = self.history(from)?;
-        let there = MainGit {
-            main: &history,
-            env: self.update.env,
-        };
+        let there = GitIn::of(&history, self.update.env);
         let range = format!("{}..{}", from.rev, to.rev);
         let log = [
             "log",

@@ -252,20 +252,14 @@ impl Used {
 
 /// A tool's answer: plain text, or blocks of text and images.
 #[derive(Deserialize)]
-#[serde(untagged)]
-enum Answer {
-    /// Plain text.
-    Text(String),
-    /// Blocks, an image's without text.
-    Blocks(Vec<AnswerBlock>),
-}
+struct Answer(Content<AnswerBlock>);
 
 impl Answer {
     /// The answer's text, its blocks' joined by lines.
     fn text(self) -> String {
-        match self {
-            Answer::Text(text) => text,
-            Answer::Blocks(blocks) => blocks
+        match self.0 {
+            Content::Text(text) => text,
+            Content::Blocks(blocks) => blocks
                 .into_iter()
                 .filter_map(|block| block.text)
                 .collect::<Vec<_>>()
