@@ -143,6 +143,8 @@ struct RepoRun {
     away: Option<PathBuf>,
     /// The check on GitHub that answers some of its runs.
     ci: Option<Ci>,
+    /// The toolchain of rustup that formats its code, such as `nightly-2026-08-10`; without it the one that builds it.
+    format: Option<String>,
 }
 
 /// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
@@ -578,6 +580,11 @@ impl Lanes {
     /// How runs go quietly while `file` stands.
     pub fn quiet(&self, file: Option<PathBuf>) -> Quiet {
         Quiet::new(file, self.quiet.clone())
+    }
+
+    /// The toolchain that formats the code of `repo`; none where the one that builds it does.
+    pub fn formatter(&self, repo: &Repo) -> Option<&str> {
+        self.repo.get(repo)?.format.as_deref()
     }
 
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
