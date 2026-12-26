@@ -207,9 +207,6 @@ impl RepositoryArgs {
                 "CO_STORE lies in the company's checkout, whose repository this would change",
             ));
         }
-        if copy.is_none() && self.whose == Whose::Own {
-            Self::kept(company, store)?;
-        }
         let store = copy.as_ref().unwrap_or(store);
         let (moved, place) = match self.whose {
             Whose::Own => (store.own_repository()?, "a repository of its own"),
@@ -229,16 +226,17 @@ impl RepositoryArgs {
 
     /// Refuses where a lock leaves the place of the store's own repository open: decisions read their record there, and a
     /// locked command could write it.
-    fn kept(company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
+    fn kept(company: &Company<'_>) -> Result<(), Refusal> {
         let shell = ShellToml::of(company.build()).map_err(Refusal::of)?;
         let Some(lock) = shell.lock else {
             return Ok(());
         };
         let home = company.home()?.path();
-        let own = store.root().join(".git");
+        let root = company.main_checkout()?.join(".tasks");
+        let own = root.join(".git");
         // A checkout is found by its real path, and the table may go through a link.
         let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_owned());
-        let really = real(store.root()).join(".git");
+        let really = real(&root).join(".git");
         if lock.keeps(&own, home) || lock.keeps(&really, &real(home)) {
             return Ok(());
         }
@@ -760,6 +758,9 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Repository(whose)) => {
+                if whose.whose == Whose::Own && ctx.company.copy_folder().is_none() {
+                    RepositoryArgs::kept(&ctx.company)?;
+                }
                 let said = whose.run(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
                     .write_all(said.as_bytes())
