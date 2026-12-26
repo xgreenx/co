@@ -44,23 +44,15 @@ impl fmt::Display for LiveLook {
 }
 
 impl Ending<'_> {
-    /// Whether its row, which leaves `results`, changes a program: the first mark of its label is `[build]`, since a later
-    /// one is a word of its text; or it bears no mark and leaves a pull request or another page. A file, a message and a
-    /// decision are something to read.
+    /// Whether its row, which leaves `results`, changes a program: its mark says so, or it bears none and leaves a pull
+    /// request or another page. A file, a message and a decision are something to read.
     fn changes_a_program(&self, results: &[String]) -> bool {
-        let marks = [("[build]", true), ("[no build]", false)].into_iter();
-        let first = marks
-            .filter_map(|(mark, builds)| Some((self.row.label.find(mark)?, builds)))
-            .min();
-        first.map_or_else(
-            || {
-                results.iter().any(|result| {
-                    let Ok(proof) = result.parse();
-                    matches!(proof, Proof::Request(_) | Proof::Link(_))
-                })
-            },
-            |(_, builds)| builds,
-        )
+        self.row.builds().unwrap_or_else(|| {
+            results.iter().any(|result| {
+                let Ok(proof) = result.parse();
+                matches!(proof, Proof::Request(_) | Proof::Link(_))
+            })
+        })
     }
 
     /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen, of a

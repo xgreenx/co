@@ -11,6 +11,7 @@ use co_core::{At, Refusal, TaskId, Way};
 use co_docker::{OwnersMachine, Stands, Wish};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
+use co_ledger::decisions::RowName;
 use co_messages::button::list::ListStand;
 use co_messages::button::{Mark, Press, Sent, Stand};
 use co_messages::door::{Encoded, Let, Pass, Signed, Through};
@@ -67,9 +68,9 @@ impl FreesDisk for Disk {
 pub(crate) struct Marked;
 
 impl KeepsSeen for Marked {
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
-        match (task.as_str(), place) {
-            ("T-0001", "first") => Ok(()),
+    fn seen(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Result<(), Refusal> {
+        match (task.as_str(), row.map(ToString::to_string).as_deref(), place) {
+            ("T-0001", None, "first") | ("T-0001", Some("Oven"), "second") => Ok(()),
             _ => Err(Refusal::new("no such place")),
         }
     }
@@ -539,8 +540,9 @@ fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
         seen: Arc::new(Marked),
         judges: office.screened.judges(),
     };
-    let read = |place: &str| Sent::Seen {
+    let read = |row: Option<&str>, place: &str| Sent::Seen {
         task: "T-0001".parse().expect("a task"),
+        row: row.map(|row| row.parse().expect("a row")),
         place: place.to_owned(),
     };
     let on_copy = |pass: &Pass, sent| {
@@ -552,12 +554,13 @@ fn what_the_owner_read_is_marked_by_a_browser_that_signed_in() {
         };
         copy.serve(Through { way: Way::Inside, ask }).expect("an answer")
     };
-    for (pass, place, marked) in [
-        (&look, "first", None),
-        (&press, "first", Some(true)),
-        (&press, "second", Some(false)),
+    for (pass, row, place, marked) in [
+        (&look, None, "first", None),
+        (&press, None, "first", Some(true)),
+        (&press, None, "second", Some(false)),
+        (&press, Some("Oven"), "second", Some(true)),
     ] {
-        for became in [office.takes(pass, read(place)), on_copy(pass, read(place))] {
+        for became in [office.takes(pass, read(row, place)), on_copy(pass, read(row, place))] {
             let told = became.map(|became| match became {
                 Became::Seen { seen } => seen.as_str() == "T-0001",
                 Became::Word(Worded::Refused(why)) => why != "no such place",

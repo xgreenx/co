@@ -88,6 +88,7 @@ impl Desk {
             pr: pull(number),
             at: self.at(),
             seen,
+            again: false,
         };
         self.room.add(vec![Record::SelfMergeEnded(ended)]).expect("an end");
     }

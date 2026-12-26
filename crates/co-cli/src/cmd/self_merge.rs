@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use std::slice;
 
 use clap::Subcommand;
+use co_core::company::REPOSITORY;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
 use co_github::MainRow;
@@ -14,11 +15,12 @@ use co_messages::queue::{
     LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
     StandingLinesRoute, Stop,
 };
-use co_review::by_itself::{Found, Hand, MergeLines};
+use co_review::by_itself::{Found, Hand, Judging, MergeLines};
 use co_review::company::{Company, CompanyError};
 use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
+use crate::cmd::settings::head::HeadCheck;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
@@ -154,10 +156,18 @@ impl Judged {
             carry: Box::new(place.carry(&github)?),
             ..place.looking()?
         };
-        let found = prs
-            .iter()
-            .map(|pr| co.tried(&github, &Told(place), &mains, pr))
-            .collect();
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            home: place.home()?,
+            env: place.env(),
+        };
+        let by = Judging {
+            lines: &Told(place),
+            mains: &mains,
+            files: &files,
+        };
+        let found = prs.iter().map(|pr| co.tried(&github, &by, pr)).collect();
         Ok(Judged { mains, found })
     }
 }

@@ -1,22 +1,24 @@
 //! `stages.read`: how far each open row is, on a store whose requests a GitHub in memory tells.
 
+use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, Verdict};
+use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
 use co_github::{Carry, GitHub as _, KeptCarry, Known, RollupState, Settlement, Title};
+use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
-use co_watch::stages::{Ask, StageReads, Stages};
+use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::moves::room;
@@ -43,7 +45,7 @@ impl Epic {
                     | Oven: it bakes | dry-developer (took; was free (developer)) | | open |\n\
                     | Door: it opens | free (developer) | | open |\n\
                     | Sign: it hangs | free (developer) | Door | open |\n";
-        std::fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
+        fs::write(folder.root().join(&task).join(TaskFile::Plan.to_string()), plan).expect("a plan");
         let list = ["Write the type", "Print it", "Look at it live"].map(|step| step.parse().expect("a step"));
         let list = Vec::from(list).try_into().expect("steps");
         let at = AT.parse().expect("a moment");
@@ -54,7 +56,7 @@ impl Epic {
         let steps = steps
             .map(|row| serde_json::to_string(&row).expect("a line") + "\n")
             .concat();
-        std::fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
+        fs::write(folder.root().join(&task).join(TaskFile::Steps.to_string()), steps).expect("the steps");
         let epic = Epic {
             folder,
             task,
@@ -62,6 +64,37 @@ impl Epic {
         };
         epic.links(URL);
         epic
+    }
+
+    /// The author did `step` of `Oven`.
+    fn does(&self, step: &str) {
+        let at = AT.parse().expect("a moment");
+        let row = StepRow::done(at, AUTHOR, "Oven", &step.parse().expect("a step"));
+        let path = self.folder.root().join(&self.task).join(TaskFile::Steps.to_string());
+        let held = fs::read_to_string(&path).expect("the steps");
+        let line = serde_json::to_string(&row).expect("a line");
+        fs::write(path, format!("{held}{line}\n")).expect("the steps");
+    }
+
+    /// The plan is `plan`, and points give a time.
+    fn timed(&self, plan: &str) {
+        fs::write(self.folder.root().join(&self.task).join("plan.md"), plan).expect("a plan");
+        let times = "[points]\n1 = \"15m\"\n3 = \"40m\"\n";
+        fs::write(self._kept.path().join("times.toml"), times).expect("the times");
+    }
+
+    /// The author takes `row`.
+    fn takes(&self, row: &str) {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: AUTHOR.to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let taken = self.folder.append(&self.task, &session(AUTHOR), taken.into(), None);
+        taken.expect("a take");
     }
 
     /// The author links the request at `url` for `Oven`.
@@ -105,6 +138,7 @@ impl Epic {
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
             github: Arc::new(github),
             config: Config::load(&Build::compiled()).expect("the build's tables"),
+            build: Build::at(self._kept.path()),
             limits: Arc::new(StaffLimits::default()),
             room,
             built: Some(BUILT.to_owned()),
@@ -202,6 +236,62 @@ fn each_open_row_has_its_stage() {
     );
 }
 
+/// The time counts from the take and stops with the last merge; a row that nobody took has none. Breaks: count on after the
+/// merge; give a row of no taker a time; take the points of one row alone where two were taken together.
+#[test]
+fn a_taken_row_says_how_much_of_its_time_is_used() {
+    let epic = Epic::open();
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n\
+                | Door: it opens | dry-developer (took; was free (developer)) | 1 | open |\n\
+                | Sign: it hangs | free (developer) | 3 | open |\n";
+    epic.timed(plan);
+    epic.takes("Oven");
+    epic.takes("Door");
+    let mut reads = epic.reads(github());
+    let mut shown = |minutes: i64| {
+        let taken: Timestamp = AT.parse().expect("a moment");
+        reads.clock = Arc::new(Hands::at(taken + SignedDuration::from_mins(minutes)));
+        let stages = reads.serve(Ask::default()).expect("the store reads");
+        let rows = stages.rows.iter();
+        rows.map(|(key, row)| (key.row.clone(), row.time.map(|time| time.to_string())))
+            .collect::<Vec<_>>()
+    };
+    let rows =
+        |used: &str| ["Door", "Oven", "Sign"].map(|row| (row.to_owned(), (row != "Sign").then(|| used.to_owned())));
+    assert_eq!(shown(40), rows("40 min of 55 min used, 15 min left"));
+    assert_eq!(shown(70), rows("1 h 10 min of 55 min used, 15 min over"));
+
+    epic.merges(URL);
+    let merged = shown(70);
+    assert_eq!(merged[0].1.as_deref(), Some("1 h 10 min of 55 min used, 15 min over"));
+    assert_eq!(merged[1].1.as_deref(), Some("0 min of 55 min used, 55 min left"));
+}
+
+/// Break: let a merge from before the take end the time of the take.
+#[test]
+fn a_row_taken_again_after_its_merge_starts_its_time_anew() {
+    let epic = Epic::open();
+    let plan = "| task | owner | points | state |\n|---|---|---|---|\n\
+                | Oven: it bakes | dry-developer (took; was free (developer)) | 3 | open |\n";
+    epic.timed(plan);
+    epic.takes("Oven");
+    epic.merges(URL);
+    let taken: Timestamp = AT.parse().expect("a moment");
+    let again = taken + SignedDuration::from_hours(10);
+    epic.folder.clock().set(again);
+    epic.takes("Oven");
+
+    let mut reads = epic.reads(github());
+    reads.clock = Arc::new(Hands::at(again + SignedDuration::from_mins(5)));
+    let stages = reads.serve(Ask::default()).expect("the store reads");
+    let used = stages.rows.values().next().and_then(|row| row.time);
+    assert_eq!(
+        used.map(|used| used.to_string()).as_deref(),
+        Some("5 min of 40 min used, 35 min left")
+    );
+}
+
 /// The approves that a path of the request asks for come before those that every request needs. Break: pass over the
 /// files that the daemon keeps.
 #[test]
@@ -233,6 +323,7 @@ fn a_merge_of_the_program_waits_for_its_version() {
         epic.closes(URL);
         epic.links(&program);
         epic.merges(&program);
+        epic.does("Print it");
         let mut github = github();
         let of = merge(&mut github, &program, holds);
         let reads = epic.reads(github);
@@ -251,8 +342,28 @@ fn a_merge_of_the_program_waits_for_its_version() {
 fn a_merge_of_another_repository_is_not_called_live() {
     let epic = Epic::open();
     epic.merges(URL);
+    epic.does("Print it");
     let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
+}
+
+/// What merged so far serves, and a step before the last one is open: its member builds on. Breaks: pass over the steps;
+/// count the last step, which is the look, among them.
+#[test]
+fn a_row_with_a_step_to_build_is_worked_on() {
+    let told = |did: &[&str]| {
+        let epic = Epic::open();
+        epic.merges(URL);
+        for step in did {
+            epic.does(step);
+        }
+        let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+        let oven = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
+        oven.map(|(_, row)| (row.stage, row.next)).expect("the row")
+    };
+    let next = "its member's next step: Print it".to_owned();
+    assert_eq!(told(&[]), (Stage::Working, next));
+    assert_eq!(told(&["Print it"]).0, Stage::Merged);
 }
 
 /// A merge that GitHub did not tell of is asked for again five minutes later, whatever changes in the store until then.

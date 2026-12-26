@@ -16,13 +16,23 @@ use co_store::task::{Task, Tasks as _};
 use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, Stop, StopKind};
+use crate::merge::{Files, HeadFiles, MergeRequest, Stop, StopKind};
 use crate::state::State;
 
 /// Who tells the merge lines.
 pub trait MergeLines {
     /// Each member's last merge line on `pr`, but for an answered one.
     fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal>;
+}
+
+/// What tells of a request besides GitHub and the store, where it is judged whether it merges by itself.
+pub struct Judging<'a, L, F> {
+    /// Who tells the merge lines.
+    pub lines: &'a L,
+    /// The checks on each default branch.
+    pub mains: &'a [MainRow],
+    /// The check of the files its merge makes.
+    pub files: &'a F,
 }
 
 /// One thing that keeps a request from merging by itself.
@@ -76,6 +86,9 @@ pub enum Leaves {
     /// The settings leave it to a person.
     #[error("{0}")]
     ByHand(ByHand),
+    /// The check of the files that its merge makes finds them faulty.
+    #[error("{0}")]
+    Faulty(String),
     /// Its branch is in another repository, whose people push to it.
     #[error("its branch is of a fork")]
     Fork,
@@ -178,7 +191,8 @@ impl Leaves {
             | Leaves::Moved(_)
             | Leaves::Owner(_)
             | Leaves::Method(_)
-            | Leaves::Headless(_) => false,
+            | Leaves::Headless(_)
+            | Leaves::Faulty(_) => false,
         }
     }
 
@@ -205,6 +219,7 @@ impl Leaves {
                 StopKind::Approval => "the approval clears it",
             },
             Leaves::Owner(_) => "the owner merges it",
+            Leaves::Faulty(_) => "its author clears it, or a version of co that takes it, which merges it as it starts",
             Leaves::Red { .. } | Leaves::Unsaid { .. } => "a run that passes there clears it",
             Leaves::Unwatched(_) => "a row in runs.toml clears it",
             Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => "it passes",
@@ -266,6 +281,14 @@ impl Leaves {
             leaves.extend(said);
         }
         Ok(leaves)
+    }
+
+    /// What `files` finds faulty in the merge that `request` makes.
+    fn faulty(files: &impl HeadFiles, request: &MergeRequest) -> Result<Option<Leaves>, Refusal> {
+        Ok(match files.lets(request)? {
+            Files::Pass(_) => None,
+            Files::Faulty(why) => Some(Leaves::Faulty(why)),
+        })
     }
 
     /// What is not the company's own among those who `touched` a request whose head is `head`.
@@ -384,16 +407,16 @@ impl Found {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Whether `pr` merges by itself now, by the last line of its author that `lines` tells and everything `github` and
-    /// the store hold against it, `mains` naming the checks on each default branch. An error is a read that failed, and
-    /// then it does not.
+    /// Whether `pr` merges by itself now, by the last line of its author that `by` tells and everything `github` and
+    /// the store hold against it. The files are checked of a request that nothing else keeps, since that lays the whole
+    /// merge. An error is a read that failed, and then it does not.
     pub fn by_itself(
         &mut self,
         github: &impl GitHub,
-        lines: &impl MergeLines,
-        mains: &[MainRow],
+        by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
+        let Judging { lines, mains, files } = *by;
         let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
@@ -417,8 +440,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(Found::short(Some(line), leaves));
         };
         let state = self.state(github, pr)?;
-        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state)?;
+        let request = Self::request(&line, sha);
+        let (judged, act) = self.judged(github, mains, &request, &state)?;
         leaves.extend(judged);
+        if leaves.is_empty() {
+            leaves.extend(Leaves::faulty(files, &request)?);
+        }
         let subject = pr.into();
         let thread = task.thread(&subject);
         let last = thread.iter().rfind(|entry| entry.verdict().is_some());
@@ -441,15 +468,14 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     pub fn tried(
         &mut self,
         github: &impl GitHub,
-        lines: &impl MergeLines,
-        mains: &[MainRow],
+        by: &Judging<'_, impl MergeLines, impl HeadFiles>,
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
         let Found {
             line,
             mut leaves,
             merge,
-        } = self.by_itself(github, lines, mains, pr)?;
+        } = self.by_itself(github, by, pr)?;
         if line.is_some() {
             return Ok(Found { line, leaves, merge });
         }
@@ -467,7 +493,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             decision: None,
             reverts: None,
         };
-        leaves.extend(self.judged(github, mains, &request, &state)?.0);
+        leaves.extend(self.judged(github, by.mains, &request, &state)?.0);
+        leaves.extend(Leaves::faulty(by.files, &request)?);
         Ok(Found::short(None, leaves))
     }
 

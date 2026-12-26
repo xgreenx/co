@@ -86,8 +86,11 @@ fn words_a_hold_and_a_drop_ask_nothing() {
     let split = Split::new();
     for (was, now) in [
         ("Docs: its part", "Docs: its other part"),
-        ("| `docs.md` | 1 | open |", "| `docs.md` | 1 | held (next week) |"),
-        ("| `docs.md` | 1 | held (next week) |", "| `docs.md` | 1 | dropped |"),
+        ("| `docs.md` | 1 | open |", "| `docs.md` | 1 | held (until run 128) |"),
+        (
+            "| `docs.md` | 1 | held (until run 128) |",
+            "| `docs.md` | 1 | dropped |",
+        ),
     ] {
         split.writes(&split.0.plan().replace(was, now), None);
     }

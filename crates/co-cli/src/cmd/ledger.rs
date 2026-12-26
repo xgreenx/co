@@ -39,7 +39,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::ops::Deref;
 use std::path::PathBuf;
@@ -417,10 +417,26 @@ impl Office<'_> {
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
     fn shown(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
-        match Staffed::of(self.store, self.build)?.shows(task.as_str(), self.session) {
+        match self.hidden([task.as_str()])?.is_empty() {
             true => Ok(()),
             false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
         }
+    }
+
+    /// Those of `tasks` whose texts stay with their members, the caller being none. Only where one of them is such a
+    /// task does this read who the members are, which takes every task's log.
+    fn hidden<'t>(&self, tasks: impl IntoIterator<Item = &'t str>) -> Result<BTreeSet<String>, Refusal> {
+        let closed = self.build.closed_tasks()?;
+        let mut hidden: BTreeSet<String> = tasks
+            .into_iter()
+            .filter(|task| closed.named(task).is_some())
+            .map(str::to_owned)
+            .collect();
+        if !hidden.is_empty() {
+            let staffed = Staffed::of(self.store, self.build)?;
+            hidden.retain(|task| !staffed.shows(task, self.session));
+        }
+        Ok(hidden)
     }
 
     /// Today in UTC, against which each end of a decision is held.

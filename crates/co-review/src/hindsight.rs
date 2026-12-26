@@ -101,6 +101,20 @@ pub enum What {
         /// How often.
         times: usize,
     },
+    /// The member's own review said yes, and another of its role found something there.
+    Overlooked {
+        /// On this pull request.
+        pr: PullRequestRef,
+        /// Who found it.
+        by: String,
+        /// What, in one line.
+        finding: String,
+    },
+    /// The member took its own yes back.
+    OwnBack {
+        /// On this pull request.
+        pr: PullRequestRef,
+    },
     /// Red runs took long together.
     Red {
         /// How many.
@@ -116,6 +130,10 @@ impl fmt::Display for Met {
                 write!(f, "{by} asked for changes on {pr}, with {findings} finding(s)")?
             }
             What::TakenBack { pr, by } => write!(f, "{by} took a yes on {pr} back")?,
+            What::Overlooked { pr, by, finding } => {
+                return write!(f, "you said yes to {pr}, and {by} found there: {finding}");
+            }
+            What::OwnBack { pr } => return write!(f, "you took your yes on {pr} back at the same commit"),
             What::Again { command, times } => write!(f, "`{command}` ended red {times} times")?,
             What::Red { times } => write!(f, "{times} runs ended red")?,
         }

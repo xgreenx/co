@@ -12,7 +12,7 @@ use std::str::FromStr;
 use co_core::details::{Details, Say};
 use co_core::{At, Lenient, OneLine as _, PullRequestRef, Refuses, RunRef, Sha, StoreJson, TooLong, WordId};
 use co_github::{Act, Before, Seen};
-use co_store::{Need, Stands, What as Cause};
+use co_store::{Need, Stands};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -281,7 +281,7 @@ impl FromStr for Until {
             return Ok(Until::Settled(pr));
         }
         let need = Need::of(text.trim());
-        match need.is_whole() && !matches!(need.what, Cause::Day(_)) {
+        match need.is_whole() {
             true => Ok(Until::Need(need)),
             false => Err(UntilError(text.to_owned())),
         }
@@ -853,6 +853,9 @@ pub struct SelfMergeEnded {
     /// What GitHub showed; for an end this co does not know, that nobody can tell.
     #[serde(deserialize_with = "PressSeen::known")]
     pub seen: Seen,
+    /// Whether it may start once more at its head: GitHub refused it though nothing was missing.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub again: bool,
 }
 
 /// One line of the messages log.

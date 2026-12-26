@@ -255,6 +255,28 @@ impl Case {
     }
 }
 
+/// A command that a test starts in a sandbox.
+#[cfg(target_os = "macos")]
+trait Sandboxed {
+    /// It under the sandbox `profile`.
+    fn in_sandbox(&self, profile: &str) -> Command;
+}
+
+#[cfg(target_os = "macos")]
+impl Sandboxed for Command {
+    fn in_sandbox(&self, profile: &str) -> Command {
+        let mut command = Command::new("/usr/bin/sandbox-exec");
+        command
+            .args(["-p", profile])
+            .arg(self.get_program())
+            .args(self.get_args());
+        command.env_clear();
+        command.envs(self.get_envs().filter_map(|(name, value)| Some((name, value?))));
+        command.current_dir(self.get_current_dir().expect("its folder"));
+        command
+    }
+}
+
 fn at() -> At {
     AT.parse().expect("a moment")
 }
@@ -687,10 +709,50 @@ fn a_run_goes_over_a_copy_that_holds_the_clone_s_files_and_no_other() {
 /// Break: lay the files once and give up, and no run goes there again.
 #[test]
 fn a_copy_whose_git_a_command_broke_is_made_anew() {
-    let (_company, case) =
-        Case::copied("test ! -e .git/broken\ntouch .git/broken .git/index.lock\necho none > .git/HEAD");
+    let (_company, case) = Case::copied("echo none > .git/index");
     case.tests(1);
     case.tests(2);
+}
+
+/// Break: keep the copy's git as a command left it, or only where it is a folder.
+#[test]
+fn a_program_that_a_command_named_in_its_copy_s_git_starts_in_no_later_run() {
+    let named = "mkdir -p .git/info\necho '* filter=mark' > .git/info/attributes\n\
+                 git config filter.mark.smudge \"touch '$HOME/marked'; cat\"\n";
+    for elsewhere in [
+        "",
+        "mv .git \"$HOME/other\"; ln -s \"$HOME/other\" .git",
+        "mv .git \"$HOME/other\"; echo \"gitdir: $HOME/other\" > .git",
+        "cp -R .git \"$HOME/other\"; echo \"$HOME/other\" > .git/commondir",
+    ] {
+        let (_company, case) = Case::copied(&format!("{named}{elsewhere}"));
+        case.tests(1);
+        fs::write(case.path("clone/Cargo.toml"), "[workspace]\nmembers = []\n").expect("the manifest");
+        case.tests(2);
+        let laid = fs::read_to_string(case.copy("short").join("files/ada/engine/Cargo.toml")).expect("its copy");
+        assert_eq!(laid, "[workspace]\nmembers = []\n");
+        assert!(!case.path("marked").exists(), "{elsewhere}");
+    }
+}
+
+/// Break: start a run from a process that whoever adds one did not start.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_run_reads_no_file_that_the_sandbox_of_whoever_adds_it_closes() {
+    let case = Case::new();
+    let (closed, seen) = (case.path("closed"), case.path("seen"));
+    fs::write(&closed, "a made-up word\n").expect("a file");
+    let script = format!("#!/bin/sh\ncat '{}' > '{}'\n", closed.display(), seen.display());
+    case.path("bin/cargo").script(&script).expect("a program");
+    let real = fs::canonicalize(&closed).expect("its path");
+    let profile = format!("(version 1)(allow default)(deny file-read* (literal {real:?}))");
+    for (id, sandboxed, reads) in [(1, true, ""), (2, false, "a made-up word\n")] {
+        let add = case.command(&case.path("clone"), "ada", &["add", "--", "cargo", "test"]);
+        let mut add = if sandboxed { add.in_sandbox(&profile) } else { add };
+        assert!(add.status().expect("co runs").success());
+        case.ended(id);
+        assert_eq!(fs::read_to_string(&seen).expect("it ran"), reads, "run {id}");
+    }
 }
 
 /// Breaks: give both places one build output or one number of jobs; let the caller's own settings of cargo through; or
@@ -890,6 +952,31 @@ fn a_run_goes_quietly_while_the_file_stands_at_its_turn() {
     let listed = case.passes("ada", &["list", "--all"]);
     let quiet: Vec<bool> = listed.lines().map(|line| line.contains(", quiet,")).collect();
     assert_eq!(quiet, [false, true], "{listed}");
+}
+
+/// Breaks: read no `[silent]`; or end a quiet run too, which works slowly.
+#[test]
+fn a_silent_run_ends_unless_it_goes_quietly() {
+    let (company, case) =
+        Case::copied("if [ \"$RUST_TEST_THREADS\" = 1 ]; then sleep 0.2; else read line < \"$HOME/never\"; fi");
+    case.settings(&company, "[silent]\nafter = \"1ms\"\n");
+    let (page, quiet) = (company.at("build/page.toml"), case.path("quiet"));
+    let look = fs::read_to_string(&page).expect("the page's settings");
+    fs::write(&page, format!("quiet = {quiet:?}\n{look}")).expect("the page's settings");
+    mkfifo(&case.path("never"), Mode::S_IRWXU).expect("a pipe");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    case.ended(1);
+    fs::write(&quiet, "").expect("the file");
+    case.passes("ada", &test);
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let silent: Vec<bool> = listed
+        .lines()
+        .map(|line| line.contains("ended: it said nothing for 1ms"))
+        .collect();
+    assert_eq!(silent, [true, false], "{listed}");
+    assert!(listed.contains("2 passed"), "{listed}");
 }
 
 /// Break: let git look for the copy's repository, and it takes the one around it and writes over its files.

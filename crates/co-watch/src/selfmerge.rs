@@ -1,5 +1,5 @@
 //! Complete merge lines that merge by themselves: the oldest first, one at a time, each written down before it starts and
-//! read back after. What somebody has to clear first is told to the managers.
+//! read back after. What somebody has to clear first is told to the line's sender alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo};
 use co_github::{Acting, AskAgain, GitHub, Seen};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::messages::self_merges::StartedMerge;
 use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
@@ -32,6 +33,9 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// What a line's sender does about what merges by hand.
+const BY_HAND: &str = "Nobody else hears of it. What merges by hand waits for a line without `--by-itself`: send that to \
+                       whoever merges.";
 /// What is told of a head whose checks run for longer than [`WHOLE`].
 const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 
@@ -60,10 +64,9 @@ struct Read {
     runs: Option<Timestamp>,
 }
 
-/// What the managers were told of a request's head.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the sender of a request's line was told last, at whatever head.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Told {
-    head: String,
     why: BTreeSet<String>,
 }
 
@@ -124,20 +127,22 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         for StartedMerge { start, .. } in open {
             let seen = self.acting.seen(&start.act, &start.before, None);
             if let Some(pr) = start.pr() {
-                self.ends(pr, seen)?;
+                self.ends(pr, seen, MergeEnd::Refused)?;
             }
         }
         Ok(())
     }
 
-    /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`; nothing while more is to come.
-    fn ends(&mut self, pr: &PullRequestRef, seen: Seen) -> Result<(), Refusal> {
+    /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`, a refusal as `refused`, and gives it;
+    /// nothing while more is to come.
+    fn ends(&mut self, pr: &PullRequestRef, seen: Seen, refused: MergeEnd) -> Result<Option<MergeEnd>, Refusal> {
         let end = match &seen {
             Seen::Done { .. } => MergeEnd::Merged,
             Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
-            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(()),
+            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } | Seen::Waits { .. } => return Ok(None),
             // GitHub's refusal and a merge by somebody else read alike there.
             Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
+                Ok(states) if states.get(pr) == Some(&PrState::Open) => refused,
                 Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
                 Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,
                 unread => {
@@ -145,18 +150,20 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                     let tries = self.judged.unread.entry(pr.clone()).or_default();
                     *tries += 1;
                     if *tries < TRIES {
-                        return Ok(());
+                        return Ok(None);
                     }
                     MergeEnd::Otherwise
                 }
             },
         };
         self.judged.unread.remove(pr);
-        self.sending.self_merge_ended(pr, seen, end)
+        self.sending.self_merge_ended(pr, seen, end)?;
+        Ok(Some(end))
     }
 
-    /// Merges `complete`, or tells what stopped it in the last moment.
-    fn merge(&mut self, complete: &Complete) -> Result<Standing, Refusal> {
+    /// Merges `complete` at `now`, or tells what stopped it in the last moment. What GitHub refuses is judged anew after a
+    /// [`PAUSE`] and started once more, since its base may have moved in that moment.
+    fn merge(&mut self, complete: &Complete, now: Timestamp) -> Result<Standing, Refusal> {
         let Complete { line, act, .. } = complete;
         let doer = self.acts.of_member(act.kind(), act.repo()).clone();
         let before = self.acting.before(act, &doer, false);
@@ -184,8 +191,15 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                 !untold(&seen)
             });
         }
-        self.ends(&line.pr, seen)?;
-        Ok(Standing::Waits)
+        let last = |mailroom: &Mailroom| mailroom.self_merges_again(&line.pr, act.head());
+        let refused = match self.sending.room.read(last) {
+            true => MergeEnd::Refused,
+            false => MergeEnd::Again,
+        };
+        Ok(match self.ends(&line.pr, seen, refused)? {
+            Some(MergeEnd::Again) => Standing::Until(now + PAUSE),
+            _ => Standing::Waits,
+        })
     }
 
     /// When the wait of `complete` after its line and the last verdict on it ends; none where it is over at `now`, or there is none.
@@ -212,7 +226,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         }
         match first {
             Standing::Merges(_) => match self.judge.standing(pr)? {
-                Standing::Merges(complete) => self.merge(&complete),
+                Standing::Merges(complete) => self.merge(&complete, now),
                 other => Ok(other),
             },
             other => Ok(other),
@@ -241,7 +255,7 @@ impl<G, J, A> SelfMerging<G, J, A> {
         let why = match looked {
             Ok(Standing::ByHand) => {
                 read.events = false;
-                // Told, since the line itself rang nobody.
+                // The line itself rang nobody.
                 vec![format!(
                     "its repository is not in `[gate.merge.self]` (a {} merges it)",
                     called(MANAGER)
@@ -319,17 +333,14 @@ impl Duty for Unmerged {
 }
 
 impl Told {
-    /// What of `why` the managers have not been told of `line`'s head, which `told` holds from here.
-    fn news(told: &mut BTreeMap<PullRequestRef, Told>, line: &MergeLine, why: Vec<String>) -> Vec<String> {
-        let told = told.entry(line.pr.clone()).or_insert_with(|| Told {
-            head: line.sha.clone(),
-            why: BTreeSet::new(),
-        });
-        if told.head != line.sha {
-            told.head.clone_from(&line.sha);
-            told.why.clear();
+    /// What of `why` its sender has not been told. A cause stays told while it stands, also at a later head; a judgement
+    /// that names others forgets it, and one that names none tells nothing of it.
+    fn news(&mut self, why: Vec<String>) -> Vec<String> {
+        if why.is_empty() {
+            return why;
         }
-        why.into_iter().filter(|why| told.why.insert(why.clone())).collect()
+        let before = mem::replace(&mut self.why, why.iter().cloned().collect());
+        why.into_iter().filter(|why| !before.contains(why)).collect()
     }
 }
 
@@ -373,7 +384,7 @@ where
         let stands = |pr: &PullRequestRef| lines.iter().any(|(line, _)| line.pr == *pr);
         self.judged.reads.retain(|pr, _| stands(pr));
         told.retain(|pr, _| stands(pr));
-        let mut left = Vec::new();
+        let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (line, subject) in lines {
             let read = self.judged.reads.get(&line.pr);
             if read.is_some_and(|read| !read.is_due(&line.pr, &subject, &named, now)) {
@@ -389,17 +400,21 @@ where
                 break;
             }
             let why = self.keep(&line, subject, looked, now);
-            for why in Told::news(told, &line, why) {
+            for why in told.entry(line.pr.clone()).or_default().news(why) {
                 let why = self.sending.secrets.clean(why);
                 let why = why.trim_end().replace('\n', "\n  ");
-                left.push(format!("- {} at {}: {why}", line.pr, line.sha));
+                let said = format!("- {} at {}: {why}", line.pr, line.sha);
+                left.entry(line.by.clone()).or_default().push(said);
             }
         }
-        if left.is_empty() {
-            return Ok(Vec::new());
-        }
-        let text = format!("These merge lines do not merge by themselves:\n{}", left.join("\n"));
-        Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
+        let tell = |(sender, left): (String, Vec<String>)| {
+            let text = format!(
+                "Your merge line does not merge by itself:\n{}\n{BY_HAND}",
+                left.join("\n")
+            );
+            Tell::notice(sender, text, Wake::Now)
+        };
+        Ok(left.into_iter().map(tell).collect())
     }
 }
 

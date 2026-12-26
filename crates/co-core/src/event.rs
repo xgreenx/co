@@ -252,7 +252,7 @@ pub struct Finished {
     pub met: Vec<MetEnd>,
 }
 
-/// One thing that went wrong in a row's work, and what its owner said of it.
+/// One thing that went wrong in a member's work, and what the member said of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetEnd {
     /// What it was, as the member read it.
@@ -271,6 +271,13 @@ pub enum MetSaid {
     Fault(RowId<'G'>),
     /// It was a single case, for this reason.
     Once(String),
+}
+
+/// A member said of its own reviews what keeps the next one from what they missed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewsJudged {
+    /// Each thing they missed.
+    pub met: Vec<MetEnd>,
 }
 
 /// How a sentence of a row's text stood when the row ended.
@@ -326,6 +333,9 @@ pub struct PieceNamed {
     pub member: String,
     /// The row's id.
     pub row: String,
+    /// Why it leaves the row to others, in its words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
 }
 
 /// How the work of a task's plan is split: rows that a write opened or split anew, and why no other split delivers them
@@ -1154,6 +1164,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    ReviewsJudged => "reviews-judged",
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",

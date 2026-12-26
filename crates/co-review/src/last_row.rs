@@ -90,6 +90,16 @@ impl fmt::Display for LastRow {
     }
 }
 
+/// Where a member stands among those who can take a free row: fewer open points first, then whoever heard of a piece the
+/// longest ago.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn {
+    /// The points of its unfinished rows.
+    points: u32,
+    /// When it last heard of a piece.
+    heard: Option<Timestamp>,
+}
+
 /// An open task with its plan's unfinished rows.
 struct OpenTask<'r> {
     task: Arc<Task>,
@@ -212,13 +222,12 @@ pub(crate) struct Board<'r> {
 }
 
 impl<'r> Board<'r> {
-    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`, at `now`,
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`,
     /// with the questions as `told` tells them.
     pub(crate) fn of(
         crew: Crew<'r>,
         Open { mut listing, orders }: Open,
         text: impl Fn(&str) -> Result<String, StoreError>,
-        now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
@@ -227,7 +236,7 @@ impl<'r> Board<'r> {
             hold,
         } = crew;
         listing.tasks.sort_by(|one, other| orders.by_task(one, other));
-        let waits = Waits::of(&listing.tasks, text, now, told)?;
+        let waits = Waits::of(&listing.tasks, text, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -364,6 +373,12 @@ impl<'r> Board<'r> {
         tasks.flat_map(|task| task.events.iter().map(|event| (task.id.as_str(), event)))
     }
 
+    /// The points of the unfinished rows that `member` alone owns, those that wait too.
+    fn points(&self, member: &Member) -> u32 {
+        let shares = self.tasks.iter().map(|open| open.share(member, self));
+        shares.flat_map(|share| share.rows).map(InWork::weight).sum()
+    }
+
     /// Whether `member` has no row to work on now, of whatever task.
     fn rests(&self, member: &Member) -> bool {
         self.tasks.iter().all(|open| open.share(member, self).to_start() == 0)
@@ -392,15 +407,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         self.config.routing.asks_steps.then(|| Listed::of(store, tasks))
     }
 
-    /// The open tasks as the store has them at `now`, with the owners of their rows among `roster`. A turn's end waits
+    /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
     /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
-    pub(crate) fn board<'r>(&self, roster: &'r Roster, now: Timestamp) -> Result<Board<'r>, CompanyError> {
+    pub(crate) fn board<'r>(&self, roster: &'r Roster) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
         let listed = self.listed(store, &open);
-        Ok(Board::of(self.crew(roster), open, plan, now, &told)?.offering(listed))
+        Ok(Board::of(self.crew(roster), open, plan, &told)?.offering(listed))
     }
 
     /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions as `told` tells
@@ -414,17 +429,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let open = Open::of(write)?;
         let listed = self.listed(write, &open);
         let plan = |id: &str| write.text(id, TaskFile::Plan);
-        Ok(Board::of(self.crew(roster), open, plan, write.now(), told)?.offering(listed))
+        Ok(Board::of(self.crew(roster), open, plan, told)?.offering(listed))
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them, and what it has in work.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, InWork>, CompanyError> {
-        let board = self.board(roster, self.store.as_ref().now())?;
+        let board = self.board(roster)?;
         let busy = roster.members().iter().filter(|member| !board.rests(member));
         Ok(busy
             .map(|member| (member.session.clone(), board.in_work(member)))
             .collect())
+    }
+
+    /// Whose turn it is to hear of a free row first, by session: the least of them.
+    pub fn turns(&self, roster: &Roster) -> Result<BTreeMap<String, Turn>, CompanyError> {
+        let board = self.board(roster)?;
+        let named = board.named(Timestamp::MIN);
+        let heard: BTreeMap<&str, Timestamp> = named.iter().map(|one| (one.member, one.at)).collect();
+        let turn = |member: &Member| Turn {
+            points: board.points(member),
+            heard: heard.get(member.session.as_str()).copied(),
+        };
+        let members = roster.members().iter();
+        Ok(members.map(|member| (member.session.clone(), turn(member))).collect())
     }
 }
 

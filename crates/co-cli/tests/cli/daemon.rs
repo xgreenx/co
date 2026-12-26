@@ -12,6 +12,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -768,6 +769,25 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
         logged,
         [message(&one, "before the restart"), message(&two, "after the restart")]
     );
+}
+
+/// Break: leave the limit of open files as the daemon finds it.
+#[test]
+fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
+    let lab = Lab::open();
+    let _serving = Serving::spawn(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -S -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+            .arg(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+            .arg(RESTART)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let held: Vec<UnixStream> = (0..100)
+        .map(|_| UnixStream::connect(&lab.socket).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(lab.send("beside a hundred connections").to.len(), 1);
+    drop(held);
 }
 
 /// A daemon ended by SIGTERM, as launchd ends it to restart it, saves its transcript reads before it exits, for the next
@@ -1741,7 +1761,7 @@ fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dy
 }
 
 /// `co prs --json` through a real daemon: it reads the board's PR links on standard input and prints the version-1
-/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Routes::server`; the daemon
+/// document; input that is no list of PR links is refused. Break: no `prs.read` handler in `Common::server`; the daemon
 /// refuses the route.
 #[test]
 fn co_prs_prints_the_daemons_document_for_the_links_on_its_input() {
@@ -1847,7 +1867,7 @@ fn a_page_over_a_copy_is_told_whether_a_file_may_come() -> Result<(), Box<dyn Er
 /// `co usage --json` through a real daemon: it reads the board's tasks and staff on standard input and prints the
 /// tally's version-3 document, each standing member live; input that is no tasks and staff is refused. The home holds
 /// no log, so the answer is the same before and after the tally's first pass. Break: no `usage.read` handler in
-/// `Routes::server`; the daemon refuses the route.
+/// `Common::server`; the daemon refuses the route.
 #[test]
 fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
     let lab = Lab::open();

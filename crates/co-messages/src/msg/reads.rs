@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use co_core::{At, Clock, Fold as _, MemberName, PullRequestRef, Refusal};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{
@@ -18,6 +18,10 @@ use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
 use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing, StandingLinesRoute};
+
+/// How much older than a message logged before it one may be: each gets its time before it waits for its place in the
+/// log.
+const STRAY: SignedDuration = SignedDuration::from_hours(1);
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -51,7 +55,7 @@ impl Reading {
 
     /// `sent` as its recipients receive it, each labelled as `reach` names it.
     fn shown(reach: &Reach, sent: &Sent) -> Result<Received, Refusal> {
-        Received::of(sent, |member| reach.directory.label(member).to_owned())
+        Received::of(sent, &reach.directory)
             .map_err(|e| Refusal::new(format!("message {} cannot be shown: {e}", sent.id)))
     }
 }
@@ -68,37 +72,55 @@ impl FindAsk {
             && self.since.is_none_or(|since| Timestamp::from(message.at) >= since)
             && self.words.iter().all(|word| text.contains(word))
     }
+
+    /// Whether every message logged before `sent` is older than what is asked for.
+    fn ends_at(&self, sent: &Sent) -> bool {
+        let older = |since: Timestamp| since.duration_since(sent.at.into()) > STRAY;
+        self.since.is_some_and(older)
+    }
 }
 
 impl Answer<FindRoute> for Reading {
-    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held.
+    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held, back to
+    /// the moment asked for. Each
+    /// one it answers is read again as `co msg show` reads it, so a line rewritten in place refuses the answer.
     fn answer(&self, asking: &Asking, mut ask: FindAsk) -> Result<FoundMail, Refusal> {
         for word in &mut ask.words {
             *word = word.fold();
         }
         let reach = self.reach()?;
         let mut found = Ok(FoundMail {
-            all: 0,
+            more: false,
             newest: VecDeque::new(),
         });
         let written = self.room.read(|mailroom| mailroom.written());
         written
-            .each_of(asking.member.as_str(), |sent| {
-                let Ok(mail) = &mut found else { return };
+            .newest_of(asking.member.as_str(), |sent| {
+                let Ok(mail) = &mut found else { return false };
+                if ask.ends_at(&sent) {
+                    return false;
+                }
                 match Self::shown(&reach, &sent) {
                     Ok(message) if ask.describes(&message) => {
-                        mail.all += 1;
-                        mail.newest.push_back(message);
-                        if mail.newest.len() > ask.limit {
-                            mail.newest.pop_front();
+                        mail.more = mail.newest.len() == ask.limit;
+                        if !mail.more {
+                            mail.newest.push_front(message);
                         }
+                        !mail.more
                     }
-                    Ok(_) => {}
-                    Err(refusal) => found = Err(refusal),
+                    Ok(_) => true,
+                    Err(refusal) => {
+                        found = Err(refusal);
+                        false
+                    }
                 }
             })
             .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?;
-        found
+        let found = found?;
+        for message in &found.newest {
+            self.room.message(message.message.envelope.id)?;
+        }
+        Ok(found)
     }
 }
 
@@ -137,8 +159,7 @@ impl Answer<ShowRoute> for Reading {
             .message(id)?
             .filter(|sent| sent.opens_to(member))
             .ok_or_else(|| Refusal::new(format!("no message {id} of yours")))?;
-        Received::of(&found, |to| reach.directory.label(to).to_owned())
-            .map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
+        Received::of(&found, &reach.directory).map_err(|e| Refusal::new(format!("message {id} cannot be shown: {e}")))
     }
 }
 

@@ -77,7 +77,7 @@ pub enum NotStarted {
     /// A member holds it.
     #[error("a member holds it")]
     Held,
-    /// It was started once at this head.
+    /// It was started at this head and starts there no more.
     #[error("its merge was started at this head before")]
     Before,
     /// Another merge in its repository has not ended.
@@ -93,6 +93,8 @@ pub enum NotStarted {
 pub enum MergeEnd {
     /// As it was started.
     Merged,
+    /// Not at all: the request stands as it did, and is judged anew to start once more.
+    Again,
     /// Not at all: the request stands as it did, and a person merges it.
     Refused,
     /// Otherwise than started, or nobody can tell: nothing merges by itself from here.
@@ -166,7 +168,8 @@ impl Sending {
     }
 
     /// Writes down that the merge of `pr` that was started last ended as `seen`, which is `end`, and tells the managers in
-    /// the same write. An end that nobody meant turns the switch off with it.
+    /// the same write, and the line's sender where it is left to a person. An end that nobody meant turns the switch off
+    /// with it.
     pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
         // The end and the off are logged where nobody can be told, too.
         let managers = self.staff.reach().and_then(|reach| reach.directory.resolve(MANAGER));
@@ -177,19 +180,16 @@ impl Sending {
             Seen::NotDone { why } | Seen::Unknown { why, .. } | Seen::Waits { why, .. } => format!(": {why}"),
             Seen::Done { by: None, .. } | Seen::Runs { .. } => String::new(),
         };
-        let (text, wake) = match end {
-            MergeEnd::Merged => (format!("{pr} merged by itself{why}"), Wake::Ride),
-            MergeEnd::Refused => (
-                format!("{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."),
-                Wake::Now,
-            ),
-            MergeEnd::Otherwise => (
-                format!(
-                    "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge \
-                     on` turns it on again."
-                ),
-                Wake::Now,
-            ),
+        let text = match end {
+            // Its author hears of it as of every merge, and of one that starts once more by how that ends.
+            MergeEnd::Merged | MergeEnd::Again => None,
+            MergeEnd::Refused => Some(format!(
+                "{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."
+            )),
+            MergeEnd::Otherwise => Some(format!(
+                "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge on` \
+                 turns it on again."
+            )),
         };
         let off = (end == MergeEnd::Otherwise).then(|| {
             Record::SelfMergeOff(SelfMergeOff {
@@ -202,17 +202,27 @@ impl Sending {
             pr: pr.clone(),
             at,
             seen,
+            again: end == MergeEnd::Again,
         });
+        let refused = text.clone().filter(|_| end == MergeEnd::Refused);
         let staged = |mailroom: &Mailroom| {
             let left = off.as_ref().and_then(|_| mailroom.left_to_managers(Some(pr)));
-            let told = managers.ok().map(|to| WatcherNotice {
+            let told = managers.ok().zip(text).map(|(to, text)| WatcherNotice {
                 address: MANAGER.to_owned(),
                 to,
                 text: iter::once(text).chain(left).collect::<Vec<_>>().join("\n"),
                 at,
-                wake,
+                wake: Wake::Now,
             });
-            let told = told.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
+            let heard = told.as_ref().map_or(&[][..], |told| &told.to[..]);
+            let sender = mailroom.last_merge_lines(pr).find(|line| line.by_itself.is_some());
+            let sender = sender
+                .map(|line| &line.by)
+                .filter(|by| !heard.contains(by))
+                .zip(refused);
+            let sender = sender.map(|(by, text)| WatcherNotice::to_member(by, text, at, Wake::Now));
+            let told = mailroom.next_ids().zip(told.into_iter().chain(sender));
+            let told = told.map(|(id, notice)| Record::Sent(notice.sent(id)));
             Ok::<_, Refusal>((iter::once(ended).chain(off).chain(told).collect(), ()))
         };
         self.room

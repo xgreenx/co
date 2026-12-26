@@ -453,7 +453,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             true => Ok(text.to_owned()),
             false => store.text(id, TaskFile::Plan),
         };
-        let board = Board::of(self.crew(&roster).past_hold(), open, plan, store.now(), &told)?;
+        let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
         Ok(Split::of(&board, task, roster.members(), &self.build.limits()?))
     }
 

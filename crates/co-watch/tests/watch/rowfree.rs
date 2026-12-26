@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use co_core::{
     At, Body, Build, Config, Event, Left, Paused, PrLinked, PrRow, PrSettled, PrState, Presence, PushRef, Refusal,
-    StaffRow, System, TakeSaid, Taken, TaskId, WATCHER,
+    StaffRow, TakeSaid, Taken, TaskId, WATCHER,
 };
 use co_fixtures::store::{Clones, git};
 use co_fixtures::tasks::{AT, pull, session, step};
+use co_fixtures::{AnySystem, Program as _};
 use co_messages::envelope::MessageId;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::questions::{Asked, Question};
@@ -30,6 +31,7 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
+use crate::places::Leaves as _;
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
 const TASK: &str = "T-0001";
@@ -255,15 +257,14 @@ impl Case {
             server: None,
             part: None,
         };
-        let place = Runs::at(self.queue.path())
-            .unwrap()
-            .add(what, AT.parse().unwrap())
-            .unwrap();
+        let runs = Runs::at(self.queue.path()).unwrap();
+        let place = runs.add(what, AT.parse().unwrap()).unwrap();
         let mut entry: Entry = place.entry().clone();
         entry.ended = Some(ended.parse().unwrap());
         entry.end = Some(End::Failed(Some(101)));
         let file = self.queue.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).unwrap()).unwrap();
+        runs.leaves(place);
     }
 
     /// The peer's question to the lead, open since [`AT`].
@@ -335,7 +336,7 @@ impl Case {
             },
             runs: Runs::at(self.queue.path()).unwrap(),
             work: self.clones.dir().join("work"),
-            runner: Arc::new(System::default()),
+            runner: Arc::new(AnySystem),
             co: PathBuf::from("bin/co"),
         };
         let passed = self.desk.duties.turn(&mut duty);
@@ -477,7 +478,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
     );
-    let due = Case::with("| Menu: the page, due 2026-12-18 | dry-peer (took; was free (developer)) | | open |");
     let held = Case::with("| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |");
 
     let asked = Case::new();
@@ -493,7 +493,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a request", requested),
         ("a merged request", merged),
         ("a wait", waits),
-        ("a day", due),
         ("a hold", held),
         ("a question", asked),
         ("a pause", paused),
@@ -533,6 +532,18 @@ fn a_clone_that_does_not_read_keeps_the_row() {
     fs::write(case.clones.dir().join("work/dry-peer/menu/.git/index"), "no index").unwrap();
     assert_eq!(case.told(), []);
     assert!(case.cell().starts_with("dry-peer (took"));
+}
+
+/// Break: ask the clone with a git that follows its settings.
+#[test]
+fn no_program_that_a_clone_names_starts_as_its_work_is_looked_at() {
+    let case = Case::new();
+    let (program, mark) = (case.queue.path().join("program"), case.queue.path().join("mark"));
+    let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
+    program.script(&script).unwrap();
+    git(&case.clone(), &["config", "core.fsmonitor", &program.to_string_lossy()]);
+    assert_eq!(case.told(), [(PEER.to_owned(), asks(AT))]);
+    assert!(!mark.exists());
 }
 
 /// Break: read what another was asked as asked of whoever has the row now.

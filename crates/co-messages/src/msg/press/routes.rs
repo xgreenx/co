@@ -7,6 +7,7 @@ use std::thread;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal, TaskId, Way};
 use co_docker::{OwnersMachine, Wish};
+use co_ledger::decisions::RowName;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -93,12 +94,12 @@ pub trait FreesDisk: Send + Sync {
 
 /// What keeps how far the owner read.
 pub trait KeepsSeen: Send + Sync {
-    /// Marks the talk of `task` as read up to the entry at `place`.
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal>;
+    /// Marks the talk of `task`, or that at its `row` alone, as read up to the entry at `place`.
+    fn seen(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Result<(), Refusal>;
 
     /// What marking it became, for the page.
-    fn became(&self, task: &TaskId, place: &str) -> Became {
-        match self.seen(task, place) {
+    fn became(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Became {
+        match self.seen(task, row, place) {
             Ok(()) => Became::Seen { seen: task.clone() },
             Err(why) => Became::Word(Worded::Refused(why.to_string())),
         }
@@ -191,8 +192,8 @@ impl Presses {
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
             }
-            Sent::Seen { task, place } => {
-                return Ok(self.seen.became(task, place));
+            Sent::Seen { task, row, place } => {
+                return Ok(self.seen.became(task, row.as_ref(), place));
             }
             Sent::Docker { wish } => {
                 let none = || Refusal::new("no settings describe a machine for Docker");

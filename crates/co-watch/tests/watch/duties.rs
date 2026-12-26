@@ -762,6 +762,49 @@ fn a_duty_s_news_brings_its_next_pass_at_once() {
     running.stop();
 }
 
+/// [`Heard`], which rests after each pass.
+struct Rests(Heard);
+
+impl Duty for Rests {
+    const REST: Duration = Duration::from_millis(300);
+    const NAME: &'static str = "rests";
+    type Told = ();
+    type Error = mpsc::SendError<()>;
+
+    fn every(&self, now: Timestamp) -> Duration {
+        self.0.every(now)
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        self.0.news()
+    }
+
+    fn pass(&mut self, told: &mut (), now: Timestamp) -> Result<Vec<Tell>, Self::Error> {
+        self.0.pass(told, now)
+    }
+}
+
+/// Breaks: start a pass at each piece of news, and the second comes before the rest is over; keep the news of the rest for
+/// later passes, and more than two run.
+#[test]
+fn news_that_comes_while_a_duty_rests_brings_one_pass_after_the_rest() {
+    let desk = Desk::new();
+    let (post, posts) = mpsc::channel();
+    let (passes, passed) = mpsc::channel();
+    let news = Mutex::new(Some(Posts { posts, _heard: None }));
+    let mut running = Running::default();
+    let started = Instant::now();
+    running.start(&desk.duties, Rests(Heard { news, passes })).unwrap();
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    for _ in 0..5 {
+        post.send(()).unwrap();
+    }
+    assert_eq!(passed.recv_timeout(BOUND), Ok(()));
+    assert!(started.elapsed() >= Rests::REST, "{:?}", started.elapsed());
+    running.stop();
+    assert_eq!(passed.try_iter().count(), 0, "one pass answered all five");
+}
+
 /// A duty whose every way to hear of a change fails, and its passes with them.
 struct Deaf;
 

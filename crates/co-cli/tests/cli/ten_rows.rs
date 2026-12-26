@@ -246,12 +246,7 @@ impl Case {
         let tasks = reading.tasks().expect("the tasks").tasks;
         let id: TaskId = self.task.parse().expect("an id");
         let questions = (*self.duty.room).of(&[id]).expect("its questions");
-        let waits = Waits::of(
-            &tasks,
-            |id| reading.text(id, TaskFile::Plan),
-            Timestamp::now(),
-            &questions,
-        );
+        let waits = Waits::of(&tasks, |id| reading.text(id, TaskFile::Plan), &questions);
         let waits = waits.expect("the plans");
         let rows = waits.rows(&self.task).iter();
         rows.map(|row| format!("{} {}", row.id(), waits.state(&self.task, row)))
@@ -432,9 +427,15 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "Check waits for `Fee`",
         "Release waits for `Names`, `Docs`, `Wire`",
         "arch-1 may take Shape",
+        "dev-3 may take Store",
         "dev-1 may take Store",
+        "dev-2 may take Store",
+        "dev-1 may take Fee",
         "dev-2 may take Fee",
+        "dev-3 may take Fee",
+        "dev-2 may take Clean",
         "dev-3 may take Clean",
+        "dev-1 may take Clean",
         "manager hears of the unknown https://github.com/ada/company/pull/21",
     ]);
 

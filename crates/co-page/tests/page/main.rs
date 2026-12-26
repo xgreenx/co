@@ -22,6 +22,7 @@ mod stands;
 mod steps;
 mod stumble;
 mod switches;
+mod table;
 mod talk;
 mod tasks;
 mod waits;

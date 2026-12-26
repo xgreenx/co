@@ -364,7 +364,7 @@ impl Closed {
     /// The same without its way out: `line` is read as it stands, then with each value of a name it sets twice, then
     /// with the words of its loops, as it stands and once its variables are in place.
     fn with_each_value(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
-        let names = |line: &str| Some(Refused::Names(Box::new(self.first(line, folder, home, disk)?)));
+        let names = |line: &str| self.first(line, folder, home, disk);
         names(line)
             .or_else(|| match Ran::with_each_value(line, REMOVES.is_match(line)) {
                 Some(lines) => lines.iter().find_map(|line| names(line)),
@@ -435,13 +435,15 @@ impl Closed {
     }
 
     /// The first closed path of `line`, as [`Closed::named`] has it.
-    fn first(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Named> {
-        Look {
+    fn first(&self, line: &str, folder: &Path, home: &Path, disk: &Disk) -> Option<Refused> {
+        let mut look = Look {
             closed: self,
             disk,
             asks: None,
             moves: 0,
             settled: true,
+            surely: true,
+            again: AGAIN,
             matches: false,
             home,
             folder: folder.to_owned(),
@@ -455,8 +457,11 @@ impl Closed {
             within: false,
             lists: false,
             tells_all: true,
+        };
+        match look.line(line) {
+            Some(named) => Some(Refused::Names(Box::new(named))),
+            None => (look.again == 0).then_some(Refused::Crowded),
         }
-        .line(line)
     }
 }
 
@@ -1082,6 +1087,29 @@ impl Asks {
     }
 }
 
+/// How often the commands inside a line are judged in one folder more, for a line that goes to several. One that needs
+/// more is refused as too crowded.
+const AGAIN: usize = 1_000;
+/// Where a function begins, whose commands run where it is called.
+static DEFINES: LazyLock<Regex> = pattern!(r"(?:\bfunction\s+([\w.-]+)(?:\s*\(\s*\))?|([\w.-]+)\s*\(\s*\))\s*([{(])");
+
+/// The folders that a line may stand in as a command inside it runs, each once: the one it ends in, the one it starts in
+/// unless it has surely left that, and the others.
+#[derive(Default)]
+struct Stood {
+    folders: Vec<PathBuf>,
+    /// How many of them stand for a command that the look has read in its place too.
+    ends: usize,
+}
+
+impl Stood {
+    fn add(&mut self, folder: &Path) {
+        if !self.folders.iter().any(|stood| stood == folder) {
+            self.folders.push(folder.to_owned());
+        }
+    }
+}
+
 /// A look through one line.
 struct Look<'c> {
     closed: &'c Closed,
@@ -1092,6 +1120,11 @@ struct Look<'c> {
     moves: usize,
     /// Whether its next command surely runs in `folder`, as each one but the `cd` that its line begins with did.
     settled: bool,
+    /// Whether the line begins with a `cd`, and all that moves it after that is a `cd` to a whole path that is there: its
+    /// commands run in the folders that the look followed it to, and in no other.
+    surely: bool,
+    /// How often a command may still be judged in one folder more.
+    again: usize,
     /// Whether the command it reads matches wildcards itself.
     matches: bool,
     home: &'c Path,
@@ -1162,16 +1195,14 @@ impl Look<'_> {
         let around = (self.hands_on, self.takers.clone(), self.deletes);
         self.hands_on = all.iter().any(opens_named);
         let reads = all.iter().any(|ran| ran.program == "read");
-        // The names it gets may be all it goes through, as those of `xargs rm -r`.
-        let through = |ran: &Ran| Search::of(&on_folder(ran, "."), Beside::default()).is_some();
         let mut takers = all
             .iter()
             .flat_map(started_on_names)
-            .filter(through)
+            .filter(goes_through)
             .collect::<Vec<_>>();
         takers.extend(around.1.iter().cloned());
         let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
-        let mut outer = all.iter().map(itself).filter(through).collect::<Vec<_>>();
+        let mut outer = all.iter().map(itself).filter(goes_through).collect::<Vec<_>>();
         outer.extend(takers.iter().cloned());
         self.takers = match reads {
             true => outer.clone(),
@@ -1180,6 +1211,10 @@ impl Look<'_> {
         let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && tallies(next);
         let counted = all.iter().zip(all.iter().skip(1)).map(counted).collect::<Vec<_>>();
         let handed_on = self.takers.clone();
+        let called = DEFINES
+            .is_match(filled)
+            .then(|| read(&DEFINES.replace_all(filled, "$1$2() $3")));
+        let mut went = Vec::new();
         let named = all.into_iter().enumerate().find_map(|(at, ran)| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
             self.counted = counted.get(at).copied().unwrap_or_default();
@@ -1187,13 +1222,30 @@ impl Look<'_> {
             // One that deletes gets the names of its own statement alone.
             let gets = |taker: &&Ran| self.deletes || !deletes(taker);
             self.takers = handed_on.iter().filter(gets).cloned().collect();
-            self.command(ran)
+            let named = self.command(ran);
+            if went.last() != Some(&self.folder) {
+                went.push(self.folder.clone());
+            }
+            named
         });
+        let mut stood = Stood::default();
+        stood.add(&self.folder);
+        // What moves inside the line's own words moves it no more.
+        let left = match self.depth {
+            1 => self.surely,
+            _ => self.settled,
+        };
+        if !left {
+            stood.add(&started);
+        }
+        stood.ends = stood.folders.len();
+        went.iter().for_each(|folder| stood.add(folder));
+        let named = named.or_else(|| self.called(&called?, &stood));
         self.takers = outer;
         let named = named.or_else(|| {
             Text::Line.inner(filled).into_iter().find_map(|inner| {
                 self.deletes = around.2 || reach.as_ref().is_some_and(|reach| reach.inner(inner.line));
-                self.inner(&[inner], &started)
+                self.inner(&[inner], &stood)
             })
         });
         (self.hands_on, self.takers, self.deletes) = around;
@@ -1201,10 +1253,7 @@ impl Look<'_> {
         let named = named.or_else(|| {
             // Its text stands in no word of the line.
             let asks = self.asks.take();
-            let named = script
-                .heredocs
-                .iter()
-                .find_map(|heredoc| self.heredoc(heredoc, &started));
+            let named = script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc, &stood));
             self.asks = asks;
             named
         });
@@ -1226,19 +1275,45 @@ impl Look<'_> {
         line.split(ends).find_map(|word| self.word(word, false))
     }
 
-    /// The closed path in the commands `lines`, which a line runs inside its words: in the folder `started` it began in,
-    /// or in the one it changed to.
-    fn inner(&mut self, lines: &[Inner<'_>], started: &Path) -> Option<Named> {
+    /// The closed path in the commands `all` of a line that defines a function, in each folder it `stood` in.
+    fn called(&mut self, all: &[Ran], stood: &Stood) -> Option<Named> {
+        let (ended, moves) = (self.folder.clone(), (self.moves, self.settled, self.surely));
+        let named = stood.folders.iter().enumerate().find_map(|(at, folder)| {
+            let mut before = Then::Other;
+            all.iter().find_map(|ran| {
+                self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
+                self.once_more(at)?;
+                self.folder.clone_from(folder);
+                self.command(ran.clone())
+            })
+        });
+        self.folder = ended;
+        (self.moves, self.settled, self.surely) = moves;
+        named
+    }
+
+    /// Counts a command that is judged in the folder `at` of those a line stood in; none where the line may ask no more.
+    fn once_more(&mut self, at: usize) -> Option<()> {
+        self.again = self.again.checked_sub(usize::from(at > 0))?;
+        Some(())
+    }
+
+    /// The closed path in the commands `lines`, which a line runs inside its words, in each folder it `stood` in.
+    fn inner(&mut self, lines: &[Inner<'_>], stood: &Stood) -> Option<Named> {
         let ended = self.folder.clone();
         let within = self.within;
-        // A line that begins with its one `cd` has left the folder it started in before anything else ran.
-        let started = (!self.settled).then_some(started);
-        let named = lines.iter().find_map(|Inner { line, as_file }| {
-            self.within = within || !as_file || self.hands_on;
-            let folders = [started, Some(&*ended).filter(|ended| Some(*ended) != started)];
-            folders.into_iter().flatten().find_map(|folder| {
-                self.folder = folder.to_owned();
-                self.line(line)
+        let named = lines.iter().find_map(|inner| {
+            self.within = within || !inner.as_file || self.hands_on;
+            let folders = match inner.hidden {
+                true => &stood.folders[..],
+                false => &stood.folders[..stood.ends],
+            };
+            folders.iter().enumerate().find_map(|(at, folder)| {
+                if inner.hidden {
+                    self.once_more(at)?;
+                }
+                self.folder.clone_from(folder);
+                self.line(inner.line)
             })
         });
         self.folder = ended;
@@ -1246,10 +1321,10 @@ impl Look<'_> {
         named
     }
 
-    /// The closed path in what a heredoc, of a line that began in the folder `started`, hands a shell or an interpreter.
-    fn heredoc(&mut self, heredoc: &Heredoc, started: &Path) -> Option<Named> {
+    /// The closed path in what a heredoc, of a line that `stood` in these folders, hands a shell or an interpreter.
+    fn heredoc(&mut self, heredoc: &Heredoc, stood: &Stood) -> Option<Named> {
         if heredoc.runs_inner() {
-            let named = self.inner(&Text::Heredoc.inner(&heredoc.body), started);
+            let named = self.inner(&Text::Heredoc.inner(&heredoc.body), stood);
             if named.is_some() {
                 return named;
             }
@@ -1345,9 +1420,11 @@ impl Look<'_> {
         let goes = || ran.args.is_empty() && at(self.home, &self.folder, start(&ran.spelled)).is_dir();
         // Nor does a line tell what a program is whose name it reads from a variable.
         let unnamed = ran.spelled.contains('$');
+        let mut surely = false;
         if MOVERS.contains(&ran.program.as_str()) || unnamed || (!ran.spelled.is_empty() && goes()) {
             self.moves += 1;
             self.settled = false;
+            surely = mem::take(&mut self.surely);
         }
         if ran.program == "popd" {
             self.folder = self.pushed.pop().unwrap_or_else(|| mem::take(&mut self.folder));
@@ -1363,6 +1440,10 @@ impl Look<'_> {
                 let started = self.asks.as_ref().is_some_and(|asks| asks.starts);
                 self.settled =
                     started && self.moves == 1 && !to.is_some_and(|to| to.contains("..")) && self.stands_there();
+                self.surely = match self.moves {
+                    1 => self.settled,
+                    _ => surely && self.leads_to(&ran),
+                };
             }
         }
         // Its program stands behind an option, as in `-e CODE`, or in the same word, as in `--eval=CODE`.
@@ -1370,6 +1451,13 @@ impl Look<'_> {
             return None;
         }
         ran.args.iter().find_map(|arg| self.code(arg))
+    }
+
+    /// Whether `ran` is a `cd` that ends in the folder the line has gone to, wherever it starts.
+    fn leads_to(&self, ran: &Ran) -> bool {
+        let [to] = &ran.args[..] else { return false };
+        let whole = to.starts_with('/') || to == "~" || to.starts_with("~/");
+        ran.program == "cd" && whole && start(to) == to && !to.contains("..") && self.stands_there()
     }
 
     /// Whether the folder the line has gone to is one, with no link on the way there.
@@ -1482,7 +1570,14 @@ impl Look<'_> {
 
     /// The closed path in a folder that `ran`, a `find`, shows to a command that goes through folders.
     fn shown(&self, ran: &Ran) -> Option<Named> {
-        if ran.program != "find" || self.takers.is_empty() || !self.goes_on(ran) {
+        if ran.program != "find" {
+            return None;
+        }
+        let own = started_on_found(ran);
+        let piped = self.takers.iter().filter(|_| self.goes_on(ran));
+        let takers = piped.chain(own.iter().filter(|ran| goes_through(ran)));
+        let takers = takers.cloned().collect::<Vec<_>>();
+        if takers.is_empty() {
             return None;
         }
         let args = ran.args.iter().map(String::as_str).collect::<Vec<_>>();
@@ -1498,7 +1593,7 @@ impl Look<'_> {
                 rule.anywhere(&folder, self.disk).into_iter().find_map(|(above, rule)| {
                     let own = [rule];
                     let above = above.to_string_lossy();
-                    let mut takers = self.takers.iter().map(|taker| on_folder(taker, &above));
+                    let mut takers = takers.iter().map(|taker| on_folder(taker, &above));
                     let handed = find.shows_folders() && takers.any(|taker| self.above_of(&taker, &own).is_some());
                     let [rule] = own;
                     let itself = rule.folder && find.shows_folder(&rule.path.to_string_lossy());
@@ -1519,11 +1614,7 @@ impl Look<'_> {
                         if parts.len() == 0 && rule.folder {
                             return Some(rule.named());
                         }
-                        if let Some(named) = self
-                            .takers
-                            .iter()
-                            .find_map(|taker| self.above(&on_folder(taker, &shown)))
-                        {
+                        if let Some(named) = takers.iter().find_map(|taker| self.above(&on_folder(taker, &shown))) {
                             return Some(named);
                         }
                     }
@@ -1533,7 +1624,11 @@ impl Look<'_> {
                     shown = format!("{shown}/{}", parts.next()?);
                 }
             };
-            let mut rules = self.closed.rules.iter().filter(|rule| rule.reads || self.deletes);
+            let mut rules = self
+                .closed
+                .rules
+                .iter()
+                .filter(|rule| rule.reads || self.deletes || own.iter().any(deletes));
             rules.find_map(|rule| {
                 if rule.whole {
                     return listed(rule);
@@ -2196,6 +2291,27 @@ fn started_on_names(ran: &Ran) -> Vec<Ran> {
     }
 }
 
+/// The commands that `ran`, a `find`, starts itself on what it finds, as an `xargs` starts one on the names it gets.
+fn started_on_found(ran: &Ran) -> Vec<Ran> {
+    let runs = |at: &usize| RUNNERS.contains(&ran.args[*at].as_str());
+    let started = (0..ran.args.len()).filter(runs).flat_map(|at| {
+        let words = ran.args[at + 1..].iter();
+        let words = words.take_while(|word| !matches!(word.as_str(), ";" | "+"));
+        started_on_names(&Ran {
+            program: "xargs".to_owned(),
+            args: words.filter(|word| *word != "{}").cloned().collect(),
+            ..ran.clone()
+        })
+    });
+    started.collect()
+}
+
+/// Whether `ran` goes through the folders among its arguments. The names it gets may be all of them, as those of
+/// `xargs rm -r`.
+fn goes_through(ran: &Ran) -> bool {
+    Search::of(&on_folder(ran, "."), Beside::default()).is_some()
+}
+
 /// `ran` with the folder `path` among its arguments: twice, since the last one of a copy is where it goes.
 fn on_folder(ran: &Ran, path: &str) -> Ran {
     let mut on = ran.clone();
@@ -2354,6 +2470,8 @@ pub(crate) struct Inner<'t> {
     pub(crate) line: &'t str,
     /// Whether what it prints is read as a file, as in `sort <(ls)` and zsh's `sort =(ls)`: names only for a command that takes names.
     as_file: bool,
+    /// Whether it stands in quotes, backticks or a heredoc, where the look reads no command in its place.
+    hidden: bool,
 }
 
 /// A text whose `$(…)`, `<(…)`, `=(…)` and backticks the shell runs.
@@ -2387,7 +2505,10 @@ impl Text {
         let mut within: Vec<Within> = Vec::new();
         let runs = |w: &Within| matches!(w, Within::Dollar(_) | Within::Ticks(_) | Within::File(_));
         let outermost = |within: &[Within]| !within.iter().any(runs);
-        let inner = |line, as_file| Inner { line, as_file };
+        let hidden = |within: &[Within]| {
+            let quoted = |w: &Within| matches!(w, Within::Double | Within::Ticks(_));
+            self == Text::Heredoc || within.iter().any(quoted)
+        };
         let mut chars = text.char_indices().peekable();
         while let Some((at, c)) = chars.next() {
             let last = within.last().copied();
@@ -2418,20 +2539,32 @@ impl Text {
                 (Some(Within::Ticks(start)), '`') => {
                     within.pop();
                     if outermost(&within) {
-                        found.push(inner(&text[start..at], false));
+                        found.push(Inner {
+                            line: &text[start..at],
+                            as_file: false,
+                            hidden: true,
+                        });
                     }
                 }
                 (_, '`') => within.push(Within::Ticks(at + 1)),
                 (Some(Within::Dollar(start)), ')') => {
                     within.pop();
                     if outermost(&within) {
-                        found.push(inner(&text[start..at], false));
+                        found.push(Inner {
+                            line: &text[start..at],
+                            as_file: false,
+                            hidden: hidden(&within),
+                        });
                     }
                 }
                 (Some(Within::File(start)), ')') => {
                     within.pop();
                     if outermost(&within) {
-                        found.push(inner(&text[start..at], true));
+                        found.push(Inner {
+                            line: &text[start..at],
+                            as_file: true,
+                            hidden: hidden(&within),
+                        });
                     }
                 }
                 (Some(Within::Dollar(_) | Within::File(_) | Within::Group), '(') => within.push(Within::Group),
@@ -2441,10 +2574,18 @@ impl Text {
                 _ => {}
             }
         }
-        let open = within.into_iter().find_map(|w| match w {
-            Within::Dollar(start) | Within::Ticks(start) => Some(inner(&text[start..], false)),
-            Within::File(start) => Some(inner(&text[start..], true)),
-            _ => None,
+        // Nor does the look read one that stays open in its place.
+        let open = within.into_iter().find_map(|w| {
+            let (start, as_file) = match w {
+                Within::Dollar(start) | Within::Ticks(start) => (start, false),
+                Within::File(start) => (start, true),
+                _ => return None,
+            };
+            Some(Inner {
+                line: &text[start..],
+                as_file,
+                hidden: true,
+            })
         });
         found.extend(open);
         found

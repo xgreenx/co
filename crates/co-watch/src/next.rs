@@ -326,7 +326,7 @@ impl Behind {
     const LATE: Duration = PERIOD.saturating_add(Duration::from_secs(60));
 
     /// How far `told` is behind at `now`.
-    fn of(told: &Told, now: Timestamp) -> Option<Behind> {
+    pub(crate) fn of(told: &Told, now: Timestamp) -> Option<Behind> {
         let Some(at) = told.at() else {
             return Some(Behind::Starting);
         };

@@ -22,6 +22,8 @@ mod mail;
 mod said;
 mod tell;
 
+use change::Thing;
+
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
@@ -62,10 +64,13 @@ pub enum Word {
         /// The line.
         text: String,
     },
-    /// Says something about a task, open or closed.
+    /// Says something about a task, open or closed, or about one row of its plan.
     About {
         /// The task.
         task: TaskId,
+        /// The row; none for the whole task.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// What it is.
         text: String,
     },
@@ -183,6 +188,28 @@ pub enum Word {
     },
 }
 
+/// What a word has beside its kind.
+#[derive(Clone, Copy, Default)]
+struct Parts<'w> {
+    /// The text of a form that has one.
+    text: Option<&'w str>,
+    /// The task it names.
+    task: Option<&'w TaskId>,
+    /// The record that it changes alone, which held something else before; none for a word that nobody can take back.
+    alters: Option<Altered<'w>>,
+}
+
+/// A record that a word changes.
+#[derive(Clone, Copy)]
+enum Altered<'w> {
+    /// This of the task it names.
+    Task(Thing<'w>),
+    /// When an item of the owner's list comes back.
+    Item,
+    /// How this machine builds.
+    Builds,
+}
+
 impl Word {
     /// The word a stored field holds; none for a form this `co` does not know, which a later one wrote: its line keeps
     /// its number and its sentence. It is for `deserialize_with`.
@@ -196,86 +223,74 @@ impl Word {
         self.text().filter(|text| !text.is_empty())
     }
 
+    /// What each kind of word has and changes: the one list of the kinds that the look-ups below and beside read.
+    fn parts(&self) -> Parts<'_> {
+        let none = Parts::default();
+        let text = |text| Parts {
+            text: Some(text),
+            ..none
+        };
+        let task = |task| Parts {
+            task: Some(task),
+            ..none
+        };
+        let alters = |altered| Parts {
+            alters: Some(altered),
+            ..none
+        };
+        let sets = |thing, id| Parts {
+            alters: Some(Altered::Task(thing)),
+            ..task(id)
+        };
+        match self {
+            Word::Answer { text: typed, .. }
+            | Word::AskBack { text: typed, .. }
+            | Word::Task { text: typed }
+            | Word::Line { text: typed, .. } => text(typed),
+            Word::About {
+                task: id, text: typed, ..
+            } => Parts {
+                task: Some(id),
+                ..text(typed)
+            },
+            Word::Assign { task: id, .. }
+            | Word::Cancel { task: id, .. }
+            | Word::PlaceTask { task: id, .. }
+            | Word::PlaceRow { task: id, .. }
+            | Word::SetRow { task: id, .. }
+            | Word::UnsetRow { task: id, .. } => task(id),
+            Word::Free { task, .. } => sets(Thing::Free, task),
+            Word::Orbit { task, .. } => sets(Thing::Orbit, task),
+            Word::RowOrbit { task, row, .. } => sets(Thing::Row(row), task),
+            Word::Pause { task, .. } => sets(Thing::Pause, task),
+            Word::Later { .. } => alters(Altered::Item),
+            Word::Quiet { .. } => alters(Altered::Builds),
+            Word::Staff { .. } | Word::Stop | Word::GoOn | Word::Undo { .. } => none,
+        }
+    }
+
     /// The text of a form that has one, empty where files came alone.
     fn text(&self) -> Option<&str> {
-        match self {
-            Word::Answer { text, .. }
-            | Word::AskBack { text, .. }
-            | Word::Task { text }
-            | Word::Line { text, .. }
-            | Word::About { text, .. } => Some(text),
-            Word::Staff { .. }
-            | Word::Assign { .. }
-            | Word::Free { .. }
-            | Word::Orbit { .. }
-            | Word::RowOrbit { .. }
-            | Word::Cancel { .. }
-            | Word::PlaceTask { .. }
-            | Word::PlaceRow { .. }
-            | Word::SetRow { .. }
-            | Word::UnsetRow { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Later { .. }
-            | Word::Pause { .. }
-            | Word::Quiet { .. }
-            | Word::Undo { .. } => None,
-        }
+        self.parts().text
     }
 
     /// The task it names; none for a form without one, which may still belong to the task of its item or of the word it
     /// takes back.
     pub fn task(&self) -> Option<&TaskId> {
+        self.parts().task
+    }
+
+    /// The row it says something about.
+    pub fn at_row(&self) -> Option<&RowName> {
         match self {
-            Word::About { task, .. }
-            | Word::Assign { task, .. }
-            | Word::Free { task, .. }
-            | Word::Orbit { task, .. }
-            | Word::RowOrbit { task, .. }
-            | Word::Cancel { task, .. }
-            | Word::PlaceTask { task, .. }
-            | Word::PlaceRow { task, .. }
-            | Word::SetRow { task, .. }
-            | Word::UnsetRow { task, .. }
-            | Word::Pause { task, .. } => Some(task),
-            Word::Answer { .. }
-            | Word::AskBack { .. }
-            | Word::Task { .. }
-            | Word::Line { .. }
-            | Word::Staff { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Later { .. }
-            | Word::Quiet { .. }
-            | Word::Undo { .. } => None,
+            Word::About { row, .. } => row.as_ref(),
+            _ => None,
         }
     }
 
     /// Whether the owner can take it back: it changed a record alone, which held something else before.
     pub fn undoable(&self) -> bool {
-        match self {
-            Word::Free { .. }
-            | Word::Orbit { .. }
-            | Word::RowOrbit { .. }
-            | Word::Later { .. }
-            | Word::Pause { .. }
-            | Word::Quiet { .. } => true,
-            Word::Answer { .. }
-            | Word::AskBack { .. }
-            | Word::Task { .. }
-            | Word::Line { .. }
-            | Word::About { .. }
-            | Word::Staff { .. }
-            | Word::Assign { .. }
-            | Word::Cancel { .. }
-            | Word::PlaceTask { .. }
-            | Word::PlaceRow { .. }
-            | Word::SetRow { .. }
-            | Word::UnsetRow { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Undo { .. } => false,
-        }
+        self.parts().alters.is_some()
     }
 
     /// Whether the program does what it says, so that nobody has to answer it.
@@ -292,7 +307,12 @@ impl Word {
             Word::AskBack { text, .. } => format!("“{about}”, asks back: {}", written(text)),
             Word::Task { text } => format!("A new task: {}", written(text)),
             Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
-            Word::About { task, text } => format!("About {task}: {}", written(text)),
+            Word::About { task, row: None, text } => format!("About {task}: {}", written(text)),
+            Word::About {
+                task,
+                row: Some(row),
+                text,
+            } => format!("About {task}/{row}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
             Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
             Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),
