@@ -308,6 +308,18 @@ impl Finished {
         self.repo == *repo && self.tip.branch == branch
     }
 
+    /// `draft` is its request now: what that changes, says and took in counts.
+    fn is_drafted(&mut self, draft: &OpenPull) {
+        let change = draft.change();
+        self.own.get_or_insert_with(|| draft.pr.clone());
+        self.files = change.files.to_vec();
+        self.alone = change.alone();
+        if let Some(together) = &mut self.together {
+            let took = |branch: &&String| change.took_in(branch);
+            together.took = together.heard.iter().filter(took).cloned().collect();
+        }
+    }
+
     /// Whether it still has to go in, by the `open` requests of its repository.
     fn is_left_out(&self, open: &[OpenPull]) -> bool {
         match &self.own {
@@ -749,15 +761,7 @@ impl PlaceLine {
                     pull.draft && !pull.fork && pull.branch == one.tip.branch
                 });
                 if let Some(draft) = draft {
-                    let change = draft.change();
-                    one.own.get_or_insert_with(|| draft.pr.clone());
-                    one.files = change.files.to_vec();
-                    one.alone = change.alone();
-                    if let Some(together) = &mut one.together {
-                        let took = |branch: &&String| change.took_in(branch);
-                        together.took =
-                            together.heard.iter().filter(took).cloned().collect();
-                    }
+                    one.is_drafted(draft);
                 }
             }
             line.retain(|one| {
