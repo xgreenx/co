@@ -208,7 +208,8 @@ fn a_row_counts_its_comments_and_the_answers_that_are_unread() {
     assert_eq!(said(), [(2, 1), (0, 0)]);
 }
 
-/// Breaks: count a cancelled row in the sum; show one that somebody else dropped; or show one that was taken back.
+/// Breaks: count a cancelled row in the sum; show one that somebody else dropped, or that is open again in the plan; or
+/// show one that was taken back.
 #[test]
 fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
     let desk = Desk::open(BEGAN);
@@ -235,6 +236,20 @@ fn a_cancelled_row_stands_beside_the_others_until_it_is_taken_back() {
     assert_eq!(menu.key.to_string(), "T-0001/Menu");
     assert_eq!((&menu.label, menu.at), (&Some(text("What we sell")), at(60)));
     assert_eq!(menu.word.to_string(), "W-0007");
+
+    let again = [
+        rows[0],
+        "Menu **What we sell** | dev-1 | any | 3 | You see it. | | | open",
+        rows[2],
+    ];
+    page.write("T-0001", "plan.md", &plan(&again));
+    assert_eq!(
+        (table().cancelled, table().sum.rows),
+        (Vec::new(), 2),
+        "somebody opened it again"
+    );
+    page.write("T-0001", "plan.md", &plan(&rows));
+    assert_eq!(table().cancelled.len(), 1);
 
     page.log("T-0001", 120, "owner", cancelled(None).into());
     assert_eq!(table().cancelled, []);
