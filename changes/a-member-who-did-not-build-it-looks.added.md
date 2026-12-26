@@ -1,0 +1,1 @@
+- **`co look` ends a merged row by what somebody else saw of it:** `take` for a member who did not build it, then `works`, which closes the row, `fails`, which frees it before all others with the finding for whoever takes it, or `waits`, for what has not happened yet. While a look is open, `co finish` leaves the row to it.
