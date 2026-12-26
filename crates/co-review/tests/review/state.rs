@@ -309,6 +309,27 @@ impl Carries for Untold {
     fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
+impl Desk {
+    /// How the request at `url` stands by what is kept of `github` alone.
+    fn remembers(
+        &self,
+        github: &FakeGitHub,
+        url: &str,
+        carry: impl Carries,
+    ) -> Outcome<Option<String>> {
+        let kept = Kept {
+            ci: &github.ci[url],
+            merge: &github.merge_state[url],
+            activity: &github.activities[url],
+            files: github,
+            carry,
+            at: PUSHED.parse()?,
+        };
+        let state = self.co("developer").remembered(&url.parse()?, kept)?;
+        Ok(state.map(|state| state.to_string()))
+    }
+}
+
 /// What was kept of GitHub's answers prints as those answers do, or not at all. Breaks, each in turn: leave out the path
 /// that waits for a check, the people's words or the holds; print a merged request, one whose merge GitHub works out, one with an untold verdict, or one
 /// whose path waits in a repository with a pinned line.
@@ -334,23 +355,6 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         github.files.insert(url.clone(), vec![path.to_owned()]);
         Ok(github)
     };
-    fn remembered(
-        desk: &Desk,
-        github: &FakeGitHub,
-        url: &str,
-        carry: impl Carries,
-    ) -> Outcome<Option<String>> {
-        let kept = Kept {
-            ci: &github.ci[url],
-            merge: &github.merge_state[url],
-            activity: &github.activities[url],
-            files: github,
-            carry,
-            at: PUSHED.parse()?,
-        };
-        let state = desk.co("developer").remembered(&url.parse()?, kept)?;
-        Ok(state.map(|state| state.to_string()))
-    }
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold_on(&url)?]);
     for (path, waits) in [(live, true), (other, false)] {
         let github = github(path, PrState::Open)?;
@@ -367,42 +371,44 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
             answered.contains("Which shop?") && answered.contains("held: "),
             "{answered}"
         );
-        assert_eq!(remembered(&desk, &github, &url, NoCarry)?, Some(answered));
+        assert_eq!(desk.remembers(&github, &url, NoCarry)?, Some(answered));
     }
     let open = github(live, PrState::Open)?;
-    assert_eq!(remembered(&desk, &open, &url, Untold)?, None);
+    assert_eq!(desk.remembers(&open, &url, Untold)?, None);
     let merged = github(other, PrState::Merged)?;
-    assert_eq!(remembered(&desk, &merged, &url, NoCarry)?, None);
+    assert_eq!(desk.remembers(&merged, &url, NoCarry)?, None);
     let mut working = github(other, PrState::Open)?;
     if let Some(state) = working.merge_state.get_mut(&url) {
         state.status = MergeStatus::Unknown;
     }
-    assert_eq!(remembered(&desk, &working, &url, NoCarry)?, None);
+    assert_eq!(desk.remembers(&working, &url, NoCarry)?, None);
     let desk = desk.with_a_line_pinned(
         SECOND_REPO,
         "live/pin.yaml",
         "acme/web",
         &["team-lead"],
     )?;
-    assert_eq!(remembered(&desk, &open, &url, NoCarry)?, None);
+    assert_eq!(desk.remembers(&open, &url, NoCarry)?, None);
     Ok(())
 }
 
-/// GitHub's word that a request came to `state` so many `minutes` ago.
-fn settled(desk: &Desk, state: PrState, minutes: u64) -> Outcome<Settlement> {
-    Ok(Settlement {
-        state,
-        title: Title {
-            text: "One".to_owned(),
-            outside: false,
-        },
-        at: Some((desk.store().now() - Duration::from_secs(minutes * 60)).into()),
-        by: String::new(),
-        branch: "feature".to_owned(),
-        fork: false,
-        head: HEAD.parse()?,
-        commit: None,
-    })
+impl Desk {
+    /// GitHub's word that a request came to `state` so many `minutes` ago.
+    fn settlement(&self, state: PrState, minutes: u64) -> Outcome<Settlement> {
+        Ok(Settlement {
+            state,
+            title: Title {
+                text: "One".to_owned(),
+                outside: false,
+            },
+            at: Some((self.store().now() - Duration::from_secs(minutes * 60)).into()),
+            by: String::new(),
+            branch: "feature".to_owned(),
+            fork: false,
+            head: HEAD.parse()?,
+            commit: None,
+        })
+    }
 }
 
 /// A merged request prints as GitHub's own answer but for what people wrote, and as the store has its verdicts now. Breaks:
@@ -423,7 +429,7 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
             let mut github = answers.github(URL)?;
             github
                 .settled
-                .insert(URL.to_owned(), settled(&desk, state, minutes)?);
+                .insert(URL.to_owned(), desk.settlement(state, minutes)?);
             Ok(github)
         };
     let told = |github: &FakeGitHub| -> Outcome<Option<String>> {
@@ -479,7 +485,7 @@ fn a_merged_request_that_no_task_links_is_neither_asked_about_nor_kept() -> Outc
         let mut github = answers.github(url)?;
         github
             .settled
-            .insert(url.to_owned(), settled(&desk, PrState::Merged, 90)?);
+            .insert(url.to_owned(), desk.settlement(PrState::Merged, 90)?);
         assert_eq!(
             desk.co("developer")
                 .once_merged(&github, &kept, &url.parse()?)?,

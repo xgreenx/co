@@ -71,69 +71,89 @@ impl fmt::Display for Overlooked {
     }
 }
 
-/// What a finding says, in one line of [`SHOWN`] characters.
-fn line(finding: &Tags) -> String {
-    let words: Vec<&str> = finding.text.split_whitespace().collect();
-    let text = words.join(" ");
-    let mut shown: String = text.chars().take(SHOWN).collect();
-    if shown.len() < text.len() {
-        shown.push('…');
-    }
-    shown
+/// A finding in one line.
+trait OneLine {
+    /// What a finding says, in one line of [`SHOWN`] characters.
+    fn one_line(&self) -> String;
 }
 
-/// What of `task` the reviews of `own` missed, as it showed from `since` to `until`, each with when.
-fn missed(
-    task: &Task,
-    own: &str,
-    since: Timestamp,
-    until: Timestamp,
-) -> Vec<(Timestamp, Met)> {
-    let given: Vec<Given<'_>> = task
-        .verdicts()
-        .filter(|given| given.body.beside.is_none())
-        .collect();
-    let mut found = Vec::new();
-    for (place, no) in given.iter().enumerate() {
-        let at = Timestamp::from(no.at);
-        let Some(pr) = no.body.subject.pull_request() else {
-            continue;
-        };
-        if at < since
-            || at > until
-            || no.body.decision != Decision::Changes
-            || task.self_reviewer(pr) == Some(own)
-        {
-            continue;
+impl OneLine for Tags {
+    fn one_line(&self) -> String {
+        let words: Vec<&str> = self.text.split_whitespace().collect();
+        let text = words.join(" ");
+        let mut shown: String = text.chars().take(SHOWN).collect();
+        if shown.len() < text.len() {
+            shown.push('…');
         }
-        let before = given[..place].iter().rev().find(|mine| {
-            task.member_id(mine.session) == own
-                && mine.body.subject == no.body.subject
-                && mine.body.role == no.body.role
-        });
-        if before.is_none_or(|mine| {
-            mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
-        }) {
-            continue;
-        }
-        let pr = pr.clone();
-        let by = task.member_id(no.session);
-        let what = if by == own {
-            What::OwnBack { pr }
-        } else {
-            let mut findings = no.body.findings.iter();
-            let Some(real) =
-                findings.find(|finding| finding.trigger == Trigger::Realistic)
-            else {
+        shown
+    }
+}
+
+/// What the reviews of a task missed.
+trait Missed {
+    /// What the reviews of `own` missed, as it showed from `since` to `until`, each with when.
+    fn missed(
+        &self,
+        own: &str,
+        since: Timestamp,
+        until: Timestamp,
+    ) -> Vec<(Timestamp, Met)>;
+}
+
+impl Missed for Task {
+    fn missed(
+        &self,
+        own: &str,
+        since: Timestamp,
+        until: Timestamp,
+    ) -> Vec<(Timestamp, Met)> {
+        let given: Vec<Given<'_>> = self
+            .verdicts()
+            .filter(|given| given.body.beside.is_none())
+            .collect();
+        let mut found = Vec::new();
+        for (place, no) in given.iter().enumerate() {
+            let at = Timestamp::from(no.at);
+            let Some(pr) = no.body.subject.pull_request() else {
                 continue;
             };
-            let (by, finding) = (task.reviewer(by, no.body).to_owned(), line(real));
-            What::Overlooked { pr, by, finding }
-        };
-        let took = SignedDuration::ZERO;
-        found.push((at, Met { what, took }));
+            if at < since
+                || at > until
+                || no.body.decision != Decision::Changes
+                || self.self_reviewer(pr) == Some(own)
+            {
+                continue;
+            }
+            let before = given[..place].iter().rev().find(|mine| {
+                self.member_id(mine.session) == own
+                    && mine.body.subject == no.body.subject
+                    && mine.body.role == no.body.role
+            });
+            if before.is_none_or(|mine| {
+                mine.body.decision != Decision::Approve || mine.body.sha != no.body.sha
+            }) {
+                continue;
+            }
+            let pr = pr.clone();
+            let by = self.member_id(no.session);
+            let what = if by == own {
+                What::OwnBack { pr }
+            } else {
+                let mut findings = no.body.findings.iter();
+                let Some(real) =
+                    findings.find(|finding| finding.trigger == Trigger::Realistic)
+                else {
+                    continue;
+                };
+                let (by, finding) =
+                    (self.reviewer(by, no.body).to_owned(), real.one_line());
+                What::Overlooked { pr, by, finding }
+            };
+            let took = SignedDuration::ZERO;
+            found.push((at, Met { what, took }));
+        }
+        found
     }
-    found
 }
 
 impl Company<'_> {
@@ -157,7 +177,7 @@ impl Company<'_> {
                 }
             }
             if closed.named(&task.id).is_none() {
-                found.extend(missed(task, own, until - RECENT, until));
+                found.extend(task.missed(own, until - RECENT, until));
             }
         }
         found.sort_by_key(|(at, _)| std::cmp::Reverse(*at));

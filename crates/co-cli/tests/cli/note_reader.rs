@@ -75,19 +75,26 @@ enum Found {
     Misplaced,
 }
 
-/// What the stand-in prints: one answered look-up, #1, and an answer that says `found`, with `rest` of its fields.
-fn stream(found: Found, rest: &str) -> String {
-    let check = |holds: bool| format!(r#"{{"holds":{holds},"why":"w","proof":[1]}}"#);
-    let (yes, today, fits) = (
-        check(true),
-        check(found != Found::Outdated),
-        check(found != Found::Misplaced),
-    );
-    format!(
-        r##"{{"type":"system","subtype":"init","tools":["mcp__look__read"]}}
+/// What the reader finds of a note.
+trait Stream {
+    /// What the stand-in prints: one answered look-up, #1, and an answer that says this, with `rest` of its fields.
+    fn stream(self, rest: &str) -> String;
+}
+
+impl Stream for Found {
+    fn stream(self, rest: &str) -> String {
+        let check = |holds: bool| format!(r#"{{"holds":{holds},"why":"w","proof":[1]}}"#);
+        let (yes, today, fits) = (
+            check(true),
+            check(self != Found::Outdated),
+            check(self != Found::Misplaced),
+        );
+        format!(
+            r##"{{"type":"system","subtype":"init","tools":["mcp__look__read"]}}
 {{"type":"user","message":{{"content":[{{"type":"tool_result","content":"#1\nfn run"}}]}}}}
 {{"type":"result","result":"","total_cost_usd":0.1,"structured_output":{{"new":{yes},"worth":{yes},"source":{yes},"today":{today},"decisions":{yes},"moment":{fits},"places":[],"event":"","topic":{{"topic":"waits","question":"Why does run hang?"}},{rest}}}}}"##
-    )
+        )
+    }
 }
 
 impl Desk {
@@ -226,10 +233,10 @@ impl Desk {
 #[test]
 fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> Outcome {
     let desk = Desk::open()?;
-    let done = desk.read(&stream(
-        Found::Sound,
-        r#""program":"co run: print the wait.","say":"","changes":[]"#,
-    ))?;
+    let done = desk.read(
+        &Found::Sound
+            .stream(r#""program":"co run: print the wait.","say":"","changes":[]"#),
+    )?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     assert_eq!(
         String::from_utf8(done.stdout)?,
@@ -244,7 +251,7 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
 
     let desk = Desk::open()?;
     let rest = r#""program":"","say":"src/run.rs waits 60 s.","changes":[]"#;
-    let done = desk.read(&stream(Found::Outdated, rest))?;
+    let done = desk.read(&Found::Outdated.stream(rest))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let (state, because) = desk.note()?;
     assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
@@ -286,10 +293,8 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
         };
         desk.wait(form.checked(&approvals()?)?)?;
-        let done = desk.read(&stream(
-            Found::Sound,
-            r#""program":"","say":"","changes":[]"#,
-        ))?;
+        let done =
+            desk.read(&Found::Sound.stream(r#""program":"","say":"","changes":[]"#))?;
         assert_eq!(done.status.code(), Some(0), "{done:?}");
         let asked = fs::read_to_string(desk.folder("home/asked"))?;
         assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
@@ -307,7 +312,7 @@ fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both()
 {
     let desk = Desk::open()?;
     let rest = r#""program":"","say":"src/run.rs waits 60 s.","changes":[{"was":"30 s","now":"60 s","proof":1,"quote":"fn run"}],"same":{"holds":true,"why":"w","proof":[]}"#;
-    let done = desk.read(&stream(Found::Outdated, rest))?;
+    let done = desk.read(&Found::Outdated.stream(rest))?;
 
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let said = String::from_utf8(done.stdout)?;
@@ -330,10 +335,8 @@ fn a_live_note_is_found_by_its_reader_s_question_too() -> Outcome {
     let desk = Desk::open()?;
     desk.wait(Desk::form("It waits 30 s.", Vec::new(), None)?)?;
 
-    let done = desk.read(&stream(
-        Found::Sound,
-        r#""program":"","say":"","changes":[]"#,
-    ))?;
+    let done =
+        desk.read(&Found::Sound.stream(r#""program":"","say":"","changes":[]"#))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
     let found = notes.answering("Why does it hang?");
@@ -357,10 +360,8 @@ fn a_live_note_a_program_could_replace_gets_its_plan_row() -> Outcome {
     fs::create_dir_all(&folder)?;
     fs::write(folder.join("events.jsonl"), "")?;
     fs::write(&plan, "# Plan\n")?;
-    let done = desk.read(&stream(
-        Found::Sound,
-        r#""program":"","say":"","changes":[]"#,
-    ))?;
+    let done =
+        desk.read(&Found::Sound.stream(r#""program":"","say":"","changes":[]"#))?;
 
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let written = fs::read_to_string(&plan)?;
@@ -376,7 +377,7 @@ fn a_live_note_a_program_could_replace_gets_its_plan_row() -> Outcome {
 fn a_note_goes_live_only_with_an_event_that_stands() -> Outcome {
     let desk = Desk::open()?;
     let rest = r#""program":"","say":"","changes":[]"#;
-    let done = desk.read(&stream(Found::Misplaced, rest))?;
+    let done = desk.read(&Found::Misplaced.stream(rest))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let (state, because) = desk.note()?;
     assert_eq!(state, State::Ended(End::Moved(Ending::Refused)));
@@ -394,7 +395,7 @@ fn a_note_goes_live_only_with_an_event_that_stands() -> Outcome {
         ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
     };
     desk.wait(bare.checked(&approvals()?)?)?;
-    let done = desk.read(&stream(Found::Sound, rest))?;
+    let done = desk.read(&Found::Sound.stream(rest))?;
     assert_eq!(done.status.code(), Some(1), "{done:?}");
     assert!(String::from_utf8(done.stderr)?.contains("co note moment N-0001"));
     assert_eq!(desk.note()?.0, State::Waiting);
@@ -431,7 +432,7 @@ fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_ye
     };
 
     let rest = r#""program":"","say":"","changes":[]"#;
-    let done = desk.read_note("N-0002", &stream(Found::Sound, rest))?;
+    let done = desk.read_note("N-0002", &Found::Sound.stream(rest))?;
     assert_eq!(done.status.code(), Some(1), "{done:?}");
     assert!(fs::read_to_string(desk.folder("home/asked"))?.contains("run waits 30 s."));
     assert_eq!(
@@ -440,7 +441,7 @@ fn a_note_ends_the_one_it_replaces_only_once_the_reader_saw_that_one_and_says_ye
     );
 
     let yes = format!(r#"{rest},"replaces":{{"holds":true,"why":"w","proof":[]}}"#);
-    let done = desk.read_note("N-0002", &stream(Found::Sound, &yes))?;
+    let done = desk.read_note("N-0002", &Found::Sound.stream(&yes))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
     let new = "N-0002".parse()?;
     assert_eq!(

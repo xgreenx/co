@@ -72,7 +72,7 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
     // A loop may give a variable another value each time.
     let repeats = REPEATS.is_match(&text[..end]);
     let ran = Ran::all(if repeats { &line } else { filled });
-    let kept = |ran: &Ran| kept_to(ran).is_some();
+    let kept = |ran: &Ran| ran.kept_to().is_some();
     let Some(last) = ran.iter().rposition(kept) else {
         return false;
     };
@@ -99,7 +99,7 @@ pub(crate) fn tells_all(line: &str, filled: &str) -> bool {
         && env::var_os("GREP_OPTIONS").is_none()
 }
 
-/// The searchers whose options [`kept_to`] reads.
+/// The searchers whose options [`KeptTo::kept_to`] reads.
 const READ: [&str; 2] = ["egrep", "grep"];
 /// Their short options that take no value and change nothing about which files are read.
 const PLAIN: &str = "EFGHILPachilnoqrsvwx";
@@ -181,58 +181,65 @@ fn changed(folder: &Path) -> Option<Timestamp> {
     Timestamp::new(stands.ctime(), i32::try_from(stands.ctime_nsec()).ok()?).ok()
 }
 
-/// The endings, in small letters, that each file has which `ran` reads: those of its `--include`s, where each is
-/// written with its ending and no other option may add a file. None for any other search.
-pub(crate) fn kept_to(ran: &Ran) -> Option<Vec<String>> {
-    if !READ.contains(&ran.program.as_str()) || !ran.set.is_empty() {
-        return None;
-    }
-    let mut endings = Vec::new();
-    let mut args = ran.args.iter().map(String::as_str);
-    while let Some(arg) = args.next() {
-        if arg == "--" {
-            break;
-        }
-        // A variable or a list in braces may hold an option.
-        if arg.starts_with(['$', '`', '{']) {
+/// A search that says which files it reads.
+pub(crate) trait KeptTo {
+    /// The endings, in small letters, that each file has which it reads: those of its `--include`s, where each is
+    /// written with its ending and no other option may add a file. None for any other search.
+    fn kept_to(&self) -> Option<Vec<String>>;
+}
+
+impl KeptTo for Ran {
+    fn kept_to(&self) -> Option<Vec<String>> {
+        if !READ.contains(&self.program.as_str()) || !self.set.is_empty() {
             return None;
         }
-        if arg.starts_with("--") {
-            let (option, value) = arg
-                .split_once('=')
-                .map_or((arg, None), |(name, value)| (name, Some(value)));
-            match option {
-                "--include" => {
-                    for pattern in braced(value.or_else(|| args.next())?) {
-                        endings.push(ending(&pattern)?);
-                    }
-                }
-                "--exclude-dir" | "--regexp" => _ = value.or_else(|| args.next())?,
-                _ if PLAIN_LONG.contains(&option) => {}
-                _ => return None,
+        let mut endings = Vec::new();
+        let mut args = self.args.iter().map(String::as_str);
+        while let Some(arg) = args.next() {
+            if arg == "--" {
+                break;
             }
-            continue;
+            // A variable or a list in braces may hold an option.
+            if arg.starts_with(['$', '`', '{']) {
+                return None;
+            }
+            if arg.starts_with("--") {
+                let (option, value) = arg
+                    .split_once('=')
+                    .map_or((arg, None), |(name, value)| (name, Some(value)));
+                match option {
+                    "--include" => {
+                        for pattern in braced(value.or_else(|| args.next())?) {
+                            endings.push(ending(&pattern)?);
+                        }
+                    }
+                    "--exclude-dir" | "--regexp" => _ = value.or_else(|| args.next())?,
+                    _ if PLAIN_LONG.contains(&option) => {}
+                    _ => return None,
+                }
+                continue;
+            }
+            let Some(letters) = arg.strip_prefix('-') else {
+                continue;
+            };
+            let options = letters
+                .trim_start_matches(|c: char| PLAIN.contains(c) || c.is_ascii_digit());
+            let mut valued = options.chars();
+            let Some(letter) = valued.next() else {
+                continue;
+            };
+            let value = match valued.as_str() {
+                "" => args.next()?,
+                value => value,
+            };
+            let is_count = COUNTS.contains(letter)
+                && value.bytes().all(|byte| byte.is_ascii_digit());
+            if letter != 'e' && !is_count {
+                return None;
+            }
         }
-        let Some(letters) = arg.strip_prefix('-') else {
-            continue;
-        };
-        let options =
-            letters.trim_start_matches(|c: char| PLAIN.contains(c) || c.is_ascii_digit());
-        let mut valued = options.chars();
-        let Some(letter) = valued.next() else {
-            continue;
-        };
-        let value = match valued.as_str() {
-            "" => args.next()?,
-            value => value,
-        };
-        let is_count =
-            COUNTS.contains(letter) && value.bytes().all(|byte| byte.is_ascii_digit());
-        if letter != 'e' && !is_count {
-            return None;
-        }
+        (!endings.is_empty()).then_some(endings)
     }
-    (!endings.is_empty()).then_some(endings)
 }
 
 /// The ending that `pattern` keeps to, empty for a name without a dot; none where its wildcards leave that open.

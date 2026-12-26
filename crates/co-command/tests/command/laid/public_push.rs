@@ -13,7 +13,7 @@ use co_command::laid::Laid;
 use co_fixtures::Program as _;
 use tempfile::TempDir;
 
-use super::text;
+use super::CompanyText as _;
 
 /// A checkout holding the hook co lays, and a `bin/co` in place of the search where one is given.
 struct Checkout(TempDir);
@@ -23,7 +23,8 @@ impl Checkout {
         let checkout = Checkout(tempfile::tempdir().expect("a checkout"));
         let hook = checkout.0.path().join(Laid::PublicPrePush.path());
         fs::create_dir_all(hook.parent().expect("its folder")).expect("its folder");
-        hook.script(&text(Laid::PublicPrePush)).expect("the hook");
+        hook.script(&Laid::PublicPrePush.company_text())
+            .expect("the hook");
         if let Some(search) = search {
             fs::create_dir_all(checkout.0.path().join("bin")).expect("bin");
             checkout.search().script(search).expect("the search");
