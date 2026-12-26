@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Not;
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
-pub(crate) const FORM: u32 = 1;
+pub(crate) const FORM: u32 = 2;
 
 /// Who calls whom at one commit.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +18,8 @@ pub struct Index {
     pub(crate) items: Vec<Item>,
     /// The traits whose types are entry points, with what they are: a change may add one.
     pub(crate) traits: Vec<(String, Kind)>,
+    /// The folder of each crate that holds a program or that one of the repository uses.
+    pub(crate) used: BTreeSet<String>,
     /// The files of the modules that are compiled for tests alone, without their ending.
     pub(crate) test_modules: BTreeSet<String>,
     /// What is missing from it wherever a change stands, a sentence each.

@@ -110,6 +110,16 @@ impl<'s> Symbol<'s> {
         self.is_type() && around.is_none_or(|part| !matches!(part.kind, PartKind::Type | PartKind::Of))
     }
 
+    /// Whether it is a module.
+    pub(crate) fn is_module(&self) -> bool {
+        self.last().is_some_and(|part| part.kind == PartKind::Module)
+    }
+
+    /// Whether it is a function.
+    pub(crate) fn is_function(&self) -> bool {
+        self.last().is_some_and(|part| part.kind == PartKind::Method)
+    }
+
     /// Whether it is a type, a trait or a variant.
     pub(crate) fn is_type(&self) -> bool {
         self.last().is_some_and(|part| part.kind == PartKind::Type)
@@ -120,6 +130,12 @@ impl<'s> Symbol<'s> {
         let mut around = self.parts.iter().filter(|part| part.kind == PartKind::Of);
         let of = bare(around.next()?.name);
         Some((of, around.next().map(|part| bare(part.name))))
+    }
+
+    /// The modules around it, the outermost first.
+    pub(crate) fn modules(&self) -> Vec<&'s str> {
+        let modules = self.parts.iter().take_while(|part| part.kind == PartKind::Module);
+        modules.map(|part| part.name).collect()
     }
 
     /// The type or trait it is defined in, outside an `impl`.

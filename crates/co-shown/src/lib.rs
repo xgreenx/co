@@ -17,7 +17,8 @@ mod passage;
 
 pub use line::{Held, Line};
 pub use page::{
-    HeaderName, HttpsAddress, Identity, PageFile, PageList, PageLook, PageScreen, Provider, ProxyHeaders, Screens,
-    Shows, SignIn, Site, SiteError, SiteName, Speech, Stored, Unnamed, UnnamedError, VersionsReport,
+    HeaderName, HttpsAddress, Identity, NoPlaces, PageFile, PageList, PageLook, PageScreen, Places, Provider,
+    ProxyHeaders, Screens, Shows, SignIn, Site, SiteError, SiteName, Speech, Stored, Unnamed, UnnamedError,
+    VersionsReport,
 };
 pub use passage::Passage;

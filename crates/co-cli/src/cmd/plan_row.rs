@@ -41,7 +41,8 @@ pub struct PlanStepsArgs {
     /// before the row had steps
     #[arg(long, value_name = "number", conflicts_with = "body_file")]
     pub done: Option<usize>,
-    /// the step that is not done after all, by its number in the list
+    /// the step that is not done after all, by its number in the list; with the step `live:` of a row that is done the
+    /// row is open again
     #[arg(long, value_name = "number", conflicts_with_all = ["body_file", "done"])]
     pub open: Option<usize>,
 }
@@ -76,6 +77,7 @@ impl PlanStepsArgs {
             (None, None, None) => Stepped {
                 steps: co.steps_of(&row)?,
                 lost: Vec::new(),
+                reopened: false,
             },
         };
         let mut told = StepsTold {
@@ -91,6 +93,13 @@ impl PlanStepsArgs {
             before => told.push_str(&format!(
                 "{before} requests merged before these steps were written: mark each step they did with `--done`.\n"
             )),
+        }
+        if stepped.reopened {
+            let Subtask { task, row } = &row;
+            told.push_str(&format!(
+                "The row is open again: `co finish {task} {row} --seen \"<what, where, what it showed>\"` ends it once you \
+                 saw it work.\n"
+            ));
         }
         for step in stepped.lost {
             told.push_str(&format!("no longer a step, and its mark went with it: {}\n", step.text));

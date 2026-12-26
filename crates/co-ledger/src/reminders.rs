@@ -1,5 +1,5 @@
 //! Dated reminders for the owner, which the manager adds and marks done and the board shows; and the later looks at rows
-//! that ended, which their members add: whether what was seen working still does. One log outside every task, `reminders/events.jsonl` on the tasks branch.
+//! which their members add: whether what was seen working still does, or a first one once there is something to see. One log outside every task, `reminders/events.jsonl` on the tasks branch.
 
 use co_core::{At, Refusal, ReminderId, blank, pattern};
 use co_store::log::LogRow;
@@ -41,7 +41,7 @@ pub struct Reminder {
     pub look: Option<Look>,
 }
 
-/// A later look at a row that ended: its text says what to see and the number to compare it with.
+/// A later look at a row: its text says what to see and the number to compare it with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Look {
     /// The row.

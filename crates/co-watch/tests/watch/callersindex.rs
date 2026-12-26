@@ -149,7 +149,7 @@ impl Desk {
 
     /// The index of `commit` with `items`, as a file of a run holds it.
     fn index(commit: &Sha, items: &str) -> String {
-        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[],"test_modules":[]}}"#)
+        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#)
     }
 
     fn traces_of(head: &Sha) -> Traces {
