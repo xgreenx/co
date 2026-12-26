@@ -7,6 +7,7 @@ use co_core::{
     PrState,
     ReposAdded,
     TaskId,
+    Verdict,
 };
 use co_fixtures::tasks::{
     HEAD,
@@ -36,6 +37,7 @@ use co_review::{
 
 use crate::{
     answers::Case,
+    approval::Shop,
     fixture::{
         Outcome,
         SECOND_REPO,
@@ -494,6 +496,78 @@ fn an_author_is_no_reviewer_of_its_own_request() -> Outcome {
     let left = case.unfitting()?;
     let last = Compares::Reviewer(Some("local_developer".to_owned()));
     assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Breaks: name the author, whose own approve is the newest, for the look that a reviewer owes; or name whoever approved
+/// beside its seat.
+#[test]
+fn the_reviewer_that_approved_last_is_named_for_the_missing_look() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    let needs = ["developer", "team-lead"];
+    case.desk
+        .write_as("team-lead", approve(URL, "team-lead", &needs))?;
+    case.desk
+        .write_as("peer", approve(URL, "developer", &needs))?;
+    let beside = Verdict {
+        beside: Some("takes no reviews (a word)".to_owned()),
+        ..approve(URL, "team-lead", &needs)
+    };
+    case.desk.write_as("team-lead", beside)?;
+    case.desk
+        .write_as("developer", approve(URL, "developer", &needs))?;
+    case.author_compares()?;
+    let left = case.unfitting()?;
+    let last = Compares::Reviewer(Some("local_peer".to_owned()));
+    assert!(matches!(&left[..], [(by, _)] if *by == last), "{left:?}");
+    Ok(())
+}
+
+/// Break, both at once: know the other side by its row alone, and let a look at no commit stand for any.
+#[test]
+fn a_look_at_a_row_alone_is_none_at_its_request() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    case.peer_compares()?;
+    assert_eq!(case.unfitting()?, []);
+    case.opened("c")?;
+    let left = case.unfitting()?;
+    let by: Vec<&Compares> = left.iter().map(|(by, _)| by).collect();
+    let last = Compares::Reviewer(Some("local_peer".to_owned()));
+    assert_eq!(by, [&Compares::Author, &last]);
+    case.author_compares()?;
+    case.peer_compares()?;
+    assert_eq!(case.unfitting()?, []);
+    Ok(())
+}
+
+/// Break: approve a request from the owner's account while its author or a reviewer has yet to compare the other side.
+#[test]
+fn nothing_is_approved_before_both_compared_the_newest() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    case.peer_compares()?;
+    case.other(PrState::Open, &commit("d"), None);
+    let mut shop = Shop::of(URL)?;
+    shop.github.settled.clone_from(&case.github.settled);
+    let why = shop.refused(&case.desk)?;
+    assert!(why.contains("its author has yet to compare"), "{why}");
+    case.author_compares()?;
+    let why = shop.refused(&case.desk)?;
+    assert!(why.contains("a reviewer has yet to compare"), "{why}");
+    case.peer_compares()?;
+    let merged = shop.merged(&case.desk, "manager", &shop.request()?)?;
+    assert_eq!(merged, Ok(true));
     Ok(())
 }
 
