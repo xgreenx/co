@@ -34,6 +34,14 @@ pub struct Write<'s> {
     pub(crate) kinds: Vec<String>,
 }
 
+/// What a write that landed leaves for its end.
+pub(crate) struct Landed {
+    /// The branch's last commit.
+    pub(crate) tip: String,
+    /// The files that it changed.
+    pub(crate) paths: Vec<String>,
+}
+
 /// What a write changes in a file: its content before and after, none when missing.
 pub(crate) type Change = (String, Option<Vec<u8>>, Option<Vec<u8>>);
 
@@ -244,8 +252,9 @@ impl<'s> Write<'s> {
     /// Checks that no hand file replaced whole changed since the write read it, then appends the files only co writes,
     /// writes each `status.md`, then the hand files, then the hand files replaced whole, and commits them. A cut before
     /// the commit leaves nothing of the first, which the next write restores; what was written to a hand file stays
-    /// there. On an error all of it is taken back, unless git committed it before it failed.
-    pub(crate) fn land(self) -> Result<(), StoreError> {
+    /// there. On an error all of it is taken back, unless git committed it before it failed. `tip` is the commit it goes on
+    /// from.
+    pub(crate) fn land(self, tip: &str) -> Result<Landed, StoreError> {
         let store = self.store;
         for (path, old, _) in &self.replaced {
             if store.disk(path)? != *old {
@@ -316,24 +325,16 @@ impl<'s> Write<'s> {
                 after.push((path.clone(), new.clone()));
                 store.replace(path, new)?;
             }
-            if after.is_empty() {
-                return Ok(());
-            }
-            let changes: Vec<Change> = owned
-                .iter()
-                .map(|(path, data)| {
-                    let old = before.iter().find(|(p, _)| p == path).and_then(|(_, old)| old.clone());
-                    (path.clone(), old, Some(data.clone()))
-                })
-                .collect();
-            let hand: Vec<String> = hand
-                .into_iter()
-                .chain(self.replaced.iter().map(|(path, ..)| path.clone()))
-                .collect();
-            store.commit(&changes, &hand, &self.kinds.join("; "))
+            let changes = after.iter().map(|(path, data)| {
+                let old = before.iter().find(|(p, _)| p == path).and_then(|(_, old)| old.clone());
+                (path.clone(), old, Some(data.clone()))
+            });
+            store.commit(tip, changes.collect(), &self.kinds.join("; "))
         })();
-        let Err(error) = landed else {
-            return Ok(());
+        let paths = || after.iter().map(|(path, _)| path.clone()).collect();
+        let error = match landed {
+            Ok(tip) => return Ok(Landed { tip, paths: paths() }),
+            Err(error) => error,
         };
         // git may fail, or be given up on, after it moved the branch. Where that can't be told, the files stay as
         // written, since taking them back could leave HEAD ahead of the disk, and the caller hears that the write may
@@ -341,7 +342,10 @@ impl<'s> Write<'s> {
         match store.committed(if owned.is_empty() { &after } else { &owned }) {
             Ok(true) => {
                 tracing::warn!(%error, "git failed after it committed the write, which stands");
-                return Ok(());
+                return Ok(Landed {
+                    tip: store.tip()?,
+                    paths: paths(),
+                });
             }
             Ok(false) => {}
             Err(unread) => {
@@ -388,7 +392,6 @@ impl<'s> Write<'s> {
             };
             undone.map_err(|source| StoreError::Io { path: file, source })?;
         }
-        store.unstage();
         Ok(())
     }
 }

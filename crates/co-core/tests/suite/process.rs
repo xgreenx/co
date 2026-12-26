@@ -13,7 +13,7 @@ use std::process::Command as Spawn;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, System};
+use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, Say, System};
 use co_fixtures::Helper;
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
@@ -383,4 +383,29 @@ fn a_command_s_debug_text_shows_nothing_of_its_input() {
     for hidden in ["key-0", "107, 101"] {
         assert!(!shown.contains(hidden), "{shown}");
     }
+}
+
+/// Each part is said once the command answered the one before. Break: say all at once, and the second is told nothing of
+/// the first answer; or take the standard input for a command that has no input, and the talk says nothing.
+#[test]
+fn a_talk_says_each_part_by_what_the_command_answered() {
+    let echoed = Command::new(["cat".to_owned()], Duration::from_secs(20)).talk(|heard| match heard {
+        b"" => Say::Ask(b"one\ntwo\n".to_vec(), 2),
+        heard => Say::Last([b"heard ", heard].concat()),
+    });
+    let done = System::default().run(&echoed).expect("cat runs");
+    assert_eq!(done.stdout, b"one\ntwo\nheard one\ntwo\n");
+    assert!(done.succeeded());
+}
+
+/// Break: wait for the answer of a command that is gone, and it ends at its deadline alone.
+#[test]
+fn a_command_that_leaves_a_talk_early_ends_it() {
+    let leaves = Command::new(
+        ["sh", "-c", "read line; echo $line; exit 3"].map(str::to_owned),
+        Duration::from_secs(20),
+    );
+    let done = System::default().run(&leaves.talk(|_| Say::Ask(b"one\n".to_vec(), 1)));
+    let done = done.expect("it ends by itself");
+    assert_eq!((done.code, done.stdout.as_slice()), (Some(3), &b"one\n"[..]));
 }

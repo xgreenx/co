@@ -2,6 +2,7 @@
 //! checkout is a work tree of the `tasks` branch, and each write is one commit there, with no network; `co publish`
 //! publishes the commits.
 
+mod commit;
 mod copy;
 mod files;
 mod git;
@@ -15,6 +16,7 @@ mod query;
 mod settle;
 mod snapshot;
 mod tasks;
+mod turn;
 mod write;
 mod writing;
 
@@ -91,8 +93,6 @@ pub(crate) const HEADS: &str = "refs/heads/tasks";
 pub(crate) const SEEN: &str = "refs/remotes/origin/tasks";
 /// The commits [`SEEN`] does not have, all of them without it: a pattern, since without `[` git reads a folder.
 pub(crate) const UNSEEN: [&str; 3] = [HEADS, "--not", "--remotes=origin/task[s]"];
-/// How often a write puts its files back when somebody edits them between its append and its commit.
-const TRIES: usize = 3;
 /// Why the store refused or failed a read or a write.
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -124,14 +124,6 @@ pub enum StoreError {
     EditedOutside {
         /// The file.
         path: PathBuf,
-    },
-    /// Files only co writes were edited outside co at each try to commit them.
-    #[error("{} in {}: edited outside co at each of {TRIES} tries to write it", paths.join(", "), root.display())]
-    EditedEachTry {
-        /// The files.
-        paths: Vec<String>,
-        /// The store.
-        root: PathBuf,
     },
     /// The work tree is not on the branch a write lands on.
     #[error(
@@ -379,6 +371,8 @@ pub struct ReadStore {
     guarded: OnceLock<()>,
     /// Who its commits are by, from the user's own git settings.
     identity: OnceLock<Vec<(&'static str, String)>>,
+    /// The same as a commit names them, `<name> <<address>>`.
+    committer: OnceLock<String>,
     /// Every plan as last committed, as the last ask for one found it.
     plans: Mutex<Arc<Plans>>,
     /// The roster, as the last ask for it found it, with how its file stood just before.
@@ -414,6 +408,7 @@ impl ReadStore {
             index: Mutex::default(),
             guarded: OnceLock::new(),
             identity: OnceLock::new(),
+            committer: OnceLock::new(),
             plans: Mutex::default(),
             roster: Mutex::default(),
             read_plans: Mutex::default(),
@@ -816,7 +811,8 @@ impl ReadStore {
     }
 
     /// The answers to `questions`, each a git that only reads, all asked at the same time in the store's work tree: each
-    /// holds the store lock as [`ReadStore::run`]'s does, and all have ended once this returns.
+    /// holds the store lock as [`ReadStore::run`]'s does where this thread's write holds it, and all have ended once this
+    /// returns.
     fn ask_at_once<const N: usize>(&self, questions: [&[&str]; N]) -> [Result<String, RunError>; N] {
         thread::scope(|scope| {
             let asked = questions.map(|args| {
