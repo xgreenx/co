@@ -82,6 +82,8 @@ fn check(folder: &TempDir, incremental: &str) -> Outcome<Output> {
         .current_dir(folder.path())
         .env("CARGO_TARGET_DIR", folder.path().join("target"))
         .env("CARGO_INCREMENTAL", incremental)
+        // One of the machine, such as sccache, refuses the incremental mode before ours is asked. An empty one is none.
+        .env("RUSTC_WRAPPER", "")
         .env("RUSTC_WORKSPACE_WRAPPER", env!("CARGO_BIN_EXE_co-callers"))
         .env(FOLDER, folder.path().join("lists"))
         .env(COMPILER, "abc");

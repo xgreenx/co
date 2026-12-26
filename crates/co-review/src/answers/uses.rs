@@ -63,10 +63,7 @@ impl fmt::Display for ToldUse<'_> {
         write!(f, "- the {kind} `{name}` ({at}) is {is}:")?;
         for (nth, one) in uses.iter().take(TOLD).enumerate() {
             let comma = if nth == 0 { "" } else { "," };
-            match &one.repo {
-                Some(repo) => write!(f, "{comma} {repo} {}", one.at)?,
-                None => write!(f, "{comma} {}", one.at)?,
-            }
+            write!(f, "{comma} {one}")?;
         }
         match uses.len().saturating_sub(TOLD) {
             0 => writeln!(f),

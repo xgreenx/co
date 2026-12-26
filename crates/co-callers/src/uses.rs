@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Command, CommandRunner, Env, Globs, Repo, RunError, Sha};
 use serde::{Deserialize, Serialize};
 
@@ -122,6 +123,22 @@ pub struct Use {
     pub at: Place,
     /// Its text, a long one cut short.
     pub text: String,
+}
+
+impl fmt::Display for Use {
+    /// Where it stands. Of another repository that the settings do not list as one that strangers read, the place says so
+    /// itself: whoever writes of it in a thread of the change sees it there.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(repo) = &self.repo else {
+            return self.at.fmt(f);
+        };
+        write!(f, "{repo} {}", self.at)?;
+        let listed = |public: &&str| public.eq_ignore_ascii_case(repo.as_str());
+        match PUBLIC_REPOSITORIES.iter().any(listed) {
+            true => Ok(()),
+            false => f.write_str(" (not listed as public: tell the name alone)"),
+        }
+    }
 }
 
 /// A git folder and what runs git there.
