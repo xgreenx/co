@@ -72,11 +72,17 @@ impl Guards<'_, '_> {
         switched: &[Switched],
         whole: bool,
     ) -> Result<Linted, Refusal> {
-        let queue = Queue::of(self.company)?;
         let mut linted = Linted::default();
+        if switched.is_empty() {
+            linted.read.extend(whole.then(Switched::lint));
+            return Ok(linted);
+        }
+        let queue = Queue::of(self.company)?;
+        let since = SystemClock.now() - BACK;
+        let runs = queue.runs.added_since(since.into())?;
         let mut ended = whole;
         for project in switched {
-            match self.tried(&queue, change, project)? {
+            match self.tried(&queue, &runs, change, project)? {
                 Tried::Heard(heard) => {
                     let of = |index: usize| heard.get(index).copied();
                     linted
@@ -103,10 +109,11 @@ impl Guards<'_, '_> {
         Ok(linted)
     }
 
-    /// What the run over the guards of `project` told; it is added where there is none.
+    /// What the run over the guards of `project` told, if it is among `runs`; else it is added.
     fn tried(
         &self,
         queue: &Queue<'_, '_>,
+        runs: &[Entry],
         change: &LintAsk,
         project: &Switched,
     ) -> Result<Tried, Refusal> {
@@ -120,13 +127,11 @@ impl Guards<'_, '_> {
             first: Switched::first(),
             words,
         };
-        let since = SystemClock.now() - BACK;
-        let runs = queue.runs.added_since(since.into())?;
-        let same = runs.into_iter().find(|run| {
+        let same = runs.iter().find(|run| {
             run.what.in_turn.as_ref() == Some(&turn)
                 && Path::new(&project.folder) == run.what.folder
         });
-        let Some(Entry { id, .. }) = same else {
+        let Some(&Entry { id, .. }) = same else {
             return self.add(queue, change, project, (head, turn));
         };
         Ok(match queue.runs.one(id)?.state {

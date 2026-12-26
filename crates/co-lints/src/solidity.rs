@@ -101,7 +101,7 @@ struct Looked {
 }
 
 /// One side of a project.
-struct Side<'s> {
+pub(crate) struct Side<'s> {
     /// Its contracts, tests aside, by their paths below the project.
     texts: BTreeMap<&'s str, &'s str>,
 }
