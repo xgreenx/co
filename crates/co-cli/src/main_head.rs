@@ -4,13 +4,13 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System, WATCHER};
-use co_github::{FetchesMain as _, Git, GitReads, MainRow};
+use co_core::{Command, CommandRunner as _, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System, WATCHER};
+use co_github::{Git, GitReads as _, MainRow};
 use co_page::merges::MergesAlone;
-use co_store::origin::{Origin, REWRITES};
 use co_store::settings::Settings;
 
 use crate::cmd::update::version::Trials;
+use crate::git_in::GitIn;
 
 /// How long a fetch of main's head, or a read of it, may take.
 pub(crate) const FETCH: Duration = Duration::from_secs(60);
@@ -106,43 +106,9 @@ impl<'m> MainHead<'m> {
 
     /// The commit origin/main names after a fetch now, from the company's address.
     pub fn newest(&self) -> Result<String, Refusal> {
-        let address = MainHead::address(self.main, &self.env)?;
-        let argv = [
-            "fetch",
-            "--quiet",
-            &address,
-            "+refs/heads/main:refs/remotes/origin/main",
-        ];
-        let fetch = Command::git(argv, FETCH).cwd(self.main).env(self.env.clone());
-        self.main
-            .fetches_main(|| System::default().run(&fetch).and_then(|done| done.checked()).map(drop))
-            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
-        let head = self.git.commit(self.main, ORIGIN_MAIN);
-        let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
-        head.ok()
-            .flatten()
-            .map(String::from)
-            .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
-    }
-}
-
-impl MainHead<'_> {
-    /// The company's address, where the main checkout `main`'s `origin` names the same repository and none of git's
-    /// settings sends the address elsewhere, read with the git `env` finds.
-    pub(crate) fn address(main: &Path, env: &Env) -> Result<String, Refusal> {
-        let told = |args: &[&str]| -> Result<String, Refusal> {
-            let git = Command::git(args, FETCH).cwd(main).env(env.clone());
-            let done = System::default()
-                .run(&git)
-                .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))?;
-            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-        };
-        let named = told(&["config", "--get", "remote.origin.url"])?;
-        let rewrites = told(&["config", "-z", "--get-regexp", REWRITES])?;
-        let company = Origin::company(env);
-        let address = company.checked(&named)?;
-        company.unrewritten(&rewrites)?;
-        Ok(address.to_owned())
+        let head = GitIn::of(self.main, &self.env).fetched();
+        head.map(String::from)
+            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))
     }
 }
 

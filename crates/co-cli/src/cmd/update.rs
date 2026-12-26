@@ -49,7 +49,6 @@ pub mod faults;
 pub(crate) mod fetch;
 pub mod live;
 mod made;
-mod main_git;
 mod next;
 mod noted;
 pub(crate) mod pin;

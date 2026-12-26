@@ -8,8 +8,8 @@ use co_github::{Commit, GitHub};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::main_git::MainGit;
 use super::pin::{LOCKED, PIN, Pin};
+use crate::git_in::GitIn;
 
 /// The checkout of a trial, in the folder of its version.
 pub(crate) const CHECKOUT: &str = "checkout";
@@ -40,7 +40,7 @@ impl Tried {
 /// The trials' folder, beside where the main checkout and GitHub are read.
 pub struct Proofs<'a> {
     /// The main checkout.
-    main: MainGit<'a>,
+    main: GitIn<'a>,
     /// Where a version's commit, its checks and its program are read.
     github: &'a dyn GitHub,
     /// The folder of the trials, one for each commit.
@@ -51,7 +51,7 @@ impl<'a> Proofs<'a> {
     /// Those of the main checkout `main`, whose updates build in the folder `builds`.
     pub fn of(main: &'a Path, env: &'a Env, github: &'a dyn GitHub, builds: &Path) -> Proofs<'a> {
         Proofs {
-            main: MainGit { main, env },
+            main: GitIn::of(main, env),
             github,
             folder: Proofs::folder_in(builds),
         }
