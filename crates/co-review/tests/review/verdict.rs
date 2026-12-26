@@ -1212,12 +1212,16 @@ fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outc
     let unrecorded = pushable("manager", Some("P-9999")).refused();
     assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
     let company = || Reach::of(Level::Company, Ends::Replaced);
+    let once = || Reach::of(Level::Company, Ends::Used);
     let settles = format!("{text} may name a secret");
     bench.folder.store().root().decide(
         &bench.task,
         &[
             ("P-0007", "a style rule", Some(company()?)),
             ("P-0008", &settles, Some(company()?)),
+            ("P-0009", &format!("{text}2 may"), Some(company()?)),
+            ("P-0010", &format!("{text} once"), Some(once()?)),
+            ("P-0011", &format!("{} once", *AT_HEAD), Some(once()?)),
         ],
     )?;
     let other = pushable("manager", Some("P-0007")).refused();
@@ -1226,6 +1230,11 @@ fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outc
         "{other}"
     );
     assert_eq!(pushable("manager", Some("P-0008"))?.settles, Some(settles));
+    let longer = pushable("manager", Some("P-0009")).refused();
+    assert!(longer.contains("it names neither"), "{longer}");
+    let used = pushable("manager", Some("P-0010")).refused();
+    assert!(used.contains("it was used"), "{used}");
+    pushable("manager", Some("P-0011"))?;
     Ok(())
 }
 

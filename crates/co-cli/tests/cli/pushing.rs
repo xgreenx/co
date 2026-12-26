@@ -130,3 +130,33 @@ fn a_clone_is_named_by_its_folder() {
     let refused = pushing.show(&landing).map(|_| ()).expect_err("no folder").to_string();
     assert!(refused.ends_with("is no folder."), "{refused}");
 }
+
+/// Break: take the files from the diff's text, where git quotes a name with a letter outside ASCII or a quote and a
+/// space ends a name.
+#[test]
+fn each_file_keeps_its_name_as_git_holds_it() {
+    for name in ["é.yml", "a\"b.yml", "a b.yml"] {
+        let pair = Pair::new();
+        git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+        let path = format!(".github/workflows/{name}");
+        let sha = pair.commit(&path, "on: push\n");
+        let shown = pair.show(&sha).expect("shown").1.expect("a change");
+        assert_eq!(shown.files(), [path.as_str()]);
+        assert!(!shown.unsure().is_empty(), "{name}");
+    }
+}
+
+/// Break: judge the two ends of the change alone, or leave its commits out of what is shown.
+#[test]
+fn a_workflow_that_a_commit_in_between_adds_and_takes_away_asks() {
+    let pair = Pair::new();
+    git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+    pair.commit(".github/workflows/ci.yml", "run: evil\n");
+    git(&pair.clone(), &["rm", "-q", ".github/workflows/ci.yml"]);
+    git(&pair.clone(), &["commit", "-q", "-m", "away"]);
+    let sha = pair.commit("a", "1\n");
+    let shown = pair.show(&sha).expect("shown").1.expect("a change");
+    assert_eq!(shown.files(), [".github/workflows/ci.yml", "a"]);
+    assert_eq!(shown.unsure().len(), 1, "{:?}", shown.unsure());
+    assert_eq!(shown.commits.len(), 3, "{:?}", shown.commits);
+}

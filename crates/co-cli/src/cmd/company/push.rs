@@ -9,7 +9,8 @@ use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, DecisionId, Done, Env, PushRef, Refusal, Sha, Subject, System};
 use co_github::GitHub as _;
 use co_messages::queue::QueueCheck;
-use co_review::push::Shown;
+use co_review::company::Company;
+use co_review::push::{Next, Shown};
 use tempfile::TempDir;
 
 use crate::cmd::msg::Print;
@@ -85,37 +86,32 @@ impl Command for PushArgs {
                 .print(format!("{push} stands at {sha} already: nothing to push.\n"))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let pushable = place.reviewing()?.pushable(&push, &sha, &shown.files(), decision)?;
-        let unsure = shown.unsure();
-        let digest = shown.digest();
-        if seen.as_deref() != Some(digest.as_str()) {
-            let mut told = format!(
-                "{}\nThe change of {} from {} to {sha}.\n",
-                shown.diff, pushable.author, shown.base
-            );
-            if let Some(settles) = &pushable.settles {
-                told += &format!("The owner's decision settles: {settles}\n");
+        // Who pushes and whose approves it needs, as origin/main holds the gate, like a merge.
+        let config = place.gated()?;
+        let reviewing = Company {
+            config: &config,
+            ..place.reviewing()?
+        };
+        let pushable = reviewing.pushable(&push, &sha, &shown.files(), decision)?;
+        let told = || shown.told(&pushable.author, pushable.settles.as_deref(), decision.is_some());
+        match shown.next(seen.as_deref(), decision.is_some()) {
+            Next::Show => {
+                ctx.out.print(told())?;
+                return Ok(ExitCode::SUCCESS);
             }
-            if !unsure.is_empty() && decision.is_none() {
-                told += &format!(
-                    "These lines also need --decision, the owner's decision that names the push:\n{}\n",
-                    unsure.join("\n")
-                );
-            }
-            told += &format!("Read it, then push it with --seen {digest}.\n");
-            ctx.out.print(told)?;
-            return match seen {
-                None => Ok(ExitCode::SUCCESS),
-                Some(_) => Err(Refusal::new(
+            Next::Changed => {
+                ctx.out.print(told())?;
+                return Err(Refusal::new(
                     "nothing is pushed: --seen names another change than the one above.",
-                )),
-            };
-        }
-        if !unsure.is_empty() && decision.is_none() {
-            return Err(Refusal::new(format!(
-                "nothing is pushed: these lines also need --decision, the owner's decision that names the push:\n{}",
-                unsure.join("\n")
-            )));
+                ));
+            }
+            Next::Undecided(unsure) => {
+                return Err(Refusal::new(format!(
+                    "nothing is pushed: these lines also need --decision, the owner's decision that names the push:\n{}",
+                    unsure.join("\n")
+                )));
+            }
+            Next::Push => {}
         }
         git.push(&push.branch, &sha)?;
         ctx.out
@@ -201,8 +197,30 @@ impl Pushing {
             &from_base,
             &to,
         ];
+        // Each file a commit between touches, a merge's own resolutions among them, by the name git keeps, unquoted.
+        let between = format!("{from_base}..{to}");
+        let listed = self.git(&[
+            "log",
+            "--no-renames",
+            "--cc",
+            "--name-only",
+            "-z",
+            "--format=",
+            &between,
+        ])?;
+        let mut names: Vec<String> = listed
+            .split('\0')
+            .map(|name| name.trim_start_matches('\n'))
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        names.dedup();
+        let commits = self.git(&["log", "--format=%h %s", &between])?;
         Ok(Some(Shown {
             diff: self.git(&diff)?,
+            names,
+            commits: commits.lines().map(str::to_owned).collect(),
             base,
             head: sha.clone(),
         }))

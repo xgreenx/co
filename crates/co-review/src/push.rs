@@ -133,6 +133,23 @@ pub struct Shown {
     pub head: Sha,
     /// `git diff` from `base` to `head`.
     pub diff: String,
+    /// The files that each commit between `base` and `head` touches, by the names git keeps, unquoted.
+    pub names: Vec<String>,
+    /// Each commit between `base` and `head`, its short name and subject.
+    pub commits: Vec<String>,
+}
+
+/// What a call to push a shown change does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    /// Prints the change and its digest, and pushes nothing: no `--seen` was given.
+    Show,
+    /// Prints the change and refuses: `--seen` names another change.
+    Changed,
+    /// Refuses: lines of the change need the owner's decision, and none is named.
+    Undecided(Vec<String>),
+    /// Pushes.
+    Push,
 }
 
 impl Shown {
@@ -150,27 +167,115 @@ impl Shown {
             .collect()
     }
 
+    /// What a call with `seen`, the digest it names, does; `decided` where it names the owner's decision.
+    pub fn next(&self, seen: Option<&str>, decided: bool) -> Next {
+        let unsure = self.unsure();
+        match seen {
+            None => Next::Show,
+            Some(seen) if seen != self.digest() => Next::Changed,
+            Some(_) if !unsure.is_empty() && !decided => Next::Undecided(unsure),
+            Some(_) => Next::Push,
+        }
+    }
+
+    /// What the first call prints: the commits, the change, the pins, the lines that need the owner's decision where
+    /// none is `decided`, and the digest to name.
+    pub fn told(&self, author: &str, settles: Option<&str>, decided: bool) -> String {
+        let mut told = format!(
+            "Commits:\n{}\n{}\nThe change of {author} from {} to {}.\n",
+            Shown::plainly(&self.commits.join("\n")),
+            Shown::plainly(&self.diff),
+            self.base,
+            self.head
+        );
+        let pins = self.pins();
+        if !pins.is_empty() {
+            told += &format!(
+                "Pins to a full commit, which may stand in a fork alone: see that each is on the action's own \
+                 repository:\n{}\n",
+                pins.join("\n")
+            );
+        }
+        if let Some(settles) = settles {
+            told += &format!("The owner's decision settles: {settles}\n");
+        }
+        let unsure = self.unsure();
+        if !unsure.is_empty() && !decided {
+            told += &format!(
+                "These lines also need --decision, the owner's decision that names the push:\n{}\n",
+                unsure.join("\n")
+            );
+        }
+        told + &format!("Read it, then push it with --seen {}.\n", self.digest())
+    }
+
     /// The files the change touches, each by the names of both its sides.
     pub fn files(&self) -> Vec<String> {
-        let names = self.diff.lines().filter_map(|line| line.strip_prefix("diff --git "));
-        let mut files: Vec<String> = names
-            .flat_map(|names| names.split(' '))
-            .filter_map(|name| name.strip_prefix("a/").or_else(|| name.strip_prefix("b/")))
-            .map(str::to_owned)
-            .collect();
+        let mut files = self.names.clone();
         files.sort();
         files.dedup();
         files
     }
 
+    /// `text` as a terminal shows it to whoever reads it: a sign that ends or hides a line within it, a carriage return
+    /// or a line separator, written out.
+    fn plainly(text: &str) -> String {
+        text.chars()
+            .map(|sign| match sign {
+                '\n' | '\t' => sign.to_string(),
+                sign if Shown::breaks(sign) => sign.escape_unicode().to_string(),
+                sign => sign.to_string(),
+            })
+            .collect()
+    }
+
+    /// The pins to a full commit that the change adds under [`GUARDED`]: such a commit may stand in a fork alone.
+    pub fn pins(&self) -> Vec<String> {
+        self.judged().1
+    }
+
+    /// Whether `sign` ends a line for YAML or a terminal, or is another control sign, a tab aside.
+    fn breaks(sign: char) -> bool {
+        (sign.is_control() && sign != '\t') || matches!(sign, '\u{2028}' | '\u{2029}')
+    }
+
     /// Each line the change adds or takes away under [`GUARDED`] that is not of a kind known to be harmless, with its
-    /// file; a changed mode, a link or a binary file there counts as one. A change is judged by all its lines.
+    /// file and written as [`Shown::told`] shows it; a changed mode, a link, a binary file, or a file that a commit in
+    /// between touches there counts as one. A change is judged by all its lines and commits.
     pub fn unsure(&self) -> Vec<String> {
+        self.judged().0
+    }
+
+    /// The lines that are not harmless, and the pins that are.
+    fn judged(&self) -> (Vec<String>, Vec<String>) {
+        let headed: Vec<&str> = self
+            .diff
+            .lines()
+            .filter_map(|line| line.strip_prefix("diff --git "))
+            .flat_map(|names| names.split(' '))
+            .filter_map(|name| name.strip_prefix("a/").or_else(|| name.strip_prefix("b/")))
+            .collect();
+        // A name that git quotes or no header names alone hides its lines from the reading below, and a file that only a
+        // commit in between touches is in no line of the diff.
+        let mut unsure: Vec<String> = self
+            .names
+            .iter()
+            .filter(|name| name.starts_with(GUARDED) && !headed.contains(&name.as_str()))
+            .map(|name| {
+                format!(
+                    "{}: touched by a commit in between, or named so the diff does not show it",
+                    name.escape_default()
+                )
+            })
+            .collect();
         let mut file = String::new();
         let mut header = true;
-        let mut unsure = Vec::new();
         let mut pins: Vec<Pin> = Vec::new();
+        // The line before, of either side; none at a hunk's start, where it is unknown.
+        let mut before: Option<&str> = None;
         for line in self.diff.lines() {
+            let continued = before.is_none_or(|before| before.ends_with('\\'));
+            before = line.get(1..);
             if let Some(names) = line.strip_prefix("diff --git ") {
                 file = names.to_owned();
                 header = true;
@@ -185,6 +290,9 @@ impl Shown {
             });
             if !guarded {
                 continue;
+            }
+            if line.starts_with("@@") {
+                before = None;
             }
             if header {
                 header = !line.starts_with("@@");
@@ -201,19 +309,28 @@ impl Shown {
             };
             match Pin::of(&file, added, content) {
                 Some(pin) => pins.push(pin),
-                None if Shown::harmless(content) => {}
+                // In a script a comment may be its `#!` line: only YAML's blank and comment lines pass.
+                // A shell line ended by `\\` goes on in the next, which a comment or a blank line would cut.
+                None if !continued
+                    && [".yml", ".yaml"].iter().any(|end| file.ends_with(end))
+                    && Shown::harmless(content) => {}
                 None => unsure.push(format!("{file}: {line}")),
             }
         }
+        let pinned: Vec<String> = pins
+            .iter()
+            .filter(|pin| pin.added && pin.pinned)
+            .map(|pin| format!("{}: {}", pin.file, pin.line))
+            .collect();
         unsure.extend(Pin::unpaired(pins).map(|pin| format!("{}: {}", pin.file, pin.line)));
-        unsure
+        let plainly = |lines: Vec<String>| lines.iter().map(|line| Shown::plainly(line)).collect();
+        (plainly(unsure), plainly(pinned))
     }
 
-    /// Whether a workflow's line is blank, a comment, or a name that holds no expression.
+    /// Whether a workflow's line is blank or a comment, with no sign that would end it within.
     fn harmless(line: &str) -> bool {
         let line = line.trim();
-        let item = line.strip_prefix("- ").unwrap_or(line).trim_start();
-        line.is_empty() || line.starts_with('#') || (!line.contains("${{") && item.starts_with("name:"))
+        !line.chars().any(Shown::breaks) && (line.is_empty() || line.starts_with('#'))
     }
 }
 
@@ -235,6 +352,9 @@ struct Pin {
 impl Pin {
     /// The pin `content` holds, a line `added` or taken away in `file`; none for a line of another kind.
     fn of(file: &str, added: bool, content: &str) -> Option<Pin> {
+        if content.chars().any(Shown::breaks) {
+            return None;
+        }
         let at = content.find("uses:")?;
         let indent = &content[..at];
         if !indent

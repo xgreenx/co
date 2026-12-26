@@ -260,14 +260,25 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             .recorded(id)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
         let (commit, subject) = (sha.to_string(), push.to_string());
-        let names = [&decision.words, &decision.settles]
-            .iter()
-            .any(|text| text.contains(&commit) || text.contains(&subject));
-        if !names {
+        let texts = [&decision.words, &decision.settles];
+        // A push is named whole: `fix` is not named by `fix-2`.
+        let whole = |text: &str| {
+            text.match_indices(&subject).any(|(at, _)| {
+                let after = text[at + subject.len()..].chars().next();
+                !after.is_some_and(|next| next.is_alphanumeric() || "-_./".contains(next))
+            })
+        };
+        let names_commit = texts.iter().any(|text| text.contains(&commit));
+        if !names_commit && !texts.iter().any(|text| whole(text)) {
             return Err(refused(format!("it names neither {sha} nor {push}")).into());
         }
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
-            Hold::Holds | Hold::Over(Over::Used) => {}
+            Hold::Holds => {}
+            // Once used, it lets through the commit it names alone, never the next one on its branch.
+            Hold::Over(Over::Used) if names_commit => {}
+            Hold::Over(Over::Used) => {
+                return Err(refused(format!("it was used, and names {push} but not {sha}")).into());
+            }
             Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
             Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
         }
