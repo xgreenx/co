@@ -184,6 +184,15 @@ pub struct Head {
     pub branch: String,
 }
 
+impl From<&Ci> for Head {
+    fn from(ci: &Ci) -> Head {
+        Head {
+            sha: ci.head.clone(),
+            branch: ci.branch.clone(),
+        }
+    }
+}
+
 /// An open pull request whose head was pushed so lately that GitHub, or the daemon, tells only of the one before.
 #[derive(Clone, Debug)]
 pub struct JustPushed {
