@@ -258,12 +258,12 @@ impl fmt::Display for FeatureRow {
 }
 
 impl Building {
-    /// That of the features of the tasks `of`, over the plans of `tasks`, a store's, each as `text` reads it by its
+    /// That of the features of the tasks `of`, over the plans of `tasks`, a store's, each as `plan` reads it by its
     /// task's id. A row left open in a closed task builds nothing.
     pub fn of(
         of: &BTreeSet<&str>,
         tasks: &[Arc<Task>],
-        text: impl Fn(&str) -> Result<String, StoreError>,
+        plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
     ) -> Result<Building, StoreError> {
         let mut building = Building::default();
         if of.is_empty() {
@@ -279,12 +279,12 @@ impl Building {
             if own {
                 building.said.insert(task.id.clone(), Building::said(task));
             }
-            let text = text(&task.id)?;
-            if !own && !of.iter().any(|id| text.contains(&format!("{id}/"))) {
+            let plan = plan(&task.id)?;
+            if !own && !of.iter().any(|id| plan.text().contains(&format!("{id}/"))) {
                 continue;
             }
-            for row in Plan::from(text.as_str()).rows() {
-                let built = match RowState::ended(&row) {
+            for row in plan.every() {
+                let built = match RowState::ended(row) {
                     Some(RowState::Done) => Built::Done(ended.get(row.id()).copied()),
                     None if task.open() => Built::Open,
                     Some(_) | None => continue,

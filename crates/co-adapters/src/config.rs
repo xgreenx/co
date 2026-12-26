@@ -29,9 +29,6 @@ pub struct HarnessToml {
 pub struct MemberRow {
     /// The member's work folder, under the home.
     pub work: PathBuf,
-    /// Whether its launcher runs a postgres for it.
-    #[serde(default)]
-    pub postgres: bool,
     /// What holds for this member alone: its card ends with it.
     #[serde(default)]
     note: Option<String>,

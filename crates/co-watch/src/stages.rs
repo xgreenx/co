@@ -23,7 +23,7 @@ use co_store::raised::TellsQuestions as _;
 use co_store::roster::Roster;
 use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use co_store::{Lacks, Next, Requested, Row, RowRequest, Served, Stood, Waits};
 use jiff::Timestamp;
 
@@ -277,7 +277,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             .collect();
         let questions = self.room.of(&ids)?;
         let unread = |error: StoreError| Refusal::new(format!("stages.read: {error}"));
-        let waits = Waits::of(&tasks, |id| self.store.text(id, TaskFile::Plan), &questions);
+        let waits = Waits::of(&tasks, |id| self.store.plan(id), &questions);
         let waits = waits.map_err(unread)?;
 
         let mut rows = Vec::new();

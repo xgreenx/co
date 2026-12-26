@@ -71,6 +71,8 @@ impl fmt::Display for Led {
 /// Where a question stands in the line, the first asked first; the file's order decides between equals.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Turn {
+    /// Each review is asked it.
+    Always,
     /// One of the role's first, in the first review of the row by the role.
     First,
     /// It led to a finding on this pull request at another head, and was not asked there since.
@@ -81,6 +83,8 @@ enum Turn {
     Unasked,
     /// Asked, last in the line of this number.
     Asked(usize),
+    /// It does not fit the change: last in the line of this number, or never asked.
+    Unfit(Option<usize>),
 }
 
 impl<'r> Past<'r> {
@@ -126,11 +130,17 @@ impl<'r> Past<'r> {
         let mut fitting = 0;
         let mut turns: Vec<(Turn, &RoleQuestion<'q>)> = Vec::new();
         for question in &of_role.all {
-            fitting += usize::from(question.fits);
-            let turn = if led.contains_key(question.name) {
+            let always = question.fits && question.each_review;
+            fitting += usize::from(question.fits && !always);
+            let turn = if always {
+                Turn::Always
+            } else if led.contains_key(question.name) {
                 Turn::Led
             } else if !question.fits {
-                continue;
+                if !of_role.filled {
+                    continue;
+                }
+                Turn::Unfit(asked.get(question.name).copied())
             } else if fitting <= first {
                 Turn::First
             } else if let Some(line) = asked.get(question.name) {

@@ -107,8 +107,8 @@ pub enum GitHubError {
         /// The path.
         path: String,
     },
-    /// A compare that gives no patch for a file that is not only renamed: binary, too large or a mode change.
-    #[error("GitHub's compare gives no patch for {files}")]
+    /// A compare that gives no patch for a file that is not only renamed: binary, a mode change, or too large for GitHub.
+    #[error("the compare gives no patch for {files}")]
     NoPatch {
         /// Up to five of the files, comma separated.
         files: String,

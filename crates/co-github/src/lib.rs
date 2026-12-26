@@ -24,8 +24,9 @@ pub use act::{
     WorkflowFile,
 };
 pub use carry::{
-    Carried, Carries, Carry, CarryAnswer, CarryAsk, CarryError, CarryQuestion, CarryRoute, KeptCarry, Known, Lent,
-    Lines, Measured, News, NoCarry, Recorder, SecondLook, Step, Untold,
+    AsksDaemon, Between, Carried, Carries, Carry, CarryAnswer, CarryAsk, CarryError, CarryQuestion, CarryRoute,
+    CompareRoute, Copies, KeptCarry, Known, Lent, Lines, Measured, News, NoCarry, Recorder, SecondLook, Step,
+    TellsCompares, ToldCompare, Untold,
 };
 pub use co_core::Conclusion;
 pub use github::actions::{

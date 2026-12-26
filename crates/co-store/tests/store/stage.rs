@@ -102,8 +102,8 @@ fn the_request_furthest_behind_says_the_stage() {
     }
 }
 
-/// The next step of a waiting row names its cause, and says where `co` cannot tell its end. Break: take each cause for one
-/// that it follows, or none.
+/// The next step of a waiting row names its cause, and who ends it where `co` does not see its end. Breaks: take each cause
+/// for one that it follows, or none; or call a dropped row one that the plan never had.
 #[test]
 fn a_wait_says_whether_co_follows_its_cause() {
     let needed = |name: &str, stands: Stands| Needed {
@@ -115,7 +115,11 @@ fn a_wait_says_whether_co_follows_its_cause() {
         (Wait::For(vec![door()]), "waits for `Door`"),
         (
             Wait::For(vec![door(), needed("Sign", Stands::Unknown)]),
-            "waits for `Door`, `Sign` (no such row); co cannot follow that",
+            "waits for `Door`, `Sign` (no such row); the plan names a row it doesn't have, which its team lead mends",
+        ),
+        (
+            Wait::For(vec![needed("Door", Stands::Dropped)]),
+            "waits for `Door` (dropped); that never comes now, so its team lead changes the plan",
         ),
         (
             Wait::State("held (until run 128)".to_owned()),
@@ -146,9 +150,12 @@ fn a_row_that_stands_still_says_why() {
     let waits = Next::of(&wait, &merged, None);
     assert_eq!(
         (waits.stage(), waits.to_string().as_str()),
-        (Stage::Waiting, "is held: the key; co cannot follow that")
+        (
+            Stage::Waiting,
+            "is held: the key; co does not see that happen, so the row's owner tells it when it has"
+        )
     );
-    let next = "the owner lifts the stop; it stood at: waiting: is held: the key; co cannot follow that";
+    let next = "the owner lifts the stop; it stood at: waiting: is held: the key; co does not see that happen, so the row's owner tells it when it has";
     let stopped = waits.stopped();
     assert_eq!((stopped.stage(), stopped.to_string().as_str()), (Stage::Stopped, next));
     assert_eq!(stopped.clone().stopped(), stopped);
@@ -163,7 +170,10 @@ fn a_row_that_stands_still_says_why() {
     let held = Next::of(&RowState::Held("held for the key".to_owned()), &draft, None);
     assert_eq!(
         (held.stage(), held.to_string().as_str()),
-        (Stage::Waiting, "is held for the key; co cannot follow that")
+        (
+            Stage::Waiting,
+            "is held for the key; co does not see that happen, so the row's owner tells it when it has"
+        )
     );
 }
 
