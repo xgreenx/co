@@ -2,6 +2,7 @@
 
 Runs once, as root, where a disk named `order` hangs on the machine; then the machine goes off.
 """
+import contextlib
 import json
 import os
 import pwd
@@ -59,11 +60,30 @@ def bring_in():
     for entry in must(["git", "ls-files", "-s", "-z"], stdin=subprocess.DEVNULL).split(b"\0"):
         kind, _, name = entry.partition(b"\t")
         if name and not kind.startswith(SUBMODULE.encode()) and not os.path.lexists(os.fsencode(NEW) + b"/" + name):
-            os.unlink(os.fsencode(CHECKOUT) + b"/" + name)
+            gone = os.fsencode(CHECKOUT) + b"/" + name
+            os.unlink(gone)
+            # A folder left empty goes too, as git has it: a test may make it itself. This ends at the first that holds more.
+            with contextlib.suppress(OSError):
+                os.removedirs(os.path.dirname(gone))
     must(["rsync", "-rlpc", f"{NEW}/", f"{CHECKOUT}/"], stdin=subprocess.DEVNULL)
     must(["git", "add", "-A"], stdin=subprocess.DEVNULL)
     must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
     shutil.rmtree(NEW)
+
+
+def apply(disk: int, length: int):
+    """The checkout, which holds the image's main, takes the job's difference against it, committed. A file it leaves
+    alone keeps its time, so cargo builds nothing anew for it."""
+    os.lseek(disk, PAGE, os.SEEK_SET)
+    git = start(["git", "apply", "--index", "--whitespace=nowarn", "-"], stdin=subprocess.PIPE)
+    with git.stdin:
+        while length:
+            piece = os.read(disk, min(length, 1 << 20))
+            git.stdin.write(piece)
+            length -= len(piece)
+    if git.wait():
+        raise RuntimeError("the difference does not apply to the main of the build server's image")
+    must(["git", "commit", "-q", "--allow-empty", "--no-verify", "-m", "job"], stdin=subprocess.DEVNULL)
 
 
 def shell_code(code: int) -> int:
@@ -125,8 +145,11 @@ def main():
         code = 0
         # A machine that only tries its image gets no files.
         if order["files"]:
-            unpack(disk, order["files"])
-            bring_in()
+            if order.get("kind") == "diff":
+                apply(disk, order["files"])
+            else:
+                unpack(disk, order["files"])
+                bring_in()
             code = make_own(order["command"], port)
         code = code or work(order["command"], port)
         # Such an end says nothing of the code, so the job has none.

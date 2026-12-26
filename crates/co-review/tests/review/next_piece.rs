@@ -427,7 +427,7 @@ fn a_member_with_all_its_points_in_work_hears_of_no_free_row() -> Outcome {
     };
     let [a, b, c, d, e, f] = ["A", "B", "C", "D", "E", "F"].map(|id| Some(id.to_owned()));
     assert_eq!(named()?, [a, b, c, d, e, None]);
-    own("held (until 2099-01-01)")?;
+    own("held (until run 128)")?;
     assert_eq!(desk.piece("dev-row", Ended)?, f);
     Ok(())
 }

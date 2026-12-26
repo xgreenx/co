@@ -76,7 +76,7 @@ impl RowsNow {
                 .inspect_err(|error| tracing::warn!(%task, %error, "co-page: a task's plan is not read"))
                 .unwrap_or_default())
         };
-        Ok(RowsNow(Waits::of(tasks, text, store.now(), told)?))
+        Ok(RowsNow(Waits::of(tasks, text, told)?))
     }
 
     /// How far `row` of `task` is. Nobody works on a row that a closed task left without an end.

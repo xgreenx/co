@@ -7,7 +7,6 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::company::{OWNER, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{CompanyRoles, MANAGER, PassedOver, Refusal, Repo, RoleNames, StaffLimits, TEAM_LEAD, TaskId, Work};
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
@@ -16,7 +15,6 @@ use co_store::steps::{RowList, RowStep};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
-use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
@@ -457,33 +455,8 @@ impl Planned {
             .collect()
     }
 
-    /// What becomes of each day a row the write added or changed is due on, `today` the day of the write: the watcher
-    /// tells a row as its day starts, so today and an earlier day tell nobody, as does a day it cannot read.
-    pub fn dated(&self, today: Date) -> Vec<String> {
-        if self.file != HandFile::Plan {
-            return Vec::new();
-        }
-        let added = self.added();
-        let mut said = Vec::new();
-        for row in Plan::from(self.after.as_str()).rows() {
-            if !added.contains(&row.line) {
-                continue;
-            }
-            let id = row.id();
-            said.extend(row.due().into_iter().map(|day| match day > today {
-                true => format!("{id} rings on {day}"),
-                false => format!("{id} never rings on {day}: the day is not after today"),
-            }));
-            let undated = row.undated().into_iter();
-            said.extend(
-                undated.map(|day| format!("{id} never rings on {day}: write the day whole, as `due 2026-12-24`")),
-            );
-        }
-        said
-    }
-
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `dropped`, a hold whose words name nothing that `co` can see end, a free row that names none of the task's repositories, a member of `roster` it newly
+    /// than `dropped`, a free row that names none of the task's repositories, a member of `roster` it newly
     /// gives as an owner who is not on `task`, whom no brief reaches, and a name it gives to a further row, whose free
     /// rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
@@ -513,26 +486,6 @@ impl Planned {
                 said.push(format!(
                     "{id} stays open: write its state as `dropped` alone, and the rest into its text"
                 ));
-            }
-            let endless = restated && !row.half_closed() && row.held_for().is_empty();
-            if let Some(hold) = row.on_hold().filter(|_| endless) {
-                let mut words = hold.split(|c: char| !c.is_alphanumeric());
-                let owner = |word: &str| {
-                    [OWNER_WORD, &*OWNER_NAME_WORD]
-                        .iter()
-                        .any(|one| word.eq_ignore_ascii_case(one))
-                };
-                said.push(match words.any(owner) {
-                    true => format!(
-                        "{id} is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask \
-                         {}`, and write `held (until Q-0001)` with its number",
-                        task.id
-                    ),
-                    false => format!(
-                        "{id} is held for nothing that `co` can see end, so nobody hears when it may go on: name the \
-                         request, release, run, day or question, as in `held (until 2026-12-24)`"
-                    ),
-                });
             }
             let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
             if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {

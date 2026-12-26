@@ -521,7 +521,10 @@ impl AddArgs {
 impl ListArgs {
     fn run(&self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let now: At = SystemClock.now().into();
-        let mut seen = queue.runs.all()?;
+        let mut seen = match self.all {
+            true => queue.runs.all(),
+            false => queue.runs.unsettled(),
+        }?;
         let parts = Parts::of(&seen);
         seen.retain(|seen| self.all || seen.state.open());
         let away = seen.iter().filter(|seen| seen.state.open()).map(|seen| &seen.entry);

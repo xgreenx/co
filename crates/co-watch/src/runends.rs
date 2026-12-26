@@ -1,8 +1,9 @@
 //! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps the
 //! short ones waiting for long, and how each run of its own ended, with how many tests ran and what failed, so nobody
 //! watches the queue or opens a log to learn that. What one pass finds
-//! for a member is one message. It wakes the member, but for passed runs while another run of its own is not over: that
-//! one's end wakes it.
+//! for a member is one message. A passed run is told with the last end of its member's runs in the same clone, or with
+//! the first that did not pass. A message wakes the member, but for passed runs while another run of its own is not over:
+//! that one's end wakes it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -46,7 +47,7 @@ pub struct RunEndsTold {
     /// The highest number the last pass saw; none before the first, which tells of no run that is over.
     #[serde(default)]
     pub last: Option<u64>,
-    /// The runs that were not over then.
+    /// The runs that were not over then, and the passed ones whose owner has still to hear of them.
     #[serde(default)]
     pub open: BTreeSet<u64>,
     /// Those of them that are holds whose owner heard that their turn came.
@@ -100,6 +101,11 @@ impl RunEnds {
     /// Whether the output may hold what is private: the run has a reason to go ahead or to stay here.
     fn private(entry: &Entry) -> bool {
         entry.what.front.is_some() || entry.what.mac.is_some()
+    }
+
+    /// Whose run it is, and in which clone: a member goes on there once the last of them ended.
+    fn place(seen: &Seen) -> (&String, &PathBuf) {
+        (&seen.entry.what.owner, &seen.entry.what.clone)
     }
 
     /// What failed in a run: its tests, else the compiler's first error. A run that has a reason to go ahead or to stay
@@ -233,7 +239,14 @@ impl Duty for RunEnds {
             .collect();
         // A hold of the queue ends when its owner says so: nobody waits for its end.
         let awaited = open.iter().filter(|seen| !seen.entry.what.command.is_empty());
-        let awaiting: BTreeSet<&String> = awaited.map(|seen| &seen.entry.what.owner).collect();
+        let awaited: BTreeSet<_> = awaited.map(RunEnds::place).collect();
+        let awaiting: BTreeSet<&String> = awaited.iter().map(|(owner, _)| *owner).collect();
+        let passed = |seen: &Seen| matches!(seen.state, State::Ended(End::Passed));
+        let stopped: BTreeSet<_> = ended.iter().filter(|seen| !passed(seen)).map(RunEnds::place).collect();
+        let (later, ended): (Vec<&Seen>, Vec<&Seen>) = ended.iter().partition(|seen| {
+            let place = RunEnds::place(seen);
+            passed(seen) && awaited.contains(&place) && !stopped.contains(&place)
+        });
         let long: BTreeMap<u64, (&Entry, i64)> = open
             .iter()
             .filter_map(|seen| Some((seen.entry.id, (&seen.entry, RunEnds::long(seen, now)?))))
@@ -252,8 +265,7 @@ impl Duty for RunEnds {
             });
             let over = ended.iter().filter_map(|seen| {
                 let owner = &seen.entry.what.owner;
-                let passed = matches!(seen.state, State::Ended(End::Passed));
-                let wake = match passed && awaiting.contains(owner) {
+                let wake = match passed(seen) && awaiting.contains(owner) {
                     true => Wake::Ride,
                     false => Wake::Now,
                 };
@@ -285,7 +297,7 @@ impl Duty for RunEnds {
             .chain(told.last)
             .max()
             .or(Some(0));
-        told.open = open.iter().map(|seen| seen.entry.id).collect();
+        told.open = open.iter().chain(later).map(|seen| seen.entry.id).collect();
         Ok(tells)
     }
 }
