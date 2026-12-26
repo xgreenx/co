@@ -144,7 +144,7 @@ impl<'c> Starting<'c> {
     /// Who of the standing members is present.
     fn present(&self) -> Result<Present, Refusal> {
         let Common { daemon, room, .. } = self.common;
-        Ok(Present(daemon.standings(room, daemon.limits()?)))
+        Ok(Present(daemon.standings(room, daemon.limits())))
     }
 
     /// This machine's queue of builds and tests.

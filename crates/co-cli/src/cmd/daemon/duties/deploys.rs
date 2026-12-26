@@ -24,7 +24,7 @@ impl Starting<'_> {
                 staffed: StoreStaffed::of(&daemon.home, Arc::clone(staff), Arc::clone(daemon.store.reading())),
                 staff: Arc::clone(staff),
                 store: daemon.store.clone(),
-                routing: daemon.config.routing.clone(),
+                routing: daemon.settings.now().config.routing.clone(),
                 heard: runs_heard.clone(),
                 underway: underway.clone(),
                 tried: Vec::new(),

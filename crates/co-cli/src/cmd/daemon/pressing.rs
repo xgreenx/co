@@ -304,7 +304,7 @@ impl Daemon {
     pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
-            config: self.config.clone(),
+            config: self.settings.now().config.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: self.known.clone(),
@@ -328,7 +328,8 @@ impl Daemon {
     ) -> Result<SelfMerging<Gh, LiveLines, CompanyDoers>, ActsError> {
         let github = self.github();
         let folder = self.home.state_dir(&self.id);
-        let approvals = &self.config.approvals;
+        let set = self.settings.now();
+        let approvals = &set.config.approvals;
         Ok(SelfMerging {
             staff: Arc::clone(staff),
             sending,
@@ -351,7 +352,8 @@ impl Daemon {
             return Ok(None);
         }
         let folder = self.home.state_dir(&self.id);
-        let approvals = &self.config.approvals;
+        let set = self.settings.now();
+        let approvals = &set.config.approvals;
         let acting = CompanyDoers::installed(&self.github(), &self.build, approvals, &self.home, &folder)?;
         Ok(Some(LeftApprovalsDuty {
             acting,
@@ -367,7 +369,8 @@ impl Daemon {
         github: &Arc<Gh>,
         staff: &Arc<dyn Staff>,
     ) -> Result<Pressing, ActsError> {
-        let approvals = &self.config.approvals;
+        let set = self.settings.now();
+        let approvals = &set.config.approvals;
         let folder = self.home.state_dir(&self.id);
         let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
         Ok(Pressing {
@@ -383,7 +386,7 @@ impl Daemon {
             }),
             asked: Asked::default(),
             acting: Arc::new(doers),
-            secrets: Arc::new(self.config.approvals.clone()),
+            secrets: Arc::new(self.settings.now().config.approvals.clone()),
             busy: Busy::default(),
             waiting: Waiting::open(folder.join(Waiting::FILE)),
         })

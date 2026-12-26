@@ -32,7 +32,7 @@ impl Common<'_> {
         let Daemon { home, store, id, .. } = self.daemon;
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
-            routing: self.daemon.config.routing.clone(),
+            routing: self.daemon.settings.now().config.routing.clone(),
             build: self.daemon.build.clone(),
             skills: home.claude_skills(),
             staff: self.staff.clone(),

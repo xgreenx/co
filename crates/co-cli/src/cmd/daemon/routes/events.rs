@@ -84,7 +84,7 @@ impl Common<'_> {
             store: Arc::clone(store.reading()),
             standings: self.standings.clone(),
             github: self.github.clone(),
-            config: self.daemon.config.clone(),
+            config: self.daemon.settings.now().config.clone(),
             build: self.daemon.build.clone(),
             limits: self.limits.clone(),
             room: self.room.clone(),
@@ -98,7 +98,7 @@ impl Common<'_> {
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
         let pages = Arc::new(KeptPages {
-            config: self.daemon.config.clone(),
+            config: self.daemon.settings.now().config.clone(),
             build: self.daemon.build.clone(),
             store: Arc::clone(store.reading()),
             room: self.room.clone(),
@@ -169,7 +169,7 @@ impl Common<'_> {
         let clock = self.clock.clone();
         let looks = RequestSources {
             store: Arc::clone(self.daemon.store.reading()),
-            merge: self.daemon.config.approvals.merge.clone(),
+            merge: self.daemon.settings.now().config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
             checks: Box::new(move |prs| checks.read(prs, clock.now())),
@@ -209,7 +209,7 @@ impl Common<'_> {
             staff: self.staff.clone(),
             alone: Arc::new(MainSettings {
                 main: self.daemon.main.clone(),
-                config: self.daemon.config.clone(),
+                config: self.daemon.settings.now().config.clone(),
             }),
             screens: self.screens.clone(),
             clock: self.clock.clone(),

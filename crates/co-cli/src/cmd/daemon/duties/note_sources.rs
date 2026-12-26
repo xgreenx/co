@@ -11,7 +11,7 @@ impl Starting<'_> {
         self.start(NoteSources {
             store: daemon.store.clone(),
             github: daemon.github(),
-            approvals: daemon.config.approvals.clone(),
+            approvals: daemon.settings.now().config.approvals.clone(),
         })
     }
 }

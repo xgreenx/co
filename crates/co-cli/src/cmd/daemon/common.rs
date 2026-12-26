@@ -133,7 +133,7 @@ impl<'d> Common<'d> {
             daemon.home.state_dir(&daemon.id).join(Deliveries::FILE),
             daemon.home.claude_projects(),
         );
-        let limits = Arc::new(daemon.limits()?);
+        let limits = Arc::new(daemon.limits());
         let folder = daemon.home.words_dir(&daemon.id);
         let seen = Seen::open(&folder, Arc::clone(&room), clock.clone());
         let words = Words::open(
@@ -144,7 +144,7 @@ impl<'d> Common<'d> {
                 limits: Arc::clone(&limits),
                 build: daemon.build.clone(),
             }),
-            daemon.config.approvals.clone(),
+            daemon.settings.now().config.approvals.clone(),
             clock.clone(),
         );
         let versions = Versions::of(
@@ -215,13 +215,13 @@ impl<'d> Common<'d> {
     pub fn questioning(&self) -> Questioning {
         let decides = LedgerDecides {
             store: Arc::clone(&self.daemon.store),
-            config: self.daemon.config.clone(),
+            config: self.daemon.settings.now().config.clone(),
             build: self.daemon.build.clone(),
         };
         Questioning {
             sending: self.sending(),
             store: Arc::clone(self.daemon.store.reading()),
-            routing: self.daemon.config.routing.clone(),
+            routing: self.daemon.settings.now().config.routing.clone(),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides), Arc::clone(&self.words))),
         }
@@ -232,12 +232,12 @@ impl<'d> Common<'d> {
         Sending {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            secrets: Arc::new(self.daemon.config.approvals.clone()),
+            secrets: Arc::new(self.daemon.settings.now().config.approvals.clone()),
             settlements: Arc::new(GitHubSettlements(self.github.clone())),
             hearing: self.hearing.clone(),
             clock: self.clock.clone(),
             limits: self.limits.clone(),
-            roles: Arc::new(self.daemon.config.roles.clone()),
+            roles: Arc::new(self.daemon.settings.now().config.roles.clone()),
         }
     }
 }

@@ -16,7 +16,7 @@ impl Starting<'_> {
             counted,
         } = daemon.parts.budget.clone()
         {
-            let limits = daemon.limits()?;
+            let limits = daemon.limits();
             let spending = TallySpending {
                 tally: tally.clone(),
                 standings: daemon.standings(room, limits.clone()),

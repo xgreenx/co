@@ -14,7 +14,7 @@ impl Starting<'_> {
             store: daemon.store.clone(),
             github: daemon.github(),
             room: Arc::clone(room),
-            routing: daemon.config.routing.clone(),
+            routing: daemon.settings.now().config.routing.clone(),
         })
     }
 }

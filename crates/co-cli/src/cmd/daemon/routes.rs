@@ -90,7 +90,7 @@ impl Common<'_> {
                 turn: Mutex::default(),
             },
             questions: self.questioning(),
-            routing: self.daemon.config.routing.clone(),
+            routing: self.daemon.settings.now().config.routing.clone(),
             clock: self.clock.clone(),
             wakes,
         }

@@ -18,14 +18,14 @@ impl Starting<'_> {
             board,
             ..
         } = self.common;
-        if daemon.config.routing.reviewers_called.is_some() {
+        if daemon.settings.now().config.routing.reviewers_called.is_some() {
             let calls = Calls {
                 staff: Arc::clone(staff),
                 store: Arc::clone(daemon.store.reading()),
                 sends: self.duties.sends.clone(),
                 github: daemon.github(),
                 carry: Arc::clone(&daemon.carry),
-                config: daemon.config.clone(),
+                config: daemon.settings.now().config.clone(),
                 attendance: self.present()?,
                 news: calls.clone(),
                 board: board.clone(),
