@@ -11,7 +11,7 @@ use co_core::{
     At, Build, Clock, DecisionId, MemberName, Presence, PullRequestRef, Refusal, Repo, StaffRoute, StaffRow, TaskId,
     Told, WordId,
 };
-use co_ledger::decisions::{Decision, Ledger, Saying};
+use co_ledger::decisions::{Decision, Ledger, RowName, Saying};
 use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
@@ -50,6 +50,9 @@ impl Route for TalkRoute {
 pub struct Ask {
     /// The task; the general talk, of no task, without one.
     pub task: Option<TaskId>,
+    /// The row of the task's plan whose comments and answers alone are asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub row: Option<RowName>,
     /// The entry below which the answer starts; the newest without one.
     pub before: Option<Place>,
 }
@@ -94,6 +97,9 @@ pub enum What {
         files: Vec<Attached>,
         /// The task it stands in; none for one of no task.
         task: Option<TaskId>,
+        /// The row of the task's plan that it is about.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// Who got it as a message; empty until it goes out.
         readers: Vec<WordReader>,
         /// How far it is; none once it is answered, and for one that asks nobody.
@@ -244,7 +250,10 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
     /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, before }: Ask) -> Result<Talk, Refusal> {
+    fn serve(&self, Ask { task, row, before }: Ask) -> Result<Talk, Refusal> {
+        if task.is_none() && row.is_some() {
+            return Err(Refusal::new("a row is asked for with its task"));
+        }
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {
@@ -279,6 +288,9 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
         if let Some(Logged { merges, notes, .. }) = known {
             all.extend(notes);
             all.extend(Piece::by_day(reader.shown_merges(merges, repos)));
+        }
+        if let Some(row) = &row {
+            all.retain(|_, piece| piece.row() == Some(row));
         }
 
         let list = self.at_work.serve(()).map_err(Refusal::of)?;
@@ -363,6 +375,7 @@ impl<S> TaskTalk<S> {
                     text,
                     files: said.files.clone(),
                     task: judge.task.cloned(),
+                    row: said.word.as_ref().and_then(Word::at_row).cloned(),
                     readers,
                     stands,
                     settled,
@@ -389,7 +402,6 @@ impl<S> TaskTalk<S> {
 
     /// Who got `word` and how far each of them is, and how far the word itself.
     fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<(Vec<WordReader>, Option<Stands>), Refusal> {
-        let now = self.clock.now().into();
         // The lines are found under the mailroom's lock and read off the disk without it.
         let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
@@ -409,7 +421,7 @@ impl<S> TaskTalk<S> {
                         member: judge.reader.member(to),
                         asked: !message.notice,
                         read: !inbox.waits(message.id),
-                        until: inbox.parked(message.id, now).and_then(|until| judge.until(until)),
+                        until: inbox.parked(message.id).and_then(|until| judge.until(until)),
                     };
                     if reader.asked {
                         let stand = judge.stands(&reader, to, message.at, inbox.read_at(message.id));
@@ -554,7 +566,7 @@ impl Judge<'_> {
         match until {
             Until::Answer(_) => self.reader.line("an answer", &[]),
             Until::Settled(pr) => self.reader.line(&pr.to_string(), &[]),
-            Until::Time(at) => self.reader.line(&at.to_string(), &[]),
+            Until::Past(time) => self.reader.line(time, &[]),
             Until::Need(need) => self.reader.line(&need.text, &[]),
         }
     }

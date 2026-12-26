@@ -78,8 +78,8 @@ impl<'l> Unlabelled<'l> {
 }
 
 impl Simple {
-    /// The end of the word by which it starts a container, when nothing in it says how long the container stays.
-    fn unlabelled(&self, labels: &Labels) -> Option<usize> {
+    /// Each word it gives `named`, with where the word ends in the line; none when it runs another program.
+    pub(crate) fn given_to(&self, named: &str) -> Option<impl Iterator<Item = (&String, &usize)>> {
         let assigns = |word: &str| {
             let name = word.split_once('=').map_or("", |(name, _)| name);
             !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -88,9 +88,12 @@ impl Simple {
         // `timeout` has its options and how long it waits before the program.
         let leads = |word: &str| BEFORE.contains(&word) || word.starts_with(|c: char| c == '-' || c.is_ascii_digit());
         let (program, _) = words.find(|(word, _)| !assigns(word) && !leads(word))?;
-        if Path::new(program).file_name()? != "docker" {
-            return None;
-        }
+        (Path::new(program).file_name()? == named).then_some(words)
+    }
+
+    /// The end of the word by which it starts a container, when nothing in it says how long the container stays.
+    fn unlabelled(&self, labels: &Labels) -> Option<usize> {
+        let mut words = self.given_to("docker")?;
         let end = loop {
             let (word, end) = words.next()?;
             match word.as_str() {

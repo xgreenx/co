@@ -12,6 +12,7 @@ use std::error::Error;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Stdio};
 use std::sync::LazyLock;
@@ -770,6 +771,25 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     );
 }
 
+/// Break: leave the limit of open files as the daemon finds it.
+#[test]
+fn a_daemon_started_with_few_open_files_allowed_raises_its_limit() {
+    let lab = Lab::open();
+    let _serving = Serving::spawn(
+        Command::new("/bin/sh")
+            .args(["-c", "ulimit -S -n 64 && exec \"$0\" --exact \"$1\" --nocapture"])
+            .arg(env::current_exe().unwrap_or_else(|e| panic!("{e}")))
+            .arg(RESTART)
+            .env(SERVE_HOME, lab.home.path())
+            .env(SERVE_TASKS, lab.store.root()),
+    );
+    let held: Vec<UnixStream> = (0..100)
+        .map(|_| UnixStream::connect(&lab.socket).unwrap_or_else(|e| panic!("{e}")))
+        .collect();
+    assert_eq!(lab.send("beside a hundred connections").to.len(), 1);
+    drop(held);
+}
+
 /// A daemon ended by SIGTERM, as launchd ends it to restart it, saves its transcript reads before it exits, for the next
 /// daemon to read back. Break: the signal's default ends the process at once and leaves no file.
 #[test]
@@ -1283,21 +1303,20 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
     let handed = ask("handed");
     read(&handed);
     held_by(&handed);
-    co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
+    let with_boss = co("local_peer", &["msg", "hand", &handed, "boss", "--body-file", body]).sent();
     assert_eq!(turn_end(), "");
 
     let parked = ask("parked");
     read(&parked);
     held_by(&parked);
     // A park until a pull request reads GitHub, which this daemon reaches through the real gh.
-    let moment = "2099-01-01T00:00:00+00:00";
     let park = co(
         "local_peer",
-        &["msg", "park", &parked, "--until", moment, "--reason", "waits on 12"],
+        &["msg", "park", &parked, "--until", &with_boss, "--reason", "waits on it"],
     );
     assert_eq!(
         (park.code, park.out),
-        (Some(0), format!("parked {parked} until {moment}\n"))
+        (Some(0), format!("parked {parked} until {with_boss}\n"))
     );
     assert_eq!(turn_end(), "");
     serving.crash();

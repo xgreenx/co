@@ -10,10 +10,10 @@ use co_core::{Body, Event, LastRows, StaffLimits, TaskId};
 use co_store::order::{Orders, Places};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Hold, Member, Roster};
-use co_store::store::{ReadStore, StoreError};
+use co_store::steps::Listed;
+use co_store::store::{ReadStore, StoreError, Write};
 use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
 use co_store::{Row, RowState, Wait, Waits};
-use jiff::Timestamp;
 
 use crate::allowance::InWork;
 use crate::company::{Company, CompanyError};
@@ -206,16 +206,17 @@ pub(crate) struct Board<'r> {
     /// The points that a member may hold.
     pub(crate) allowance: u8,
     hold: Option<&'r Hold>,
+    /// The rows with steps; none where a row is offered without them too.
+    listed: Option<Listed>,
 }
 
 impl<'r> Board<'r> {
-    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`, at `now`,
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and its owners among `crew`,
     /// with the questions as `told` tells them.
     pub(crate) fn of(
         crew: Crew<'r>,
         Open { mut listing, orders }: Open,
         text: impl Fn(&str) -> Result<String, StoreError>,
-        now: Timestamp,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
@@ -224,7 +225,7 @@ impl<'r> Board<'r> {
             hold,
         } = crew;
         listing.tasks.sort_by(|one, other| orders.by_task(one, other));
-        let waits = Waits::of(&listing.tasks, text, now, told)?;
+        let waits = Waits::of(&listing.tasks, text, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -244,7 +245,24 @@ impl<'r> Board<'r> {
             places,
             allowance,
             hold,
+            listed: None,
         })
+    }
+
+    /// The same, where a row that is not among `listed` is offered to nobody.
+    pub(crate) fn offering(self, listed: Option<Listed>) -> Board<'r> {
+        Board { listed, ..self }
+    }
+
+    /// Whether `row` of `task` has the steps that an offer needs.
+    pub(crate) fn listed(&self, task: &Task, row: &Row) -> bool {
+        self.listed.as_ref().is_none_or(|listed| listed.has(&task.id, row.id()))
+    }
+
+    /// Whether `row` of `task` may be offered at all: it has points, and steps where they are asked for, and the owner's
+    /// hold lets it go on.
+    fn offered(&self, task: &Task, row: &Row) -> bool {
+        row.points.is_some() && self.listed(task, row) && self.goes_on(task, row)
     }
 
     /// Whether the owner's hold lets `row` of `task` go on.
@@ -252,14 +270,14 @@ impl<'r> Board<'r> {
         self.hold.is_none_or(|hold| !hold.holds(&task.id, row.id()))
     }
 
-    /// The rows of [`FreeRow::among`] that wait for nothing, have points, fit what `member` has in work and are not under
-    /// the owner's hold, those of each task as [`Orders::by_row`] has them.
+    /// The rows of [`FreeRow::among`] that wait for nothing, may be [offered](Board::offered) and fit what `member` has in
+    /// work, those of each task as [`Orders::by_row`] has them.
     pub(crate) fn free(&self, member: &Member, limits: &StaffLimits, staff: Option<&Roster>) -> Vec<FreeRow> {
         let in_work = self.in_work(member);
         let of = |open: &OpenTask<'_>| {
             let rows = FreeRow::among(member, &open.rows, &open.task, limits, staff);
             let free = rows
-                .filter(|row| row.points.is_some() && in_work.fits(row) && self.goes_on(&open.task, row))
+                .filter(|row| in_work.fits(row) && self.offered(&open.task, row))
                 .filter(|row| self.waits.state(&open.task.id, row).ready())
                 .map(|row| FreeRow {
                     task: open.task.id.clone(),
@@ -328,14 +346,13 @@ impl<'r> Board<'r> {
         open.task.take_of(&one.row)
     }
 
-    /// The rows with points that are free for a role and wait for nothing, each with its task, but for those of a paused
-    /// task or under the owner's hold.
+    /// The rows that are free for a role, wait for nothing and may be [offered](Board::offered), each with its task, but
+    /// for those of a paused task.
     pub(crate) fn vacant(&self) -> impl Iterator<Item = (&Arc<Task>, &Row)> {
         let goes_on = self.tasks.iter().filter(|open| open.task.paused.is_none());
         let rows = goes_on.flat_map(|open| open.rows.iter().map(|row| (&open.task, row)));
         rows.filter(|(task, row)| {
-            let offered = row.points.is_some() && self.goes_on(task, row);
-            offered && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
+            self.offered(task, row) && row.free_for().is_some() && self.waits.state(&task.id, row).ready()
         })
     }
 
@@ -367,20 +384,41 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Crew::of(roster, self.config.routing.allowance)
     }
 
-    /// The open tasks as the store has them at `now`, with the owners of their rows among `roster`. A turn's end waits
+    /// The rows with steps that `store` holds, of those of `open`; none where a row is offered without them too.
+    pub(crate) fn listed(&self, store: &impl Tasks, open: &Open) -> Option<Listed> {
+        let tasks = open.tasks().iter().map(|task| &**task);
+        self.config.routing.asks_steps.then(|| Listed::of(store, tasks))
+    }
+
+    /// The open tasks as the store has them, with the owners of their rows among `roster`. A turn's end waits
     /// for it, so it reads the store's index and files and starts no git: a take checks what is committed.
-    pub(crate) fn board<'r>(&self, roster: &'r Roster, now: Timestamp) -> Result<Board<'r>, CompanyError> {
+    pub(crate) fn board<'r>(&self, roster: &'r Roster) -> Result<Board<'r>, CompanyError> {
         let store = self.store.as_ref();
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
         let plan = |id: &str| store.text(id, TaskFile::Plan);
-        Ok(Board::of(self.crew(roster), open, plan, now, &told)?)
+        let listed = self.listed(store, &open);
+        Ok(Board::of(self.crew(roster), open, plan, &told)?.offering(listed))
+    }
+
+    /// The open tasks as `write` holds them, with the owners of their rows among `roster` and the questions as `told` tells
+    /// them.
+    pub(crate) fn board_in<'r>(
+        &self,
+        write: &Write<'_>,
+        roster: &'r Roster,
+        told: &TaskQuestions,
+    ) -> Result<Board<'r>, CompanyError> {
+        let open = Open::of(write)?;
+        let listed = self.listed(write, &open);
+        let plan = |id: &str| write.text(id, TaskFile::Plan);
+        Ok(Board::of(self.crew(roster), open, plan, told)?.offering(listed))
     }
 
     /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
     /// [`Company::last_row`] counts them, and what it has in work.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeMap<String, InWork>, CompanyError> {
-        let board = self.board(roster, self.store.as_ref().now())?;
+        let board = self.board(roster)?;
         let busy = roster.members().iter().filter(|member| !board.rests(member));
         Ok(busy
             .map(|member| (member.session.clone(), board.in_work(member)))
@@ -409,13 +447,7 @@ impl Company<'_> {
         let store = self.store;
         let told = self.questions_of(&store.tasks()?.tasks)?;
         store.write(|write| {
-            let board = Board::of(
-                self.crew(&roster),
-                Open::of(write)?,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let board = self.board_in(write, &roster, &told)?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
             if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &board).rows.is_empty()) {

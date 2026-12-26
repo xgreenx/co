@@ -10,6 +10,7 @@ use co_github::{Act, Before, Seen};
 use co_store::called::called;
 use co_store::roster::Directory;
 use jiff::civil::Date;
+use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
@@ -34,6 +35,10 @@ pub struct Complete {
     pub act: Act,
     /// Whose approves count there.
     pub approved: Vec<String>,
+    /// When the last verdict on it was given; none where it has none.
+    pub judged: Option<At>,
+    /// How long after the line and that verdict it merges at the earliest.
+    pub wait: SignedDuration,
 }
 
 /// What becomes of a merge line that says it may merge by itself.
@@ -43,6 +48,8 @@ pub enum Standing {
     ByHand,
     /// Another request's merge is missing, which GitHub tells.
     Waits,
+    /// Nothing is missing but the time until then.
+    Until(Timestamp),
     /// The end of a check is missing, which GitHub tells.
     Runs,
     /// The same, and no event tells when it ends: GitHub works out whether it merges, or the owner stops all work.
@@ -97,7 +104,9 @@ impl Sending {
     /// written, where the log says by now that it may not: what was read of the line, the holds and the switch may be
     /// older than a member's word against it.
     pub fn starts_self_merge(&self, complete: &Complete, before: Before) -> Result<(), NotStarted> {
-        let Complete { line, act, approved } = complete;
+        let Complete {
+            line, act, approved, ..
+        } = complete;
         let start = SelfMergeStarted {
             line: line.id,
             at: self.clock.now().into(),
@@ -168,19 +177,16 @@ impl Sending {
             Seen::NotDone { why } | Seen::Unknown { why, .. } | Seen::Waits { why, .. } => format!(": {why}"),
             Seen::Done { by: None, .. } | Seen::Runs { .. } => String::new(),
         };
-        let (text, wake) = match end {
-            MergeEnd::Merged => (format!("{pr} merged by itself{why}"), Wake::Ride),
-            MergeEnd::Refused => (
-                format!("{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."),
-                Wake::Now,
-            ),
-            MergeEnd::Otherwise => (
-                format!(
-                    "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge \
-                     on` turns it on again."
-                ),
-                Wake::Now,
-            ),
+        let text = match end {
+            // Its author hears of it as of every merge.
+            MergeEnd::Merged => None,
+            MergeEnd::Refused => Some(format!(
+                "{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."
+            )),
+            MergeEnd::Otherwise => Some(format!(
+                "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge on` \
+                 turns it on again."
+            )),
         };
         let off = (end == MergeEnd::Otherwise).then(|| {
             Record::SelfMergeOff(SelfMergeOff {
@@ -196,12 +202,12 @@ impl Sending {
         });
         let staged = |mailroom: &Mailroom| {
             let left = off.as_ref().and_then(|_| mailroom.left_to_managers(Some(pr)));
-            let told = managers.ok().map(|to| WatcherNotice {
+            let told = managers.ok().zip(text).map(|(to, text)| WatcherNotice {
                 address: MANAGER.to_owned(),
                 to,
                 text: iter::once(text).chain(left).collect::<Vec<_>>().join("\n"),
                 at,
-                wake,
+                wake: Wake::Now,
             });
             let told = told.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
             Ok::<_, Refusal>((iter::once(ended).chain(off).chain(told).collect(), ()))

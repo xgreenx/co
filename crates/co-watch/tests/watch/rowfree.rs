@@ -30,6 +30,7 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
+use crate::places::Leaves as _;
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
 const TASK: &str = "T-0001";
@@ -255,15 +256,14 @@ impl Case {
             server: None,
             part: None,
         };
-        let place = Runs::at(self.queue.path())
-            .unwrap()
-            .add(what, AT.parse().unwrap())
-            .unwrap();
+        let runs = Runs::at(self.queue.path()).unwrap();
+        let place = runs.add(what, AT.parse().unwrap()).unwrap();
         let mut entry: Entry = place.entry().clone();
         entry.ended = Some(ended.parse().unwrap());
         entry.end = Some(End::Failed(Some(101)));
         let file = self.queue.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).unwrap()).unwrap();
+        runs.leaves(place);
     }
 
     /// The peer's question to the lead, open since [`AT`].
@@ -348,8 +348,7 @@ impl Case {
 
     /// What the peer's queue asks of it.
     fn asked(&self) -> Vec<String> {
-        let now = self.desk.duties.clock.now().into();
-        let texts = |mailroom: &Mailroom| mailroom.inbox(PEER).queue(now).map(|sent| sent.text.clone()).collect();
+        let texts = |mailroom: &Mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.text.clone()).collect();
         self.desk.room.read(texts)
     }
 
@@ -359,7 +358,7 @@ impl Case {
         let ids: Vec<MessageId> = self
             .desk
             .room
-            .read(|mailroom| mailroom.inbox(PEER).queue(at).map(|sent| sent.id).collect());
+            .read(|mailroom| mailroom.inbox(PEER).queue().map(|sent| sent.id).collect());
         let marks = ids.into_iter().map(|id| {
             Record::Taken(Marked {
                 id,
@@ -478,7 +477,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
     let waits = Case::with(
         "| Mark | dry-team-lead | | open |\n| Menu: the page | dry-peer (took; was free (developer)) | Mark | open |",
     );
-    let due = Case::with("| Menu: the page, due 2026-12-18 | dry-peer (took; was free (developer)) | | open |");
     let held = Case::with("| Menu: the page | dry-peer (took; was free (developer)) | | held (the owner's word) |");
 
     let asked = Case::new();
@@ -494,7 +492,6 @@ fn a_row_with_a_sign_of_work_or_something_to_wait_for_stays() {
         ("a request", requested),
         ("a merged request", merged),
         ("a wait", waits),
-        ("a day", due),
         ("a hold", held),
         ("a question", asked),
         ("a pause", paused),

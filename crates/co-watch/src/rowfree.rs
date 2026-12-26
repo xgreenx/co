@@ -23,7 +23,6 @@ use co_store::roster::{EndedHold, Hold, Roster, RosterError};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{OwnerCell, Row, Waits};
-use co_usage::stamp::UtcDay as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -200,7 +199,7 @@ impl<'l> Taken<'l> {
         })
     }
 
-    /// Whether something holds the row with its taker: the owner's hold, what it waits for, a day of its own, an open request,
+    /// Whether something holds the row with its taker: the owner's hold, what it waits for, an open request,
     /// merged ones that wait to be seen live, or a question of its taker that nobody has answered. A request of the taker
     /// that names no row may be for this one.
     fn held(&self) -> bool {
@@ -220,7 +219,6 @@ impl<'l> Taken<'l> {
             || request
             || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()
-            || row.due().iter().any(|day| *day >= look.now.utc_day())
             || look.questions.asked(&task.id).any(|raised| asks(&raised.stands))
     }
 
@@ -332,7 +330,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let still = Still::between(steps, now);
         let Roster { hold, ended_holds, .. } = Roster::of(&*self.store)?;
         let staff = self.attendance.rows()?;
-        let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), now, &questions)?;
+        let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
         let takers = rows.filter(|row| row.unfinished()).filter_map(|row| match row.cell() {
             Some(OwnerCell::Took { by, .. }) => Some(by),
@@ -397,7 +395,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         if taker.state == Presence::Off {
             return over("is set to off");
         }
-        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked, now);
+        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked);
         if let Some(asked) = asked.as_mut().filter(ended) {
             asked.answered = Some(now);
         }
@@ -496,10 +494,10 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     }
 
     /// Whether `asked` stands open in the queue of `taker`.
-    fn stands(&self, taker: &StaffRow, asked: &Asked, now: Timestamp) -> bool {
+    fn stands(&self, taker: &StaffRow, asked: &Asked) -> bool {
         self.sends.room.read(|mailroom| {
             let inbox = mailroom.inbox(&taker.session);
-            inbox.queue(now.into()).any(|sent| sent.text == asked.text)
+            inbox.queue().any(|sent| sent.text == asked.text)
         })
     }
 

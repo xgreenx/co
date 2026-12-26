@@ -1,4 +1,4 @@
-//! How far the owner read the talk of each task, the same on every device.
+//! How far the owner read the talk of each task and that at each row, the same on every device.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, Clock, Refusal, TaskId, Whole as _};
+use co_ledger::decisions::RowName;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::KeepsSeen;
 use co_sys::OwnFolder as _;
@@ -40,6 +41,8 @@ enum Line {
     Began(At),
     /// The newest entry of a task's talk that the owner was shown.
     Seen { task: TaskId, place: Place },
+    /// The newest entry at a row of a task's plan that the owner was shown.
+    SeenRow { task: TaskId, row: RowName, place: Place },
 }
 
 /// How far each talk is read.
@@ -47,12 +50,19 @@ enum Line {
 pub(crate) struct Upto {
     began: Place,
     marks: BTreeMap<TaskId, Place>,
+    rows: BTreeMap<(TaskId, RowName), Place>,
 }
 
 impl Upto {
     /// The place in the talk of `task` up to which it is read.
     pub(crate) fn of(&self, task: &TaskId) -> &Place {
         self.marks.get(task).unwrap_or(&self.began)
+    }
+
+    /// The place up to which what stands at `row` of `task` is read, by itself or with the whole talk.
+    pub(crate) fn at_row(&self, task: &TaskId, row: &RowName) -> &Place {
+        let alone = self.rows.get(&(task.clone(), row.clone()));
+        alone.map_or(self.of(task), |alone| alone.max(self.of(task)))
     }
 }
 
@@ -94,6 +104,7 @@ impl Log {
             upto: Upto {
                 began: Place::logged(now, Number::Line(0)),
                 marks: BTreeMap::new(),
+                rows: BTreeMap::new(),
             },
         };
         for (number, line) in (1..).zip(text[..whole].lines()) {
@@ -113,6 +124,9 @@ impl Log {
             Line::Began(at) => self.upto.began = Place::logged(at, Number::Line(0)),
             Line::Seen { task, place } => {
                 self.upto.marks.insert(task, place);
+            }
+            Line::SeenRow { task, row, place } => {
+                self.upto.rows.insert((task, row), place);
             }
         }
     }
@@ -167,19 +181,24 @@ impl Seen {
 }
 
 impl KeepsSeen for Seen {
-    /// Marks the talk of `task` as read up to `place`; one that is read as far already stays so. A place that is still to
+    /// Marks the talk of `task`, or that at its `row` alone, as read up to `place`; one that is read as far already stays so. A place that is still to
     /// come is refused, or what comes before it would never count as unread.
-    fn seen(&self, task: &TaskId, place: &str) -> Result<(), Refusal> {
+    fn seen(&self, task: &TaskId, row: Option<&RowName>, place: &str) -> Result<(), Refusal> {
         let place: Place = place.parse().map_err(Refusal::of)?;
         if place.comes_after(self.clock.now()) {
             return Err(Refusal::new("no entry of a talk stands there yet"));
         }
         let mut log = self.log()?.lock().whole();
-        if place <= *log.upto.of(task) {
+        let read = row.map_or(log.upto.of(task), |row| log.upto.at_row(task, row));
+        if place <= *read {
             return Ok(());
         }
         let task = task.clone();
-        log.add(Line::Seen { task, place }).map_err(Refusal::of)?;
+        let line = match row.cloned() {
+            Some(row) => Line::SeenRow { task, row, place },
+            None => Line::Seen { task, place },
+        };
+        log.add(line).map_err(Refusal::of)?;
         drop(log);
         self.room.moved(Part::Answers);
         Ok(())

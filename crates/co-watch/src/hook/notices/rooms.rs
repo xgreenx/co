@@ -152,9 +152,8 @@ impl Settles for RoomNotices {
     }
 
     fn asked(&self, member: &str, pr: &PullRequestRef) -> bool {
-        let now: At = self.clock.now().into();
         self.room.read(|mailroom| {
-            let mut asks = mailroom.inbox(member).queue(now);
+            let mut asks = mailroom.inbox(member).queue();
             asks.any(|ask| mailroom.review_ask(ask).is_some_and(|ask| ask.pr == *pr))
         })
     }

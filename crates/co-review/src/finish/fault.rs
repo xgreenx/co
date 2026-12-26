@@ -1,14 +1,16 @@
 //! What the end of a row puts on the list of gripes: the faults its owner names, and the time its runs waited.
 
+use std::sync::Arc;
+
 use co_core::{At, MetEnd, MetSaid, Refusal};
 use co_ledger::gripes::{End, GripeError, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
 use co_ledger::notes::Notes;
 use co_store::order::Subtask;
 use co_store::roster::Directory;
 use co_store::store::Write;
+use co_store::task::Task;
 use jiff::SignedDuration;
 
-use super::Ending;
 use super::met::{Asked, Saying};
 use crate::company::{Company, CompanyError};
 
@@ -25,21 +27,32 @@ fn minutes(time: SignedDuration) -> Option<Minutes> {
     (whole > 0).then_some(Minutes(whole))
 }
 
+/// Who says what of the things that went wrong in its work.
+pub(crate) struct Speaker<'a> {
+    /// The member's name.
+    pub(crate) by: &'a str,
+    /// The row it worked on; none for a review.
+    pub(crate) row: Option<Subtask>,
+    /// The tasks of the store.
+    pub(crate) tasks: &'a [Arc<Task>],
+    /// What waits for its answers, as a sentence.
+    pub(crate) waits: &'a str,
+}
+
 impl Company<'_> {
-    /// What `by`, who ends the row of `ending`, said of each that was `asked`, as the end records it. A note is one it
+    /// What `speaker` said of each that was `asked`, as the task's log records it. A note is one it
     /// wrote, and a fault goes on the list of gripes by `write`. Refused with the gripes near a fault, while it has not
     /// said whether one of them is meant.
     pub(crate) fn said(
         &self,
         write: &mut Write<'_>,
-        ending: &Ending<'_>,
-        by: &str,
+        speaker: &Speaker<'_>,
         asked: Asked,
     ) -> Result<Vec<MetEnd>, CompanyError> {
         let directory = Directory::load(self.store)?;
         let closed = self.build.closed_tasks()?;
         let shows = |id: &str| {
-            let mut tasks = ending.tasks.iter();
+            let mut tasks = speaker.tasks.iter();
             closed.named(id).is_none()
                 || tasks
                     .find(|task| task.id == id)
@@ -80,11 +93,8 @@ impl Company<'_> {
             };
             let naming = Naming {
                 at: At::from(write.now()),
-                by: by.to_owned(),
-                row: Some(Subtask {
-                    task: ending.task.id.parse().map_err(Refusal::from)?,
-                    row: ending.row.id().to_owned(),
-                }),
+                by: speaker.by.to_owned(),
+                row: speaker.row.clone(),
                 text,
                 minutes: minutes(met.took),
             };
@@ -109,10 +119,9 @@ impl Company<'_> {
             return Ok(ends);
         }
         Err(Refusal::new(format!(
-            "row {} of {} does not end yet. Is a fault you name one of these on the list already?{near}\nSend it again \
+            "{} Is a fault you name one of these on the list already?{near}\nSend it again \
              with `--met \"<number>=G-…\"` for one of them, or with `--met \"<number>=new fault <one line>\"` for none.",
-            ending.row.id(),
-            ending.task.id,
+            speaker.waits,
         ))
         .into())
     }

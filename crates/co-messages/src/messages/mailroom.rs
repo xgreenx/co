@@ -22,6 +22,7 @@ use co_store::by_id::ById;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
 use jiff::civil::Date;
+use memchr::memmem::Finder;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -59,6 +60,8 @@ const CHAIN_KEY: &str = ", \"chain\": \"";
 const CHAIN_HEX: usize = 64;
 /// How long the chain's part of a line is, from its key to the line's closing brace.
 const CHAIN_PART: usize = CHAIN_KEY.len() + CHAIN_HEX + "\"}".len();
+/// How much of a file a read from its end holds at a time, in bytes.
+const BLOCK: u64 = 1 << 20;
 
 /// The messages log and every member's part of it.
 #[derive(Debug)]
@@ -542,7 +545,7 @@ impl Mailroom {
     pub fn waited(&self) -> Vec<PullRequestRef> {
         let parked = self.index.waiting.keys().filter_map(|until| match until {
             Until::Settled(pr) => Some(pr),
-            Until::Answer(_) | Until::Time(_) | Until::Need(_) => None,
+            Until::Answer(_) | Until::Past(_) | Until::Need(_) => None,
         });
         let merging = self
             .index
@@ -624,7 +627,7 @@ impl Mailroom {
     pub fn needs(&self) -> impl Iterator<Item = &Need> {
         self.index.waiting.keys().filter_map(|until| match until {
             Until::Need(need) => Some(need),
-            Until::Answer(_) | Until::Settled(_) | Until::Time(_) => None,
+            Until::Answer(_) | Until::Settled(_) | Until::Past(_) => None,
         })
     }
 
@@ -963,13 +966,13 @@ impl Mailroom {
         records
     }
 
-    /// Each member with asks in its queue at `now`, and those asks in the order logged, by member.
-    pub fn queues(&self, now: At) -> Vec<(&str, Vec<&Sent>)> {
+    /// Each member with asks in its queue, and those asks in the order logged, by member.
+    pub fn queues(&self) -> Vec<(&str, Vec<&Sent>)> {
         let mut queues: Vec<(&str, Vec<&Sent>)> = self
             .index
             .inboxes
             .iter()
-            .map(|(member, inbox)| (member.as_str(), inbox.queue(now).collect::<Vec<&Sent>>()))
+            .map(|(member, inbox)| (member.as_str(), inbox.queue().collect::<Vec<&Sent>>()))
             .filter(|(_, asks)| !asks.is_empty())
             .collect();
         queues.sort_by_key(|(member, _)| *member);
@@ -996,6 +999,12 @@ impl Mailroom {
             .collect();
         asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
         asks
+    }
+
+    /// Each ask that is in a member's hands, with the member and since when, by member and the time it was sent.
+    pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
+        let open = self.open_asks().into_iter();
+        open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
     }
 
     /// The messages at `since` or later, in the order logged, as far back as
@@ -1034,14 +1043,14 @@ impl Mailroom {
         Ok(vec![Record::Ungated(Switch { by: by.to_owned(), at })])
     }
 
-    /// The member of a role a new message goes to at `now`: a free one (nothing unread that prompts, nothing read in
+    /// The member of a role a new message goes to: a free one (nothing unread that prompts, nothing read in
     /// its queue) first, else the least loaded, ties to the one whose last message was logged first, by its place in
     /// the log. Ids cannot order them: a Python message imported after a daemon one holds the lower id. A free `spare`
     /// member stands in when none of `members` is free. None with no members.
-    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str], now: At) -> Option<&'a str> {
+    pub fn dispatch<'a>(&self, members: &[&'a str], spare: &[&'a str]) -> Option<&'a str> {
         let load = |member: &'a str| {
             let inbox = self.inbox(member);
-            (member, (inbox.load(now), inbox.place()))
+            (member, (inbox.load(), inbox.place()))
         };
         let free = |(_, (work, _)): &(&str, (usize, Option<u64>))| *work == 0;
         let mut pool: Vec<_> = members.iter().map(|m| load(m)).collect();
@@ -1094,17 +1103,37 @@ impl Written {
     /// since the fold keeps only each member's unread messages.
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
-        self.each_of(member, |sent| found.push(sent))?;
+        self.each(|sent| {
+            if sent.opens_to(member) {
+                found.push(sent);
+            }
+        })?;
         Ok(found)
     }
 
-    /// Runs `each` on every message to or from `member`, oldest first, one held at a time.
-    pub fn each_of(&self, member: &str, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
-        self.each(|sent| {
-            if sent.opens_to(member) {
-                each(sent);
+    /// Runs `each` on the messages to or from `member`, the newest first, one held at a time, until it returns false. It
+    /// reads no older part of the log than it needs and checks no line: [`Mailroom::line`] reads one as the fold did.
+    pub fn newest_of(&self, member: &str, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+        let name = Finder::new(member);
+        for (file, end) in [(&self.own, Some(self.end)), (&self.history, None)] {
+            let whole = file.back(end, |line| {
+                // Most lines are other members', and reading a record costs far more than finding the name.
+                if name.find(line).is_none() {
+                    return Ok(true);
+                }
+                Ok(match file.logged(line, 0)? {
+                    Record::Sent(sent) if sent.opens_to(member) => each(sent),
+                    _ => true,
+                })
+            });
+            match whole {
+                Ok(true) => {}
+                Ok(false) => break,
+                // A read from the start says which line it is.
+                Err(error) => return self.each(|_| {}).and(Err(error)),
             }
-        })
+        }
+        Ok(())
     }
 
     /// Who heard each text the watcher ever sent, from the whole log; [`Mailroom::watcher_lines`] has those of late.
@@ -1433,18 +1462,19 @@ impl Index {
                 }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
+            Record::Parked(parked) | Record::ParkedNeed(parked) => {
+                let Parked { id, by, until, at, .. } = parked;
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
-                    Until::Settled(_) | Until::Time(_) | Until::Need(_) => until.clone(),
+                    Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
-                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
+                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until, *at),
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
-                    Until::Time(_) => {}
+                    Until::Past(_) => {}
                 }
             }
             Record::Settled(settled) if settled.closed => self.unmerged(&settled.pr),
@@ -1602,8 +1632,8 @@ impl Index {
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
             Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
         }
-        for (came, _) in comes {
-            self.came(&came.until());
+        for (came, at) in comes {
+            self.came(&came.until(), at);
         }
     }
 
@@ -1680,10 +1710,10 @@ impl Index {
         }
     }
 
-    /// Returns each ask parked until `event` to its member's queue.
-    fn came(&mut self, event: &Until) {
+    /// Returns each ask parked until `event`, which came at `at`, to its member's queue.
+    fn came(&mut self, event: &Until, at: At) {
         for member in self.waiting.remove(event).unwrap_or_default() {
-            self.inbox(&member).returned(event);
+            self.inbox(&member).returned(event, at);
         }
     }
 
@@ -1955,6 +1985,42 @@ impl LogFile {
                 return Ok(found);
             }
         }
+    }
+
+    /// Runs `each` on every line of the file's first `end` bytes, or of all of it with no end, without its end, from the
+    /// last to the first, until it returns false. Whether it ran on all.
+    fn back(
+        &self,
+        end: Option<u64>,
+        mut each: impl FnMut(&[u8]) -> Result<bool, MailroomError>,
+    ) -> Result<bool, MailroomError> {
+        let file = File::open(&self.path).map_err(self.error())?;
+        let mut start = match end {
+            Some(end) => end,
+            None => file.metadata().map_err(self.error())?.len(),
+        };
+        // The lines' part after `start` that begins before it.
+        let mut rest = Vec::new();
+        while start > 0 {
+            let length = start.min(BLOCK);
+            start -= length;
+            let mut block = vec![0; length as usize];
+            file.read_exact_at(&mut block, start).map_err(self.error())?;
+            block.append(&mut rest);
+            let first = match block.iter().position(|byte| *byte == b'\n') {
+                _ if start == 0 => 0,
+                Some(end) => end + 1,
+                None => block.len(),
+            };
+            for line in block[first..].rsplit(|byte| *byte == b'\n') {
+                if !line.trim_ascii().is_empty() && !each(line)? {
+                    return Ok(false);
+                }
+            }
+            block.truncate(first);
+            rest = block;
+        }
+        Ok(true)
     }
 
     /// Moves `tail`, a last line without its end, aside beside the file, and cuts the file back to `end`.

@@ -49,6 +49,8 @@ const THERE: &str = "CO_RUN_TEST_THERE";
 const PLACES: &str = "CO_RUN_TEST_PLACES";
 /// How many places the lane of the other machine has; one where it is not set.
 const AWAY_PLACES: &str = "CO_RUN_TEST_AWAY_PLACES";
+/// How long the run's command may say nothing.
+const SILENCE: &str = "CO_RUN_TEST_SILENCE";
 /// Set where the run's process ends as soon as it has its turn.
 const ENDS: &str = "CO_RUN_TEST_ENDS";
 
@@ -98,7 +100,10 @@ fn a_run() {
     let (stop, news) = (FileStop(folder.clone()), Told(folder));
     let entry: Entry = serde_json::from_str(&var(ENTRY)).expect("a run");
     let queue = Runs::at(runs).expect("the queue");
-    let mut turn = Turn::take(queue, entry, io::stdin()).expect("its place");
+    let silence = std::env::var(SILENCE).ok().map(|time| time.parse().expect("a time"));
+    let mut turn = Turn::take(queue, entry, io::stdin())
+        .expect("its place")
+        .ended_after(silence);
     let of = |name| std::env::var(name).map_or(NonZeroUsize::MIN, |places| places.parse().expect("a number"));
     let places = Places {
         main: of(PLACES),
@@ -221,6 +226,22 @@ impl Machine {
             server: None,
             part: None,
         }
+    }
+
+    /// The run of [`Machine::talking`] whose command first leaves a server behind, outside its group: both have started.
+    fn leaving(&self, name: &str) -> u64 {
+        let (up, go) = (self.pipe("server.up"), self.pipe("server.go"));
+        let mut what = self.talking(name);
+        let server = format!(
+            "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
+            up.display(),
+            go.display()
+        );
+        what.command[2].insert_str(0, &server);
+        let id = self.add(what);
+        self.started("server");
+        self.started(name);
+        id
     }
 
     fn add(&self, what: What) -> u64 {
@@ -548,6 +569,62 @@ fn a_further_part_hears_that_the_part_before_it_was_taken_out() {
     assert_eq!(look(), Standing::Behind(behind.to_vec()));
     machine.leaves(first);
     assert_eq!(look(), Standing::First(1));
+}
+
+/// Breaks: settle no run at an add; settle one that goes on, or one after it; give a number below
+/// it once the last one given is lost.
+#[test]
+fn no_look_opens_a_run_that_was_over_at_the_last_add() {
+    let machine = Machine::new();
+    let numbers = || {
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().map(|seen| seen.entry.id).collect::<Vec<_>>()
+    };
+    let over = machine.add(machine.what(&["true"]));
+    machine.ended(over);
+    let going = machine.add(machine.talking("going"));
+    machine.started("going");
+    let after = machine.add(machine.what(&["true"]));
+    assert_eq!(numbers(), [going, after]);
+    // It waits for the one that goes on, in the same clone.
+    machine.go("going");
+    machine.ended(going);
+    machine.ended(after);
+    let last = machine.add(machine.what(&["true"]));
+    machine.ended(last);
+    assert_eq!(numbers(), [last]);
+    for id in [over, going, after, last] {
+        fs::remove_file(machine.path(&format!("runs/{id}.json"))).expect("its file");
+    }
+    fs::remove_file(machine.path("runs/order")).expect("the last number");
+    let next = machine.add(machine.what(&["true"]));
+    assert_eq!(next, last);
+    machine.ended(next);
+}
+
+/// Break: settle a run that went alone as soon as it is over.
+#[test]
+fn a_run_that_went_alone_is_read_until_it_makes_no_run_a_further_part() {
+    let machine = Machine::new();
+    let alone = What {
+        alone: true,
+        ..machine.what(&["true"])
+    };
+    let first = machine.add(alone);
+    machine.ended(first);
+    let unsettled = |minutes| {
+        let later = SystemClock.now() + SignedDuration::from_mins(minutes);
+        machine.leaves(
+            machine
+                .runs
+                .add(machine.what(&["true"]), later.into())
+                .expect("a place"),
+        );
+        let seen = machine.runs.unsettled().expect("the runs");
+        seen.iter().any(|seen| seen.entry.id == first)
+    };
+    assert!(unsettled(9));
+    assert!(!unsettled(11));
 }
 
 /// Break: remember no run that is over.
@@ -1070,6 +1147,24 @@ fn a_run_past_its_part_ends_with_all_it_started() {
     assert!(build.try_lock().is_ok(), "something it started lives on");
 }
 
+/// Breaks: count from its start, or go on counting past a word, and one that goes on talking ends too; or end the command alone, and what it left behind
+/// goes on beside the next run.
+#[test]
+fn a_run_that_says_nothing_for_long_ends_with_all_it_started() {
+    let machine = Machine::new();
+    let silence = Path::new("5s");
+    let talks = machine.what(&["sh", "-c", "for word in 1 2 3 4 5 6 7; do echo $word; sleep 1; done"]);
+    let talks = machine.add_with(talks, &[(SILENCE, silence)]);
+    assert_eq!(machine.ended(talks), State::Ended(End::Passed));
+    let never = machine.pipe("never");
+    let script = format!("echo begun; read word < '{0}' & read word < '{0}'", never.display());
+    let hangs = machine.add_with(machine.what(&["sh", "-c", &script]), &[(SILENCE, silence)]);
+    let after = SignedDuration::from_secs(5);
+    assert_eq!(machine.ended(hangs), State::Ended(End::Silent(after)));
+    let build = File::open(machine.path(&format!("runs/{hangs}.build"))).expect("its lock");
+    assert!(build.try_lock().is_ok(), "something it started lives on");
+}
+
 /// Break: end the run at its part's time whatever its script does, and one that waited for its lock ends without having
 /// run.
 #[test]
@@ -1563,17 +1658,7 @@ fn no_signal_goes_to_a_group_whose_number_another_process_has_by_now() {
 #[test]
 fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     let machine = Machine::new();
-    let (up, go) = (machine.pipe("server.up"), machine.pipe("server.go"));
-    let mut left = machine.talking("left");
-    let server = format!(
-        "python3 -c \"import os; os.fork() and os._exit(0); os.setsid(); open('{}', 'w').write('up'); open('{}').read()\"; ",
-        up.display(),
-        go.display()
-    );
-    left.command[2].insert_str(0, &server);
-    let left = machine.add(left);
-    machine.started("server");
-    machine.started("left");
+    let left = machine.leaving("left");
     let out = Out {
         by: "Grace".to_owned(),
         why: "over".to_owned(),
@@ -1596,6 +1681,24 @@ fn a_run_taken_out_is_listed_and_can_be_taken_out_again_while_it_blocks() {
     assert!(!machine.state(left).open(), "its place is free");
     machine.go("next");
     machine.ended(next);
+}
+
+/// Break: write how the command ended though somebody took the run out, and its place is free under what it left behind.
+#[test]
+fn a_run_taken_out_says_no_end_of_its_own() {
+    let machine = Machine::new();
+    let left = machine.leaving("left");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "over".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    // As it stands once the word is written and the command alone has heard it.
+    let word = serde_json::to_string(&out).expect("a document");
+    fs::write(machine.path(&format!("runs/{left}.out")), word).expect("its word");
+    machine.go("left");
+    assert_eq!(machine.ended(left), State::Out { out, building: true });
+    machine.go("server");
 }
 
 #[test]
@@ -1639,7 +1742,9 @@ fn a_run_s_files_go_a_week_after_its_end_and_its_number_stays_taken() {
     // The one that waits keeps its files, however long.
     assert_eq!(
         files,
-        ["2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order"]
+        [
+            "2.json", "2.lock", "2.log", "3.json", "3.lock", "3.log", "order", "settled"
+        ]
     );
     assert_eq!((waiting.id(), next.id()), (2, 3));
 }

@@ -20,6 +20,7 @@ mod programs;
 mod quiet;
 mod room;
 mod runs;
+mod silent;
 mod tree;
 mod turn;
 

@@ -31,7 +31,7 @@ impl WordsAlone {
     /// What `sent` of `browser`, which came by `way`, became.
     fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Became {
         let worded = match sent {
-            Sent::Seen { task, place } => return self.seen.became(task, place),
+            Sent::Seen { task, row, place } => return self.seen.became(task, row.as_ref(), place),
             Sent::Ask { word, files } => self.words.ask(word, files),
             Sent::Word(form) => {
                 let came = Came {

@@ -167,8 +167,8 @@ struct Open {
 }
 
 impl Open {
-    /// Every open ask of `mailroom` at `now`.
-    fn all(mailroom: &Mailroom, now: At) -> Vec<Open> {
+    /// Every open ask of `mailroom`.
+    fn all(mailroom: &Mailroom) -> Vec<Open> {
         let gated = mailroom.gated().is_some();
         let asks = mailroom.open_asks().into_iter();
         asks.map(|(to, ask)| Open {
@@ -176,7 +176,7 @@ impl Open {
             to: to.to_owned(),
             read: ask.read,
             review: mailroom.review_ask(&ask.sent).is_some(),
-            state: match ask.queued(now) {
+            state: match ask.queued() {
                 false => Waits::Parked,
                 true if gated && !mailroom.gates(ask.sent.id) => Waits::Old,
                 true => Waits::Waiting,
@@ -196,18 +196,13 @@ impl Serves for Carried {
         let screen = self.screens.screen()?;
         let directory = self.staff.reach()?.directory;
         let repos = self.works.repos()?;
-        let now: At = self.clock.now().into();
-        let window = now - TrafficRoute::WINDOW;
+        let window = At::from(self.clock.now()) - TrafficRoute::WINDOW;
         let (open, all, mut ids) = self.room.read(|mailroom| {
             let since = match start {
                 Start::Since(at) => at.max(window),
                 Start::After(_) => window,
             };
-            (
-                Open::all(mailroom, now),
-                mailroom.lately(window),
-                mailroom.lately(since),
-            )
+            (Open::all(mailroom), mailroom.lately(window), mailroom.lately(since))
         });
         if let Start::After(last) = start
             && let Some(at) = ids.iter().position(|id| *id == last)

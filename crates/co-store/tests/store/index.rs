@@ -128,6 +128,7 @@ fn approve(url: &str) -> Body {
         since_bytes: 0,
         unled: false,
         beside: None,
+        back: Vec::new(),
         findings: Vec::new(),
         read: None,
         since_base: None,

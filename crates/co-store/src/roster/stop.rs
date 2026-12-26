@@ -3,8 +3,10 @@
 //! turn.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use co_core::{At, PullRequestRef, Refusal};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Hold, Roster, RosterError};
@@ -59,7 +61,7 @@ impl Except {
     }
 
     /// Whether `row` of `task` goes on, by its own name or with its whole task.
-    fn lets(&self, task: &str, row: &str) -> bool {
+    pub fn lets(&self, task: &str, row: &str) -> bool {
         self.whole(task) || self.0.contains(&format!("{task}/{row}"))
     }
 
@@ -74,8 +76,13 @@ impl Except {
             .filter_map(move |named| named.strip_prefix(task)?.strip_prefix('/'))
     }
 
+    /// What goes on here, and what `more` names beside it.
+    pub(crate) fn with(&self, more: &Except) -> Except {
+        self.0.union(&more.0).cloned().collect()
+    }
+
     /// Whether all that goes on here goes on under `other` too.
-    pub(crate) fn within(&self, other: &Except) -> bool {
+    pub fn within(&self, other: &Except) -> bool {
         self.names().all(|named| match named.split_once('/') {
             Some((task, row)) => other.lets(task, row),
             None => other.whole(named),
@@ -103,6 +110,18 @@ impl EndedHold {
     /// Whether it held every row of `task` while it stood.
     pub fn holds_all(&self, task: &str) -> bool {
         !self.except.touches(task)
+    }
+}
+
+impl Roster {
+    /// When a hold of the owner's stopped `row` of `task`; one that stands has no end yet.
+    pub fn held_times(&self, task: &str, row: &str) -> Vec<Range<Timestamp>> {
+        let ended = self.ended_holds.iter().filter(|hold| hold.holds(task, row));
+        let stands = self.hold.iter().filter(|hold| hold.holds(task, row));
+        ended
+            .map(|hold| hold.began.into()..hold.ended.into())
+            .chain(stands.map(|hold| hold.at.into()..Timestamp::MAX))
+            .collect()
     }
 }
 

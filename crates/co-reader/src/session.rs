@@ -139,9 +139,6 @@ pub struct Asked<'n, N> {
     /// Its text.
     #[serde(skip)]
     pub text: &'n str,
-    /// Whether it names an event.
-    #[serde(skip)]
-    pub event: bool,
     /// What we have already that is nearest to it.
     pub have: Vec<Opened>,
     /// The live notes it ends once it is live, each whole.
@@ -149,7 +146,7 @@ pub struct Asked<'n, N> {
     pub replaces: Vec<&'n N>,
     /// Its source and what shows the harm, opened: the text around each quote.
     pub opened: Vec<Opened>,
-    /// How often its event fired in the last week; none for a topic note, or when nobody counted.
+    /// How often its event fired in the last week; none when nobody counted.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fired: Option<u32>,
     /// Places where it fired; the reader numbers them from 1.
@@ -432,7 +429,6 @@ impl Reader<'_> {
         };
         let session = Session {
             text: asked.text,
-            event: asked.event,
             replaces: !asked.replaces.is_empty(),
             answered: &answered,
         };

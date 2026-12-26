@@ -11,6 +11,7 @@ pub mod moving;
 mod needing;
 pub mod news;
 pub mod now;
+mod open_files;
 pub mod own_runs;
 pub mod parts;
 pub mod passing;
@@ -22,6 +23,7 @@ pub mod routes;
 pub mod serves;
 pub mod spent;
 pub mod staffed;
+pub mod states;
 
 use std::env;
 use std::fmt;
@@ -44,7 +46,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     SettingsReader, StaffLimits, System, SystemClock, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, KeptCarry, Known, Mirrors};
+use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -84,7 +86,6 @@ use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
-use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::gripes::TopGripes;
 use co_watch::headchecks::HeadChecks;
@@ -94,19 +95,23 @@ use co_watch::hook::{
 use co_watch::lastmerge::LastMerge;
 use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
+use co_watch::leftrows::LeftRows;
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
+use co_watch::overtime::Overtime;
 use co_watch::pace::{Budget, Pace};
 use co_watch::passedkeys::PassedKeys;
 use co_watch::power::{Pmset, Power};
 use co_watch::published::Releases;
 use co_watch::quiet::SlowBuilds;
+use co_watch::recalls::Pushes;
 use co_watch::reminders::DueReminders;
 use co_watch::resolved::Resolved;
 use co_watch::ring::RingState;
 use co_watch::rowfree::Rowfree;
 use co_watch::runends::RunEnds;
+use co_watch::runsover::RunsOver;
 use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::selfmerge::Unmerged;
@@ -133,6 +138,7 @@ use hearing::StoreHearing;
 use locked::LockedSessions;
 use needing::Needing;
 use now::Now;
+use open_files::OpenFiles;
 use parts::Parts;
 use present::{AtLimits, Present};
 use pressing::Tended;
@@ -519,7 +525,8 @@ impl Daemon {
             store
         });
         let known = Known::home(&home);
-        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic());
+        let second_look = SecondLook::of(build).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let carry = KeptCarry::new(serves.github(&main), known.clone(), Carry::monotonic()).looking(second_look);
         Ok(Daemon {
             known,
             carry: Arc::new(carry),
@@ -544,6 +551,9 @@ impl Daemon {
     /// replace its socket.
     pub fn start(&self) -> Result<Started, Refusal> {
         let began = Instant::now();
+        if let Err(error) = OpenFiles::raise() {
+            tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
+        }
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let tally = Arc::new(Tally::new(Places::of(
@@ -921,7 +931,7 @@ impl Daemon {
 
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon and a rehearsal alone: a
     /// test's copy of a store must reach no cluster. A message waits for the room's log to open. A duty whose settings
-    /// do not read does not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the
+    /// do not read does not start: the log says why, and a team lead hears of it. The safeguard stops, the rows that closed tasks left, the
     /// weekly runs and the approved PRs read the members and their plans through what the routes hold too, `shared`.
     fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if self.is_copy() {
@@ -1069,6 +1079,7 @@ impl Daemon {
                 attendance: Present(self.standings(room, self.limits()?)),
                 news: calls,
                 board,
+                pushes: Pushes(Records::of(&self.home, &self.id).folder.join(Pushes::FILE)),
                 looked: calls::Looked::default(),
             };
             running.start(&duties, calls).map_err(started)?;
@@ -1189,6 +1200,13 @@ impl Daemon {
             attendance: Present(self.standings(room, self.limits()?)),
         };
         running.start(&duties, unjudged).map_err(started)?;
+        let overtime = Overtime {
+            store: Arc::clone(self.store.reading()),
+            room: Arc::clone(room),
+            runs: Queue::home(&self.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            build,
+        };
+        running.start(&duties, overtime).map_err(started)?;
         let rowfree = Rowfree {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
@@ -1271,14 +1289,31 @@ impl Daemon {
         let runs = Queue::home(&self.home).map(Some);
         if let Some(runs) = starts.part("no member is told how its run ended", runs) {
             let staff = Arc::clone(&kept);
+            let over = RunsOver {
+                runs: runs.clone(),
+                store: store.clone(),
+                room: Arc::clone(room),
+                routing: self.config.routing.clone(),
+            };
+            running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
-            running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
+            running
+                .start(
+                    &duties,
+                    RunEnds {
+                        runs,
+                        staff,
+                        room,
+                        due: None,
+                    },
+                )
+                .map_err(started)?;
         }
         running.start(&duties, starts).map_err(started)?;
         running
             .start(
                 &duties,
-                DueRows {
+                LeftRows {
                     staff: kept,
                     store: Arc::clone(store.reading()),
                     tried: Vec::new(),

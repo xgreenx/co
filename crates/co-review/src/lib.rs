@@ -13,6 +13,7 @@
 pub mod allowance;
 pub mod answers;
 pub mod at_rest;
+mod back;
 pub mod beside;
 pub mod block;
 pub mod by_itself;
@@ -43,6 +44,7 @@ pub mod next_piece;
 pub mod offer;
 pub mod order;
 pub mod outside;
+pub mod overlooked;
 pub mod passed_on;
 pub mod plain;
 pub mod plan;

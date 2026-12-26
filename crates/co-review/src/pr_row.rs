@@ -212,12 +212,7 @@ impl Company<'_> {
             let row = row.id().to_owned();
             let begun = match roster.by_session(&self.session.id).filter(|_| begins) {
                 Some(member) => {
-                    let waits = Waits::of(
-                        &write.tasks()?.tasks,
-                        |id| write.text(id, TaskFile::Plan),
-                        write.now(),
-                        &told,
-                    )?;
+                    let waits = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), &told)?;
                     let taking = Taking {
                         member,
                         limits: &limits,

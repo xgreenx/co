@@ -252,7 +252,7 @@ pub struct Finished {
     pub met: Vec<MetEnd>,
 }
 
-/// One thing that went wrong in a row's work, and what its owner said of it.
+/// One thing that went wrong in a member's work, and what the member said of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetEnd {
     /// What it was, as the member read it.
@@ -271,6 +271,13 @@ pub enum MetSaid {
     Fault(RowId<'G'>),
     /// It was a single case, for this reason.
     Once(String),
+}
+
+/// A member said of its own reviews what keeps the next one from what they missed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewsJudged {
+    /// Each thing they missed.
+    pub met: Vec<MetEnd>,
 }
 
 /// How a sentence of a row's text stood when the row ended.
@@ -618,6 +625,13 @@ pub struct Published {
     pub release: ReleaseRef,
 }
 
+/// A run of the machine's queue that a row of the plan names is over, or the queue has none of its number.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunOver {
+    /// The run's number.
+    pub run: u64,
+}
+
 /// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
@@ -719,23 +733,15 @@ pub struct Verdict {
     /// merge. None for a verdict that counts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beside: Option<String>,
+    /// The globs of the files whose change after this approve brings the request back to its reviewer; none for one that
+    /// names none, which any change brings back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub back: Vec<String>,
 }
 
 impl Verdict {
     /// The check by which an approve names the owner's decision that covers its change: this and the decision's id.
     pub const COVERS: &str = "covers:";
-
-    /// The `covers:` checks among `checks` that name no decision id, in their order: `covers:P-42`, `covers:the drop`.
-    pub fn misnamed_covers(checks: &[String]) -> Vec<&str> {
-        checks
-            .iter()
-            .filter(|c| {
-                c.strip_prefix(Self::COVERS)
-                    .is_some_and(|id| id.parse::<DecisionId>().is_err())
-            })
-            .map(String::as_str)
-            .collect()
-    }
 
     /// The one decision that `checks` name as covering the change; none for none, for several, or for a text that is no id.
     pub fn covers(checks: &[String]) -> Option<DecisionId> {
@@ -1132,6 +1138,7 @@ bodies! {
     PrOutside => "outside",
     PrSettled => "settled",
     Published => "published",
+    RunOver => "run-over",
     PrHeld => "held",
     PrTagged => "tagged",
     PrUntagged => "untagged",
@@ -1154,6 +1161,7 @@ bodies! {
     ActGranted => "act-granted",
     Taken => "taken",
     Finished => "finished",
+    ReviewsJudged => "reviews-judged",
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",

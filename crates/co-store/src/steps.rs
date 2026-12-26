@@ -454,6 +454,14 @@ impl Steps {
         self.list.len()
     }
 
+    /// The first open step that builds something: neither the last one, which says how one sees that it works, nor one
+    /// that such a look marks.
+    pub fn to_build(&self) -> Option<&StepText> {
+        let (_, before) = self.list.split_last()?;
+        let mut open = before.iter().filter(|step| step.mark.is_none()).map(|step| &step.text);
+        open.find(|text| text.sight() != Some(Sight::Live))
+    }
+
     /// The steps that are done and that `now` does not have, so that their marks go with them.
     pub fn undone_by(&self, now: &Steps) -> impl Iterator<Item = &RowStep> {
         let done = self.list.iter().filter(|step| step.mark.is_some());
@@ -578,6 +586,29 @@ pub enum StepsError {
         /// Why it reads as no row.
         source: serde_json::Error,
     },
+}
+
+/// Which rows have steps, where a company offers no row without them.
+#[derive(Clone, Debug, Default)]
+pub struct Listed(BTreeMap<String, RowSteps>);
+
+impl Listed {
+    /// Those of the open ones of `open`, tasks of `tasks`. A task whose steps do not read is left out.
+    pub fn of<'t>(tasks: &(impl Tasks + ?Sized), open: impl IntoIterator<Item = &'t Task>) -> Listed {
+        let read = open.into_iter().filter(|task| task.open()).filter_map(|task| {
+            let steps = RowSteps::written(tasks, &task.id);
+            let steps = steps.inspect_err(|error| {
+                tracing::warn!(task = task.id, %error, "its rows are offered whether they have steps or not");
+            });
+            Some((task.id.clone(), steps.ok()?))
+        });
+        Listed(read.collect())
+    }
+
+    /// Whether the row `row` of `task` has steps, or its task's steps do not read.
+    pub fn has(&self, task: &str, row: &str) -> bool {
+        self.0.get(task).is_none_or(|steps| steps.of_row(row).is_some())
+    }
 }
 
 /// The steps of a task's rows.

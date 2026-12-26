@@ -6,7 +6,6 @@ use std::os::unix::fs::symlink;
 
 use co_core::Paused;
 use co_review::plan::HandFile;
-use jiff::civil::date;
 
 use crate::fixture::{Desk, Outcome, Refused};
 
@@ -267,33 +266,6 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
     Ok(())
 }
 
-/// Breaks: say the untouched row's day again at each write; compare with `today` inclusive, and a day whose pass is over
-/// is promised; say nothing of a day with no year; read a discovery's table.
-#[test]
-fn a_plan_write_says_what_becomes_of_each_day_its_new_rows_are_due() -> Outcome {
-    let desk = Desk::open()?;
-    let head = "| row | owner | state |\n|---|---|---|\n| A. one, due 2026-12-30 | dev-1 | open |\n";
-    fs::write(desk.path("plan.md"), head)?;
-    let text = format!(
-        "{head}| B. two, due 2026-12-25 | dev-1 | open |\n| C. three, due 2026-12-24 | dev-1 | open |\n\
-         | D. four, due 12-26 | dev-1 | open |\n| E. five, due 2026-12-25 | dev-1 | dropped |\n"
-    );
-    let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
-    assert_eq!(
-        planned.dated(date(2026, 12, 24)),
-        [
-            "B rings on 2026-12-25",
-            "C never rings on 2026-12-24: the day is not after today",
-            "D never rings on 12-26: write the day whole, as `due 2026-12-24`",
-        ]
-    );
-    let discovery = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Discovery, &text, None))?;
-    assert_eq!(discovery.dated(date(2026, 12, 24)), Vec::<String>::new());
-    Ok(())
-}
-
 /// Breaks: name a row the write left as it was, or one whose table has the column; read a discovery's table.
 #[test]
 fn a_write_names_the_rows_it_opens_in_a_table_without_after() -> Outcome {
@@ -410,11 +382,11 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
         },
     )?;
 
-    let kept = plan("dev-9 | held (the owner reads it)", "free (developer) | open");
+    let kept = plan("dev-9 | held (until Q-0007)", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan("dev-9, dev-8 | held (the owner reads it)", "free (developer) | open"),
-        plan("dev-9 | held (the owner reads it)", "dev-8 | open"),
+        plan("dev-9, dev-8 | held (until Q-0007)", "free (developer) | open"),
+        plan("dev-9 | held (until Q-0007)", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
         assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");

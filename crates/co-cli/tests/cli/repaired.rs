@@ -261,6 +261,24 @@ fn a_refusal_wins_and_both_forms_are_judged_alike() -> Outcome {
     Ok(())
 }
 
+/// Breaks: leave the path as it is; or judge the line before it is put right.
+#[test]
+fn a_starred_folder_is_searched_and_told() -> Outcome {
+    let desk = Desk::open(ON)?;
+    let answer = desk
+        .answer("git grep -n \"$W:x\" -- 'crates/*/src'")?
+        .ok_or("nothing is changed")?;
+    let ran = answer.updated_input.map(|given| given.command);
+    assert_eq!(
+        ran.as_deref(),
+        Some("git grep -n \"$W:x\" -- 'crates/*/src' 'crates/*/src/*'")
+    );
+    let told = "In `git grep` a path with a star names files, not a folder, so it also ran with `'crates/*/src/*'`.";
+    assert_eq!(answer.additional_context.as_deref(), Some(told));
+    assert_eq!(desk.answer("git grep x -- 'crates/*/src/*'")?, None);
+    Ok(())
+}
+
 /// Break: leave leading `=` or plain word-list loops unchanged through `co hook write`.
 #[test]
 fn equals_and_plain_word_list_loops_are_put_right_and_told() -> Outcome {

@@ -5,18 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, Published, ReleaseRef, Routing, WATCHER};
-use co_github::{GitHub, GitHubError, NoCarry};
+use co_core::{MANAGER, Published, ReleaseRef, Routing};
+use co_github::{GitHub, GitHubError};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
-use co_store::roster::{Roster, RosterError, Session};
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, TaskFile, Tasks as _};
-use co_store::{Need, Needed, Plan, Stands, What};
+use co_store::roster::{Roster, RosterError};
+use co_store::store::Store;
+use co_store::task::{LoadError, Tasks as _};
+use co_store::{Need, Needed, Stands, What};
 use jiff::Timestamp;
 use thiserror::Error;
 
+use crate::awaited::Awaited as _;
 use crate::duty::{Duty, Tell};
 
 /// How long a release may be out before the rows that wait for it hear.
@@ -51,16 +52,11 @@ pub struct Releases<G> {
 impl<G> Releases<G> {
     /// Each release that an open plan names and no log has as out, with the first task that names it.
     fn awaited(&self) -> Result<BTreeMap<ReleaseRef, String>, LoadError> {
+        let mut awaited = self.store.awaited(|what| match what {
+            What::Release(release) => Some(release),
+            _ => None,
+        })?;
         let tasks = self.store.tasks()?.tasks;
-        let mut awaited = BTreeMap::new();
-        for task in tasks.iter().filter(|task| task.open()) {
-            let rows = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str()).rows();
-            for need in rows.into_iter().filter(|row| !row.closed()).flat_map(|row| row.needs) {
-                if let What::Release(release) = need.what {
-                    awaited.entry(release).or_insert_with(|| task.id.clone());
-                }
-            }
-        }
         awaited.retain(|release, _| tasks.iter().all(|task| !task.published.contains(release)));
         Ok(awaited)
     }
@@ -116,16 +112,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                 }
                 Ok(true) => {
                     hidden.remove(&release);
-                    let writer = Writer {
-                        session: &Session {
-                            id: WATCHER.to_owned(),
-                            claude: None,
-                        },
-                        routing: &self.routing,
-                        carry: &mut NoCarry,
-                    };
-                    let body = Published { release }.into();
-                    self.store.append(&task, |_| Ok::<_, LoadError>(body), writer, None)?;
+                    self.store.came(&task, Published { release }.into(), &self.routing)?;
                 }
                 Err(GitHubError::Unreadable { repo }) => {
                     if hidden.insert(release.clone()) {

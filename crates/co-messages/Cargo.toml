@@ -29,6 +29,8 @@ hex.workspace = true
 # hmac: the seal on a challenge that a passkey signs.
 hmac.workspace = true
 jiff.workspace = true
+# memchr: a member's name in a line of the log.
+memchr.workspace = true
 # nix: the caller of a daemon connection: its pid and version from `LOCAL_PEERTOKEN` on macOS, its pid from
 # `SO_PEERCRED` on Linux.
 nix.workspace = true

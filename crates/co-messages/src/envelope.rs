@@ -383,7 +383,7 @@ impl Route for ReadRoute {
 }
 
 /// `msg.find`: the newest of the caller's messages, read or not, that an ask describes. The daemon looks through its log
-/// and keeps no more of it than it answers. It marks nothing read.
+/// from its end, no further than it needs, and keeps no more of it than it answers. It marks nothing read.
 pub struct FindRoute;
 
 impl Route for FindRoute {
@@ -414,8 +414,8 @@ pub struct FindAsk {
 /// What `msg.find` answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoundMail {
-    /// How many messages the ask describes.
-    pub all: usize,
+    /// Whether the ask describes older ones too.
+    pub more: bool,
     /// The newest of them, oldest first, no more than the ask's limit.
     pub newest: VecDeque<Received>,
 }
@@ -738,10 +738,6 @@ pub struct Told {
     pub address: String,
     /// The notice and who got it.
     pub sent: SentTo,
-    /// The same word to the others, where it went first to those whose rows it changes: they hear it with their next
-    /// work.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub later: Option<SentTo>,
 }
 
 /// `msg.stands`: the line the caller reads first while something keeps it from its work, which `co msg inbox` and

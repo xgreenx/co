@@ -54,6 +54,23 @@ fn only_a_listed_program_with_its_first_word_starts() {
     }
 }
 
+/// Breaks: end a proof for its silence too; or end any run where the settings say nothing.
+#[test]
+fn a_run_may_be_silent_as_long_as_the_settings_say() {
+    let folder = TempDir::new().expect("a folder");
+    let silent =
+        "programs = [\"cargo test\", \"tamarin-prover\"]\n[silent]\nafter = \"10m\"\nbut = [\"tamarin-prover\"]\n";
+    fs::write(folder.path().join("lanes.toml"), silent).expect("the settings");
+    let limited = Lanes::of(&Build::at(folder.path())).expect("they read");
+    for (settings, line, silence) in [
+        (&limited, "cargo test -p engine", Some(SignedDuration::from_mins(10))),
+        (&limited, "tamarin-prover --prove", None),
+        (&lanes(), "cargo test -p engine", None),
+    ] {
+        assert_eq!(settings.silence(&words(line)), silence, "{line}");
+    }
+}
+
 #[test]
 fn a_run_goes_ahead_for_a_listed_reason_alone() {
     let lanes = lanes();

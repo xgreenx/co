@@ -12,6 +12,7 @@ use co_github::GitHub;
 use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
+use co_store::order::Subtask;
 use co_store::roster::Roster;
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row, Wait, Waits};
@@ -21,10 +22,11 @@ use crate::company::{Company, CompanyError, not_one};
 use crate::hindsight::{Met, RedRun, RowRuns, RunsOf, TellsRuns, What, Work};
 use crate::plan::{HandFile, LastPlanned, Planned};
 
-mod fault;
-mod met;
+pub(crate) mod fault;
+pub(crate) mod met;
 mod seen;
 mod whole;
+use fault::Speaker;
 use met::Asked;
 pub use met::{MetAnswer, MetAnswerError};
 pub use seen::{LiveLook, LiveLookError};
@@ -264,10 +266,14 @@ impl<'t> Requests<'t> {
         }
     }
 
-    /// Those the store has as open, less those that name no row where `rowless` is false.
+    /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
+    /// company opened holds a row only where it is linked for it: the owner linked it to review it.
     fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
         let open = self.task.unsettled_links().map(|(pr, _)| pr);
-        open.filter(move |pr| self.own(pr).unwrap_or(rowless))
+        open.filter(move |pr| {
+            let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
+            self.own(pr).unwrap_or(rowless)
+        })
     }
 
     /// Those merged, less those that an earlier end of the row left, or of any row where they name none. Of its owner's
@@ -514,7 +520,7 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
             let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), write.now(), &told)?;
+            let before = Waits::of(&tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let row = Company::one_row(
                 task_id,
                 &Plan::from(write.text(&task.id, TaskFile::Plan)?.as_str()),
@@ -559,7 +565,19 @@ impl Company<'_> {
                     let whole = ending.whole(done)?;
                     let asked = Asked::of(self.met(&ending, &results, &runs.red, write.now()), done.met)?;
                     ending.told(done, &results, &whole, &asked)?;
-                    let met = self.said(write, &ending, &by, asked)?;
+                    let met = {
+                        let waits = format!("row {} of {task_id} does not end yet.", row.id());
+                        let speaker = Speaker {
+                            by: &by,
+                            row: Some(Subtask {
+                                task: task_id.clone(),
+                                row: row.id().to_owned(),
+                            }),
+                            tasks: &tasks,
+                            waits: &waits,
+                        };
+                        self.said(write, &speaker, asked)?
+                    };
                     self.count_waits(write, runs.waited)?;
                     ("done", results, None, whole.parts, ending.beside(), met)
                 }
@@ -606,12 +624,7 @@ impl Company<'_> {
             };
             let task = self.append(write, task_id.as_str(), finished.into(), None)?;
             self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(
-                &write.tasks()?.tasks,
-                |id| write.text(id, TaskFile::Plan),
-                write.now(),
-                &told,
-            )?;
+            let after = Waits::of(&write.tasks()?.tasks, |id| write.text(id, TaskFile::Plan), &told)?;
             let kept = Kept {
                 task: task_id.as_str(),
                 row: &row,

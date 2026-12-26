@@ -1,5 +1,5 @@
 //! What a hand write of a plan may not say of a row, since `co` alone knows it: a state other than `open`, `dropped` or
-//! `held (<why>)`, that a row is done, a take, a wait for what nothing names, a circle of waits, an owner cell nobody can
+//! `held (<why>)`, that a row is done, a take, a wait or a hold for what nothing names, a circle of waits, an owner cell nobody can
 //! be offered, a second open row of the same first word, a new or changed row without its points, and one in a table
 //! that has no column for its state.
 
@@ -14,7 +14,7 @@ use co_core::pattern;
 use regex::Regex;
 
 use super::points::scale;
-use super::{DROPPED, NEEDS, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, What};
+use super::{DROPPED, NEEDS, Need, OffScale, OwnerCell, POINTS, Plan, Points, Row, RowState, Table, What};
 
 /// The state of a row a person holds, with why.
 static HELD: LazyLock<Regex> = pattern!(r"(?i)^held \(.+\)$");
@@ -54,10 +54,15 @@ pub enum Untyped {
     },
     /// A take added, changed or taken away.
     Took,
-    /// A name in its `after` cell that is no row of any plan, nor a request, release, day or question.
+    /// A name in its `after` cell that is no row of any plan, nor a request, release, run or question.
     Unnamed(String),
     /// The owner in its `after` cell, with no question.
     Unasked,
+    /// A hold, new or changed, whose words name nothing that `co` can see end; whether they name the owner.
+    Endless {
+        /// Whether it waits for the owner's word.
+        owner: bool,
+    },
     /// Waits that come back to it, through these rows.
     Circle(Vec<String>),
     /// An owner cell of none of the forms by which a row is offered.
@@ -103,7 +108,7 @@ impl fmt::Display for Untyped {
             Untyped::State(state) => write!(
                 f,
                 "the state `{state}` is none of `open`, `held (<why>)` or the one `co` wrote; a row a person holds \
-                 back is `held (<why>)`."
+                 back is `held (<why>)`, with the name of what it waits for."
             ),
             Untyped::Done { task, row } => write!(
                 f,
@@ -117,11 +122,21 @@ impl fmt::Display for Untyped {
             Untyped::Unnamed(name) => write!(
                 f,
                 "`after` names `{name}`, which no plan has: a row of this plan by its first word, `T-0001 Row` of \
-                 another, a request's or a release's link, a day or a question, `Q-0001`."
+                 another, a request's or a release's link, a run, `run 128`, or a question, `Q-0001`."
             ),
             Untyped::Unasked => write!(
                 f,
                 "`after` names {OWNER} without a question: ask it with `co ask`, and name the question, `Q-0001`."
+            ),
+            Untyped::Endless { owner: true } => write!(
+                f,
+                "it is held for {OWNER} without a question, so no answer lets it go on: ask it with `co ask`, and write \
+                 `held (until Q-0001)` with its number."
+            ),
+            Untyped::Endless { owner: false } => f.write_str(
+                "it is held for nothing that `co` can see end: name another row in `after`, or the request, release, \
+                 run or question it is held for, as in `held (until run 128)`. A day is none: do what can be done now, \
+                 and keep a date with `co remind`.",
             ),
             Untyped::Circle(rows) => write!(f, "it waits for itself: {}.", rows.join(" → ")),
             Untyped::Owner => f.write_str(
@@ -250,11 +265,28 @@ impl Plan {
                 {
                     let held = format!("held ({state})");
                     let should = match WAITING.is_match(state) || REVIEW.is_match(state) || state.is_empty() {
-                        true => OPEN,
-                        false => held.as_str(),
+                        true => Some(OPEN),
+                        false => (!Need::named(state).is_empty()).then_some(held.as_str()),
                     };
                     why.push(Untyped::State(state.to_owned()));
-                    line = mend(line, "state", should);
+                    line = should.and_then(|should| mend(line, "state", should));
+                }
+                let state = |row: &Row| row.state.as_deref().map(str::trim).map(str::to_owned);
+                if let Some(hold) = row.on_hold().filter(|state| HELD.is_match(state))
+                    && waits(table)
+                    && row.held_for().is_empty()
+                    && old.and_then(state) != state(row)
+                {
+                    let mut words = hold.split(|c: char| !c.is_alphanumeric());
+                    let owner = |word: &str| {
+                        [OWNER_WORD, &*OWNER_NAME_WORD]
+                            .iter()
+                            .any(|one| word.eq_ignore_ascii_case(one))
+                    };
+                    why.push(Untyped::Endless {
+                        owner: words.any(owner),
+                    });
+                    line = None;
                 }
                 // One that only its table changed, by a column more, stays without its points until its lead gives them,
                 // and so does one of a table from before `after`.
@@ -341,6 +373,17 @@ impl Plan {
             });
         }
         Ok(found)
+    }
+
+    /// Its unfinished rows, of tables with the column `after`, that go on from none of `before`: a row of another name and
+    /// text is a new one, and so is one that opens again under the word of an ended row.
+    pub fn new_rows(&self, before: &Plan) -> Vec<Row> {
+        let (rows, was) = (self.rows(), before.rows());
+        let olds = Plan::olds(&was, &rows);
+        let new = rows.iter().zip(olds).filter(|(row, old)| {
+            row.unfinished() && waits(self.table_of(row)) && old.is_none_or(|old| RowState::ended(old).is_some())
+        });
+        new.map(|(row, _)| row.clone()).collect()
     }
 
     /// For each of `rows` the one of `was` it goes on from, none for a new row: the same line, else the same first cell,
