@@ -2,12 +2,13 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::envelope::{EndedRoute, FindRoute, InboxRoute, ReadRoute, ShowRoute};
 use co_messages::msg::reads::Reading;
 use co_messages::queue::OpenRoute;
+
+use super::Handlers;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of a member's inbox and of who wrote to whom.

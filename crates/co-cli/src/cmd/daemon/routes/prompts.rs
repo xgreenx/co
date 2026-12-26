@@ -2,8 +2,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::envelope::{HeldRoute, PostRoute, PromptRoute, StandsRoute, WaitRoute};
 use co_messages::msg::decisions::{DecisionsRoute, StoreDecisions};
@@ -13,7 +11,9 @@ use co_messages::msg::prompt::Prompting;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::wait::{LOOK, Wait};
 
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of a session's wait, its prompts, the stops that hold and the ringer.

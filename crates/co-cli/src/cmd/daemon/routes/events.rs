@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_core::{At, Clock, PullRequestRef, Refusal, StaffLimits};
 use co_github::Gh;
 use co_messages::msg::buttons::KeptButtons;
@@ -25,13 +23,14 @@ use co_watch::prs::{Hears, Prs};
 use co_watch::stages::StageReads;
 use co_watch::standings::RequestSources;
 
-use crate::main_head::MainSettings;
-use crate::provenance::Provenance;
-
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
 use crate::cmd::msg::ring::Machine;
+use crate::main_head::MainSettings;
+use crate::provenance::Provenance;
 
 /// The titles that the board's kept requests hold.
 struct OwnTitles(Arc<Prs<Gh>>);

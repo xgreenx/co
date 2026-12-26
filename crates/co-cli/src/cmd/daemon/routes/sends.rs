@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use crate::cmd::daemon::common::Common;
 use co_messages::answer::Served;
 use co_messages::awaited;
 use co_messages::envelope::SendRoute;
@@ -17,7 +15,9 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::queue::{GateRoute, ResolveRoute};
 use co_watch::calls::CalledSends;
 
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::managers::Managers;
 
 impl Common<'_> {

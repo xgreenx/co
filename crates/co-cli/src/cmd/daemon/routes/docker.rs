@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
+use co_messages::answer::Served;
+
 use super::Handlers;
 use crate::cmd::daemon::common::Common;
-use co_messages::answer::Served;
 
 impl Common<'_> {
     /// The handlers of the holds of Docker's machine; none where no settings describe one.

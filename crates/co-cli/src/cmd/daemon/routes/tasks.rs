@@ -2,10 +2,6 @@
 
 use std::sync::Arc;
 
-use super::Handlers;
-use co_staff::staff::Standings;
-
-use crate::cmd::daemon::common::Common;
 use co_core::StaffLimits;
 use co_messages::msg::buttons::KeptButtons;
 use co_page::deploys::TaskDeploys;
@@ -16,8 +12,11 @@ use co_page::steps::TaskSteps;
 use co_page::talk::TaskTalk;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_staff::staff::Standings;
 
+use super::Handlers;
 use crate::cmd::daemon::Daemon;
+use crate::cmd::daemon::common::Common;
 
 impl Common<'_> {
     /// The handlers of the tasks, their rows, talk and history, and of what waits for the owner, which says where
