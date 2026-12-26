@@ -91,10 +91,7 @@ pub struct MovedRepos {
 impl MovedRepos {
     /// Takes in `event`.
     pub fn hear(&mut self, event: &GitHubEvent) {
-        let request = event.number.map(|number| PullRequestRef {
-            repo: event.repo.clone(),
-            number,
-        });
+        let request = event.request();
         let head = event.head.clone().map(|head| (event.repo.clone(), head));
         let stacks = event.kind == Kind::PullRequest && matches!(event.change, None | Some(PrChange::State));
         if stacks || event.kind != Kind::Push && request.is_none() && head.is_none() {
