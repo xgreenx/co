@@ -814,11 +814,7 @@ impl Task {
 
     /// The requests for the row with the id `row` that have neither merged nor closed.
     pub fn open_requests_of(&self, row: &str) -> impl Iterator<Item = &PullRequestRef> {
-        let of_row = self
-            .pr_rows
-            .iter()
-            .filter(move |(_, rows)| rows.iter().any(|one| one == row));
-        of_row.map(|(pr, _)| pr).filter(|pr| !self.settled.contains_key(*pr))
+        self.prs_of(row).iter().filter(|pr| !self.settled.contains_key(*pr))
     }
 
     /// The ids of the plan rows that the linked `pr` is for; none where its link names no row.

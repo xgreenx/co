@@ -144,10 +144,8 @@ impl Task {
 
     /// When somebody first took `row`; none for one that nobody did.
     fn first_take(&self, row: &str) -> Option<Timestamp> {
-        self.events.iter().find_map(|event| match &event.body {
-            Body::Taken(taken) if taken.row == row => Some(event.at.into()),
-            _ => None,
-        })
+        let mut takes = self.events_of(row);
+        takes.find_map(|(_, event)| matches!(event.body, Body::Taken(_)).then(|| event.at.into()))
     }
 
     /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
