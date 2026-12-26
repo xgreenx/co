@@ -59,6 +59,7 @@ use crate::{
         Tell,
     },
     quote::Quote,
+    runners::Runners,
     tried::{
         Tried,
         Tries,
@@ -560,8 +561,8 @@ impl JobLog<'_> {
         line
     }
 
-    /// How many tests ended; none where no runner summed them up.
-    pub fn tests_run(&self) -> Option<u64> {
+    /// How many tests ended, as cargo, nextest and Playwright tell it, or else one of `runners`; none where none does.
+    pub fn tests_run(&self, runners: &Runners) -> Option<u64> {
         let lines = self.lines();
         let tallies = lines.filter_map(|line| {
             let found = TALLY.captures(&line)?;
@@ -572,7 +573,10 @@ impl JobLog<'_> {
                     .sum::<u64>(),
             )
         });
-        tallies.reduce(u64::saturating_add)
+        let told = || self.lines().filter_map(|line| runners.told(&line));
+        tallies
+            .reduce(u64::saturating_add)
+            .or_else(|| told().reduce(u64::saturating_add))
     }
 
     /// The failures, each of a page's tests named by `page` from what [`PAGE_FAILURE`] captured.
