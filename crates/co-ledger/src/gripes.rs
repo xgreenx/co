@@ -419,6 +419,12 @@ impl Gripes {
         Line::log_text(tasks)?.parse()
     }
 
+    /// The tasks they were named in.
+    pub fn tasks(&self) -> impl Iterator<Item = &str> {
+        let named = self.held.values().flat_map(|gripe| &gripe.named);
+        named.filter_map(|naming| Some(naming.row.as_ref()?.task.as_str()))
+    }
+
     /// Those named in no task but the ones that `shows` lets through. The others keep their ids.
     pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Gripes {
         self.held.retain(|_, gripe| gripe.shows(&shows));
