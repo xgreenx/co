@@ -855,9 +855,13 @@ pub enum ReadError {
 impl Refuses for ReadError {}
 
 impl ReadError {
-    /// Whether the member may not make the read, as it shows what the company's App is not on and not everybody reads.
+    /// Whether the read itself is at fault, and not what runs it: it shows what the company's App is not on and not
+    /// everybody reads, or it asks for more than one gives.
     pub fn denied(&self) -> bool {
-        matches!(self, ReadError::Private(_) | ReadError::Outside(_))
+        matches!(
+            self,
+            ReadError::Private(_) | ReadError::Outside(_) | ReadError::More
+        )
     }
 }
 
