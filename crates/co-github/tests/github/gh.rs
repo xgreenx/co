@@ -819,8 +819,10 @@ mod file_text {
         for n in 1..50 {
             files.push_str(&format!(r#","file{n}":{{"text":"a"}}"#));
         }
-        let told =
-            format!(r#"{{"data":{{"repository":{{"commit":{{"oid":"7f"}},{files}}}}}}}"#);
+        let commit = "7".repeat(40);
+        let told = format!(
+            r#"{{"data":{{"repository":{{"commit":{{"oid":"{commit}"}},{files}}}}}}}"#
+        );
         let script = ScriptedGh::new(&[Answer::ok(told)]);
         let paths: Vec<String> = (0..100).map(|n| format!("src/{n}.rs")).collect();
         let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
