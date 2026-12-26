@@ -60,6 +60,7 @@ mod publish;
 mod push_stop;
 mod queue;
 mod ran;
+mod reading;
 mod rehearsal;
 mod renamed;
 mod repaired;
