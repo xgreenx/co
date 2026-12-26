@@ -19,7 +19,7 @@ use crate::cmd::{
         BUILD,
         common::Common,
     },
-    hook::repaired::ShellToml,
+    hook::shelltoml::ShellToml,
 };
 
 impl Starting<'_> {

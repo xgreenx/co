@@ -122,6 +122,22 @@ impl CommandRunner for NoGh {
     }
 }
 
+/// A gh whose every page names a next one.
+struct Endless;
+
+impl CommandRunner for Endless {
+    fn run(&self, _: &Command) -> Result<Done, RunError> {
+        let next = "<https://api.github.com/repositories/1/pulls?page=2>; rel=\"next\"";
+        Ok(Done {
+            program: "gh".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: format!("HTTP/2.0 200 OK\r\nLink: {next}\r\n\r\n[1]").into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
 /// The daemon's handler, in a company with an App.
 struct Desk<R = Echo> {
     reads: OwnersReads<Counting<R>, SystemClock>,
@@ -344,12 +360,15 @@ fn a_compare_comes_from_the_copy_within_the_same_bounds() {
 }
 
 /// A look at a new version takes a warning for its fault. Breaks: warn of a read that the member may not make, by either
-/// route; or tell of one that gh did not answer as a word alone.
+/// route, or of one with too many pages; or tell of one that gh did not answer as a word alone.
 #[test]
 fn a_refused_read_is_a_word_in_the_log_and_a_failed_one_a_warning() {
     let desk = Desk::new();
     let link = "https://github.com/eve/secret/pull/1";
-    let refused: [&dyn Fn() -> bool; 3] = [
+    let endless = Desk::over(Endless);
+    let all = ["api", "repos/ada/company/pulls", "--paginate"];
+    let refused: [&dyn Fn() -> bool; 4] = [
+        &|| endless.ask(process::id(), &all).is_err(),
         &|| {
             desk.ask(process::id(), &["repo", "list", "someone"])
                 .is_err()
