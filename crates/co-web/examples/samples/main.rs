@@ -138,7 +138,7 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
-        (StreamRoute::NAME, json(&stream::sample()?)?),
+        (StreamRoute::NAME, json(&stream::sample(company.crew(&room)?)?)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

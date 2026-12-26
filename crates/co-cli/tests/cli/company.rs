@@ -61,6 +61,7 @@ use co_messages::word::TakeFileRoute;
 use co_review::at_rest::{GivenRest, RestRoute};
 use co_review::at_work::SENT_BACK;
 use co_review::early::{EarlyAsk, EarlyRoute, EarlyWords};
+use co_review::merge::FilesRoute;
 use co_review::news::{GivenNews, NewsRoute};
 use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
 use co_store::log::LogRow as _;
@@ -126,6 +127,8 @@ struct Queue {
     decided: bool,
     /// Whether a member's file has room.
     roomy: bool,
+    /// What the settings check found at the merge of each request.
+    settings: Option<String>,
     /// What the caller left with nobody.
     rest: Option<GivenRest>,
     /// The news of the tasks the caller runs.
@@ -388,6 +391,7 @@ impl Case {
                     };
                     Answer::of(&taken.1.lock().expect("the queue").roomy.then_some(picture))
                 }
+                (FilesRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").settings),
                 (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
                 (ApprovedRoute::NAME, Some(Written::Approved(_)), Some(refusal)) => Answer::refused(refusal),
                 (ApprovedRoute::NAME, Some(Written::Approved(pr)), None) => {

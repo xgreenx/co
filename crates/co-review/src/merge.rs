@@ -29,7 +29,7 @@ use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 use crate::verdict::Writer;
 
-pub use files::{Files, HeadFiles};
+pub use files::{Files, FilesRoute, HeadFiles};
 pub use trunk::Trunk;
 
 mod approval;
