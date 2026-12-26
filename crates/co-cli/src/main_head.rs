@@ -58,8 +58,9 @@ impl<'m> MainHead<'m> {
     /// The text of the file at `path`, from the checkout's root, in `head`, a commit of origin/main: what the working
     /// tree holds of it does not count.
     pub fn file(&self, head: &str, path: &str) -> Result<String, Refusal> {
-        let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
-        let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let show = Command::git(["show", &format!("{head}:{path}")], FETCH)
+            .cwd(self.main)
+            .env(self.env.clone());
         let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;
@@ -68,8 +69,8 @@ impl<'m> MainHead<'m> {
 
     /// The files in `folder` of the checkout's root, and in the folders below it, as `head` holds them.
     pub fn files(&self, head: &str, folder: &str) -> Result<Vec<String>, Refusal> {
-        let argv = ["git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", head, folder].map(String::from);
-        let list = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let argv = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", head, folder];
+        let list = Command::git(argv, FETCH).cwd(self.main).env(self.env.clone());
         let unread = |why: &dyn Display| Refusal::new(format!("cannot list {folder} in origin/main: {why}"));
         let done = System::default().run(&list).and_then(|done| done.checked());
         let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout).map_err(|e| unread(&e))?;
@@ -107,14 +108,12 @@ impl<'m> MainHead<'m> {
     pub fn newest(&self) -> Result<String, Refusal> {
         let address = MainHead::address(self.main, &self.env)?;
         let argv = [
-            "git",
             "fetch",
             "--quiet",
             &address,
             "+refs/heads/main:refs/remotes/origin/main",
-        ]
-        .map(String::from);
-        let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        ];
+        let fetch = Command::git(argv, FETCH).cwd(self.main).env(self.env.clone());
         self.main
             .fetches_main(|| System::default().run(&fetch).and_then(|done| done.checked()).map(drop))
             .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;

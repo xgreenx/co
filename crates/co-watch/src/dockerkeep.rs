@@ -7,7 +7,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -29,6 +29,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::News;
+use crate::duty::news::{Bell, BellNews};
 use crate::kernel::Kernel;
 use crate::state::StateFile;
 use crate::watcher::Input;
@@ -48,38 +49,33 @@ const STOP: Input = Input::Stopped("docker");
 /// What tells the checks whether Docker answers.
 pub struct DockerNews {
     answers: Arc<AtomicBool>,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
 
 /// What [`DockerNews`] last said, and its bell.
 #[derive(Clone)]
 pub struct DockerHeard {
     answers: Arc<AtomicBool>,
-    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    rung: BellNews,
 }
 
 impl DockerNews {
     /// What tells, and what the checks take from it.
     pub fn of() -> (DockerNews, DockerHeard) {
         let answers = Arc::default();
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let news = DockerNews {
             answers: Arc::clone(&answers),
             bell,
         };
-        let heard = DockerHeard {
-            answers,
-            bell: Arc::new(Mutex::new(Some(rung))),
-        };
+        let heard = DockerHeard { answers, rung };
         (news, heard)
     }
 
     /// Docker has answered a hold.
     pub fn answered(&self) {
         self.answers.store(true, Ordering::Release);
-        // Full or closed: a look is due already, or nobody looks.
-        let _ = self.bell.try_send(());
+        self.bell.ring();
     }
 
     /// The machine goes off, or is off.
@@ -96,8 +92,7 @@ impl DockerHeard {
 
     /// The bell that rings as Docker answers a hold, for the first who asks.
     pub fn news(&self) -> Option<Box<dyn News>> {
-        let bell = self.bell.lock().whole().take();
-        bell.map(|bell| Box::new(bell) as Box<dyn News>)
+        self.rung.taken()
     }
 }
 

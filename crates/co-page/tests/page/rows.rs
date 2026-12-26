@@ -7,9 +7,10 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{FeatureSaid, Finished, Orbit, PrRow, RowMoved};
 use co_fixtures::tasks::{linked, step};
+use co_page::OneTask;
 use co_page::features::{FeatureCounts, Told, Unread};
 use co_page::plans::Progress;
-use co_page::rows::{Ask, PlanRow, Rows, TaskPlan};
+use co_page::rows::{PlanRow, Rows, TaskPlan};
 use co_shown::Line;
 use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::spec::FeatureState;
@@ -39,7 +40,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };
-        let ask = Ask {
+        let ask = OneTask {
             task: task.parse().expect("a task"),
         };
         route.serve(ask).map_err(|refusal| refusal.to_string())

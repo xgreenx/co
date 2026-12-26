@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, Clock, PullRequestRef, Repo, Sha, TEAM_LEAD, Whole as _};
@@ -15,6 +14,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{News, Tell};
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
@@ -283,8 +283,8 @@ pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
-    bell: SyncSender<()>,
-    rung: Mutex<Option<Receiver<()>>>,
+    bell: Bell,
+    rung: BellNews,
 }
 
 impl PlaceLine {
@@ -300,14 +300,13 @@ impl PlaceLine {
             }
             line => line?,
         };
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         Ok(PlaceLine {
             line: Mutex::new(line),
             room,
             clock,
             bell,
-            rung: Mutex::new(Some(rung)),
+            rung,
         })
     }
 
@@ -349,8 +348,7 @@ impl PlaceLine {
             before
         });
         if self.waiting().iter().any(|one| one.mends.is_some() && !one.room) {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
         before
     }
@@ -440,8 +438,7 @@ impl PlaceLine {
             line.insert(at, one);
             Ok(before)
         })?;
-        // Full or closed: a look is due already, or nobody looks.
-        let _ = self.bell.try_send(());
+        self.bell.ring();
         Ok(before)
     }
 
@@ -511,8 +508,7 @@ impl PlaceLine {
 
     /// What tells of a change that may free a place; none once it was taken.
     pub(crate) fn news(&self) -> Option<Box<dyn News>> {
-        let rung = self.rung.lock().whole().take()?;
-        Some(Box::new(rung))
+        self.rung.taken()
     }
 }
 
@@ -554,8 +550,7 @@ impl Hears for PlaceLine {
         let ends = event.kind == Kind::WorkflowRun && !event.going && event.number.is_none();
         if (frees || gone || ends && self.mends(&event.repo)) && self.waiting().iter().any(|one| one.repo == event.repo)
         {
-            // Full or closed: a look is due already, or nobody looks.
-            let _ = self.bell.try_send(());
+            self.bell.ring();
         }
     }
 }

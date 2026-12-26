@@ -48,6 +48,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
 use co_messages::traffic::TrafficRoute;
+use co_page::OneTask;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
@@ -61,7 +62,7 @@ use co_page::members::{AtLimit, Crew, Crews, MembersRoute};
 use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
-use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
+use co_page::rows::{Rows, RowsRoute, TaskPlan};
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
 use co_page::stream::StreamRoute;
@@ -777,7 +778,7 @@ impl Company {
             screens: self.screens(),
             store: Arc::clone(self.store().reading()),
         };
-        Ok(route.serve(Ask {
+        Ok(route.serve(OneTask {
             task: "T-0001".parse()?,
         })?)
     }

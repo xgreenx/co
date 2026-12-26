@@ -17,7 +17,7 @@ use co_shown::{PageList, Unnamed};
 use co_store::roster::Directory;
 use co_store::store::ReadStore;
 use co_sys::OwnFolder as _;
-use jiff::civil::Date;
+use co_usage::stamp::UtcDay as _;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -99,11 +99,6 @@ fn ended(now: Timestamp) -> Option<Timestamp> {
     let today = now.with().hour(ENDS).minute(0).second(0).subsec_nanosecond(0).build();
     let today = today.ok()?.timestamp();
     Some(if today <= now.timestamp() { today } else { today - LONG })
-}
-
-/// The day a list bears, its last hours'.
-fn named(end: Timestamp) -> Date {
-    end.to_zoned(TimeZone::UTC).date()
 }
 
 /// The file of a day: when it ended and what came of it.
@@ -281,12 +276,12 @@ impl<S: Staffed + Send + 'static> Duty for ReadDays<S> {
         let Some(end) = ended(now) else {
             return Ok(Vec::new());
         };
-        if told.read.is_some_and(|read| read >= end) || named(end) > day.last {
+        if told.read.is_some_and(|read| read >= end) || end.utc_day() > day.last {
             return Ok(Vec::new());
         }
         let folder = day.folder(&self.home);
         folder.make_own().map_err(DayError::io(&folder))?;
-        let file = folder.join(format!("{}.md", named(end)));
+        let file = folder.join(format!("{}.md", end.utc_day()));
         if !file.exists() {
             let write = |came| {
                 let list = List { end, came }.to_string();

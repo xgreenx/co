@@ -25,14 +25,15 @@ use co_watch::conflicts::{ConflictNews, ConflictsHeard};
 use co_watch::crowded::{Crowd, OpenPulls};
 use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
-use co_watch::followmain::{MainBell, MainNews};
+use co_watch::duty::news::BellNews;
+use co_watch::followmain::MainNews;
 use co_watch::hook::GitHubSettlements;
 use co_watch::mergelooks::MergeLooks;
 use co_watch::offers::OfferNews;
 use co_watch::placeline::PlaceLine;
 use co_watch::program::{Built, Program};
 use co_watch::standings::OpenRequests;
-use co_watch::train::{TrainBell, TrainNews};
+use co_watch::train::TrainNews;
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 use co_watch::waiting::Waiting;
@@ -106,11 +107,11 @@ pub struct Common<'d> {
     /// What hears of a release's workflow and of a push that may name another version.
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
-    pub train_heard: TrainBell,
+    pub train_heard: BellNews,
     /// What hears of a push to main of the company's repository.
     pub main: Arc<MainNews>,
     /// What it heard, for the duty.
-    pub main_heard: MainBell,
+    pub main_heard: BellNews,
     /// What hears of a pull request with a merge line, and what puts a merge on the owner's list.
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.

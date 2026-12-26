@@ -7,15 +7,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow};
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
 use co_session::call::Call;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, Tell};
 use crate::safeguards::Staffed;
 use crate::unbegun::Attendance;
@@ -182,11 +184,11 @@ impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
         self.due
     }
 
+    /// The changes of the sessions from now on.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Changes {
-            seen: self.room.moves(Part::Staff),
-            room: Arc::clone(&self.room),
-        })))
+        let first = Some(self.room.moves(Part::Staff));
+        let count = |room: &Room, _: &Mailroom| room.moves(Part::Staff);
+        Ok(Some(Box::new(CountNews::since(first, &self.room, count))))
     }
 
     /// A question whose record says no moment counts as one that stood long.
@@ -215,27 +217,5 @@ impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
             told.0.insert(row.session.clone(), row.since);
         }
         Ok(tells)
-    }
-}
-
-/// A change of a session, as the room counts them.
-struct Changes {
-    room: Arc<Room>,
-    /// The count at the last look.
-    seen: u64,
-}
-
-impl News for Changes {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (room, seen) = (&self.room, self.seen);
-            let moved = room.wait(Instant::now() + IDLE, |_| {
-                Some(room.moves(Part::Staff)).filter(|now| *now != seen)
-            });
-            if let Some(moved) = moved {
-                self.seen = moved;
-                return Ok(());
-            }
-        }
     }
 }

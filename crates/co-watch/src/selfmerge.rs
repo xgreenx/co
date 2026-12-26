@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::conflicts::WHOLE;
 use crate::duty::{Duty, News, Tell};
-use crate::offers::{Moved, Named, OfferNews, Subject};
+use crate::offers::{Named, OfferNews, Subject};
 
 /// The shortest sleep, and how soon a merge whose end nobody knows is read again.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -341,7 +341,7 @@ impl Duty for Unmerged {
     type Error = Refusal;
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+        Ok(Some(self.news.wakes()))
     }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Refusal> {
@@ -384,7 +384,7 @@ where
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+        Ok(Some(self.news.wakes()))
     }
 
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {

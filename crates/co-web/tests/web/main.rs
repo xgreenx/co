@@ -26,6 +26,7 @@ use co_messages::files::{FileKind, Files, LARGEST, Stored};
 use co_messages::msg::press::routes::{Became, ChallengeRoute, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::{FileRoom, FileRoomRoute, LONGEST};
+use co_page::OneTask;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::disk::{AskDisk, DiskFacts, DiskRoute, DiskStands};
@@ -36,8 +37,8 @@ use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
-use co_page::rows::{self, Rows, RowsRoute};
-use co_page::steps::{self, StepsRoute, Walked};
+use co_page::rows::{Rows, RowsRoute};
+use co_page::steps::{StepsRoute, Walked};
 use co_page::stream::{Changes, Held, Key, Stream, StreamRoute, Topic};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
@@ -1158,7 +1159,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/page.rows?task=T-0001");
     assert_eq!(serde_json::from_str::<Rows>(&answer.body).expect("the answer"), plan);
     let task = "T-0001".parse().expect("a task");
-    assert_eq!(company.asked::<RowsRoute>(), [rows::Ask { task }]);
+    assert_eq!(company.asked::<RowsRoute>(), [OneTask { task }]);
 
     let place = "2026-05-04T09%3A30%3A00%2Fhttps%3A%2F%2Fgithub.com%2Facme%2Fshop%2Fpull%2F7";
     let answer = page.get(&format!("/answers/page.history?task=T-0001&before={place}"));
@@ -1225,7 +1226,7 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         walked
     );
     let task = "T-0001".parse().expect("a task");
-    assert_eq!(company.asked::<StepsRoute>(), [steps::Ask { task }]);
+    assert_eq!(company.asked::<StepsRoute>(), [OneTask { task }]);
 
     let answer = page.get("/answers/page.gripes");
     assert_eq!(

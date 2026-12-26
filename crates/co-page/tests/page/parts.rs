@@ -98,7 +98,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
     let [pr] = prs(Vec::new()).try_into().expect("one pull request");
     assert_eq!((pr.owner.as_str(), pr.repo.as_str(), pr.number), ("acme", "shop", 9));
     assert_eq!(pr.registered_by.as_ref().map(|name| name.as_str()), Some("dev-1"));
-    assert_eq!((pr.next, pr.since), (Next::Author, at(1)));
+    assert_eq!((pr.next, pr.since), (Next::Author, None));
     assert_eq!(pr.rows, Vec::<String>::new());
 
     let named = PrRow {
@@ -110,7 +110,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
     assert_eq!(pr.rows, ["Shelf", "Cart"]);
 
     let [pr] = prs(vec![approve("developer")]).try_into().expect("one pull request");
-    assert_eq!((pr.next, pr.since), (Next::Reviewers, at(2)));
+    assert_eq!((pr.next, pr.since), (Next::Reviewers, None));
 
     assert_eq!(prs(vec![settled(OPEN, PrState::Merged)]), []);
 }

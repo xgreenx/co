@@ -9,7 +9,6 @@ use std::fmt;
 use std::io;
 use std::mem;
 use std::ops::Not;
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,6 +25,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -76,30 +76,26 @@ struct Shared {
 /// What tells the duty of a push to a base it watches and of an event of a pull request.
 pub struct ConflictNews {
     shared: Arc<Mutex<Shared>>,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
 
 /// What [`ConflictNews`] heard and the duty has not looked at yet.
 #[derive(Clone)]
 pub struct ConflictsHeard {
     shared: Arc<Mutex<Shared>>,
-    bell: Arc<Mutex<Option<Receiver<()>>>>,
+    rung: BellNews,
 }
 
 impl ConflictNews {
     /// What hears, and what the duty takes from it.
     pub fn of() -> (ConflictNews, ConflictsHeard) {
         let shared = Arc::new(Mutex::default());
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
+        let (bell, rung) = Bell::hung();
         let news = ConflictNews {
             shared: Arc::clone(&shared),
             bell,
         };
-        let heard = ConflictsHeard {
-            shared,
-            bell: Arc::new(Mutex::new(Some(rung))),
-        };
+        let heard = ConflictsHeard { shared, rung };
         (news, heard)
     }
 }
@@ -121,8 +117,7 @@ impl Hears for ConflictNews {
             _ => return,
         }
         drop(shared);
-        // Full or closed: a look is due already, or nobody looks.
-        let _ = self.bell.try_send(());
+        self.bell.ring();
     }
 }
 
@@ -696,8 +691,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.heard.bell.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.heard.rung.taken())
     }
 
     fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {

@@ -11,8 +11,8 @@ use std::time::Duration;
 use co_core::{Build, ConfigError, MANAGER, Refusal};
 use co_messages::messages::record::Wake;
 use co_usage::Document;
+use co_usage::stamp::UtcDay as _;
 use jiff::civil::Date;
-use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -256,7 +256,7 @@ impl<S: Spending> Pace<S> {
     /// The tasks that used the most in the last seven days, a line each, as a paragraph; why there is none where they
     /// do not read.
     fn tasks(&self, now: Timestamp) -> String {
-        let since = (now - EARLIER).to_zoned(TimeZone::UTC).date();
+        let since = (now - EARLIER).utc_day();
         let document = match self.spending.since(since, now) {
             Ok(document) => document,
             Err(error) => return format!("What the tasks used does not read: {error}"),

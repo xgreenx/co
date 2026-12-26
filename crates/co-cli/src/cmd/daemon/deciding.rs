@@ -4,13 +4,10 @@ use std::sync::Arc;
 
 use co_core::{At, Clock as _};
 use co_core::{Build, DecisionId, Refusal, SystemClock};
-use co_github::Carry;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach, Spoken, Wanted};
 use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
-use co_review::holds::Untold;
-use co_store::roster::Session;
 use co_store::settings::Settings;
 use co_store::store::{Store, Write};
 use co_store::task::Tasks as _;
@@ -78,16 +75,7 @@ impl Decides for LedgerDecides {
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
             write.add_rows(&[line], "decision")?;
-            let company = Company {
-                config: &set.config,
-                build: &set.build,
-                store: self.store.as_ref(),
-                session: Session::watcher(),
-                carry: Box::new(None::<Carry<'_>>),
-                holds: Box::new(Untold),
-                questions: Box::new(Untold),
-                stages: Box::new(Untold),
-            };
+            let company = Company::watcher(&set.config, &set.build, self.store.as_ref());
             // The decision stands; its page is printed again with the task's next change.
             if let Err(error) = company.print_decisions(write, about.task.as_str()) {
                 tracing::warn!(%error, task = %about.task, "the page of a task's decisions stays as it was");

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use std::{io, mem};
 
 use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
@@ -20,6 +20,7 @@ use co_store::index::Index;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::conflicts::WHOLE;
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -70,6 +71,20 @@ impl OfferNews {
     pub(crate) fn named(&self) -> MutexGuard<'_, Named> {
         self.named.lock().whole()
     }
+
+    /// What wakes a duty that follows them: an event of a request with a line, another line, hold or merge on the owner's
+    /// list, or a change of the tasks, whose verdicts and switches it reads.
+    pub(crate) fn wakes(&self) -> Box<dyn News> {
+        let heard = Arc::clone(&self.heard);
+        let count = move |room: &Room, mailroom: &Mailroom| {
+            (
+                Subject::logged(mailroom),
+                mailroom.self_merge().is_some(),
+                [heard.load(Ordering::SeqCst), room.moves(Part::Store)],
+            )
+        };
+        Box::new(CountNews::since(None, &self.room, count))
+    }
 }
 
 impl Hears for OfferNews {
@@ -102,40 +117,6 @@ impl Hears for OfferNews {
         drop(named);
         self.heard.fetch_add(1, Ordering::SeqCst);
         self.room.wake();
-    }
-}
-
-/// What wakes the duty: an event of a request with a line, another line, hold or merge on the owner's list, or a change
-/// of the tasks, whose verdicts and switches it reads.
-pub(crate) struct Moved {
-    news: OfferNews,
-    seen: Option<(BTreeMap<PullRequestRef, Subject>, bool, [u64; 2])>,
-}
-
-impl Moved {
-    /// One whose first wait ends at once.
-    pub(crate) fn of(news: OfferNews) -> Moved {
-        Moved { news, seen: None }
-    }
-}
-
-impl News for Moved {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (OfferNews { room, heard, .. }, seen) = (&self.news, &self.seen);
-            let now = room.wait(Instant::now() + IDLE, |mailroom| {
-                let now = (
-                    Subject::logged(mailroom),
-                    mailroom.self_merge().is_some(),
-                    [heard.load(Ordering::SeqCst), room.moves(Part::Store)],
-                );
-                (seen.as_ref() != Some(&now)).then_some(now)
-            });
-            if now.is_some() {
-                self.seen = now;
-                return Ok(());
-            }
-        }
     }
 }
 
@@ -315,7 +296,7 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+        Ok(Some(self.news.wakes()))
     }
 
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, PassError> {

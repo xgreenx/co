@@ -7,18 +7,16 @@ use std::time::Duration;
 
 use co_core::daemon::{Route, Serves, Unanswered, ask};
 use co_core::{Build, Refusal, TaskId};
-use co_github::Carry;
 use co_ledger::stages::{Ask, Stages};
 use co_ledger::{Projects, Reminders};
 use co_messages::messages::room::Room;
 use co_review::company::Company;
 use co_review::decided::Holdings as _;
-use co_review::holds::Untold;
 use co_review::order::{By, Sequence};
 use co_review::split::{Splits as _, UNREAD};
 use co_store::order::Subtask;
 use co_store::page::{Page, RowStages};
-use co_store::roster::{Directory, Session};
+use co_store::roster::Directory;
 use co_store::settings::{Settings, SettingsSet};
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
@@ -276,14 +274,9 @@ impl<G: Send + Sync> KeptPages<G> {
     fn pages<'a>(&'a self, set: &'a SettingsSet) -> Pages<'a> {
         Pages {
             company: Company {
-                config: &set.config,
-                build: &set.build,
-                store: &*self.store,
-                session: Session::watcher(),
-                carry: Box::new(None::<Carry<'_>>),
-                holds: Box::new(Untold),
                 questions: Box::new(&*self.room),
                 stages: Box::new(ReadStages(&self.stages)),
+                ..Company::watcher(&set.config, &set.build, &*self.store)
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
         }

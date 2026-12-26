@@ -7,7 +7,8 @@ use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
 use co_fixtures::tasks::step;
 use co_messages::members::KeptStaff;
-use co_page::steps::{Ask, Span, TaskSteps, Walk, Walked};
+use co_page::OneTask;
+use co_page::steps::{Span, TaskSteps, Walk, Walked};
 use co_store::raised::{Raised, RaisedId, Stands};
 use co_store::store::Store;
 use co_store::task::Step;
@@ -31,7 +32,7 @@ impl Page {
             screens: self.days.screens.clone(),
         };
         let task = task.parse().expect("a task");
-        route.serve(Ask { task })
+        route.serve(OneTask { task })
     }
 
     /// The blocker `id` for `to` stands in the log of the task from the second `from` until `until`.

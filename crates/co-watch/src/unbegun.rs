@@ -7,12 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::{DecisionId, MANAGER, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, WATCHER, Work};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
@@ -24,6 +25,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::alone::Alone as _;
+use crate::duty::news::CountNews;
 use crate::duty::{Duty, News, PassError, Tell};
 
 /// How long a member has to begin an ask.
@@ -388,11 +390,11 @@ impl<A: Attendance> Duty for Unbegun<A> {
         self.clocks.next(now)
     }
 
+    /// A record the room logged, or a turn that ended: an ask came or left, or a member became free.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved {
-            room: Arc::clone(&self.sends.room),
-            seen: (Seq::default(), 0),
-        })))
+        let count = |room: &Room, mailroom: &Mailroom| (mailroom.seq(), room.served());
+        let first = Some((Seq::default(), 0));
+        Ok(Some(Box::new(CountNews::since(first, &self.sends.room, count))))
     }
 
     fn pass(&mut self, told: &mut UnbegunTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
@@ -469,26 +471,5 @@ impl<A: Attendance> Duty for Unbegun<A> {
             }
         }
         Ok(tells)
-    }
-}
-
-/// A record the room logged, or a turn that ended: an ask came or left, or a member became free.
-struct Moved {
-    room: Arc<Room>,
-    seen: (Seq, u64),
-}
-
-impl News for Moved {
-    fn wait(&mut self) -> io::Result<()> {
-        loop {
-            let (room, seen) = (&self.room, self.seen);
-            let now = room.wait(Instant::now() + IDLE, |mailroom| {
-                Some((mailroom.seq(), room.served())).filter(|now| *now != seen)
-            });
-            if let Some(now) = now {
-                self.seen = now;
-                return Ok(());
-            }
-        }
     }
 }

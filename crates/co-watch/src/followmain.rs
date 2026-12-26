@@ -5,16 +5,16 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::process::Child;
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Refusal, Repo, Sha, TEAM_LEAD, Whole as _};
+use co_core::{Refusal, Repo, Sha, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::duty::news::{Bell, BellNews};
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -57,19 +57,14 @@ pub trait Comes: Send + 'static {
 /// Hears a push to main of the company's repository, and the end of a call that held the checkout back.
 pub struct MainNews {
     company: Repo,
-    bell: SyncSender<()>,
+    bell: Bell,
 }
-
-/// The bell that [`MainNews`] rings; the first who waits on it takes it.
-#[derive(Clone)]
-pub struct MainBell(Arc<Mutex<Option<Receiver<()>>>>);
 
 impl MainNews {
     /// What hears of `company`, and what the duty waits on.
-    pub fn of(company: Repo) -> (MainNews, MainBell) {
-        // One place: news that waits already covers the next.
-        let (bell, rung) = mpsc::sync_channel(1);
-        (MainNews { company, bell }, MainBell(Arc::new(Mutex::new(Some(rung)))))
+    pub fn of(company: Repo) -> (MainNews, BellNews) {
+        let (bell, rung) = Bell::hung();
+        (MainNews { company, bell }, rung)
     }
 
     /// Has the duty look once `call` has ended: a `co version` holds the checkout back as long as it runs, also one that
@@ -79,22 +74,17 @@ impl MainNews {
             .name("co version".to_owned())
             .spawn(move || {
                 let ended = call.wait();
-                self.ring();
+                self.bell.ring();
                 ended
             })
             .map(drop)
-    }
-
-    fn ring(&self) {
-        // Full or closed: a look is due already, or nobody looks.
-        let _ = self.bell.try_send(());
     }
 }
 
 impl Hears for MainNews {
     fn hear(&self, event: &GitHubEvent) {
         if event.kind == Kind::Push && event.repo == self.company && event.branch.as_deref() == Some(MAIN) {
-            self.ring();
+            self.bell.ring();
         }
     }
 }
@@ -113,7 +103,7 @@ pub struct FollowTold {
 /// The duty.
 pub struct FollowMain<F> {
     follows: F,
-    bell: MainBell,
+    rung: BellNews,
     /// Whether the last look left the checkout behind main.
     behind: bool,
     /// What held it back at the last look, and since when. GitHub may tell of a merge a little after its push, so a cause
@@ -122,11 +112,11 @@ pub struct FollowMain<F> {
 }
 
 impl<F: Follows> FollowMain<F> {
-    /// The duty that has `follows` move the checkout as `bell` rings.
-    pub fn of(follows: F, bell: MainBell) -> FollowMain<F> {
+    /// The duty that has `follows` move the checkout as the bell of `rung` rings.
+    pub fn of(follows: F, rung: BellNews) -> FollowMain<F> {
         FollowMain {
             follows,
-            bell,
+            rung,
             behind: false,
             seen: None,
         }
@@ -166,10 +156,8 @@ impl<F: Follows> Duty for FollowMain<F> {
         self.behind.then(|| now + AGAIN)
     }
 
-    /// The first call takes the bell.
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        let bell = self.bell.0.lock().whole().take();
-        Ok(bell.map(|bell| Box::new(bell) as Box<dyn News>))
+        Ok(self.rung.taken())
     }
 
     fn pass(&mut self, told: &mut FollowTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {

@@ -35,7 +35,6 @@ pub use board::{
     CallBoard, CallNews, CalledSends, CallsRoute, Followed, HearRoute, NotTaken, OpenSeat, SeatTakes, TakeRoute,
 };
 
-use self::board::Moved;
 use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
 use crate::recalls::{Push, Pushes, Reader as PushReader};
 use crate::unbegun::Attendance;
@@ -876,7 +875,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+        Ok(Some(self.news.wakes()))
     }
 
     fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
