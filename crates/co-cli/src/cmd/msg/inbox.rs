@@ -197,14 +197,19 @@ impl Show {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// Prints the message to `out`, then marks it read.
-    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
+    /// Prints the message to `out` and leaves it unread.
+    pub(crate) fn tell(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
         let message = ask::<ShowRoute>(daemon, &self.id, ANSWER)?;
         let co = home.co();
         out.print(Shown {
             message: &message,
             co: &co,
-        })?;
+        })
+    }
+
+    /// Prints the message to `out`, then marks it read.
+    pub(crate) fn print(&self, daemon: &dyn Daemon, home: &Home, out: &mut dyn Write) -> Result<(), Refusal> {
+        self.tell(daemon, home, out)?;
         // Marked once printed: a message whose print failed stays unread. One the caller sent, or read before, is none
         // of its unread messages, so nothing is marked.
         ask::<ReadRoute>(daemon, &vec![self.id], ANSWER)?;

@@ -29,6 +29,7 @@ use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::present::{AtLimits, Present, RestingAtLimits};
 use crate::cmd::daemon::pressing::PressNews;
 use crate::cmd::msg::ring::Machine;
+use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
 use crate::provenance::Provenance;
 
@@ -68,7 +69,7 @@ impl Common<'_> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
-        self.follow_requests(checks.clone())?;
+        self.follow_requests(checks.clone(), presses.clone())?;
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
@@ -96,6 +97,13 @@ impl Common<'_> {
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;
+        let pages = Arc::new(KeptPages {
+            config: self.daemon.config.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(store.reading()),
+            room: self.room.clone(),
+            stages: Arc::clone(&stages),
+        });
         let table = WorkTable {
             talk: Arc::new(self.talk()),
             seen: Arc::clone(&self.seen),
@@ -144,6 +152,8 @@ impl Common<'_> {
             Arc::new(approves),
             prs,
             stages,
+            Arc::new(TellsPages(Arc::clone(&pages))),
+            Arc::new(TellsOrders(pages)),
             Arc::new(table),
             self.versions.clone(),
             Arc::new(wakes),
@@ -153,8 +163,9 @@ impl Common<'_> {
         ])
     }
 
-    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`.
-    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>) -> Result<(), Refusal> {
+    /// Has the thread of the open requests' standings read them from now on, their checks through `checks`, and tell
+    /// `presses` of each look.
+    fn follow_requests(&self, checks: Arc<HeadChecks<Gh>>, presses: Arc<PressNews>) -> Result<(), Refusal> {
         let clock = self.clock.clone();
         let looks = RequestSources {
             store: Arc::clone(self.daemon.store.reading()),
@@ -163,7 +174,7 @@ impl Common<'_> {
             carry: self.carry.clone(),
             checks: Box::new(move |prs| checks.read(prs, clock.now())),
         };
-        let started = Arc::clone(&self.standings).follow(looks);
+        let started = Arc::clone(&self.standings).follow(looks, move || presses.looked());
         started.map_err(|error| {
             Refusal::new(format!(
                 "co daemon: the thread of the open requests did not start: {error}"

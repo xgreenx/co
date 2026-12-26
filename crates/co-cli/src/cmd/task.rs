@@ -9,30 +9,23 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::{ChatTaskId, DecisionId, Home, MANAGER, Refusal, TaskId, daemon};
-use co_github::github::GitHub;
-use co_ledger::{Projects, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::company::{Merges, NewTask, Pin};
-use co_review::decided::Holdings as _;
-use co_review::split::{Splits as _, UNREAD};
 use co_store::Plan;
 use co_store::board::{BoardRoute, Form};
 use co_store::origin::Origin;
-use co_store::page::{Page, RowStages};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::Queue;
-use co_store::raised::TellsQuestions as _;
-use co_store::roster::{Directory, Roster};
+use co_store::roster::Roster;
 use co_store::store::{ReadStore, Store};
-use co_store::task::{NoCarry, Task, TaskFile, Tasks, Telling};
+use co_store::task::{NoCarry, Task, TaskFile, Tasks as _, Telling};
 use co_usage::stamp::UtcDay as _;
 use co_watch::kernel::Kernel;
 use co_watch::queues::{QueueRoute, Queued};
 use co_watch::stillneeded::{Asking, Kept, Stops};
 use co_watch::watcher::{Input, Next, Watch};
-use jiff::Timestamp;
 
 use crate::cmd::msg::ANSWER;
 use crate::cmd::order::{MoveArgs, OrderArgs};
@@ -45,8 +38,6 @@ use crate::{Checked, Command, Company, Context};
 const LIST: Duration = Duration::from_secs(50);
 /// How long the publisher's notice to the managers may take.
 const TELL_DEADLINE: Duration = Duration::from_secs(10);
-/// How many later looks that ended a task's page shows, the last ones.
-const LOOKED_SHOWN: usize = 5;
 
 /// `task`, `queue` and `publish`: the task store's commands.
 #[derive(Debug, Subcommand)]
@@ -208,79 +199,6 @@ pub struct ListArgs {
 pub struct ShowArgs {
     /// the task
     pub id: TaskId,
-}
-
-impl ShowArgs {
-    /// The task's page, with what the owner decided for all of it. One whose texts stay with its members is refused to
-    /// any other caller, a member that left the staff too.
-    fn page(&self, company: &Company<'_>) -> Result<String, Refusal> {
-        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
-        let store = company.reader()?;
-        let id = self.id.as_str();
-        let task = store.load(id).map_err(|e| refused(&e))?;
-        let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
-        let staff = Directory::load(store).map_err(|e| refused(&e))?;
-        if !staff.shows(&task, company.session()?, &closed) {
-            return Err(refused(&format!("{id} stays with its members")));
-        }
-        let github = company.pr_states()?;
-        let github = github.as_ref().map(|github| github as &dyn GitHub);
-        let questions = task
-            .id
-            .parse()
-            .map_err(|e| refused(&e))
-            .and_then(|id| company.of(&[id]));
-        let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
-        let stages = company.stages(Some(&self.id));
-        let stages = stages.inspect_err(|error| tracing::warn!(%error, "co task show: how far its rows are"));
-        let stages = stages.ok().map(|stages| RowStages {
-            sum: stages.counted(&self.id).to_string(),
-            old: stages.old(Timestamp::now()),
-            untold: stages.failed.clone(),
-            rows: stages
-                .rows
-                .iter()
-                .map(|(key, row)| (key.row.clone(), row.to_string()))
-                .collect(),
-        });
-        let page = Page::of(store, &task, github, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
-        let projects = Projects::of(company.build()).map_err(|e| refused(&e))?;
-        let decided = store.whole_task(&task, &projects).map_err(|e| refused(&e))?;
-        let split = match task.last_split() {
-            Some(last) => {
-                let plan = store.text(id, TaskFile::Plan).map_err(|e| refused(&e))?;
-                let split = company.looking()?.split_of(&self.id, &plan);
-                let split = split.inspect_err(|error| tracing::warn!(%error, "co task show: the counts of its split"));
-                let split = split.map_or(UNREAD.to_owned(), |split| split.to_string());
-                let answer = match &last.answer {
-                    Some(why) => format!(
-                        "- First: {}\n- Side by side: {}\n- Tests: {}\n",
-                        why.first, why.beside, why.tests
-                    ),
-                    None => "- Nobody said yet why no other split is faster.\n".to_owned(),
-                };
-                format!("The split of its rows, as the plan stands:\n{split}What its planner said of it:\n{answer}")
-            }
-            None => String::new(),
-        };
-        let reminders = Reminders::of(&**store).map_err(|e| refused(&e))?;
-        let mut looks = String::new();
-        for (reminder, look) in reminders.looks() {
-            if look.row.task.as_str() == id {
-                looks += &format!(
-                    "  {}, by {} on {}: {}\n",
-                    look.row, look.by, reminder.due, reminder.text
-                );
-            }
-        }
-        for (look, found) in reminders.looked(id).take(LOOKED_SHOWN) {
-            looks += &format!("  {} {found}\n", look.row);
-        }
-        if !looks.is_empty() {
-            looks.insert_str(0, "Later looks at rows that ended:\n");
-        }
-        Ok(format!("{page}{looks}{split}{}", decided.page()))
-    }
 }
 
 /// `co task quiet`: each open task as the question whether it is still needed reads it.
@@ -543,7 +461,7 @@ impl Command for TaskArgs {
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::Show(show)) => {
-                let page = show.page(&ctx.company)?;
+                let page = ctx.company.page_of(&show.id)?;
                 ctx.out
                     .write_all(page.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task show: {e}")))?;

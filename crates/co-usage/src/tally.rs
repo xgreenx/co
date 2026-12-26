@@ -11,7 +11,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "test-helpers")]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use co_core::company::USAGE_HISTORY_TASK;
 use co_core::daemon::Serves;
@@ -28,6 +28,7 @@ use crate::live::Meta;
 use crate::log::{Cursor, Entry, Grown, Kind, Log, PIECE};
 use crate::mail::Mail;
 use crate::refs::Words;
+use crate::reviews::Verdicts;
 use listing::Listing;
 
 /// How long one answer serves every ask equal to its own: each session that draws the board asks once a minute.
@@ -129,6 +130,8 @@ pub(crate) struct Inner {
 /// The tally: every log's reads, the message log folded, and the sessions seen running.
 pub struct Tally {
     places: Places,
+    /// Who tells which turns were reviews.
+    verdicts: Arc<dyn Verdicts>,
     kept: Kept,
     piece: u64,
     inner: Mutex<Inner>,
@@ -140,17 +143,18 @@ pub struct Tally {
 }
 
 impl Tally {
-    /// A tally reading and keeping in `places`, a log `PIECE` bytes at a time; it reads nothing until its first pass or
-    /// answer.
-    pub fn new(places: Places) -> Tally {
-        Tally::reading(places, PIECE)
+    /// A tally reading and keeping in `places`, with the reviews that `verdicts` tells, a log `PIECE` bytes at a time;
+    /// it reads nothing until its first pass or answer.
+    pub fn new(places: Places, verdicts: Arc<dyn Verdicts>) -> Tally {
+        Tally::reading(places, verdicts, PIECE)
     }
 
     /// [`Tally::new`] reading `piece` bytes at a time.
-    pub fn reading(places: Places, piece: u64) -> Tally {
+    pub fn reading(places: Places, verdicts: Arc<dyn Verdicts>, piece: u64) -> Tally {
         Tally {
             kept: Kept::at(places.kept.clone()),
             places,
+            verdicts,
             piece,
             inner: Mutex::new(Inner::default()),
             reader: Mutex::new(Reader::default()),

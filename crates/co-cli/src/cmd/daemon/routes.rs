@@ -135,7 +135,9 @@ impl Common<'_> {
         let door = desk.as_ref().map(SignInDesk::page);
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
         let disk = self.disk();
-        let pressing = self.daemon.buttons(&self.room, &self.github, self.staff.clone());
+        let pressing = self
+            .daemon
+            .buttons((&self.room, &self.standings), &self.github, self.staff.clone());
         let words = Arc::new(self.word_mail(news.wakes()));
         let takes = match (pressing, door) {
             (Some(pressing), door) => Some(Takes::All(Presses {
