@@ -7,6 +7,7 @@ use std::error::Error;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_cli::cmd::hook::heard::Transcripts;
@@ -15,13 +16,15 @@ use co_cli::cmd::ledger::decision::{
     DecisionWork, ReachFlags, Recorded, Replaces, Worked,
 };
 use co_cli::cmd::ledger::gripes::{GripeArgs, GripesArgs, GripesEnd};
-use co_cli::cmd::ledger::{NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
+use co_cli::cmd::ledger::{
+    KeptNeeds, NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove, TellsNeeds,
+};
 use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteMomentArgs, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
-use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, OWNER, OWNER_WORD};
+use co_core::daemon::{Caller, Daemon, Handler as _, Reply, Route, Unanswered};
 use co_core::{
     At, Blocker, Body, Build, CompanySession, Config, Decision, Home, MergesWithoutOwner, PrLinked, Refusal, TaskId,
     Verdict, Way,
@@ -34,14 +37,19 @@ use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach, Wanted};
 use co_ledger::notes::{self, Event, Form, Move, Moving, Needed, Notes, On, Shown, Source, Topic, Without};
 use co_ledger::{Day, Signature};
-use co_messages::awaited::{Item, Link, ListRoute};
-use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
+use co_messages::answer::Identify;
+use co_messages::awaited::{Item, Link};
+use co_messages::envelope::{Asking, Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::room::Room;
 use co_messages::word::{self, ShowRoute, Word};
 use co_reader::Screen;
 use co_review::new_features::Touches;
 use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Writer};
 use co_store::task::{LoadError, NoCarry, TaskFile, Tasks as _};
+use co_watch::standings::OpenRequests;
+use co_watch::waiting::{Outside, Waiting};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -95,13 +103,35 @@ struct Mailbox {
 
 impl Daemon for Mailbox {
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == ListRoute::NAME {
-            let listed = self.listed.as_ref().ok_or(Unanswered::NotRunning)?;
-            return Ok(to_raw_value(&Reply::Answer(listed))?);
-        }
         assert_eq!(route, InboxRoute::NAME);
         self.asked.borrow_mut().push(serde_json::from_str(ask.get())?);
         Ok(to_raw_value(&Reply::Answer(&self.held))?)
+    }
+}
+
+/// The daemon's route of `co needs`, asked by one caller.
+struct NeedsDaemon(TellsNeeds);
+
+impl Daemon for NeedsDaemon {
+    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        assert_eq!(self.0.routes(), [route]);
+        let caller = Caller { pid: 1, pid_version: 1 };
+        Ok(to_raw_value(&self.0.handle(&caller, route, ask))?)
+    }
+}
+
+/// Every caller is the member of this key, or none is a member.
+struct Known(Option<&'static str>);
+
+impl Identify for Known {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        let key = self.0.ok_or_else(|| Refusal::new("nobody's session"))?;
+        let id = format!("local_{key}");
+        Ok(Asking {
+            name: key.parse().expect("a name"),
+            member: id.parse().expect("a session"),
+            session: id.parse().expect("a session"),
+        })
     }
 }
 
@@ -221,8 +251,25 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
-        self.by("developer", |office| {
-            NeedsArgs { json }.run(office, &self.config.approvals.merge, &self.github, &self.mail)
+        self.kept_needs()?
+            .told(Some("local_developer"), self.mail.listed.clone(), json)
+    }
+
+    /// What the daemon keeps for `co needs` once it looked at GitHub.
+    fn kept_needs(&self) -> Result<KeptNeeds, Refusal> {
+        let room = Arc::new(Room::opening());
+        let waiting = Waiting::of(Arc::clone(&room), Arc::new(OpenRequests::of(room)));
+        let store = self.folder.store();
+        waiting.look(Outside {
+            store: store.reading(),
+            merge: &self.config.approvals.merge,
+            github: &self.github,
+            accounts: &BOARD_ACCOUNTS,
+        })?;
+        Ok(KeptNeeds {
+            waiting: Arc::new(waiting),
+            store: Arc::clone(store.reading()),
+            build: self.folder.build().clone(),
         })
     }
 
@@ -1386,9 +1433,10 @@ fn needs_opens_with_the_owner_s_list() -> Outcome {
     Ok(())
 }
 
-/// Break: print a closed task's blocker as every other, and any member reads what stays with the task's.
+/// The command, by its route. Breaks: give a caller who is no member the owner's list, or the text of a closed task's
+/// blocker; or keep either from who may read it.
 #[test]
-fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Outcome {
+fn needs_tells_its_caller_what_that_one_may_read() -> Outcome {
     let desk = Desk::open();
     let manager = session("local_manager");
     desk.folder.create_up_to("T-0008", "Sealed", &manager);
@@ -1402,15 +1450,26 @@ fn needs_tells_a_closed_tasks_blocker_by_its_number_to_who_is_no_member() -> Out
         details: None,
     };
     desk.folder.append("T-0008", &manager, blocker.into(), None)?;
-    let read = |key: &str| {
-        desk.by(key, |office| {
-            NeedsArgs { json: true }.run(office, &desk.config.approvals.merge, &desk.github, &desk.mail)
-        })
+    let messages = tempfile::tempdir()?;
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
     };
-    let told = read("manager")?;
-    assert!(told.contains("B1: the cellar key"), "{told}");
-    let other = read("developer")?;
-    assert!(other.contains("B1") && !other.contains("cellar"), "{other}");
+    let mailroom = Mailroom::start(&messages.path().join("messages"), &history, NOW.parse()?)?;
+    let room = Arc::new(Room::of(mailroom));
+    let read = |key| -> Result<(bool, bool), Box<dyn Error>> {
+        let daemon = NeedsDaemon(TellsNeeds {
+            kept: desk.kept_needs()?,
+            room: Arc::clone(&room),
+            identify: Arc::new(Known(key)),
+        });
+        let text = NeedsArgs { json: false }.run(&daemon)?;
+        assert!(text.contains("B1"), "{text}");
+        Ok((!text.starts_with("Waits now: not read"), text.contains("cellar")))
+    };
+    assert_eq!(read(Some("manager"))?, (true, true));
+    assert_eq!(read(Some("developer"))?, (true, false));
+    assert_eq!(read(None)?, (false, false));
     Ok(())
 }
 

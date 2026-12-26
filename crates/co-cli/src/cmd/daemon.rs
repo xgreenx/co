@@ -95,6 +95,7 @@ use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
     GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
 };
+use co_watch::mergelooks::HearsComplete;
 use co_watch::moves::{Moves, Sources};
 use co_watch::ownlogin::Refused;
 use co_watch::resolved::Resolved;
@@ -694,15 +695,16 @@ impl Daemon {
 
     /// The `watch.github` route: GitHub's events the webhook listener hands on, told as the watcher's notices in
     /// `room` after a read of the GitHub of `checks`, and each linked PR's merge, close or
-    /// reopening recorded in its tasks.
+    /// reopening recorded in its tasks. `complete` hears of each request whose reviews are all in.
     /// It reads the tasks and the roster through `staff`, the copy every other route reads.
     fn notices(
         &self,
         room: &Arc<Room>,
         staff: Arc<KeptStaff>,
         checks: Arc<HeadChecks<Gh>>,
-        clock: Arc<SystemClock>,
+        complete: Arc<dyn HearsComplete>,
     ) -> Result<Notices, Refusal> {
+        let clock = Arc::new(SystemClock);
         let reach = Arc::new(Wakeable {
             processes: Arc::new(Machine::of(self.home.clone(), Arc::clone(&staff), clock.clone())),
             ringer: RingState::file(&self.home),
@@ -736,6 +738,7 @@ impl Daemon {
                 notices: notify.clone(),
                 settles: notify,
                 records,
+                complete,
                 untold: self.home.state_dir(&self.id).join(UNTOLD),
             },
             unlinked,

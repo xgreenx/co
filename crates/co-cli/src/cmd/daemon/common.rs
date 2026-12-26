@@ -26,6 +26,7 @@ use co_watch::deploys::{Heard, RunNews};
 use co_watch::dockerkeep::{DockerDesk, DockerHeard, DockerKeep};
 use co_watch::followmain::{MainBell, MainNews};
 use co_watch::hook::GitHubSettlements;
+use co_watch::mergelooks::MergeLooks;
 use co_watch::offers::OfferNews;
 use co_watch::placeline::PlaceLine;
 use co_watch::program::{Built, Program};
@@ -33,11 +34,13 @@ use co_watch::standings::OpenRequests;
 use co_watch::train::{TrainBell, TrainNews};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
+use co_watch::waiting::Waiting;
 
 use super::copies::CopyUse;
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
 use super::now::Now;
+use super::pressing::LiveLines;
 use super::{BUILD, Daemon};
 use crate::cmd::update::fetch::Release;
 use crate::provenance::Provenance;
@@ -79,6 +82,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// What GitHub last told of all that can wait on the owner.
+    pub waiting: Arc<Waiting>,
     /// The tokens each task used.
     pub tally: Arc<Tally>,
     /// What hears of the runs of the workflows that deploy something.
@@ -107,6 +112,8 @@ pub struct Common<'d> {
     pub offers: OfferNews,
     /// The same for the lines that merge by themselves: each duty takes what it hears.
     pub merges: OfferNews,
+    /// What keeps each request from merging by itself, as it was judged last.
+    pub merge_looks: MergeLooks<LiveLines>,
     /// What hears of the requests whose reviewers are called.
     pub calls: CallNews,
     /// Their open seats, by which an ask by hand is refused.
@@ -199,11 +206,13 @@ impl<'d> Common<'d> {
                 let copies = daemon.mirrors(CopyUse::Programs);
                 Ok(Arc::new(Built::at(PROGRAM_REPOSITORY.parse()?, commit, copies)))
             });
+        let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         Ok(Common {
+            waiting: Arc::new(Waiting::of(Arc::clone(&room), Arc::clone(&standings))),
             program: built.transpose()?,
             versions: Arc::new(versions),
             carried: Arc::new(carried),
-            standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
+            standings,
             words: Arc::new(words),
             seen: Arc::new(seen),
             tally: Arc::new(tally),
@@ -222,6 +231,7 @@ impl<'d> Common<'d> {
             main_heard,
             offers: OfferNews::of(Arc::clone(&room)),
             merges: OfferNews::of(Arc::clone(&room)),
+            merge_looks: daemon.merge_looks(&room, &staff),
             calls: CallNews::of(Arc::clone(&room)),
             board,
             crowd: Arc::new(crowd),
