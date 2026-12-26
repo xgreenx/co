@@ -448,7 +448,7 @@ impl Company<'_> {
         }
         let store = self.store;
         store.write(|write| {
-            self.append(write, task_id.as_str(), asked.into(), None)?;
+            self.append(write, task_id.as_str(), asked.clone().into(), None)?;
             Ok(())
         })
     }
