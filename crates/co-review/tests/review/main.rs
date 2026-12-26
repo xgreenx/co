@@ -9,6 +9,7 @@ mod assign;
 mod at_rest;
 mod beside;
 mod block;
+mod bonds;
 mod briefs;
 mod busy;
 mod by_itself;

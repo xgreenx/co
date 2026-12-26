@@ -33,6 +33,7 @@ use co_ledger::{
 };
 use co_messages::messages::room::Room;
 use co_review::{
+    bonds::Bonds,
     company::Company,
     decided::Holdings as _,
     order::{
@@ -72,7 +73,7 @@ use crate::cmd::daemon::pressing::ReadStages;
 
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
-/// How many later looks that ended a task's page shows, the last ones.
+/// How many looks that ended a task's page shows of each kind, the last ones.
 const LOOKED_SHOWN: usize = 5;
 
 /// `tasks.page`: the page of one task whose texts anybody may read.
@@ -205,6 +206,13 @@ impl Pages<'_> {
             }
             None => String::new(),
         };
+        let closing = task.closing_looks().into_iter().take(LOOKED_SHOWN);
+        let mut closed: String = closing
+            .map(|(row, look)| format!("  {row}: {look}\n"))
+            .collect();
+        if !closed.is_empty() {
+            closed.insert_str(0, "Last looks that closed a row:\n");
+        }
         let reminders = Reminders::of(*store).map_err(|e| refused(&e))?;
         let mut looks = String::new();
         for (reminder, look) in reminders.looks() {
@@ -225,11 +233,11 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!("{page}{looks}{split}{}", decided.page()))
+        Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
     }
 
-    /// The order `which`, each row with how far it is. Of a sealed task it has the number and the stage of each row alone,
-    /// and no title.
+    /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage
+    /// of each row alone, and no title.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
@@ -258,6 +266,11 @@ impl Pages<'_> {
         let rows = order.lines.iter();
         let mut rows = rows.filter_map(|(key, ..)| key.parse::<Subtask>().ok());
         let any_sealed = rows.any(|row| self.sealed.contains(&row.task));
+        let bonds = match &task {
+            // What a row shares is a text of its task.
+            Some(task) if !self.sealed.contains(task) => self.company.bonds_of(task)?,
+            _ => Bonds::default(),
+        };
         let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });
         // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
@@ -286,13 +299,17 @@ impl Pages<'_> {
             let stands = row
                 .as_ref()
                 .and_then(|row| stages.as_ref().ok()?.shown(row));
-            if let Some(row) = row.filter(|row| self.sealed.contains(&row.task)) {
+            if let Some(row) = row.as_ref()
+                && self.sealed.contains(&row.task)
+            {
                 let stage = stands.map(|stands| format!("[{}]", stands.standing.stage));
                 let number = numbers.entry(row.task.clone()).or_default();
                 *number += 1;
                 let key = format!("{} row {number}", row.task);
                 return (key, by, stage.unwrap_or_default());
             }
+            let bonds = row.iter().flat_map(|row| bonds.of(&row.row));
+            let about = bonds.fold(about, |about, bond| format!("{about}; {bond}"));
             let about = match stands {
                 Some(stands) if short => format!("{about} [{}]", stands.stage()),
                 Some(stands) => format!("{about} [{}]", stands.at(now)),

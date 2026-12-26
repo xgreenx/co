@@ -25,11 +25,31 @@ use crate::{
     text::Words,
 };
 
-/// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
+use super::OWNER_DATE;
+
+/// The owner's quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`, or without a date
+/// where a colon in the owner's own sentence leads to it, as in `**Answer (<owner>):** "keep both shelves"`. A quote
+/// that the owner's name only stands before, as in `<owner>'s "go"`, is a mention.
 static OWNER_QUOTE: LazyLock<Regex> = pattern!(&format!(
-    r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)[^"\n]{{0,60}}?"([^"\n]{{2,}})""#,
+    r#"{}\b(?:[^"\n]{{0,80}}?\b20\d\d-\d\d-\d\d[^"\n]{{0,60}}?|(?:[^".;\n]|\.[^"\s]){{0,80}}?:[*_)\s]*)"([^"\n]{{2,}})""#,
     regex::escape(&OWNER)
 ));
+
+/// A line that is a quote from its start, as the owner's words stand under a heading that names them and the day.
+static QUOTED: LazyLock<Regex> =
+    pattern!(r#"^(?:[-*] |\d+\. )?(?:> ?([^>\s].+)|"([^"\n]{2,})")"#);
+
+/// The line of a meeting that says the owner decided it: what follows under the same heading is what they decided.
+static DECIDED: LazyLock<Regex> = pattern!(&format!(
+    r"(?i:\bdecided) by \**{}\b",
+    regex::escape(&OWNER)
+));
+
+/// The owner's name.
+static NAMED: LazyLock<Regex> = pattern!(&format!(r"\b{}\b", regex::escape(&OWNER)));
+
+/// A day as a text writes it.
+static DAY: LazyLock<Regex> = pattern!(r"\b20\d\d-\d\d-\d\d\b");
 
 /// A Markdown heading: its marks, then its text.
 static HEADING: LazyLock<Regex> = pattern!(r"^(#+) (.*)");
@@ -80,6 +100,21 @@ pub struct Unit {
     above: String,
     /// Its lines, each with its number in the file.
     pub lines: Vec<Numbered>,
+    /// What stands above its lines and makes them the owner's words.
+    said: Said,
+    /// The day that stands above it: of the owner's decision in a meeting, else of the nearest heading with one.
+    day: Option<String>,
+}
+
+/// What stands above a part and makes its lines the owner's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Said {
+    /// Nothing: the owner's words are the quotes that name them.
+    Named,
+    /// Its heading names the owner and a day: a line that is a quote from its start is theirs too.
+    Headed,
+    /// The owner decided what its section of a meeting says.
+    Decided,
 }
 
 /// A line with its number in its file, from 1.
@@ -104,6 +139,14 @@ impl Rows for Relayed {
     const LOG: &'static str = MESSAGES;
 }
 
+/// What the owner decided in a section of a meeting.
+struct Decided {
+    /// The level of the section's heading.
+    level: usize,
+    /// When they did.
+    day: Option<String>,
+}
+
 /// Where the parts of one text stand.
 struct Place<'p> {
     tier: Tier,
@@ -121,6 +164,7 @@ impl Place<'_> {
         let mut headings: Vec<(usize, &str)> = Vec::new();
         let mut lines: Vec<Numbered> = Vec::new();
         let mut code = false;
+        let mut decided = None;
         for (n, line) in text.lines().enumerate() {
             let fence = line.trim_start().starts_with("```");
             let heading = HEADING.captures(line).filter(|_| !code);
@@ -130,27 +174,55 @@ impl Place<'_> {
                 || ITEM.is_match(line)
                 || (fence && row);
             if !code && starts {
-                parts.extend(self.part(&headings, std::mem::take(&mut lines)));
+                parts.extend(self.part(
+                    &headings,
+                    std::mem::take(&mut lines),
+                    &mut decided,
+                ));
             }
             code ^= fence;
             match heading.map(|found| found.extract()) {
                 Some((_, [marks, heading])) => {
                     headings.retain(|(level, _)| *level < marks.len());
                     headings.push((marks.len(), heading));
+                    decided = decided.filter(|of: &Decided| of.level < marks.len());
                 }
                 None if line.trim().is_empty() && lines.is_empty() => {}
                 None => lines.push((n + 1, line.to_owned())),
             }
         }
-        parts.extend(self.part(&headings, lines));
+        parts.extend(self.part(&headings, lines, &mut decided));
         parts
     }
 
-    /// The part `lines` are, under `headings`, each with its level; none for a rule or no line.
-    fn part(&self, headings: &[(usize, &str)], lines: Vec<Numbered>) -> Option<Unit> {
+    /// The part `lines` are, under `headings`, each with its level; none for a rule or no line. `decided` is what the
+    /// owner decided above it under the same heading, and a line that says so begins it.
+    fn part(
+        &self,
+        headings: &[(usize, &str)],
+        lines: Vec<Numbered>,
+        decided: &mut Option<Decided>,
+    ) -> Option<Unit> {
         if lines.iter().all(|(_, line)| RULE.is_match(line)) {
             return None;
         }
+        let headed = headings.iter().rev().find_map(|(_, heading)| day(heading));
+        if self.tier == Tier::Meetings
+            && let Some((_, line)) = lines.iter().find(|(_, line)| DECIDED.is_match(line))
+        {
+            *decided = Some(Decided {
+                level: headings.last().map_or(0, |(level, _)| *level),
+                day: day(line).or_else(|| headed.clone()),
+            });
+        }
+        let named = headings
+            .last()
+            .is_some_and(|(_, heading)| NAMED.is_match(heading) && DAY.is_match(heading));
+        let (said, day) = match decided {
+            Some(decided) => (Said::Decided, decided.day.clone()),
+            None if named => (Said::Headed, headed),
+            None => (Said::Named, headed),
+        };
         let under = |least: usize| {
             let named = headings.iter().filter(|(level, _)| *level >= least);
             named
@@ -166,8 +238,17 @@ impl Place<'_> {
             heading: under(2),
             above: under(1),
             lines,
+            said,
+            day,
         })
     }
+}
+
+/// The last day that `text` names.
+fn day(text: &str) -> Option<String> {
+    DAY.find_iter(text)
+        .last()
+        .map(|day| day.as_str().to_owned())
 }
 
 impl Unit {
@@ -235,6 +316,8 @@ impl Unit {
                         .to_owned(),
                     above: String::new(),
                     lines: (from..to).map(|n| (n + 1, lines[n].to_owned())).collect(),
+                    said: Said::Named,
+                    day: None,
                 }
             })
             .collect()
@@ -297,15 +380,38 @@ impl Unit {
         format!(":{first} {}", text.join(" ").one_line())
     }
 
-    /// The owner's dated quotes in it, folded.
+    /// The owner's words in it, folded: each quote that names them or stands under their heading, or all of it where they
+    /// decided it.
     pub(crate) fn quotes(&self) -> Vec<String> {
-        let quoted = self
-            .lines
-            .iter()
-            .flat_map(|(_, line)| OWNER_QUOTE.captures_iter(line));
-        quoted
-            .filter_map(|quote| Some(quote.get(2)?.as_str().folded()))
-            .collect()
+        let lines = self.lines.iter().map(|(_, line)| line.as_str());
+        if self.said == Said::Decided {
+            return vec![lines.collect::<Vec<_>>().join(" ").folded()];
+        }
+        let quoted = lines.flat_map(|line| {
+            let mut quotes: Vec<&str> = OWNER_QUOTE
+                .captures_iter(line)
+                .filter_map(|quote| Some(quote.get(1)?.as_str()))
+                .collect();
+            if quotes.is_empty()
+                && self.said == Said::Headed
+                && let Some(quote) = QUOTED.captures(line)
+            {
+                quotes.extend(
+                    quote
+                        .get(1)
+                        .or_else(|| quote.get(2))
+                        .map(|quote| quote.as_str()),
+                );
+            }
+            quotes
+        });
+        quoted.map(|quote| quote.folded()).collect()
+    }
+
+    /// The day above it, where no line of its own dates the owner's words.
+    pub(crate) fn dated_above(&self) -> Option<&str> {
+        let own = self.lines.iter().any(|(_, line)| OWNER_DATE.is_match(line));
+        self.day.as_deref().filter(|_| !own)
     }
 
     /// The id a `docs/decisions.md` entry's heading starts with, `D-001`; none for any other record.

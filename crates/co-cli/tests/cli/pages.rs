@@ -1,6 +1,7 @@
 //! What the daemon answers `co task show` and `co order`, asked of its handlers over a store in a folder.
 
 use std::{
+    collections::BTreeSet,
     fs::{
         self,
         OpenOptions,
@@ -20,7 +21,11 @@ use co_cli::cmd::pages::{
     Which,
 };
 use co_core::{
+    Body,
     Build,
+    Found,
+    LookEnded,
+    LookOpened,
     StaffLimits,
     SystemClock,
     daemon::Serves as _,
@@ -150,6 +155,27 @@ fn a_task_that_stays_with_its_members_has_no_page_there() {
     );
 }
 
+/// T-0008 stays with its members, and an order asks nobody who they are. Break: print what its rows share as any task's.
+#[test]
+fn the_order_of_a_task_that_stays_with_its_members_tells_not_what_its_rows_share() {
+    let folder = TaskFolder::open();
+    let open = folder.staffed().id;
+    folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let mail = tempfile::tempdir().expect("a folder");
+    let orders = TellsOrders(folder.kept(mail.path()));
+    for (task, told) in [(open.as_str(), true), ("T-0008", false)] {
+        let plan = "| task | owner | points | shares | state |\n|---|---|---|---|---|\n\
+                    | Oven: it bakes | free (developer) | 1 | – | open |\n\
+                    | Menu: it lists | free (developer) | 1 | Oven: the prices | open |\n";
+        fs::write(folder.root().join(task).join("plan.md"), plan).expect("a plan");
+        let which = Which::RowsOf(task.parse().expect("a task"));
+        let order = orders.serve(which).expect("the order").text;
+        assert_eq!(order.contains(&format!("{task}/Menu")), told, "{order}");
+        assert_eq!(order.contains("T-0008 row 2  "), !told, "{order}");
+        assert_eq!(order.contains("the prices"), told, "{order}");
+    }
+}
+
 /// A page rests on the tasks that the store keeps read, so a line still being written to the log hides nothing. Break:
 /// load the task from its log for its page.
 #[test]
@@ -172,9 +198,7 @@ fn a_page_stands_while_its_log_is_written() {
 
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members, and the route names no caller.
 /// Breaks, each in turn: leave its title in the order of the tasks; or its rows' names, or what they do, in either order
-/// of rows; say of the rows of another task no more than of its own; or
-/// quote the line of its log that
-/// does not load.
+/// of rows; say of the rows of another task no more than of its own; or quote the line of its log that does not load.
 #[test]
 fn an_order_there_has_no_word_of_a_task_that_stays_with_its_members() {
     let folder = TaskFolder::open();
@@ -236,4 +260,36 @@ fn an_order_there_has_no_word_of_a_task_that_stays_with_its_members() {
         .serve(Which::RowsOf("T-0008".parse().expect("a task")))
         .expect_err("no order");
     assert_eq!(refused.to_string(), "co order: T-0008 does not load");
+}
+
+/// Break: leave out the looks that closed a row, or name one that found it broken among them.
+#[test]
+fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let looked = |row: &str, found: Found| {
+        let opened = LookOpened {
+            row: row.to_owned(),
+            requests: BTreeSet::new(),
+        };
+        let ended = LookEnded {
+            row: row.to_owned(),
+            found,
+        };
+        for body in [Body::from(opened), Body::from(ended)] {
+            let written = folder.append(&task, &session("local_other"), body, None);
+            written.expect("a line");
+        }
+    };
+    looked("Oven", Found::Works("it bakes".to_owned()));
+    looked("Door", Found::Fails("it sticks".to_owned()));
+    let mail = tempfile::tempdir().expect("a folder");
+    let pages = TellsPages(folder.kept(mail.path()));
+    let page = pages.serve(task.parse().expect("a task")).expect("a page");
+    let (_, closed) = page
+        .split_once("Last looks that closed a row:\n  Oven: somebody saw at ")
+        .unwrap_or_else(|| panic!("{page}"));
+    let (oven, rest) = closed.split_once('\n').expect("a line");
+    assert!(oven.ends_with(" that it works: it bakes"), "{oven}");
+    assert!(!rest.contains("it sticks"), "{rest}");
 }
