@@ -276,3 +276,34 @@ fn a_hold_that_leaves_rows_out_stops_no_turn() {
     case.holds(&[]);
     assert_eq!(stops(), Some(true));
 }
+
+/// Breaks: let a team lead or a developer choose the row; take a whole task or a row that no plan has; or loosen a hold of
+/// every turn.
+#[test]
+fn the_manager_lets_one_row_go_on_by_its_name() {
+    let case = Case::new();
+    case.plans();
+    let page = case.named("Page");
+    let lets = |row: &str| ["staff", "let", row, "--word", "W-0002"].map(str::to_owned);
+    let args = lets(&page);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    case.holds(&[]);
+    case.refused("manager", &args);
+
+    case.holds(&["Fee"]);
+    for name in ["dev-1", "team-lead"] {
+        case.refused(name, &args);
+    }
+    for row in [case.task.clone(), case.named("Nowhere"), case.named("Pag")] {
+        let args = lets(&row);
+        case.refused("manager", &args.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+    assert!(!case.next("dev-1").contains(&page));
+    assert_eq!(case.co("manager", &args), format!("{page} goes on\n"));
+    let next = case.next("dev-1");
+    assert!(next.contains(&page) && next.contains(&case.named("Fee")), "{next}");
+    case.refused(
+        "dev-1",
+        &["take", &case.task, "Docs", "--alone", "the page stands alone"],
+    );
+}

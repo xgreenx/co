@@ -588,6 +588,41 @@ fn a_changed_list_prompts_those_whose_rows_it_changes_and_rides_to_the_others() 
     assert_eq!(prompted, [AWAY, DEV], "one row starts, the other stops");
 }
 
+/// Breaks: name every row that goes on; tell the same rows twice; take what was told for the list before it, and a row let
+/// go later is told with the one before; or prompt a member whose rows it leaves as they are.
+#[test]
+fn a_row_let_go_is_told_by_its_name_alone() {
+    let desk = Desk::new();
+    desk.plans(
+        "T-0001",
+        &[("Row", "dev-1"), ("Lamp", "dev-1"), ("Till", "free (developer)")],
+    );
+    let let_go = |when: &str, row: &str| {
+        format!(r#"{{"kind": "letgo", "at": "{when}", "entry": "u-2", "words": "go on", "rows": ["T-0001/{row}"]}}"#)
+    };
+    let first = held_but_for("2026-12-17T10:40:01.482113+00:00", "u-1", "T-0001/Row");
+    let lamp = let_go("2026-12-17T11:00:00.500000+00:00", "Lamp");
+    let till = let_go("2026-12-17T11:10:00.500000+00:00", "Till");
+    let word = |row: &str| {
+        format!("{OWNER} lets go on too: T-0001/{row}. What was stopped beside stays stopped until the lift.")
+    };
+    let told = || desk.notices().pop().map(|(text, _)| text);
+
+    desk.roster(&[&HIRED, &first]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    desk.roster(&[&HIRED, &first, &lamp]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told(), Some(word("Lamp")));
+    assert_eq!(desk.wakes(DEV), [Some(Wake::Now), Some(Wake::Now)]);
+    assert_eq!(desk.wakes(LEAD), [Some(Wake::Now), Some(Wake::Ride)]);
+    assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
+
+    desk.roster(&[&HIRED, &first, &lamp, &till]);
+    desk.ask(MANAGER, everyone()).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(told(), Some(word("Till")));
+    assert_eq!(desk.ask(MANAGER, everyone()), Ok(None));
+}
+
 /// Every member running.
 fn everyone() -> Running {
     Running {
