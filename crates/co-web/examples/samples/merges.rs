@@ -63,6 +63,7 @@ fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
         pr: pull(number)?,
         at: at.parse()?,
         seen,
+        again: false,
     }))
 }
 
