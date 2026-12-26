@@ -21,12 +21,23 @@ pub struct ShapeTold {
 }
 
 impl Task {
-    /// What was answered about the design of `row`: in the code of `pr`, or in words where there is none. None where nobody
-    /// asked, or no answer came in time.
-    pub fn shape(&self, row: &str, pr: Option<&PullRequestRef>) -> Option<&ShapeTold> {
+    /// What was answered about the shape of `row` in words. None where nobody asked, or no answer came in time.
+    pub fn shape_in_words(&self, row: &str) -> Option<&ShapeTold> {
         self.shapes
             .iter()
-            .rfind(|told| told.is(row, pr) && told.asked.answer.is_some())
+            .rfind(|told| told.is(row, None) && told.asked.answer.is_some())
+    }
+
+    /// What was answered about the code of `row`, on whichever request that is for it: one question covers all rows of the
+    /// request it is asked on. None where nobody asked, or no answer came in time.
+    pub fn shape_in_code(&self, row: &str) -> Option<&ShapeTold> {
+        self.shapes.iter().rfind(|told| {
+            let asked = &told.asked;
+            asked.answer.is_some()
+                && asked.pr.as_ref().is_some_and(|pr| {
+                    asked.row == row || self.rows_of(pr).iter().any(|one| one == row)
+                })
+        })
     }
 
     /// The answer about `row` that nobody has spoken to yet, the newest one.

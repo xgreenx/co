@@ -35,6 +35,7 @@ use co_store::{
     stamp::UtcDay as _,
     store::ReadStore,
     task::{
+        ShapeTold,
         Take,
         Task,
         Tasks as _,
@@ -194,7 +195,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         {
             return Err(Refusal::new(format!("{pr} is not for row {}.", row.id())).into());
         }
-        if let Some(told) = task.shape(row.id(), looked.pr()) {
+        let told = match looked {
+            Looked::Words(_) => task.shape_in_words(row.id()),
+            Looked::Code { .. } => task.shape_in_code(row.id()),
+        };
+        if let Some(told) = told {
             return Err(Refusal::new(format!(
                 "row {} of {task_id} had its question at {}: it is asked once.",
                 row.id(),
@@ -355,7 +360,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let large = row.points.is_some_and(|points| points >= settings.points);
         let mut agree = task.route.iter().flat_map(|route| &route.agree);
         let seen = large || agree.any(|role| role == ARCHITECT);
-        if !seen || task.shape(row.id(), None).is_some() {
+        if !seen || task.shape_in_words(row.id()).is_some() {
             return Ok(String::new());
         }
         Ok(format!(
@@ -382,7 +387,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         for task in listing.iter() {
             let own = task.row_takes.iter().filter(|(row, take)| {
                 let linked = task.pr_rows.values().flatten().any(|one| one == *row);
-                take.name == member.name && !linked && task.shape(row, None).is_none()
+                take.name == member.name && !linked && task.shape_in_words(row).is_none()
             });
             let own: Vec<(&String, &Take)> = own.collect();
             if own.is_empty() || !task.open() {
@@ -403,7 +408,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// What a reviewer in `role` reads before the code of `pr`, an architect alone: the answer about its shape in words, where
-    /// one came, and that about this code, else how to ask. Empty for anybody else.
+    /// one came, each about the code of its rows, on an earlier request too, and how to ask where a row has none. Empty for
+    /// anybody else.
     pub(crate) fn asks_code(
         &self,
         (task, pr): (&Task, &PullRequestRef),
@@ -414,10 +420,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let task_id: TaskId = task.id.parse().map_err(Refusal::of)?;
         let rows = task.rows_of(pr);
-        let told = |pr| rows.iter().find_map(|row| task.shape(row, pr));
-        let (words, code) = (told(None), told(Some(pr)));
+        let words = rows.iter().find_map(|row| task.shape_in_words(row));
+        let mut answers: Vec<&ShapeTold> = words.into_iter().collect();
+        for told in rows.iter().filter_map(|row| task.shape_in_code(row)) {
+            if !answers.contains(&told) {
+                answers.push(told);
+            }
+        }
         let mut text = String::new();
-        for told in [words, code].into_iter().flatten() {
+        for told in answers {
             let told = Told {
                 task: &task_id,
                 asked: &told.asked,
@@ -425,7 +436,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             };
             let _ = writeln!(text, "{told}");
         }
-        if let Some(row) = rows.first().filter(|_| code.is_none()) {
+        if let Some(row) = rows.iter().find(|row| task.shape_in_code(row).is_none()) {
             let _ = writeln!(
                 text,
                 "Ask one question about it first, in a clone at its head: `co shape ask {task_id} {row} --code {pr}`. An \
@@ -437,6 +448,28 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 }
 
 impl Company<'_> {
+    /// `asked` without the lines of its answer that hold a credential, and without all of them where the rest holds one
+    /// still. An answer is paid for and asked for once, so it is kept without them.
+    pub fn without_credentials(&self, asked: ShapeAsked) -> ShapeAsked {
+        let answer = asked.answer.map(|answer| {
+            if self.clean(&answer).is_ok() {
+                return answer;
+            }
+            let lines = answer.lines().map(|line| match self.clean(line) {
+                Ok(()) => line,
+                Err(_) => "(A line that held a credential is left out.)",
+            });
+            let left = lines.collect::<Vec<_>>().join("\n");
+            match self.clean(&left) {
+                Ok(()) => left,
+                Err(_) => {
+                    "The answer held a credential, so its words are left out.".to_owned()
+                }
+            }
+        });
+        ShapeAsked { answer, ..asked }
+    }
+
     /// Notes what came of the question about a row of `task_id`.
     pub fn note_shape(
         &mut self,
