@@ -5,7 +5,8 @@
 use std::sync::Arc;
 use std::{fs, slice};
 
-use co_core::{Assigned, Build, Config, Limit, Never, QuestionId, StaffLimits, TaskId};
+use co_core::{Assigned, Limit, Never, QuestionId, StaffLimits, TaskId};
+use co_fixtures::settings::settings;
 use co_fixtures::staff::hired;
 use co_fixtures::tasks::{AT, TaskFolder, assigned, session};
 use co_messages::envelope::MessageId;
@@ -59,9 +60,13 @@ impl Kitchen {
         let mut sending = desk.sending.clone();
         sending.staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         let said = tempfile::tempdir().expect("a folder");
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let company = Arc::new(Listed(Arc::clone(&sending.room)));
-        let words = Arc::new(Words::open(said.path(), company, approvals, sending.clock.clone()));
+        let words = Arc::new(Words::open(
+            said.path(),
+            company,
+            sending.settings.clone(),
+            sending.clock.clone(),
+        ));
         Kitchen {
             questioning: questioning(sending, &folder, Arc::<Book>::default(), Arc::clone(&words)),
             words,
@@ -247,7 +252,7 @@ fn an_asker_that_is_off_still_reads_its_answer_and_who_else_is_off_does_not() {
         never: Never::Anything,
         reason: "a test".to_owned(),
     };
-    kitchen.questioning.sending.limits = Arc::new(StaffLimits {
+    kitchen.questioning.sending.settings = settings(StaffLimits {
         limits: ["dry-developer", "dry-architect"].map(off).into(),
     });
     kitchen.act(LEAD, id, answer("no")).expect("an answer");

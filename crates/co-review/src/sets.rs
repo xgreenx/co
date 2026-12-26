@@ -108,7 +108,7 @@ pub(crate) struct ByLot {
 struct QuestionSet {
     /// Its name.
     name: SetName,
-    /// The role whose reviewers it is put to; none for the author.
+    /// The role whose reviewers it is put to; none for the author, or with `each_review` for every reviewer.
     #[serde(default)]
     role: Option<RoleKey>,
     /// It is asked of a change in one of these.
@@ -120,7 +120,7 @@ struct QuestionSet {
     /// The author is asked it in both halves of the lot.
     #[serde(default)]
     both_halves: bool,
-    /// Each review of its role that it fits is asked it, before all others.
+    /// Each review that it fits is asked it, before all others: of its role, or of any where it names none.
     #[serde(default)]
     each_review: bool,
     /// Its questions.
@@ -209,9 +209,6 @@ pub enum QuestionsError {
     /// It isn't said, or said twice, which changes a set is asked of.
     #[error("{QUESTIONS}: {0} names either scopes or `any = true`")]
     When(SetName),
-    /// A set that no reviewer is asked is one for each review.
-    #[error("{QUESTIONS}: {0} has `each_review = true` and no role, so no review is asked it")]
-    NoReview(SetName),
     /// A set names a scope that is not there.
     #[error("{QUESTIONS}: {set} names the scope {scope}, which scopes.toml does not hold")]
     NoScope {
@@ -322,7 +319,7 @@ impl Questions {
     /// Whether reviewers are asked anything.
     pub(crate) fn asks_reviewers(&self) -> bool {
         self.sets.as_ref().is_some_and(|sets| {
-            sets.closing.is_some() || sets.traces.is_some() || sets.set.iter().any(|set| set.role.is_some())
+            sets.closing.is_some() || sets.traces.is_some() || sets.set.iter().any(QuestionSet::asks_reviewers)
         })
     }
 
@@ -334,7 +331,7 @@ impl Questions {
     /// What a reviewer in `role` may be asked about a change in `scopes`; none where no set is there.
     pub(crate) fn of_role<'a>(&'a self, role: &RoleKey, scopes: &'a [InScope]) -> Option<OfRole<'a>> {
         let sets = self.sets.as_ref()?;
-        let of_role = sets.set.iter().filter(|set| set.role.as_ref() == Some(role));
+        let of_role = sets.set.iter().filter(|set| set.asks(role));
         let all = of_role.flat_map(|set| {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
@@ -389,7 +386,7 @@ impl Questions {
         });
         let mut points: Vec<AskedPoint> = calls.collect();
         let sets = self.sets.iter().flat_map(|sets| &sets.set);
-        let sets = sets.filter(|set| set.role.is_none());
+        let sets = sets.filter(|set| !set.asks_reviewers());
         let once_more = half == Some(Half::OnceMore);
         let mut fits = false;
         for set in sets {
@@ -471,9 +468,6 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            if set.each_review && set.role.is_none() {
-                return Err(QuestionsError::NoReview(set.name.clone()));
-            }
             let held = |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
@@ -495,6 +489,16 @@ impl QuestionSets {
 }
 
 impl QuestionSet {
+    /// Whether it is put to reviewers, and not to the author.
+    fn asks_reviewers(&self) -> bool {
+        self.role.is_some() || self.each_review
+    }
+
+    /// Whether it is put to the reviewers in `role`.
+    fn asks(&self, role: &RoleKey) -> bool {
+        self.role.as_ref().map_or(self.each_review, |own| own == role)
+    }
+
     /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
     fn fits(&self, touched: &[Touched]) -> Option<AskedPlace> {
         let mine: Vec<&Touched> = touched

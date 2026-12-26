@@ -4,9 +4,10 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Effort, MemberName};
+use co_core::{Build, Config, Effort, MemberName, StaffLimits};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
+use co_fixtures::settings::configured;
 use co_page::link::PrLink;
 use co_page::roles::{ALWAYS, Commits, PromptPart, RoleSetup, RoleSetups, Setups};
 use co_shown::{Line, Passage};
@@ -91,12 +92,12 @@ impl Company {
 
     fn route(&self) -> RoleSetups {
         let home = self.0.home.path();
-        let mut routing = Config::load(&Build::compiled()).expect("the settings").routing;
+        let mut config = Config::load(&Build::compiled()).expect("the settings");
         let either = vec!["developer".to_owned(), "reviewer-b".to_owned()];
-        routing.importance["security"].push(either);
+        config.routing.importance["security"].push(either);
         RoleSetups {
             main: home.to_owned(),
-            routing,
+            settings: configured(config, StaffLimits::default()),
             build: Build::at(home.join("build")),
             skills: home.join("skills"),
             staff: Arc::clone(&self.0.days.staff),

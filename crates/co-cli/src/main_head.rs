@@ -8,6 +8,7 @@ use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal,
 use co_github::{Git, GitReads, MainRow};
 use co_page::merges::MergesAlone;
 use co_store::origin::{Origin, REWRITES};
+use co_store::settings::Settings;
 
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
@@ -140,15 +141,15 @@ impl MainHead<'_> {
 pub struct MainSettings {
     /// The main checkout.
     pub main: PathBuf,
-    /// All but the merge gate, as the daemon started with it.
-    pub config: Config,
+    /// All but the merge gate, as the daemon took it.
+    pub settings: Settings,
 }
 
 impl MergesAlone for MainSettings {
     /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page.
     fn repos(&self) -> Result<Vec<Repo>, Refusal> {
         let main = MainHead::of(&Env::current(), &self.main);
-        let config = main.gated_at(&main.pin()?, &self.config)?;
+        let config = main.gated_at(&main.pin()?, &self.settings.now().config)?;
         Ok(config.approvals.merge.by_itself().to_vec())
     }
 }
