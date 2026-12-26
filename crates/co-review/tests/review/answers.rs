@@ -1779,7 +1779,7 @@ fn an_architect_asks_about_a_design_before_it_reads_the_code() -> Outcome {
         row: "Net".to_owned(),
         beside: Vec::new(),
     };
-    case.desk.write_as("developer", row)?;
+    case.desk.write_as("developer", row.clone())?;
     let read = |case: &Case, key: &str| -> Outcome<String> {
         let pr = case.github.prs.get(URL).ok_or("the request")?;
         let co = case.desk.co(key);
@@ -1807,14 +1807,11 @@ fn an_architect_asks_about_a_design_before_it_reads_the_code() -> Outcome {
         "{told}"
     );
 
-    let mut plain = Case::by_role()?;
-    plain.set("shape.toml", &shape.replace("public-item", "stored-shape"))?;
-    plain.push(HEAD, &["struct Row;"]);
+    // Its change stands in a scope that the settings of the question do not name.
+    let plain = Case::by_role()?;
     plain.link("developer", None)?;
-    assert!(
-        !read(&plain, "architect")?.contains("co shape"),
-        "no design"
-    );
+    plain.desk.write_as("developer", row)?;
+    assert!(!read(&plain, "architect")?.contains("co shape"));
     Ok(())
 }
 
