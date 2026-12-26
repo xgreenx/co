@@ -817,20 +817,23 @@ fn the_room_co_asks_for_is_checked_with_its_file() -> Outcome {
     Ok(())
 }
 
-/// The models of `[claude]` are asked: a known one passes, an unknown one is a fault. Break: take any name, and a wake
-/// starts a claude that refuses the model.
+/// The models of `[claude]` are asked: a known one passes, an unknown one is told and no fault, since a new model may serve
+/// before co knows its price. Breaks: take any name without a word; or hold the settings back for a new model.
 #[test]
-fn a_model_co_does_not_know_is_a_fault() -> Outcome {
+fn a_model_co_does_not_know_is_told_and_no_fault() -> Outcome {
     let known = "program = \"claude\"\nmodels = { wake = \"claude-sonnet-5-6\" }";
     let checkout =
         Checkout::open()?.turned("build/company.toml", "program = \"claude\"", known)?;
     assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
     let unknown = "program = \"claude\"\nmodels = { judge = \"claude-opus-9\" }";
-    let faults = Checkout::open()?
-        .turned("build/company.toml", "program = \"claude\"", unknown)?
-        .faults()?;
-    let told = "- build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model co does not know";
-    assert_eq!(faults, [told]);
+    let checkout = Checkout::open()?.turned(
+        "build/company.toml",
+        "program = \"claude\"",
+        unknown,
+    )?;
+    assert!(checkout.faults()?.is_empty(), "{:#?}", checkout.faults()?);
+    let told = "build/company.toml: `judge` of `models` under `[claude]` is claude-opus-9, a model whose price co does not know";
+    assert!(checkout.said()?.contains(told), "{}", checkout.said()?);
     Ok(())
 }
 
