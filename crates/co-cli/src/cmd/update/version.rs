@@ -678,7 +678,11 @@ impl Way<'_> {
         let laid = match next.made {
             Made::Release(_) => self.lays(&program, &checkout).at(Stage::Pin)?,
             // Its commit undoes them with the pin.
-            Made::Merge(_) => Vec::new(),
+            Made::Merge(_) => {
+                let undone = there.git(&["diff", "--cached", "--name-only"]).at(Stage::Pin)?;
+                let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
+                beside.map(str::to_owned).collect()
+            }
         };
         let files = [PIN, LOCKED].into_iter().chain(laid.iter().map(String::as_str));
         let add: Vec<&str> = ["add", "--"].into_iter().chain(files).collect();

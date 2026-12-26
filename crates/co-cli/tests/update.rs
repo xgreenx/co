@@ -4415,6 +4415,23 @@ fn next_tries_a_version_again_once_its_cause_is_mended() {
     assert_eq!(versions.tried.lock().whole().len(), 2);
 }
 
+/// The way back from a version that laid another text undoes that text too, and says so: the check before a merge lets a
+/// text pass by that word alone. Break: name none.
+#[test]
+fn a_way_back_names_the_texts_that_it_undoes() {
+    let mut versions = Versions::open("# lays another text\n");
+    versions.approved = true;
+    versions.go("0.3.0").expect("a request");
+    versions.go("0.3.0").expect("live");
+
+    versions.go("back").expect("a request");
+
+    let (branch, body) = versions.requests.lock().whole()[1].clone();
+    let changed = versions.origin.run(&["diff", "--name-only", "main", &branch]);
+    assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
+    assert!(body.contains("- `build/laid.txt` "), "{body}");
+}
+
 /// The settings of a company whose daemon brings the versions.
 const BY_DAEMON: &str = "[next]\nrow = \"T-0001/Menu\"\n";
 
