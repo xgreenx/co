@@ -179,7 +179,8 @@ impl Linter {
     /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
     /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
     /// repository are read where a lint runs that compares the change with them. A lint that the settings give nothing to
-    /// look with counts as one that looked, and so does one whose repository is too large: no approve waits for it.
+    /// look with counts as one that looked, and so does one whose repository is too large or whose comparison runs past its
+    /// time: no approve waits for it, and nobody hears it again at the next ask of the same head.
     pub fn read<'p>(
         (rules, reader): (&LintRules, &Reader),
         (repo, clone): (&Repo, &Path),
@@ -234,8 +235,12 @@ impl Linter {
             return Ok(linted);
         }
         let paths = files(head).paths()?;
-        let mut sizes =
-            files(head).sizes(paths.lines().filter(|path| Tree::reads(path)))?;
+        let mut sizes = files(head).sizes(
+            paths
+                .iter()
+                .map(String::as_str)
+                .filter(|path| Tree::reads(path)),
+        )?;
         sizes.retain(|_, size| *size <= Tree::LONGEST);
         let total: u64 = sizes.values().sum();
         if total > MOST {
@@ -252,6 +257,9 @@ impl Linter {
                 linted.read.extend(over_tree.lints);
             }
             Err(why) => {
+                if matches!(why, ReadError::Run(RunError::Timeout { .. })) {
+                    linted.read.extend(over_tree.lints);
+                }
                 let why =
                     format!("the repository was not compared with the change: {why}");
                 linted.unread.push(why);

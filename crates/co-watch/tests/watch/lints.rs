@@ -8,7 +8,12 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
     },
+    time::Duration,
 };
 
 use co_callers::{
@@ -89,6 +94,22 @@ impl Answers for Here {
 }
 
 /// The requests under review; none while they are not known.
+/// Reads the change at once, then runs past its time on the comparison with the repository.
+#[derive(Default)]
+struct SlowOverTree(AtomicBool);
+
+impl Answers for SlowOverTree {
+    fn answer(&self, files: Vec<u8>) -> Result<Done, RunError> {
+        if self.0.swap(true, Ordering::SeqCst) {
+            return Err(RunError::Timeout {
+                program: "slow".to_owned(),
+                deadline: Duration::from_secs(30),
+            });
+        }
+        Here.answer(files)
+    }
+}
+
 #[derive(Default)]
 struct Open(Mutex<Option<Vec<UnderReview>>>);
 
@@ -308,6 +329,65 @@ fn a_change_is_compared_with_the_files_that_it_does_not_touch() {
     assert!(
         find.starts_with("onchain/here.rs:") && find.contains("onchain/there.rs:"),
         "{find}"
+    );
+    assert!(
+        linted
+            .read
+            .iter()
+            .any(|lint| lint.as_str() == "copied-block"),
+        "{linted:?}"
+    );
+}
+
+/// A block that stands in a file whose path has other than ASCII letters, which git quotes in a list of lines. Breaks: read
+/// the paths of the repository one a line.
+#[test]
+fn a_file_whose_path_is_not_ascii_is_compared_with_the_change() {
+    let mut case = Case::new();
+    let block = |name: &str| {
+        let lines = (0..9).map(|n| format!("    total += price(rows[{n}], {n}) * 2;\n"));
+        format!("const {name}: u8 = {{\n{}}};\n", lines.collect::<String>())
+    };
+    case.base = case.push("onchain/café menu.rs", &block("THERE"));
+    let head = case.push("onchain/here.rs", &block("HERE"));
+    let build = case.root().join("build");
+    fs::create_dir_all(&build).expect("a folder");
+    fs::write(build.join("lints.toml"), "").expect("the settings");
+    let asks = Linter {
+        build: Build::at(build),
+        ..case.linter()
+    };
+    let linted = case.said_by(&asks, &head);
+    let finds: Vec<String> = linted.finds.iter().map(ToString::to_string).collect();
+    let [find] = finds.as_slice() else {
+        panic!("one place: {linted:?}")
+    };
+    assert!(find.contains("onchain/café menu.rs:"), "{find}");
+}
+
+/// A comparison with the repository that runs past its time is said, and counts as one that looked, as it would at each
+/// ask again. Breaks: leave its lints out of those that looked, so that an approve waits for them.
+#[test]
+fn a_comparison_past_its_time_is_said_and_holds_no_approve() {
+    let mut case = Case::new();
+    case.base = case.push("onchain/there.rs", "const THERE: u8 = 1;\n");
+    let head = case.push("onchain/here.rs", "const HERE: u8 = 2;\n");
+    let build = case.root().join("build");
+    fs::create_dir_all(&build).expect("a folder");
+    fs::write(build.join("lints.toml"), "").expect("the settings");
+    let slow = Linter {
+        build: Build::at(build),
+        reader: Reader(Arc::new(SlowOverTree::default())),
+        ..case.linter()
+    };
+    let linted = case.said_by(&slow, &head);
+    let [unread] = linted.unread.as_slice() else {
+        panic!("one line: {linted:?}")
+    };
+    assert!(
+        unread.starts_with("the repository was not compared with the change: ")
+            && unread.contains("ran past"),
+        "{unread}"
     );
     assert!(
         linted
