@@ -135,7 +135,7 @@ impl Refuses for NotChanged {}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Thing<'w> {
+pub(crate) enum Thing<'w> {
     Orbit,
     /// The orbit of the row with this id.
     Row(&'w RowName),
