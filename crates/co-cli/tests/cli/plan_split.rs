@@ -237,3 +237,65 @@ fn a_new_row_that_says_it_comes_after_an_open_one_is_asked_for_its_after_cell() 
     let why = split.plan(&cell, None).expect("a refusal");
     assert!(!why.contains("says that it comes after"), "{why}");
 }
+
+/// An open row of another task, and a new one that asks for much the same.
+const COUNTER: &str = "| Counter: the porter counts each letter that comes in by hour and writes the number on the board | free (developer) |  | `letters.rs` | 2 | open |\n";
+const BOARD: &str = "| Board: a board in the hall shows the number of letters that the porter counts by hour | free (developer) |  | `letters.rs` | 2 | open |\n";
+/// [`ANSWER`], and what sets the new row apart.
+const APART: &str = "first = \"Core\"\nbeside = \"Fee and Docs\"\ntests = \"the peer, as Fee is written\"\nnear = \"Counter owns the count\"\n";
+
+/// Breaks: look in the plan's own rows alone; take an answer that says nothing of the near row, or a blank one; or keep
+/// what it says in no log.
+#[test]
+fn a_new_row_near_an_open_one_says_what_differs() {
+    let split = Split::new();
+    split.0.beside("T-0004", &plan(&[COUNTER]));
+    let more = plan(&[&ROWS[..], &[BOARD]].concat());
+    let near = "- `Board` asks for much the same as:\n  - T-0004/Counter: The porter counts each letter that comes in by \
+                hour and writes the number on the board (both own `letters.rs`)\n";
+    let blank = format!("{ANSWER}near = \" \"\n");
+    for answer in [None, Some(ANSWER), Some(blank.as_str())] {
+        split.refused(&more, answer);
+        let why = split.plan(&more, answer).expect("a refusal");
+        assert!(why.contains(near) && why.contains("\nnear = "), "{why}");
+    }
+    split.writes(&more, Some(APART));
+    let shown = split.0.shown();
+    assert!(
+        shown.contains("- Near rows: Counter owns the count\n"),
+        "{shown}"
+    );
+}
+
+/// Breaks: hold a row against those of the same write no more; or name such a pair twice.
+#[test]
+fn two_near_rows_of_one_write_are_named_once() {
+    let split = Split::new();
+    let why = split.plan(&plan(&[&ROWS[..], &[COUNTER, BOARD]].concat()), None);
+    let why = why.expect("a refusal");
+    assert_eq!(why.matches("asks for much the same as").count(), 1, "{why}");
+    let own = format!(
+        "- `Counter` asks for much the same as:\n  - {}/Board: ",
+        split.0.task()
+    );
+    assert!(why.contains(&own), "{why}");
+}
+
+/// Breaks: ask of a row that stood already; name one that is over; or show a row of a task whose texts stay with its members.
+#[test]
+fn only_a_new_row_and_only_open_ones_that_all_may_read_are_held_together() {
+    let split = Split::new();
+    split
+        .0
+        .beside("T-0004", &plan(&[&COUNTER.replace("| open |", "| done |")]));
+    split.0.beside("T-0008", &plan(&[COUNTER]));
+    let more = plan(&[&ROWS[..], &[BOARD]].concat());
+    let why = split.plan(&more, None).expect("a refusal");
+    assert!(!why.contains("near") && !why.contains("Counter"), "{why}");
+    split.writes(&more, Some(ANSWER));
+    split.0.beside("T-0010", &plan(&[COUNTER]));
+    split.writes(
+        &more.replace("| `letters.rs` | 2 |", "| `letters.rs` | 1 |"),
+        Some(SECOND),
+    );
+}
