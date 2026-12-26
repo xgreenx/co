@@ -30,6 +30,7 @@ use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
+use crate::places::Leaves as _;
 
 /// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of [`AT`].
 const TASK: &str = "T-0001";
@@ -255,15 +256,14 @@ impl Case {
             server: None,
             part: None,
         };
-        let place = Runs::at(self.queue.path())
-            .unwrap()
-            .add(what, AT.parse().unwrap())
-            .unwrap();
+        let runs = Runs::at(self.queue.path()).unwrap();
+        let place = runs.add(what, AT.parse().unwrap()).unwrap();
         let mut entry: Entry = place.entry().clone();
         entry.ended = Some(ended.parse().unwrap());
         entry.end = Some(End::Failed(Some(101)));
         let file = self.queue.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).unwrap()).unwrap();
+        runs.leaves(place);
     }
 
     /// The peer's question to the lead, open since [`AT`].
