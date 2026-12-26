@@ -8,6 +8,7 @@ use std::{
 };
 
 use co_core::{
+    InScope,
     PullRequestRef,
     RoleKey,
     Sha,
@@ -23,7 +24,6 @@ use crate::{
         RowBody,
     },
     outside::QuestionName,
-    scope::InScope,
     sets::{
         OfRole,
         RoleQuestion,

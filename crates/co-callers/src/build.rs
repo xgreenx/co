@@ -152,7 +152,8 @@ impl Index {
         };
         let paths = files.paths()?;
         let code = paths
-            .lines()
+            .iter()
+            .map(String::as_str)
             .filter(|file| file.ends_with(".rs") || *file == RULES);
         let texts = files.texts(code)?;
         let rules = match texts.get(RULES) {

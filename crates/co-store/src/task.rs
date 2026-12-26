@@ -59,6 +59,7 @@ use co_core::{
     RouteName,
     Routing,
     RunRef,
+    ScopePlaces,
     Sha,
     Subject,
     TEAM_LEAD,
@@ -372,6 +373,22 @@ pub struct Cancelled {
     pub word: WordId,
 }
 
+/// What is told of an importance's tag on a pull request beside the importance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TagNote {
+    /// It is there for what the change holds.
+    Holds(ScopePlaces),
+    /// It was taken back.
+    TakenBack {
+        /// The session that did.
+        by: String,
+        /// Why, in its words.
+        why: String,
+        /// The places it was there for.
+        places: ScopePlaces,
+    },
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -448,11 +465,13 @@ pub struct Task {
     pub published: BTreeSet<ReleaseRef>,
     /// Each run of the machine's queue its plan names that is over, by its number.
     pub runs_over: BTreeSet<u64>,
-    /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
+    /// Each linked PR's importances it is tagged with, in order: their review groups join its paths'.
     pub tags: IndexMap<PullRequestRef, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
     pub tagged: IndexMap<PullRequestRef, IndexMap<String, Vec<Group>>>,
+    /// What is told of a linked PR's tag beside its importance, by importance.
+    pub tag_notes: IndexMap<PullRequestRef, IndexMap<String, TagNote>>,
     /// Where in `events` the verdicts stand, in order.
     pub judged: Vec<usize>,
     /// Where in `events` the notes to the owner stand, in order.
@@ -750,6 +769,14 @@ impl Task {
                 }
                 let groups = self.tagged.entry(tagged.url.clone()).or_default();
                 groups.insert(tagged.importance.clone(), tagged.groups.clone());
+                let notes = self.tag_notes.entry(tagged.url.clone()).or_default();
+                match tagged.holds.is_empty() {
+                    true => drop(notes.shift_remove(&tagged.importance)),
+                    false => {
+                        let note = TagNote::Holds(tagged.holds.clone());
+                        notes.insert(tagged.importance.clone(), note);
+                    }
+                }
             }
             Body::PrUntagged(untagged) => {
                 let kept = self.tags.get(&untagged.url).into_iter().flatten();
@@ -760,6 +787,22 @@ impl Task {
                 self.tags.insert(untagged.url.clone(), kept);
                 if let Some(groups) = self.tagged.get_mut(&untagged.url) {
                     groups.shift_remove(&untagged.importance);
+                }
+                let notes = self.tag_notes.entry(untagged.url.clone()).or_default();
+                match &untagged.reason {
+                    Some(why) => {
+                        let places = match notes.get(&untagged.importance) {
+                            Some(TagNote::Holds(places)) => places.clone(),
+                            _ => ScopePlaces::default(),
+                        };
+                        let note = TagNote::TakenBack {
+                            places,
+                            by: event.session.clone(),
+                            why: why.clone(),
+                        };
+                        notes.insert(untagged.importance.clone(), note);
+                    }
+                    None => drop(notes.shift_remove(&untagged.importance)),
                 }
             }
             Body::Verdict(verdict) => {
@@ -1459,6 +1502,21 @@ impl Task {
             return None;
         }
         self.prs.get(pr).map(String::as_str)
+    }
+
+    /// The review groups that the tag `importance` of `pr` called for what the change holds; none for any other tag.
+    pub fn called_by_content(
+        &self,
+        pr: &PullRequestRef,
+        importance: &str,
+    ) -> Option<&[Group]> {
+        match self.tag_notes.get(pr)?.get(importance)? {
+            TagNote::Holds(_) => {
+                let groups = self.tagged.get(pr)?.get(importance)?;
+                Some(groups.as_slice())
+            }
+            TagNote::TakenBack { .. } => None,
+        }
     }
 
     /// Whether the work of `row` is the review of a request that someone outside the company opened.

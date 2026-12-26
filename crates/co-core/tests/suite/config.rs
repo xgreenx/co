@@ -1108,6 +1108,29 @@ fn a_path_rule_names_an_importance_there_is() {
     );
 }
 
+/// Break: pass over the scope rules in `Config::check`.
+#[test]
+fn a_scope_rule_names_an_importance_there_is() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let ruled = |importance: &str| {
+        let row = format!(
+            "\n[[review.scope]]\nscope = \"stored-shape\"\nrepo = \"*\"\nimportance = \"{importance}\"\n"
+        );
+        loaded.clone().with_merge_gate(
+            &text("approvals.toml"),
+            &format!("{}{row}", text("routing.toml")),
+        )
+    };
+    let refused = ruled("desing").expect_err("no such importance").to_string();
+    assert!(
+        refused.starts_with("no importance of a scope rule \"desing\"; known: "),
+        "{refused}"
+    );
+    ruled("design").expect("an importance there is");
+}
+
 /// A list whose entries hold a key that a later version brings.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
