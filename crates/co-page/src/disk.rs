@@ -104,6 +104,8 @@ pub struct DiskFacts {
     pub free: u64,
     /// Whether Docker did not answer, so nobody knows what its containers use and everything stays.
     pub docker_off: bool,
+    /// Why nobody knows who uses what, so that everything stays; none where that is known.
+    pub users_unknown: Option<String>,
     /// Whether Docker is off, and its machine's settings said what its containers can see.
     pub by_settings: bool,
     /// Since when a run deletes; none while none does.
@@ -138,7 +140,11 @@ impl DiskStands {
         });
         facts.docker = facts.docker.take().map(|machine| machine.screened(screen));
         let docker = facts.docker.iter_mut().flat_map(ShownMachine::texts);
-        let failed = facts.failed.iter_mut().chain(&mut facts.run_failed);
+        let failed = facts
+            .failed
+            .iter_mut()
+            .chain(&mut facts.run_failed)
+            .chain(&mut facts.users_unknown);
         let texts = shown.chain(ran).chain(docker).chain(failed);
         for text in texts {
             if Line::of(text, screen, &[]).is_err() {
@@ -243,6 +249,7 @@ impl Looks {
 struct Found {
     looked_at: At,
     kinds: Vec<ShownKind>,
+    users_unknown: Option<String>,
     docker_off: bool,
     /// Whether Docker is off, and its machine's settings said what its containers can see.
     by_settings: bool,
@@ -356,6 +363,7 @@ impl Serves for DiskLooks {
             free,
             docker_off: last.as_ref().is_some_and(|found| found.docker_off),
             by_settings: last.as_ref().is_some_and(|found| found.by_settings),
+            users_unknown: last.as_ref().and_then(|found| found.users_unknown.clone()),
             freeing: looks.freeing,
             run,
             run_failed: looks.run_failed.clone(),
@@ -482,6 +490,7 @@ impl DiskLooker {
             kinds: kinds.collect::<Result<_, _>>().map_err(|error| {
                 Refusal::new(format!("the look has no mark: {error}"))
             })?,
+            users_unknown: users.as_ref().err().map(UsersError::to_string),
             docker_off: matches!(users, Err(UsersError::Docker(_))),
             by_settings: users.is_ok_and(|users| users.docker_off),
         })

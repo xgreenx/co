@@ -73,6 +73,7 @@ use co_store::{
     },
     store::Store,
 };
+use co_sys::LSOF;
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
@@ -101,7 +102,7 @@ struct Machine {
 impl CommandRunner for Machine {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let (code, stdout) = match command.argv()[0].as_str() {
-            "lsof" => {
+            LSOF => {
                 let go = self.go.lock().expect("one look at a time");
                 go.recv_timeout(Duration::from_secs(30))
                     .expect("the test's go");
@@ -293,6 +294,7 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
         looked.facts.looked_at.is_some()
             && !looked.facts.looking
             && !looked.facts.docker_off
+            && looked.facts.users_unknown.is_none()
     );
     let caches = &looked.kinds[1];
     assert_eq!((caches.kind, caches.things), (KindName::Caches, 1));
@@ -369,12 +371,14 @@ fn a_look_without_settings_says_why_it_failed() {
     assert!(stands.facts.failed.expect("a reason").contains("disk.toml"));
 }
 
-/// Break: take a Docker that does not answer for one without containers.
+/// Break: let what stays go without a word on why.
 #[test]
 fn all_stays_while_docker_does_not_answer() {
     let page = Page::open(CACHE, CACHE, 1);
     let looked = page.looked();
     assert!(looked.facts.docker_off);
+    let why = looked.facts.users_unknown.expect("a reason");
+    assert!(why.contains("docker"), "{why}");
     assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
     assert!(page.has_package());
 }

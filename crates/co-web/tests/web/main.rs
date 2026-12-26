@@ -761,6 +761,7 @@ fn disk_stands() -> DiskStands {
             failed: None,
             free: 7,
             docker_off: false,
+            users_unknown: None,
             by_settings: false,
             freeing: None,
             run: None,

@@ -3,6 +3,8 @@
 
 #[macro_use]
 mod handed;
+
+mod apart;
 mod assign;
 mod diff;
 mod finish;
@@ -120,6 +122,7 @@ use co_store::{
 };
 use co_watch::event::ApprovedRoute;
 
+pub use apart::ApartArgs;
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
@@ -233,6 +236,7 @@ handed! {
         Helped(HelpedArgs),
         Take(SeatArgs),
         First(FirstArgs),
+        Apart(ApartArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }

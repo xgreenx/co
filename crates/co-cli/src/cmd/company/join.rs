@@ -30,7 +30,10 @@ use co_github::{
     GitHubError,
     LoginFile as _,
     OpenPull,
-    crowd::FromBranch,
+    crowd::{
+        FromBranch,
+        JOINED,
+    },
 };
 use co_messages::{
     envelope::Kind,
@@ -54,9 +57,6 @@ use crate::{
 
 /// The most a call of git or gh may take.
 const CALL: Duration = Duration::from_secs(120);
-
-/// The heading of the list of what was joined, in a request's text.
-const JOINED: &str = "**Joined**";
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of

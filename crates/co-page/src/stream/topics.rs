@@ -607,8 +607,9 @@ where
         Topic::Messages
     }
 
+    /// A message names its members as the staff does now.
     fn moved(&self, room: &Room, mailroom: &Mailroom) -> Moved {
-        Moved::of(room, mailroom, &[], FromMail::All)
+        Moved::of(room, mailroom, &[Part::Staff], FromMail::All)
     }
 
     /// Again once the oldest is out of the window.

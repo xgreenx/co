@@ -429,6 +429,11 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         room: false,
         first: None,
         works: None,
+        files: Vec::new(),
+        alone: false,
+        took: 0,
+        together: None,
+        apart: None,
     }
 }
 
