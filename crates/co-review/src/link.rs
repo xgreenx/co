@@ -147,6 +147,7 @@ impl Company<'_> {
             link.from.links(&link.pr)?;
             self.designs_alone(&task, link)?;
             self.unstacked(link)?;
+            let writes_design = link.pr.draft && !task.design_seats(pr).is_empty();
             let outside = link.pr.outside();
             if !outside {
                 let tags: Vec<Group> = task
@@ -159,8 +160,7 @@ impl Company<'_> {
                     self.config
                         .required(&pr.repo, &link.files, GateName::Merge, &tags);
                 // Whoever writes a design is one of the roles that it calls.
-                let designs = link.pr.draft && !task.design_seats(pr).is_empty();
-                if linking != Linking::New && !designs {
+                if linking != Linking::New && !writes_design {
                     self.seatless(&task, pr, &groups)?;
                 }
                 self.only_reviewer(write, pr, &groups, &self.session.id)?;
@@ -180,6 +180,15 @@ impl Company<'_> {
                 .into(),
                 None,
             )?;
+            // Another author's link says anew which rows a request is for: a design stays that of its row.
+            if writes_design && let [row, beside @ ..] = task.rows_of(pr) {
+                let named = PrRow {
+                    url: pr.clone(),
+                    row: row.clone(),
+                    beside: beside.to_vec(),
+                };
+                self.append(write, task_id, named.into(), None)?;
+            }
             if let Some(pushed) = &link.pushed {
                 self.append(write, task_id, pushed.clone().into(), None)?;
             }

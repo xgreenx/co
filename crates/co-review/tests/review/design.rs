@@ -186,7 +186,8 @@ fn designs_alone_link_though_the_task_lacks_their_repository() -> Outcome {
     Ok(())
 }
 
-/// Breaks: keep the draft from the architect who writes it, as its role reviews it; or let that member take a ready one.
+/// Breaks: keep the draft from the architect who writes it, as its role reviews it; let that member take a ready one;
+/// or lose the row with the change of the author.
 #[test]
 fn the_architect_who_writes_the_design_becomes_its_author() -> Outcome {
     let file = "designs/T-0001-Menu/design.md";
