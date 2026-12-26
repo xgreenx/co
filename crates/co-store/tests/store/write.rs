@@ -1557,14 +1557,14 @@ fn a_file_that_does_not_take_its_place_leaves_nothing_behind() {
     };
     let mut before = names();
     let text = |_: &str| {
-        fs::create_dir_all(task.join("discovery.md/kept")).expect("a folder in its place");
+        fs::create_dir_all(task.join("spec.md/kept")).expect("a folder in its place");
         Ok::<_, StoreError>("found\n".to_owned())
     };
     folder
         .store()
-        .write(|write| write.replace(TASK, TaskFile::Discovery, text, "discovery.md"))
+        .write(|write| write.replace(TASK, TaskFile::Spec, text, "spec.md"))
         .expect_err("a folder stands there");
-    before.insert("discovery.md".into());
+    before.insert("spec.md".into());
     assert_eq!(names(), before);
 }
 
