@@ -10,7 +10,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::process::Command;
 
-use co_command::lock::{Idle, Lock, LockFolder, LockedPath, LockedPathError, Remark};
+use co_command::lock::{Gap, Idle, Lock, LockFolder, LockedPath, LockedPathError, Remark};
 use co_core::Home as HomeFolder;
 use tempfile::TempDir;
 
@@ -349,34 +349,34 @@ fn a_place_with_second_names_in_it_or_that_is_not_there_is_held_and_told() -> Ou
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places.push("~/gone".parse()?);
 
+    let gaps = lock.gaps(&home.folder)?;
     let (stands, said) = lock.standing(&home.folder)?;
 
     let places: BTreeSet<LockedPath> = stands.places.into_iter().collect();
     let held = ["~/keys/shut", "~/tool*", "~/gone"].map(str::parse);
     assert_eq!(places, held.into_iter().collect::<Result<_, _>>()?);
-    let tool = |file: &str| -> Result<Remark, LockedPathError> {
-        Ok(Remark::SecondName {
+    let tool = |file: &str| -> Result<Gap, LockedPathError> {
+        Ok(Gap::SecondName {
             place: "~/tool*".parse()?,
             file: home.folder.join(file),
         })
     };
-    assert!(tool("tool-b/word")?.open());
-    let gone = Remark::Missing("~/gone".parse()?);
-    assert_eq!(said, [gone, tool("tool-a/word")?, tool("tool-b/word")?]);
+    assert_eq!(said, [Remark::Missing("~/gone".parse()?)]);
+    assert_eq!(gaps, [tool("tool-a/word")?, tool("tool-b/word")?]);
 
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.harmless = vec!["~/tool-a".parse()?];
-    assert_eq!(lock.standing(&home.folder)?.1, [tool("tool-b/word")?]);
+    assert_eq!(lock.gaps(&home.folder)?, [tool("tool-b/word")?]);
 
     let word = home.folder.join("keys/shut/word");
     fs::hard_link(&word, home.folder.join("work/shut"))?;
     let mut lock: Lock = toml::from_str(TABLE)?;
     lock.places = vec!["~/keys/*/word".parse()?];
-    let second = Remark::SecondName {
+    let second = Gap::SecondName {
         place: "~/keys/*/word".parse()?,
         file: word,
     };
-    assert_eq!(lock.standing(&home.folder)?.1, [second]);
+    assert_eq!(lock.gaps(&home.folder)?, [second]);
     Ok(())
 }
 
@@ -457,7 +457,7 @@ fn a_place_or_a_kept_file_behind_a_link_is_held_by_its_real_path_too() -> Outcom
             place: place.parse()?,
             real: home.folder.join(to),
         };
-        assert!(*remark == linked && !remark.open(), "{remark}");
+        assert_eq!(*remark, linked);
     }
     assert_eq!(open.len(), 2, "{open:?}");
     home.lock.lay(&lock)?;
@@ -487,15 +487,17 @@ fn a_link_that_leads_out_of_a_place_is_told_and_one_within_or_to_nothing_is_not(
         symlink(to, shut.join(link))?;
     }
 
-    let (stands, open) = toml::from_str::<Lock>(TABLE)?.standing(&home.folder)?;
+    let lock: Lock = toml::from_str(TABLE)?;
+    let gaps = lock.gaps(&home.folder)?;
+    let (stands, said) = lock.standing(&home.folder)?;
 
+    assert_eq!(said, []);
     assert!(stands.places.contains(&"~/keys/shut".parse()?));
-    let leads = Remark::LeadsOut {
+    let leads = Gap::LeadsOut {
         place: "~/keys/shut".parse()?,
         link: shut.join("out"),
     };
-    assert!(leads.open());
-    assert_eq!(open, [leads]);
+    assert_eq!(gaps, [leads]);
     Ok(())
 }
 
@@ -526,7 +528,7 @@ fn a_link_to_nothing_is_a_place_that_is_not_there_and_another_fault_names_its_pa
 
     let shut = home.folder.join("keys/shut");
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))?;
-    let failed = toml::from_str::<Lock>(TABLE)?.standing(&home.folder);
+    let failed = toml::from_str::<Lock>(TABLE)?.gaps(&home.folder);
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))?;
     let why = failed.expect_err("a folder that does not open").to_string();
     assert!(why.starts_with(&shut.display().to_string()), "{why}");

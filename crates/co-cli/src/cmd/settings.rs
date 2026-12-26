@@ -18,7 +18,7 @@ use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_command::laid::{Installed, Laid, Places, Unlike};
-use co_command::lock::{LockFolder, Remark};
+use co_command::lock::LockFolder;
 use co_command::names::NamesFile;
 use co_core::company::claude_env;
 use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
@@ -55,6 +55,7 @@ use self::check::Found;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::hook::unlisted::AsksToml;
+use crate::cmd::lock::Gaps;
 use crate::cmd::msg::Print;
 use crate::cmd::update::version::Trials;
 use crate::{Checked, Command, Context, NO};
@@ -134,8 +135,8 @@ impl Command for SettingsArgs {
                     return Err(Refusal::new("co settings lay: build/shell.toml has no `[lock]`"));
                 };
                 let parts = LockFolder::of(ctx.company.home()?).map_err(|e| refused(&e))?;
-                let (lock, said) = lock.standing(parts.home()).map_err(|e| refused(&e))?;
-                parts.lay(&lock).map_err(|e| refused(&e))?;
+                let (standing, said) = lock.clone().standing(parts.home()).map_err(|e| refused(&e))?;
+                parts.lay(&standing).map_err(|e| refused(&e))?;
                 ctx.out.print(format_args!("{}\n", parts.script().display()))?;
                 for remark in &said {
                     writeln!(io::stderr(), "co settings lay: {remark}").ok();
@@ -143,9 +144,13 @@ impl Command for SettingsArgs {
                 if let Some(idle) = parts.idle(&lock).map_err(|e| refused(&e))? {
                     writeln!(io::stderr(), "co settings lay: {idle}").ok();
                 }
-                return Ok(match said.iter().any(Remark::open) {
-                    false => ExitCode::SUCCESS,
-                    true => ExitCode::FAILURE,
+                let gaps = Gaps::of(ctx, Some(&lock), &parts)?;
+                for line in gaps.lines() {
+                    writeln!(io::stderr(), "co settings lay: {line}").ok();
+                }
+                return Ok(match gaps.is_empty() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::FAILURE,
                 });
             }
             let places = Places::at(&root).map_err(|e| refused(&e))?;

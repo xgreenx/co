@@ -393,6 +393,7 @@ const UNMEASURED: &[(&str, &str)] = &[
         "left-free",
         "it stands in `co-cli`, out of reach of the tests that count",
     ),
+    ("lock-gaps", "it goes through the places that a machine closes"),
     ("locked sessions", "it reads the sessions' own records"),
     (
         "note-sources",

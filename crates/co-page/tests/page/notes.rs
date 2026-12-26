@@ -9,8 +9,8 @@ use co_core::{Build, Config, Home, NoteId};
 use co_ledger::Signature;
 use co_ledger::notes::Showing;
 use co_ledger::notes::{
-    AnyOf, Ending, Event, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source,
-    Topic, Without,
+    AnyOf, Ending, Event, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Place, Program, Showings, Shown,
+    Source, Topic, Without,
 };
 use co_page::notes::{Learned, LiveNotes};
 use co_shown::Line;
@@ -171,6 +171,67 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
         (note.shown.times, note.shown.members, note.shown.last),
         (3, 2, Some(at(90)))
     );
+}
+
+/// Break: hand out the id of a message or a session, which the page's reader can't open, or leave out where a note was
+/// learned.
+#[test]
+fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
+    let page = Page::open();
+    let quote = || "a second page".to_owned();
+    let rests = |source: Source| {
+        page.lives(Form {
+            source,
+            learned_in: Some("acme/site".into()),
+            ..asked("It stands beside the till.")
+        })
+    };
+    rests(Source::File {
+        repository: "acme/site".parse().expect("a repository"),
+        path: "docs/prices.md".into(),
+        quote: quote(),
+    });
+    rests(Source::Pull {
+        link: "https://github.com/acme/site/pull/12".parse().expect("a link"),
+        quote: quote(),
+    });
+    rests(Source::Decision {
+        id: "P-0007".parse().expect("a decision"),
+    });
+    rests(Source::Ruling { id: "D-001".into() });
+    rests(Source::Message {
+        id: "M-000001".into(),
+        quote: quote(),
+    });
+    rests(Source::Session(Place {
+        session: "s-1".into(),
+        entry: "e-1".into(),
+        quote: quote(),
+    }));
+
+    let learned = page.learned();
+
+    let sources: Vec<Option<&str>> = learned
+        .notes
+        .iter()
+        .map(|note| note.source.as_ref().map(Line::as_str))
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            Some("https://github.com/acme/site/blob/HEAD/docs/prices.md"),
+            Some("https://github.com/acme/site/pull/12"),
+            Some("P-0007"),
+            Some("D-001"),
+            None,
+            None,
+        ]
+    );
+    let places = learned
+        .notes
+        .iter()
+        .map(|note| note.learned_in.as_ref().map(Line::as_str));
+    assert!(places.eq([Some("acme/site"); 6]), "{learned:?}");
 }
 
 /// Break: list a waiting note or one that is over, or drop the question of a note without an event.

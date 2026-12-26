@@ -21,6 +21,7 @@ mod leadless;
 mod left_approvals;
 mod left_free;
 mod left_rows;
+mod lock_gaps;
 mod locked;
 mod lost_entries;
 mod note_sources;
@@ -151,6 +152,10 @@ const TIMED: &[Timed] = &[
     Timed {
         names: &["left-rows"],
         start: |starting| starting.left_rows(),
+    },
+    Timed {
+        names: &["lock-gaps"],
+        start: |starting| starting.lock_gaps(),
     },
     Timed {
         names: &["locked sessions"],
