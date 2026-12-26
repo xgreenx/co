@@ -1394,14 +1394,8 @@ impl MergeArgs {
         let (requests, mut refused) = self.requests(&lines);
         let Post { place, out } = post;
         let approvals = &co.config.approvals;
-        let doers = CompanyDoers::installed(
-            github,
-            Arc::new(place.app()),
-            co.build,
-            approvals,
-            &place.records_home()?,
-            &place.state_dir()?,
-        )?;
+        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)?
+            .signed_by(place.app());
         let mains = place.mains().or_else(|why| {
             out.print(format_args!("whether a main branch is red is not known: {why}\n"))?;
             Ok::<_, Refusal>(Vec::new())

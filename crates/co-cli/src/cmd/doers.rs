@@ -62,11 +62,10 @@ pub struct CompanyDoers {
 }
 
 impl CompanyDoers {
-    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. `app`
-    /// gives the App's tokens.
+    /// Those of the installed `co` that runs, for the account of `home`, whose daemon keeps its files in `state`. They
+    /// mint the App's tokens themselves.
     pub fn installed(
         github: &Arc<Gh>,
-        app: Arc<dyn Mint + Send + Sync>,
         build: &Build,
         approvals: &Approvals,
         home: &Home,
@@ -77,7 +76,7 @@ impl CompanyDoers {
             .map_err(ActsError::Program)?;
         Ok(CompanyDoers {
             github: Arc::clone(github),
-            app,
+            app: Arc::new(build.clone()),
             approvals: approvals.clone(),
             programs: Acts::beside(&program),
             home: home.path().to_owned(),
@@ -87,6 +86,14 @@ impl CompanyDoers {
                 source: Source::github(build.fetches_as()),
             },
         })
+    }
+
+    /// These doers, with the App's tokens from `app`.
+    pub fn signed_by(self, app: impl Mint + Send + Sync + 'static) -> CompanyDoers {
+        CompanyDoers {
+            app: Arc::new(app),
+            ..self
+        }
     }
 
     fn doers(&self) -> Doers<'_, Signs, SystemClock> {

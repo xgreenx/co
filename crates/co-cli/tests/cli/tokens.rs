@@ -14,17 +14,20 @@ use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 /// Every caller is a member, or none is.
-struct Roster(bool);
+enum Roster {
+    Member,
+    Nobody,
+}
 
 impl Identify for Roster {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
-        match self.0 {
-            true => Ok(Asking {
-                name: "dev-1".into(),
+        match self {
+            Roster::Member => Ok(Asking {
+                name: "dev-1".parse().expect("a name"),
                 member: "local_1".parse().expect("a session"),
                 session: "local_1".parse().expect("a session"),
             }),
-            false => Err(Refusal::new("nobody's session")),
+            Roster::Nobody => Err(Refusal::new("nobody's session")),
         }
     }
 }
@@ -53,28 +56,26 @@ impl Mint for App {
     }
 }
 
-/// The daemon's handler, in a company with an App or none.
+/// The daemon's handler, in a company with an App.
 struct Desk {
     tokens: Tokens<App>,
     app: App,
-    _build: TempDir,
+    build: TempDir,
 }
 
 impl Desk {
-    fn new(app_named: bool, member: bool) -> Desk {
+    fn new(callers: Roster) -> Desk {
         let build = tempfile::tempdir().expect("a build folder");
-        if app_named {
-            fs::write(build.path().join("app.toml"), "").expect("the App's settings");
-        }
+        fs::write(build.path().join("app.toml"), "").expect("the App's settings");
         let app = App::default();
         Desk {
             tokens: Tokens {
                 mint: app.clone(),
                 build: Build::at(build.path()),
-                identify: Arc::new(Roster(member)),
+                identify: Arc::new(callers),
             },
             app,
-            _build: build,
+            build,
         }
     }
 
@@ -102,7 +103,7 @@ fn pushes() -> Wanted {
 /// Break: mint for another repository, scope or age, or forget another token.
 #[test]
 fn a_member_s_co_gets_the_token_it_asks_for() {
-    let desk = Desk::new(true, true);
+    let desk = Desk::new(Roster::Member);
     let own = process::id();
     let handed = |wanted: &Wanted| desk.ask::<TokenRoute>(own, wanted).expect("an answer");
     let token = |token: &str| Handed::Token(Secret(token.to_owned()));
@@ -128,7 +129,7 @@ fn no_other_program_and_nobody_outside_a_session_gets_one() {
         repo: "ada/company".to_owned(),
         token: Secret("old".to_owned()),
     };
-    let nobody = Desk::new(true, false);
+    let nobody = Desk::new(Roster::Nobody);
     let own = process::id();
     assert_eq!(
         nobody.ask::<TokenRoute>(own, &pushes()).expect_err("a refusal"),
@@ -140,7 +141,7 @@ fn no_other_program_and_nobody_outside_a_session_gets_one() {
         .stdin(Stdio::piped())
         .spawn()
         .expect("another program");
-    let desk = Desk::new(true, true);
+    let desk = Desk::new(Roster::Member);
     let why = desk.ask::<TokenRoute>(other.id(), &pushes()).expect_err("a refusal");
     let forgets = desk.ask::<ForgetRoute>(other.id(), &refused);
     drop(other.stdin.take());
@@ -152,7 +153,8 @@ fn no_other_program_and_nobody_outside_a_session_gets_one() {
 /// Break: mint a push where the owner's login pushes.
 #[test]
 fn a_push_that_is_not_the_app_s_gets_none() {
-    let desk = Desk::new(false, true);
+    let desk = Desk::new(Roster::Member);
+    fs::remove_file(desk.build.path().join("app.toml")).expect("no App");
     let handed = desk.ask::<TokenRoute>(process::id(), &pushes()).expect("an answer");
     assert_eq!(handed, Handed::None("the App does not push to ada/company".to_owned()));
 }
