@@ -17,6 +17,7 @@ use co_core::{
     RunError,
 };
 use co_docker::Docker;
+use co_sys::LSOF;
 use serde::Deserialize;
 
 use crate::look::PACKAGES;
@@ -112,7 +113,7 @@ impl Users {
         next: Option<Vec<PathBuf>>,
     ) -> Result<Users, UsersError> {
         let docker = Docker::of_account(runner);
-        let lsof = ["lsof", "-nP", "-w", "-Fpcfn"].map(str::to_owned);
+        let lsof = [LSOF, "-nP", "-w", "-Fpcfn"].map(str::to_owned);
         // It exits with 1 where one process of many could not be read.
         let files = runner
             .run(&Command::new(lsof, DEADLINE).env(Env::current().real()))

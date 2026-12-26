@@ -40,6 +40,7 @@ pub use lock::FileLock;
 pub use notifications::Notifications;
 pub use process::{
     Entry,
+    LSOF,
     Process,
     Spent,
 };
