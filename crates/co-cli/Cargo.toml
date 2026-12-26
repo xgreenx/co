@@ -36,6 +36,7 @@ co-memory.workspace = true
 co-messages.workspace = true
 co-page.workspace = true
 co-reader.workspace = true
+co-research.workspace = true
 co-review.workspace = true
 co-roles.workspace = true
 co-run.workspace = true

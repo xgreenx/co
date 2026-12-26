@@ -13,6 +13,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
+| Research | which text makes an agent do better, tried on cases whose answer is known | `co research` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
 | Page | the owner's page, served on a Unix socket to a proxy in your own network, and on a second one to the open internet where you name an address for it, and who may open it: whoever shows the accounts and passkeys on the owner's list, which a new one joins on a code the owner types | `co page` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
@@ -187,6 +188,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
 | [`acts/acts.toml`](crates/co-fixtures/build/acts/acts.toml), [`acts`](crates/co-fixtures/build/acts) | who merges, approves, starts a workflow and publishes a release on GitHub |
 | [`buttons.toml`](crates/co-fixtures/build/buttons.toml) | what a merge, a workflow's start, another attempt or an approval does, in a sentence |
+| [`research.toml`](crates/co-fixtures/build/research.toml) | where the researches on what makes an agent do better stand, and what a round may cost |
 | [`recall.toml`](crates/co-fixtures/build/recall.toml) | the company's own texts that `co recall` searches, beside the owner's decisions |
 | [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |

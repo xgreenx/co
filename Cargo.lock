@@ -470,6 +470,7 @@ dependencies = [
  "co-messages",
  "co-page",
  "co-reader",
+ "co-research",
  "co-review",
  "co-roles",
  "co-run",
@@ -765,6 +766,17 @@ dependencies = [
  "toml",
  "tracing",
  "unicode-normalization",
+]
+
+[[package]]
+name = "co-research"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]

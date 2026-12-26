@@ -1,0 +1,3 @@
+//! co-research's suite: a research in a folder of its own, written as a member writes it.
+
+mod plan;
