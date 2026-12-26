@@ -12,6 +12,7 @@ use co_core::{
     PrSettled,
     PrState,
     SeenOnce,
+    StepTaken,
     TEAM_LEAD,
     TakeSaid,
 };
@@ -569,6 +570,28 @@ fn the_queue_tells_each_open_look() -> Outcome {
     desk.co("rel-1").take_look(desk.id(), "A")?;
     desk.co("rel-1").settle_look(desk.id(), "A", works())?;
     assert_eq!(queue(false)?, "No look is open.\n");
+    Ok(())
+}
+
+/// Breaks: refuse what a look saw in a closed task, and it stays open for good; or open a row there that nobody can take.
+#[test]
+fn a_look_that_fails_in_a_closed_task_ends_and_opens_no_row() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("manager").end_merged(desk.id(), at_gate(&[ONE]))?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let closed = StepTaken {
+        step: "done".to_owned(),
+        note: "the work is done".to_owned(),
+    };
+    desk.write_as("manager", closed)?;
+
+    let found = Found::Fails("the second row is missing".into());
+    let settled = desk.co("rel-1").settle_look(desk.id(), "A", found)?;
+
+    assert!(matches!(settled, Settled::Broken { .. }), "{settled:?}");
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(task.open_look("A"), None);
+    assert!(desk.store().plan(&desk.task)?.unfinished_row("A").is_none());
     Ok(())
 }
 
