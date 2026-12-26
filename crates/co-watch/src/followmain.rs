@@ -21,6 +21,8 @@ use crate::prs::Hears;
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// How soon it looks again while something holds the checkout back: nothing tells of the end of that.
 const AGAIN: Duration = Duration::from_secs(5 * 60);
+/// How soon after a look that failed: another fetch of the same branch at that moment is over by then.
+const FAILED: Duration = Duration::from_secs(60);
 /// The branch that the checkout follows.
 pub(crate) const MAIN: &str = "main";
 
@@ -88,8 +90,8 @@ pub struct FollowTold {
 pub struct FollowMain<F> {
     follows: F,
     bell: MainBell,
-    /// Whether the last look left the checkout behind main.
-    behind: bool,
+    /// How soon it looks again; none where the checkout stands at main.
+    again: Option<Duration>,
     /// What held it back at the last look. GitHub may tell of a merge a little after its push, so a cause counts once it
     /// stands at two looks in a row.
     seen: Option<String>,
@@ -101,7 +103,7 @@ impl<F: Follows> FollowMain<F> {
         FollowMain {
             follows,
             bell,
-            behind: false,
+            again: None,
             seen: None,
         }
     }
@@ -114,7 +116,7 @@ impl<F: Follows> Duty for FollowMain<F> {
     type Error = Refusal;
 
     fn next(&self, now: Timestamp) -> Option<Timestamp> {
-        self.behind.then(|| now + AGAIN)
+        self.again.map(|again| now + again)
     }
 
     /// The first call takes the bell.
@@ -124,8 +126,9 @@ impl<F: Follows> Duty for FollowMain<F> {
     }
 
     fn pass(&mut self, told: &mut FollowTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.again = Some(FAILED);
         let followed = self.follows.follow()?;
-        self.behind = followed != Followed::AtMain;
+        self.again = (followed != Followed::AtMain).then_some(AGAIN);
         let held = match followed {
             Followed::AtMain => None,
             Followed::Waits(why) => {
