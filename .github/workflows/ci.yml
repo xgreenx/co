@@ -7,7 +7,7 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
-  # `release.yml` builds nothing before this passed.
+  # `release.yml` publishes nothing before this passed.
   workflow_call:
     inputs:
       joined:

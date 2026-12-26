@@ -1,8 +1,8 @@
 name: Release
 
-# Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
-# release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, marked as a pre-release.
+# Builds `co` for macOS on Apple's chips from every commit pushed to main, beside its tests, and puts it into a release
+# once `ci` passed: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state
+# of main, marked as a pre-release.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -33,11 +33,50 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   # A state of main is tested by the run of `ci.yml` that the same push starts. GitHub drops that run where a newer push
-  # comes while it waits, and then this state is not built.
-  tested:
-    name: Tested
+  # comes while it waits, and then this state is not built. Once it goes on nothing drops it, and the build starts beside it.
+  begun:
+    name: Tests begun
     needs: number
     if: needs.number.outputs.version == 'no' && needs.number.outputs.build == 'yes'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      actions: read
+    outputs:
+      # The run of its tests, once that goes on; empty where it was dropped.
+      run: ${{ steps.tests.outputs.run }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Wait until the run of its tests goes on
+        id: tests
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            run=$(gh run list --workflow ci.yml --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
+            [ -z "$run" ] || break
+            sleep 10
+          done
+          [ -n "$run" ]
+          while true; do
+            stands=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion)"')
+            case "$stands" in
+              in_progress* | 'completed success')
+                echo "run=$run" >> "$GITHUB_OUTPUT"
+                exit
+                ;;
+              completed*)
+                echo "::notice::its tests gave way to a newer push, or did not pass: this state of main is not built"
+                exit
+                ;;
+            esac
+            sleep 20
+          done
+
+  tested:
+    name: Tested
+    needs: begun
+    if: needs.begun.outputs.run != ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
@@ -47,20 +86,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      RUN: ${{ needs.begun.outputs.run }}
     steps:
       - name: Wait for the run of its tests
         id: tests
         run: |
-          for _ in 1 2 3 4 5 6; do
-            run=$(gh run list --workflow ci.yml --event push --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[].databaseId')
-            [ -z "$run" ] || break
-            sleep 10
-          done
-          [ -n "$run" ]
-          if gh run watch "$run" --exit-status --interval 30 > /dev/null; then
+          if gh run watch "$RUN" --exit-status --interval 30 > /dev/null; then
             echo passed=yes >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::its tests did not pass, or gave way to a newer push: this state of main is not built"
+            echo "::notice::its tests did not pass: this state of main is not published"
           fi
 
   number:
@@ -114,12 +148,12 @@ jobs:
   # on no output. A version is tried three times, one after the other, the third time on another image; where none had a
   # machine, a person runs the workflow's run again. A state of main is tried a second time, on that other image, unless a
   # newer one has a machine: `again` looks. No newer push stops a build that goes on; of the states of main that
-  # wait for it the newest alone stays. A try that had a machine is the last, whatever its result. The build waits for the
-  # tests of its commit.
+  # wait for it the newest alone stays. A try that had a machine is the last, whatever its result. The build goes on
+  # beside the tests of its commit, and `publish` waits for both.
   build:
     name: Build
-    needs: [ci, tested, number]
-    if: ${{ !cancelled() && (needs.ci.result == 'success' || needs.tested.outputs.passed == 'yes') }}
+    needs: [number, begun]
+    if: ${{ !cancelled() && (needs.number.outputs.version == 'yes' || needs.begun.outputs.run != '') }}
     concurrency:
       group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
       cancel-in-progress: false
