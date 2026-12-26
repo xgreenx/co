@@ -2,11 +2,12 @@
 //!
 //! Each pass compares the merged rows with the looks in the tasks' logs and opens each that is missing, so a merge that
 //! nobody heard of has its look too. Where steps that build something are open, the builder is asked once whether more is
-//! to come, unless a member set a later look at the row; no answer in ten minutes is a no. A look is ripe while the program
-//! that serves holds each merge of co's code, and at once for any other code. The ripe ones that nobody has are offered
-//! together, one message for each member at rest, release operators and assistants first and none that ever took the row,
-//! then each hour to the next one at rest; whoever has a look is reminded of it each hour. Nobody hears of a look that is
-//! not ripe, of a row that the owner's stop or a person holds, and before the day that a member set for a later look.
+//! to come, unless a member set a later look at the row; no answer in ten minutes is a no. A look is ripe while what serves
+//! holds each merge of its repository, and at once for a repository of which nothing is known to serve. The ripe ones that
+//! nobody has are offered together, one message for each member at rest, release operators and assistants first and none
+//! that ever took the row, then each hour to the next one at rest; whoever has a look is reminded of it each hour. Nobody
+//! hears of a look that is not ripe, of a row that the owner's stop or a person holds, and before the day that a member set
+//! for a later look.
 
 use std::{
     collections::{
@@ -27,8 +28,8 @@ use co_core::{
     PullRequestRef,
     RELEASE_OPERATOR,
     Refusal,
+    Sha,
     TaskId,
-    company::PROGRAM_REPOSITORY,
 };
 use co_github::{
     Answers,
@@ -73,7 +74,11 @@ use crate::{
         Tell,
         news::CountNews,
     },
-    program::Program,
+    program::{
+        Program,
+        Served,
+        Serving,
+    },
 };
 
 /// How each part of a question to a builder begins; its row and task follow, then ` is merged`.
@@ -115,13 +120,12 @@ pub struct LastMerge<G, L> {
     sends: WatcherSends,
     /// Tells each merge's commit.
     github: Arc<G>,
-    /// Tells whether the program that serves holds a commit; none where it knows no commit of its own.
-    program: Option<Arc<dyn Program>>,
+    /// Tells what serves, which may change between two passes.
+    serving: Arc<dyn Serving>,
     /// Writes the looks.
     looks: L,
-    /// Whether the program holds each merge of co's code that a pass found the commit of: the program does not change
-    /// while it runs, nor does a merge's commit. One that knows no commit of its own is taken to hold each.
-    holds: HashMap<PullRequestRef, bool>,
+    /// The commit of each merge that a pass asked for: it never changes.
+    merges: HashMap<PullRequestRef, Sha>,
     /// When the last pass has something to do again.
     due: Option<Timestamp>,
 }
@@ -556,15 +560,8 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 }
             }
         }
-        let of_co = |pr: &&PullRequestRef| pr.repo.as_str() == PROGRAM_REPOSITORY;
-        let unknown: BTreeSet<PullRequestRef> = rows
-            .iter()
-            .flat_map(|(_, _, requests)| requests)
-            .filter(of_co)
-            .filter(|pr| !self.holds.contains_key(*pr))
-            .cloned()
-            .collect();
-        self.look_up(&unknown.into_iter().collect::<Vec<_>>())?;
+        let merged = rows.iter().flat_map(|(_, _, requests)| requests);
+        let waiting = self.waiting(&merged.collect())?;
         let days = if rows.is_empty() {
             BTreeSet::new()
         } else {
@@ -594,11 +591,7 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
                 merged.opens(before, days.contains(&subtask), &self.looks, &mut round);
                 continue;
             };
-            let ripe = requests
-                .iter()
-                .filter(of_co)
-                .all(|pr| self.holds.get(pr).copied().unwrap_or(false));
-            if !ripe || days.contains(&subtask) {
+            if !requests.is_disjoint(&waiting) || days.contains(&subtask) {
                 continue;
             }
             if row.builds() == Some(false) {
@@ -629,12 +622,12 @@ impl<G: GitHub + Send + Sync + 'static, L: Looks> Duty for LastMerge<G, L> {
 }
 
 impl<G: GitHub, L: Looks> LastMerge<G, L> {
-    /// The duty of `program` over the store of `staff`, none where it knows no commit of its own.
+    /// The duty over the store of `staff`, whose looks wait for what is `serving`.
     pub fn new(
         staff: Arc<KeptStaff>,
         sends: WatcherSends,
         github: Arc<G>,
-        program: Option<Arc<dyn Program>>,
+        serving: Arc<dyn Serving>,
         looks: L,
     ) -> LastMerge<G, L> {
         LastMerge {
@@ -642,9 +635,9 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
             staff,
             sends,
             github,
-            program,
+            serving,
             looks,
-            holds: HashMap::new(),
+            merges: HashMap::new(),
             due: None,
         }
     }
@@ -671,13 +664,48 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         }
     }
 
-    /// Looks up whether the program holds each of `prs`, merges of co's code whose commits GitHub tells. A merge whose
-    /// commit GitHub does not tell yet, as just after the merge, is asked about at the next pass.
+    /// Those of the merges `prs` that do not serve yet, as the programs that serve now hold them. Where the history of one
+    /// does not read, the merges of its repository wait for the next pass, and those of the others are told.
+    fn waiting(
+        &mut self,
+        prs: &BTreeSet<&PullRequestRef>,
+    ) -> Result<BTreeSet<PullRequestRef>, PassError> {
+        let Served { programs, unread } = self.serving.now();
+        if let Some(error) = &unread {
+            tracing::warn!(%error, "co_watch::lastmerge: what else serves is not known, so other merges wait");
+        }
+        let others = prs.iter().filter(|pr| !programs.contains_key(&pr.repo));
+        let mut waiting: BTreeSet<PullRequestRef> = others
+            .filter(|_| unread.is_some())
+            .map(|pr| (*pr).clone())
+            .collect();
+        let mut failed = BTreeSet::new();
+        let named: Vec<(&PullRequestRef, &Arc<dyn Program>)> = prs
+            .iter()
+            .filter_map(|pr| Some((*pr, programs.get(&pr.repo)?)))
+            .collect();
+        let unknown = named.iter().map(|(pr, _)| *pr);
+        let unknown = unknown.filter(|pr| !self.merges.contains_key(*pr));
+        self.look_up(&unknown.cloned().collect::<Vec<_>>())?;
+        for (pr, program) in named {
+            let commit = self.merges.get(pr);
+            let commit = commit.filter(|_| !failed.contains(&pr.repo));
+            let serves = commit.map(|commit| program.holds(commit)).transpose();
+            let serves = serves.unwrap_or_else(|error| {
+                tracing::warn!(repo = %pr.repo, %error, "co_watch::lastmerge: what serves does not read, so its merges wait");
+                failed.insert(&pr.repo);
+                None
+            });
+            if serves != Some(true) {
+                waiting.insert(pr.clone());
+            }
+        }
+        Ok(waiting)
+    }
+
+    /// Looks up the commits of the merges `prs`. One that GitHub does not tell yet, as just after the merge, is asked about
+    /// at the next pass.
     fn look_up(&mut self, prs: &[PullRequestRef]) -> Result<(), GitHubError> {
-        let Some(program) = &self.program else {
-            self.holds.extend(prs.iter().map(|pr| (pr.clone(), true)));
-            return Ok(());
-        };
         if prs.is_empty() {
             return Ok(());
         }
@@ -686,14 +714,11 @@ impl<G: GitHub, L: Looks> LastMerge<G, L> {
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::lastmerge: they are asked about at the next pass");
         }
-        for pr in prs {
-            let Some(commit) =
-                settled.get(pr).and_then(|settled| settled.commit.as_ref())
-            else {
-                continue;
-            };
-            self.holds.insert(pr.clone(), program.holds(commit)?);
-        }
+        let commits = prs.iter().filter_map(|pr| {
+            let commit = settled.get(pr)?.commit.clone()?;
+            Some((pr.clone(), commit))
+        });
+        self.merges.extend(commits);
         Ok(())
     }
 }

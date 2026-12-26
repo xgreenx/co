@@ -1468,6 +1468,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         moves
     );
     assert_eq!(company.asked::<TrafficRoute>(), [Start::Since(since)]);
+    page.get("/answers/msg.traffic?messages_since=2026-05-04T09:30:00%2B00:00");
+    page.get("/answers/msg.traffic?messages_after=M-0001");
+    let last = "M-0001".parse().expect("a message's id");
+    assert_eq!(
+        company.asked::<TrafficRoute>(),
+        [Start::MessagesSince(since), Start::MessagesAfter(last)]
+    );
 
     let answer = page.get("/answers/page.switches");
     let read: Switches = serde_json::from_str(&answer.body).expect("the answer");

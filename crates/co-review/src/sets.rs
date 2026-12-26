@@ -120,7 +120,7 @@ struct AtOnce {
 enum OfReview {
     /// So many of those that fit the change.
     Questions(usize),
-    /// A part of the role's list, filled up with questions that do not fit.
+    /// A part of the role's list, filled up with questions of it that do not fit.
     Part(Part),
 }
 
@@ -147,7 +147,8 @@ struct QuestionSet {
     /// Or of any change.
     #[serde(default)]
     any: bool,
-    /// Each review that it fits is asked it, before all others: of its role, or of any where it names none.
+    /// Each review that it fits is asked it, before all others: of its role, or of any where it names none. With scopes
+    /// alone it is asked beside the half of the list, and of no change that it does not fit.
     #[serde(default)]
     each_review: bool,
     /// Its questions.
@@ -426,23 +427,33 @@ impl Questions {
         scopes: &'a [InScope],
     ) -> Option<OfRole<'a>> {
         let sets = self.sets.as_ref()?;
-        let of_role = sets.set.iter().filter(|set| set.asks(role));
-        let all = of_role.flat_map(|set| {
+        let mut all = Vec::new();
+        // Those that a scope brings to each review: asked beside the half.
+        let mut beside = 0;
+        for set in sets.set.iter().filter(|set| set.asks(role)) {
             let of_set = |one: &&InScope| set.scopes.contains(&one.scope);
             let scopes: Vec<&InScope> = scopes.iter().filter(of_set).collect();
-            set.question.iter().map(move |question| RoleQuestion {
+            let fits = set.any || !scopes.is_empty();
+            if set.each_review && !set.any {
+                if !fits {
+                    continue;
+                }
+                beside += set.question.len();
+            }
+            all.extend(set.question.iter().map(|question| RoleQuestion {
                 name: &question.name,
                 text: &question.text,
-                fits: set.any || !scopes.is_empty(),
+                fits,
                 each_review: set.each_review,
                 scopes: scopes.clone(),
-            })
-        });
-        let all: Vec<RoleQuestion<'_>> = all.collect();
+            }));
+        }
         let (places, filled) = match sets.asked_at_once.review {
             None => (usize::MAX, false),
             Some(OfReview::Questions(places)) => (places, false),
-            Some(OfReview::Part(Part::Half)) => (all.len().div_ceil(2), true),
+            Some(OfReview::Part(Part::Half)) => {
+                ((all.len() - beside).div_ceil(2) + beside, true)
+            }
         };
         Some(OfRole {
             all,

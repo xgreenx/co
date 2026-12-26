@@ -10,10 +10,12 @@ use std::{
 
 use co_core::{
     Body,
+    CompanyRoles,
     Event,
     MANAGER,
-    RoleKey,
     RoleNames,
+    SECURITY_AUDITOR,
+    Step,
     TEAM_LEAD,
     daemon::Route,
 };
@@ -33,6 +35,7 @@ use co_store::{
     task::{
         Task,
         TaskFile,
+        Tasks as _,
     },
 };
 use serde::{
@@ -49,6 +52,9 @@ use crate::{
     plan::HandFile,
     step::AUTO,
 };
+
+/// The folder of a task's threads.
+const THREADS: &str = "threads/";
 
 /// `store.write`: a write that a command decided, for the daemon to apply. An ask that a restart cut is told as lost.
 pub struct WriteRoute;
@@ -80,7 +86,9 @@ pub enum Hands {
     Leads,
     /// A manager.
     Manager,
-    /// Nobody: the daemon alone writes it.
+    /// A manager, a team lead or a security auditor.
+    Keepers,
+    /// No member: the daemon alone writes it, or only an older version did.
     Daemon,
 }
 
@@ -155,11 +163,20 @@ impl Hands {
         match body {
             // co itself writes one for a request that is linked before triage.
             Body::Routed(routed) if routed.note.starts_with(AUTO) => Hands::Any,
+            // co takes a step by itself with what a member did.
+            Body::StepTaken(taken) if taken.note.starts_with(AUTO) => Hands::Any,
+            Body::StepTaken(taken) if taken.step != Step::Done.name() => Hands::Leads,
             // The word that sets it is the owner's own, which the daemon hears; whoever has the owner asked again takes
             // nothing.
             Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
-            Body::Assigned(_)
+            // A task's creation makes its writer the manager.
+            Body::Created(_)
+            | Body::Chatted(_)
+            | Body::Joined(_)
+            | Body::StepTaken(_)
+            | Body::Assigned(_)
+            | Body::Unassigned(_)
             | Body::MergesWithoutOwner(_)
             | Body::Routed(_)
             | Body::ReposAdded(_)
@@ -178,7 +195,15 @@ impl Hands {
             | Body::PlanSplit(_)
             | Body::PrTagged(_)
             | Body::PrUntagged(_) => Hands::Leads,
-            Body::Deployed(_)
+            Body::KeptBack(_) => Hands::Keepers,
+            Body::Dispatched(_)
+            | Body::DispatchStarted(_)
+            | Body::Ran(_)
+            | Body::Merged(_)
+            | Body::Standing(_)
+            | Body::PrHeld(_)
+            | Body::Blocker(_)
+            | Body::Deployed(_)
             | Body::PrOutside(_)
             | Body::Published(_)
             | Body::RunOver(_)
@@ -188,11 +213,7 @@ impl Hands {
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
             | Body::LookOpened(_) => Hands::Daemon,
-            Body::Created(_)
-            | Body::Unassigned(_)
-            | Body::Joined(_)
-            | Body::StepTaken(_)
-            | Body::Learned(_)
+            Body::Learned(_)
             | Body::PrLinked(_)
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
@@ -201,16 +222,9 @@ impl Hands {
             | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::PrSettled(_)
-            | Body::PrHeld(_)
             | Body::Message(_)
             | Body::Verdict(_)
-            | Body::Blocker(_)
             | Body::Resolved(_)
-            | Body::Standing(_)
-            | Body::Dispatched(_)
-            | Body::Merged(_)
-            | Body::Ran(_)
-            | Body::DispatchStarted(_)
             | Body::Taken(_)
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
@@ -223,8 +237,6 @@ impl Hands {
             | Body::PieceNamed(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)
-            | Body::KeptBack(_)
-            | Body::Chatted(_)
             | Body::Told(_) => Hands::Any,
         }
     }
@@ -292,9 +304,12 @@ impl Giver<'_> {
         if name.starts_with(OWN_FILES) {
             return self.may_answer(folder, path, line);
         }
-        // A thread or a hand file holds text.
+        if name.starts_with(THREADS) {
+            return Ok(());
+        }
+        // A new task's texts are whose the task is.
         match name.ends_with(".md") {
-            true => Ok(()),
+            true => self.holds(Hands::Manager, path, "text"),
             false => self.holds(Hands::Daemon, path, ""),
         }
     }
@@ -303,13 +318,38 @@ impl Giver<'_> {
         let event =
             Event::from_json(line).map_err(|error| NotHanded::unread(path, error))?;
         let event = event.ok_or_else(|| NotHanded::unknown(path))?;
-        self.is(path, &event.session)?;
-        // A manager gives the verdict of a subagent it ran, which the line names.
-        if let Body::Verdict(verdict) = &event.body
-            && !self.has(verdict.role.as_str())
-            && (verdict.name.is_empty() || !self.has(MANAGER))
-        {
-            return Err(self.poses(&verdict.role));
+        match &event.body {
+            // A handover keeps the conversations of the manager before.
+            Body::Joined(_) if self.has(MANAGER) => return Ok(()),
+            _ => self.is(path, &event.session)?,
+        }
+        match &event.body {
+            // A manager gives the verdict of a subagent it ran, which the line names.
+            Body::Verdict(verdict)
+                if !self.stands_as(verdict.role.as_str())
+                    && (verdict.name.is_empty() || !self.has(MANAGER)) =>
+            {
+                return Err(self.poses(verdict.role.as_str()));
+            }
+            Body::Message(message) if !self.stands_as(message.role.as_str()) => {
+                return Err(self.poses(message.role.as_str()));
+            }
+            Body::Taken(taken) => {
+                if taken.member != self.asking.member.as_str() {
+                    return Err(self.another(path, &taken.member));
+                }
+                self.is(path, &taken.name)?;
+                if !self.stands_as(&taken.role) {
+                    return Err(self.poses(&taken.role));
+                }
+            }
+            Body::PieceNamed(named) => self.is(path, &named.member)?,
+            Body::NewsNamed(named) => self.is(path, &named.member)?,
+            Body::LookTaken(look) => self.is(path, &look.name)?,
+            Body::KeptBack(kept) => {
+                kept.auditor.iter().try_for_each(|by| self.is(path, by))?;
+            }
+            _ => {}
         }
         self.holds(Hands::of(&event.body), path, event.body.kind())
     }
@@ -356,8 +396,8 @@ impl Giver<'_> {
         }
         match row.role() {
             // A manager reviews by a subagent it ran.
-            Some(role) if !self.has(role.as_str()) && !self.has(MANAGER) => {
-                Err(self.poses(role))
+            Some(role) if !self.stands_as(role.as_str()) && !self.has(MANAGER) => {
+                Err(self.poses(role.as_str()))
             }
             _ => Ok(()),
         }
@@ -377,9 +417,9 @@ impl Giver<'_> {
         self.holds(Hands::of_log(folder, &kind), path, &kind)
     }
 
-    fn poses(&self, role: &RoleKey) -> NotHanded {
+    fn poses(&self, role: &str) -> NotHanded {
         NotHanded::Role {
-            role: role.as_str().to_owned(),
+            role: role.to_owned(),
             member: self.name(),
         }
     }
@@ -402,13 +442,34 @@ impl Giver<'_> {
             || Session::is_id(by)
             || self.directory.roles.contains_key(by) && !self.has(by);
         match others {
-            true => Err(NotHanded::Another {
-                path: path.to_owned(),
-                by: by.to_owned(),
-                member: self.name(),
-            }),
+            true => Err(self.another(path, by)),
             false => Ok(()),
         }
+    }
+
+    fn another(&self, path: &str, by: &str) -> NotHanded {
+        NotHanded::Another {
+            path: path.to_owned(),
+            by: by.to_owned(),
+            member: self.name(),
+        }
+    }
+
+    /// Whether the company has no task and nobody who manages it: its first task is anybody's to open.
+    fn begins_company(&self) -> bool {
+        let managed = self.directory.roles.get(MANAGER);
+        managed.is_none_or(BTreeSet::is_empty)
+            && self
+                .store
+                .folders()
+                .is_ok_and(|names| !names.iter().any(|name| Task::is_id(name)))
+    }
+
+    /// Whether the member holds `role` or one that reviews and works in its position.
+    fn stands_as(&self, role: &str) -> bool {
+        self.directory
+            .held_by(self.asking.member.as_str())
+            .any(|held| held == role || CompanyRoles::position_of(held) == role)
     }
 
     fn has(&self, role: &str) -> bool {
@@ -424,8 +485,13 @@ impl Giver<'_> {
     fn holds(&self, hands: Hands, path: &str, kind: &str) -> Result<(), NotHanded> {
         let may = match hands {
             Hands::Any => true,
-            Hands::Leads => self.has(TEAM_LEAD) || self.has(MANAGER),
-            Hands::Manager => self.has(MANAGER),
+            Hands::Leads => {
+                self.has(TEAM_LEAD) || self.has(MANAGER) || self.begins_company()
+            }
+            Hands::Manager => self.has(MANAGER) || self.begins_company(),
+            Hands::Keepers => [MANAGER, TEAM_LEAD, SECURITY_AUDITOR]
+                .iter()
+                .any(|role| self.has(role)),
             Hands::Daemon => false,
         };
         match may {

@@ -44,13 +44,36 @@ pub enum Start {
     /// With the first logged after this one, the last of the answer before; the whole [`TrafficRoute::WINDOW`] where
     /// that one is out of it. The asks that are [`Waits::Old`] are counted alone, since they change seldom.
     After(MessageId),
+    /// As [`Start::Since`], without the asks: for a caller that `page.stream` tells of each.
+    MessagesSince(At),
+    /// As [`Start::After`], without the asks and their number.
+    MessagesAfter(MessageId),
+}
+
+impl Start {
+    /// The message after which they begin; none where a moment says it.
+    pub(crate) fn last(self) -> Option<MessageId> {
+        match self {
+            Start::After(last) | Start::MessagesAfter(last) => Some(last),
+            Start::Since(_) | Start::MessagesSince(_) => None,
+        }
+    }
+
+    /// Whether the answer tells of the open asks.
+    pub(crate) fn asks(self) -> bool {
+        match self {
+            Start::Since(_) | Start::After(_) => true,
+            Start::MessagesSince(_) | Start::MessagesAfter(_) => false,
+        }
+    }
 }
 
 /// What `msg.traffic` answers. A message that names what the page never shows is left out, and so is each that answers
 /// it, follows it or hands it on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Moves {
-    /// The open asks, however old, by the member that owes the answer: every one, but for those counted in `older`.
+    /// The open asks, however old, by the member that owes the answer: every one, but for those counted in `older`; none
+    /// for a caller that asks for the messages alone.
     pub asks: Vec<OpenAsk>,
     /// How many that are [`Waits::Old`] an answer to [`Start::After`] leaves out; none where `asks` lists them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -436,6 +436,31 @@ fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> 
     Ok(())
 }
 
+/// Breaks: fill the half up with it where it does not fit; let it take the place of another where it does.
+#[test]
+fn a_question_for_each_review_of_a_scope_stands_beside_the_half() -> Outcome {
+    let mut case = Case::picks()?;
+    let each = "scopes = [\"sql\"]\neach_review = true";
+    let half = PICKS
+        .replace("scopes = [\"sql\"]", each)
+        .replace("any = true", "scopes = [\"stored-shape\"]")
+        .replace("review = 3", "review = \"half\"");
+    case.set("questions.toml", &half)?;
+    case.push(&head(1), &["struct Row;"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "simpler", "claim"]
+    );
+    assert_eq!(
+        case.names("second", URL)?,
+        ["shape", "names", "hack", "claim"]
+    );
+    case.push(&head(2), STATEMENT);
+    let asked = case.names("peer", URL)?;
+    assert_eq!((asked[0].as_str(), asked.len()), ("plan", 5));
+    Ok(())
+}
+
 /// Break: put it to a change that its set does not fit.
 #[test]
 fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {

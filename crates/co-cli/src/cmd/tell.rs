@@ -7,8 +7,10 @@ use std::{
 
 use clap::Args;
 use co_core::{
+    Late,
     Refusal,
     TaskId,
+    TimePart,
     daemon::ask,
 };
 use co_messages::{
@@ -40,6 +42,12 @@ pub struct TellArgs {
     /// A picture, a PDF or another file of your own work folder that goes with it; once for each.
     #[arg(long = "file")]
     pub files: Vec<PathBuf>,
+    /// The row whose time ran out that the note answers for, with `--part`.
+    #[arg(long, requires = "part")]
+    pub row: Option<String>,
+    /// The part of the row's time that took it: work, reviews or queues.
+    #[arg(long, requires = "row")]
+    pub part: Option<TimePart>,
 }
 
 impl Command for TellArgs {
@@ -53,12 +61,16 @@ impl Command for TellArgs {
         checked: Checked<Self>,
     ) -> Result<ExitCode, Refusal> {
         let text = self.body_file.read()?.trim().to_owned();
+        let late = self
+            .row
+            .zip(self.part)
+            .map(|(row, part)| Late { row, part });
         let company = &ctx.company;
         let store = company.store(&checked)?;
         let again =
             company
                 .acting(store)?
-                .tell_owner(self.task.as_str(), text, || {
+                .tell_owner(self.task.as_str(), text, late, || {
                     if self.files.is_empty() {
                         return Ok(Vec::new());
                     }

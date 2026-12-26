@@ -22,6 +22,7 @@ impl Starting<'_> {
             room: Arc::clone(room),
             runs: self.queue()?,
             build,
+            sends: self.duties.sends.clone(),
         };
         self.start(overtime)
     }

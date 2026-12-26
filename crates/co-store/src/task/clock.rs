@@ -56,21 +56,55 @@ pub struct Clock {
     pub parked: SignedDuration,
 }
 
+/// A row's clock as of its last turn: what its time went to until then, and what it goes to since. It stays the same
+/// while nothing turns, however long that lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Turned {
+    /// What the time went to until `at`.
+    pub before: Clock,
+    /// When it last turned to another part: the take, or the start or end of a wait.
+    pub at: Timestamp,
+    /// What it goes to since: its member's own work where none.
+    pub since: Option<Goes>,
+}
+
+impl Turned {
+    /// What the time went to until `end`.
+    pub fn until(&self, end: Timestamp) -> Clock {
+        let mut clock = self.before;
+        *clock.part(self.since) += end.duration_since(self.at);
+        clock
+    }
+}
+
 impl Clock {
     /// What the time of `whole` went to: work, but for what `stretches` tell.
     pub fn over(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Clock {
+        Clock::turned(whole, stretches).until(whole.end)
+    }
+
+    /// The same as of the last turn within `whole`.
+    pub fn turned(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Turned {
         let within = |at: &Timestamp| *at > whole.start && *at < whole.end;
         let ends = stretches
             .iter()
             .flat_map(|(range, _)| [range.start, range.end]);
         let mut marks: BTreeSet<Timestamp> = ends.filter(within).collect();
-        marks.extend([whole.start, whole.end]);
-        let mut clock = Clock::default();
-        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
+        marks.insert(whole.start);
+        let goes = |from: &Timestamp| {
             let over = stretches.iter().filter(|(range, _)| range.contains(from));
-            *clock.part(over.map(|(_, goes)| *goes).max()) += to.duration_since(*from);
+            over.map(|(_, goes)| *goes).max()
+        };
+        let mut before = Clock::default();
+        for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
+            *before.part(goes(from)) += to.duration_since(*from);
         }
-        clock
+        let at = marks.last().copied().unwrap_or(whole.start);
+        Turned {
+            before,
+            at,
+            since: goes(&at),
+        }
     }
 
     /// The time used.
@@ -221,6 +255,11 @@ impl Task {
 
     /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
     pub fn clock(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Clock {
+        self.turned(row, whole, beside).until(whole.end)
+    }
+
+    /// The same as of its last turn within `whole`.
+    pub fn turned(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Turned {
         let until = whole.end;
         let mut let_go = None;
         let turns = beside
@@ -256,7 +295,7 @@ impl Task {
             }
         }
 
-        Clock::over(whole, &stretches)
+        Clock::turned(whole, &stretches)
     }
 
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.

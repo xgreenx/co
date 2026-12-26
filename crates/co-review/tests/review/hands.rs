@@ -390,6 +390,93 @@ fn only_a_manager_has_the_company_merge_without_the_owner() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a line make its giver a task's manager, or somebody else; put a member off its task; take a step that a lead
+/// takes; or take a line that no command writes.
+#[test]
+fn no_line_gives_its_giver_a_role() -> Outcome {
+    let case = Case::open()?;
+    let created = r#""kind":"created","title":"Mine","repos":["o/r"]"#;
+    let unassigned = r#""kind":"unassigned","member":"local_team-lead""#;
+    let taken = |role: &str, member: &str| {
+        format!(
+            r#""kind":"taken","role":"{role}","member":"local_{member}","name":"{member}","row":"One""#
+        )
+    };
+    let step = |step: &str, note: &str| {
+        format!(r#""kind":"step","step":"{step}","note":"{note}""#)
+    };
+    let offered = |member: &str| {
+        format!(r#""kind":"piece-named","member":"local_{member}","row":"One""#)
+    };
+    let kept = |auditor: &str| format!(r#""kind":"kept-back","auditor":"{auditor}""#);
+    for (key, rest, may) in [
+        ("developer", created.to_owned(), false),
+        ("manager", created.to_owned(), true),
+        ("team-lead", unassigned.to_owned(), false),
+        ("manager", unassigned.to_owned(), true),
+        ("developer", taken("developer", "developer"), true),
+        ("developer", taken("manager", "developer"), false),
+        ("developer", taken("developer", "aud-9"), false),
+        ("aud-9", taken("security-auditor", "aud-9"), true),
+        ("developer", step("execution", "auto: linked"), true),
+        ("developer", step("execution", "go"), false),
+        ("team-lead", step("execution", "go"), true),
+        ("team-lead", step("done", "over"), false),
+        ("manager", step("done", "over"), true),
+        ("developer", kept("aud-9"), false),
+        ("aud-9", kept("aud-9"), true),
+        ("team-lead", kept("aud-9"), false),
+        ("manager", r#""kind":"standing""#.to_owned(), false),
+        ("developer", offered("developer"), true),
+        ("developer", offered("aud-9"), false),
+    ] {
+        let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{key}, {rest}: {handed:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: refuse the conversations that a handover keeps for the manager before; or let another member write them.
+#[test]
+fn a_manager_alone_keeps_a_conversation_of_another() -> Outcome {
+    let case = Case::open()?;
+    let line = |by: &str| {
+        format!(
+            r#"{{"v":1,"at":"{AT}","session":"local_{by}","kind":"joined","claude_session":"0b2f4c1e-0000-4000-8000-000000000001"}}"#
+        )
+    };
+    for (key, by, may) in [
+        ("manager", "aud-9", true),
+        ("manager", "manager", true),
+        ("developer", "developer", false),
+        ("developer", "manager", false),
+    ] {
+        let handed = case.adds(key, &case.log(), &line(by))?;
+        assert_eq!(handed.is_ok(), may, "{key}, {by}: {handed:?}");
+    }
+    Ok(())
+}
+
+/// Breaks: refuse a company its first task; or give a new task's texts to every member.
+#[test]
+fn a_task_and_its_texts_are_a_manager_s_but_in_a_new_company() -> Outcome {
+    let mut case = Case::open()?;
+    let text = |case: &Case, key: &str| case.adds(key, "T-0009/intake.md", "His words.");
+    assert!(text(&case, "developer")?.is_err());
+    assert_eq!(text(&case, "manager")?, Ok(()));
+    let line = format!(
+        r#"{{"v":1,"at":"{AT}","session":"local_new","kind":"created","title":"First","repos":["o/r"]}}"#
+    );
+    let first = |case: &Case| case.adds("new", "T-0001/events.jsonl", &line);
+    case.directory = Directory::default();
+    assert!(first(&case)?.is_err(), "a task stands, whoever manages it");
+    case.desk = Desk::empty()?;
+    assert_eq!(first(&case)?, Ok(()));
+    assert_eq!(text(&case, "new")?, Ok(()));
+    Ok(())
+}
+
 /// Break: let every member write a task's files whole.
 #[test]
 fn the_intake_is_the_manager_s_and_the_spec_a_lead_s() -> Outcome {
