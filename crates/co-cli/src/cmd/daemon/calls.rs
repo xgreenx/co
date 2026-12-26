@@ -29,7 +29,8 @@ const MOST: usize = 64;
 
 /// What a lead hears of a sign-in that is refused.
 pub const REFUSED: &str = "**The other machine refuses our sign-in, so the runs meant for it go to this one.** It does answer: either it no \
-                           longer knows our key, or its host key is another one. You hear of it once, until a run goes over \
+                           longer knows our key, or its host key is another one, or this machine's own file of one of \
+                           the two is gone. You hear of it once, until a run goes over \
                            again.";
 
 /// Tells a lead that the other machine refuses the sign-in: once, until a call goes over again.

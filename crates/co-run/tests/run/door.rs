@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_fixtures::Program as _;
-use co_run::{JOB, Job, Machine, Parcel, Reach, Stays};
+use co_run::{JOB, Job, Machine, Parcel, Reach, Relayed, Stays};
 use nix::sys::stat::Mode;
 use nix::unistd::mkfifo;
 use tempfile::TempDir;
@@ -22,12 +22,16 @@ const WORD: &str = "0123456789abcdef0123456789abcdef";
 /// A door behind which `script` is the call.
 struct Door {
     folder: TempDir,
+    /// What each call came to.
+    relayed: mpsc::Receiver<io::Result<Relayed>>,
 }
 
 impl Door {
     fn of(script: &str) -> Outcome<Door> {
+        let (came_to, relayed) = mpsc::channel();
         let door = Door {
             folder: tempfile::tempdir()?,
+            relayed,
         };
         let call = door.folder.path().join("call");
         call.script(&format!("#!/bin/sh\n{script}"))?;
@@ -41,12 +45,17 @@ impl Door {
                 let mut word = [0; JOB.len()];
                 let named = caller.read_exact(&mut word).is_ok() && word == *JOB;
                 if named {
-                    let machine = machine.clone();
-                    thread::spawn(move || drop(machine.relays(&caller)));
+                    let (machine, came_to) = (machine.clone(), came_to.clone());
+                    thread::spawn(move || came_to.send(machine.relays(&caller)));
                 }
             }
         });
         Ok(door)
+    }
+
+    /// What its next call came to.
+    fn relays(&self) -> Outcome<Relayed> {
+        Ok(self.relayed.recv_timeout(Duration::from_secs(20))??)
     }
 
     fn socket(&self) -> PathBuf {
@@ -149,42 +158,53 @@ fn a_call_that_talks_on_and_takes_no_files_ends_with_its_caller() -> Outcome {
 fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
     let refuses = "the other machine refuses the sign-in";
     let closed = "the other machine is closed or silent";
-    for (says, code, why) in [
-        ("job@192.0.2.1: Permission denied (publickey).", 255, refuses),
-        ("Host key verification failed.", 255, refuses),
+    for (says, code, why, relayed) in [
+        (
+            "job@192.0.2.1: Permission denied (publickey).",
+            255,
+            refuses,
+            Relayed::Refused,
+        ),
+        ("Host key verification failed.", 255, refuses, Relayed::Refused),
         (
             "ssh: connect to host 192.0.2.1 port 22: Operation timed out",
             255,
             closed,
+            Relayed::Closed,
         ),
-        ("job@192.0.2.1: Permission denied (publickey).", 1, closed),
+        (
+            "job@192.0.2.1: Permission denied (publickey).",
+            1,
+            closed,
+            Relayed::Closed,
+        ),
     ] {
         let door = Door::of(&format!("echo '{says}' >&2\nexit {code}\n"))?;
         let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
         assert_eq!(ended, Err(Stays::Shut(why.to_owned())), "{says} {code}");
+        assert_eq!(door.relays()?, relayed, "{says} {code}");
     }
     let door = Door::of(&format!(
         "cat > /dev/null\necho 'started 7 {WORD}'\necho 'job: Permission denied (publickey).' >&2\nexit 255\n"
     ))?;
     let (ended, _) = door.run(b"files", Duration::from_secs(20))?;
     assert!(matches!(ended, Err(Stays::Shut(why)) if why != refuses));
+    assert_eq!(door.relays()?, Relayed::Answered);
     Ok(())
 }
 
 /// Break: run on this machine what found the door shut.
 #[test]
 fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
-    let door = Door {
-        folder: tempfile::tempdir()?,
-    };
-    let nowhere = Machine::through(door.folder.path().join("none/door"));
+    let folder = tempfile::tempdir()?;
+    let nowhere = Machine::through(folder.path().join("none/door"));
     let job = Job {
         repo: "ada/tool".parse()?,
         commit: "1".repeat(40).parse()?,
         command: vec!["cargo".to_owned()],
         shown: None,
     };
-    let waits = door.folder.path().join("waits");
+    let waits = folder.path().join("waits");
     let ended = nowhere.run(&job, |_| Ok(Parcel::Tar(Vec::new())), &waits, &mut Vec::new());
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
     Ok(())
