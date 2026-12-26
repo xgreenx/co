@@ -291,9 +291,7 @@ impl Open {
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
-                    && task
-                        .linked_at(pr)
-                        .is_some_and(|at| set.config.routing.calls_reviewers(at));
+                    && task.calls_reviewers(pr, &set.config.routing);
                 if !ours || questions.blocks(task, pr) {
                     continue;
                 }
@@ -443,17 +441,24 @@ impl Words {
             }
         };
         let others = lifts(vacant.last.as_ref().map(|last| last.by.as_str()));
+        let old = vacant.last.as_ref().map(|last| {
+            format!(
+                " The verdict of {} there is of an older commit.",
+                members.directory.label(&last.by)
+            )
+        });
+        let old = old.unwrap_or_default();
         // Only a read of the whole change shows another's findings.
         let since = if others.is_empty() { " --since" } else { "" };
         Words {
-            first: ask("your review", "") + &lifts(None),
+            first: ask("your review", "") + &old + &lifts(None),
             again: ask(
                 "your review again, at a commit newer than your verdict",
                 since,
             ) + &others,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
-                 of that role who is free hears of it at once, and the first take gets it."
+                 of that role who is free hears of it at once, and the first take gets it.{old}"
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \

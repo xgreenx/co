@@ -50,6 +50,7 @@ use co_core::{
     Resolved,
     Route,
     RouteName,
+    Routing,
     RunRef,
     Sha,
     Subject,
@@ -1017,6 +1018,15 @@ impl Task {
             |event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr),
         )?;
         Some(linked.at)
+    }
+
+    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
+    /// company, who asks nobody by hand.
+    pub fn calls_reviewers(&self, pr: &PullRequestRef, routing: &Routing) -> bool {
+        self.outside.contains_key(pr)
+            || self
+                .linked_at(pr)
+                .is_some_and(|at| routing.calls_reviewers(at))
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with
