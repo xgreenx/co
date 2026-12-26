@@ -10,7 +10,7 @@ use crate::github::state::{MergeStatus, ReviewDecision};
 
 /// PRs per query that has GitHub work out for each whether it merges and rebases, which takes the time: small ones,
 /// asked together, answer sooner.
-pub(super) const MERGE_BATCH: usize = 5;
+pub(crate) const MERGE_BATCH: usize = 5;
 
 /// One PR of `merge_state.graphql`.
 #[derive(Debug, Deserialize)]
