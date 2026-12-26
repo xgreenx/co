@@ -2019,8 +2019,9 @@ fn a_pull_request_is_held_until_each_who_holds_it_or_the_manager_lets_it_go() {
 }
 
 /// The holder ends it by the finder's message alone, and the finder without one. Breaks: end it by the holder's own word;
-/// by a third member's message; by one that the finder wrote before; let a new hold of the holder's own take its place;
-/// drop the finder as the log is opened.
+/// by a third member's message; by one that the finder wrote before, to somebody else or about something else; by an answer
+/// to a question about something else; let a new hold of the holder's own take its place; drop the finder as the log is
+/// opened.
 #[test]
 fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
     let desk = Desk::new();
@@ -2029,15 +2030,27 @@ fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
         desk.hold_for(ME, "it reads the wrong file", Some(Finding::Of("other".to_owned())))
             .expect("a hold")
     };
-    let before = desk.send(OTHER, "me", "it reads the wrong file");
+    let lets = format!("let {PR} go");
+    let answers = |question: &str| {
+        let asked = desk.send(ME, "other", question);
+        desk.resolved(OTHER, re(asked, "me")).id
+    };
+    let before = desk.send(OTHER, "me", &lets);
     desk.wind(SignedDuration::from_mins(1));
     theirs(&desk);
     desk.wind(SignedDuration::from_mins(1));
-    let third = desk.send(LEAD, "me", "it is mended, let it go");
+    let third = desk.send(LEAD, "me", &lets);
+    let elsewhere = desk.send(OTHER, "lead-1", &lets);
+    let another = desk.send(OTHER, "me", &format!("let {PR}3 go"));
+    let aside = desk.send(OTHER, "me", "the build passed");
+    let answered_aside = answers("which base?");
     desk.hold(ME, own).expect("one of its own beside it");
     assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]), "its own alone");
 
-    for yes in [None, Some(before), Some(third)] {
+    for yes in [None]
+        .into_iter()
+        .chain([before, third, elsewhere, another, aside, answered_aside].map(Some))
+    {
         let refused = desk.unhold_by(ME, yes).expect_err("no word of who found it");
         assert!(
             refused.contains("whose word ends it") && refused.contains("--yes"),
@@ -2051,8 +2064,15 @@ fn a_hold_for_a_finding_ends_by_the_word_of_who_found_it() {
     let finders: Vec<_> = again.pr_holds(&pr).iter().map(|hold| hold.finder.as_deref()).collect();
     assert_eq!(finders, [Some(OTHER)]);
 
-    let yes = desk.send(OTHER, "me", "yes, it reads the right one now");
-    assert_eq!(desk.unhold_by(ME, Some(yes)), Ok(vec!["me".to_owned()]));
+    assert_eq!(
+        desk.unhold_by(ME, Some(answers(&format!("may {PR} go?")))),
+        Ok(vec!["me".to_owned()])
+    );
+    theirs(&desk);
+    assert_eq!(
+        desk.unhold_by(ME, Some(desk.send(OTHER, "me", &format!("{PR} may go")))),
+        Ok(vec!["me".to_owned()])
+    );
     theirs(&desk);
     assert_eq!(desk.unhold(OTHER), Ok(vec!["me".to_owned()]));
     theirs(&desk);

@@ -17,7 +17,8 @@ use crate::{Checked, Command, Context};
 pub struct UnholdArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
-    /// The message, such as `M-…`, by which the member whose finding you hold it for lets it go
+    /// The message, such as `M-…`, by which the member whose finding you hold it for lets it go: sent to you
+    /// since the hold, with the link of the PR or as the answer to a message of yours with it
     #[arg(long, value_name = "MESSAGE")]
     yes: Option<MessageId>,
 }

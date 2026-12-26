@@ -74,6 +74,30 @@ impl Sending {
         let sent = self.room.message(id)?;
         sent.ok_or_else(|| Refusal::new(format!("there is no message {id}.")))
     }
+
+    /// The message `id`, named as a yes to `caller` about `pr`.
+    fn yes(&self, id: MessageId, caller: &str, pr: &PullRequestRef) -> Result<Yes, Refusal> {
+        let sent = self.said(id)?;
+        let names = |text: &str| PullRequestRef::linked(text).any(|linked| linked == *pr);
+        let about = names(&sent.text)
+            || match sent.reply {
+                Some(asked) => {
+                    Some(self.said(asked)?).is_some_and(|asked| asked.sender == caller && names(&asked.text))
+                }
+                None => false,
+            };
+        Ok(Yes {
+            fits: about && sent.to.iter().any(|to| to == caller),
+            sent,
+        })
+    }
+}
+
+/// A message that a caller names as a yes.
+struct Yes {
+    sent: Sent,
+    /// Whether it went to the caller and links the pull request, or answers a message of the caller's that links it.
+    fits: bool,
 }
 
 /// Who lets a pull request go.
@@ -83,13 +107,15 @@ struct Letting<'l> {
     /// Whether that is a manager.
     manager: bool,
     /// The message that the caller names as a yes.
-    yes: Option<&'l Sent>,
+    yes: Option<&'l Yes>,
 }
 
 impl Letting<'_> {
-    /// Whether the message named is a word of `finder`'s since `hold` was set: one from before cannot be about it.
+    /// Whether the message named is a word of `finder`'s about the pull request since `hold` was set: one from before
+    /// cannot be about it.
     fn is_yes(&self, hold: &PrHold, finder: &str) -> bool {
-        self.yes.is_some_and(|yes| yes.sender == finder && yes.at >= hold.at)
+        self.yes
+            .is_some_and(|yes| yes.fits && yes.sent.sender == finder && yes.sent.at >= hold.at)
     }
 
     /// Whether `hold` ends by the caller's word.
@@ -110,11 +136,15 @@ impl Letting<'_> {
         if let Some(finder) = waits.filter_map(|hold| hold.finder.as_deref()).next() {
             let finder = called(directory.label(finder));
             let named = match self.yes {
-                Some(yes) => format!("{} is no word of {finder}'s since you set the hold. ", yes.id),
+                Some(yes) => format!(
+                    "{} is no word of {finder}'s to you about it since you set the hold: it links the pull request, or \
+                     answers a message of yours that does. ",
+                    yes.sent.id
+                ),
                 None => String::new(),
             };
             return Refusal::new(format!(
-                "{named}Your hold stands for a finding of {finder}, whose word ends it: ask them, then `co pr unhold {pr} \
+                "{named}Your hold stands for a finding of {finder}, whose word ends it: ask them with its link, then `co pr unhold {pr} \
                  --yes <the number of their message>`. {finder} ends it without one, and so does the {}.",
                 called(MANAGER)
             ));
@@ -135,7 +165,7 @@ impl Answer<UnholdRoute> for Sending {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
-        let yes = yes.map(|id| self.said(id)).transpose()?;
+        let yes = yes.map(|id| self.yes(id, asking.member.as_str(), &pr)).transpose()?;
         let letting = Letting {
             caller: asking.member.as_str(),
             manager: directory.is_manager(asking.member.as_str()),
@@ -155,7 +185,7 @@ impl Answer<UnholdRoute> for Sending {
                             pr: pr.clone(),
                             holder: hold.by.clone(),
                             finder: hold.finder.clone(),
-                            yes: word.and(letting.yes).map(|yes| yes.id),
+                            yes: word.and(letting.yes).map(|yes| yes.sent.id),
                             by: letting.caller.to_owned(),
                             at,
                         })
