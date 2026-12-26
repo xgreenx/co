@@ -461,6 +461,8 @@ impl Merged<'_> {
         round: &mut Round,
     ) {
         round.wakes(Timestamp::from(holder.at) + AGAIN);
+        // What was said to another that had the look before is taken back.
+        let before = before.filter(|said| said.told.is_none_or(|told| told == holder.at));
         let mut said = before.unwrap_or_default();
         said.merged.clone_from(&self.requests);
         if holder.given && said.told != Some(holder.at) {

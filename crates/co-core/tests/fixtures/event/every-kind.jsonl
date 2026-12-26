@@ -64,6 +64,7 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"push-counts","session":"local_s","url":"https://github.com/o/r/pull/2","push":{"repo":"o/r","branch":"fix"},"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-opened","session":"local_s","row":"A","requests":["https://github.com/acme/site/pull/7"]}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-taken","session":"local_s","row":"A","name":"dev-2"}
+{"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-given","session":"local_s","row":"A","member":"local_dev","name":"dev-2"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-waits","session":"local_s","row":"A","on":"the next refused push"}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"works":"the page shows both rows"}}
 {"v":1,"at":"2026-12-26T15:00:00+00:00","kind":"look-ended","session":"local_s","row":"A","found":{"fails":"the second row is missing"}}
