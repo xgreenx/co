@@ -8,11 +8,13 @@ use clap::Args;
 use co_core::{PullRequestRef, Refusal, Sha};
 use co_github::{GitHub, Source};
 use co_messages::queue::QueueCheck;
+use co_review::answers::{Callers, NoCallers};
 use co_review::change::{AtHand, Checkout};
 use co_review::company::Company;
 use co_review::diff::DiffAsk;
 use co_store::store::ReadStore;
 
+use crate::cmd::callers::InClone;
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
@@ -50,20 +52,22 @@ impl Command for DiffArgs {
         let co = place.showing()?;
         let acting = || place.judging(place.store(&checked)?);
         let source = Source::github(place.build().fetches_as());
-        ctx.out.print(self.diff(&co, acting, (&github, &source), &cwd)?)?;
+        let followed = InClone::at(place, &cwd.join(&self.clone));
+        ctx.out
+            .print(self.diff(&co, acting, (&github, &source, followed), &cwd)?)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl DiffArgs {
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd` and its commits, where the
-    /// clone lacks one, from `source`, and behind it the questions its reader has to answer with a verdict, recorded in what `acting` gives. Why they were not put stands
-    /// there in their place: the change is read all the same.
+    /// clone lacks one, from `source`. Behind it stand the questions its reader answers with a verdict, recorded in what
+    /// `acting` gives, or why they were not put: the change is read all the same.
     pub fn diff<'c>(
         self,
         co: &Company<'_, ReadStore>,
         acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
-        (github, source): (&impl GitHub, &Source),
+        (github, source, followed): (&impl GitHub, &Source, Option<InClone>),
         cwd: &Path,
     ) -> Result<String, Refusal> {
         let DiffArgs {
@@ -88,7 +92,9 @@ impl DiffArgs {
             Ok(None) => change,
             Err(why) => format!("what this change is for did not read: {why}\n{change}"),
         };
-        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, on_behalf.as_deref())?));
+        let followed = followed.map(|one| one.over(clone.checkout(), &pull));
+        let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |one| one);
+        let put = acting().and_then(|co| Ok(co.ask_reader(github, &pull, callers, on_behalf.as_deref())?));
         Ok(match put {
             Ok(None) => change,
             // Whoever sees the top of a long change alone knows of them too.
