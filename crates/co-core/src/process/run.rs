@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::iter;
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -70,6 +71,12 @@ impl<'lock> Command<'lock> {
             guest: None,
             deadline,
         }
+    }
+
+    /// git with `args`, given up on past `deadline`.
+    pub fn git(args: impl IntoIterator<Item = impl AsRef<str>>, deadline: Duration) -> Command<'lock> {
+        let args = args.into_iter().map(|arg| arg.as_ref().to_owned());
+        Command::new(iter::once("git".to_owned()).chain(args), deadline)
     }
 
     /// Run in `cwd`.
