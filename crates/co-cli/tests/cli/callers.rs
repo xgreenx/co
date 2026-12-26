@@ -440,7 +440,7 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::write(clone.join("src/args.rs"), args("trial"))?;
     clone.commit_all("another name");
 
-    let read = "Read: the names in src/args.rs, the Rust code that the change touches, tests aside.\n";
+    let read = "Read: the names in \"src/args.rs\", the Rust code that the change touches, tests aside.\n";
     let own =
         "--dry-run of Send, src/args.rs:4: gone, 1 uses\n  send.sh:1: send --dry-run\n";
     let told = world.co(&["uses"])?;

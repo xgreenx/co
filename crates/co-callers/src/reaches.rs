@@ -306,6 +306,7 @@ pub struct Place {
 
 impl fmt::Display for Place {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}", self.file, self.line)
+        // A path may hold a line break: it stays on the line of its place.
+        write!(f, "{}:{}", self.file.escape_debug(), self.line)
     }
 }

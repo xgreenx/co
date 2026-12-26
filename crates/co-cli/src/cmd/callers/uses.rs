@@ -11,6 +11,7 @@ use std::{
 use clap::Args;
 use co_callers::{
     Beside,
+    FileNames,
     Found,
     Uses,
 };
@@ -126,7 +127,7 @@ impl UsesArgs {
                 let _ = writeln!(
                     text,
                     "Read: the names in {}, the Rust code that the change touches, tests aside.",
-                    read.join(", ")
+                    FileNames(&read)
                 );
             }
         }
@@ -134,7 +135,7 @@ impl UsesArgs {
             let _ = writeln!(
                 text,
                 "Not read: {}. co reads the names of Rust alone, so it can't tell what uses those of these files.",
-                unread.join(", ")
+                FileNames(&unread)
             );
         }
         if let Some(names) = too_many {

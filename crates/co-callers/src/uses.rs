@@ -108,6 +108,26 @@ const OTHER_CODE: [&str; 20] = [
     "py", "rb", "scala", "sol", "swift", "ts", "tsx",
 ];
 
+/// How many names of files [`FileNames`] tells.
+const FILES_TOLD: usize = 5;
+
+/// Names of files as a reader is told them: the first few, each quoted on one line, and a count of the rest. A name may
+/// hold a line break, and a change may touch hundreds of files.
+pub struct FileNames<'f>(pub &'f [String]);
+
+impl fmt::Display for FileNames<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (nth, name) in self.0.iter().take(FILES_TOLD).enumerate() {
+            let comma = if nth == 0 { "" } else { ", " };
+            write!(f, "{comma}{name:?}")?;
+        }
+        match self.0.len().saturating_sub(FILES_TOLD) {
+            0 => Ok(()),
+            more => write!(f, " and {more} more"),
+        }
+    }
+}
+
 /// Names of a change that nobody looks for, since they are too many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
