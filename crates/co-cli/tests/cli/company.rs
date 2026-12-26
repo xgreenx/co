@@ -1220,6 +1220,23 @@ fn a_note_tells_the_rows_owner_they_changed_and_the_writer_hears_nothing() {
     assert_eq!(post.waiting(), 0, "{}", ran.out);
 }
 
+/// Breaks: tell of every changed row, and a column added to the plan sends each member all the rows it ever closed; tell
+/// of open rows alone, and nobody hears that its row was dropped.
+#[test]
+fn a_changed_row_that_was_closed_before_tells_its_owner_nothing() {
+    let case = Case::new();
+    let post = case.daemon();
+    let dropped = ROW_A.replace("open", "dropped");
+    case.plan(OWNED);
+    post.mail("developer");
+    case.plan(&OWNED.replace(ROW_A, &dropped));
+    let plan = case.folder.root().join(&case.task).join("plan.md");
+    let changed = format!("{}: your rows of {} changed:\n{dropped}\n", case.task, plan.display());
+    assert_eq!(post.mail("developer"), [(Kind::Notice, changed)]);
+    case.plan(&POINTED.replace("| 5 | open |", "| 5 | dropped |"));
+    assert_eq!(post.waiting(), 0, "the row was closed before the column came");
+}
+
 /// Breaks: drop the ask from `co finish`, and nobody hears that its row is done; send the writer's to its inbox, and it
 /// reads its own write as a message.
 #[test]

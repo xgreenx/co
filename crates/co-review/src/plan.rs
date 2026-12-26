@@ -557,14 +557,15 @@ impl Planned {
     }
 
     /// For each member of `task` but `writer` that a row the write added or changed names in its owner cell, those
-    /// rows, and whether one is new to it ([`Plan::new_to`]).
+    /// rows, and whether one is new to it ([`Plan::new_to`]). A closed row counts only where the write closed it.
     pub fn changed(&self, task: &Task, writer: Option<&str>) -> Vec<Changed> {
         let (before, after) = (Plan::from(self.before.as_str()), Plan::from(self.after.as_str()));
-        let added = self.added();
+        let (added, open) = (self.added(), before.open_rows());
+        let told = |row: &Row| !row.closed() || open.iter().any(|held| held.id() == row.id());
         let rows: Vec<Row> = after
             .rows()
             .into_iter()
-            .filter(|row| added.contains(&row.line))
+            .filter(|row| added.contains(&row.line) && told(row))
             .collect();
         task.names
             .iter()
