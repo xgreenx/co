@@ -144,10 +144,12 @@ opt-level = 3
 # The gate's hook catches a panic and answers it with a deny; `abort` would end the process before it answers.
 [profile.release]
 panic = "unwind"
+# No optimising across a crate's parts: about a third less compiler work on our own crates, for a program a quarter
+# larger and no slower.
+lto = "off"
 
 # An optimised build that compiles again only what a change reaches: for timing and trying co while working on it.
 [profile.work]
 inherits = "release"
 incremental = true
 codegen-units = 256
-lto = false
