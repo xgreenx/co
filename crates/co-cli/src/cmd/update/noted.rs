@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use co_core::{Replace as _, Seen, Whole as _, listen};
+use co_core::{Realpath as _, Replace as _, Seen, Whole as _, listen};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -118,16 +118,30 @@ impl Noted {
     }
 
     /// Notes that `found` stood at `path` in `source`, beside what was found there before, and writes the notes again
-    /// where that is new.
+    /// where that is new. A file outside the checkout is no setting of the job: it checks a commit's settings in a folder
+    /// that goes away, which would read as a change.
     pub fn note(&mut self, source: Source, path: &Path, found: Found) -> io::Result<()> {
+        let read = match source {
+            Source::Disk => &self.disk,
+            Source::Main => &self.main,
+        };
+        if read.get(path).is_some_and(|finds| finds.contains(&found)) || !self.is_own(path) {
+            return Ok(());
+        }
         let read = match source {
             Source::Disk => &mut self.disk,
             Source::Main => &mut self.main,
         };
-        if !read.entry(path.to_owned()).or_default().insert(found) {
-            return Ok(());
-        }
+        read.entry(path.to_owned()).or_default().insert(found);
         self.write()
+    }
+
+    /// Whether `path` lies in the checkout whose `bin` holds these notes, however either is written. A setting that is
+    /// itself a link lies where the link does.
+    fn is_own(&self, path: &Path) -> bool {
+        let folder = |path: &Path| path.parent().map(Path::realpath);
+        let checkout = folder(&self.file).and_then(|bin| bin.parent().map(Path::to_owned));
+        checkout.is_some_and(|checkout| folder(path).is_some_and(|folder| folder.starts_with(checkout)))
     }
 
     /// Reads the notes in `file`; none where there are none or they do not read.

@@ -37,13 +37,13 @@ pub struct Releases<G> {
 impl<G> Releases<G> {
     /// Each release that an open plan names and no log has as out, with the first task that names it.
     fn awaited(&self) -> Result<BTreeMap<ReleaseRef, String>, LoadError> {
-        let mut awaited = self.store.awaited(|what| match what {
-            What::Release(release) => Some(release),
-            _ => None,
-        })?;
-        let tasks = self.store.tasks()?.tasks;
-        awaited.retain(|release, _| tasks.iter().all(|task| !task.published.contains(release)));
-        Ok(awaited)
+        self.store.awaited(
+            |what| match what {
+                What::Release(release) => Some(release),
+                _ => None,
+            },
+            |task, release| task.published.contains(release),
+        )
     }
 }
 

@@ -995,7 +995,7 @@ impl Task {
     }
 
     /// The members, not among `gone`, whose role is one of `roles`.
-    fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
+    pub fn holding(&self, roles: &[&str], gone: &BTreeSet<String>) -> Vec<&str> {
         self.members
             .iter()
             .filter(|(member, role)| roles.contains(&role.as_str()) && !gone.contains(*member))

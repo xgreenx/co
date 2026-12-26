@@ -8,6 +8,7 @@ use co_fixtures::pr;
 use co_fixtures::tasks::pull;
 use co_ledger::stages::{Stages, Standing};
 use co_review::company::Took;
+use co_review::untaken::OfferedRow;
 use co_review::wanted::Wanted;
 use co_store::order::Subtask;
 use co_store::roster::Roster;
@@ -368,7 +369,7 @@ fn a_row_whose_id_another_shares_goes_beside_none() -> Outcome {
     let co = desk.co("dev-a");
     let member = roster.by_session("local_dev-a").ok_or("no member")?;
     let first = co.free_rows(member)?.0.remove(0);
-    let beside = co.small_rows_with(member, &first)?;
+    let beside = co.members_now(&roster)?.small.with(member, &first, &[])?;
     let beside: Vec<&str> = beside.iter().map(|row| row.id()).collect();
     assert_eq!((first.row.id(), beside), ("A", vec!["C"]));
     Ok(())
@@ -500,12 +501,32 @@ fn a_row_on_offer_to_one_member_joins_no_row_of_another() -> Outcome {
     let [a, b] = ["dev-a", "dev-b"].map(|name| roster.by_session(&format!("local_{name}")).expect("on the staff"));
     let free = co.free_rows(a)?.0;
     let beside = |member| -> Outcome<String> {
-        let rows = desk.co("dev-a").small_rows_with(member, &free[0])?;
+        let rows = desk
+            .co("dev-a")
+            .members_now(&roster)?
+            .small
+            .with(member, &free[0], &[])?;
         Ok(rows.iter().map(|row| row.id()).collect())
     };
-    co.offered(&desk.task, &[(b, vec![&free[1].row])])?;
+    let told = |at: usize| OfferedRow {
+        task: desk.task.clone(),
+        row: free[at].row.id().to_owned(),
+        member: b.session.clone(),
+    };
+    let unwritten = desk
+        .co("dev-a")
+        .members_now(&roster)?
+        .small
+        .with(a, &free[0], &[told(1)])?;
+    let unwritten: Vec<&str> = unwritten.iter().map(|row| row.id()).collect();
+    assert_eq!(
+        unwritten,
+        ["C"],
+        "an offer that is not written yet counts as one that is"
+    );
+    co.offered(&[told(1)])?;
     assert_eq!([beside(a)?, beside(b)?], ["C", "BC"]);
-    co.offered(&desk.task, &[(b, vec![&free[0].row])])?;
+    co.offered(&[told(0)])?;
     assert_eq!(beside(a)?, "BC", "the other heard of both together");
     let Took { joined, .. } = co.take(desk.id(), "A")?;
     let joined: Vec<&str> = joined.iter().map(|row| row.id()).collect();

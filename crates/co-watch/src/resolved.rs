@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::{Body, FileStamp, Finished, MANAGER, PrState, Refusal, TaskId};
+use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
@@ -62,8 +63,10 @@ pub trait Offering: Send + 'static {
 
 /// The duty: one pass at each change of an open task's plan.
 pub struct Resolved<O> {
-    /// The tasks, their plans and the roster.
+    /// The tasks' plans, orders and roster.
     pub store: Arc<ReadStore>,
+    /// The kept task index shared across the daemon.
+    pub staff: Arc<KeptStaff>,
     /// Counts the changes of the store.
     pub room: Arc<Room>,
     /// Who hears of a free row.
@@ -188,7 +191,7 @@ pub enum ResolvedError {
     /// Nobody could tell how the questions of the open tasks stand.
     #[error("the questions of the open tasks did not read: {0}")]
     Questions(Refusal),
-    /// Nobody could tell who takes a free row.
+    /// The kept task index or who takes a free row did not read.
     #[error(transparent)]
     Offers(#[from] Refusal),
 }
@@ -209,8 +212,8 @@ struct Look {
 }
 
 impl Look {
-    fn of(store: &ReadStore, room: &Room, asks_steps: bool) -> Result<Look, ResolvedError> {
-        let tasks = store.tasks()?.tasks;
+    fn of(store: &ReadStore, staff: &KeptStaff, room: &Room, asks_steps: bool) -> Result<Look, ResolvedError> {
+        let tasks = staff.read(|index, _| index.shared())?;
         let open: Vec<TaskId> = tasks
             .iter()
             .filter(|task| task.open())
@@ -734,6 +737,7 @@ impl<O: Offering> Duty for Resolved<O> {
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(PlanNews {
             store: Arc::clone(&self.store),
+            staff: Arc::clone(&self.staff),
             room: Arc::clone(&self.room),
             moves: None,
             seen: None,
@@ -741,7 +745,7 @@ impl<O: Offering> Duty for Resolved<O> {
     }
 
     fn pass(&mut self, told: &mut ResolvedTold, now: Timestamp) -> Result<Vec<Tell>, ResolvedError> {
-        let look = Look::of(&self.store, &self.room, self.offers.asks_steps())?;
+        let look = Look::of(&self.store, &self.staff, &self.room, self.offers.asks_steps())?;
         self.room.meet(&look.parked, now.into())?;
         let (mut marks, never, lapsed) = (look.marks(), look.never(), look.lapsed());
         let before = told.before(&marks);
@@ -801,6 +805,7 @@ struct Followed {
 /// ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
+    staff: Arc<KeptStaff>,
     room: Arc<Room>,
     /// How many changes the last look followed.
     moves: Option<Followed>,
@@ -809,13 +814,13 @@ struct PlanNews {
 }
 
 impl PlanNews {
-    fn look(&self) -> Result<Seen, StoreError> {
+    fn look(&self) -> Result<Seen, Refusal> {
         let stands = |task: &Arc<Task>| {
             let path = self.store.root().join(&task.id).join(TaskFile::Plan.to_string());
             let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
             Ok((task.id.clone(), (stamp, task.paused.is_some())))
         };
-        let tasks = self.store.tasks()?.tasks;
+        let tasks = self.staff.read(|index, _| index.shared())?;
         let plans = tasks.iter().filter(|task| task.open()).map(stands);
         let settled = tasks.iter().flat_map(|task| task.settled.values());
         let merged = settled.clone().filter(|settled| settled.body.state == PrState::Merged);
