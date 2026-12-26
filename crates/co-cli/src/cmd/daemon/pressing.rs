@@ -59,6 +59,7 @@ pub struct LiveLooks {
     known: Known,
     second_look: SecondLook,
     room: Arc<Room>,
+    staff: Arc<dyn Staff>,
     stages: LiveStages,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
@@ -101,8 +102,8 @@ struct RoomHolds<'l>(&'l LiveLooks);
 
 impl Holds for RoomHolds<'_> {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
-        let LiveLooks { room, store, .. } = self.0;
-        Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
+        let LiveLooks { room, staff, .. } = self.0;
+        Ok(room.held(&staff.reach()?.directory, slice::from_ref(pr)))
     }
 
     fn may_be(&self) -> bool {
@@ -300,7 +301,7 @@ impl Daemon {
     }
 
     /// What reads an act or a merge line over `room` and from `github`.
-    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>) -> LiveLooks {
+    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> LiveLooks {
         LiveLooks {
             github: Arc::clone(github),
             config: self.config.clone(),
@@ -309,6 +310,7 @@ impl Daemon {
             known: self.known.clone(),
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
+            staff,
             stages: self.stages.clone(),
             mirrors: self.mirrors(PRESSED),
             main: self.main.clone(),
@@ -331,7 +333,7 @@ impl Daemon {
             staff: Arc::clone(staff),
             sending,
             judge: LiveLines {
-                looks: self.looks(room, &github),
+                looks: self.looks(room, &github, Arc::clone(staff) as _),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
@@ -374,9 +376,9 @@ impl Daemon {
             store: Arc::clone(self.store.reading()),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
-            looks: Arc::new(self.looks(room, github)),
+            looks: Arc::new(self.looks(room, github, Arc::clone(staff))),
             requests: Arc::new(PressedRequests {
-                looks: self.looks(room, github),
+                looks: self.looks(room, github, Arc::clone(staff)),
                 standings: Arc::clone(standings),
             }),
             asked: Asked::default(),

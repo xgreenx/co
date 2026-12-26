@@ -41,7 +41,7 @@ impl FilesAt {
             .map(|i| format!(" f{i}: object(expression: $f{i}) {{ ... on Blob {{ text }} }}"))
             .collect();
         format!(
-            "query($owner: String!, $name: String!, $ref: String!{variables}) {{ repository(owner: $owner, name: $name) \
+            "query Files($owner: String!, $name: String!, $ref: String!{variables}) {{ repository(owner: $owner, name: $name) \
              {{ commit: object(expression: $ref) {{ oid }}{files} }} }}"
         )
     }

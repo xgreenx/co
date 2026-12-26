@@ -8,6 +8,7 @@ pub mod ancestry;
 pub(crate) mod api;
 pub mod checkout;
 pub mod commit;
+pub mod counts;
 pub mod error;
 pub mod gate;
 pub mod gh;

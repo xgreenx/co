@@ -20,13 +20,14 @@ use tempfile::TempDir;
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::Api;
 use crate::github::commit::{Commit, MAIN};
+use crate::github::counts::{Counts, Payer};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FilesAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
     NEWEST, NewestRaw, OPEN, OpenRaw, RELEASE, ReleaseAt, SQUASH, SettledRaw, SquashAt, StateRaw,
 };
 use crate::github::listed::ViewedPr;
-use crate::github::pause::{Pauses, Quota};
+use crate::github::pause::Pauses;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
@@ -79,6 +80,7 @@ impl Gh {
             api: Api {
                 tool: Tool::new(gh),
                 pauses: Pauses::default(),
+                counts: Counts::default(),
                 tokens: None,
                 reserve: false,
             },
@@ -118,6 +120,14 @@ impl Gh {
                 tokens: Some(Box::new(tokens)),
                 ..self.api
             },
+            ..self
+        }
+    }
+
+    /// The same, counting its calls in `counts`.
+    pub fn counted_in(self, counts: Counts) -> Self {
+        Self {
+            api: Api { counts, ..self.api },
             ..self
         }
     }
@@ -174,7 +184,9 @@ impl Gh {
         };
         let args = ["api", "-X", method, route, "--input", "-"];
         let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
-        command.answer(&self.api.tool.process)
+        let answer = command.answer(&self.api.tool.process);
+        self.api.counts.note(Payer::writes(route, sign.token), &args, &answer);
+        answer
     }
 
     /// The head GitHub holds for the PR now.
@@ -218,7 +230,7 @@ impl GitHub for Gh {
         }
         let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName,isDraft";
         args.extend(["--json", fields]);
-        let out = self.api.pauses.ask(None, Quota::GraphQl, || {
+        let out = self.api.unpaused(None, &args, || {
             self.api.tool.command(&args).cwd(cwd).answer(&self.api.tool.process)
         })?;
         let viewed: ViewedPr = Api::read("gh pr view", &out)?;
