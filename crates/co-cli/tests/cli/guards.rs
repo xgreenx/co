@@ -194,6 +194,7 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
             public: false,
             part: None,
             in_turn: Some(turn),
+            whole: false,
         },
         added: at,
         process: None,
