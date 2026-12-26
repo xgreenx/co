@@ -453,10 +453,11 @@ fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
         assert!(refused.contains(says), "{refused}");
     }
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let audits = task
+    // The staffed task holds what each role said of its route.
+    let reviews = task
         .verdicts()
-        .filter(|given| given.body.role.as_str() == "security-auditor");
-    assert_eq!(audits.count(), 0);
+        .filter(|given| given.body.subject.pull_request().is_some());
+    assert_eq!(reviews.count(), 0);
     desk.judge("developer", &["approve"]);
     desk.judge("security-auditor", &["changes", "--note", "a name"]);
     let said = desk.judge("security-auditor", &["approve", "--checks", "not-critical"]);
