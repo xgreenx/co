@@ -1,7 +1,11 @@
 //! What a thread asks of the system: the programs it starts and the files it reads and looks at.
 
 use std::cell::Cell;
-use std::ops::Sub;
+use std::ops::{Add, Sub};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// What all threads of the process asked for, in the order of [`Used`]'s fields.
+static WHOLE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 thread_local! {
     static USED: Cell<Used> = const { Cell::new(Used { programs: 0, files: 0, bytes: 0, looks: 0 }) };
@@ -26,28 +30,64 @@ impl Used {
         USED.get()
     }
 
+    /// What the whole process has asked for since it began, each of its threads included.
+    pub fn by_the_process() -> Used {
+        let [programs, files, bytes, looks] = WHOLE.each_ref().map(|count| count.load(Ordering::Relaxed));
+        Used {
+            programs,
+            files,
+            bytes,
+            looks,
+        }
+    }
+
     /// Counts a started program.
     pub(crate) fn program() {
-        Used::add(|used| used.programs += 1);
+        Used {
+            programs: 1,
+            ..Used::default()
+        }
+        .count();
     }
 
     /// Counts a file read whole, of `bytes`.
     pub fn file(bytes: usize) {
-        Used::add(|used| {
-            used.files += 1;
-            used.bytes += bytes as u64;
-        });
+        Used {
+            files: 1,
+            bytes: bytes as u64,
+            ..Used::default()
+        }
+        .count();
     }
 
     /// Counts `files` looked at.
     pub fn looks(files: usize) {
-        Used::add(|used| used.looks += files as u64);
+        Used {
+            looks: files as u64,
+            ..Used::default()
+        }
+        .count();
     }
 
-    fn add(more: impl FnOnce(&mut Used)) {
-        let mut used = USED.get();
-        more(&mut used);
-        USED.set(used);
+    fn count(self) {
+        USED.set(USED.get() + self);
+        let more = [self.programs, self.files, self.bytes, self.looks];
+        for (count, more) in WHOLE.iter().zip(more) {
+            count.fetch_add(more, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Add for Used {
+    type Output = Used;
+
+    fn add(self, more: Used) -> Used {
+        Used {
+            programs: self.programs + more.programs,
+            files: self.files + more.files,
+            bytes: self.bytes + more.bytes,
+            looks: self.looks + more.looks,
+        }
     }
 }
 

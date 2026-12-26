@@ -97,10 +97,16 @@ impl Line {
     /// Fails unless the first run and the repeat ask for what the line says: `few` at [`FEW`], `many` at [`MANY`].
     #[track_caller]
     pub fn holds(&self, few: &[Cost; 2], many: &[Cost; 2]) {
+        let faults = self.broken(few, many);
+        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+    }
+
+    /// Where the first run and the repeat ask for something else than the line says.
+    pub fn broken(&self, few: &[Cost; 2], many: &[Cost; 2]) -> Vec<String> {
         let mut faults = Line::faults(self.first, &few[0], &many[0], false);
         let again = Line::faults(self.again, &few[1], &many[1], true);
         faults.extend(again.into_iter().map(|fault| format!("again: {fault}")));
-        assert!(faults.is_empty(), "{}: {faults:#?}\n{few:?}\n{many:?}", self.of);
+        faults
     }
 
     /// [`Line::holds`] for a piece that has no repeat, such as a start.
