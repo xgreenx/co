@@ -54,7 +54,7 @@ impl Program for Changed {
         };
         Ok(vec![
             brought(7, "crates/co-watch/src/offers.rs"),
-            brought(8, "crates/co-watch/tests/watch/runs.rs"),
+            brought(8, "crates/co-watch/tests/watch/offers.rs"),
         ])
     }
 }
@@ -219,7 +219,7 @@ fn a_part_is_costlier_by_the_hour_and_by_the_run() {
     };
     assert_eq!(costlier(hour("2.0", 2, (100, 50), 200)), ["duty offers"]);
     assert_eq!(costlier(hour("2.0", 2, (200, 50), 200)), [""; 0], "twice the load");
-    assert_eq!(costlier(hour("2.0", 2, (50, 50), 100)), [""; 0], "half the load");
+    assert_eq!(costlier(hour("2.0", 2, (50, 50), 140)), [""; 0], "half the load");
     assert_eq!(costlier(hour("2.0", 2, (100, 50), 130)), [""; 0], "not clearly");
     assert_eq!(costlier(hour("2.0", 2, (100, 200), 100)), ["co next"]);
     assert_eq!(costlier(hour("2.0", 2, (10, 200), 10)), [""; 0], "too few runs");
@@ -252,7 +252,9 @@ fn whoever_changed_a_part_hears_that_it_costs_more() {
     for part in ["duty offers", "400.0 s", "100.0 s", "4.0 times", &Changed::request(7)] {
         assert!(developer.contains(part), "{part} in {developer}");
     }
-    assert!(!developer.contains("co next"), "{developer}");
+    for other in ["co next", &Changed::request(8)] {
+        assert!(!developer.contains(other), "{other} in {developer}");
+    }
     assert!(to[TEAM_LEAD].contains("**co next:** 200 ms"), "{}", to[TEAM_LEAD]);
 
     assert_eq!(duty.pass(&mut told, at(4)).expect("a pass"), []);

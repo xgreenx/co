@@ -46,5 +46,6 @@ fn a_thread_tells_its_own_time_alone() {
     let idle = thread::spawn(ThisThread::used).join().expect("the thread ends");
     assert!(idle < worked / 2, "{idle:?}");
     let all = Process(process::id().cast_signed()).spent().expect("this process");
-    assert!(all.own >= worked, "{all:?}");
+    // Linux counts a process in ticks of 10 ms, each part of its time rounded down.
+    assert!(all.own >= worked * 3 / 4, "{all:?}");
 }
