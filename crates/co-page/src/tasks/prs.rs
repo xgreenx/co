@@ -21,8 +21,9 @@ pub struct OpenPr {
     /// Whose move it is.
     #[serde(rename = "move")]
     pub next: Next,
-    /// Since when.
-    pub since: At,
+    /// Always none: a time that moves with each event of the request would send the task's whole entry in `page.stream`
+    /// again. The field stays while a page's samples hold it, since `co` serves no page that reads what it doesn't answer.
+    pub since: Option<At>,
     /// The plan rows it is for, by their ids, in the order named.
     pub rows: Vec<String>,
 }
@@ -81,7 +82,7 @@ impl Reader {
                 number,
                 registered_by,
                 next,
-                since: turn.since,
+                since: None,
                 rows: rows.cloned().collect(),
             });
         }
