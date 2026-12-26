@@ -188,9 +188,12 @@ impl Case {
     fn new() -> Case {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
+        desk.tasks.clock().set(NOW.parse().unwrap());
         desk.hire(PEER, "dry-peer", "developer");
         let kept = Kept {
-            store: Arc::clone(&desk.store),
+            store: Arc::new(
+                Store::folder(desk.store.root()).with_clock(desk.tasks.clock().clone()),
+            ),
             routing: desk.tasks.routing().clone(),
             at_rest: Arc::default(),
             asked: Arc::default(),
@@ -326,6 +329,12 @@ impl Case {
         };
         let sent = ids.into_iter().map(|id| self.desk.room.logged(id));
         sent.map(|sent| (sent.to.join(" "), sent.text)).collect()
+    }
+
+    /// What the pass after one that gives looks tells, of those that the log holds then.
+    fn given(&mut self) -> Vec<(String, String)> {
+        self.told();
+        self.told()
     }
 
     /// The peer's open asks.
@@ -697,7 +706,8 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
         "the older page"
     );
     serving.puts(&github, page, "bb");
-    assert_eq!(case.hearers(), ["local_dev-2", "local_dev-3"]);
+    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
     serving.puts(&github, page, "aa");
     case.desk.at("2026-12-17T14:00:00Z");
     assert_eq!(case.told(), [], "the older page is back");
@@ -706,9 +716,11 @@ fn a_look_at_the_page_is_open_while_the_page_that_serves_holds_it() {
     unnamed.rest(&[("dev-2", "developer")]);
     unnamed.serves("aa", &program(), Some("cc"), false);
     unnamed.told();
+    unnamed.told();
+    let looker = unnamed.looker("Menu");
     assert_eq!(
-        unnamed.hearers(),
-        ["local_dev-2"],
+        looker.as_deref(),
+        Some("dev-2"),
         "nothing tells what serves"
     );
 }
@@ -739,10 +751,10 @@ fn a_page_that_does_not_read_holds_up_no_look_at_co() {
         }
         case.duty = Case::duty(&case.desk, &case.kept, github, serving);
         case.told();
-        let told = case.told();
+        let told = case.given();
         let free = |row: &str| {
             told.iter()
-                .any(|(_, text)| text.contains(&format!("take T-0001 {row}`")))
+                .any(|(_, text)| text.contains(&format!("yours: `{row}` of")))
         };
         assert_eq!(["Fee", "Menu"].map(free), [true, false], "{told:?}");
     }
@@ -754,7 +766,9 @@ fn a_developer_gets_a_look_at_once_where_nobody_helps() {
     let mut case = Case::merged();
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.hearers(), ["local_dev-2"]);
+    let told = case.given();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, "local_dev-2");
 }
 
 /// Dev-3 built `Till`. Breaks: give one member two looks; take the newest first; or give them by the rows' names.
@@ -788,7 +802,8 @@ fn a_look_that_nobody_settled_in_an_hour_goes_to_the_next_at_rest() {
     case.desk.tasks.clock().set(NOW.parse().unwrap());
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.hearers(), ["local_dev-2"]);
+    assert_eq!(case.given().len(), 1);
+    assert_eq!(case.looker("Menu").as_deref(), Some("dev-2"));
     let open = |case: &Case, member: &str| {
         let queue = |mailroom: &Mailroom| mailroom.inbox(member).queue().count();
         case.desk.room.read(queue)
@@ -904,7 +919,7 @@ fn whoever_has_a_look_hears_how_to_see_it_in_the_builders_words() {
     });
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    let told = case.told();
+    let told = case.given();
     assert_eq!(told.len(), 1);
     let words = "  How to see it: open /menu\n  It has to show: both dishes\n";
     assert!(told[0].1.contains(words), "{told:?}");
@@ -987,12 +1002,14 @@ fn a_look_set_for_a_later_day_is_told_of_to_nobody_before() {
     case.desk.at("2026-12-18T23:00:00Z");
     assert_eq!(case.told(), []);
     case.desk.at("2026-12-19T00:05:00Z");
-    assert_eq!(case.told().len(), 1);
+    let clock = case.desk.tasks.clock();
+    clock.set("2026-12-19T00:05:00Z".parse().unwrap());
+    assert_eq!(case.given().len(), 1);
     let mut case = Case::live(TAKEN);
     case.rest(&[("dev-2", "developer")]);
     case.told();
     case.looks_later("dry-peer", "Fee");
-    assert_eq!(case.told().len(), 1, "a look at another row");
+    assert_eq!(case.given().len(), 1, "a look at another row");
 }
 
 /// Break: offer a look at a row that changes no program.
@@ -1022,7 +1039,7 @@ fn a_merge_that_was_not_read_is_ripe_once_its_accounts_limit_is_back() {
     case.told();
     assert_eq!(case.told(), []);
     case.serves("bb", url, Some("cc"), true);
-    assert_eq!(case.told().len(), 1);
+    assert_eq!(case.given().len(), 1);
 }
 
 /// Breaks: read the steps or who is at rest again while there is nothing to say.
@@ -1032,7 +1049,7 @@ fn a_pass_with_nothing_to_say_reads_no_steps_and_asks_nobody() {
     case.steps(&["Write the page", "live: the page is seen"], 1);
     case.rest(&[("dev-2", "developer")]);
     case.told();
-    assert_eq!(case.told().len(), 1);
+    assert_eq!(case.given().len(), 1);
     let asked = *case.kept.asked.lock().unwrap();
     let (told, cost) = Cost::of(&FakeGitHub::new(), || case.told());
     assert_eq!((told, cost.used.files), (vec![], 0));
