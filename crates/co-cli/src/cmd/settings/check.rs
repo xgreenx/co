@@ -238,7 +238,8 @@ impl Found {
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What
     /// reads all the same in a closed place is no state of the checkout: `co lock check` looks for it. A table that does not
-    /// read is told with the others. Each path of the table has its rule for Claude Code's own tools too.
+    /// read is told with the others. A path of the table without a rule for Claude Code's own
+    /// tools is told too: as a fault it would keep each new place out of the table until somebody changed the other file.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
@@ -247,7 +248,7 @@ impl Found {
         let rules = fs::read_to_string(self.root.join(SETTINGS)).ok();
         if let Some(rules) = rules.and_then(|text| serde_json::from_str::<ToolRules>(&text).ok()) {
             let open = rules.leave_open(&lock, home);
-            self.wrong.extend(open.iter().map(|open| format!("{SETTINGS}: {open}")));
+            self.told.extend(open.iter().map(|open| format!("{SETTINGS}: {open}")));
         }
         let compared = LockFolder::of(home).and_then(|parts| {
             let gone = parts.gone(&lock)?;
