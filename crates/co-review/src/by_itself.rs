@@ -178,7 +178,7 @@ impl Leaves {
             | Leaves::Unchecked
             | Leaves::Unwatched(_)
             | Leaves::Unsaid { .. } => true,
-            Leaves::Stop(stop) => stop.kind == StopKind::ToRead,
+            Leaves::Stop(stop) => matches!(stop.kind, StopKind::ToRead | StopKind::Checks),
             Leaves::Red { branch, .. } => !mains
                 .iter()
                 .any(|row| row.stops_merges && row.repo == *repo && row.branch == *branch),
@@ -216,7 +216,7 @@ impl Leaves {
                 }
                 StopKind::Held => "whose word ends the hold lets it go",
                 StopKind::Review => "a reviewer clears it",
-                StopKind::Company | StopKind::Owners(_) | StopKind::ToRead => {
+                StopKind::Company | StopKind::Owners(_) | StopKind::ToRead | StopKind::Checks => {
                     "read it, then merge by hand or have it cleared"
                 }
                 StopKind::Approval => "the approval clears it",
@@ -377,7 +377,7 @@ impl Found {
             return Some(Hand::Missing(format!("{why} ({})", why.clears())));
         }
         let why = self.leaves.iter().map(ToString::to_string).collect();
-        let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if stop.kind == StopKind::ToRead);
+        let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if matches!(stop.kind, StopKind::ToRead | StopKind::Checks));
         Some(match self.leaves.iter().any(read) {
             true => Hand::Read(why),
             false => Hand::Ready(why),
@@ -575,11 +575,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let State { standing, .. } = state;
         let moved = standing.merge.state == PrState::Open && standing.ci.head != request.sha;
         let leaf = if moved { Leaves::Moved } else { Leaves::Stop };
-        leaves.extend(self.stops(github, request, state)?.into_iter().map(leaf));
+        let ci = &standing.ci;
+        let mut stops = self.stops(github, request, state)?;
+        if ci.passes_the_rules() {
+            // A check that no rule requires holds no merge.
+            stops.retain(|stop| stop.kind != StopKind::Checks);
+        }
+        leaves.extend(stops.into_iter().map(leaf));
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
-        let ci = &standing.ci;
         let merge = match self.method(request, &standing.merge) {
             Ok(how) => Some(Act::Merge {
                 pr: pr.clone(),
@@ -596,6 +601,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
         let comes = standing.merge.status != MergeStatus::Dirty;
         if comes
+            && !ci.passes_the_rules()
             && (matches!(
                 ci.required_checks(),
                 RequiredChecks::Untested(_) | RequiredChecks::Running(_)

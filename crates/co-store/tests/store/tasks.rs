@@ -4,6 +4,7 @@
 use std::convert::Infallible;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::{
@@ -897,4 +898,41 @@ fn a_write_lists_and_reads_the_text_it_added() {
         seen.expect("the write"),
         ((false, String::new()), (true, "{}\n".to_owned()))
     );
+}
+
+/// A write takes each task and plan as the store keeps it, but for those that it changes itself.
+///
+/// Breaks: read all logs again at each look of a write, and the untouched task is another one; or take what is kept for
+/// a task that the write changed, and it decides by what stood before.
+#[test]
+fn a_write_reads_only_what_it_changed_itself() {
+    let folder = TaskFolder::open();
+    let manager = session("local_manager");
+    for title in ["Page", "Till", "Door"] {
+        folder.create(title, &manager);
+    }
+    let store = folder.store();
+    let held = store.tasks().expect("the tasks").tasks;
+    let plans = ["T-0001", "T-0002"].map(|id| store.plan(id).expect("a plan"));
+    let row = "| task | owner | state |\n|---|---|---|\n| Menu | dev-1 | open |\n";
+    let looked = store.write(|write| {
+        let writer = Writer {
+            session: &manager,
+            routing: folder.routing(),
+            carry: &mut NoCarry,
+        };
+        write.append("T-0002", step(Step::Triage, ""), writer, None)?;
+        write.replace("T-0002", TaskFile::Plan, |_| Ok::<_, LoadError>(row.to_owned()), "plan")?;
+        let seen = write.tasks()?;
+        assert!(seen.broken.is_empty(), "{:?}", seen.broken);
+        let ids: Vec<&str> = seen.iter().map(|task| &*task.id).collect();
+        assert_eq!(ids, ["T-0001", "T-0002", "T-0003"]);
+        let same = held.iter().zip(&seen.tasks).map(|(was, is)| Arc::ptr_eq(was, is));
+        assert_eq!(same.collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!(seen.tasks[1].events.len(), held[1].events.len() + 1);
+        assert!(Arc::ptr_eq(&plans[0], &write.plan("T-0001")?));
+        assert_eq!(write.plan("T-0002")?.rows().len(), 1);
+        Ok::<_, LoadError>(())
+    });
+    looked.expect("the write");
 }

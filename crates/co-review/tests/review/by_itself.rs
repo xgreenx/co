@@ -98,6 +98,15 @@ struct Complete {
 }
 
 impl Complete {
+    /// The check that the branch's rules require still runs.
+    fn runs_its_checks(&mut self) -> Outcome {
+        let ci = self.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        ci.state = Some(RollupState::Pending);
+        ci.passed.clear();
+        ci.running = ci.required.clone();
+        Ok(())
+    }
+
     fn open() -> Outcome<Complete> {
         let mut github = github();
         github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
@@ -342,7 +351,7 @@ fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome 
     unnamed.line()?.by_itself = None;
     let hand = by_hand(&unnamed)?;
     assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
-    unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    unworded.runs_its_checks()?;
     assert_eq!(
         by_hand(&unworded)?,
         Some(Hand::Missing("its checks still run (it passes)".to_owned()))
@@ -408,8 +417,12 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             merge.methods.squash = false;
             Ok(())
         }),
-        ("checks still running", |request| {
-            request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+        ("checks still running", |request| request.runs_its_checks()),
+        ("these checks failed: tests", |request| {
+            let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+            ci.state = Some(RollupState::Failure);
+            ci.passed.clear();
+            ci.failing = ci.required.clone();
             Ok(())
         }),
         ("no check is required", |request| {
@@ -528,6 +541,7 @@ pub(crate) fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome
         id,
         workflow: workflow.to_owned(),
         head: OLDER.parse()?,
+        head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/{id}"),
         started: BEFORE.parse()?,
         changed: MADE.parse()?,
@@ -752,13 +766,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
             },
             Standing::Waits,
         ),
-        (
-            |request| {
-                request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
-                Ok(())
-            },
-            Standing::Runs,
-        ),
+        (|request| request.runs_its_checks(), Standing::Runs),
         (
             |request| {
                 let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
@@ -791,7 +799,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
 
     let mut conflict = Complete::open()?;
-    conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    conflict.runs_its_checks()?;
     let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
     merge.status = MergeStatus::Dirty;
     let left = Standing::Left {
@@ -982,6 +990,25 @@ fn the_settings_check_stands_where_github_requires_none() -> Outcome {
         edit(&mut request)?;
         let leaves = request.leaves()?;
         assert!(leaves.iter().any(|leaf| leaf.contains(why)), "{why}: {leaves:?}");
+    }
+    Ok(())
+}
+
+/// Break: wait for every check of the head, or let one that no rule requires stop the merge once it failed.
+#[test]
+fn a_check_that_no_rule_requires_holds_no_merge() -> Outcome {
+    for (state, runs) in [(RollupState::Pending, true), (RollupState::Failure, false)] {
+        let mut request = Complete::open()?;
+        let ci = request.github.ci.get_mut(URL).ok_or("PR 9's checks")?;
+        assert_eq!(
+            (&ci.required, &ci.passed),
+            (&vec!["tests".to_owned()], &vec!["tests".to_owned()])
+        );
+        ci.state = Some(state);
+        let beside = if runs { &mut ci.running } else { &mut ci.failing };
+        beside.push("Index".to_owned());
+        assert_eq!(request.leaves()?, Vec::<String>::new(), "{state:?}");
+        assert!(matches!(request.found()?.standing(), Standing::Merges(_)), "{state:?}");
     }
     Ok(())
 }

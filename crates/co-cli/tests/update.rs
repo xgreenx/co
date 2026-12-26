@@ -39,8 +39,8 @@ use co_command::shim::{Opening, OpeningKind, Shim};
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
-    Acts, At, Build, Clock, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Sha, ShortSha as _,
-    StaffLimits, SystemClock, WATCHER, Whole as _,
+    Acts, At, Build, Clock, Env, Home, IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, SET_FILES, Sha,
+    ShortSha as _, StaffLimits, SystemClock, WATCHER, Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo, opened};
 use co_fixtures::settings::settings;
@@ -2379,6 +2379,18 @@ fn only_the_files_the_services_read_once_restart_them() {
     );
 }
 
+/// The daemon takes a new `roles.toml` with the others, yet a change of it starts the daemon anew. Break: name a file
+/// `AsItRuns` that is none of the set, and its change counts only from the next start, though the update calls it taken.
+#[test]
+fn the_files_the_daemon_takes_as_it_runs_are_those_of_its_set_but_the_roles() {
+    let taken = Setting::ALL
+        .into_iter()
+        .filter(|setting| setting.when_read() == Read::AsItRuns)
+        .map(Setting::file);
+    let set = SET_FILES.into_iter().filter(|file| *file != Setting::Roles.file());
+    assert_eq!(taken.collect::<Vec<_>>(), set.collect::<Vec<_>>());
+}
+
 /// A job launchd holds to the old binary's code requirement is loaded again from its plist; a kickstart would spawn the
 /// new binary against that requirement, which launchd refuses with EX_CONFIG.
 #[test]
@@ -4129,6 +4141,24 @@ fn a_version_goes_live_and_back_once_its_request_has_its_approvals() {
     assert_eq!(tried.len(), 1);
 }
 
+/// The daemon starts a version with launchd's `PATH`, which has no cargo. Break: start cargo with the caller's own `PATH`.
+#[test]
+fn a_version_finds_cargo_where_rustup_puts_it() {
+    let mut versions = Versions::open("trial = [[\"/bin/sh\", \"-c\", \"cargo --version\"]]\n");
+    let folder = versions.checkout._folder.path().to_owned();
+    let (tools, home) = (folder.join("tools"), folder.join("home"));
+    fs::create_dir_all(home.join(".cargo/bin")).expect("rustup's folder");
+    fs::rename(tools.join("cargo"), home.join(".cargo/bin/cargo")).expect("cargo moves");
+    let env = &mut versions.checkout.env.0;
+    env.remove(&OsString::from("CARGO_HOME"));
+    env.insert("HOME".into(), home.into());
+    env.insert("PATH".into(), format!("{}:/usr/bin:/bin", tools.display()).into());
+
+    let opened = versions.go("0.3.0").expect("a request");
+
+    assert!(opened.contains(&Origin::link(1).to_string()), "{opened}");
+}
+
 /// Breaks: take the newest version before the open request; take a draft for a release.
 #[test]
 fn next_ends_the_open_request_before_a_newer_version_begins() {
@@ -4939,10 +4969,6 @@ fn a_known_fault_is_told_for_a_new_cause_and_when_it_comes_far_more_often() {
 }
 
 #[test]
-#[cfg_attr(
-    not(target_os = "macos"),
-    ignore = "the daemon names its callers by macOS's LOCAL_PEERTOKEN and answers no one it cannot name"
-)]
 fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words() {
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");

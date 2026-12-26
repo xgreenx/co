@@ -3,6 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -27,6 +28,7 @@ impl Handler for Echo {
     }
 }
 
+/// Break, on Linux: go on at once from a connection whose peer took the last descriptor.
 #[test]
 fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     let test = "server_fds::a_server_out_of_descriptors_answers_the_next_connection_once_some_close";
@@ -40,14 +42,21 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
     let server = Arc::new(Server::of([echo], Limits::DAEMON).unwrap_or_else(|e| panic!("{e}")));
     thread::spawn(move || server.serve(&listener));
 
+    // Once it answered, the listener waits in its next accept, by which Linux takes one connection more.
+    answers(&path, "before the descriptors went");
     let knock = process.knock(&At::Unix(&path));
     process.turned_away();
     drop(knock);
 
-    let mut client = UnixStream::connect(&path).unwrap_or_else(|e| panic!("{e}"));
+    answers(&path, "after the descriptors came back");
+}
+
+/// Asks the server at `path` and reads its answer.
+fn answers(path: &Path, ask: &str) {
+    let mut client = UnixStream::connect(path).unwrap_or_else(|e| panic!("{e}"));
     let request = Request {
         route: ECHO.to_owned(),
-        ask: "after the descriptors came back",
+        ask,
     };
     let mut line = serde_json::to_vec(&request).unwrap_or_else(|e| panic!("{e}"));
     line.push(b'\n');
@@ -60,8 +69,5 @@ fn a_server_out_of_descriptors_answers_the_next_connection_once_some_close() {
         .read_line(&mut reply)
         .unwrap_or_else(|e| panic!("{e}"));
     let reply: Reply<String> = serde_json::from_str(&reply).unwrap_or_else(|e| panic!("{e}: {reply:?}"));
-    assert!(
-        matches!(&reply, Reply::Answer(ask) if ask == "after the descriptors came back"),
-        "{reply:?}"
-    );
+    assert!(matches!(&reply, Reply::Answer(answer) if answer == ask), "{reply:?}");
 }

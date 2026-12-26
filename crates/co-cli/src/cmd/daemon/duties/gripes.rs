@@ -8,7 +8,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`TopGripes`].
-    pub fn gripes(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn gripes(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let gripes = TopGripes {
             store: Arc::clone(daemon.store.reading()),

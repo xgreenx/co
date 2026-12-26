@@ -6,7 +6,7 @@ use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
     /// Starts [`OwnLogin`].
-    pub fn own_login(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn own_login(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         self.start(OwnLogin {
             refused: daemon.refused.clone(),

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use co_callers::{Answer, Asked, BuildError, Changed, Index, Reaches};
+use co_callers::{Asked, BuildError, Changed, Index, Reaches};
 use co_core::{Sha, System};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
@@ -391,14 +391,8 @@ impl Post {
     }
 
     pub(crate) fn reaches(&self, base: &Sha, head: Sha) -> Reaches {
-        match self
-            .index
-            .reaches(&self.asked(base, &head), &System::default())
-            .expect("git answers")
-        {
-            Answer::Reaches(reaches) => reaches,
-            Answer::NoIndex { base } => panic!("no index of {base}"),
-        }
+        let asked = self.asked(base, &head);
+        self.index.reaches(&asked, &System::default()).expect("git answers")
     }
 
     /// The names that a change of `changes` changes.

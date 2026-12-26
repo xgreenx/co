@@ -9,7 +9,7 @@ use crate::cmd::daemon::staffed::StoreStaffed;
 
 impl Starting<'_> {
     /// Starts [`Safeguards`].
-    pub fn safeguards(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn safeguards(&mut self) -> Result<(), Refusal> {
         let Common { daemon, staff, .. } = self.common;
         let staff = StoreStaffed::of(&daemon.home, Arc::clone(staff), Arc::clone(daemon.store.reading()));
         self.start(Safeguards { staff })

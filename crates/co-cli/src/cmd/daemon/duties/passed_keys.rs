@@ -7,7 +7,7 @@ use crate::cmd::settings::Setting;
 
 impl Starting<'_> {
     /// Starts [`PassedKeys`].
-    pub fn passed_keys(&mut self) -> Result<(), Refusal> {
+    pub(crate) fn passed_keys(&mut self) -> Result<(), Refusal> {
         let Common { daemon, .. } = self.common;
         let keys = PassedKeys {
             build: daemon.build.clone(),

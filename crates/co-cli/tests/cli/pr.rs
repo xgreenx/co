@@ -12,15 +12,16 @@ use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, Body, Build, PrLinked, PrRow};
+use co_core::{Assigned, Body, Build, PrLinked, PrRow, PrSettled, PrState};
 use co_fixtures::github::Repo;
+use co_fixtures::store::{git, repository};
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::Item;
 use co_review::merge::MergeRequest;
-use co_review::state::{Remembered, StateRoute};
+use co_review::state::{Head, Remembered, StateRoute};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{StoreError, Writer};
@@ -311,6 +312,47 @@ fn a_link_from_the_prs_branch_reads_the_pr_and_the_checkout_and_links_it() {
     );
 }
 
+/// Breaks: ask the linker for a row of its own; tell nobody, or each time it is linked.
+#[test]
+fn a_link_of_a_repair_takes_the_rows_of_the_merged_request_and_tells_its_author() {
+    let case = Case::new();
+    let peer = session("local_peer");
+    let row = PrRow {
+        url: pull(FIRST),
+        row: "Lights".to_owned(),
+        beside: Vec::new(),
+    };
+    let settled = PrSettled {
+        url: pull(FIRST),
+        state: PrState::Merged,
+    };
+    let link = PrLinked {
+        url: pull(FIRST),
+        author: String::new(),
+    };
+    for body in [Body::from(link), row.into(), settled.into()] {
+        case.folder
+            .append(&case.task, &peer, body, None)
+            .expect("the merged one");
+    }
+    let checkout = Checkout::on(BRANCH);
+    let head = checkout.commit("a.txt", "one\n");
+    case.gh(&head, &"b".repeat(40));
+
+    let words = ["pr", "link", &case.task, NEW, "--mends", FIRST];
+    let ran = case.co("developer", &words, &checkout.path());
+
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    let mends = format!("{NEW} mends {FIRST}, and is for Lights as that was.\n");
+    assert!(ran.out.contains(&mends), "{}", ran.out);
+    assert_eq!(case.task().rows_of(&pull(NEW)), ["Lights"]);
+    let told = [format!("{NEW} mends your {FIRST}, for Lights of {}.", case.task)];
+    assert_eq!(case.inbox("peer"), told);
+    let again = case.co("developer", &words, &checkout.path());
+    assert_eq!(again.code, Some(0), "{}", again.err);
+    assert_eq!(case.inbox("peer"), told, "once");
+}
+
 /// Each link prints it, the second of the same PR too. Break: leave the question to the push.
 #[test]
 fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
@@ -595,10 +637,58 @@ fn a_state_the_daemon_keeps_is_printed_without_github() {
     let kept = Remembered {
         text: format!("{NEW}: open\n"),
         at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+        head: None,
     };
     let told = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
     assert_eq!(printed(Some(kept)), (told, true));
     assert!(!printed(None).1, "GitHub is asked");
+}
+
+/// Right after a push the daemon may still tell of the head before: the checkout that pushed knows the new one.
+///
+/// Breaks: print what the daemon keeps all the same; or take any other commit of the branch for a newer one.
+#[test]
+fn a_state_after_a_push_names_the_new_head_and_not_the_one_before() {
+    let folder = TempDir::new().expect("a folder");
+    let clone = folder.path().join("clone");
+    repository(&clone);
+    let commit = |text: &str| {
+        fs::write(clone.join("shop.rs"), text).expect("a file");
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-q", "-m", text]);
+        git(&clone, &["rev-parse", "HEAD"]).trim().to_owned()
+    };
+    let (before, after) = (commit("one"), commit("two"));
+    let printed = |told: &str, pushed: &str| {
+        let case = Case::alone();
+        case.gh(&"a".repeat(40), &"b".repeat(40));
+        let branch = format!("refs/remotes/origin/{BRANCH}");
+        git(&clone, &["update-ref", &branch, pushed]);
+        let kept = Remembered {
+            text: format!("{NEW}: open\n"),
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            head: Some(Head {
+                sha: told.parse().expect("a commit"),
+                branch: BRANCH.to_owned(),
+            }),
+        };
+        let stand_in = StandIn {
+            home: case.home.path(),
+            tasks: case.folder.root(),
+        };
+        stand_in.serve(
+            move |asked: Request<IgnoredAny>| match asked.route == StateRoute::NAME {
+                true => Answer::of(&Some(&kept)),
+                false => Answer::of(&Vec::<Item>::new()),
+            },
+        );
+        case.co("developer", &["pr", "state", NEW], &clone).out
+    };
+    let new = format!("{NEW}: open\nhead: {after}, pushed just now\nnot told yet at this head: ");
+    assert!(printed(&before, &after).starts_with(&new));
+    let kept = format!("{NEW}: open\nas GitHub told it at 2026-12-17T10:00:00+00:00\n");
+    assert_eq!(printed(&after, &after), kept);
+    assert_eq!(printed(&after, &before), kept, "somebody else pushed since");
 }
 
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.
@@ -938,6 +1028,14 @@ impl Joining {
         }
     }
 
+    /// A plan whose row `Bread` the team lead took, and whose row `Butter` the developer took.
+    fn plans(&self) {
+        let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                    | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n\
+                    | Butter. churn | dry-developer (took; was free (developer)) | b.rs | | open |\n";
+        fs::write(self.case.folder.root().join(&self.case.task).join("plan.md"), plan).expect("the plan");
+    }
+
     fn joins(&self) -> Ran {
         self.joins_with(&[])
     }
@@ -1003,9 +1101,7 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
 fn a_branch_without_a_request_brings_its_row_along() {
     let joining = Joining::of("b.txt", "c.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
     let case = &joining.case;
-    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
-                | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n";
-    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    joining.plans();
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
@@ -1065,6 +1161,49 @@ fn a_join_into_a_request_that_merged_meanwhile_leaves_the_own_one_open() {
     assert!(ran.err.contains("your own request stays as it was"), "{}", ran.err);
     let calls = joining.case.gh_calls();
     assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
+/// Breaks: refuse a merged request, or record nothing, and the row's owner stays at work on it for good; or push or write
+/// to GitHub.
+#[test]
+fn a_merged_request_is_for_the_rows_named_too_and_nothing_else_moves() {
+    let joining = Joining::of("b.txt", "c.txt", &[], "MERGED");
+    joining.plans();
+    let ran = joining.joins_with(&["--row", "Bread"]);
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert_eq!(ran.out, format!("{URL} merged and is for Bread too now\n"));
+    assert_eq!(joining.case.task().rows_of(&pull(URL)), ["Bread"]);
+    assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+    let calls = joining.case.gh_calls();
+    let writes = |call: &String| call.starts_with("pr edit") || call.starts_with("pr close");
+    assert!(!calls.iter().any(writes), "{calls:?}");
+}
+
+/// Breaks: record the row of somebody else, a row of a request that did not merge, or one of a request that no task of the
+/// caller links; or refuse one without `--row` and leave out what to run.
+#[test]
+fn a_request_that_is_not_open_is_for_no_row_but_an_own_one_of_a_linked_merge() {
+    let cases = [
+        (
+            "MERGED",
+            URL,
+            &["--row", "Butter"][..],
+            "Butter is no open row of yours",
+        ),
+        ("CLOSED", URL, &["--row", "Bread"], "is not open"),
+        ("MERGED", NEW, &["--row", "Bread"], "no open task of yours links"),
+        ("MERGED", URL, &[], "--row <row>"),
+    ];
+    for (state, url, more, says) in cases {
+        let joining = Joining::of("b.txt", "c.txt", &[], state);
+        joining.plans();
+        let before = joining.case.task().rows_of(&pull(url)).to_vec();
+        let call = [&["pr", "join", url], more].concat();
+        let ran = joining.case.co("team-lead", &call, &joining.checkout.path());
+        assert_ne!(ran.code, Some(0), "{state} {more:?}: {}", ran.out);
+        assert!(ran.err.contains(says), "{state} {more:?}: {}", ran.err);
+        assert_eq!(joining.case.task().rows_of(&pull(url)), before, "{state} {more:?}");
+    }
 }
 
 /// Break: say GitHub's error alone, and nobody knows that the commits are there and what is left to do.

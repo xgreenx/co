@@ -6,6 +6,7 @@ use std::fs;
 use co_core::{Fold as _, IfThere as _, RunError};
 
 use super::{HEADS, ReadStore, Store, StoreError};
+use crate::task::TaskFile;
 
 /// What `git status` says of a file the index holds as the last commit has it, or not at all: edited, untracked,
 /// ignored. " D" may be one announced to the index and deleted since.
@@ -109,20 +110,32 @@ impl Store {
         for path in &changed {
             self.report_dropped(path)?;
         }
-        for path in &new {
+        // A part of a task's log goes last: until `events.jsonl` is back, it alone holds the older lines.
+        let (parts, new): (Vec<_>, Vec<_>) = new.into_iter().partition(|path| {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            TaskFile::log_part(name).is_some()
+        });
+        self.drop_new(&new)?;
+        if !changed.is_empty() || !replaced.is_empty() {
+            let paths: Vec<String> = changed.iter().chain(&replaced).cloned().collect();
+            self.run(&["checkout", "-q", "HEAD"], Some(&paths))?;
+        }
+        self.drop_new(&parts)?;
+        Ok(edits
+            .into_iter()
+            .filter(|path| !replaced.iter().any(|link| path.starts_with(&format!("{link}/"))))
+            .collect())
+    }
+
+    /// Removes `paths`, files only co writes that no write committed.
+    fn drop_new(&self, paths: &[String]) -> Result<(), StoreError> {
+        for path in paths {
             tracing::warn!(%path, "co-store: dropped a file no co write committed");
             fs::remove_file(self.writable(path)?)
                 .if_there()
                 .map_err(|e| self.io(path, e))?;
         }
-        if !changed.is_empty() || !replaced.is_empty() {
-            let paths: Vec<String> = changed.iter().chain(&replaced).cloned().collect();
-            self.run(&["checkout", "-q", "HEAD"], Some(&paths))?;
-        }
-        Ok(edits
-            .into_iter()
-            .filter(|path| !replaced.iter().any(|link| path.starts_with(&format!("{link}/"))))
-            .collect())
+        Ok(())
     }
 }
 
