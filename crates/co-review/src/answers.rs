@@ -675,6 +675,7 @@ impl AnswerLog {
             later: later.cloned().collect(),
             unread: asked.unread.clone(),
             followed: asked.followed.clone(),
+            lints: asked.lints.clone(),
             marked: self.stricter().is_some(),
         })
     }
@@ -746,6 +747,8 @@ struct AskedHead {
     later: Vec<QuestionName>,
     unread: Vec<String>,
     followed: Option<Followed>,
+    /// The lints that looked at the change.
+    lints: BTreeSet<LintName>,
     /// Whether the author said which functions got stricter.
     marked: bool,
 }

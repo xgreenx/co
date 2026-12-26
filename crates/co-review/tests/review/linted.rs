@@ -14,9 +14,13 @@ use co_lints::{
     LintName,
     Linted,
 };
-use co_review::answers::{
-    CountsLints as _,
-    LintCount,
+use co_review::{
+    answers::{
+        AskedAt,
+        CountsLints as _,
+        LintCount,
+    },
+    merge::MergeRequest,
 };
 use jiff::Timestamp;
 
@@ -28,7 +32,16 @@ use crate::{
         SILENT,
         places,
     },
-    fixture::Outcome,
+    fixture::{
+        LATER,
+        Outcome,
+    },
+    merge,
+    ways::{
+        WAYS,
+        index,
+        way,
+    },
 };
 
 /// The one lint there is, in a mode.
@@ -134,7 +147,7 @@ fn one_find_is_mended_and_the_other_is_answered() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let the approve through; hide the reason from the reviewer; hold a `told` lint's answers against an approve; or
+/// Breaks: let the approve through; hide the reason, or a file that did not read, from the reviewer; hold a `told` lint's answers against an approve; or
 /// against the request's opening.
 #[test]
 fn an_approve_waits_for_the_answers_of_a_lint_that_asks() -> Outcome {
@@ -164,12 +177,75 @@ fn an_approve_waits_for_the_answers_of_a_lint_that_asks() -> Outcome {
     );
     assert_eq!(case.refused(&[held])?, "");
 
-    let case = found("told")?;
+    let mut case = found("told")?;
     assert_eq!(case.stays()?, None);
     case.link("developer", Some(&[WHY_NOT]))?;
+    let linted = case.linted.as_mut().ok_or("the lints looked")?;
+    linted.unread.push("b.rs does not read".to_owned());
     let weighed = case.weigh("peer", &[], &[])?;
     assert!(weighed.refused.is_none(), "{:?}", weighed.refused);
+    assert!(
+        weighed.said.contains("b.rs does not read"),
+        "{}",
+        weighed.said
+    );
     assert_eq!(places(&weighed.said).len(), 1, "{}", weighed.said);
+    Ok(())
+}
+
+/// Breaks: let an approve or a merge through where a lint that asks did not look; or hold one for files that no lint reads.
+#[test]
+fn an_approve_waits_until_a_lint_that_asks_has_looked() -> Outcome {
+    let mut case = found("ask")?;
+    let read = case.linted.take();
+    let refused = case.refused(&[])?;
+    assert!(refused.contains("they did not look at"), "{refused}");
+    assert!(refused.contains(NAME), "{refused}");
+    case.linted = read;
+    assert_eq!(places(&case.refused(&[])?).len(), 2);
+
+    let mut case = found("ask")?;
+    case.linted = None;
+    case.github = merge::github();
+    case.push(HEAD, LINES);
+    case.desk = case.desk.approved(URL)?.later();
+    let stops = case.stops()?;
+    assert!(
+        matches!(&stops[..], [why] if why.contains("did not look at its newest version")),
+        "{stops:?}"
+    );
+
+    let mut case = found("told")?;
+    case.linted = None;
+    assert_eq!(case.refused(&[])?, "");
+    Ok(())
+}
+
+/// Break: put the ways up from the change before what the head was asked, which gives each find another number.
+#[test]
+fn a_find_keeps_its_number_once_the_change_is_followed() -> Outcome {
+    let case = found("told")?;
+    case.set("questions.toml", WAYS)?;
+    let before = case.link("developer", None)?;
+    let answer = r#"{"answers":[{"set":"lints","place":2,"question":"free-function","cannot":"a macro takes it"}]}"#;
+    let index = index(vec![way("co one", 10, &[])]);
+    let at = AskedAt {
+        task_id: &case.desk.task,
+        pr: &pull(URL),
+        sha: &case.head,
+        callers: &index,
+        linted: case.linted.as_ref(),
+    };
+    let co = case.desk.co("developer");
+    let after = co.ask_author(&case.github, at, Some(&answer.parse()?), false)?;
+    let finds = places(&before);
+    assert_eq!(finds.len(), 2, "{before}");
+    let left = places(&after);
+    assert_eq!(left.first(), finds.first(), "{after}");
+    assert!(
+        matches!(&left[1..], [way] if way.starts_with("3. ") && way.contains("co one")),
+        "{after}"
+    );
     Ok(())
 }
 
@@ -214,6 +290,23 @@ fn a_lint_that_did_not_look_changes_nothing() -> Outcome {
 }
 
 impl Case {
+    /// Why it does not merge.
+    fn stops(&self) -> Outcome<Vec<String>> {
+        let request = MergeRequest {
+            pr: pull(URL),
+            sha: self.head.clone(),
+            joint: false,
+            unnamed: None,
+            read: Some(LATER.parse()?),
+            decision: None,
+            reverts: None,
+        };
+        let mut co = self.desk.co("manager");
+        let state = co.state(&self.github, &request.pr)?;
+        let stops = co.stops(&self.github, &request, &state)?;
+        Ok(stops.into_iter().map(|stop| stop.why).collect())
+    }
+
     /// Why the request stays a draft; none where nothing keeps it.
     fn stays(&self) -> Outcome<Option<String>> {
         let request = PullRequest {

@@ -436,7 +436,22 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if self.by_outsider(at)? {
             return Ok(None);
         }
-        let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
+        let mut texts = HeadTexts::new(github, at);
+        let head = self.head_now(&mut texts, &questions)?;
+        if let Some(head) = &head
+            && let Some(files) = texts.files(&questions)?
+        {
+            let files = files.iter().map(|file| file.filename.as_str());
+            let unlooked = questions.lints.unlooked(&head.lints, files);
+            if !unlooked.is_empty() {
+                return Ok(Some(format!(
+                    "these lints did not look at its newest version: {}: co pr link {} {}",
+                    unlooked.join(", "),
+                    at.task_id,
+                    at.pr
+                )));
+            }
+        }
         let holds =
             |question: &Question| questions.holds(&question.set, &question.question);
         let waits = head.and_then(|head| head.waits(holds));
@@ -756,11 +771,26 @@ impl Company<'_, Store> {
             head = self.head(at, &judged)?;
         }
         let mut weighed = Weighed {
-            said: head.unread().to_string(),
+            said: format!(
+                "{}{}",
+                head.unread(),
+                linted.and_then(Linted::unread).unwrap_or_default()
+            ),
             judged,
             ..Weighed::default()
         };
         if decision != Some(Decision::Approve) {
+            return Ok(weighed);
+        }
+        let files = live.files.iter().map(String::as_str);
+        let unlooked = questions.lints.unlooked(&head.lints, files);
+        if !unlooked.is_empty() {
+            weighed.refused = Some(Refusal::new(format!(
+                "approve refused: an approve waits for what these lints find, and they did not look at {sha}: {}. Record it \
+                 again in a minute, or have the author run `co pr link {} {pr}`.",
+                unlooked.join(", "),
+                asked.task_id
+            )));
             return Ok(weighed);
         }
         let unasked = head.unasked();

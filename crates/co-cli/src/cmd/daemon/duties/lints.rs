@@ -20,7 +20,6 @@ impl Starting<'_> {
         } = self.common;
         self.start(Lints {
             github: daemon.github(),
-            build: daemon.build.clone(),
             linter: daemon.linter.clone(),
             reviewed: Arc::clone(standings) as Arc<dyn Reviewed>,
             staff: Arc::clone(staff),

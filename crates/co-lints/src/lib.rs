@@ -21,6 +21,7 @@ mod taken;
 
 pub use apart::{
     Answers,
+    Handed,
     Program,
     ReadError,
     Reader,

@@ -1,6 +1,9 @@
 //! The lints that a change is read by, and `lints.toml`, which says what each of them does.
 
-use std::collections::BTreeMap;
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
 use co_core::{
     Build,
@@ -78,31 +81,19 @@ impl Lint {
         Lint::ALL.iter().find(|lint| lint.name == name)
     }
 
-    /// The names of those that need nothing but the texts of the changed files.
-    pub(crate) fn by_text() -> impl Iterator<Item = LintName> {
-        let by_text = |lint: &&Lint| {
-            lint.name == FREE_FUNCTION || matches!(lint.finds, Finds::InFile(_))
-        };
-        Lint::ALL
-            .iter()
-            .filter(by_text)
-            .map(|lint| LintName::fixed(lint.name))
-    }
-
-    /// Whether a lint reads the file at `path`.
-    pub fn any_reads(path: &str) -> bool {
-        Lint::ALL.iter().any(|lint| lint.reads(path))
-    }
-
+    /// Whether it reads the file at `path`.
     pub(crate) fn reads(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 
     /// What those of `lints` that read one file at a time find in `file`, and the first word of one that can't read it.
-    pub fn in_file(lints: &[Lint], file: &Edited<'_>) -> (Vec<Found>, Option<String>) {
+    pub fn in_file<'l>(
+        lints: impl Iterator<Item = &'l Lint>,
+        file: &Edited<'_>,
+    ) -> (Vec<Found>, Option<String>) {
         let mut found = Vec::new();
         let mut unread = None;
-        for lint in lints.iter().filter(|lint| lint.reads(file.path)) {
+        for lint in lints.filter(|lint| lint.reads(file.path)) {
             let Finds::InFile(finds) = lint.finds else {
                 continue;
             };
@@ -181,6 +172,24 @@ impl LintRules {
         self.0.is_some() && self.any(|mode| mode != LintMode::Off)
     }
 
+    /// The lints that are not off and need nothing but the texts of the changed files.
+    pub fn by_text(&self) -> BTreeSet<LintName> {
+        let by_text = |lint: &&Lint| {
+            lint.name == FREE_FUNCTION || matches!(lint.finds, Finds::InFile(_))
+        };
+        let on = Lint::ALL.iter().filter(by_text);
+        on.filter(|lint| self.of_lint(lint) != LintMode::Off)
+            .map(|lint| LintName::fixed(lint.name))
+            .collect()
+    }
+
+    /// Whether a lint that is not off reads the file at `path`.
+    pub fn read(&self, path: &str) -> bool {
+        Lint::ALL
+            .iter()
+            .any(|lint| lint.reads(path) && self.of_lint(lint) != LintMode::Off)
+    }
+
     /// Whether an approve may have to wait for answers.
     pub fn hold(&self) -> bool {
         self.any(|mode| mode == LintMode::Ask)
@@ -188,6 +197,21 @@ impl LintRules {
 
     fn any(&self, does: impl Fn(LintMode) -> bool) -> bool {
         Lint::ALL.iter().any(|lint| does(self.of_lint(lint)))
+    }
+
+    /// The lints that an approve waits for and that are not among those that `looked`, though one of `files` is theirs to
+    /// read.
+    pub fn unlooked<'f>(
+        &self,
+        looked: &BTreeSet<LintName>,
+        files: impl Iterator<Item = &'f str> + Clone,
+    ) -> Vec<&'static str> {
+        let waits = Lint::ALL.iter().filter(|lint| {
+            self.of_lint(lint) == LintMode::Ask
+                && !looked.contains(lint.name)
+                && files.clone().any(|file| lint.reads(file))
+        });
+        waits.map(|lint| lint.name).collect()
     }
 
     /// What the lint called `name` does; nothing where this version has none.

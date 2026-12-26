@@ -105,6 +105,17 @@ impl Linted {
         (!lines.is_empty()).then_some(lines)
     }
 
+    /// The same with the finds alone that hold a request by `rules`: those of a lint that asks or refuses.
+    pub fn held(mut self, rules: &LintRules) -> Linted {
+        self.finds.retain(|found| {
+            matches!(
+                rules.mode(found.lint.as_str()),
+                LintMode::Ask | LintMode::Refuse
+            )
+        });
+        self
+    }
+
     /// What did not read, a line each; none where all did.
     pub fn unread(&self) -> Option<String> {
         let lines: String = self.unread.iter().map(|one| format!("- {one}\n")).collect();

@@ -31,9 +31,9 @@ use co_github::{
 };
 use co_lints::{
     Edited,
-    Lint,
     LintRules,
     Linted,
+    LintsError,
     ReadError,
     Reader,
 };
@@ -71,6 +71,8 @@ pub struct Linter {
     pub copies: Arc<Copies>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
+    /// The settings, which say what each lint does.
+    pub build: Build,
 }
 
 /// Why nothing is said of a request.
@@ -85,6 +87,9 @@ pub enum LintError {
     /// The files were not parsed.
     #[error(transparent)]
     Read(#[from] ReadError),
+    /// The settings do not read.
+    #[error(transparent)]
+    Rules(#[from] LintsError),
 }
 
 impl Linter {
@@ -95,27 +100,30 @@ impl Linter {
         base: &Sha,
         head: &Sha,
     ) -> Result<Linted, LintError> {
+        let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
                 let sides = compare.files.iter().map(|file| {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read(&self.reader, clone, (start, head), sides)
+                Linter::read(&self.reader, &rules, clone, (start, head), sides)
             })?
     }
 
     /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
-    /// before and after. Files that no lint reads are passed over.
+    /// before and after. Files that no lint reads are passed
+    /// over, and `rules` tell which run.
     pub fn read<'p>(
         reader: &Reader,
+        rules: &LintRules,
         clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
         let sides: Vec<(&str, &str)> = sides
             .into_iter()
-            .filter(|(_, new)| Lint::any_reads(new))
+            .filter(|(_, new)| rules.read(new))
             .collect();
         let runner = System::default();
         let files = |commit| Files {
@@ -133,7 +141,7 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        Ok(reader.added(&edited)?.linted())
+        Ok(reader.added(&edited, rules.by_text())?.linted())
     }
 }
 
@@ -183,8 +191,6 @@ impl Serves for Linter {
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
-    /// The settings, which say what each lint does.
-    pub build: Build,
     /// Reads the change.
     pub linter: Linter,
     /// Tells the requests under review.
@@ -262,7 +268,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let prs: Vec<PullRequestRef> =
             due.iter().map(|request| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
-        let rules = LintRules::of(&self.build).map_err(Refusal::of)?;
+        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         let mut tells = Vec::new();
         for request in due {
             let Some(tips) = tips.get(&request.pr) else {

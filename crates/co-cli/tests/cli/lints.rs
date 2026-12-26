@@ -5,13 +5,17 @@ use std::{
     sync::Arc,
 };
 
-use co_core::Sha;
+use co_core::{
+    Build,
+    Sha,
+};
 use co_fixtures::store::{
     git,
     repository,
 };
 use co_lints::{
     Edited,
+    LintRules,
     Program,
     Reader,
 };
@@ -33,7 +37,10 @@ fn a_text_that_nests_too_deep_ends_no_caller() {
         before: None,
         after: Some(after),
     });
-    let told = reader.added(&files).expect("the change is read").linted();
+    let told = reader
+        .added(&files, functions)
+        .expect("the change is read")
+        .linted();
     let told = told.to_string();
     assert!(
         told.contains("- next.rs:1: fn next belongs on Row: "),
@@ -75,8 +82,8 @@ fn a_change_in_a_clone_tells_what_it_adds_and_what_did_not_read() {
     let words = [env!("CARGO_BIN_EXE_co"), "free-functions"].map(str::to_owned);
     let reader = Reader(Arc::new(Program(words.to_vec())));
     let paths = ["deep.rs", "notes.md", "old.rs"].map(|path| (path, path));
-    let told =
-        Linter::read(&reader, clone, (&start, &head), paths).expect("the change is read");
+    let told = Linter::read(&reader, &rules, clone, (&start, &head), paths)
+        .expect("the change is read");
     let told = told.to_string();
     assert!(
         told.contains("- old.rs:2: fn next belongs on Row: "),
