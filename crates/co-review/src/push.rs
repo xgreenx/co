@@ -73,17 +73,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 }
 
-/// Words that, on a line a push adds, let a workflow reach a secret, an environment, a token that writes, or code of
-/// another branch or fork: such a push needs the owner's decision too.
-const RISKY: [&str; 7] = [
-    "secrets.",
-    "environment:",
-    "id-token: write",
-    "contents: write",
-    "pull_request_target",
-    "workflow_run",
-    "inputs:",
-];
+/// The folder whose files a push changes only by lines of a kind known to be harmless, unless the owner decides.
+const GUARDED: &str = ".github/";
 
 /// The change a push brings: what lies between the commit its branch holds, or where it leaves the default branch,
 /// and the commit it lands.
@@ -112,22 +103,116 @@ impl Shown {
             .collect()
     }
 
-    /// Each word of [`RISKY`] that a line the change adds holds, its quotes and runs of spaces left out.
-    pub fn risky(&self) -> Vec<&'static str> {
-        let added: Vec<String> = self
-            .diff
-            .lines()
-            .filter(|line| line.starts_with('+') && !line.starts_with("+++"))
-            .map(|line| {
-                line.replace(['"', '\''], "")
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-            .collect();
-        RISKY
-            .into_iter()
-            .filter(|word| added.iter().any(|line| line.contains(word)))
-            .collect()
+    /// Each line the change adds or takes away under [`GUARDED`] that is not of a kind known to be harmless, with its
+    /// file; a changed mode, a link or a binary file there counts as one. A change is judged by all its lines.
+    pub fn unsure(&self) -> Vec<String> {
+        let mut file = String::new();
+        let mut header = true;
+        let mut unsure = Vec::new();
+        let mut pins: Vec<Pin> = Vec::new();
+        for line in self.diff.lines() {
+            if let Some(names) = line.strip_prefix("diff --git ") {
+                file = names.to_owned();
+                header = true;
+                continue;
+            }
+            let guarded = file.split(' ').any(|name| {
+                let path = name
+                    .strip_prefix("a/")
+                    .or_else(|| name.strip_prefix("b/"))
+                    .unwrap_or(name);
+                path.starts_with(GUARDED)
+            });
+            if !guarded {
+                continue;
+            }
+            if header {
+                header = !line.starts_with("@@");
+                let changed = ["old mode", "new mode", "Binary files", "GIT binary patch"];
+                if changed.iter().any(|head| line.starts_with(head)) || line.ends_with(" 120000") {
+                    unsure.push(format!("{file}: {line}"));
+                }
+                continue;
+            }
+            let (added, content) = match (line.strip_prefix('+'), line.strip_prefix('-')) {
+                (Some(content), _) => (true, content),
+                (None, Some(content)) => (false, content),
+                (None, None) => continue,
+            };
+            match Pin::of(&file, added, content) {
+                Some(pin) => pins.push(pin),
+                None if Shown::harmless(content) => {}
+                None => unsure.push(format!("{file}: {line}")),
+            }
+        }
+        unsure.extend(Pin::unpaired(pins).map(|pin| format!("{}: {}", pin.file, pin.line)));
+        unsure
+    }
+
+    /// Whether a workflow's line is blank, a comment, or a name that holds no expression.
+    fn harmless(line: &str) -> bool {
+        let line = line.trim();
+        let item = line.strip_prefix("- ").unwrap_or(line).trim_start();
+        line.is_empty() || line.starts_with('#') || (!line.contains("${{") && item.starts_with("name:"))
+    }
+}
+
+/// A step's `uses:` line that a change adds or takes away. It passes only beside its twin on the other side: the same
+/// action at the same indent, the added one pinned to a full commit, so that only the commit moves.
+#[derive(Debug)]
+struct Pin {
+    file: String,
+    added: bool,
+    /// What stands before `uses:`, the indent and a list's `- `.
+    indent: String,
+    /// `<owner>/<repo>[/path]`.
+    action: String,
+    /// Whether it names a full commit.
+    pinned: bool,
+    line: String,
+}
+
+impl Pin {
+    /// The pin `content` holds, a line `added` or taken away in `file`; none for a line of another kind.
+    fn of(file: &str, added: bool, content: &str) -> Option<Pin> {
+        let at = content.find("uses:")?;
+        let indent = &content[..at];
+        if !indent
+            .trim_start_matches(' ')
+            .trim_start_matches("- ")
+            .trim()
+            .is_empty()
+        {
+            return None;
+        }
+        let used = content[at + "uses:".len()..]
+            .split(" #")
+            .next()
+            .unwrap_or_default()
+            .trim();
+        let (action, version) = used.split_once('@').unwrap_or((used, ""));
+        Some(Pin {
+            file: file.to_owned(),
+            added,
+            indent: indent.to_owned(),
+            action: action.to_owned(),
+            pinned: version.len() == 40 && version.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            line: format!("{}{content}", if added { '+' } else { '-' }),
+        })
+    }
+
+    /// The pins without a twin, each pair taken once.
+    fn unpaired(pins: Vec<Pin>) -> impl Iterator<Item = Pin> {
+        let (mut added, mut removed): (Vec<Pin>, Vec<Pin>) = pins.into_iter().partition(|pin| pin.added);
+        added.retain(|new| {
+            let twin = removed.iter().position(|old| {
+                new.pinned
+                    && !new.action.is_empty()
+                    && !new.action.contains(char::is_whitespace)
+                    && (&old.file, &old.indent, &old.action) == (&new.file, &new.indent, &new.action)
+            });
+            twin.map(|twin| removed.remove(twin)).is_none()
+        });
+        added.into_iter().chain(removed)
     }
 }

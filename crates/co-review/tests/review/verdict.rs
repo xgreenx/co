@@ -35,6 +35,9 @@ use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, Entry, NoCarry, NoReviews, Task, Tasks};
 
+use co_ledger::decisions::{Ends, Level, Reach};
+
+use crate::decided::Decided as _;
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
 use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
 
@@ -1172,7 +1175,7 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
 /// it asks for changes; its author never does.
 ///
 /// Break: let the push go without the auditor's approve, past a changes, by its author, or by a decision nobody
-/// recorded.
+/// recorded or one that names neither the commit nor the push.
 #[test]
 fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Outcome {
     let bench = Bench::seated(&[])?;
@@ -1205,6 +1208,27 @@ fn a_manager_pushes_a_commit_its_author_and_a_security_auditor_approved() -> Out
         .pushable(push, &AT_HEAD, Some("P-9999".parse()?))
         .refused();
     assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
+    let company = || Reach::of(Level::Company, Ends::Replaced);
+    let settles = format!("{text} may name a secret");
+    bench.folder.store().root().decide(
+        &bench.task,
+        &[
+            ("P-0007", "a style rule", Some(company()?)),
+            ("P-0008", &settles, Some(company()?)),
+        ],
+    )?;
+    let other = bench
+        .co("manager")
+        .pushable(push, &AT_HEAD, Some("P-0007".parse()?))
+        .refused();
+    assert!(
+        other.contains(&format!("it names neither {} nor {text}", *AT_HEAD)),
+        "{other}"
+    );
+    assert_eq!(
+        bench.co("manager").pushable(push, &AT_HEAD, Some("P-0008".parse()?))?,
+        "local_developer"
+    );
     Ok(())
 }
 

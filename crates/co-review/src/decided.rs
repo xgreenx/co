@@ -243,8 +243,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
     }
 
-    /// Refused unless the owner's decision `id` is recorded, holds now and reaches `push` of `task`: that task, its
-    /// repository, a project that has it, or the company. One for a single act counts where its words name `sha`.
+    /// Refused unless the owner's decision `id` is recorded, holds now, reaches `push` of `task` (that task, its
+    /// repository, a project that has it, or the company) and names `sha` or `push` in its words: a decision about
+    /// anything else never lets a push through.
     pub(crate) fn yes_to_push(
         &self,
         id: DecisionId,
@@ -258,13 +259,15 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let decision = ledger
             .recorded(id)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
-        let commit = sha.to_string();
+        let (commit, subject) = (sha.to_string(), push.to_string());
         let names = [&decision.words, &decision.settles]
             .iter()
-            .any(|text| text.contains(&commit));
+            .any(|text| text.contains(&commit) || text.contains(&subject));
+        if !names {
+            return Err(refused(format!("it names neither {sha} nor {push}")).into());
+        }
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
-            Hold::Holds => {}
-            Hold::Over(Over::Used) if names => {}
+            Hold::Holds | Hold::Over(Over::Used) => {}
             Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
             Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
         }
