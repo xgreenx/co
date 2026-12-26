@@ -8,7 +8,7 @@ use std::{io, slice, thread};
 
 use co_core::company::REPOSITORY;
 use co_core::daemon::Handler;
-use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, FileDiff, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
