@@ -1,0 +1,1 @@
+- **The guard of closed paths judges a command inside a line,** as in `x=$(find .)`, in each folder the line goes to, and a function's commands too. The folder the session stands in counts no more once a line begins with a `cd` and moves by whole paths alone, so `cd A; x=$(find .); cd B` is no search of that folder.

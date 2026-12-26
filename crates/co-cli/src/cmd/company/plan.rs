@@ -1,0 +1,163 @@
+//! `co plan`: a hand file of a task written whole, one row of its plan, or the steps of one.
+
+use std::convert::Infallible;
+use std::fs;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::str::FromStr;
+
+use clap::Args;
+use co_core::{Refusal, TaskId};
+use co_messages::queue::QueueCheck;
+use co_review::new_features::NewFeatures;
+use co_review::plan::{HandFile, Rewrite};
+use co_review::split::SplitAnswer;
+use co_store::steps::RowLists;
+
+use crate::about::About;
+use crate::cmd::msg::{BodyFile, Print};
+use crate::cmd::plan_row::{PlanPart, PlanRowArgs, PlanStepsArgs};
+use crate::{Checked, Command, Context};
+
+/// Write a task's plan.md, discovery.md, threat-model.md or spec.md whole (its manager or team lead), or its intake.md, the
+/// owner's words (its manager). `co plan row` writes one row of plan.md without the rest, and `co plan steps` the steps
+/// in which a row is built.
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
+pub struct PlanArgs {
+    /// The task.
+    #[arg(required = true)]
+    id: Option<TaskId>,
+    /// plan.md, discovery.md, threat-model.md, intake.md or spec.md, the features.
+    #[arg(required = true)]
+    file: Option<HandFile>,
+    /// The whole text; - reads standard input.
+    #[arg(long, required_unless_present = "features")]
+    body_file: Option<BodyFile>,
+    /// The text the body was built from: a copy of `.tasks/<id>/<file>` saved before the body was written.
+    #[arg(long, required_unless_present = "features")]
+    base_file: Option<BaseFile>,
+    /// With spec.md: a file of new features, each written with the row of the plan that builds it.
+    #[arg(long, conflicts_with_all = ["body_file", "base_file", "same"])]
+    features: Option<PathBuf>,
+    /// With spec.md: a feature whose sentence this text only words anew, so what was built of it still counts. Any
+    /// other changed sentence asks for something new.
+    #[arg(long, value_delimiter = ',')]
+    same: Vec<String>,
+    /// With a write that opens rows of the plan or splits them anew: why no other split delivers sooner in solid
+    /// quality. Without it the command prints what it counts in the plan and what to answer.
+    #[arg(long)]
+    split_file: Option<BodyFile>,
+    /// With plan.md: the steps in which its rows are built, each row's name on a line and below it its steps, each
+    /// behind `- `. `co plan steps` writes those of one row.
+    #[arg(long, conflicts_with = "features")]
+    steps_file: Option<BodyFile>,
+    /// What else to write.
+    #[command(subcommand)]
+    part: Option<PlanPart>,
+}
+
+impl Command for PlanArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        match &self.part {
+            Some(PlanPart::Row(PlanRowArgs { row, .. }) | PlanPart::Steps(PlanStepsArgs { row, .. })) => {
+                Some(About::default().rows([&row.row]).within(&row.task))
+            }
+            None => None,
+        }
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let PlanArgs {
+            id,
+            file,
+            body_file,
+            base_file,
+            features,
+            same,
+            split_file,
+            steps_file,
+            part,
+        } = self;
+        let place = &ctx.company;
+        let store = place.store(&checked)?;
+        let mut co = place.acting(store)?;
+        let out = &mut *ctx.out;
+        match part {
+            Some(PlanPart::Row(row)) => {
+                let (id, planned) = row.write(&mut co)?;
+                place.tell_planned(out, store, &id, &[planned])?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            Some(PlanPart::Steps(steps)) => {
+                out.print(steps.told(&mut co)?)?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => {}
+        }
+        let (Some(id), Some(file)) = (id, file) else {
+            return Err(Refusal::new("name the task and the file"));
+        };
+        let split = split_file.map(|file| file.read()).transpose()?;
+        let split = split.as_deref().map_or(SplitAnswer::Missing, SplitAnswer::Given);
+        let RowLists(steps) = steps_file
+            .as_ref()
+            .map(BodyFile::parsed)
+            .transpose()?
+            .unwrap_or_default();
+        let planned = match (features, body_file, base_file) {
+            (Some(features), _, _) if file == HandFile::Spec => {
+                co.plan_features(&id, &NewFeatures::read(&features)?, split)?
+            }
+            (None, Some(body_file), Some(base_file)) => {
+                let (text, base) = (body_file.read()?, base_file.read()?);
+                vec![co.plan(&Rewrite {
+                    task_id: &id,
+                    file,
+                    text: &text,
+                    base: Some(&base),
+                    same: &same,
+                    split,
+                    steps: &steps,
+                })?]
+            }
+            _ => {
+                return Err(Refusal::new(
+                    "`--features` goes with spec.md; any other text needs --body-file and --base-file.",
+                ));
+            }
+        };
+        place.tell_planned(out, store, &id, &planned)?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// The file `co plan --base-file` names: the text the body was built from, a copy of the task's file saved before the
+/// body was written.
+#[derive(Clone, Debug)]
+pub(crate) struct BaseFile(BodyFile);
+
+impl FromStr for BaseFile {
+    type Err = Infallible;
+
+    fn from_str(text: &str) -> Result<BaseFile, Infallible> {
+        BodyFile::from_str(text).map(BaseFile)
+    }
+}
+
+impl BaseFile {
+    /// The text it holds; standard input, which carries the body, is refused.
+    fn read(&self) -> Result<String, Refusal> {
+        match &self.0 {
+            BodyFile::Stdin => Err(Refusal::new(
+                "--base-file names a file, not standard input: save a copy of `.tasks/<task>/<file>` to one first.",
+            )),
+            BodyFile::Path(path) => fs::read_to_string(path)
+                .map_err(|e| Refusal::new(format!("cannot read --base-file {}: {e}.", path.display()))),
+        }
+    }
+}
