@@ -31,6 +31,13 @@ case "$1 $2" in
 esac
 """
 
+# The request of a number, and two that are none: one of a change, and one from a copy of the repository.
+OPEN = {"url": "https://github.com/acme/co/pull/7", "headRefName": "version-0.3.1", "isCrossRepository": False}
+OTHERS = [
+    {"url": "https://github.com/acme/co/pull/6", "headRefName": "a-change", "isCrossRepository": False},
+    {"url": "https://github.com/acme/co/pull/5", "headRefName": "version-9.9.9", "isCrossRepository": True},
+]
+
 
 class Numbers(unittest.TestCase):
     def setUp(self) -> None:
@@ -80,8 +87,8 @@ class Numbers(unittest.TestCase):
         self.answers("releases", [{"tagName": tag, "isPrerelease": pre, "isDraft": False} for tag, pre in states])
 
     def noted(self, note: str) -> str:
-        """A state of main with `note`, which served, and an open request that is no number's."""
-        self.answers("open", [{"url": "https://github.com/acme/co/pull/6", "headRefName": "a-change"}])
+        """A state of main with `note`, which served, and open requests that are no number's."""
+        self.answers("open", OTHERS)
         self.write(f"changes/{note}", "- Two.\n")
         commit = self.state()
         self.released((f"main-{commit[:8]}", False), ("0.3.0", False))
@@ -150,7 +157,7 @@ class Numbers(unittest.TestCase):
         self.assertEqual(self.git("branch", "--list", "version-*", at=self.origin), "")
         self.assertFalse(self.gh.with_name("gh.opened").exists())
 
-        self.answers("open", [{"url": "https://github.com/acme/co/pull/7", "headRefName": "version-0.3.1"}])
+        self.answers("open", [OPEN])
         self.assertEqual(self.looked(), ("", "https://github.com/acme/co/pull/7 is open\n"))
 
     def test_a_request_that_was_refused_is_opened_by_the_next_call(self) -> None:
@@ -180,8 +187,7 @@ class Numbers(unittest.TestCase):
         with self.subTest("an open request"):
             # The note makes the next number another one than the open request has.
             self.noted("a.do.md")
-            other = {"url": "https://github.com/acme/co/pull/6", "headRefName": "a-change"}
-            self.answers("open", [other, {"url": "https://github.com/acme/co/pull/7", "headRefName": "version-0.3.1"}])
+            self.answers("open", [*OTHERS, OPEN])
             self.assertIn("https://github.com/acme/co/pull/7 is open", self.not_due())
             self.answers("open", [])
         with self.subTest("a number on its way"):

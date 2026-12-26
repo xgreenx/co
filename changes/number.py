@@ -109,8 +109,9 @@ def served() -> str:
 def due() -> Number:
     """The number that is due."""
     # Of any number: the next one changes with the notes, and two requests would change the same lines.
-    for request in json.loads(ran("gh", "pr", "list", "--limit", "1000", "--json", "url,headRefName")):
-        if request["headRefName"].startswith(BRANCH):
+    asked = ("--limit", "1000", "--json", "url,headRefName,isCrossRepository")
+    for request in json.loads(ran("gh", "pr", "list", *asked)):
+        if request["headRefName"].startswith(BRANCH) and not request["isCrossRepository"]:
             raise NotDue(f"{request['url']} is open")
     ran("git", "fetch", "--quiet", "--tags", "--force", "origin", "main")
     main = ran("git", "rev-parse", "FETCH_HEAD").strip()
