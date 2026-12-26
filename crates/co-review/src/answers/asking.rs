@@ -30,7 +30,10 @@ use co_github::{
     FileDiff,
     GitHub,
 };
-use co_lints::Linted;
+use co_lints::{
+    Lint,
+    Linted,
+};
 use co_store::{
     called::called,
     store::{
@@ -438,17 +441,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         }
         let mut texts = HeadTexts::new(github, at);
         let head = self.head_now(&mut texts, &questions)?;
-        if let Some(head) = &head
+        // GitHub is asked for the files only where a lint that asks has not looked.
+        let unlooked = head
+            .as_ref()
+            .map_or_else(Vec::new, |head| questions.lints.unlooked(&head.lints));
+        if !unlooked.is_empty()
             && let Some(files) = texts.files(&questions)?
         {
             let files = files.iter().map(|file| file.filename.as_str());
-            let unlooked = questions.lints.unlooked(&head.lints, files);
-            if !unlooked.is_empty() {
+            if let Some(names) = Lint::over(&unlooked, files) {
                 return Ok(Some(format!(
-                    "these lints did not look at its newest version: {}: co pr link {} {}",
-                    unlooked.join(", "),
-                    at.task_id,
-                    at.pr
+                    "these lints did not look at its newest version: {names}: co pr link {} {}",
+                    at.task_id, at.pr
                 )));
             }
         }
@@ -783,12 +787,11 @@ impl Company<'_, Store> {
             return Ok(weighed);
         }
         let files = live.files.iter().map(String::as_str);
-        let unlooked = questions.lints.unlooked(&head.lints, files);
-        if !unlooked.is_empty() {
+        let unlooked = questions.lints.unlooked(&head.lints);
+        if let Some(names) = Lint::over(&unlooked, files) {
             weighed.refused = Some(Refusal::new(format!(
-                "approve refused: an approve waits for what these lints find, and they did not look at {sha}: {}. Record it \
-                 again in a minute, or have the author run `co pr link {} {pr}`.",
-                unlooked.join(", "),
+                "approve refused: an approve waits for what these lints find, and they did not look at {sha}: {names}. Record \
+                 it again in a minute, or have the author run `co pr link {} {pr}`.",
                 asked.task_id
             )));
             return Ok(weighed);

@@ -81,6 +81,16 @@ impl Lint {
         Lint::ALL.iter().find(|lint| lint.name == name)
     }
 
+    /// The names of those of `lints` that read one of `files`, joined.
+    pub fn over<'f>(
+        lints: &[&Lint],
+        files: impl Iterator<Item = &'f str> + Clone,
+    ) -> Option<String> {
+        let reads = |lint: &&&Lint| files.clone().any(|file| lint.reads(file));
+        let names: Vec<&str> = lints.iter().filter(reads).map(|lint| lint.name).collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
     /// Whether it reads the file at `path`.
     pub(crate) fn reads(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
@@ -199,19 +209,11 @@ impl LintRules {
         Lint::ALL.iter().any(|lint| does(self.of_lint(lint)))
     }
 
-    /// The lints that an approve waits for and that are not among those that `looked`, though one of `files` is theirs to
-    /// read.
-    pub fn unlooked<'f>(
-        &self,
-        looked: &BTreeSet<LintName>,
-        files: impl Iterator<Item = &'f str> + Clone,
-    ) -> Vec<&'static str> {
-        let waits = Lint::ALL.iter().filter(|lint| {
-            self.of_lint(lint) == LintMode::Ask
-                && !looked.contains(lint.name)
-                && files.clone().any(|file| lint.reads(file))
-        });
-        waits.map(|lint| lint.name).collect()
+    /// The lints that an approve waits for and that are not among those that `looked`.
+    pub fn unlooked(&self, looked: &BTreeSet<LintName>) -> Vec<&'static Lint> {
+        let asks = |lint: &&Lint| self.of_lint(lint) == LintMode::Ask;
+        let asking = Lint::ALL.iter().filter(asks);
+        asking.filter(|lint| !looked.contains(lint.name)).collect()
     }
 
     /// What the lint called `name` does; nothing where this version has none.
