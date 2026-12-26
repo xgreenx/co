@@ -88,13 +88,20 @@ fn company() -> Page {
     page
 }
 
-/// The rows of `wish` with their states, then those no plan has.
-fn rows(wish: &Wish) -> (Vec<(&str, Progress)>, Vec<&str>) {
-    let rows = wish.rows.iter().map(|row| (row.row.as_str(), row.state));
-    (
-        rows.collect(),
-        wish.lost.iter().map(|row| row.row.as_str()).collect(),
-    )
+/// What a wish names.
+trait ItsRows {
+    /// Its rows with their states, then those no plan has.
+    fn rows_and_lost(&self) -> (Vec<(&str, Progress)>, Vec<&str>);
+}
+
+impl ItsRows for Wish {
+    fn rows_and_lost(&self) -> (Vec<(&str, Progress)>, Vec<&str>) {
+        let rows = self.rows.iter().map(|row| (row.row.as_str(), row.state));
+        (
+            rows.collect(),
+            self.lost.iter().map(|row| row.row.as_str()).collect(),
+        )
+    }
 }
 
 /// Break: read the columns by their place, or take every wish for one kind.
@@ -139,7 +146,10 @@ fn a_wish_says_what_it_is_and_which_rows_make_it() {
             "The shop".into()
         )
     );
-    assert_eq!(rows(wish), (vec![("Shelf", Progress::Waiting)], vec![]));
+    assert_eq!(
+        wish.rows_and_lost(),
+        (vec![("Shelf", Progress::Waiting)], vec![])
+    );
     let link = PrLink {
         owner: "acme".into(),
         repo: "shop".into(),
@@ -194,7 +204,7 @@ fn rows_are_found_in_the_list_s_own_words() {
     let named = |row: &str| {
         let line = format!("1 | Something | today | {row} | planned");
         let wish = page.wishes(&[], &[&line]).wishes.remove(0);
-        let (rows, lost) = rows(&wish);
+        let (rows, lost) = wish.rows_and_lost();
         let rows: Vec<String> = rows.into_iter().map(|(row, _)| row.to_owned()).collect();
         let lost: Vec<String> = lost.into_iter().map(str::to_owned).collect();
         (rows.join(" "), lost.join(" "))
@@ -240,7 +250,12 @@ fn a_wish_that_names_a_listed_thing_is_missing() {
     let [seen] = &wishes[..] else {
         panic!("one wish: {wishes:?}")
     };
-    let ids: Vec<&str> = rows(seen).0.into_iter().map(|(row, _)| row).collect();
+    let ids: Vec<&str> = seen
+        .rows_and_lost()
+        .0
+        .into_iter()
+        .map(|(row, _)| row)
+        .collect();
     assert_eq!((seen.wish.as_str(), ids), ("Seen", vec!["Ink", "Quill"]));
 }
 
@@ -277,7 +292,7 @@ fn a_bare_number_is_a_pull_request_of_the_task_beside_it() {
 
     let shown = wishes
         .iter()
-        .map(|wish| (wish.wish.as_str(), rows(wish).0.len()));
+        .map(|wish| (wish.wish.as_str(), wish.rows_and_lost().0.len()));
     let shown: Vec<_> = shown.collect();
     assert_eq!(
         shown,

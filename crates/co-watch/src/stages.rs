@@ -173,15 +173,19 @@ impl Told {
     }
 }
 
-/// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
-pub(crate) fn requests<'t>(
-    task: &'t Task,
-    row: &str,
-) -> impl Iterator<Item = &'t PullRequestRef> {
-    task.prs_of(row).iter().filter(|pr| {
-        let settled = task.settled.get(*pr).map(|settled| settled.body.state);
-        settled != Some(PrState::Closed)
-    })
+/// What a task holds of one of its rows.
+pub(crate) trait OfRow {
+    /// The requests that are for `row` and neither closed nor linked elsewhere since.
+    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef>;
+}
+
+impl OfRow for Task {
+    fn requests_of<'t>(&'t self, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
+        self.prs_of(row).iter().filter(|pr| {
+            let settled = self.settled.get(*pr).map(|settled| settled.body.state);
+            settled != Some(PrState::Closed)
+        })
+    }
 }
 
 /// A member at work in a repository.
@@ -199,7 +203,7 @@ impl Author<'_> {
                 || take.repos.iter().any(|one| one == self.repo.as_str());
             take.name == self.name && there
         });
-        theirs && requests(task, row.id()).next().is_none()
+        theirs && task.requests_of(row.id()).next().is_none()
     }
 }
 
@@ -251,16 +255,23 @@ impl<'t> Resting<'t> {
     }
 }
 
-/// When something of `row` last changed: its take, a link, a verdict or the end of a request.
-fn moved(task: &Task, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
-    let taken = task.row_takes.get(row.id()).map(|take| take.at);
-    let of_requests = requests.iter().flat_map(|pr| {
-        let thread = task.thread(&(*pr).into());
-        let said = thread.last().map(|entry| entry.event.at);
-        let settled = task.settled.get(*pr).map(|settled| settled.at);
-        [said, settled, task.linked_at(pr)]
-    });
-    of_requests.flatten().chain(taken).max()
+/// When a row last moved.
+trait Moved {
+    /// When something of `row` last changed: its take, a link, a verdict or the end of a request.
+    fn moved(&self, row: &Row, requests: &[&PullRequestRef]) -> Option<At>;
+}
+
+impl Moved for Task {
+    fn moved(&self, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
+        let taken = self.row_takes.get(row.id()).map(|take| take.at);
+        let of_requests = requests.iter().flat_map(|pr| {
+            let thread = self.thread(&(*pr).into());
+            let said = thread.last().map(|entry| entry.event.at);
+            let settled = self.settled.get(*pr).map(|settled| settled.at);
+            [said, settled, self.linked_at(pr)]
+        });
+        of_requests.flatten().chain(taken).max()
+    }
 }
 
 /// An open row and its requests.
@@ -496,7 +507,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 Err(error) => told.fails(&error),
             }
             for row in waits.rows(&task.id).iter().filter(|row| row.unfinished()) {
-                let requests: Vec<&PullRequestRef> = requests(task, row.id()).collect();
+                let requests: Vec<&PullRequestRef> = task.requests_of(row.id()).collect();
                 let (done, going): (Vec<_>, Vec<_>) =
                     requests.iter().partition(|pr| task.merged(pr));
                 merged.extend(done.into_iter().cloned());
@@ -568,7 +579,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 &waits.state(&task.id, row),
                 &requests,
                 to_do,
-                moved(task, row, prs),
+                task.moved(row, prs),
             );
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;

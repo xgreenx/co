@@ -40,14 +40,16 @@ use super::{
 const STARTED: &str = "echo 'started 7 0123456789abcdef0123456789abcdef'";
 const PASSED: &str = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored'";
 
-/// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
-/// follows.
-fn hears(bench: &Bench, base: &str) -> String {
-    let sent = bench.folder().join("sent");
-    let sent = sent.display();
-    format!(
-        "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
-    )
+impl Bench {
+    /// What keeps the call's order in `sent`, tells a job of a public commit that the machine holds `base`, and keeps what
+    /// follows.
+    fn hears(&self, base: &str) -> String {
+        let sent = self.folder().join("sent");
+        let sent = sent.display();
+        format!(
+            "read -r order; echo \"$order\" > '{sent}'\ncase $order in *'\"send\":\"diff\"'*) echo 'base {base}'; esac\ncat >> '{sent}'"
+        )
+    }
 }
 
 /// The line and the exit code by which a job ends with `code`.
@@ -55,13 +57,20 @@ fn ends(code: i32) -> String {
     format!("echo 'ended 0123456789abcdef0123456789abcdef {code} 9'\nexit {code}")
 }
 
-/// Adds `what` to `queue`, sent by a call that is this shell script.
-fn sent(queue: &Queue, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
-    bench
-        .folder()
-        .join("call")
-        .script(&format!("#!/bin/sh\n{call}\n"))?;
-    Ok(queue.add_with(what, &[(THERE, bench.folder())]))
+/// A run whose call is a script.
+trait SentBy {
+    /// Adds `what`, sent by a call that is this shell script.
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64>;
+}
+
+impl SentBy for Queue {
+    fn sent_by(&self, bench: &Bench, what: What, call: &str) -> Outcome<u64> {
+        bench
+            .folder()
+            .join("call")
+            .script(&format!("#!/bin/sh\n{call}\n"))?;
+        Ok(self.add_with(what, &[(THERE, bench.folder())]))
+    }
 }
 
 /// Break: read the clone's folder at the turn.
@@ -71,12 +80,8 @@ fn the_files_go_as_they_were_when_the_run_was_added() -> Outcome {
     let what = bench.of(bench.edited("kept.txt", "as it was added\n")?)?;
     bench.edited("kept.txt", "of a later edit\n")?;
     let files = bench.folder().join("sent");
-    let call = format!(
-        "{}\n{STARTED}\n{PASSED}\n{}",
-        hears(&bench, "none"),
-        ends(0)
-    );
-    let id = sent(&queue, &bench, what, &call)?;
+    let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears("none"), ends(0));
+    let id = queue.sent_by(&bench, what, &call)?;
     assert_eq!(
         queue.ended(id),
         State::Ended(End::Passed),
@@ -101,10 +106,10 @@ fn a_red_job_is_a_failed_run_whatever_its_code() -> Outcome {
         let queue = Queue::new();
         let call = format!(
             "{}\n{STARTED}\n{PASSED}\n{}",
-            hears(&bench, "none"),
+            bench.hears("none"),
             ends(code)
         );
-        let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
         assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(code))));
     }
     Ok(())
@@ -114,7 +119,7 @@ fn a_red_job_is_a_failed_run_whatever_its_code() -> Outcome {
 #[test]
 fn a_run_that_a_closed_machine_did_not_take_goes_here() -> Outcome {
     let (queue, bench) = (Queue::new(), Bench::open()?);
-    let id = sent(&queue, &bench, bench.run(&TEST)?, "exit 255")?;
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, "exit 255")?;
     // No cargo workspace lies there.
     assert_eq!(queue.ended(id), State::Ended(End::Failed(Some(101))));
     assert_ne!(queue.runs.one(id)?.entry.what.lane, Lane::Away);
@@ -134,7 +139,7 @@ fn a_run_for_the_other_machine_alone_that_may_not_go_ends() -> Outcome {
         server: Some("an outsider's code".to_owned()),
         ..bench.run(&["cargo", "test", "$HOME"])?
     };
-    let id = sent(&queue, &bench, what, "exit 255")?;
+    let id = queue.sent_by(&bench, what, "exit 255")?;
     let State::Ended(End::Unstarted(_)) = queue.ended(id) else {
         return Err(queue.output(id).into());
     };
@@ -157,7 +162,7 @@ fn whoever_takes_a_run_out_ends_its_call() -> Outcome {
         "exec 3> '{}'\necho up >&3\necho 'base none'\n{STARTED}\nexec sleep 60",
         line.display()
     );
-    let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
     let mut line = fs::File::open(line)?;
     line.read_exact(&mut [0; 3])?;
     let out = Out {
@@ -192,8 +197,8 @@ fn a_public_commit_goes_as_its_difference_from_what_the_machine_holds() -> Outco
     bench.push("work")?;
     let ran = |what: What, base: &str| -> Outcome<Vec<u8>> {
         let queue = Queue::new();
-        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", hears(&bench, base), ends(0));
-        let id = sent(&queue, &bench, what, &call)?;
+        let call = format!("{}\n{STARTED}\n{PASSED}\n{}", bench.hears(base), ends(0));
+        let id = queue.sent_by(&bench, what, &call)?;
         assert_eq!(
             queue.ended(id),
             State::Ended(End::Passed),
@@ -273,11 +278,11 @@ fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outc
     let files = bench.folder().join("sent");
     let refuses = format!(
         "{}\n{STARTED}\ncase $order in *'\"send\":\"diff\"'*) echo \"{UNAPPLIED}\"; exit 1; esac\n{PASSED}\n{}",
-        hears(&bench, base.as_str()),
+        bench.hears(base.as_str()),
         ends(0)
     );
     let queue = Queue::new();
-    let id = sent(&queue, &bench, bench.run(&TEST)?, &refuses)?;
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &refuses)?;
     assert_eq!(
         queue.ended(id),
         State::Ended(End::Passed),
@@ -293,10 +298,10 @@ fn a_difference_that_the_machine_does_not_take_goes_again_as_all_files() -> Outc
     assert!(went[order + 1..].starts_with(b"pax_global_header"));
     let prints = format!(
         "{}\n{STARTED}\necho \"{UNAPPLIED}\"\n{PASSED}\n{}",
-        hears(&bench, base.as_str()),
+        bench.hears(base.as_str()),
         ends(101)
     );
-    let id = sent(&queue, &bench, bench.run(&TEST)?, &prints)?;
+    let id = queue.sent_by(&bench, bench.run(&TEST)?, &prints)?;
     assert_eq!(
         queue.ended(id),
         State::Ended(End::Failed(Some(101))),
@@ -342,10 +347,10 @@ fn a_program_that_the_clone_names_while_the_run_waits_starts_not() -> Outcome {
         let queue = Queue::new();
         let call = format!(
             "{named}{}\n{STARTED}\n{PASSED}\n{}",
-            hears(&bench, held),
+            bench.hears(held),
             ends(0)
         );
-        let id = sent(&queue, &bench, bench.run(&TEST)?, &call)?;
+        let id = queue.sent_by(&bench, bench.run(&TEST)?, &call)?;
         assert_eq!(
             queue.ended(id),
             State::Ended(End::Passed),

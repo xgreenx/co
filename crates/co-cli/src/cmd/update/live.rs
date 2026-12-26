@@ -358,7 +358,7 @@ impl Live<'_> {
         ])?;
         let mut closed = None;
         for one in &next.brings {
-            let branch = branch(&one.commit);
+            let branch = one.commit.page_branch();
             if !pushed
                 .lines()
                 .any(|line| line.ends_with(&format!("refs/heads/{branch}")))
@@ -566,9 +566,16 @@ fn more_than_page(file: &str) -> bool {
     file != WEB && (settings || holds(FOLDER) || holds(ACTS))
 }
 
-/// The branch of the request that names `page`.
-fn branch(page: &Sha) -> String {
-    format!("{BRANCH}{}", page.short_sha())
+/// A commit that the page is to be served at.
+trait PageBranch {
+    /// The branch of the request that names it.
+    fn page_branch(&self) -> String;
+}
+
+impl PageBranch for Sha {
+    fn page_branch(&self) -> String {
+        format!("{BRANCH}{}", self.short_sha())
+    }
 }
 
 /// The page's next step: from the commit that main names to the newest one whose checks passed.
@@ -582,7 +589,7 @@ struct Next {
 impl Next {
     /// The branch of the request, one for each commit: two runs at once meet there.
     fn branch(&self) -> String {
-        branch(&self.newest.rev)
+        self.newest.rev.page_branch()
     }
 
     fn title(&self) -> String {

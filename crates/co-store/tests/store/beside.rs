@@ -39,7 +39,9 @@ impl Beside {
     fn new() -> Beside {
         let live = TaskFolder::open();
         live.create("One", &session("local_x"));
-        append(live.store(), "the live store's own").expect("the live staff log");
+        live.store()
+            .append_line("the live store's own")
+            .expect("the live staff log");
         let copy = Suite::open().expect("a folder");
         fs::create_dir_all(copy.root().join("copy")).expect("the copy's folder");
         Beside { live, copy }
@@ -67,9 +69,16 @@ impl Beside {
     }
 }
 
-/// `store`'s staff log with [`LINE`] appended.
-fn append(store: &Store, why: &str) -> Result<(), StoreError> {
-    store.log(FOLDER, why, |_| Ok::<_, StoreError>(vec![LINE.to_owned()]))
+/// A store whose staff log is written.
+trait Appends {
+    /// Appends [`LINE`] to its staff log.
+    fn append_line(&self, why: &str) -> Result<(), StoreError>;
+}
+
+impl Appends for Store {
+    fn append_line(&self, why: &str) -> Result<(), StoreError> {
+        self.log(FOLDER, why, |_| Ok::<_, StoreError>(vec![LINE.to_owned()]))
+    }
 }
 
 /// Each file under `folder`, with its text, by path.
@@ -99,7 +108,9 @@ fn a_write_through_a_link_to_a_folder_of_the_company_store_is_refused() {
     .expect("a link to the live staff folder");
     let before = beside.live_staff();
 
-    let refused = append(&beside.store(), "through a linked folder")
+    let refused = beside
+        .store()
+        .append_line("through a linked folder")
         .expect_err("no write into the live store");
 
     assert!(matches!(refused, StoreError::IntoLive { .. }), "{refused}");
@@ -118,7 +129,9 @@ fn a_write_through_a_link_to_a_file_of_the_company_store_is_refused() {
             .expect("a link to a live staff file");
     }
 
-    let refused = append(&beside.store(), "through a linked file")
+    let refused = beside
+        .store()
+        .append_line("through a linked file")
         .expect_err("no write into the live store");
 
     assert!(matches!(refused, StoreError::IntoLive { .. }), "{refused}");
@@ -159,7 +172,10 @@ fn a_copy_writes_into_itself() {
     let beside = Beside::new();
     let before = beside.live_staff();
 
-    append(&beside.store(), "into the copy").expect("the copy's own staff log");
+    beside
+        .store()
+        .append_line("into the copy")
+        .expect("the copy's own staff log");
 
     assert_eq!(beside.live_staff(), before);
     let written = files(&beside.folder().join(FOLDER));

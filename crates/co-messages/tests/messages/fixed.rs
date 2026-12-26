@@ -54,10 +54,17 @@ impl Desk {
     }
 }
 
-/// What `shown` says the act does.
-fn says(shown: &Shown) -> &str {
-    let part = shown.facts.iter().find(|part| part.name == "What it does");
-    &part.expect("each says something").text
+/// What a button shows of its act.
+trait Says {
+    /// What it says the act does.
+    fn says(&self) -> &str;
+}
+
+impl Says for Shown {
+    fn says(&self) -> &str {
+        let part = self.facts.iter().find(|part| part.name == "What it does");
+        &part.expect("each says something").text
+    }
 }
 
 /// What it says of an act that no entry covers.
@@ -135,7 +142,7 @@ fn a_start_says_what_it_does() {
     for network in ["testnet", "mainnet"] {
         let shown = Desk::open(&[commit(HEAD)]).shown(&start(network));
         assert_eq!(
-            says(&shown),
+            shown.says(),
             "The network named above gets the image named above."
         );
         assert_eq!(shown.notes, Vec::<String>::new());
@@ -247,7 +254,7 @@ fn a_run_older_than_its_branch_says_so() {
         let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
         let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(says(&shown), "Testnet gets the image.");
+        assert_eq!(shown.says(), "Testnet gets the image.");
         shown.notes
     };
     assert_eq!(shown([commit(HEAD), shared(HEAD)]), Vec::<String>::new());
@@ -266,7 +273,7 @@ fn a_run_of_a_tag_named_as_a_branch_is_unknown() {
     for [last, compare] in [[commit(LATER), shared(LATER)], [no_branch, shared(HEAD)]] {
         let run = run_at("acme/deployment", "push", 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), last, compare]);
-        assert_eq!(says(&desk.shown(&approve_run("testnet"))), UNKNOWN);
+        assert_eq!(desk.shown(&approve_run("testnet")).says(), UNKNOWN);
     }
 }
 
@@ -277,7 +284,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
         let run = run_at("acme/deployment", event, 1, "waiting");
         let desk = Desk::open(&[run, waits_for("testnet", true), commit(HEAD)]);
         let shown = desk.shown(&approve_run("testnet"));
-        assert_eq!(says(&shown), "Testnet gets the image.", "{event}");
+        assert_eq!(shown.says(), "Testnet gets the image.", "{event}");
         assert_eq!(
             shown.notes,
             ["GitHub doesn't tell what the run was started with."],
@@ -285,7 +292,7 @@ fn a_run_started_by_hand_says_that_nobody_knows_its_inputs() {
         );
         let ended = run_at("acme/deployment", event, 1, "completed");
         let shown = Desk::open(&[ended, commit(HEAD)]).shown(&rerun());
-        assert_eq!(says(&shown), UNKNOWN, "{event}");
+        assert_eq!(shown.says(), UNKNOWN, "{event}");
     }
 }
 
@@ -298,9 +305,9 @@ fn a_run_from_a_fork_is_unknown() {
         Desk::open(&[run, waits_for("testnet", true), commit(HEAD)])
             .shown(&approve_run("testnet"))
     };
-    assert_eq!(says(&shown("acme/deployment")), "Testnet gets the image.");
+    assert_eq!(shown("acme/deployment").says(), "Testnet gets the image.");
     let fork = shown("passer-by/deployment");
-    assert_eq!(says(&fork), UNKNOWN);
+    assert_eq!(fork.says(), UNKNOWN);
     assert!(
         fork.facts
             .iter()
@@ -315,7 +322,7 @@ fn a_release_says_what_it_becomes() {
     let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
     let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
     assert!(shown.passkey);
-    let says = says(&shown);
+    let says = shown.says();
     assert!(
         says.starts_with(
             "This publishes v1.4.0 of acme/deployment as the latest release"

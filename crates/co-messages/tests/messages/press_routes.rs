@@ -572,7 +572,7 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
     office.screened.now(None);
     for (number, word) in [(2, typed), (3, line("me", "is the oven off?"))] {
         let asked = words.ask(word.clone(), &[]).expect("a sentence");
-        let became = office.takes(&pass, form(&asked, number, word));
+        let became = office.takes(&pass, asked.form(number, word));
         let Some(Became::Word(Worded::Said { id, sentence, .. })) = became else {
             panic!("not said: {became:?}")
         };
@@ -584,14 +584,21 @@ fn a_word_is_taken_and_its_sentence_shown_only_where_the_page_may() {
     }
 }
 
-/// `word` with the form `n` and the mark of its sentence, as the page sends it once the sentence was read.
-fn form(asked: &Asked, n: u8, word: Word) -> Sent {
-    Sent::Word(Form {
-        form: format!("{n:032x}").parse().expect("a form's number"),
-        word,
-        files: Vec::new(),
-        mark: asked.mark.clone(),
-    })
+/// What the page sends on an item.
+trait Answered {
+    /// `word` with the form `n` and the mark of its sentence, as the page sends it once the sentence was read.
+    fn form(&self, n: u8, word: Word) -> Sent;
+}
+
+impl Answered for Asked {
+    fn form(&self, n: u8, word: Word) -> Sent {
+        Sent::Word(Form {
+            form: format!("{n:032x}").parse().expect("a form's number"),
+            word,
+            files: Vec::new(),
+            mark: self.mark.clone(),
+        })
+    }
 }
 
 /// Breaks: take a word from the pass that looks, or answer it before its message is out.
@@ -609,10 +616,10 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
         panic!("no sentence")
     };
     assert_eq!(asked.sentence, "To me: is the oven off?");
-    assert_eq!(office.takes(&look, form(&asked, 1, word.clone())), None);
+    assert_eq!(office.takes(&look, asked.form(1, word.clone())), None);
     assert_eq!(office.post.mail.words.all().expect("the words"), []);
 
-    let said = office.takes(&press, form(&asked, 1, word.clone()));
+    let said = office.takes(&press, asked.form(1, word.clone()));
     let Some(Became::Word(Worded::Said { id, undoable, .. })) = &said else {
         panic!("not said: {said:?}")
     };
@@ -626,7 +633,7 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
         ["Safari"]
     );
     // The network dropped the answer, and the page sends the same form again.
-    assert_eq!(office.takes(&press, form(&asked, 1, word)), said);
+    assert_eq!(office.takes(&press, asked.form(1, word)), said);
     assert_eq!(office.post.messages(*id).len(), 2);
 }
 
@@ -664,7 +671,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
     let Some(Became::Word(Worded::Ask(asked))) = takes(&press, ask) else {
         panic!("no sentence")
     };
-    let said = takes(&press, form(&asked, 1, word));
+    let said = takes(&press, asked.form(1, word));
     let Some(Became::Word(Worded::Said { id, .. })) = said else {
         panic!("not said: {said:?}")
     };
@@ -773,7 +780,7 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     let words = &office.post.mail.words;
     let pressed = |number, word: Word| {
         let asked = words.ask(word.clone(), &[]).expect("a sentence");
-        office.takes(&press, form(&asked, number, word))
+        office.takes(&press, asked.form(number, word))
     };
     let log = office.post.tasks.root().join(STAFF).join(CURRENT);
     let held =
@@ -817,7 +824,7 @@ fn a_pause_stands_in_the_task_before_the_page_says_so() {
         .words
         .ask(pause(), &[])
         .expect("a sentence");
-    let said = office.takes(&press, form(&asked, 1, pause()));
+    let said = office.takes(&press, asked.form(1, pause()));
     let Some(Became::Word(Worded::Said {
         id, undoable: true, ..
     })) = said
@@ -867,7 +874,7 @@ fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
     let press = office.desk.inside("Safari").press;
     let undo = Word::Undo { word: first.id };
     let asked = words.ask(undo.clone(), &[]).expect("a sentence");
-    let became = office.takes(&press, form(&asked, 3, undo));
+    let became = office.takes(&press, asked.form(3, undo));
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("not refused: {became:?}")
     };

@@ -59,8 +59,16 @@ fn meeting(n: u32) -> MeetingId {
     format!("G-{}", 200_000 + n).parse().expect("a meeting id")
 }
 
-fn member(rng: &mut StdRng) -> String {
-    MEMBERS[rng.random_range(0..MEMBERS.len())].to_owned()
+/// A draw among the members.
+trait PicksMember {
+    /// One of [`MEMBERS`].
+    fn member(&mut self) -> String;
+}
+
+impl PicksMember for StdRng {
+    fn member(&mut self) -> String {
+        MEMBERS[self.random_range(0..MEMBERS.len())].to_owned()
+    }
 }
 
 /// A random log, as [`Log::of`] writes it.
@@ -98,7 +106,7 @@ impl Log {
                     } else {
                         rng.random_range(1..=last)
                     }),
-                    reader: member(&mut rng),
+                    reader: rng.member(),
                     at,
                 }));
                 continue;
@@ -110,7 +118,7 @@ impl Log {
                     id: meeting(called),
                     at,
                     topic: "Which base?".into(),
-                    caller: member(&mut rng),
+                    caller: rng.member(),
                     attendees: MEMBERS.iter().map(|m| m.to_string()).collect(),
                     task: None,
                 }));
@@ -129,7 +137,7 @@ impl Log {
                 };
                 records.push(Record::from(Parked {
                     id: id(rng.random_range(1..=last + 1)),
-                    by: member(&mut rng),
+                    by: rng.member(),
                     at,
                     until,
                     reason: "Waits on the base.".into(),
@@ -149,9 +157,9 @@ impl Log {
                 records.push(Record::Decided(Decided {
                     id: meeting(decided),
                     at,
-                    by: member(&mut rng),
+                    by: rng.member(),
                     decision: "Ship it.".into(),
-                    owner: member(&mut rng),
+                    owner: rng.member(),
                 }));
                 continue;
             }
@@ -160,7 +168,7 @@ impl Log {
             let sender = if rng.random_bool(0.1) {
                 WATCHER.to_owned()
             } else {
-                member(&mut rng)
+                rng.member()
             };
             let mut to: Vec<String> = MEMBERS
                 .iter()
@@ -168,7 +176,7 @@ impl Log {
                 .map(|m| m.to_string())
                 .collect();
             if to.is_empty() {
-                to.push(member(&mut rng));
+                to.push(rng.member());
             }
             records.push(Record::Sent(Sent {
                 id: id(last),

@@ -43,13 +43,20 @@ fn refused(text: &str, app: bool) -> NoDoer {
     }
 }
 
-/// Each doer of `acts` in `repo`: the four kinds of a member, then of a press, then comment and push.
-fn all(acts: &Acts, repo: &Repo) -> Vec<String> {
-    let members = KINDS.map(|kind| acts.of_member(kind, repo).to_string());
-    let press = KINDS.map(|kind| acts.of_press(kind, repo).to_string());
-    let logins = [acts.comment(repo), acts.push(repo)]
-        .map(|account| Doer::Account(account).to_string());
-    [&members[..], &press[..], &logins[..]].concat()
+/// Who does each act.
+trait Doers {
+    /// Each doer in `repo`: the four kinds of a member, then of a press, then comment and push.
+    fn doers(&self, repo: &Repo) -> Vec<String>;
+}
+
+impl Doers for Acts {
+    fn doers(&self, repo: &Repo) -> Vec<String> {
+        let members = KINDS.map(|kind| self.of_member(kind, repo).to_string());
+        let press = KINDS.map(|kind| self.of_press(kind, repo).to_string());
+        let logins = [self.comment(repo), self.push(repo)]
+            .map(|account| Doer::Account(account).to_string());
+        [&members[..], &press[..], &logins[..]].concat()
+    }
 }
 
 /// Break: let a member merge as the App where nobody says so, or a press go as it.
@@ -62,16 +69,16 @@ fn without_the_file_each_act_goes_as_it_always_did() {
     ];
     for folder in [folder.path().to_owned(), folder.path().join("none")] {
         assert_eq!(
-            all(&Acts::read(&folder, true).expect("no file"), &site),
+            Acts::read(&folder, true).expect("no file").doers(&site),
             with_app
         );
         assert_eq!(
-            all(&Acts::read(&folder, false).expect("no file"), &site),
+            Acts::read(&folder, false).expect("no file").doers(&site),
             ["owner"; 10]
         );
     }
     assert_eq!(
-        all(&read("", true).expect("an empty file"), &site),
+        read("", true).expect("an empty file").doers(&site),
         with_app
     );
     let merge_alone = read("[act]\nmerge = \"app\"\n", true).expect("one kind");
@@ -79,7 +86,7 @@ fn without_the_file_each_act_goes_as_it_always_did() {
         merge_alone.of_member(Kind::Merge, &site),
         &Doer::Account(Account::App)
     );
-    assert_eq!(all(&merge_alone, &site)[1..], with_app[1..]);
+    assert_eq!(merge_alone.doers(&site)[1..], with_app[1..]);
 }
 
 /// Break: take the list for a doer's table, or keep a name's case.
@@ -90,8 +97,8 @@ fn a_company_names_where_co_alone_merges() {
     let acts = read("[act]\nonly_co_merges = [\"Acme/Site\"]\n", true).expect("a list");
     assert_eq!(acts.only_co_merges(), [repo("acme/site")]);
     assert_eq!(
-        all(&acts, &repo("acme/site")),
-        all(&none, &repo("acme/site"))
+        acts.doers(&repo("acme/site")),
+        none.doers(&repo("acme/site"))
     );
     assert!(read("[act]\nonly_co_merges = [\"site\"]\n", true).is_err());
 }

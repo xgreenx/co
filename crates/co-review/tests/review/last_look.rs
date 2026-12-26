@@ -148,9 +148,23 @@ fn a_lead_ends_a_look_but_not_at_a_row_it_built() -> Outcome {
     Ok(())
 }
 
+/// Break: keep a row waiting for one that is merged until somebody saw that one live.
+#[test]
+fn a_row_that_waits_for_a_merged_one_begins_beside_its_look() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("dev-3").take(desk.id(), alone("B"))?;
+    let task = desk.store().load(&desk.task)?;
+    assert_eq!(
+        task.row_takes.get("B").map(|take| &*take.name),
+        Some("dev-3")
+    );
+    assert!(task.look_at("A").is_some());
+    Ok(())
+}
+
 /// Break: end the look and leave the row open, or leave out what was seen.
 #[test]
-fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
+fn a_row_that_works_is_over_with_what_was_seen() -> Outcome {
     let desk = desk("free (developer)")?;
     desk.co("rel-1").take_look(desk.id(), "A")?;
     let Settled::Closed(closed) =
@@ -159,8 +173,7 @@ fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
         return Err("the row is open".into());
     };
     assert_eq!(closed.results, [ONE]);
-    let others: Vec<&str> = closed.others.iter().map(|(_, row)| row.id()).collect();
-    assert_eq!(others, ["B"]);
+    assert!(closed.others.is_empty(), "B could begin before");
     let plan = desk.file("plan.md");
     assert!(
         plan.contains(
