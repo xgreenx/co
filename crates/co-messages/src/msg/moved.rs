@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use co_core::daemon::Route;
 use co_core::{At, PullRequestRef, WATCHER};
 use co_store::called::called;
 use co_store::roster::Directory;
@@ -12,6 +13,16 @@ use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::msg::begun::Begun;
 use crate::msg::notices::{NoticeError, WatcherSends};
+
+/// `msg.move`: an ask of the caller's that its reader has not begun goes to a free member of the same role, whose name it
+/// answers.
+pub struct MoveRoute;
+
+impl Route for MoveRoute {
+    const NAME: &'static str = "msg.move";
+    type Ask = MessageId;
+    type Answer = String;
+}
 
 /// Where a message's header says that its ask moved: from the member it names.
 pub(crate) struct MovedFrom<'a>(pub(crate) &'a str);
@@ -93,13 +104,20 @@ impl Move<'_> {
 }
 
 impl WatcherSends {
+    /// Who would get `moving` now; none where it stays.
+    pub fn next_for(&self, moving: &Move<'_>, begun: &Begun) -> Option<String> {
+        let at: At = self.clock.now().into();
+        let moved = self.room.read(|mailroom| moving.records(mailroom, begun, at));
+        moved.map(|(_, to)| to)
+    }
+
     /// Moves an ask to a free member, told to the member it leaves and to its asker in the same write, and answers who
     /// holds it now; none where it stays. The ask and who is free are looked at inside the write, so neither an answer
     /// nor a first call just before it leaves two readers, and two moves never pick one member. A look before keeps an
     /// ask that stays from the write.
     pub fn move_on(&self, moving: &Move<'_>, begun: &Begun) -> Result<Option<String>, NoticeError> {
         let at: At = self.clock.now().into();
-        if self.room.read(|mailroom| moving.records(mailroom, begun, at).is_none()) {
+        if self.next_for(moving, begun).is_none() {
             return Ok(None);
         }
         let staged = |mailroom: &Mailroom| {

@@ -10,12 +10,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use co_core::{DecisionId, MANAGER, Presence, PullRequestRef, Refusal, StaffRow, TEAM_LEAD, WATCHER, Work};
+use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::{MessageId, Seq};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
-use co_messages::msg::moved::Move;
+use co_messages::msg::moved::{Move, MoveRoute};
 use co_messages::msg::notices::{NoticeError, WatcherSends};
 use co_store::index::Index;
 use co_store::roster::Directory;
@@ -187,6 +188,22 @@ struct Staffed<'a> {
     directory: &'a Directory,
 }
 
+impl Staffed<'_> {
+    /// Who may take `over` in `reader`'s place: a free member of its role that may get it.
+    fn able(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
+        let ask = &over.ask;
+        let takes = |row: &&StaffRow| {
+            row.role == reader.role
+                && row.session != reader.session
+                && row.session != ask.sender
+                && review.is_none_or(|review| row.session != review.author && !review.judged.contains(&row.session))
+                && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
+                && sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
+        };
+        self.rows.iter().filter(takes).map(|row| row.session.as_str()).collect()
+    }
+}
+
 /// The two members of an ask.
 struct Between<'a> {
     /// Who holds it.
@@ -195,14 +212,99 @@ struct Between<'a> {
     asker: &'a StaffRow,
 }
 
-impl<A: Attendance> Unbegun<A> {
+/// An ask that its asker gives to another member of its reader's role.
+struct ByHand<'a> {
+    sends: &'a WatcherSends,
+    begun: &'a Begun,
+}
+
+impl ByHand<'_> {
+    /// The move of `over` from `reader`; none for an ask that went to several, moved before, or whose reader may be
+    /// writing the answer, and while nobody is free.
+    fn moving<'a>(
+        &self,
+        over: &Over,
+        reader: &'a StaffRow,
+        able: &'a [&'a str],
+        staff: &Staffed<'a>,
+    ) -> Option<Move<'a>> {
+        let stays = over.ask.to.len() != 1
+            || over.ask.moved_from.is_some()
+            || reader.role == MANAGER
+            || (over.read && reader.state == Presence::Working);
+        (!stays && !able.is_empty()).then_some(Move {
+            ask: over.ask.id,
+            pr: None,
+            from: &reader.session,
+            able,
+            directory: staff.directory,
+        })
+    }
+
+    /// Who would get `over` now.
+    fn to(&self, over: &Over, reader: &StaffRow, staff: &Staffed<'_>) -> Option<String> {
+        let able = staff.able(self.sends, over, None, reader);
+        self.sends
+            .next_for(&self.moving(over, reader, &able, staff)?, self.begun)
+    }
+}
+
+/// `msg.move`'s answer.
+pub struct MovesByHand<A> {
+    /// The room the asks stand in, the staff, and what no member takes.
+    pub sends: WatcherSends,
+    /// Which asks their members have begun.
+    pub begun: Arc<Begun>,
+    /// The members' names.
+    pub staff: Arc<KeptStaff>,
+    /// What each member does now.
+    pub attendance: A,
+}
+
+impl<A: Attendance + Sync> Answer<MoveRoute> for MovesByHand<A> {
+    /// Moves the caller's own ask in one write, so two members never answer it.
+    fn answer(&self, asking: &Asking, id: MessageId) -> Result<String, Refusal> {
+        let member = asking.member.as_str();
+        let holder = self.sends.room.read(|mailroom| {
+            let queues = mailroom.queues().into_iter();
+            let mut held = queues.flat_map(|(member, asks)| asks.into_iter().map(move |ask| (member.to_owned(), ask)));
+            held.find(|(_, ask)| ask.id == id && ask.sender == member)
+                .map(|(holder, _)| holder)
+        });
+        let holder = holder.ok_or_else(|| Refusal::new(format!("{id} is no open ask of yours")))?;
+        let held = (holder, id);
+        let begun = || Refusal::new(format!("{id} stays: its reader has begun it, or it waits for a merge"));
+        let over = Over::of(&self.sends, &self.begun, &held).ok_or_else(begun)?;
+        let (members, rows) = (self.staff.members()?, self.attendance.rows()?);
+        let staff = Staffed {
+            rows: &rows,
+            directory: &members.directory,
+        };
+        let nobody = || {
+            Refusal::new(format!(
+                "{id} stays: its reader works on it, it moved before, or nobody else is free"
+            ))
+        };
+        let reader = rows.iter().find(|row| row.session == held.0).ok_or_else(nobody)?;
+        let by_hand = ByHand {
+            sends: &self.sends,
+            begun: &self.begun,
+        };
+        let able = staff.able(&self.sends, &over, None, reader);
+        let moving = by_hand.moving(&over, reader, &able, &staff).ok_or_else(nobody)?;
+        let to = self.sends.move_on(&moving, &self.begun).map_err(Refusal::of)?;
+        to.map(|to| members.directory.label(&to).to_owned()).ok_or_else(nobody)
+    }
+}
+
+impl Over {
     /// The ask `held` names, while its member has neither begun nor answered it; none for a merge line, which waits on
     /// its merge.
-    fn over(&self, (member, id): &Held) -> Option<Over> {
-        if self.begun.holds(member, *id) {
+    fn of(sends: &WatcherSends, begun: &Begun, (member, id): &Held) -> Option<Over> {
+        if begun.holds(member, *id) {
             return None;
         }
-        self.sends.room.read(|mailroom| {
+        sends.room.read(|mailroom| {
             if mailroom.merge_line(*id).is_some() {
                 return None;
             }
@@ -214,7 +316,9 @@ impl<A: Attendance> Unbegun<A> {
             })
         })
     }
+}
 
+impl<A: Attendance> Unbegun<A> {
     /// Whether `over` moved to a free member in the reader's position: a first read or an ask to a role, asked of one
     /// member, which moved from none before, that no decision gives to its reader and its reader did not park. An ask to a
     /// role that its reader read stays while that one works: it may be writing the answer.
@@ -241,20 +345,7 @@ impl<A: Attendance> Unbegun<A> {
         if stays {
             return Ok(false);
         }
-        let takes = |row: &&StaffRow| {
-            row.role == reader.role
-                && row.session != reader.session
-                && row.session != ask.sender
-                && review.is_none_or(|review| row.session != review.author && !review.judged.contains(&row.session))
-                && !matches!(row.state, Presence::Working | Presence::Stuck | Presence::Off)
-                && self.sends.limits.over(&row.name, Work::Message(&ask.text)).is_none()
-        };
-        let able: Vec<&str> = staff
-            .rows
-            .iter()
-            .filter(takes)
-            .map(|row| row.session.as_str())
-            .collect();
+        let able = staff.able(&self.sends, over, review, reader);
         if able.is_empty() {
             return Ok(false);
         }
@@ -269,10 +360,28 @@ impl<A: Attendance> Unbegun<A> {
     }
 
     /// The word to a review's reader, and to the asker of any ask, that `over` waits unbegun.
-    fn tells(&self, over: &Over, review: Option<&Review>, Between { reader, asker }: &Between<'_>) -> Vec<Tell> {
+    fn tells(
+        &self,
+        over: &Over,
+        review: Option<&Review>,
+        Between { reader, asker }: &Between<'_>,
+        staff: &Staffed<'_>,
+    ) -> Vec<Tell> {
         let (first, doing, asked) = (&reader.name, Doing(reader.state), over.ask.id);
         let Some(Review { pr, .. }) = review else {
-            let text = format!("{first} has not answered {asked} after ten minutes and is {doing}.");
+            let next = ByHand {
+                sends: &self.sends,
+                begun: &self.begun,
+            };
+            let next = next.to(over, reader, staff);
+            let way = next.map(|to| {
+                let name = staff.directory.label(&to);
+                format!(" {name} is free: `co msg move {asked}` gives it to them, where not {first} alone can answer.")
+            });
+            let text = format!(
+                "{first} has not answered {asked} after ten minutes and is {doing}.{}",
+                way.unwrap_or_default()
+            );
             return vec![Tell::notice(&asker.session, text, Wake::Ride)];
         };
         let load = self.sends.room.read(|mailroom| mailroom.inbox(&asker.session).load());
@@ -322,7 +431,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
         told.0.retain(|ask| open.contains(ask));
         let over = self.clocks.over(now).into_iter();
         let waiting: Vec<(Held, Over)> = over
-            .filter_map(|held| self.over(&held).map(|over| (held, over)))
+            .filter_map(|held| Over::of(&self.sends, &self.begun, &held).map(|over| (held, over)))
             .collect();
         if waiting.is_empty() {
             return Ok(Vec::new());
@@ -376,7 +485,7 @@ impl<A: Attendance> Duty for Unbegun<A> {
                 continue;
             }
             if told.0.insert(held) {
-                tells.extend(self.tells(&over, review.as_ref(), &between));
+                tells.extend(self.tells(&over, review.as_ref(), &between, &staff));
             }
         }
         Ok(tells)
