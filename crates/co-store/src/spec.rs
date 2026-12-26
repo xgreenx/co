@@ -367,16 +367,11 @@ impl Building {
             return Ok(Vec::new());
         }
         let building = Building::of(&BTreeSet::from([task]), tasks()?.borrow(), plan)?;
-        Ok(building
-            .missing(task, spec)
-            .map(|feature| feature.name.clone())
-            .collect())
-    }
-
-    /// Those of `spec`, the features of `task`, that nobody builds.
-    pub fn missing<'f>(&self, task: &str, spec: &'f Spec) -> impl Iterator<Item = &'f Feature> {
-        let features = spec.features().iter();
-        features.filter(move |feature| self.state(task, feature) == FeatureState::Missing)
+        let missing = spec
+            .features()
+            .iter()
+            .filter(|feature| building.state(task, feature) == FeatureState::Missing);
+        Ok(missing.map(|feature| feature.name.clone()).collect())
     }
 
     /// The open rows that name the feature `name` of `task`.
