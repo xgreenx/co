@@ -168,10 +168,7 @@ fn who_has_a_part_in_the_change_or_another_role_lifts_nothing() -> Outcome {
         .append(&bench.task, &member("developer"), row.into(), None)?;
     let refused = bench.refused("dev-8", &lifting)?;
     assert!(refused.contains("you have a part in the change"), "{refused}");
-    fs::write(
-        bench.build.path().join("limits.toml"),
-        "[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"a word\"\n",
-    )?;
+    bench.limits("[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"a word\"\n")?;
     let refused = bench.refused("dev-9", &lifting)?;
     assert!(refused.contains("it is given beside the seats"), "{refused}");
     assert_eq!(bench.stands("peer")?, Some(Decision::Changes));
