@@ -298,7 +298,8 @@ impl LockedPath {
     }
 
     /// The names after its last `**` where they hold wherever they stand, since a folder above them may be moved from
-    /// where the `**` begins. Not with a `*` in one: `*.pem` is also what each program trusts other machines by.
+    /// where the `**` begins. Not with a `*` in one: `*.pem` is also what each program trusts other machines by. Such a one
+    /// holds below its start alone, so no folder there is moved or removed, an empty one or a build's neither.
     fn anywhere(&self) -> Option<Vec<&str>> {
         let (_, names) = self.0.rsplit_once("/**/")?;
         (!names.contains('*')).then(|| names.split('/').collect())

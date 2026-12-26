@@ -457,6 +457,7 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         fs::create_dir_all(file.parent().ok_or("no folder")?)?;
         fs::write(file, "made up")?;
     }
+    fs::create_dir(home.folder.join("team/empty"))?;
     let packed = Command::new("tar")
         .args(["-cf", "pack.tar", "a"])
         .current_dir(home.folder.join("work"))
@@ -490,6 +491,7 @@ fn a_name_at_any_depth_is_closed_at_once_and_wherever_it_is_moved() -> Outcome {
         format!("mv work/a/b '{far}/b' && cat '{far}/b/secret'"),
         format!("mv '{far}/b' '{far}/c' && cat '{far}/c/secret'"),
         format!("mv team/a/b '{far}/k' && cat '{far}/k/k.seal'"),
+        "rm -r team/empty".to_owned(),
         format!("mv team '{far}/team' && cat '{far}/team/a/b/k.seal'"),
     ] {
         let (went, said) = home.runs("member", &line)?;
