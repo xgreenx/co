@@ -114,26 +114,35 @@ impl Hours {
         self.folder.join(format!("{}.json", began.as_second()))
     }
 
-    /// Every hour, the oldest first.
-    pub fn all(&self) -> Result<Vec<Hour>, StateError> {
+    /// When each hour began, the oldest first, as the files' names tell.
+    fn begun(&self) -> Result<Vec<Timestamp>, StateError> {
         let unread = |error| StateError::Read {
             path: self.folder.clone(),
             error,
         };
-        let mut hours = Vec::new();
+        let mut begun = Vec::new();
         for entry in fs::read_dir(&self.folder)
             .if_there()
             .map_err(unread)?
             .into_iter()
             .flatten()
         {
-            let path = entry.map_err(unread)?.path();
-            if path.extension().is_some_and(|extension| extension == "json") {
-                hours.push(StateFile::<Hour>::open(path)?.state().clone());
-            }
+            let name = entry.map_err(unread)?.file_name();
+            let second = name.to_str().and_then(|name| name.strip_suffix(".json")?.parse().ok());
+            begun.extend(second.and_then(|second| Timestamp::from_second(second).ok()));
         }
-        hours.sort_by_key(|hour| hour.began);
-        Ok(hours)
+        begun.sort_unstable();
+        Ok(begun)
+    }
+
+    fn hour(&self, began: Timestamp) -> Result<StateFile<Hour>, StateError> {
+        StateFile::open(self.path(began))
+    }
+
+    /// Every hour, the oldest first.
+    pub fn all(&self) -> Result<Vec<Hour>, StateError> {
+        let hours = self.begun()?.into_iter();
+        hours.map(|began| Ok(self.hour(began)?.state().clone())).collect()
     }
 }
 
@@ -207,20 +216,23 @@ impl Costs {
         }
     }
 
-    /// The hour that goes on, or a new one from `until`; what is older than [`KEPT`] goes.
+    /// The hour that goes on, or a new one from `until`; of the earlier ones what is older than [`KEPT`] goes.
     fn open(&self) -> Result<StateFile<Hour>, CostsError> {
         fs::create_dir_all(&self.hours.folder)?;
-        let hours = self.hours.all()?;
-        for old in &hours {
-            if Duration::try_from(self.until.duration_since(old.began)).is_ok_and(|age| age > KEPT) {
-                fs::remove_file(self.hours.path(old.began)).if_there()?;
+        let mut begun = self.hours.begun()?;
+        let newest = begun.pop();
+        for old in begun {
+            if Duration::try_from(self.until.duration_since(old)).is_ok_and(|age| age > KEPT) {
+                fs::remove_file(self.hours.path(old)).if_there()?;
             }
         }
-        let open = hours
-            .last()
-            .filter(|hour| hour.version == self.serving.version && !hour.is_full());
-        let began = open.map_or(self.until, |hour| hour.began);
-        Ok(StateFile::open(self.hours.path(began))?)
+        if let Some(newest) = newest {
+            let file = self.hours.hour(newest)?;
+            if file.state().version == self.serving.version && !file.state().is_full() {
+                return Ok(file);
+            }
+        }
+        Ok(self.hours.hour(self.until)?)
     }
 
     /// Writes down what was counted until `now`; whether that hour is full.
