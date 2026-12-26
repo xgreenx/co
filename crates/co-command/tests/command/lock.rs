@@ -234,6 +234,35 @@ fn an_open_folder_keeps_a_place_inside_it_closed() -> Outcome {
     Ok(())
 }
 
+/// What copies the folder `from` whole to `to` in one call, and fails where it is refused.
+#[cfg(target_os = "macos")]
+const COPY: &str = "/usr/bin/python3 -c 'import ctypes, sys; sys.exit(ctypes.CDLL(None).clonefile(sys.argv[1].encode(), \
+                    sys.argv[2].encode(), 0) != 0)'";
+
+/// Under either lock a folder above a place, and the place itself, is copied whole nowhere, and another folder is. Break:
+/// leave the places and the folders above them out of either profile's copies, and its session reads the word in the
+/// copy.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_folder_above_a_place_stays_one() -> Outcome {
+    let home = Home::open()?;
+    for session in ["member", "lead"] {
+        for (from, read) in [("keys", "shut/word"), ("keys/shut", "word")] {
+            let to = format!("{session}-{}", from.replace('/', "-"));
+            let line = format!("{COPY} {from} {to}; cat {to}/{read}");
+            let (_, said) = home.runs(session, &line)?;
+            assert!(!said.contains("made up"), "{session}: {line}: {said}");
+        }
+        let line = format!("{COPY} work {session}-work && cat {session}-work/word");
+        assert_eq!(
+            home.runs(session, &line)?,
+            (true, "made up".to_owned()),
+            "{session}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: let the reading profile read its sign, and a reader's line in a reader's is wrapped again and refused; let it
 /// close the whole lock's sign, and a member's line in a reader's runs under the reading lock alone.
 #[test]
