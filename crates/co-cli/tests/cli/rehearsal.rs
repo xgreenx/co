@@ -5,19 +5,34 @@ use std::env;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{self, Command};
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_cli::cmd::daemon::Daemon;
 use co_cli::unwound::Unwound;
-use co_core::daemon::Restart;
-use co_core::{Build, Home};
+use co_command::ghapp::Scope;
+use co_command::ghapp::handed::{Handed, TokenRoute, Wanted};
+use co_core::daemon::{Caller, Handler as _, Reply, Restart, Route as _};
+use co_core::{Build, Home, Refusal};
 use co_fixtures::store::GitStore;
 use co_github::GitHub as _;
+use co_messages::answer::{Asking, Identify};
+use co_sys::Process;
+use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 use crate::context::copy;
 use crate::ran::short_home;
+
+/// Names no member.
+struct Nobody;
+
+impl Identify for Nobody {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Err(Refusal::new("no session"))
+    }
+}
 
 /// Names the settings folder, the home and the copy of a daemon child.
 const BUILD: &str = "CO_REHEARSAL_TEST_BUILD";
@@ -111,6 +126,29 @@ fn a_rehearsal_needs_a_copy_of_its_own_and_a_home_without_the_company() {
     fs::write(&git, format!("gitdir: {}\n", moved.display())).expect("a work tree's file");
     let tree = refused(copy, home).expect("a work tree of another repository");
     assert!(tree.contains("has no repository of its own"), "{tree}");
+}
+
+/// The daemon's no stands, so no caller mints with the key itself. Break: mint as the company's daemon does.
+#[test]
+fn a_rehearsal_hands_out_no_token() {
+    let lab = Lab::open();
+    let daemon = lab.rehearsing(lab.copy.root(), lab.home.path()).expect("a rehearsal");
+    let tokens = daemon.tokens(Arc::new(Nobody));
+    let pid = process::id().cast_signed();
+    let caller = Caller {
+        pid,
+        pid_version: Process(pid).version().unwrap_or(0),
+    };
+    let wanted = Wanted::Repo {
+        repo: "ada/company".to_owned(),
+        scope: Scope::Talk,
+    };
+    let ask = to_raw_value(&wanted).expect("an ask");
+    let Reply::Answer(answer) = tokens.handle(&caller, TokenRoute::NAME, &ask) else {
+        panic!("a refusal, after which the caller would mint");
+    };
+    let handed: Handed = serde_json::from_str(answer.get()).expect("an answer");
+    assert_eq!(handed, Handed::None("a rehearsal has no App".to_owned()));
 }
 
 /// Breaks: read GitHub as the company's daemon does; fetch from there.

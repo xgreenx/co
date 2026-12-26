@@ -185,6 +185,28 @@ fn a_lead_says_whether_a_task_is_still_needed() {
     assert_eq!(said.collect::<Vec<_>>(), [None, Some("the row Menu asks for it")]);
 }
 
+/// Breaks: let any member name a task; take a blank title, one of two lines or one for a closed task; or leave the title that
+/// it was opened with.
+#[test]
+fn a_lead_gives_a_task_another_title() {
+    let case = Case::new();
+    let names = |key: &str, title: &str| case.co(key, &["task", "title", &case.staffed], &[title]);
+    let other = names("developer", "Buy seeds");
+    assert_eq!((other.code, other.out.as_str()), (Some(1), ""), "{}", other.err);
+    for title in [" ", "Buy\nseeds"] {
+        let refused = names("team-lead", title);
+        assert!(
+            refused.code == Some(1) && refused.err.contains("one line of words"),
+            "{}",
+            refused.err
+        );
+    }
+    let named = names("team-lead", "Buy seeds");
+    assert_eq!(named.out, format!("{}: Buy seeds\n", case.staffed), "{}", named.err);
+    let title = || case.folder.store().load(&case.staffed).expect("the task").title;
+    assert_eq!(title(), "Buy seeds");
+}
+
 /// A task with no repo is refused before co runs. Break: drop `required` from `--repo`, and the run reaches the pin
 /// check.
 #[test]

@@ -949,11 +949,18 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
     assert_eq!(states(), ["done", "done", "open"]);
 }
 
-/// Break: tell the member that took the row nothing, so it works on.
+/// Breaks: tell the member that took the row nothing, so it works on; or leave out a row that waits for it.
 #[test]
 fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
     let desk = Desk::open();
-    desk.plans(&["Menu. draw | dry-developer (took; was free (developer)) | open"]);
+    let rows = "| Menu. draw | dry-developer (took; was free (developer)) |  | open |\n| Till. count | free (developer) | Menu | open |\n\
+                | Lamp. hang | free (developer) | any | open |\n";
+    let plan = desk.tasks.root().join(desk.task.to_string()).join("plan.md");
+    fs::write(
+        plan,
+        format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}"),
+    )
+    .expect("a plan");
     let taken = Taken {
         role: "developer".into(),
         member: "local_developer".into(),
@@ -970,6 +977,7 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
     desk.apply(&said).expect("the cancel");
     let (text, to) = desk.tell(&said).expect("a notice");
     assert!(text.contains("cancelled row Menu of T-0001 (W-0001)"), "{text}");
+    assert!(text.ends_with("names it no more: T-0001/Till."), "{text}");
     assert_eq!(to, ["local_developer", "local_team-lead"]);
     assert_eq!(desk.tell(&said), None);
 }

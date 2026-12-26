@@ -72,12 +72,11 @@ impl Sending {
         let pr = &line.pr;
         let at: At = self.clock.now().into();
         let staged = |mailroom: &Mailroom| {
-            let stands = mailroom.last_merge_lines(pr).any(|last| last.id == line.id);
             let (past, listed): (Vec<&Awaited>, Vec<&Awaited>) = mailroom
                 .items_on(pr)
                 .partition(|item| mailroom.is_past(item, pr, act.head()));
             let offered = !listed.is_empty() || mailroom.was_offered(pr, act.head());
-            if !stands || offered || !mailroom.pr_holds(pr).is_empty() {
+            if !mailroom.line_stands(line) || offered || !mailroom.pr_holds(pr).is_empty() {
                 return Ok::<_, Refusal>((Vec::new(), None));
             }
             let places: Vec<String> = past.iter().map(|item| format!("item {}", item.n)).collect();

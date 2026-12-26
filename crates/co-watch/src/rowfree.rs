@@ -328,7 +328,7 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         let steps = all.iter().flat_map(|task| &task.events);
         let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
         let still = Still::between(steps, now);
-        let Roster { hold, ended_holds, .. } = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.text(id, TaskFile::Plan), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
@@ -338,8 +338,8 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         });
         Ok(Look {
             still,
-            hold,
-            ended_holds,
+            hold: roster.hold.clone(),
+            ended_holds: roster.ended_holds.clone(),
             members: self.members(&takers.collect(), &staff, told, now)?,
             staff,
             waits,
@@ -593,7 +593,7 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
         }
         // From the log, so a pass that ended between a row's write and its notices tells of it the next time.
         let after = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         for task in after.iter().filter(|task| task.open()) {
             let from = heard.get(&task.id).copied().unwrap_or_default();
             for left in task.given_back().skip(from) {

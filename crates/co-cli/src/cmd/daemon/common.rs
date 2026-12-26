@@ -107,12 +107,13 @@ impl<'d> Common<'d> {
         docker: Option<&DockerKeep>,
     ) -> Result<Common<'d>, Refusal> {
         let screens = daemon.screens(Arc::clone(&staff), Arc::clone(&room));
-        let tally = Tally::new(Places::of(
+        let places = Places::of(
             &daemon.home,
             &daemon.main,
             daemon.folder(),
             &daemon.home.state_dir(&daemon.id),
-        ));
+        );
+        let tally = Tally::new(places, Arc::clone(daemon.store.reading()) as Arc<_>);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (runs, runs_heard) = RunNews::of(&daemon.parts.deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();

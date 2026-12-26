@@ -4,7 +4,6 @@ use co_sys::Bytes;
 use serde::Deserialize;
 
 use crate::cmd::hook::triggers::event::Event;
-use crate::cmd::hook::triggers::exit::Checked;
 use crate::cmd::hook::triggers::number::BareNumber;
 use crate::cmd::hook::triggers::pattern::Pattern;
 use crate::cmd::hook::triggers::sleep::Length;
@@ -17,14 +16,9 @@ pub enum Trigger {
     Rust,
     /// A pattern found in a tool call's name, or in a path, pattern, skill, search or command line the call names.
     Call(Pattern),
-    /// A pattern found in a command a Bash line runs: the program without its folder, then its arguments, with one
-    /// blank between them and without their quotes. A heredoc's text is no command.
-    Command(Pattern),
-    /// A pattern found in the path of a file the call wrote, with a tool or in a Bash line, by the same test as a note's
-    /// event.
+    /// A pattern found in the path of the file a tool wrote.
     Wrote(Pattern),
-    /// A pattern found in the text of a program the call writes, or hands to an interpreter in a heredoc or an argument.
-    /// A program that stands in a file already is not read.
+    /// A pattern found in what a tool writes to a program's file, or in a command line.
     Program(Pattern),
     /// A pattern found in a tool's output, a failed call's too.
     Output(Pattern),
@@ -41,8 +35,6 @@ pub enum Trigger {
     DiskUnder(u64),
     /// An output too long for the conversation, which went to a file.
     LongOutput,
-    /// A line that goes on with `&&` after a pipe took the exit code of one of these commands.
-    HiddenExit(Vec<Checked>),
     /// A reply to a person that names a pull request without its link.
     BareNumber,
     /// The Mac's battery, without power, down to one of these percents. A replay does not know it, so it never fires
@@ -65,14 +57,11 @@ impl Trigger {
     pub(crate) fn fires_on(&self, event: &Event) -> bool {
         match (self, event) {
             (Trigger::Rust, Event::Call { call, .. }) => call.tool.touches_rust(),
-            (Trigger::Call(pattern), Event::Call { call, .. }) => call.names().any(|name| pattern.is_in(&name)),
-            (Trigger::Command(pattern), Event::Call { call, .. }) => {
-                call.ran().iter().any(|ran| pattern.is_in(&ran.to_string()))
+            (Trigger::Call(pattern), Event::Call { call, .. }) => call.names().any(|name| pattern.is_in(name)),
+            (Trigger::Wrote(pattern), Event::Call { call, .. }) => {
+                call.wrote().is_some_and(|path| pattern.is_in(&path))
             }
-            (Trigger::Wrote(pattern), Event::Call { call, .. }) => call.wrote().iter().any(|path| pattern.is_in(path)),
-            (Trigger::Program(pattern), Event::Call { call, .. }) => {
-                call.tool.programs().iter().any(|text| pattern.is_in(text))
-            }
+            (Trigger::Program(pattern), Event::Call { call, .. }) => call.programs().any(|text| pattern.is_in(text)),
             (Trigger::Output(pattern), Event::Call { call, .. }) => pattern.is_in(call.output()),
             (Trigger::Message(pattern), Event::Message { text, .. })
             | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => pattern.is_in(text),
@@ -82,7 +71,6 @@ impl Trigger {
                 call.minds_the_disk() && call.free().is_some_and(|free| free < gb.saturating_mul(Bytes::GB))
             }
             (Trigger::LongOutput, Event::Call { call, .. }) => call.went_to_a_file(),
-            (Trigger::HiddenExit(checked), Event::Call { call, .. }) => call.hides_the_exit_of(checked),
             (Trigger::BareNumber, Event::Reply { text, .. }) => BareNumber::of(text).is_some(),
             _ => false,
         }

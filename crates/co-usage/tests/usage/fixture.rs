@@ -4,6 +4,7 @@
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Pid, Presence, SessionRecord, SessionRecords, StaffRow};
 use co_store::board::{Listed, ListedStep, Member, Pr};
@@ -12,7 +13,7 @@ use co_usage::document::TaskSpend;
 use co_usage::lines::Reader;
 use co_usage::log::Log as Read;
 use co_usage::refs::Words;
-use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
+use co_usage::{Ask, Document, JobSpend, Jobs, Places, Reviewed, Tally, Tokens, Verdicts};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 use serde::Serialize;
@@ -397,12 +398,27 @@ impl Log {
 /// The folders a tally reads, under one temporary root.
 pub(crate) struct Company {
     root: TempDir,
+    /// The verdicts its members gave.
+    given: Arc<Given>,
+}
+
+/// Verdicts as the store tells them.
+#[derive(Default)]
+pub(crate) struct Given(Mutex<Vec<Reviewed>>);
+
+impl Verdicts for Given {
+    fn given(&self) -> Vec<Reviewed> {
+        self.0.lock().unwrap_or_else(|e| panic!("{e}")).clone()
+    }
 }
 
 impl Company {
     pub(crate) fn new() -> Company {
         let root = TempDir::new().unwrap_or_else(|e| panic!("{e}"));
-        let company = Company { root };
+        let company = Company {
+            root,
+            given: Arc::default(),
+        };
         fs::create_dir_all(company.places().sessions.0).unwrap_or_else(|e| panic!("{e}"));
         company
     }
@@ -425,6 +441,20 @@ impl Company {
         }
     }
 
+    /// Has `session` give a verdict on `task` at `hh:mm`.
+    pub(crate) fn verdict(&self, session: &str, task: &str, at: &str) {
+        self.given.0.lock().unwrap_or_else(|e| panic!("{e}")).push(Reviewed {
+            task: task.to_owned(),
+            session: session.to_owned(),
+            at: on_the_first(at).parse().unwrap_or_else(|e| panic!("{e}")),
+        });
+    }
+
+    /// Those given so far.
+    pub(crate) fn verdicts(&self) -> Arc<dyn Verdicts> {
+        Arc::clone(&self.given) as Arc<_>
+    }
+
     /// Writes the build's roles file, `text`.
     pub(crate) fn roles(&self, text: &str) {
         let build = self.places().build;
@@ -434,7 +464,7 @@ impl Company {
 
     /// A tally reading whole logs, from what earlier tallies kept.
     pub(crate) fn tally(&self) -> Tally {
-        Tally::new(self.places())
+        Tally::new(self.places(), self.verdicts())
     }
 
     /// A new tally's answer to `ask` now, once its first pass ended: as a restarted daemon answers.

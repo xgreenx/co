@@ -9,7 +9,7 @@ use co_core::MANAGER;
 use co_ledger::reminders::Look;
 use co_ledger::{LogError, Reminder, Reminders};
 use co_messages::messages::record::Wake;
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::ReadStore;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
@@ -71,7 +71,7 @@ impl DueReminders {
         if due.is_empty() {
             return Ok(Vec::new());
         }
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let tells = due.into_iter().map(|(Reminder { id, text, .. }, Look { row, by, role })| {
             let address = match roster.member(by) {
                 Some(_) => by,
