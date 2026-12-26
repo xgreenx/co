@@ -634,11 +634,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         on_behalf: Option<&str>,
     ) -> Result<Option<Refusal>, CompanyError> {
         let task = self.store.as_ref().load(task_id)?;
-<<<<<<< HEAD
-        let staff = self.staff()?;
-=======
         let staff = self.store.as_ref().roster()?;
->>>>>>> origin/free-reviews
         let writer = self.member_of(&task, &staff).unwrap_or(&self.session.id);
         if on_behalf.is_none() && task.self_reviewer(pr) == Some(writer) {
             return Ok(None);

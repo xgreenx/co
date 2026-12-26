@@ -12,6 +12,7 @@ use co_core::{Env, PullRequestRef, Refusal};
 use co_github::{GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
+use co_review::pr_row::JoinedRows;
 
 use super::Post;
 use crate::about::About;
@@ -26,11 +27,15 @@ const JOINED: &str = "**Joined**";
 
 /// Put the commits of this folder's branch onto the branch of an open PR, each with its author, so that both have one
 /// set of checks, one set of reviews and one merge. The PR's text names what was joined, its author is told, and a PR of
-/// this branch is closed with a link and its rows go along. Where both change the same lines, nothing is pushed and the files are named.
+/// this branch is closed with a link and its rows go along. A branch without a PR is for your open row there, or for
+/// those `--row` names. Where both change the same lines, nothing is pushed and the files are named.
 #[derive(Debug, Args)]
 pub struct JoinArgs {
     /// The PR that takes them in: https://github.com/<owner>/<repo>/pull/<n>
     url: PullRequestRef,
+    /// The row of the task's plan the commits are for, once for each of several, where this branch has no PR.
+    #[arg(long)]
+    row: Vec<String>,
 }
 
 impl Command for JoinArgs {
@@ -39,11 +44,11 @@ impl Command for JoinArgs {
     }
 
     fn about(&self) -> Option<About> {
-        Some(About::requests([&self.url]))
+        Some(About::requests([&self.url]).rows(&self.row))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let JoinArgs { url } = self;
+        let JoinArgs { url, row } = self;
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
@@ -79,7 +84,13 @@ impl Command for JoinArgs {
             )));
         }
         let own = open.into_iter().find(|one| !one.fork && one.branch == branch);
-        let joined = here.join(&into, own.as_ref())?;
+        // Before anything is pushed: whoever has several rows there has to name one.
+        let rows = match own {
+            Some(_) => Vec::new(),
+            None => co.rows_to_join(&url, &row)?,
+        };
+        let goes_on = own.is_some() || !row.is_empty();
+        let joined = here.join(&into, goes_on)?;
         ctx.out.print(format_args!(
             "{} put onto the branch of {url}, now at {}\n",
             joined.counted(),
@@ -115,14 +126,17 @@ impl Command for JoinArgs {
                 format!("the notice to the author of {url}"),
             );
         }
+        let along = own
+            .as_ref()
+            .map_or(JoinedRows::Named(&rows), |own| JoinedRows::OfRequest(&own.pr));
+        match co.rows_go_along(along, &url) {
+            Ok(rows) if rows.is_empty() => {}
+            Ok(rows) => post
+                .out
+                .print(format_args!("{url} is for {} too now\n", rows.join(", ")))?,
+            Err(why) => Post::landed(Err(why.into()), format!("the record of the rows that {url} is for")),
+        }
         if let Some(own) = &own {
-            match co.rows_go_along(&own.pr, &url) {
-                Ok(rows) if rows.is_empty() => {}
-                Ok(rows) => post
-                    .out
-                    .print(format_args!("{url} is for {} too now\n", rows.join(", ")))?,
-                Err(why) => Post::landed(Err(why.into()), format!("the rows of {}", own.pr)),
-            }
             let (link, why) = (own.pr.to_string(), format!("Joined into {url}."));
             Post::landed(
                 here.gh(&["pr", "close", &link, "--comment", &why], ""),
@@ -178,8 +192,8 @@ impl Tools<'_> {
     }
 
     /// Puts this folder's commits onto the branch of `into` by a merge, made in a folder of its own. Where they stand there
-    /// already and `own` is still open, an earlier join broke off after its push: nothing is left to push.
-    fn join(&self, into: &OpenPull, own_request: Option<&OpenPull>) -> Result<Joined, Refusal> {
+    /// already, an earlier join broke off after its push: nothing is left to push, and it `goes_on` or is refused.
+    fn join(&self, into: &OpenPull, goes_on: bool) -> Result<Joined, Refusal> {
         if !self.git(&["status", "--porcelain", "--untracked-files=no"])?.is_empty() {
             return Err(Refusal::new(
                 "this folder has changes that no commit holds: commit them first",
@@ -192,7 +206,7 @@ impl Tools<'_> {
         );
         let range = format!("{theirs}..{own}");
         if self.git(&["rev-list", "--count", &range])? == "0" {
-            if own_request.is_some() {
+            if goes_on {
                 return Ok(Joined {
                     subjects: Vec::new(),
                     head: theirs,
@@ -288,8 +302,16 @@ impl Piece<'_> {
     /// `body` with the piece in its list of what was joined, which stands at its end.
     fn listed(&self, body: &str) -> String {
         let mut text = body.trim_end().to_owned();
+        let line = match self.own {
+            Some(own) => format!("- {}, from {}", own.title, own.pr),
+            None => self
+                .joined
+                .subjects
+                .last()
+                .map_or_else(String::new, |first| format!("- {first}")),
+        };
         // An earlier join that broke off may have written it.
-        if self.own.is_some_and(|own| text.contains(&own.pr.to_string())) {
+        if text.contains(&line) {
             return text;
         }
         if !text.contains(JOINED) {
@@ -297,11 +319,8 @@ impl Piece<'_> {
             text.push_str(JOINED);
             text.push('\n');
         }
-        match self.own {
-            Some(own) => write!(text, "\n- {}, from {}", own.title, own.pr),
-            None => write!(text, "\n- {}", self.joined.subjects.last().map_or("", String::as_str)),
-        }
-        .ok();
+        text.push('\n');
+        text.push_str(&line);
         text.push('\n');
         text
     }

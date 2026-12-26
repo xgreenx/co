@@ -971,6 +971,21 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     assert_eq!(trees.lines().count(), 1, "{trees}");
 }
 
+/// Break: bring the row of a request alone, and the work of a branch without one is told of nowhere.
+#[test]
+fn a_branch_without_a_request_brings_its_row_along() {
+    let joining = Joining::of("b.txt", "c.txt", &[Listed::of(9, Joining::THEIRS, "b.txt")], "OPEN");
+    let case = &joining.case;
+    let plan = "| task | owner | files it owns | after | state |\n|---|---|---|---|---|\n\
+                | Bread. bake | dry-team-lead (took; was free (developer)) | a.rs | | open |\n";
+    fs::write(case.folder.root().join(&case.task).join("plan.md"), plan).expect("the plan");
+    let ran = joining.joins();
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+    assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
+    let calls = case.gh_calls();
+    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
 /// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
 #[test]
 fn a_request_no_member_goes_on_with_takes_nothing_in() {
