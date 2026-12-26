@@ -895,7 +895,8 @@ impl LockFolder {
     /// The text of the profile that closes reading alone: no file in a place is read but those `[lock.readers]` opens.
     /// Folders stay listed, so a look through the places still goes. Nothing in a place, nor a folder above one, is
     /// renamed, removed or given a second name, so no file leaves a place to be read elsewhere; all else is written,
-    /// the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open ones.
+    /// the lock's own switch too. A place with a `*`, or one inside an open path, closes again behind the open ones, with the
+    /// folders above it.
     fn reading(&self, lock: &Lock) -> String {
         let none = Readers {
             open: Vec::new(),
@@ -926,13 +927,16 @@ impl LockFolder {
             };
             place.0.contains('*') || readers.open.iter().any(opens)
         };
-        let again = self.filters(lock.places.iter().filter(|place| inside(place)));
-        let above: BTreeSet<String> = lock
-            .places
-            .iter()
-            .flat_map(|path| path.above(home))
-            .collect();
-        let above: String = above.iter().map(|filter| format!(" {filter}")).collect();
+        let shut: Vec<&LockedPath> =
+            lock.places.iter().filter(|place| inside(place)).collect();
+        let again = self.filters(shut.iter().copied());
+        let above = |paths: &[&LockedPath]| -> String {
+            let above: BTreeSet<String> =
+                paths.iter().flat_map(|path| path.above(home)).collect();
+            above.iter().map(|filter| format!(" {filter}")).collect()
+        };
+        let again_above = above(&shut);
+        let above = above(&lock.places.iter().collect::<Vec<_>>());
         let open = self.filters(&readers.open);
         [
             "(version 1)\n(allow default)\n".to_owned(),
@@ -942,7 +946,11 @@ impl LockFolder {
                 &format!("{places}{above}"),
             ),
             rule("allow file-read-data file-write-unlink file-link", &open),
-            rule("deny file-read-data", &files(again)),
+            rule("deny file-read-data", &files(again.clone())),
+            rule(
+                "deny file-write-unlink file-link",
+                &format!("{again}{again_above}"),
+            ),
             format!(
                 "(deny file-read-data (literal \"{}/{}\"))\n",
                 self.folder.display(),
