@@ -10,7 +10,8 @@ use co_docker::Labels;
 use serde::{Deserialize, Serialize};
 
 use crate::Company;
-use crate::cmd::hook::labelled::{Taker, Unlabelled};
+use crate::cmd::docker::Taker;
+use crate::cmd::hook::labelled::Unlabelled;
 use crate::cmd::hook::post::Kept;
 
 /// The table in the build folder.

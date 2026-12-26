@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{self, ExitCode};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -16,7 +16,7 @@ use co_cli::cmd::self_merge::Hands;
 use co_cli::piped::{Output, Piped};
 use co_cli::{Area, Checked, Cli, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Build, CLAUDE_CHILD, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
@@ -824,7 +824,12 @@ fn a_forward_step_whose_queue_the_daemon_cannot_name_is_refused() {
 #[test]
 fn a_stop_a_resolution_and_a_read_run_without_the_daemon() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
+    for check in [
+        QueueCheck::Stop(Stop::Hold),
+        QueueCheck::Resolve,
+        QueueCheck::Upkeep,
+        QueueCheck::Read,
+    ] {
         let (code, out) = case.run(Step(check)).expect("no queue check");
         assert_eq!(code, ExitCode::from(3), "{check:?}");
         assert_eq!(out, "ran\n", "{check:?}");
@@ -844,11 +849,11 @@ fn a_read_gets_no_store_to_write() {
 #[test]
 fn a_stop_and_a_resolution_write() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Block), QueueCheck::Resolve] {
+    for check in [QueueCheck::Stop(Stop::Block), QueueCheck::Resolve, QueueCheck::Upkeep] {
         let (code, _) = case.run(Note(check)).expect("a write");
         assert_eq!(code, ExitCode::SUCCESS, "{check:?}");
     }
-    assert_eq!(case.notes(), "Stop(Block)\nResolve\n");
+    assert_eq!(case.notes(), "Stop(Block)\nResolve\nUpkeep\n");
 }
 
 /// Break: let the writable store be a read's already open, and the hold's write is refused.
@@ -880,7 +885,12 @@ fn a_read_after_a_write_in_one_call_is_still_refused() {
 #[test]
 fn a_stop_s_check_runs_no_forward_step() {
     let case = Case::new("local_developer");
-    for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
+    for check in [
+        QueueCheck::Stop(Stop::Hold),
+        QueueCheck::Resolve,
+        QueueCheck::Upkeep,
+        QueueCheck::Read,
+    ] {
         let refused = case
             .run(HandsCheck(check, Step(QueueCheck::Forward)))
             .expect_err("another level");
@@ -952,6 +962,7 @@ impl Paths for clap::Command {
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
     let table = [
+        (QueueCheck::Upkeep, &["publish"] as &[&str]),
         (
             QueueCheck::Resolve,
             &[
@@ -1008,6 +1019,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker hold T-0001 --because tests --for 20m",
                 "docker extend T-0001",
                 "docker done T-0001",
+                "docker run --rm postgres:18",
                 "next",
                 "github",
                 "github --day",
@@ -1063,7 +1075,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "costs",
                 "task copy trial",
                 "queue",
-                "publish",
                 "recall release",
                 "needs",
                 "decision list T-0001",
@@ -1197,6 +1208,22 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// Break: start it all the same, and a session writes what decides which approvals count.
+#[test]
+fn a_session_starts_no_daemon_of_the_company() {
+    let ran = process::Command::new(env!("CARGO_BIN_EXE_co"))
+        .arg("daemon")
+        .env(CLAUDE_CHILD, "1")
+        .env("HOME", short_home().path())
+        .output()
+        .expect("co runs");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(
+        !ran.status.success() && said.contains("launchd starts the company's daemon"),
+        "{said}"
+    );
 }
 
 /// Break: time a command that waits, serves or starts another, and a longer build reads as a slower co.

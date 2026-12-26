@@ -4,12 +4,12 @@
 use std::sync::OnceLock;
 
 use co_core::{Critical, PrState, PullRequestRef, Ruling};
-use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
+use co_github::{FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
 use co_store::store::ReadStore;
-use co_store::task::{Carries, ChangedPaths, Judge, NoReviews, Task, Tasks as _};
+use co_store::task::{Carries, CarryError, ChangedPaths, Judge, NoReviews, Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
 use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
@@ -114,7 +114,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
     pub fn look_at(
         &mut self,
         github: &'a Gh,
-        carry: Option<Carry<'a>>,
+        carry: impl Carries<Error = CarryError> + 'a,
         buttons: &Buttons,
         act: &Act,
     ) -> Result<Look, CompanyError> {

@@ -24,9 +24,8 @@ pub use act::{
     WorkflowFile,
 };
 pub use carry::{
-    AsksDaemon, Between, Carried, Carries, Carry, CarryAnswer, CarryAsk, CarryError, CarryQuestion, CarryRoute,
-    CompareRoute, Copies, KeptCarry, Known, Lent, Lines, Measured, News, NoCarry, Recorder, SecondLook, Step,
-    TellsCompares, ToldCompare, Untold,
+    Carried, Carries, Carry, CarryAnswer, CarryAsk, CarryError, CarryQuestion, CarryRoute, Copies, KeptCarry, Known,
+    Lent, Lines, Measured, News, NoCarry, Recorder, SecondLook, Step, TellsCompares, Untold,
 };
 pub use co_core::Conclusion;
 pub use github::actions::{
@@ -39,6 +38,7 @@ pub use github::ancestry::{Ancestry, Fork, Holds};
 pub use github::beside::Beside;
 pub use github::checkout::{Git, GitReads};
 pub use github::commit::{Commit, CommitError};
+pub use github::connection::{ConnectionError, Connections, Reach};
 pub use github::counts::{Counted, Counts, Limit, Limits, Part, Payer, Route, Times};
 pub use github::error::GitHubError;
 pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};

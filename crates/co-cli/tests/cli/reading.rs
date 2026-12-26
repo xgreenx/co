@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use co_cli::cmd::reading::AppReads;
 use co_core::Build;
+use co_fixtures::logs::Warnings;
 use co_github::ReadTokens as _;
 use co_watch::duty::Duty as _;
 use co_watch::ownlogin::{OwnLogin, OwnLoginTold, Refused};
 use jiff::Timestamp;
 
-/// Break: take a missing key for a company without an App, or keep the refusal from the duty.
+/// Breaks: take a missing key for a company without an App; keep the refusal from the duty or the log; or log it at each
+/// read.
 #[test]
 fn a_missing_key_of_the_app_is_told_and_an_account_without_the_app_is_not() {
     let folder = tempfile::tempdir().expect("a build folder");
@@ -18,13 +20,16 @@ fn a_missing_key_of_the_app_is_told_and_an_account_without_the_app_is_not() {
     let app = format!("id = 7\nkey = \"{}\"\n[installations]\nacme = 22\n", key.display());
     fs::write(folder.path().join("app.toml"), app).expect("the App's settings");
     let build = Build::at(folder.path());
-    let refused = Refused::default();
+    let refused = Refused::logged();
     let reads = AppReads {
         app: Arc::new(build.clone()),
         build,
         refused: refused.clone(),
     };
-    assert_eq!((reads.token("acme"), reads.token("orbit")), (None, None));
+    let (tokens, logged) = Warnings::during(|| ["acme", "acme", "orbit"].map(|account| reads.token(account)));
+    assert_eq!(tokens, [None, None, None]);
+    assert_eq!(logged.matches("the App gave no reading token").count(), 1, "{logged}");
+    assert!(logged.contains("account=\"acme\""), "{logged}");
 
     let mut duty = OwnLogin { refused };
     let tells = duty
