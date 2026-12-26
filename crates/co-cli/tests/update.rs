@@ -4163,7 +4163,7 @@ fn a_version_finds_cargo_where_rustup_puts_it() {
 /// failed though the ref moved.
 #[test]
 fn a_version_goes_on_where_another_fetch_moved_main_under_its_own() {
-    let mut versions = Versions::open("trial = []\n");
+    let versions = Versions::open("trial = []\n");
     let git = versions.checkout._folder.path().join("tools/git");
     // The first fetch of main finds the ref changed under it.
     git.script(
