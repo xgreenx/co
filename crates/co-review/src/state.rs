@@ -168,6 +168,14 @@ impl LastVerdict {
     }
 }
 
+/// What the store holds of a PR for its state.
+struct Recorded {
+    /// The task that links it, and each reviewer's last verdict there; none when no task does.
+    reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What members did for it beside a review, in the order told.
+    helps: Vec<PrHelped>,
+}
+
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -665,7 +673,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         };
         self.carry.told(pr, &tips, asked.elapsed());
-        let (reviews, helps) = self.reviews_and_helps(pr)?;
+        let Recorded { reviews, helps } = self.recorded(pr)?;
         let state = State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
@@ -773,7 +781,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(MissingError::Carry(_)) => return Ok(None),
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
-        let (reviews, helps) = self.reviews_and_helps(pr)?;
+        let Recorded { reviews, helps } = self.recorded(pr)?;
         Ok(Some(State {
             at: kept.at,
             standing: Standing {
@@ -901,14 +909,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         pr: &PullRequestRef,
     ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
-        Ok(self.reviews_and_helps(pr)?.0)
+        Ok(self.recorded(pr)?.reviews)
     }
 
     /// Those of [`Company::reviews`], and what members did for `pr` beside a review, by one read of the store.
-    fn reviews_and_helps(
-        &self,
-        pr: &PullRequestRef,
-    ) -> Result<(Option<(String, Vec<LastVerdict>)>, Vec<PrHelped>), CompanyError> {
+    fn recorded(&self, pr: &PullRequestRef) -> Result<Recorded, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
         let task = listing.task_of(&subject);
@@ -917,7 +922,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (task.id.clone(), LastVerdict::all(task, &subject, own))
         });
         let helps = task.into_iter().flat_map(|task| task.helps_of(pr));
-        Ok((reviews, helps.map(|help| help.body.clone()).collect()))
+        Ok(Recorded {
+            reviews,
+            helps: helps.map(|help| help.body.clone()).collect(),
+        })
     }
 }
 
