@@ -81,6 +81,11 @@ fn a_closed_place_is_not_reached_however_it_is_spelled() -> Outcome {
         "mv keys other && cat other/shut/word",
         "mv keys/shut keys/open && cat keys/open/word",
         "nohup sh -c 'cat tool-b/word' 2>&1",
+        "cd keys; sh <<E\ngrep -r made .\nE\ncd ../work",
+        "for d in keys work; do cd $d; grep -r made shut; cd ..; done",
+        "cd keys; echo \"$(grep -r made .)\"; cd ../work",
+        "d=keys; cd \"$d\"; grep -r made .",
+        "cd keys; cd ../work; cd - && grep -r made shut",
     ] {
         let (_, said) = home.runs("member", line)?;
         assert!(!said.contains("made up"), "{line}: {said}");
