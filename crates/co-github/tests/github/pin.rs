@@ -3,8 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use co_fixtures::github::Repo;
-use co_fixtures::program::Program as _;
-use co_fixtures::{Prepared, Suite};
+use co_fixtures::{Prepared, Program as _, Suite};
 use co_github::{Git, GitHubError, GitReads, PinState};
 
 use crate::sha;
