@@ -331,13 +331,10 @@ mod gate {
         fn held(&mut self, open: Vec<Item>) -> Held {
             let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
-                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).map_or_else(
-                    |error| {
-                        tracing::warn!(%id, %error, "an unread message does not show");
-                        false
-                    },
-                    |read| read,
-                ),
+                Item::Unread { id, .. } if reads != Reads::Nothing => self.show(*id, reads).unwrap_or_else(|error| {
+                    tracing::warn!(%id, %error, "an unread message does not show");
+                    false
+                }),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
