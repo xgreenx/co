@@ -387,7 +387,8 @@ fn a_person_s_tag_of_a_design_stands_whatever_its_rows_name() -> Outcome {
         desk.co("manager")
             .tag_by_content(&github, &pull(DESIGN), &head)?;
         let task = desk.store().load(&desk.task)?;
-        assert!(task.tags[&pull(DESIGN)].contains("secrets"), "{files}");
+        let tags = &task.tags[&pull(DESIGN)];
+        assert!(tags.iter().any(|tag| tag == "secrets"), "{files}");
         let called = task.called_by_content(&pull(DESIGN), "secrets");
         assert_eq!(called, None, "{files}");
     }
