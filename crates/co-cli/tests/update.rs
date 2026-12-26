@@ -4978,8 +4978,8 @@ fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words
     }
 }
 
-/// Breaks: cut a number on the day of the last one; let one that asks something of a company grow the last number; ask
-/// for a merge at another commit; cut a second one while the first is open.
+/// Breaks: cut a number on the day of the last one; let one that asks something of a company grow the last number; let
+/// its request merge by itself; cut a second one while the first is open.
 #[test]
 fn a_day_s_first_state_that_served_gets_the_next_number() {
     for (note, number) in [("a.changed.md", "0.3.1"), ("a.do.md", "0.4.0")] {
@@ -5009,8 +5009,8 @@ fn a_day_s_first_state_that_served_gets_the_next_number() {
             changed,
             format!("CHANGELOG.md\nCargo.lock\nchanges/{note}\ncrates/co-cli/Cargo.toml")
         );
-        versions.merges(opened.head.as_str()).expect("the commit that was cut");
-        versions.merges(&versions.commits[1]).expect_err("another commit");
+        let by_itself = versions.merges(opened.head.as_str());
+        by_itself.expect_err("a manager merges what publishes a release");
         for later in [1, 2] {
             versions.later = later;
             assert_eq!(versions.end(), End::Newest, "one is open");

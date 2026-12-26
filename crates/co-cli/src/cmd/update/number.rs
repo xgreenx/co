@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use co_core::{Build, IfThere as _, Refusal, Replace as _, Sha, ShortSha as _};
+use co_core::{Build, IfThere as _, Refusal, Replace as _, ShortSha as _};
 use co_github::Commit;
 use co_watch::train::Opened;
 use jiff::Timestamp;
@@ -45,8 +45,6 @@ pub(crate) const NUMBERED: [&str; 3] = [LOG, LOCKED, MANIFEST];
 struct Last {
     /// The day in UTC. It is kept before the number is cut, so that one that fails waits for the next day.
     day: Date,
-    /// The commit of its request; none before that is made.
-    head: Option<Sha>,
 }
 
 /// The manifest's part that holds the number.
@@ -177,11 +175,7 @@ impl Way<'_> {
 
     /// Cuts `number` in a checkout of its own and opens its request.
     fn cut(&self, number: &Number) -> Result<Opened, Refusal> {
-        let mut last = Last {
-            day: number.day,
-            head: None,
-        };
-        self.proofs().keep_number(&last)?;
+        self.proofs().keep_number(&Last { day: number.day })?;
         let checkout = self.folder().join(CHECKOUT);
         self.leave(&checkout)?;
         let (history, shown) = (self.history(&number.of)?, checkout.display().to_string());
@@ -204,8 +198,6 @@ impl Way<'_> {
         there.git(&[&["add", "--"], &NUMBERED[..], &[NOTES]].concat())?;
         there.git(&["commit", "--quiet", "--signoff", "-m", &number.title()])?;
         let head = there.commit("HEAD")?;
-        last.head = Some(head.clone());
-        self.proofs().keep_number(&last)?;
         let branch = number.branch();
         let to = format!("+{head}:refs/heads/{branch}");
         there.git(&["push", "--quiet", &self.source(&number.of)?, &to])?;
@@ -225,12 +217,6 @@ impl Way<'_> {
 }
 
 impl Proofs<'_> {
-    /// Whether `head` is the request of the last number that this machine cut.
-    pub(crate) fn numbered(&self, head: &Sha) -> Result<bool, Refusal> {
-        let last = self.last_number()?;
-        Ok(last.is_some_and(|last| last.head.as_ref() == Some(head)))
-    }
-
     fn last_number(&self) -> Result<Option<Last>, Refusal> {
         let file = self.folder.join(LAST);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));

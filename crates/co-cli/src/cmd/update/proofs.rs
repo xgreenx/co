@@ -50,12 +50,8 @@ impl<'a> Proofs<'a> {
 
 impl Proofs<'_> {
     /// Refused unless `head`, the request of a version, is still right just before it merges: it is the commit that the
-    /// version's trial on this machine passed, it changes the pin alone, and what it pins is sound. The request of a number
-    /// is right while it is the commit that this machine cut.
+    /// version's trial on this machine passed, it changes the pin alone, and what it pins is sound.
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
-        if self.numbered(head)? {
-            return Ok(());
-        }
         let commit = self.pin(head)?.source();
         if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
             return Err(Refusal::new(format!("no trial of this machine passed {head}")));
