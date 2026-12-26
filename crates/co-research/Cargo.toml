@@ -17,8 +17,11 @@ test = false
 co-core.workspace = true
 co-review.workspace = true
 co-staff.workspace = true
+# hex, sha2: the seal over what the answers are held against.
+hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true

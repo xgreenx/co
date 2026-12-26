@@ -54,9 +54,11 @@ fn whose_each_answer_is_reads_back_as_it_was_told() -> Outcome {
         ],
     };
 
+    assert_eq!(round.drawn()?, None);
+
     round.tell(&drawn)?;
 
-    assert_eq!(round.drawn()?, drawn);
+    assert_eq!(round.drawn()?, Some(drawn));
     fs::write(round.path().join("drawn.json"), "[]")?;
     assert!(matches!(round.drawn(), Err(RoundError::Json { .. })));
     Ok(())

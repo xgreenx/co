@@ -138,7 +138,7 @@ impl Round<'_> {
             }
         }
         let mut agents = Vec::new();
-        for (Ask { arm, case }, (number, run)) in self.asks().iter().zip(self.numbers()) {
+        for (Ask { arm, case }, (number, run)) in self.asks().zip(self.numbers()) {
             let card = start.cards.get(&arm.role);
             let code = codes.get(&case.name);
             let (Some(card), Some(code)) = (card, code) else {
@@ -193,21 +193,21 @@ impl Round<'_> {
 
     /// What each step may cost for the whole round to cost no more than `settings` let one.
     pub fn step_share(&self, settings: &ResearchToml) -> Cents {
-        let steps: usize = self.asks().iter().map(|ask| ask.arm.asks.steps()).sum();
+        let steps: usize = self.asks().map(|ask| ask.arm.asks.steps()).sum();
         Cents((settings.round_dollars * 100.0 / steps as f64) as u32)
     }
 
     /// A number for each answer, drawn at random from 1 on, and which of its arm's runs on its case it is.
     fn numbers(&self) -> Vec<(usize, usize)> {
         let random = RandomState::new();
-        let mut drawn: Vec<usize> = (0..self.asks().len()).collect();
+        let mut drawn: Vec<usize> = (0..self.asks().count()).collect();
         drawn.sort_by_cached_key(|place| random.hash_one(place));
         let mut numbers = vec![(0, 0); drawn.len()];
         for (number, place) in (1..).zip(drawn) {
             numbers[place].0 = number;
         }
         let mut runs: HashMap<(&Name, &Name), usize> = HashMap::new();
-        for (Ask { arm, case }, (_, run)) in self.asks().iter().zip(&mut numbers) {
+        for (Ask { arm, case }, (_, run)) in self.asks().zip(&mut numbers) {
             let before = runs.entry((&arm.name, &case.name)).or_default();
             *before += 1;
             *run = *before;

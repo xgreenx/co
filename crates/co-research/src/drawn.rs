@@ -154,11 +154,13 @@ impl RoundFolder {
             .join(format!("{number}.md"))
     }
 
-    /// Whose each answer is.
-    pub fn drawn(&self) -> Result<Drawn, RoundError> {
+    /// Whose each answer is; none while the round runs, or where it was broken off.
+    pub fn drawn(&self) -> Result<Option<Drawn>, RoundError> {
         let file = self.0.join(RoundFolder::DRAWN);
-        let text = fs::read(&file).map_err(ResearchError::unread(&file))?;
-        serde_json::from_slice(&text).map_err(RoundError::json(&file))
+        let text = fs::read(&file).if_there();
+        let text = text.map_err(ResearchError::unread(&file))?;
+        text.map(|text| serde_json::from_slice(&text).map_err(RoundError::json(&file)))
+            .transpose()
     }
 
     /// Writes whose each answer is, whole or not at all.

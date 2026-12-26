@@ -16,14 +16,21 @@ use co_core::{
     CompanyRoles,
     IfThere as _,
     Refuses,
+    Replace as _,
 };
 use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::{
+    Broken,
     Lacks,
     Name,
+    NoRound,
+    Part,
+    Past,
     Plan,
+    Round,
+    Seal,
     plan::Written,
 };
 
@@ -37,6 +44,8 @@ const FILES: [(&str, &str); 7] = [
     ("cases/right-as-it-is/goals.md", ""),
     ("cases/right-as-it-is/accepted.md", ""),
 ];
+/// The file of the seal.
+const SEAL: &str = "sealed.json";
 /// The folders for the code of a new research's cases.
 const CODE: [&str; 2] = ["cases/better-known/code", "cases/right-as-it-is/code"];
 
@@ -57,6 +66,12 @@ pub enum ResearchError {
         /// Why.
         source: io::Error,
     },
+    /// The round may not start.
+    #[error(transparent)]
+    NoRound(#[from] NoRound),
+    /// What the answers are held against changed after they came.
+    #[error(transparent)]
+    Broken(#[from] Broken),
     /// `research.toml` holds something else.
     #[error("{}: {source}", file.display())]
     Toml {
@@ -95,7 +110,7 @@ impl Research {
 
     /// The one called `name` in the folder `researches`.
     pub fn at(researches: &Path, name: &Name) -> Research {
-        Research(researches.join(name.to_string()))
+        Research(researches.join(name.as_str()))
     }
 
     /// Its folder.
@@ -139,6 +154,38 @@ impl Research {
                 file,
                 source: Box::new(source),
             })?;
-        written.checked(self.folder(), roles)
+        let plan = written.checked(self.folder(), roles)?;
+        self.seal()?.over(&plan, [])?;
+        Ok(plan)
+    }
+
+    /// The round of `part` of `plan` after those of `past`, which may start now: the bar and what its cases are held
+    /// against are sealed, and [`Research::plan`] refuses a change of them from here on.
+    pub fn begin<'p>(
+        &self,
+        plan: &'p Plan,
+        part: &Part,
+        past: &Past,
+    ) -> Result<Round<'p>, ResearchError> {
+        let round = plan.round(part, past)?;
+        let cases = round.pairs().iter().map(|ask| ask.case);
+        let seal = self.seal()?.over(plan, cases)?;
+        let file = self.folder().join(SEAL);
+        let unwritten = ResearchError::unread(&file);
+        let text = serde_json::to_vec_pretty(&seal).map_err(io::Error::from);
+        text.and_then(|text| file.replace_synced(&text))
+            .map_err(unwritten)?;
+        Ok(round)
+    }
+
+    /// What is sealed; nothing before the first round.
+    fn seal(&self) -> Result<Seal, ResearchError> {
+        let file = self.folder().join(SEAL);
+        let text = fs::read(&file).if_there();
+        let Some(text) = text.map_err(ResearchError::unread(&file))? else {
+            return Ok(Seal::default());
+        };
+        serde_json::from_slice(&text)
+            .map_err(|error| ResearchError::unread(&file)(error.into()))
     }
 }

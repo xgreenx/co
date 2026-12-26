@@ -120,13 +120,17 @@ fn a_round_gives_each_agent_its_role_s_card_and_ends_with_the_answers_by_number(
             out: &mut out,
         };
         let name = "wallet".parse()?;
-        let ran = ctx.run(ResearchCommand::Run { name });
+        let ran = ctx.run(ResearchCommand::Run {
+            name,
+            arms: Vec::new(),
+            cases: Vec::new(),
+        });
         Ok(ran.map(|_| String::from_utf8_lossy(&out).into_owned()))
     };
 
     fs::write(&file, plan.replace("runs = 3", "runs = 5"))?;
     let refused = run()?.err().ok_or("it ran")?.to_string();
-    assert!(refused.contains("the manager says yes first"), "{refused}");
+    assert!(refused.contains("The manager says yes first"), "{refused}");
     assert!(!home.join("argv").exists());
 
     fs::write(&file, plan.replace("runs = 3", "runs = 1"))?;
@@ -160,7 +164,7 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
         .replace("question = \"\"", "question = \"Which question helps?\"")
         .replace("# [bar]", "[bar]")
         .replace("# hits_percent", "hits_percent")
-        .replace("# false_alarms_percent", "false_alarms_percent");
+        .replace("# false_alarms", "false_alarms");
     let key = "key = \"cases/better-known/key.md\"\n";
     fs::write(&file, plan.replace(key, "good = true\n"))?;
 
@@ -174,9 +178,9 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let shown = desk.co(&["show", "wallet"])?;
     assert_eq!(
         String::from_utf8(shown.stdout)?,
-        "Which question helps?\nThe first round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
-         of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThat is above \
-         $25.00, so the manager says yes first.\n"
+        "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
+         of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThe manager says \
+         yes first: that is above the $25.00 of one round.\n"
     );
     Ok(())
 }

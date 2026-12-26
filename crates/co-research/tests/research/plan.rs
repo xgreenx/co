@@ -18,6 +18,9 @@ use co_research::{
     Design,
     Lack,
     Name,
+    Over,
+    Part,
+    Past,
     Plan,
     Research,
     ResearchError,
@@ -36,9 +39,9 @@ const TEXTS: [&str; 6] = [
 ];
 
 /// A new research, and the folder it stands in.
-struct Desk {
+pub(crate) struct Desk {
     _root: TempDir,
-    research: Research,
+    pub(crate) research: Research,
 }
 
 impl Desk {
@@ -54,7 +57,7 @@ impl Desk {
     }
 
     /// With each question answered and each text written.
-    fn ready() -> Desk {
+    pub(crate) fn ready() -> Desk {
         let desk = Desk::new();
         desk.edits("question = \"\"", "question = \"Which question helps?\"");
         for line in ["[bar]", "hits_percent = 50", "false_alarms_percent = 0"] {
@@ -73,23 +76,23 @@ impl Desk {
         self.research.folder().join(file)
     }
 
-    fn writes(&self, file: &str, text: &str) {
+    pub(crate) fn writes(&self, file: &str, text: &str) {
         fs::write(self.at(file), text).unwrap();
     }
 
     /// Writes `new` for each `old` in the plan, which holds it.
-    fn edits(&self, old: &str, new: &str) {
+    pub(crate) fn edits(&self, old: &str, new: &str) {
         let text = fs::read_to_string(self.at(Research::FILE)).unwrap();
         assert!(text.contains(old), "{old}");
         self.writes(Research::FILE, &text.replace(old, new));
     }
 
-    fn adds(&self, text: &str) {
+    pub(crate) fn adds(&self, text: &str) {
         let plan = fs::read_to_string(self.at(Research::FILE)).unwrap();
         self.writes(Research::FILE, &format!("{plan}\n{text}"));
     }
 
-    fn plan(&self) -> Result<Plan, ResearchError> {
+    pub(crate) fn plan(&self) -> Result<Plan, ResearchError> {
         self.research
             .plan(&CompanyRoles::of([("architect", false)]))
     }
@@ -103,7 +106,7 @@ impl Desk {
     }
 }
 
-fn name(name: &str) -> Name {
+pub(crate) fn name(name: &str) -> Name {
     name.parse().unwrap()
 }
 
@@ -160,9 +163,9 @@ fn a_plan_holds_its_texts_and_its_first_round_asks_all_at_once() {
         [&plan.cases[0].design, &plan.cases[1].design],
         [&key, &Design::Good]
     );
-    let round = plan.first_round();
+    let round = plan.round(&Part::default(), &Past::default()).unwrap();
     let asked = |arm: &str, case: &str| {
-        let asks = round.asks().iter();
+        let asks = round.asks();
         asks.filter(|ask| ask.arm.name == name(arm) && ask.case.name == name(case))
             .count()
     };
@@ -172,9 +175,10 @@ fn a_plan_holds_its_texts_and_its_first_round_asks_all_at_once() {
     }
 }
 
-/// Break: count an answer of two steps as one.
+/// Break: count an answer of two steps as one; go on with the settings' price after a round has told; or look at the round
+/// alone where all of them together cost too much.
 #[test]
-fn a_round_costs_by_the_steps_of_its_answers() {
+fn a_round_costs_by_the_steps_of_its_answers_and_waits_above_either_limit() {
     let desk = Desk::ready();
     desk.edits(
         "[\"asks/new-way.md\"]",
@@ -183,7 +187,32 @@ fn a_round_costs_by_the_steps_of_its_answers() {
     let mut settings = ResearchToml::of(&Build::compiled()).unwrap().unwrap();
     settings.step_dollars = 0.5;
     // Three runs on two cases, of one step and of two.
-    assert_eq!(desk.plan().unwrap().first_round().dollars(&settings), 9.0);
+    let plan = desk.plan().unwrap();
+    let price = |past: &Past| {
+        let round = plan.round(&Part::default(), &Past::default());
+        round.unwrap().price(past, &settings)
+    };
+    let first = price(&Past::default());
+    assert_eq!((first.round, first.before), (9.0, 0.0));
+    let told = |steps: usize, dollars: f64| {
+        price(&Past {
+            steps,
+            dollars,
+            ..Past::default()
+        })
+    };
+    // The sample's limits: 25 dollars a round, 75 a research.
+    let [cheap, dear, last] = [told(10, 10.0), told(10, 20.0), told(60, 60.0)];
+    assert_eq!([cheap.round, dear.round, last.round], [18.0, 36.0, 18.0]);
+    assert_eq!(
+        [first, cheap, dear, last].map(|price| price.over(&settings)),
+        [
+            None,
+            None,
+            Some(Over::Round(25.0)),
+            Some(Over::Research(75.0))
+        ]
+    );
     let home = Home::at("/home/ada");
     assert!(settings.folder(&home).starts_with(Path::new("/home/ada")));
 }
@@ -313,4 +342,34 @@ fn a_research_is_made_once_and_one_that_nobody_made_is_told() {
     let none = Research::at(desk.research.folder(), &name("none"));
     let none = none.plan(&CompanyRoles::default());
     assert!(matches!(none, Err(ResearchError::Unknown(_))), "{none:?}");
+}
+
+/// Break: tell of a word that every agent reads anyway, and nobody reads the warning any more.
+#[test]
+fn a_question_that_shares_a_rare_word_with_a_key_is_told() {
+    let desk = Desk::ready();
+    desk.writes(
+        "asks/new-way.md",
+        "Which Struct repeats a policy? Which amount is said twice?",
+    );
+    desk.writes(
+        "cases/better-known/key.md",
+        "One policy struct holds the amount twice.",
+    );
+    desk.writes("cases/better-known/goals.md", "It pays an amount.");
+    let plan = desk.plan().unwrap();
+    let hints = |ordinary| -> Vec<String> {
+        plan.hints(ordinary)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let told = |words: &str| {
+        format!(
+            "arm new-way shares {words} with the key of better-known: does the question carry the answer?"
+        )
+    };
+    assert_eq!(hints(""), [told("`policy`, `struct`, `twice`")]);
+    assert_eq!(hints("Is it done twice?"), [told("`policy`, `struct`")]);
+    assert_eq!(hints("twice policy struct"), Vec::<String>::new());
 }

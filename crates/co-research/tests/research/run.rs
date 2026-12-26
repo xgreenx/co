@@ -26,6 +26,8 @@ use co_fixtures::Program as _;
 use co_research::{
     Drawn,
     Ended,
+    Part,
+    Past,
     Plan,
     Ran,
     Research,
@@ -192,7 +194,8 @@ impl Desk {
         };
         self.plan()
             .expect("the plan")
-            .first_round()
+            .round(&Part::default(), &Past::default())
+            .expect("a round")
             .run(folder, &start)
     }
 
@@ -249,7 +252,7 @@ fn every_agent_of_a_round_runs_at_the_same_time() -> Outcome {
     for number in numbers {
         assert_eq!(fs::read_to_string(folder.answer(number))?, "a guard");
     }
-    assert_eq!(folder.drawn()?, ran.drawn);
+    assert_eq!(folder.drawn()?, Some(ran.drawn));
     Ok(())
 }
 

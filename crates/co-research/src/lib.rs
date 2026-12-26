@@ -18,10 +18,12 @@ mod code;
 mod config;
 mod drawn;
 mod folder;
+mod hints;
 mod lacks;
 mod plan;
 mod round;
 mod run;
+mod seal;
 
 pub use config::ResearchToml;
 pub use drawn::{
@@ -35,6 +37,7 @@ pub use folder::{
     Research,
     ResearchError,
 };
+pub use hints::Hint;
 pub use lacks::{
     Lack,
     Lacks,
@@ -53,10 +56,19 @@ pub use plan::{
 };
 pub use round::{
     Ask,
+    NoRound,
+    Over,
+    Part,
+    Past,
+    Price,
     Round,
 };
 pub use run::{
     Ran,
     Start,
     WITHIN,
+};
+pub use seal::{
+    Broken,
+    Seal,
 };

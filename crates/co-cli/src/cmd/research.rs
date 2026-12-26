@@ -6,11 +6,13 @@ use std::{
         HashMap,
     },
     fmt,
+    fs,
     process::ExitCode,
 };
 
 use clap::Subcommand;
 use co_core::{
+    IfThere as _,
     Refusal,
     System,
 };
@@ -18,7 +20,11 @@ use co_messages::queue::QueueCheck;
 use co_research::{
     Ended,
     Name,
+    NoRound,
+    Part,
+    Past,
     Plan,
+    Price,
     Ran,
     Research,
     ResearchToml,
@@ -28,13 +34,21 @@ use co_research::{
 };
 use co_review::sets::Questions;
 use co_roles::roles::AGENTS;
+use co_watch::pace::{
+    Ahead,
+    Budget,
+    PaceError,
+};
 
 use crate::{
     Checked,
     Command,
     Company,
     Context,
-    cmd::msg::Print as _,
+    cmd::{
+        msg::Print as _,
+        settings::Setting,
+    },
     main_head::MainHead,
 };
 
@@ -46,12 +60,18 @@ pub enum ResearchCommand {
         /// Its name: lowercase letters, digits and dashes.
         name: Name,
     },
-    /// Starts all agents of the first round at once and ends within eight minutes, with the answers that are there.
+    /// Starts all agents of the next round at once and ends within eight minutes, with the answers that are there.
     Run {
         /// Its name.
         name: Name,
+        /// These arms alone, commas between them; today's joins on each case that it was not asked about.
+        #[arg(long, value_delimiter = ',')]
+        arms: Vec<Name>,
+        /// These cases alone, commas between them: the one way to ask about a case that is kept back.
+        #[arg(long, value_delimiter = ',')]
+        cases: Vec<Name>,
     },
-    /// Prints what the first round of a research asks at once and costs, or all that its plan lacks.
+    /// Prints what the next round of a research asks at once and costs, or all that its plan lacks.
     Show {
         /// Its name.
         name: Name,
@@ -76,7 +96,8 @@ impl Command for ResearchCommand {
                 build.path().join(ResearchToml::FILE).display()
             ))
         })?;
-        let researches = settings.folder(ctx.company.home()?);
+        let home = ctx.company.home()?;
+        let researches = settings.folder(home);
         match self {
             ResearchCommand::New { name } => {
                 let research = Research::at(&researches, &name);
@@ -88,55 +109,142 @@ impl Command for ResearchCommand {
                     Research::FILE
                 ))?;
             }
-            ResearchCommand::Run { name } => {
+            ResearchCommand::Run { name, arms, cases } => {
                 let research = Research::at(&researches, &name);
                 let plan = research.plan(&build.roles()?)?;
-                let round = plan.first_round();
-                let dollars = round.dollars(&settings);
-                if dollars > settings.round_dollars {
-                    return Err(Refusal::new(format!(
-                        "co research: this round costs about ${dollars:.2}, above the ${:.2} of {}: the manager says yes \
-                         first.",
-                        settings.round_dollars,
-                        ResearchToml::FILE
-                    )));
+                let past = Past::of(&research, &plan)?;
+                let part = Part { arms, cases };
+                let price = plan.round(&part, &past)?.price(&past, &settings);
+                let ahead = Budget::of(build)?.ahead(home, ctx.company.now());
+                if let Some(yes) = Yes::to(&price, &settings, &ahead) {
+                    return Err(Refusal::new(format!("co research: {yes}")));
                 }
                 let cards = Cards::of(&ctx.company, &plan)?;
                 let questions = Questions::of(build)?;
+                let round = research.begin(&plan, &part, &past)?;
                 let folder = research.next_round()?;
-                let ran = round.run(
-                    &folder,
-                    &Start {
-                        runner: &System::default(),
-                        home: ctx.company.home()?,
-                        env: ctx.company.env(),
-                        cards: &cards.0,
-                        questions: questions.as_ref(),
-                        within: WITHIN,
-                        each_step: round.step_share(&settings),
-                    },
-                )?;
+                let start = Start {
+                    runner: &System::default(),
+                    home,
+                    env: ctx.company.env(),
+                    cards: &cards.0,
+                    questions: questions.as_ref(),
+                    within: WITHIN,
+                    each_step: round.step_share(&settings),
+                };
+                let ran = round.run(&folder, &start)?;
                 for spent in &ran.spent {
                     if let Err(error) = ctx.company.add_job(&spent.job(ctx.company.now()))
                     {
                         tracing::warn!(%error, "co research: `co usage` does not count a step");
                     }
                 }
-                ctx.out.print(format_args!(
-                    "{}",
-                    Told {
-                        folder: &folder,
-                        ran: &ran
-                    }
-                ))?;
+                let told = Told {
+                    folder: &folder,
+                    ran: &ran,
+                };
+                ctx.out.print(format_args!("{told}"))?;
             }
             ResearchCommand::Show { name } => {
-                let plan = Research::at(&researches, &name).plan(&build.roles()?)?;
-                ctx.out
-                    .print(format_args!("{}", FirstRound(&plan).told(&settings)))?;
+                let research = Research::at(&researches, &name);
+                let plan = research.plan(&build.roles()?)?;
+                let questions = build.path().join(Setting::Questions.file());
+                let ordinary = fs::read_to_string(&questions).if_there();
+                let ordinary = ordinary
+                    .map_err(|e| Refusal::new(format!("{}: {e}", questions.display())))?
+                    .unwrap_or_default();
+                let next = Next {
+                    past: Past::of(&research, &plan)?,
+                    plan: &plan,
+                    ahead: Budget::of(build)?.ahead(home, ctx.company.now()),
+                    ordinary,
+                };
+                ctx.out.print(next.told(&settings)?)?;
             }
         }
         Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// The next round of a plan, as `co research show` prints it.
+struct Next<'p> {
+    plan: &'p Plan,
+    past: Past,
+    /// How far the accounts are ahead of their weeks.
+    ahead: Result<Option<Ahead>, PaceError>,
+    /// The questions that the company asks anyway.
+    ordinary: String,
+}
+
+impl Next<'_> {
+    fn told(&self, settings: &ResearchToml) -> Result<String, NoRound> {
+        let Next {
+            plan,
+            past,
+            ahead,
+            ordinary,
+        } = self;
+        let round = plan.round(&Part::default(), past)?;
+        let price = round.price(past, settings);
+        let mut told = format!(
+            "{}\nThe next round asks for {} answers at once, for about ${:.2}:\n",
+            plan.question.trim(),
+            round.asks().count(),
+            price.round
+        );
+        for arm in &plan.arms {
+            let pairs = round.pairs().iter().filter(|ask| ask.arm == arm);
+            let cases: Vec<&str> = pairs.map(|ask| ask.case.name.as_str()).collect();
+            if !cases.is_empty() {
+                let (arm, runs, cases) = (&arm.name, arm.runs, cases.join(", "));
+                told += &format!("- {arm}, {runs} times on each of {cases}\n");
+            }
+        }
+        let kept = plan.cases.iter().filter(|case| case.decides);
+        let kept: Vec<&str> = kept.map(|case| case.name.as_str()).collect();
+        if !kept.is_empty() {
+            told += &format!("Kept back: {}\n", kept.join(", "));
+        }
+        if let Some(why) = &plan.beside {
+            told += &format!("Not all beside each other: {}\n", why.trim());
+        }
+        for hint in plan.hints(ordinary) {
+            told += &format!("Look again: {hint}\n");
+        }
+        if let Some(yes) = Yes::to(&price, settings, ahead) {
+            told += &format!("{yes}\n");
+        }
+        Ok(told)
+    }
+}
+
+/// The yes that a round waits for, with each reason.
+struct Yes(Vec<String>);
+
+impl Yes {
+    /// What a round at `price` waits for; none where it may start.
+    fn to(
+        price: &Price,
+        settings: &ResearchToml,
+        ahead: &Result<Option<Ahead>, PaceError>,
+    ) -> Option<Yes> {
+        let over = price.over(settings).map(|over| format!("that is {over}"));
+        let ahead = match ahead {
+            Ok(ahead) => ahead
+                .as_ref()
+                .map(|ahead| format!("the week's budget runs out early: {ahead}")),
+            Err(error) => {
+                Some(format!("what the accounts have left is not known: {error}"))
+            }
+        };
+        let why: Vec<String> = over.into_iter().chain(ahead).collect();
+        (!why.is_empty()).then_some(Yes(why))
+    }
+}
+
+impl fmt::Display for Yes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "The manager says yes first: {}.", self.0.join("; "))
     }
 }
 
@@ -199,46 +307,5 @@ impl fmt::Display for Told<'_> {
             }
         }
         Ok(())
-    }
-}
-
-/// What `co research show` prints of a plan before its first round.
-struct FirstRound<'p>(&'p Plan);
-
-impl FirstRound<'_> {
-    fn told(&self, settings: &ResearchToml) -> String {
-        let plan = self.0;
-        let round = plan.first_round();
-        let dollars = round.dollars(settings);
-        let mut told = format!(
-            "{}\nThe first round asks for {} answers at once, for about ${dollars:.2}:\n",
-            plan.question.trim(),
-            round.asks().len()
-        );
-        let [first, kept]: [Vec<String>; 2] = [false, true].map(|decides| {
-            let cases = plan.cases.iter().filter(|case| case.decides == decides);
-            cases.map(|case| case.name.to_string()).collect()
-        });
-        for arm in &plan.arms {
-            told += &format!(
-                "- {}, {} times on each of {}\n",
-                arm.name,
-                arm.runs,
-                first.join(", ")
-            );
-        }
-        if !kept.is_empty() {
-            told += &format!("Kept back: {}\n", kept.join(", "));
-        }
-        if let Some(why) = &plan.beside {
-            told += &format!("Not all beside each other: {}\n", why.trim());
-        }
-        if dollars > settings.round_dollars {
-            told += &format!(
-                "That is above ${:.2}, so the manager says yes first.\n",
-                settings.round_dollars
-            );
-        }
-        told
     }
 }
