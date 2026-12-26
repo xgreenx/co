@@ -3,6 +3,7 @@
 mod alerts;
 mod approved;
 mod authorless;
+mod callers_index;
 mod calls;
 mod checks;
 mod closed_places;
@@ -98,6 +99,7 @@ impl<'c> Starting<'c> {
         starting.approved()?;
         starting.authorless()?;
         starting.crowded()?;
+        starting.callers_index()?;
         starting.calls()?;
         starting.checks()?;
         starting.closed_places()?;

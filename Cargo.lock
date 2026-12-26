@@ -432,12 +432,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-callers"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-fixtures",
+ "co-sys",
+ "flate2",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "co-cli"
 version = "0.8.0"
 dependencies = [
  "cargo_metadata",
  "clap",
  "co-adapters",
+ "co-callers",
  "co-command",
  "co-core",
  "co-disk",
@@ -931,6 +947,7 @@ dependencies = [
 name = "co-watch"
 version = "0.1.0"
 dependencies = [
+ "co-callers",
  "co-core",
  "co-docker",
  "co-fixtures",
