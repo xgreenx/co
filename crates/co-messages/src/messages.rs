@@ -81,24 +81,43 @@ pub static LIFTED: LazyLock<String> = LazyLock::new(|| {
 static HELD_BUT: LazyLock<String> =
     LazyLock::new(|| format!("{OWNER} stops all work but "));
 
-/// The watcher's word when the owner holds all work but `except`.
-pub fn held_but(except: &Except) -> String {
-    let named: Vec<&str> = except.names().collect();
-    format!(
-        "{}{}: go on with those alone and start nothing else until the lift.",
-        *HELD_BUT,
-        named.join(", ")
-    )
-}
-
 /// How the watcher's word of rows that go on beside the others begins, and how it ends.
 static LET_GO: LazyLock<String> = LazyLock::new(|| format!("{OWNER} lets go on too: "));
 const ALL_ELSE: &str = ". What was stopped beside stays stopped until the lift.";
 
-/// The watcher's word when the owner lets `rows` go on beside what a hold told before excepts.
-pub fn let_go(rows: &Except) -> String {
-    let named: Vec<&str> = rows.names().collect();
-    format!("{}{}{ALL_ELSE}", *LET_GO, named.join(", "))
+/// The watcher's words of the rows and tasks that a hold lets go on.
+pub trait HoldWords {
+    /// Its word when the owner holds all work but these.
+    fn held_but(&self) -> String;
+
+    /// Its word when the owner lets these go on beside what a hold told before excepts.
+    fn let_go(&self) -> String;
+
+    /// Its word of a hold that lets these go on, which may be none.
+    fn held(&self) -> String;
+}
+
+impl HoldWords for Except {
+    fn held_but(&self) -> String {
+        let named: Vec<&str> = self.names().collect();
+        format!(
+            "{}{}: go on with those alone and start nothing else until the lift.",
+            *HELD_BUT,
+            named.join(", ")
+        )
+    }
+
+    fn let_go(&self) -> String {
+        let named: Vec<&str> = self.names().collect();
+        format!("{}{}{ALL_ELSE}", *LET_GO, named.join(", "))
+    }
+
+    fn held(&self) -> String {
+        match self.is_empty() {
+            true => HELD.clone(),
+            false => self.held_but(),
+        }
+    }
 }
 
 /// The rows that the watcher's word `text` lets go on; none for any other text.

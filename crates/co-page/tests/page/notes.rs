@@ -187,16 +187,23 @@ impl Page {
     }
 }
 
-/// A showing of `note` to `member`, `second` seconds into the day.
-fn showing(note: NoteId, member: &str, second: u32) -> String {
-    let showing = Showing {
-        at: at(second),
-        note,
-        member: member.to_owned(),
-        conversation: "c-1".to_owned(),
-        call: None,
-    };
-    serde_json::to_string(&showing).expect("a showing")
+/// A note that a member was shown.
+trait ShownTo {
+    /// A showing of it to `member`, `second` seconds into the day.
+    fn shown_to(self, member: &str, second: u32) -> String;
+}
+
+impl ShownTo for NoteId {
+    fn shown_to(self, member: &str, second: u32) -> String {
+        let showing = Showing {
+            at: at(second),
+            note: self,
+            member: member.to_owned(),
+            conversation: "c-1".to_owned(),
+            call: None,
+        };
+        serde_json::to_string(&showing).expect("a showing")
+    }
 }
 
 /// Break: count each showing as a member, take the first showing for the last, or give the note's writing for its
@@ -206,9 +213,9 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
     let page = Page::open();
     let id = page.lives(locked());
     page.showings(&[
-        showing(id, "dev-1", 40),
-        showing(id, "dev-2", 90),
-        showing(id, "dev-1", 60),
+        id.shown_to("dev-1", 40),
+        id.shown_to("dev-2", 90),
+        id.shown_to("dev-1", 60),
     ]);
 
     let learned = page.learned();
@@ -397,7 +404,7 @@ fn a_damaged_line_costs_its_own_row_and_is_counted() {
     let page = Page::open();
     let id = page.lives(asked("It stands beside the till."));
     page.noted(r#"{"v":1,"kind":"added""#);
-    page.showings(&[showing(id, "dev-1", 40), "{".into()]);
+    page.showings(&[id.shown_to("dev-1", 40), "{".into()]);
 
     let learned = page.learned();
 

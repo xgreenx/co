@@ -88,10 +88,17 @@ fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
     Ok(Task::fold("T-0001", events)?)
 }
 
-/// The minutes of `clock`: work, reviews, queue, parked.
-fn minutes(clock: &Clock) -> [i64; 4] {
-    [clock.work, clock.reviews, clock.queue, clock.parked]
-        .map(|part: SignedDuration| part.as_mins())
+/// A clock in whole minutes.
+trait Minutes {
+    /// Its work, reviews, queue and parked time.
+    fn minutes(&self) -> [i64; 4];
+}
+
+impl Minutes for Clock {
+    fn minutes(&self) -> [i64; 4] {
+        [self.work, self.reviews, self.queue, self.parked]
+            .map(|part: SignedDuration| part.as_mins())
+    }
 }
 
 /// Two rounds of reviews: the first ends in changes.
@@ -120,7 +127,7 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
 
     let clock = task.clock("Oven", &(at("10:00")?..at("11:07")?), &Beside::default());
 
-    assert_eq!(minutes(&clock), [40, 20, 7, 0]);
+    assert_eq!(clock.minutes(), [40, 20, 7, 0]);
     assert_eq!(clock.used().as_mins(), 67);
     let week = at("11:00")?..at("12:00")?;
     let ended = Ended {
@@ -175,7 +182,7 @@ fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
     let clock =
         task(lines)?.clock("Oven", &(at("10:00")?..at("10:55")?), &Beside::default());
 
-    assert_eq!(minutes(&clock), [30, 20, 5, 0]);
+    assert_eq!(clock.minutes(), [30, 20, 5, 0]);
     Ok(())
 }
 
@@ -201,7 +208,7 @@ fn the_waits_of_runs_count_once_and_behind_the_reviews() -> Outcome {
         },
     );
 
-    assert_eq!(minutes(&clock), [28, 20, 19, 0]);
+    assert_eq!(clock.minutes(), [28, 20, 19, 0]);
     Ok(())
 }
 
@@ -219,14 +226,14 @@ fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
         Ok(task.clock("Oven", &(at(from)?..at(until)?), &Beside::default()))
     };
 
-    assert_eq!(minutes(&clock("10:00", "11:20")?), [35, 0, 0, 45]);
+    assert_eq!(clock("10:00", "11:20")?.minutes(), [35, 0, 0, 45]);
     assert_eq!(
-        minutes(&clock("11:00", "11:20")?),
+        clock("11:00", "11:20")?.minutes(),
         [20, 0, 0, 0],
         "from its second take on"
     );
     assert_eq!(
-        minutes(&clock("10:00", "10:45")?),
+        clock("10:00", "10:45")?.minutes(),
         [15, 0, 0, 30],
         "still nobody's"
     );
