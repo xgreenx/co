@@ -1426,6 +1426,11 @@ struct Named {
     commit: Option<String>,
     head: Option<String>,
     release: Option<String>,
+    pr: Option<String>,
+    #[serde(default)]
+    requests: Vec<String>,
+    #[serde(default)]
+    handed_on: BTreeMap<String, String>,
 }
 
 impl Named {
@@ -1435,12 +1440,18 @@ impl Named {
         fn names_no<T: FromStr>(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| text.parse::<T>().is_err())
         }
+        fn is_no_change(text: &String) -> bool {
+            text.parse::<ChangeName>().is_err()
+        }
         fn names_no_commit(text: &Option<String>) -> bool {
             text.as_ref().is_some_and(|text| !text.is_empty()) && names_no::<Sha>(text)
         }
         serde_json::from_str(line).is_ok_and(|named: Named| match kind {
-            "pr" | "pr-row" | "pr-row-left" | "pr-look" | "pr-helped" | "settled"
-            | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
+            "pr" | "pr-row" | "pr-row-left" | "pr-joined" | "pr-look" | "pr-helped"
+            | "settled" | "tagged" | "untagged" => names_no::<ChangeName>(&named.url),
+            "shape-asked" | "shape-settled" => names_no::<ChangeName>(&named.pr),
+            "look-opened" | "look-later" => named.requests.iter().any(is_no_change),
+            "left" => named.handed_on.keys().any(is_no_change),
             "outside" => names_no::<PullRequestRef>(&named.url),
             "change-opened" => {
                 names_no::<ChangeId>(&named.change)
