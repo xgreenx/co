@@ -1,10 +1,10 @@
-//! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps the
-//! short ones waiting for long or takes far longer than usual, and how each run of its own ended, with how many tests ran and what failed, so nobody
-//! watches the queue or opens a log to learn that. What one pass finds for a member is one message, and so are ends that
-//! come within a minute while another run of the member is open. A passed run is told with the last end of its member's
-//! runs in the same clone, or with the first that did not pass. A message wakes the member, but for passed runs while
-//! another run of its own is not over: that one's end wakes it. A team lead hears once of a compiler's cache on the slow
-//! cores.
+//! The run ends duty: tells each member once that its hold of the machine's queue began, that a run of its own keeps
+//! the short ones waiting for long or takes far longer than usual, and how each run of its own ended, with how many
+//! tests ran and what failed, so nobody watches the queue or opens a log to learn that. What one pass finds for a
+//! member is one message, and so are ends that come within a minute while another run of the member is open. A passed
+//! run is told with the last end of its member's runs in the same clone, or with the first that did not pass. A message
+//! wakes the member, but for passed runs while another run of its own is not over: that one's end wakes it. A team lead
+//! hears once of a compiler's cache on the slow cores.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
