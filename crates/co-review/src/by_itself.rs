@@ -644,6 +644,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         after: &[PullRequestRef],
     ) -> Result<Vec<Leaves>, CompanyError> {
+        if after.is_empty() {
+            return Ok(Vec::new());
+        }
         let states = github.pr_states(after)?;
         let mut leaves = Vec::new();
         for other in after {

@@ -265,14 +265,14 @@ impl Complete {
     }
 }
 
-/// The judgement of `size` lines at once, as a turn of the duty makes it, and what it asks for.
+/// The judgement of `size` lines at once, as a turn of the duty makes it, and what it asks for. Each is found as it is
+/// where it is read alone.
 fn judged_at_once(size: usize) -> Outcome<Cost> {
     let mut request = Complete::open()?;
     let mut prs = Vec::new();
     for number in 100..100 + size {
         let url = format!("https://github.com/{REPO}/pull/{number}");
         request.desk.write_as("developer", linked(&url))?;
-        request.desk = request.desk.approved(&url)?;
         request.lines.0.insert(url.clone(), vec![line(&url, &[])?]);
         request.github.stands_as(URL, &url);
         prs.push(pull(&url));
@@ -287,8 +287,9 @@ fn judged_at_once(size: usize) -> Outcome<Cost> {
         let found = prs.iter().map(|pr| co.by_itself(&request.github, &by, pr));
         Ok(found.collect::<Result<_, _>>()?)
     });
+    let alone = co.by_itself(&request.github, &request.judging(), &pull(pr!(100)))?;
     for found in found? {
-        assert_eq!(Complete::told(&found), Vec::<String>::new());
+        assert_eq!(found.leaves, alone.leaves);
     }
     Ok(cost)
 }

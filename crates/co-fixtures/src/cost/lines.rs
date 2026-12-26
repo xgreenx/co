@@ -358,7 +358,23 @@ const LINES: &[Line] = &[
     },
     Line {
         of: "selfmerge",
-        first: &[],
+        first: &[
+            Grows {
+                what: What::Calls,
+                each: 3,
+                why: "breach: the files of each request, its reviews and who touched it are asked for one by one",
+            },
+            Grows {
+                what: What::Asked,
+                each: 5,
+                why: "the same, and the checks and the state of all requests, each in one call",
+            },
+            Grows {
+                what: What::Looks,
+                each: 4,
+                why: "breach: each judgement asks four times for the time of each task's log",
+            },
+        ],
         again: &[],
     },
     Line {
