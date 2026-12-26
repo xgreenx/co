@@ -292,8 +292,8 @@ impl Found {
 
     /// The lock of macOS stands in `home` as `[lock]` of the checkout's `shell.toml` has it. What differs is told: a
     /// change of the table is laid after it merged. What reads all the same in a closed place is no state of the checkout:
-    /// `co lock check` looks for it. A table that does not read is told with the others. A path of the table without a rule
-    /// of Claude Code's is wrong: Claude's own file tools, which the lock does not hold, would reach it.
+    /// `co lock check` looks for it. A table that does not read is told with the others. The table and the rules
+    /// of Claude Code name the same paths: a difference is wrong.
     fn lock(&mut self, build: &Build, home: &Home) {
         let Ok(Some(lock)) = ShellToml::of(build).map(|shell| shell.lock) else {
             return;
