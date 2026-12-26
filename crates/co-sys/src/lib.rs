@@ -28,7 +28,7 @@ pub use folder::OwnFolder;
 pub use lock::FileLock;
 #[cfg(target_os = "macos")]
 pub use notifications::Notifications;
-pub use process::{Entry, Process};
+pub use process::{Entry, Process, Spent};
 pub use session::NewSession;
 pub use size::Size;
 pub use space::{Bytes, FreeSpace, OwnSpace};

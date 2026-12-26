@@ -1,0 +1,32 @@
+use std::sync::Arc;
+
+use co_core::{Clock as _, Refusal};
+use co_watch::costs::{Costs, Serving};
+
+use super::Starting;
+use crate::cmd::daemon::common::Common;
+use crate::provenance::Provenance;
+
+impl Starting<'_> {
+    /// Starts [`Costs`].
+    pub fn costs(&mut self) -> Result<(), Refusal> {
+        let Common {
+            daemon,
+            program,
+            staff,
+            clock,
+            ..
+        } = self.common;
+        let here = Provenance::here();
+        self.start(Costs::of(
+            &daemon.home,
+            Serving {
+                version: here.to_string(),
+                commit: here.commit().map(str::to_owned),
+                program: program.clone(),
+            },
+            Arc::clone(staff),
+            clock.now(),
+        ))
+    }
+}

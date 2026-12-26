@@ -5,6 +5,7 @@ use std::ffi::OsString;
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// `PROC_PIDUNIQIDENTIFIERINFO`, `proc_pidinfo`'s flavor that answers a process's ids, its pid version among them.
 #[cfg(target_os = "macos")]
@@ -131,6 +132,48 @@ impl Process {
         Some((kib("RssAnon:")? + kib("VmSwap:")?) * 1024)
     }
 
+    /// What the process has used, also once it exited, until its parent waits on it. None when no process has this pid or
+    /// it is another user's.
+    #[cfg(target_os = "macos")]
+    pub fn spent(self) -> Option<Spent> {
+        // SAFETY: `rusage_info_v4` is plain C data, for which all-zero bytes are a value.
+        let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
+        // SAFETY: `info` is the `repr(C)` struct of the flavor asked for and outlives the call; proc_pid_rusage writes
+        // that struct alone and returns 0 once it has.
+        let failed = unsafe { libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast()) };
+        if failed != 0 {
+            return None;
+        }
+        Some(Spent {
+            own: Ticks(info.ri_user_time + info.ri_system_time).time()?,
+            children: Ticks(info.ri_child_user_time + info.ri_child_system_time).time()?,
+            read: info.ri_diskio_bytesread,
+        })
+    }
+
+    /// What the process has used, also once it exited, until its parent waits on it: `/proc/<pid>`. None when no process
+    /// has this pid.
+    #[cfg(not(target_os = "macos"))]
+    pub fn spent(self) -> Option<Spent> {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.0)).ok()?;
+        // After the name, which ends at the last `)`, the times are the twelfth field to the fifteenth, in clock ticks.
+        let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        let ticks = |at: usize| -> Option<u64> { fields.get(at)?.parse().ok() };
+        // SAFETY: sysconf reads a constant of the system and writes no memory.
+        let hertz = u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).ok()?.max(1);
+        let time = |ticks: u64| Duration::from_millis(ticks * 1000 / hertz);
+        // An exited process's reads are told to nobody.
+        let io = std::fs::read_to_string(format!("/proc/{}/io", self.0)).unwrap_or_default();
+        let read = io
+            .lines()
+            .find_map(|line| line.strip_prefix("read_bytes: ")?.parse().ok());
+        Some(Spent {
+            own: time(ticks(11)? + ticks(12)?),
+            children: time(ticks(13)? + ticks(14)?),
+            read: read.unwrap_or_default(),
+        })
+    }
+
     /// Off macOS no pid version is read.
     #[cfg(not(target_os = "macos"))]
     pub fn version(self) -> Option<i32> {
@@ -156,5 +199,35 @@ impl Process {
     #[cfg(not(target_os = "macos"))]
     pub fn file(self) -> Option<PathBuf> {
         std::fs::read_link(format!("/proc/{}/exe", self.0)).ok()
+    }
+}
+
+/// What a process has used of the machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spent {
+    /// Its own processor time.
+    pub own: Duration,
+    /// That of the programs it started and waited for, and of theirs.
+    pub children: Duration,
+    /// The bytes it read from a disk itself: what was still in memory counts for nothing.
+    pub read: u64,
+}
+
+/// A time as the kernel of macOS counts it, in units that differ from one processor to the next.
+#[cfg(target_os = "macos")]
+struct Ticks(u64);
+
+#[cfg(target_os = "macos")]
+impl Ticks {
+    #[expect(deprecated, reason = "libc names another crate for this one call")]
+    fn time(&self) -> Option<Duration> {
+        let mut unit = libc::mach_timebase_info { numer: 0, denom: 0 };
+        // SAFETY: the call writes the two numbers of `unit`, which outlives it.
+        let failed = unsafe { libc::mach_timebase_info(&raw mut unit) };
+        if failed != 0 || unit.denom == 0 {
+            return None;
+        }
+        let nanos = u128::from(self.0) * u128::from(unit.numer) / u128::from(unit.denom);
+        u64::try_from(nanos).ok().map(Duration::from_nanos)
     }
 }

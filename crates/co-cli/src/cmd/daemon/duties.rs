@@ -7,6 +7,7 @@ mod calls;
 mod checks;
 mod closed_places;
 mod conflicts;
+mod costs;
 mod crowded;
 mod days;
 mod deploys;
@@ -99,6 +100,7 @@ impl<'c> Starting<'c> {
         starting.checks()?;
         starting.closed_places()?;
         starting.conflicts()?;
+        starting.costs()?;
         starting.days()?;
         starting.deploys()?;
         starting.disk_space()?;

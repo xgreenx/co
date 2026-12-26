@@ -8,7 +8,7 @@ use co_core::Sha;
 use co_core::company::PROGRAM_REPOSITORY;
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::tasks::commit_id;
-use co_github::{FetchLogin, GitHub as _, GitHubError, Mirrors, Source};
+use co_github::{Brought, FetchLogin, GitHub as _, GitHubError, Mirrors, Source};
 use co_watch::program::{Built, Program};
 use tempfile::TempDir;
 
@@ -32,6 +32,10 @@ impl Program for Holding {
     fn holds(&self, commit: &Sha) -> Result<bool, GitHubError> {
         let repo = PROGRAM_REPOSITORY.parse().expect("a repository");
         self.github.contains(&repo, commit, &self.commit)
+    }
+
+    fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
+        Ok(Vec::new())
     }
 }
 
@@ -101,4 +105,21 @@ fn a_program_tells_its_merges_from_one_fetch() {
     newer.holds(&first).expect_err("GitHub is away");
     fs::rename(&gone, shelf.root.path().join("origin")).expect("GitHub is back");
     assert!(held(&newer, &later) && held(&newer, &latest));
+}
+
+/// Break: name the commits of a request's own branch.
+#[test]
+fn a_program_names_the_requests_it_brought_and_their_files() {
+    let shelf = Shelf::open();
+    let [before, _, served] = ["one", "two (#5)", "three (#6)"].map(|text| shelf.merges(text));
+    let program = shelf.built(&served);
+    assert!(program.holds(&before).expect("git tells"));
+    let brought = program.brought(before.as_str()).expect("git tells");
+    let of = |n: u64| Brought {
+        pr: format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}")
+            .parse()
+            .expect("a request"),
+        files: vec!["a.txt".to_owned()],
+    };
+    assert_eq!(brought, [of(5), of(6)]);
 }
