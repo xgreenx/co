@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 use co_core::company::OWNER;
 use co_core::{Command as Run, CommandRunner, Done, RunError, System};
 use co_fixtures::Program;
-use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::{Clones, command, git};
 use co_store::board::Table;
 use co_store::origin::{Origin, OriginError};
@@ -657,7 +656,7 @@ fn the_table_names_co_publish_and_its_log_while_commits_wait() {
     Main::write(&store, "{}");
     let log = main.home.join(LOG);
 
-    let table = Table::of(&store, &FakeGitHub::new(), &log, &BTreeMap::new())
+    let table = Table::of(&store, &log, &BTreeMap::new())
         .expect("the table")
         .to_string();
 
