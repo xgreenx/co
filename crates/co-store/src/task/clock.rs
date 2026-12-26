@@ -27,7 +27,7 @@ use super::Task;
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goes {
-    /// Its member reviews a request of somebody else. It rests the member's own work alone: a wait goes on beside it.
+    /// Its member reviews a request of somebody else or helps with it. It rests the member's own work alone: a wait goes on beside it.
     Helping,
     /// A run waits for its turn.
     InQueue,
@@ -129,42 +129,48 @@ pub struct Beside {
     pub turns: Vec<Range<Timestamp>>,
     /// When the owner held it.
     pub held: Vec<Range<Timestamp>>,
-    /// When its member reviewed requests of others.
+    /// When its member reviewed requests of others or helped with them.
     pub helped: Vec<Range<Timestamp>>,
 }
 
-/// When each member reviewed requests of others, by the member's name.
+/// When each member reviewed requests of others or helped with them, by the member's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Helped(BTreeMap<String, Vec<Range<Timestamp>>>);
 
 impl Helped {
     /// How long before its verdict a review counts at most: whoever is called to one that nobody else can give may be away
-    /// for hours before they begin.
+    /// for hours before they begin. A help counts no longer: its time is the helper's own word.
     const LONGEST: SignedDuration = SignedDuration::from_mins(30);
 
-    /// The reviews that ended with a verdict from `since` on, by the logs of `tasks`. One that does not say when it was
-    /// taken is left out.
+    /// The reviews that ended with a verdict from `since` on and the helps told since, by the logs of `tasks`. A review
+    /// that does not say when it was taken is left out.
     pub fn of<'t>(tasks: impl IntoIterator<Item = &'t Task>, since: Timestamp) -> Helped {
         let mut helped = Helped::default();
         for task in tasks {
             let late = task.events.iter().rev();
             let late = late.take_while(|event| Timestamp::from(event.at) >= since);
             for event in late {
-                let Body::Verdict(verdict) = &event.body else {
-                    continue;
-                };
-                let Some(taken) = verdict.taken else {
-                    continue;
-                };
-                let member = task.member_id(&event.session);
-                let name = match verdict.name.is_empty() {
-                    true => task.names.get(member).map_or(member, String::as_str),
-                    false => &verdict.name,
-                };
                 let end = Timestamp::from(event.at);
-                let from = Timestamp::from(taken).max(end - Helped::LONGEST);
+                let (name, from) = match &event.body {
+                    Body::Verdict(verdict) => {
+                        let Some(taken) = verdict.taken else {
+                            continue;
+                        };
+                        let member = task.member_id(&event.session);
+                        let name = match verdict.name.is_empty() {
+                            true => task.names.get(member).map_or(member, String::as_str),
+                            false => &verdict.name,
+                        };
+                        (name, Timestamp::from(taken))
+                    }
+                    Body::PrHelped(help) => {
+                        let took = SignedDuration::from_mins(help.minutes.into());
+                        (help.name.as_str(), end - took)
+                    }
+                    _ => continue,
+                };
                 let own = helped.0.entry(name.to_owned()).or_default();
-                own.push(from..end);
+                own.push(from.max(end - Helped::LONGEST)..end);
             }
         }
         helped

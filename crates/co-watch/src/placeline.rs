@@ -141,7 +141,51 @@ pub struct Finished {
     pub works: Option<At>,
 }
 
+/// How long a finished change waited until its author heard of a place, or another request took it in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waited {
+    /// The repository it goes into.
+    pub repo: Repo,
+    /// Since when it waited.
+    pub since: At,
+    /// Until when.
+    pub until: At,
+}
+
+impl Waited {
+    /// The name in the daemon's state of the file that keeps the last ones.
+    pub const FILE: &'static str = "place-waits.json";
+
+    /// How long one is kept: the days that are counted, and one that is not over.
+    const KEPT: SignedDuration = SignedDuration::from_hours(8 * 24);
+
+    /// Those kept at `path`; none where nothing waited yet.
+    pub fn kept(path: PathBuf) -> Result<Vec<Waited>, StateError> {
+        Ok(StateFile::<Vec<Waited>>::open(path)?.state().clone())
+    }
+
+    /// How long it waited.
+    pub fn time(&self) -> SignedDuration {
+        Timestamp::from(self.until).duration_since(self.since.into())
+    }
+}
+
 impl Finished {
+    /// Its wait, over at `until`.
+    fn waited(&self, until: At) -> Waited {
+        Waited {
+            repo: self.repo.clone(),
+            since: self.since,
+            until,
+        }
+    }
+
+    /// Whether its author heard of no place yet and does of one in `now`, the line as it is after a change.
+    fn is_called(&self, now: &[Finished]) -> bool {
+        let same = |one: &&Finished| one.is(&self.repo, &self.tip.branch);
+        self.told.is_none() && now.iter().find(same).is_some_and(|one| one.told.is_some())
+    }
+
     /// Those of `line` whose author has not heard of a place.
     fn waiting(line: &[Finished]) -> impl Iterator<Item = &Finished> {
         line.iter().filter(|one| one.waits())
@@ -342,9 +386,11 @@ impl Places<'_> {
     }
 }
 
-/// The line of each repository, kept in one file.
+/// The line of each repository, kept in one file, and how long the last ones waited.
 pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
+    /// The waits that ended lately, in a file beside the line's.
+    waits: Mutex<StateFile<Vec<Waited>>>,
     room: Arc<Room>,
     clock: Arc<dyn Clock + Send + Sync>,
     bell: Bell,
@@ -361,6 +407,7 @@ impl PlaceLine {
         room: Arc<Room>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> Result<PlaceLine, StateError> {
+        let beside = path.with_file_name(Waited::FILE);
         let line = match StateFile::open(path.clone()) {
             Err(error @ StateError::Shape { .. }) => {
                 tracing::warn!(%error, "placeline: whoever waited for a place has to ask again");
@@ -368,9 +415,13 @@ impl PlaceLine {
             }
             line => line?,
         };
+        let waits = StateFile::open_or_set_aside(beside, |error| {
+            tracing::warn!(%error, "placeline: the waits are counted anew");
+        })?;
         let (bell, rung) = Bell::hung();
         Ok(PlaceLine {
             line: Mutex::new(line),
+            waits: Mutex::new(waits),
             room,
             clock,
             bell,
@@ -384,14 +435,35 @@ impl PlaceLine {
         let mut now = line.state().clone();
         let done = change(&mut now);
         let news = !Finished::waiting(line.state()).eq(Finished::waiting(&now));
+        let called = line.state().iter().filter(|one| one.is_called(&now));
+        let called: Vec<Finished> = called.cloned().collect();
         if let Err(error) = line.save(&now) {
             tracing::warn!(%error, "placeline: a change of the line is not kept");
         }
         drop(line);
+        self.ended(&called);
         if news {
             self.room.moved(Part::Line);
         }
         done
+    }
+
+    /// Writes down that the wait of each of `changes` ended now.
+    fn ended(&self, changes: &[Finished]) {
+        if changes.is_empty() {
+            return;
+        }
+        let now = self.clock.now();
+        let mut waits = self.waits.lock().whole();
+        let kept = waits
+            .state()
+            .iter()
+            .filter(|one| now.duration_since(one.until.into()) < Waited::KEPT);
+        let ended = changes.iter().map(|one| one.waited(now.into()));
+        let all: Vec<Waited> = kept.cloned().chain(ended).collect();
+        if let Err(error) = waits.save(&all) {
+            tracing::warn!(%error, "placeline: how long a change waited is not kept");
+        }
     }
 
     /// Puts `finished` at the end of its line, or leaves it where it stands already, and says how many stand before it.
@@ -498,9 +570,16 @@ impl PlaceLine {
             one.repo == *repo
                 && (one.is_brought(open) || one.row.as_ref().is_some_and(&is_cancelled))
         };
-        if self.line.lock().whole().state().iter().any(over) {
-            self.change(|line| line.retain(|one| !over(one)));
+        let line = self.line.lock().whole().state().clone();
+        if !line.iter().any(over) {
+            return;
         }
+        let joined = |one: &&Finished| {
+            one.repo == *repo && one.told.is_none() && one.is_brought(open)
+        };
+        let joined: Vec<Finished> = line.iter().filter(joined).cloned().collect();
+        self.change(|line| line.retain(|one| !over(one)));
+        self.ended(&joined);
     }
 
     /// Puts the change on `branch`, of `repo` where that is named, before all of its repository that wait their turn, by

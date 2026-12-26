@@ -354,13 +354,13 @@ impl Follow for Changes {
 }
 
 /// The company's queue, its settings beside it.
-struct Queue<'c, 'e> {
+pub(crate) struct Queue<'c, 'e> {
     company: &'c Company<'e>,
-    runs: Runs,
+    pub(crate) runs: Runs,
 }
 
 impl<'c, 'e> Queue<'c, 'e> {
-    fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
+    pub(crate) fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
         Ok(Queue {
             company,
             runs: Runs::home(company.home()?)?,
@@ -382,7 +382,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// Refused where the owner's stop holds `what`, or where it names a row its task's plan does not have. A store
     /// that does not read lets it through, with a warning.
-    fn stopped(&self, what: &What) -> Result<(), Refusal> {
+    pub(crate) fn stopped(&self, what: &What) -> Result<(), Refusal> {
         let store = match self.company.reader() {
             Ok(store) => store,
             Err(error) => {
@@ -414,7 +414,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     }
 
     /// Adds a run and starts its process, which waits for the turn.
-    fn start(&self, what: What) -> Result<u64, Refusal> {
+    pub(crate) fn start(&self, what: What) -> Result<u64, Refusal> {
         let place = self.runs.add(what, SystemClock.now().into())?;
         let id = place.id();
         self.process(place)
@@ -847,6 +847,7 @@ impl AddArgs {
             part: front
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
+            in_turn: None,
         };
         if what.server.is_none() && queue.hosted(&what, lanes)? {
             what.server = Some(SANDBOXED.to_owned());
@@ -1140,6 +1141,7 @@ impl HoldArgs {
             server: None,
             public: false,
             part: self.span.or(longest),
+            in_turn: None,
         })?;
         Ok(format!(
             "hold {id} starts once what runs now has ended; `co run out {id} --because …` ends it\n"

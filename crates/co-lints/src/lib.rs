@@ -25,6 +25,7 @@ mod nested;
 mod project;
 mod script;
 mod since;
+mod solidity;
 mod standing;
 mod stored;
 mod taken;
@@ -66,6 +67,12 @@ pub use project::Project;
 pub use script::{
     Script,
     Unparsed,
+};
+pub use solidity::{
+    InContracts,
+    Solidity,
+    Switched,
+    Texts,
 };
 pub use standing::{
     Judged,

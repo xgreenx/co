@@ -33,6 +33,12 @@ const LINTS: &str = "lints.toml";
 pub(crate) const FREE_FUNCTION: &str = "free-function";
 /// The lint for code that nobody uses: it has to know where a repository's programs start.
 const UNUSED_CODE: &str = "unused-code";
+/// The lint for a setter that changes what a check read before something was stored under it.
+pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
+/// The lint for the classic holes of a contract.
+pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
+/// The lint for a check of a contract that no test misses.
+pub(crate) const UNTESTED_GUARD: &str = "untested-guard";
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -164,6 +170,27 @@ impl Lint {
             reads: &[".rs"],
             finds: Finds::InFile(|file| file.asks_in_loops()),
         },
+        Lint {
+            name: LOOSENED_CHECK,
+            question: "This setter changes what that check read. Does the check still hold, and where?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: CONTRACT_HOLE,
+            question: "What keeps somebody from using this against the contract or its users?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: UNTESTED_GUARD,
+            question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
     ];
 
     /// The lint called `name`; none where there is none, as of a later version.
@@ -194,6 +221,11 @@ impl Lint {
             find,
         });
         finds.collect()
+    }
+
+    /// Whether it needs nothing but the texts of the changed files.
+    fn needs_text_alone(&self) -> bool {
+        self.name == FREE_FUNCTION || matches!(self.finds, Finds::InFile(_))
     }
 
     /// Whether it reads the file at `path`.
@@ -312,20 +344,19 @@ impl LintRules {
 
     /// The lints that are not off and need nothing but the texts of the changed files.
     pub fn by_text(&self) -> BTreeSet<LintName> {
-        let by_text = |lint: &&Lint| {
-            lint.name == FREE_FUNCTION || matches!(lint.finds, Finds::InFile(_))
-        };
-        let on = Lint::ALL.iter().filter(by_text);
+        let on = Lint::ALL.iter().filter(|lint| lint.needs_text_alone());
         on.filter(|lint| self.of_lint(lint) != LintMode::Off)
             .map(|lint| LintName::fixed(lint.name))
             .collect()
     }
 
-    /// Whether a lint that is not off reads the file at `path`.
+    /// Whether a lint that is not off, and needs nothing but the texts of the changed files or of the whole repository,
+    /// reads the file at `path`.
     pub fn read(&self, path: &str) -> bool {
-        Lint::ALL
-            .iter()
-            .any(|lint| lint.reads(path) && self.of_lint(lint) != LintMode::Off)
+        let mut by_text = Lint::ALL.iter().filter(|lint| {
+            lint.needs_text_alone() || matches!(lint.finds, Finds::InTree(_))
+        });
+        by_text.any(|lint| lint.reads(path) && self.of_lint(lint) != LintMode::Off)
     }
 
     /// Whether an approve may have to wait for answers.

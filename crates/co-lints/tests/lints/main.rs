@@ -4,9 +4,11 @@ mod apart;
 mod change;
 mod finds;
 mod growth;
+mod guards;
 mod layers;
 mod rules;
 mod scripts;
+mod solidity;
 mod standing;
 mod tree;
 
