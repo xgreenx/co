@@ -21,6 +21,7 @@ use crate::allowance::InWork;
 use crate::at_work::{AtRest, Known};
 use crate::company::{Company, CompanyError};
 use crate::free::FreeRow;
+use crate::plan::Ended;
 
 /// A member whose open rows are all in open pull requests or wait for other rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,9 +289,12 @@ impl<'r> Board<'r> {
         self.stages.as_ref()?.rows.get(&subtask)
     }
 
-    /// Whether `row` of `task` leaves its member something to write now; none where nobody told it.
+    /// Whether `row` of `task` leaves its member something to write now; none where nobody told it, as of a stopped row on
+    /// a board that no hold counts on.
     fn writes(&self, task: &Task, row: &Row) -> Option<bool> {
-        self.standing(task, row)?.writes
+        let standing = self.standing(task, row)?;
+        let past = self.hold.is_none() && standing.stage == Stage::Stopped;
+        standing.writes.filter(|_| !past)
     }
 
     /// The open pieces of `member` that leave it nothing to write, each with what it waits for.
@@ -542,7 +546,120 @@ impl Board<'_> {
     }
 }
 
+/// Who still has work to start after rows ended, and which ended members have no row left.
+pub struct AfterEnded {
+    /// Each member on the staff with a row to work on now, by session.
+    pub busy: BTreeMap<String, InWork>,
+    /// Each ended member with no row left to start, by session.
+    pub last: BTreeMap<String, LastRow>,
+}
+
+/// The board and its staff under one write, for deciding whether an ended member has no row left.
+struct LastBoard<'a> {
+    /// The task whose rows ended.
+    task_id: &'a TaskId,
+    board: Board<'a>,
+    roster: &'a Roster,
+    limits: StaffLimits,
+}
+
+impl LastBoard<'_> {
+    /// What the leads hear of `member` after its rows `ended`, written to the task's log; none where they need not.
+    fn record(
+        &self,
+        company: &mut Company<'_>,
+        write: &mut Write<'_>,
+        member: &Member,
+        ended: &[String],
+    ) -> Result<Option<LastRow>, CompanyError> {
+        let task_id = self.task_id;
+        let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
+        let owns_here = self.board.tasks.iter().find(here);
+        if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &self.board).rows.is_empty()) {
+            return Ok(None);
+        }
+        let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
+        let mut last = LastRow {
+            name: member.name.clone(),
+            rows: 0,
+            prs: 0,
+            waiting: Vec::new(),
+            free: self
+                .board
+                .free(member, &self.limits, company.sharing(self.roster, write.now())),
+            resting: self
+                .roster
+                .members()
+                .iter()
+                .filter(|other| other.role == member.role && other.session != member.session && self.board.rests(other))
+                .count(),
+            unbuilt: Vec::new(),
+        };
+        let (mut to_start, mut had_one) = (0, ended.is_empty());
+        for planned in &self.board.tasks {
+            let (task, share) = (&planned.task, planned.share(member, &self.board));
+            to_start += share.to_start();
+            had_one |= here(&planned) && share.ready.len() + ended.len() > share.rowless;
+            held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
+            last.rows += share.rows.len();
+            last.prs += if share.rows.is_empty() { 0 } else { share.prs };
+            last.waiting.extend(share.waiting);
+        }
+        if to_start > 0 || !had_one || self.board.said(member, &held) {
+            return Ok(None);
+        }
+        let heard = LastRows {
+            member: member.session.clone(),
+            rows: held,
+        };
+        last.unbuilt = Company::unbuilt(write, task_id)?;
+        company.append(write, task_id.as_str(), heard.into(), None)?;
+        Ok(Some(last))
+    }
+}
+
 impl Company<'_> {
+    /// Checks which members are busy after rows of `task_id` ended and records `LastRows` for each of `ended` that has
+    /// no row left to start, in one write and one read of the board. `skip_last` names a lead writer whose own rows are
+    /// not reported as last.
+    pub fn after_ended(
+        &mut self,
+        task_id: &TaskId,
+        ended: &[Ended],
+        skip_last: Option<&str>,
+        questions: TaskQuestions,
+    ) -> Result<AfterEnded, CompanyError> {
+        let roster = self.staff()?;
+        let limits = self.build.limits()?;
+        let store = self.store;
+        let known = Known {
+            questions,
+            stages: self.stages.stages(),
+        };
+        store.write(|write| {
+            let board = LastBoard {
+                task_id,
+                board: self.board_in(write, &roster, known)?,
+                roster: &roster,
+                limits,
+            };
+            let busy = board.board.busy(&roster);
+            let mut last = BTreeMap::new();
+            for one in ended {
+                if skip_last == Some(one.member.as_str()) {
+                    continue;
+                }
+                let Some(member) = roster.by_session(&one.member) else {
+                    continue;
+                };
+                if let Some(row) = board.record(self, write, member, &one.rows)? {
+                    last.insert(one.member.clone(), row);
+                }
+            }
+            Ok(AfterEnded { busy, last })
+        })
+    }
+
     /// What the leads of `task_id` hear of the staff member `session` after its pull request was linked there, or after
     /// a write closed its rows `ended` there: that it has no row left to start. None while it has one, when it owns no
     /// open row there and `ended` none, and when they heard it for these rows before; the task records that they did.
@@ -563,46 +680,13 @@ impl Company<'_> {
         let store = self.store;
         let known = self.known_now()?;
         store.write(|write| {
-            let board = self.board_in(write, &roster, known)?;
-            let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
-            let owns_here = board.tasks.iter().find(here);
-            if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member, &board).rows.is_empty()) {
-                return Ok(None);
-            }
-            let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
-            let mut last = LastRow {
-                name: member.name.clone(),
-                rows: 0,
-                prs: 0,
-                waiting: Vec::new(),
-                free: board.free(member, &limits, self.sharing(&roster, write.now())),
-                resting: roster
-                    .members()
-                    .iter()
-                    .filter(|other| other.role == member.role && other.session != member.session && board.rests(other))
-                    .count(),
-                unbuilt: Vec::new(),
+            let board = LastBoard {
+                task_id,
+                board: self.board_in(write, &roster, known)?,
+                roster: &roster,
+                limits,
             };
-            let (mut to_start, mut had_one) = (0, ended.is_empty());
-            for planned in &board.tasks {
-                let (task, share) = (&planned.task, planned.share(member, &board));
-                to_start += share.to_start();
-                had_one |= here(&planned) && share.ready.len() + ended.len() > share.rowless;
-                held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
-                last.rows += share.rows.len();
-                last.prs += if share.rows.is_empty() { 0 } else { share.prs };
-                last.waiting.extend(share.waiting);
-            }
-            if to_start > 0 || !had_one || board.said(member, &held) {
-                return Ok(None);
-            }
-            let heard = LastRows {
-                member: member.session.clone(),
-                rows: held,
-            };
-            last.unbuilt = Company::unbuilt(write, task_id)?;
-            self.append(write, task_id.as_str(), heard.into(), None)?;
-            Ok(Some(last))
+            board.record(self, write, member, ended)
         })
     }
 }

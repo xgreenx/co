@@ -9,6 +9,7 @@ use co_messages::answer::Served;
 use co_messages::msg::order::RunOrderRoute;
 use co_messages::msg::run_order::RunOrders;
 use co_watch::deploys::DeployRow;
+use co_watch::runwatch::Watched;
 
 use super::Handlers;
 use crate::cmd::daemon::Serves;
@@ -52,6 +53,7 @@ impl Common<'_> {
         let doers = CompanyDoers::installed(&self.github, &daemon.build, &daemon.settings, &daemon.home, &folder);
         let acts = Acts::installed(&daemon.build).map_err(|error| error.to_string())?;
         let deploys = DeployRow::all(&daemon.build).map_err(|error| error.to_string())?;
+        let stops = Watched::stops(&daemon.build).map_err(|error| error.to_string())?;
         Ok(RunOrders {
             sending: self.sending(),
             staff: self.staff.clone(),
@@ -59,6 +61,7 @@ impl Common<'_> {
             acting: Arc::new(doers.map_err(|error| error.to_string())?),
             acts: Arc::new(acts),
             deploys: deploys.into_iter().map(|row| (row.repo, row.workflow)).collect(),
+            stops,
             again: AskAgain::default(),
             copies: Mirrors {
                 folder: folder.join(HEADS),

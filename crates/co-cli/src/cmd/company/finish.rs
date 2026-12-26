@@ -95,7 +95,7 @@ impl Command for FinishArgs {
         let finish = co.finish(&id, &row.join(" "), how, github.as_ref())?;
         out.print(&finish)?;
         if let Finish::Closed(closed) = finish {
-            let ended = Post { place, out }.rows_ended(&mut co, &id, &closed.planned);
+            let ended = Post { place, out }.rows_ended(&mut co, &id, &closed);
             Post::landed(ended, format!("the messages that rows of {id} are done"));
             Post { place, out }.next_piece()?;
         }

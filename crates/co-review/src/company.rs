@@ -691,7 +691,8 @@ impl Company<'_> {
         }
         let roster = self.staff()?;
         let (member, limits) = (self.standing(&roster)?, self.build.limits()?);
-        if let Some(ended) = self.awaiting_fresh(&roster)?.get(&member.session) {
+        let session = &member.session;
+        if let Some(ended) = self.awaiting_fresh(&roster, Some(session))?.get(session) {
             return Err(Refusal::new(format!(
                 "you ended row {} of {}: begin an empty conversation first, then take the next row.",
                 ended.row, ended.task

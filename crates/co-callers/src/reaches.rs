@@ -78,7 +78,7 @@ pub struct Trace<'r> {
 
 impl Trace<'_> {
     /// Its place among others: the smaller, the more it tells.
-    fn order(&self) -> (usize, bool, usize) {
+    pub fn order(&self) -> (usize, bool, usize) {
         (self.to.ways.len(), self.to.new, self.way.through.len())
     }
 }
