@@ -97,7 +97,7 @@ trait Minutes {
 
 impl Minutes for Clock {
     fn minutes(&self) -> [i64; 4] {
-        [self.work, self.reviews, self.queue, self.parked]
+        [self.work.whole(), self.reviews, self.queue, self.parked]
             .map(|part: SignedDuration| part.as_mins())
     }
 }
@@ -118,6 +118,34 @@ fn rounds() -> Vec<String> {
         ends("11:30"),
     ]);
     lines
+}
+
+/// The work of a row is told apart: what its member mended after a review, their runs, the wait for a place, and the rest as
+/// writing. A moment that a run and the wait for a place share is writing, and a run within a mend is the mend. Breaks: take
+/// a mend for writing; count what two of them share twice, or as either; count a run behind a review as work; or call the
+/// first writing of a request a mend.
+#[test]
+fn a_rows_work_is_told_apart_by_what_it_went_to() -> Outcome {
+    let task = task(rounds())?;
+    let range = |from, to| -> Outcome<_> { Ok(at(from)?..at(to)?) };
+    let beside = Beside {
+        tests: vec![
+            range("10:02", "10:06")?,
+            range("10:14", "10:18")?,
+            range("10:22", "10:28")?,
+            range("10:35", "10:40")?,
+        ],
+        places: vec![range("10:12", "10:16")?],
+        ..Beside::default()
+    };
+    let clock = task.clock("Oven", &range("10:00", "11:07")?, &beside);
+    let work = clock.work;
+    let parts = [work.writing, work.tests, work.place, work.mends];
+    // 10:00 to 10:20 is before the reviews, 10:30 to 10:50 the mend.
+    assert_eq!(parts.map(|part| part.as_mins()), [12, 6, 2, 20]);
+    let without = task.clock("Oven", &range("10:00", "11:07")?, &Beside::default());
+    assert_eq!(clock.minutes(), without.minutes());
+    Ok(())
 }
 
 /// Break: count the time in another task's request as the row's own work, or for ever after its merge.
@@ -257,6 +285,30 @@ fn a_row_s_time_rests_while_its_member_reviews_for_another() -> Outcome {
 
     assert_eq!(clock.minutes(), [260, 0, 0, 40]);
     assert_eq!(clock.used().as_mins(), 260);
+    Ok(())
+}
+
+/// Ada helped another with a merge for ten minutes, and Bob did too. Breaks: leave the helps out; take Bob's for
+/// hers; or let the ten hours she types rest her row for more than half an hour.
+#[test]
+fn a_row_s_time_rests_while_its_member_helps_another() -> Outcome {
+    let own = task([takes("10:00")])?;
+    let tells = |clock: &str, who: &str, minutes: &str| {
+        let help = r#""url":"https://github.com/o/r/pull/9","name":"WHO","what":"merged main in","minutes":MANY"#;
+        let help = help.replace("WHO", who).replace("MANY", minutes);
+        line(clock, "pr-helped", who, &help)
+    };
+    let other = task([
+        tells("10:20", "ada", "10"),
+        tells("10:40", "bob", "10"),
+        tells("11:30", "ada", "600"),
+    ])?;
+
+    let helped = Helped::of([&own, &other], at("10:00")?);
+
+    // The newest first.
+    let rests = [at("11:00")?..at("11:30")?, at("10:10")?..at("10:20")?];
+    assert_eq!(helped.beside(&own, "Oven"), rests);
     Ok(())
 }
 

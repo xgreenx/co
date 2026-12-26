@@ -13,24 +13,35 @@ use std::{
 use clap::Args;
 use co_core::{
     Refusal,
+    Repo,
     Sha,
+    System,
     daemon::ask,
 };
-use co_github::github::pull_request::PullRequest;
+use co_github::{
+    GitHub,
+    github::pull_request::PullRequest,
+};
 use co_lints::{
     LintRules,
     Linted,
     Program,
     Reader,
     Sides,
+    Switched,
 };
 use co_review::diff::Whole;
 use co_watch::lints::{
+    Contracts,
+    Given,
     LintAsk,
     LintRoute,
     Linter,
 };
 
+mod guards;
+
+use self::guards::Guards;
 use crate::{
     Checked,
     Command,
@@ -45,9 +56,53 @@ const JUDGED: Duration = Duration::from_secs(60);
 impl Company<'_> {
     /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
-        LintAsk::of(pr)
-            .map(|change| self.linted_at(&change))
-            .transpose()
+        let Some(change) = LintAsk::of(pr) else {
+            return Ok(None);
+        };
+        let linted = self.linted_at(&change)?;
+        let folder = env::current_dir()
+            .map_err(|e| Refusal::new(format!("the working folder: {e}")))?;
+        let contracts = Contracts {
+            folder: &folder,
+            home: self.home()?.path(),
+            runner: &System::default(),
+        };
+        let rules = self.lint_rules()?;
+        let (read, clone) = match contracts.given(&change, &rules) {
+            Ok(Some(Given { read, clone })) => (read, clone),
+            Ok(None) => return Ok(Some(linted)),
+            Err(away) => {
+                let files = self.github()?.changed_files(pr);
+                // The other lints have looked all the same.
+                let away = match files {
+                    Ok(files) => away.linted(&files),
+                    Err(why) => Linted {
+                        unread: vec![format!(
+                            "the contracts: {away}; the request's files: {why}"
+                        )],
+                        ..Linted::default()
+                    },
+                };
+                return Ok(Some(linted.join(away)));
+            }
+        };
+        let linted = linted.join(read.linted);
+        if !Switched::asked(&rules) {
+            return Ok(Some(linted));
+        }
+        let guards = Guards {
+            company: self,
+            clone: &clone,
+            runner: &System::default(),
+        };
+        let whole = linted.unread.is_empty();
+        let tried = guards.linted(&change, &read.switched, whole);
+        // The other lints have looked all the same.
+        let tried = tried.unwrap_or_else(|why| Linted {
+            unread: vec![format!("the guards: {why}")],
+            ..Linted::default()
+        });
+        Ok(Some(linted.join(tried)))
     }
 
     /// What they say of `change`, which nobody outside the company wrote.
@@ -67,11 +122,11 @@ pub(crate) trait LintsHere {
     /// The lines for the end of `co pr diff`: each place that a lint which asks or refuses by `rules` finds, and
     /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
-    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String;
+    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String;
 }
 
 impl LintsHere for Whole {
-    fn linted_here(&self, clone: &Path, rules: &LintRules) -> String {
+    fn linted_here(&self, of: (&Repo, &Path), rules: &LintRules) -> String {
         if !self.paths().any(|path| rules.read(path)) {
             return String::new();
         }
@@ -82,7 +137,7 @@ impl LintsHere for Whole {
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&reader, rules, clone, (&start, &head), sides)
+            Linter::read((rules, &reader), of, (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
         match read.map(|linted| linted.held(rules).to_string()) {

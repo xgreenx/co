@@ -79,6 +79,7 @@ use co_core::{
     PrState,
     PullRequestRef,
     Refusal,
+    ReposAdded,
     SessionRecord,
     SystemClock,
     TaskId,
