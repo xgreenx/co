@@ -8,6 +8,7 @@ mod topics;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem;
+use std::ops;
 use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -73,6 +74,10 @@ pub struct Stream {
     pub topics: BTreeSet<Topic>,
     /// How long it may wait, at most [`StreamRoute::POLL`].
     pub poll: Duration,
+    /// Whether its topics are worked out after it came, though they rest: for a caller that changed something itself, and
+    /// may show nothing from before that.
+    #[serde(default, skip_serializing_if = "ops::Not::not")]
+    pub anew: bool,
 }
 
 /// Which state a caller holds.
@@ -627,15 +632,16 @@ impl Streams {
         }
     }
 
-    /// What is there of `sources` for a caller that holds `known`, after a new look at each where something moved.
-    fn look(&self, sources: &[&dyn Source], known: Option<&Held>) -> Found {
+    /// What is there of `sources` for a caller that holds `known`, after a new look at each where something moved, or
+    /// `anew` at all.
+    fn look(&self, sources: &[&dyn Source], known: Option<&Held>, anew: bool) -> Found {
         let mut state = self.state.lock().whole();
         let marks = self.room.read(|mailroom| self.marks(sources, mailroom));
         state.shows(marks.unnamed);
         let mut next = None;
         for (source, moved) in sources.iter().zip(&marks.topics) {
             let read = state.topics.get(&source.topic()).and_then(|kept| kept.read.as_ref());
-            match read.map(|read| read.next(moved)) {
+            match read.filter(|_| !anew).map(|read| read.next(moved)) {
                 Some(None) => {}
                 Some(Some(at)) if at > Instant::now() => next = next.into_iter().chain([at]).min(),
                 Some(Some(_)) | None => state.read(*source, moved.clone(), &*self.clock),
@@ -659,7 +665,13 @@ impl Serves for Streams {
 
     /// What the caller lacks, at once or as soon as there is something, else nothing once the poll ends. Refused once
     /// the changes are heard no more.
-    fn serve(&self, Stream { known, topics, poll }: Stream) -> Result<Changes, Refusal> {
+    fn serve(&self, ask: Stream) -> Result<Changes, Refusal> {
+        let Stream {
+            known,
+            topics,
+            poll,
+            mut anew,
+        } = ask;
         let waiting = Waiting::of(&self.waiting, StreamRoute::WAITS)?;
         let deadline = Instant::now() + poll.min(StreamRoute::POLL);
         let sources = self.asked(&topics);
@@ -667,7 +679,7 @@ impl Serves for Streams {
             if self.room.deaf() {
                 return Err(Refusal::new(DEAF));
             }
-            let (held, marks, next) = match self.look(&sources, known.as_ref()) {
+            let (held, marks, next) = match self.look(&sources, known.as_ref(), mem::take(&mut anew)) {
                 Found::Changes(changes) => break changes,
                 Found::Nothing { held, marks, next } => (held, marks, next),
             };

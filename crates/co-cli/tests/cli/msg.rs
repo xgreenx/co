@@ -38,7 +38,7 @@ use co_messages::envelope::{
     Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk,
     WaitRoute,
 };
-use co_messages::files::{Files, LARGEST};
+use co_messages::files::{FileKind, Handing, LARGEST, Stored};
 use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_roles::knowledge::Checkout;
@@ -1942,7 +1942,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
 }
 
 /// Breaks: check the path as it is spelled, and a link in the folder leads out; take a file with a second name; look for
-/// the dot at the last name alone; store before the checks; or store without asking for room.
+/// the dot at the last name alone; store before the checks; or leave what was laid once it is taken or refused.
 #[test]
 fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     let root = tempfile::tempdir().expect("a folder");
@@ -1964,11 +1964,12 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     let long = File::create(path("own/long.bin")).expect("a file");
     long.set_len(LARGEST + 1).expect("its length");
 
-    let files = Files::beside(root.path());
+    let handing = Handing::of(root.path());
     let outbox = || Outbox {
         folder: path("own"),
-        files: files.clone(),
+        handing: handing.clone(),
     };
+    let asked_nothing = Scripted::new();
     for (name, why) in [
         ("elsewhere.txt", "is not in"),
         ("own/up/elsewhere.txt", "is not in"),
@@ -1980,10 +1981,10 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         ("own/.oven", "is no regular file"),
         ("own/none.txt", "cannot read"),
     ] {
-        let refused = outbox().store(&path(name)).expect_err(why).to_string();
+        let refused = outbox().store(&path(name), &asked_nothing).expect_err(why).to_string();
         assert!(refused.contains(why), "{name}: {refused}");
     }
-    assert!(!path("files").exists(), "a refused file is stored");
+    assert!(!path("files").exists(), "a refused file is laid");
 
     let sent = SentTo {
         id: id("M-0002"),
@@ -1994,19 +1995,24 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
         question: None,
         line: None,
     };
-    let (own, kept) = (path("own"), files.clone());
+    let stored = |digit: &str, kind| Stored {
+        sum: digit.repeat(64).parse().expect("a sum"),
+        kind,
+        size: 8,
+    };
+    let own = path("own");
     let member = Member {
         outbox: Box::new(move || {
             Ok(Outbox {
                 folder: own.clone(),
-                files: kept.clone(),
+                handing: handing.clone(),
             })
         }),
         ..Member::with(
             Scripted::new()
-                .then(&false)
-                .then(&true)
-                .then(&true)
+                .then(&None::<Stored>)
+                .then(&Some(stored("a", FileKind::Png)))
+                .then(&Some(stored("b", FileKind::Text)))
                 .then(&Resolved::Sent(sent)),
         )
     };
@@ -2036,7 +2042,6 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     }
     let refused = send("owner", vec![note.clone()]).err().expect("no room").to_string();
     assert!(refused.contains("no room for a file"), "{refused}");
-    assert!(!path("files").exists(), "stored without room");
     let ran = send("owner", vec![path("own/oven.png"), note]).expect("the answer goes out");
     assert_eq!(
         ran.out,
@@ -2046,13 +2051,19 @@ fn a_file_goes_to_the_owner_from_the_member_s_own_folder_alone() {
     let Resolve::Re { files: picked, .. } = asked else {
         panic!("an answer: {asked:?}")
     };
-    let names: Vec<String> = picked.iter().map(|file| file.name.to_string()).collect();
-    assert_eq!(names, ["oven.png", "note.txt"]);
-    assert!(
-        picked
-            .iter()
-            .all(|file| files.get(&file.sum).is_ok_and(|kept| kept.is_some()))
+    let picked: Vec<_> = picked
+        .iter()
+        .map(|file| (file.name.to_string(), file.sum.to_string()))
+        .collect();
+    assert_eq!(
+        picked,
+        [
+            ("oven.png".to_owned(), "a".repeat(64)),
+            ("note.txt".to_owned(), "b".repeat(64))
+        ]
     );
+    let left = fs::read_dir(path("files")).expect("the folder of what is handed over");
+    assert_eq!(left.count(), 0, "what was laid stays");
 }
 
 #[test]

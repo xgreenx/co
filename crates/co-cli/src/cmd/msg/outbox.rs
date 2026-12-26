@@ -1,14 +1,14 @@
 //! The files a member sends the owner with an answer or a note: taken from the member's own work folder alone, and
-//! stored before the text names them.
+//! handed to the daemon, which stores them before the text names them.
 
-use std::io::{self, Read as _};
+use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use co_core::Refusal;
 use co_core::daemon::{Daemon, ask};
-use co_messages::files::{Attached, Files, LARGEST, MOST};
-use co_messages::word::AnswerRoomRoute;
+use co_messages::files::{Attached, Handing, LARGEST, MOST};
+use co_messages::word::TakeFileRoute;
 use co_sys::{Bytes, OpenedFile as _, PlainFile as _};
 use rustix::io::Errno;
 
@@ -18,29 +18,23 @@ use super::ANSWER;
 pub struct Outbox {
     /// The member's own work folder.
     pub folder: PathBuf,
-    /// The files of the owner's page.
-    pub files: Files,
+    /// Where the daemon takes them from.
+    pub handing: Handing,
 }
 
 impl Outbox {
-    /// Stores the files at `paths`, each once the daemon says that one more has room.
+    /// Has the daemon store the files at `paths`, each where one more has room.
     pub fn store_all(&self, paths: &[PathBuf], daemon: &dyn Daemon) -> Result<Vec<Attached>, Refusal> {
         if paths.len() > MOST {
             return Err(Refusal::new(format!("at most {MOST} files go with one text")));
         }
-        let store = |path: &PathBuf| match ask::<AnswerRoomRoute>(daemon, &(), ANSWER)? {
-            true => self.store(path),
-            false => Err(Refusal::new(
-                "no room for a file now: files that no text names go after a day, or the disk is full",
-            )),
-        };
-        paths.iter().map(store).collect()
+        paths.iter().map(|path| self.store(path, daemon)).collect()
     }
 
-    /// Stores the file at `path`. What is checked is the file as opened: a path may lead elsewhere a moment later.
+    /// Has the daemon store the file at `path`. What is checked is the file as opened: a path may lead elsewhere a moment later.
     /// Refused outside the member's folder, below a name that begins with a dot, where credentials lie, and for a file
     /// with a second name, which may be one of those.
-    pub fn store(&self, path: &Path) -> Result<Attached, Refusal> {
+    pub fn store(&self, path: &Path, daemon: &dyn Daemon) -> Result<Attached, Refusal> {
         let named = path.display();
         let unread = |error: io::Error| match Errno::from_io_error(&error) {
             Some(Errno::LOOP) => Refusal::new(format!("{named} is a link: name the file itself")),
@@ -74,10 +68,13 @@ impl Outbox {
             )));
         }
         let name = below.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let mut incoming = self.files.receive().map_err(unread)?;
-        // A file that grows while it is read stops one byte past the limit, and the store refuses that byte.
-        io::copy(&mut file.take(LARGEST + 1), &mut incoming).map_err(unread)?;
-        let stored = incoming.keep().map_err(unread)?;
+        let laid = self
+            .handing
+            .lay(file)
+            .map_err(|error| Refusal::new(format!("cannot hand {named} over: {error}")))?;
+        let stored = ask::<TakeFileRoute>(daemon, &laid.name, ANSWER)?.ok_or_else(|| {
+            Refusal::new("no room for a file now: files that no text names go after a day, or the disk is full")
+        })?;
         Ok(stored.named(name))
     }
 }

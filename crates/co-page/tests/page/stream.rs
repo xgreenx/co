@@ -10,6 +10,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Presence, Refusal, RowCancelled};
 use co_disk::KindName;
 use co_fixtures::clock::Hands;
+use co_github::Part as Costs;
 use co_ledger::stages::Stages;
 use co_messages::button::Mark;
 use co_messages::messages::record::{Awaited, Record};
@@ -95,6 +96,7 @@ impl Page {
             known: known.cloned(),
             topics: topics.iter().copied().collect(),
             poll,
+            anew: false,
         });
         answer.map_err(|refusal| refusal.to_string())
     }
@@ -543,6 +545,7 @@ fn a_held_state_reads_back_as_it_was_written() {
         }),
         topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
+        anew: true,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
     assert_eq!(serde_json::from_str::<Stream>(&text).expect("an ask"), ask);
@@ -675,6 +678,32 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
         held = next.held;
     }
     assert_eq!(seen, [Key::Staff, member("di")], "the changes come as one");
+}
+
+/// Whoever pressed a button may see nothing from before the press. Breaks: have such an ask wait until the topic has
+/// rested, or look only where something moved; or work out a topic that it does not name.
+#[test]
+fn an_ask_for_a_new_look_waits_for_no_rest() {
+    let company = Company::of(&["ada"]);
+    let first = company.page.since(None);
+    let anew = |topic| {
+        let answer = company.page.streams.serve(Stream {
+            known: None,
+            topics: [topic].into(),
+            poll: Duration::ZERO,
+            anew: true,
+        });
+        keys(&answer.expect("the state"))
+    };
+    company.staff.is(Ok(crew(&["ada", "bo"])));
+    assert!(!anew(Topic::Mail).contains(&member("bo")));
+    let old = company.page.ask(Some(&first.held), Duration::ZERO).expect("no change");
+    assert_eq!(keys(&old), [], "nobody told of a move");
+    assert!(anew(Topic::Staff).contains(&member("bo")));
+
+    company.staff.is(Ok(crew(&["ada", "cy"])));
+    company.moved(Part::Staff);
+    assert!(anew(Topic::Staff).contains(&member("cy")), "it rests now");
 }
 
 type Change<T> = fn(&mut T);
@@ -948,4 +977,38 @@ fn the_table_goes_by_the_questions_and_the_owner_s_words() {
     let comment = "M-0001".parse().expect("an id");
     said.answer("W-0001".parse().expect("a word"), comment, "Done.");
     assert_ne!(moved(), asked);
+}
+
+/// The open tasks, and whom each read of them is counted for.
+struct Counted {
+    tasks: <TasksRoute as Route>::Answer,
+    costs: Mutex<Vec<String>>,
+}
+
+impl Serves for Counted {
+    type Route = TasksRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<<TasksRoute as Route>::Answer, Refusal> {
+        self.costs.lock().expect("the parts").push(Costs::here().to_string());
+        Ok(self.tasks.clone())
+    }
+}
+
+/// `co costs` shows it there. Break: read the open tasks on a thread that names no part.
+#[test]
+fn the_reads_beside_the_table_cost_the_route_that_asks() {
+    let desk = Desk::open(BEGAN);
+    let open = Arc::new(Counted {
+        tasks: desk.said.page.tasks().serve(()).expect("the tasks"),
+        costs: Mutex::default(),
+    });
+    let work = OpenWork {
+        table: Arc::new(desk.work_table(Err(UNTOLD))),
+        open: Arc::clone(&open),
+    };
+    Costs::route(StreamRoute::NAME)
+        .does(|| work.tell())
+        .expect("the open work");
+    assert_eq!(*open.costs.lock().expect("the parts"), ["route page.stream"]);
 }

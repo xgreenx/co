@@ -35,6 +35,7 @@ pub mod fresh_reviews;
 pub mod handed;
 pub mod hindsight;
 pub mod holds;
+pub mod joined;
 pub mod last_row;
 pub mod learned;
 pub mod leave;
