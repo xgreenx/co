@@ -133,7 +133,7 @@ handed! {
 }
 
 handed! {
-    /// `co pr`: a PR of a task.
+    /// A PR of a task.
     pub enum PrArgs {
         Diff(DiffArgs),
         #[command(visible_alias = "check")]
