@@ -941,7 +941,7 @@ impl Daemon {
         OwnersReads {
             lead: Arc::new(lead),
             gh: (self.serves == Serves::Company).then_some(gh),
-            build: self.build.clone(),
+            build: Build::at(self.main.join(BUILD)),
             installed: Installed { identify },
         }
     }
