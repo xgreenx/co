@@ -92,7 +92,7 @@ fn an_open_pull_request_says_whose_move_it_is() {
         for (second, body) in (2..).zip(after) {
             page.log("T-0001", second, "local_dev", body);
         }
-        page.first().more.prs
+        page.first().lists.prs
     };
 
     let [pr] = prs(Vec::new()).try_into().expect("one pull request");
@@ -122,7 +122,7 @@ fn a_listed_pull_request_is_missing() {
     page.log("T-0001", 1, "local_dev", linked("https://github.com/acme/shop/pull/70"));
     page.log("T-0001", 1, "local_dev", linked(OPEN));
 
-    let numbers: Vec<u64> = page.first().more.prs.iter().map(|pr| pr.number).collect();
+    let numbers: Vec<u64> = page.first().lists.prs.iter().map(|pr| pr.number).collect();
 
     assert_eq!(numbers, [9]);
 }
@@ -209,7 +209,7 @@ fn what_a_member_named_after_a_listed_task_wrote_is_missing() {
 
     let task = page.first();
 
-    assert_eq!((task.more.prs, task.more.blockers), (Vec::new(), Vec::new()));
+    assert_eq!((task.lists.prs, task.more.blockers), (Vec::new(), Vec::new()));
 }
 
 /// A task's decisions are those that hold for it, the last said first. Break: leave out the sort, list one whose row is
@@ -246,17 +246,17 @@ fn a_task_lists_the_decisions_that_hold_for_it() {
         panic!("two tasks: {tasks:?}");
     };
     assert_eq!(
-        texts(shop.more.decisions.iter().map(|decision| &decision.text)),
+        texts(shop.lists.decisions.iter().map(|decision| &decision.text)),
         ["The cart is red.", "The shop sells cards."]
     );
     let days: Vec<String> = shop
-        .more
+        .lists
         .decisions
         .iter()
         .map(|decision| decision.day.to_string())
         .collect();
     assert_eq!(days, ["2026-12-17", "2026-12-16"]);
-    assert_eq!(other.more.decisions, []);
+    assert_eq!(other.lists.decisions, []);
 }
 
 /// What was decided in a task stands in it also where it holds for more, or where nobody has said for whom. Break: list
@@ -278,7 +278,7 @@ fn a_task_lists_what_was_decided_in_it() {
     let task = page.first();
 
     assert_eq!(
-        texts(task.more.decisions.iter().map(|decision| &decision.text)),
+        texts(task.lists.decisions.iter().map(|decision| &decision.text)),
         ["Everybody writes tests.", "The sign is blue.", "The cart is red."]
     );
 }
@@ -298,7 +298,7 @@ fn a_decision_that_ends_with_a_listed_thing_is_missing() {
     let task = page.first();
 
     assert_eq!(
-        texts(task.more.decisions.iter().map(|decision| &decision.text)),
+        texts(task.lists.decisions.iter().map(|decision| &decision.text)),
         ["The cart is red."]
     );
 }
@@ -365,7 +365,7 @@ fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
     let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
-    assert_eq!(tasks[0].more.decisions, []);
+    assert_eq!(tasks[0].lists.decisions, []);
 }
 
 /// The same for the decisions: each task then lacks them. Break: count none of them.
@@ -379,5 +379,5 @@ fn tasks_come_without_decisions_when_their_log_cannot_be_read() {
     let Standing { tasks, unread, .. } = page.whole();
 
     assert_eq!((tasks.len(), unread), (1, 1));
-    assert_eq!(tasks[0].more.decisions, []);
+    assert_eq!(tasks[0].lists.decisions, []);
 }

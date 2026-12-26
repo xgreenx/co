@@ -1,4 +1,4 @@
-//! `page.stream`: the first answer, for what the samples of its topics' routes tell.
+//! `page.stream`: the first answer in both its forms, for what the samples of its topics' routes tell.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,14 +9,14 @@ use co_page::mail::MailRoute;
 use co_page::members::{Crew, MembersRoute};
 use co_page::merges::MergesRoute;
 use co_page::runs::RunsRoute;
-use co_page::stream::{Changes, OpenWork, Stream, Streams, Topic};
+use co_page::stream::{Answer, OpenWork, Stream, Streams, Topic};
 use co_page::table::TableRoute;
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 
 use crate::{Company, Hand, MEMBERS, Outcome, Told, merges, runs, table, talk};
 
-pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStands) -> Outcome<Changes> {
+pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStands) -> Outcome<[Answer; 2]> {
     let company = Company::of(&MEMBERS)?;
     let work = OpenWork {
         table: Arc::new(Told::<TableRoute>(table::sample()?)),
@@ -36,7 +36,7 @@ pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStand
         company.room(Vec::new())?,
         Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?),
     );
-    let first = Stream {
+    let first = |by_topic| Stream {
         known: None,
         topics: [
             Topic::Table,
@@ -50,6 +50,7 @@ pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStand
         .into(),
         poll: Duration::ZERO,
         anew: false,
+        by_topic,
     };
-    Ok(route.serve(first)?)
+    Ok([route.serve(first(false))?, route.serve(first(true))?])
 }

@@ -39,7 +39,7 @@ use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{Rows, RowsRoute};
 use co_page::steps::{StepsRoute, Walked};
-use co_page::stream::{Changes, Held, Key, Stream, StreamRoute, Topic};
+use co_page::stream::{Answer, Changes, Held, Key, Stream, StreamRoute, Topic};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -1402,7 +1402,7 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 
 /// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
 /// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics; or let one that asks
-/// for a new look wait for a change.
+/// for a new look wait for a change; or drop its wish to hold each topic by itself.
 #[test]
 fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let held = Held {
@@ -1419,7 +1419,7 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
         set: Vec::new(),
         gone: vec![Key::Epic("T-0001".parse().expect("a task"))],
     };
-    let company = Company::default().replies::<StreamRoute>(&Reply::Answer(changes.clone()));
+    let company = Company::default().replies::<StreamRoute>(&Reply::Answer(Answer::Together(changes.clone())));
     let page = Page::of(company.clone());
 
     let known = "started=2026-05-04T09:00:00%2B00:00&change=7&of=table,staff";
@@ -1453,7 +1453,8 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
                 known,
                 topics,
                 poll,
-                anew
+                anew,
+                by_topic: false,
             }]
         );
     }
@@ -1463,8 +1464,18 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
         topics: staff(),
         poll: Duration::ZERO,
         anew: true,
+        by_topic: false,
+    };
+    let by_topic = Stream {
+        by_topic: true,
+        ..asked.clone()
     };
     assert_eq!(company.asked::<StreamRoute>(), [asked]);
+
+    page.get(&format!(
+        "/answers/page.stream?{known}&topics=staff&anew=true&by_topic=true"
+    ));
+    assert_eq!(company.asked::<StreamRoute>(), [by_topic]);
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
@@ -1538,7 +1549,7 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
         Company::default()
             .replies::<TasksRoute>(&Reply::Answer(standing))
             .replies::<WaitsRoute>(&Reply::Answer(waits))
-            .replies::<StreamRoute>(&Reply::Answer(changes)),
+            .replies::<StreamRoute>(&Reply::Answer(Answer::Together(changes))),
     );
     let takes = |path: &str, encodings: &str| {
         let answer = page.bytes(&format!(
