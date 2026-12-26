@@ -2043,7 +2043,8 @@ fn a_requests_files_are_listed_after_a_look_and_told_at_their_head() {
 }
 
 /// The requests under review are told once a look has read them, a draft's left out, and whether the company opened each.
-/// Breaks: tell none before the first look as if no request were open; or take a stranger's for ours.
+/// The heads of the linked ones are told with a draft's.
+/// Breaks: leave the draft out of the linked heads; tell none before the first look as if no request were open; or take a stranger's for ours.
 #[test]
 fn the_requests_under_review_are_not_known_before_the_first_look() {
     let desk = Desk::open();
@@ -2081,6 +2082,10 @@ fn the_requests_under_review_are_not_known_before_the_first_look() {
         ours: true,
     };
     assert_eq!(look(draft), Some(Vec::new()));
+    assert_eq!(
+        standings.told().linked_heads(),
+        BTreeMap::from([(pull(URL), ready.head.clone())])
+    );
     standings.hear(&event(Kind::PullRequest));
     assert_eq!(look(ready.clone()), Some(vec![open.clone()]));
     standings.hear(&event(Kind::PullRequest));

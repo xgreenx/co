@@ -6,11 +6,15 @@ use co_core::{
     At,
     Body,
     Event,
+    InScope,
     LookOpened,
     LookTaken,
     PANEL,
+    PrTagged,
+    PrUntagged,
     PushLetGo,
     PushRef,
+    ScopePlaces,
     Verdict,
     WATCHER,
     company::{
@@ -22,9 +26,11 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     AT,
+    URL,
     assigned,
     blocker,
     commit_id,
+    pull,
     verdict_of,
 };
 use co_messages::answer::Asking;
@@ -408,6 +414,67 @@ fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
     Ok(())
 }
 
+/// Breaks: let a member hand in a tag for what a change holds; let its author, or a role it did not call, take such a tag
+/// back, or a reviewer one of a team lead; or refuse the reviewer it called.
+#[test]
+fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_back()
+-> Outcome {
+    let case = Case::open()?;
+    let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        groups: vec![vec![role.to_owned()]],
+        holds,
+    };
+    let untag = |importance: &str| PrUntagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        reason: Some("a test's own row".to_owned()),
+    };
+    let places = ScopePlaces(vec![InScope {
+        scope: "stored-shape".parse()?,
+        file: "src/net.rs".to_owned(),
+        line: Some(1),
+        lines: 1,
+        texts: None,
+    }]);
+    let held = tag("guarded", "security-auditor", places.clone());
+    for key in ["developer", "team-lead", "manager"] {
+        let line = case.event(key, held.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            matches!(handed, Err(NotHanded::Kind { .. })),
+            "{key}: {handed:?}"
+        );
+    }
+    case.desk.write_as("manager", held)?;
+    case.desk
+        .write_as("manager", tag("peer", "developer", places))?;
+    let of_lead = tag("security", "security-auditor", ScopePlaces::default());
+    case.desk.write_as("manager", of_lead)?;
+    for (key, importance, may) in [
+        ("aud-9", "guarded", true),
+        ("team-lead", "guarded", true),
+        ("developer", "guarded", false),
+        ("peer", "guarded", false),
+        // Its author, though of the role.
+        ("developer", "peer", false),
+        ("aud-9", "security", false),
+        ("team-lead", "security", true),
+    ] {
+        let line = case.event(key, untag(importance))?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            match may {
+                true => handed.is_ok(),
+                false => matches!(handed, Err(NotHanded::Theirs { .. })),
+            },
+            "{key}, {importance}: {handed:?}"
+        );
+    }
+    Ok(())
+}
+
 /// Breaks: let a member end or let go another's row; end a blocker that is another role's; or refuse the row's own member.
 #[test]
 fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
@@ -490,6 +557,11 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
     let offered = |member: &str| {
         format!(r#""kind":"piece-named","member":"local_{member}","row":"One""#)
     };
+    let helped = |name: &str| {
+        format!(
+            r#""kind":"pr-helped","url":"https://github.com/o/r/pull/7","name":"{name}","what":"merged main in","minutes":10"#
+        )
+    };
     let kept = |auditor: &str| format!(r#""kind":"kept-back","auditor":"{auditor}""#);
     for (key, rest, may) in [
         ("developer", created.to_owned(), false),
@@ -518,6 +590,8 @@ fn no_line_gives_its_giver_a_role() -> Outcome {
         ("developer", feature.to_owned(), false),
         ("team-lead", feature.to_owned(), true),
         ("developer", offered("aud-9"), false),
+        ("aud-9", helped("aud-9"), true),
+        ("developer", helped("aud-9"), false),
     ] {
         let line = format!(r#"{{"v":1,"at":"{AT}","session":"local_{key}",{rest}}}"#);
         let handed = case.adds(key, &case.log(), &line)?;

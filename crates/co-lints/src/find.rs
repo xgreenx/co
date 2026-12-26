@@ -13,6 +13,7 @@ use serde::{
 };
 
 use crate::lints::{
+    Lint,
     LintMode,
     LintRules,
 };
@@ -60,6 +61,21 @@ pub struct Find {
     pub says: String,
 }
 
+impl Find {
+    /// How many characters of the code a find repeats.
+    const SHOWN: usize = 60;
+
+    /// The first characters of `code`, on one line.
+    pub(crate) fn short(code: &str) -> String {
+        let line: Vec<&str> = code.split_whitespace().collect();
+        let line = line.join(" ");
+        match line.char_indices().nth(Find::SHOWN) {
+            Some((end, _)) => format!("{}…", &line[..end]),
+            None => line,
+        }
+    }
+}
+
 /// A find with its file and the lint that made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
@@ -95,6 +111,14 @@ pub struct Linted {
 }
 
 impl Linted {
+    /// It and what `other` lints say of the same change.
+    pub fn join(mut self, other: Linted) -> Linted {
+        self.read.extend(other.read);
+        self.finds.extend(other.finds);
+        self.unread.extend(other.unread);
+        self
+    }
+
     /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
     pub fn refused(&self, rules: &LintRules) -> Option<String> {
         let refused = self
@@ -103,6 +127,22 @@ impl Linted {
             .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
         let lines: String = refused.map(|found| format!("- {found}\n")).collect();
         (!lines.is_empty()).then_some(lines)
+    }
+
+    /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.
+    pub fn over_change(
+        &mut self,
+        lint: &Lint,
+        finds: impl IntoIterator<Item = (String, Find)>,
+    ) {
+        let name = LintName::fixed(lint.name);
+        self.finds
+            .extend(finds.into_iter().map(|(file, find)| Found {
+                lint: name.clone(),
+                file,
+                find,
+            }));
+        self.read.insert(name);
     }
 
     /// The same with the finds alone that hold a request by `rules`: those of a lint that asks or refuses.

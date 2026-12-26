@@ -13,6 +13,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
+| Research | which text makes an agent do better, tried on cases whose answer is known | `co research` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
 | Page | the owner's page, served on a Unix socket to a proxy in your own network, and on a second one to the open internet where you name an address for it, and who may open it: whoever shows the accounts and passkeys on the owner's list, which a new one joins on a code the owner types | `co page` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
@@ -79,7 +80,7 @@ Make the folder and its first task, which your session manages:
 ```sh
 export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
-target/debug/co task new --repo acme/site "Set up the company"
+target/debug/co task new --repo acme/site --goal "The company runs its first task." "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
@@ -94,7 +95,7 @@ Then open a task, move it on and look at it:
 
 ```sh
 export CO_STORE="$PWD/target/store"
-target/debug/co task new --repo acme/site "The sign-in page"
+target/debug/co task new --repo acme/site --goal "Users sign in with their email." "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
 target/debug/co task list
@@ -167,7 +168,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |
 | [`consents.toml`](crates/co-fixtures/build/consents.toml) | the lists whose new entries somebody agrees to before they merge |
-| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project |
+| [`projects.toml`](crates/co-fixtures/build/projects.toml) | the repositories of each project, and for one that began before its record the day the record begins and the files from before it |
 | [`issues.toml`](crates/co-fixtures/build/issues.toml), [`runs.toml`](crates/co-fixtures/build/runs.toml), [`alerts.toml`](crates/co-fixtures/build/alerts.toml) | the issues, workflow runs and alerts a role is told of, the main branches that are watched, and how many pull requests of a repository may be ready at once |
 | [`deploys.toml`](crates/co-fixtures/build/deploys.toml) | the workflows whose runs deploy something |
 | [`checks.toml`](crates/co-fixtures/build/checks.toml), `checks` | what the daemon checks on a timer, and who hears of it |
@@ -188,6 +189,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
 | [`acts/acts.toml`](crates/co-fixtures/build/acts/acts.toml), [`acts`](crates/co-fixtures/build/acts) | who merges, approves, starts a workflow and publishes a release on GitHub |
 | [`buttons.toml`](crates/co-fixtures/build/buttons.toml) | what a merge, a workflow's start, another attempt or an approval does, in a sentence |
+| [`research.toml`](crates/co-fixtures/build/research.toml) | where the researches on what makes an agent do better stand, and what a round may cost |
 | [`recall.toml`](crates/co-fixtures/build/recall.toml) | the company's own texts that `co recall` searches, beside the owner's decisions |
 | [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
@@ -221,7 +223,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
 4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
-   bin/co task new --repo your-org/your-repo "Set up the company"
+   bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.

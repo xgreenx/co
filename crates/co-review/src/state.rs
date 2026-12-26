@@ -24,6 +24,7 @@ use co_core::{
     HeldBy,
     MANAGER,
     MergeTable,
+    PrHelped,
     PrState,
     PullRequestRef,
     Refusal,
@@ -35,6 +36,7 @@ use co_core::{
     Subject,
     Verdict,
     daemon::Route,
+    one_line,
 };
 use co_github::{
     Activity,
@@ -67,6 +69,7 @@ use co_store::{
         OwnChecks,
         Pin,
         Said,
+        TagNote,
         Task,
         Tasks,
         Turn,
@@ -167,6 +170,16 @@ impl LastVerdict {
     }
 }
 
+/// What the store holds of a PR for its state.
+struct Recorded {
+    /// The task that links it, and each reviewer's last verdict there; none when no task does.
+    reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What members did for it beside a review, in the order told.
+    helps: Vec<PrHelped>,
+    /// A line for each tag its change called for, and for each that somebody took back.
+    tags: Vec<String>,
+}
+
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
@@ -176,6 +189,10 @@ pub struct State {
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
+    /// What members did for it beside a review, in the order told.
+    pub helps: Vec<PrHelped>,
+    /// What is told of its tags: those it has for what its change holds, and those taken back.
+    tags: Vec<String>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
     /// The members' holds on it, or why nobody tells them.
@@ -662,10 +679,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             }
         };
         self.carry.told(pr, &tips, asked.elapsed());
+        let Recorded {
+            reviews,
+            helps,
+            tags,
+        } = self.recorded(pr)?;
         let state = State {
             at,
             approved: self.approved(github, pr, &standing.ci.head)?,
-            reviews: self.reviews(pr)?,
+            reviews,
+            helps,
+            tags,
             holds: self.holds.on(pr),
             standing,
             waits: Ok(None),
@@ -768,6 +792,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             Err(MissingError::Carry(_)) => return Ok(None),
             Err(MissingError::GitHub(error)) => return Err(error.into()),
         };
+        let Recorded {
+            reviews,
+            helps,
+            tags,
+        } = self.recorded(pr)?;
         Ok(Some(State {
             at: kept.at,
             standing: Standing {
@@ -776,7 +805,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 merge: kept.merge.clone(),
                 activity: kept.activity.clone(),
             },
-            reviews: self.reviews(pr)?,
+            reviews,
+            helps,
+            tags,
             approved,
             holds: self.holds.on(pr),
             waits: Ok(None),
@@ -894,12 +925,38 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         pr: &PullRequestRef,
     ) -> Result<Option<(String, Vec<LastVerdict>)>, CompanyError> {
+        Ok(self.recorded(pr)?.reviews)
+    }
+
+    /// Those of [`Company::reviews`], what members did for `pr` beside a review and what is told of its tags, by one read of
+    /// the store.
+    fn recorded(&self, pr: &PullRequestRef) -> Result<Recorded, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let subject = pr.into();
-        Ok(listing.task_of(&subject).map(|task| {
+        let task = listing.task_of(&subject);
+        let reviews = task.map(|task| {
             let own = |member: &str| task.self_reviewer(pr) == Some(member);
             (task.id.clone(), LastVerdict::all(task, &subject, own))
-        }))
+        });
+        let notes = task.and_then(|task| Some((task, task.tag_notes.get(pr)?)));
+        let tags = notes.into_iter().flat_map(|(task, notes)| {
+            notes.iter().map(|(importance, note)| match note {
+                TagNote::Holds(places) => {
+                    format!("tagged {importance} for what it changes: {places}")
+                }
+                TagNote::TakenBack { by, why, .. } => {
+                    let by = task.names.get(task.member_id(by)).unwrap_or(by);
+                    let why = one_line(why);
+                    format!("tag {importance} taken back by {by}: {why}")
+                }
+            })
+        });
+        let helps = task.into_iter().flat_map(|task| task.helps_of(pr));
+        Ok(Recorded {
+            reviews,
+            helps: helps.map(|help| help.body.clone()).collect(),
+            tags: tags.collect(),
+        })
     }
 }
 
@@ -923,6 +980,12 @@ impl fmt::Display for State {
             head: &standing.ci.head,
         };
         write!(f, "{reviews}")?;
+        for help in &self.helps {
+            writeln!(f, "helped by {help}")?;
+        }
+        self.tags
+            .iter()
+            .try_for_each(|told| writeln!(f, "{told}"))?;
         if self.reviews.is_some() && open {
             let waits = match &self.waits {
                 Ok(path) => path.as_ref().map(Critical::to_string),

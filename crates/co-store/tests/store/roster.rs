@@ -1403,6 +1403,7 @@ fn a_request_of_two_tasks_waits_for_a_held_row_of_either() {
         let created = Created {
             title: id.to_owned(),
             repos: Vec::new(),
+            differs: None,
         };
         let bodies = [created.into(), linked(URL), named.into()];
         let events = bodies.into_iter().map(|body| Event {

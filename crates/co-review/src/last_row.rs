@@ -453,10 +453,7 @@ impl<'r> Board<'r> {
             let free = rows
                 .filter(|row| in_work.rows.is_empty() && self.offered(&open.task, row))
                 .filter(|row| self.waits.state(&open.task.id, row).ready())
-                .map(|row| FreeRow {
-                    task: open.task.id.clone(),
-                    row: row.clone(),
-                });
+                .map(|row| FreeRow::of(&open.task, row));
             free.collect::<Vec<FreeRow>>()
         };
         self.in_order(self.tasks.iter().flat_map(of))
@@ -471,10 +468,10 @@ impl<'r> Board<'r> {
             let (mut ready, rowless) = (share.ready, share.rowless);
             ready.retain(|row| self.goes_on(&open.task, row));
             ready.sort_by_key(|row| Reverse(InWork::weight(row)));
-            let rows = ready.into_iter().skip(rowless).map(|row| FreeRow {
-                task: open.task.id.clone(),
-                row: row.clone(),
-            });
+            let rows = ready
+                .into_iter()
+                .skip(rowless)
+                .map(|row| FreeRow::of(&open.task, row));
             rows.collect::<Vec<_>>()
         };
         InWork {
@@ -495,10 +492,7 @@ impl<'r> Board<'r> {
                 Vec::new()
             };
             ready.retain(|row| self.goes_on(&open.task, row));
-            let rows = ready.into_iter().map(|row| FreeRow {
-                task: open.task.id.clone(),
-                row: row.clone(),
-            });
+            let rows = ready.into_iter().map(|row| FreeRow::of(&open.task, row));
             rows.collect::<Vec<_>>()
         };
         let going = self.tasks.iter().filter(|open| open.task.paused.is_none());

@@ -8,6 +8,7 @@ mod diff;
 mod finish;
 mod first;
 mod handover;
+mod helped;
 mod hold;
 mod join;
 mod judged_by;
@@ -123,6 +124,7 @@ pub use diff::DiffArgs;
 pub use finish::FinishArgs;
 pub use first::FirstArgs;
 pub use handover::HandoverArgs;
+pub use helped::HelpedArgs;
 pub use hold::HoldArgs;
 pub use join::JoinArgs;
 pub use leave::LeaveArgs;
@@ -225,6 +227,7 @@ handed! {
         Link(LinkArgs),
         Join(JoinArgs),
         Tag(TagArgs),
+        Helped(HelpedArgs),
         Take(SeatArgs),
         First(FirstArgs),
         Hold(HoldArgs),
@@ -784,11 +787,19 @@ impl Post<'_, '_> {
                 .map(|line| format!("{id}: {line}\n"))
                 .collect::<String>(),
         )?;
-        let astray = planned.astray(&task, &co.store.tasks()?.tasks);
+        let tasks = co.store.tasks()?.tasks;
+        let astray = planned.astray(&task, &tasks);
         self.out.print(
             astray
                 .iter()
                 .map(|line| format!("{id}: {line}\n"))
+                .collect::<String>(),
+        )?;
+        let bonds = co.bonds_told(&tasks, id, planned)?;
+        self.out.print(
+            bonds
+                .iter()
+                .map(|line| format!("{line}\n"))
                 .collect::<String>(),
         )?;
         self.brief_changed(co, id, planned)?;

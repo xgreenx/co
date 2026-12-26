@@ -27,7 +27,13 @@ use super::Task;
 /// for its merge and another for its reviews is in review.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Goes {
-    /// Its member reviews a request of somebody else. It rests the member's own work alone: a wait goes on beside it.
+    /// A finished change waits for a place among the open requests.
+    InLine,
+    /// A run of its member's own goes.
+    Testing,
+    /// A reviewer asked for changes, and its author has not called the reviewers again.
+    Mending,
+    /// Its member reviews a request of somebody else or helps with it. It rests the member's own work alone: a wait goes on beside it.
     Helping,
     /// A run waits for its turn.
     InQueue,
@@ -39,14 +45,44 @@ pub enum Goes {
     Waiting,
 }
 
+impl Goes {
+    /// What a moment goes to that `all` of these share; none for its member's writing. Whoever tests while a change of
+    /// theirs waits for a place is at work on the next one.
+    fn shared(all: &BTreeSet<Goes>) -> Option<Goes> {
+        let last = all.last().copied()?;
+        let works = last == Goes::Testing && all.contains(&Goes::InLine);
+        (!works).then_some(last)
+    }
+}
+
 /// A stretch and what it went to.
 pub type Stretch = (Range<Timestamp>, Goes);
+
+/// What the member's own part of a row's time went to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Work {
+    /// All that the records name nothing for.
+    pub writing: SignedDuration,
+    /// Its runs, from their turns on.
+    pub tests: SignedDuration,
+    /// The wait for a place among the open requests.
+    pub place: SignedDuration,
+    /// The mends that a review asked for.
+    pub mends: SignedDuration,
+}
+
+impl Work {
+    /// The whole of it.
+    pub fn whole(&self) -> SignedDuration {
+        self.writing + self.tests + self.place + self.mends
+    }
+}
 
 /// How long a row took and what that time went to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Clock {
-    /// Its member's own part: no wait that the records know.
-    pub work: SignedDuration,
+    /// Its member's own part: until its requests are ready, and each mend after a review.
+    pub work: Work,
     /// The wait for the reviews, from the call to them on.
     pub reviews: SignedDuration,
     /// The wait for a run's turn and for the merge.
@@ -93,7 +129,7 @@ impl Clock {
         marks.insert(whole.start);
         let goes = |from: &Timestamp| {
             let over = stretches.iter().filter(|(range, _)| range.contains(from));
-            over.map(|(_, goes)| *goes).max()
+            Goes::shared(&over.map(|(_, goes)| *goes).collect())
         };
         let mut before = Clock::default();
         for (from, to) in marks.iter().zip(marks.iter().skip(1)) {
@@ -109,12 +145,15 @@ impl Clock {
 
     /// The time used.
     pub fn used(&self) -> SignedDuration {
-        self.work + self.reviews + self.queue
+        self.work.whole() + self.reviews + self.queue
     }
 
     fn part(&mut self, goes: Option<Goes>) -> &mut SignedDuration {
         match goes {
-            None => &mut self.work,
+            None => &mut self.work.writing,
+            Some(Goes::Testing) => &mut self.work.tests,
+            Some(Goes::InLine) => &mut self.work.place,
+            Some(Goes::Mending) => &mut self.work.mends,
             Some(Goes::InQueue | Goes::ReadyToMerge) => &mut self.queue,
             Some(Goes::InReview) => &mut self.reviews,
             Some(Goes::Waiting | Goes::Helping) => &mut self.parked,
@@ -127,44 +166,54 @@ impl Clock {
 pub struct Beside {
     /// When its member's runs waited for their turns.
     pub turns: Vec<Range<Timestamp>>,
+    /// When those runs went.
+    pub tests: Vec<Range<Timestamp>>,
+    /// When its finished change waited for a place among the open requests.
+    pub places: Vec<Range<Timestamp>>,
     /// When the owner held it.
     pub held: Vec<Range<Timestamp>>,
-    /// When its member reviewed requests of others.
+    /// When its member reviewed requests of others or helped with them.
     pub helped: Vec<Range<Timestamp>>,
 }
 
-/// When each member reviewed requests of others, by the member's name.
+/// When each member reviewed requests of others or helped with them, by the member's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Helped(BTreeMap<String, Vec<Range<Timestamp>>>);
 
 impl Helped {
     /// How long before its verdict a review counts at most: whoever is called to one that nobody else can give may be away
-    /// for hours before they begin.
+    /// for hours before they begin. A help counts no longer: its time is the helper's own word.
     const LONGEST: SignedDuration = SignedDuration::from_mins(30);
 
-    /// The reviews that ended with a verdict from `since` on, by the logs of `tasks`. One that does not say when it was
-    /// taken is left out.
+    /// The reviews that ended with a verdict from `since` on and the helps told since, by the logs of `tasks`. A review
+    /// that does not say when it was taken is left out.
     pub fn of<'t>(tasks: impl IntoIterator<Item = &'t Task>, since: Timestamp) -> Helped {
         let mut helped = Helped::default();
         for task in tasks {
             let late = task.events.iter().rev();
             let late = late.take_while(|event| Timestamp::from(event.at) >= since);
             for event in late {
-                let Body::Verdict(verdict) = &event.body else {
-                    continue;
-                };
-                let Some(taken) = verdict.taken else {
-                    continue;
-                };
-                let member = task.member_id(&event.session);
-                let name = match verdict.name.is_empty() {
-                    true => task.names.get(member).map_or(member, String::as_str),
-                    false => &verdict.name,
-                };
                 let end = Timestamp::from(event.at);
-                let from = Timestamp::from(taken).max(end - Helped::LONGEST);
+                let (name, from) = match &event.body {
+                    Body::Verdict(verdict) => {
+                        let Some(taken) = verdict.taken else {
+                            continue;
+                        };
+                        let member = task.member_id(&event.session);
+                        let name = match verdict.name.is_empty() {
+                            true => task.names.get(member).map_or(member, String::as_str),
+                            false => &verdict.name,
+                        };
+                        (name, Timestamp::from(taken))
+                    }
+                    Body::PrHelped(help) => {
+                        let took = SignedDuration::from_mins(help.minutes.into());
+                        (help.name.as_str(), end - took)
+                    }
+                    _ => continue,
+                };
                 let own = helped.0.entry(name.to_owned()).or_default();
-                own.push(from..end);
+                own.push(from.max(end - Helped::LONGEST)..end);
             }
         }
         helped
@@ -201,11 +250,18 @@ struct Round<'t> {
     /// Whether its author called the reviewers, which is the author's own approve; at a commit without one its first
     /// approve is all that the log tells.
     called: bool,
-    /// What the request waits for, and since when; none while its author works on it.
+    /// Whether a reviewer ever asked for changes: what its author does on it since is a mend.
+    mended: bool,
+    /// What the request waits for, and since when; none while its author writes.
     waits: Option<(Goes, Timestamp)>,
 }
 
 impl Round<'_> {
+    /// What it goes to while its author works on it.
+    fn works(&self) -> Option<Goes> {
+        self.mended.then_some(Goes::Mending)
+    }
+
     /// The request waits for `next` from `at` on, and the stretch before that is over.
     fn turns(&mut self, at: Timestamp, next: Option<Goes>, over: &mut Vec<Stretch>) {
         if self.waits.map(|(goes, _)| goes) == next {
@@ -262,16 +318,17 @@ impl Task {
     pub fn turned(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Turned {
         let until = whole.end;
         let mut let_go = None;
-        let turns = beside
-            .turns
-            .iter()
-            .map(|turn| (turn.clone(), Goes::InQueue));
-        let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
-        let helped = beside
-            .helped
-            .iter()
-            .map(|read| (read.clone(), Goes::Helping));
-        let mut stretches: Vec<Stretch> = turns.chain(held).chain(helped).collect();
+        let told = [
+            (&beside.turns, Goes::InQueue),
+            (&beside.tests, Goes::Testing),
+            (&beside.places, Goes::InLine),
+            (&beside.held, Goes::Waiting),
+            (&beside.helped, Goes::Helping),
+        ];
+        let told = told.into_iter().flat_map(|(ranges, goes)| {
+            ranges.iter().map(move |range| (range.clone(), goes))
+        });
+        let mut stretches: Vec<Stretch> = told.collect();
         for (_, event) in self.events_of(row) {
             match &event.body {
                 Body::Taken(_) => {
@@ -353,11 +410,12 @@ impl Task {
                 round.approved.clear();
                 round.against.clear();
                 round.called = !own_approves.contains(&round.sha);
-                round.turns(at, None, &mut over);
+                round.turns(at, round.works(), &mut over);
             }
             if verdict.decision != Decision::Approve {
                 round.against.insert(&event.session);
-                round.turns(at, None, &mut over);
+                round.mended |= !own(event);
+                round.turns(at, round.works(), &mut over);
                 continue;
             }
             round.against.remove(event.session.as_str());
@@ -371,9 +429,10 @@ impl Task {
                     .any(|role| round.approved.contains(role.as_str()))
             };
             let next = match verdict.required.iter().all(every) {
-                _ if !round.against.is_empty() => None,
+                _ if !round.against.is_empty() => round.works(),
                 true => Some(Goes::ReadyToMerge),
-                false => round.called.then_some(Goes::InReview),
+                false if round.called => Some(Goes::InReview),
+                false => round.works(),
             };
             round.turns(at, next, &mut over);
         }

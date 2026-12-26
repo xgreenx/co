@@ -46,6 +46,15 @@ impl Turn {
         Turn::of(&lock)
     }
 
+    /// The number in the lock's file at `path` once no write is at work; none where it holds none that reads.
+    pub(crate) fn after_the_write(path: &Path) -> io::Result<Option<Turn>> {
+        let Some(lock) = File::open(path).if_there()? else {
+            return Ok(None);
+        };
+        lock.lock_shared()?;
+        Turn::of(&lock)
+    }
+
     /// Takes the lock at `path` and raises its number; the lock, the number it stood at and the one it stands at now.
     /// The lock is a `flock`, so a git that inherited it keeps it after its writer is killed. Its file is closed and never
     /// unlocked: an unlock would free the store under a git the writer gave up on.

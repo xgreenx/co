@@ -163,11 +163,12 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
-    typed("developer", "order $TASK").may(&[NAMED]),
+    typed("developer", "order $TASK").may(&[PLANS, STAMPS]),
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
     typed("team-lead", "pr tag $PR security").may(&[LOGS, STAMPS]),
+    typed("team-lead", "pr helped $PR mended --took 10m").may(&[LOGS, STAMPS]),
     typed("developer", "run list"),
     typed("developer", "take $TASK Bar").may(&[PLANS, STAMPS]),
     typed(
@@ -188,7 +189,7 @@ pub(super) const TYPED: &[Typed] = &[
     ])
     .then(&[NAMED]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
-        .may(&[LOGS, STAMPS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
@@ -216,6 +217,10 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("developer", "research new wallet"),
+    typed("developer", "research run wallet || [ $? = 1 ]"),
+    typed("developer", "research show wallet || [ $? = 1 ]"),
+    typed("developer", "research agree wallet --dollars 1 || [ $? = 1 ]"),
     typed("manager", "remind add 2027-01-02 look").may(&[LOGS, STAMPS]),
     typed("manager", "remind move R-0001 2027-01-03").may(&[LOGS, STAMPS]),
     typed("manager", "remind done R-0001").may(&[LOGS, STAMPS]),
