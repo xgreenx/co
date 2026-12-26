@@ -543,6 +543,19 @@ pub struct PlanSplit {
     pub answer: Option<SplitWhy>,
 }
 
+/// Rows that came into the plan from the merged design of a larger one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowsDesigned {
+    /// The rows' ids.
+    pub rows: Vec<String>,
+    /// The id of the row that was designed.
+    pub of: String,
+    /// The request of the design.
+    pub url: PullRequestRef,
+    /// The commit that its merge made.
+    pub commit: Sha,
+}
+
 /// Why no other split of a plan delivers sooner in solid quality.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitWhy {
@@ -1535,6 +1548,7 @@ bodies! {
     Left => "left",
     LastRows => "last-rows",
     PieceNamed => "piece-named",
+    RowsDesigned => "designed",
     PlanSplit => "plan-split",
     NewsNamed => "news-named",
     FeatureSaid => "feature-said",

@@ -7,6 +7,8 @@ use thiserror::Error;
 
 use super::{
     FILES,
+    NEEDS,
+    Need,
     Plan,
     Row,
     Table,
@@ -130,6 +132,37 @@ impl Plan {
             *first = format!("{first} {}", more.cell());
         }
         Ok(self.with_line(&row.line, &format!("| {} |", line.join(" | "))))
+    }
+
+    /// The text of this plan, of the task `own`, in which each unfinished row that waits for the row `ended` waits for
+    /// `parts` in its place.
+    pub fn with_waits_on(
+        &self,
+        own: &str,
+        ended: &str,
+        parts: &[String],
+    ) -> Result<String, RowError> {
+        let names = |need: &Need| need.row(own) == Some((own, ended));
+        let mut plan = self.clone();
+        for row in self.unfinished() {
+            if !row.needs.iter().any(names) {
+                continue;
+            }
+            let mut needs: Vec<&str> = Vec::new();
+            for need in &row.needs {
+                match names(need) {
+                    true => needs.extend(parts.iter().map(String::as_str)),
+                    false => needs.push(&need.text),
+                }
+            }
+            let cell = NewCell {
+                heading: NEEDS.to_owned(),
+                text: needs.join(", "),
+            };
+            let text = plan.with_cells_of(row.id(), &[cell], None)?;
+            plan = Plan::from(text.as_str());
+        }
+        Ok(plan.text)
     }
 
     /// The text with a new row right below the row `below`: `label` in its first cell, `new` in the others and `open` for
