@@ -21,7 +21,7 @@ use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::record::{AwaitedLater, Record};
 use crate::messages::room::{Room, Unappended};
 
-use super::{NotSaid, Said, Word, Words};
+use super::{Altered, NotSaid, Said, Word, Words};
 
 /// What the owner's words changed in the store, and the only writer of such a change.
 pub struct Changes<'c> {
@@ -135,7 +135,7 @@ impl Refuses for NotChanged {}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Thing<'w> {
+pub(crate) enum Thing<'w> {
     Orbit,
     /// The orbit of the row with this id.
     Row(&'w RowName),
@@ -146,28 +146,10 @@ enum Thing<'w> {
 impl<'w> Thing<'w> {
     /// What `word` changes, and in which task; none for a word that changes no task's log.
     fn of(word: &'w Word) -> Option<(Thing<'w>, &'w TaskId)> {
-        match word {
-            Word::Orbit { task, .. } => Some((Thing::Orbit, task)),
-            Word::RowOrbit { task, row, .. } => Some((Thing::Row(row), task)),
-            Word::Free { task, .. } => Some((Thing::Free, task)),
-            Word::Pause { task, .. } => Some((Thing::Pause, task)),
-            Word::Answer { .. }
-            | Word::AskBack { .. }
-            | Word::Task { .. }
-            | Word::Line { .. }
-            | Word::About { .. }
-            | Word::Staff { .. }
-            | Word::Assign { .. }
-            | Word::Cancel { .. }
-            | Word::PlaceTask { .. }
-            | Word::PlaceRow { .. }
-            | Word::SetRow { .. }
-            | Word::UnsetRow { .. }
-            | Word::Stop
-            | Word::GoOn
-            | Word::Later { .. }
-            | Word::Quiet { .. }
-            | Word::Undo { .. } => None,
+        let parts = word.parts();
+        match parts.alters {
+            Some(Altered::Task(thing)) => Some((thing, parts.task?)),
+            Some(Altered::Item | Altered::Builds) | None => None,
         }
     }
 

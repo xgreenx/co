@@ -4,6 +4,7 @@ use std::fmt;
 use std::process::ExitCode;
 
 use clap::Subcommand;
+use co_core::company::REPOSITORY;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
 use co_messages::messages::record::MergeLine;
@@ -12,11 +13,12 @@ use co_messages::queue::{
     LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
     Stop,
 };
-use co_review::by_itself::{Found, MergeLines};
+use co_review::by_itself::{Found, Judging, MergeLines};
 use co_review::company::Company;
 use jiff::civil::Date;
 
 use crate::cmd::msg::{ANSWER, Print};
+use crate::cmd::settings::head::HeadCheck;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
@@ -88,7 +90,18 @@ impl SelfMergeCommand {
             carry: Box::new(place.carry(&github)?),
             ..place.looking()?
         };
-        let found = co.tried(&github, &Told(place), &mains, &url)?;
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &checkout,
+            home: place.home()?,
+            env: place.env(),
+        };
+        let by = Judging {
+            lines: &Told(place),
+            mains: &mains,
+            files: &files,
+        };
+        let found = co.tried(&github, &by, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
         ctx.out.print(Stands(stands))?;

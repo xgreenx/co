@@ -48,6 +48,7 @@ mod plain;
 pub mod power;
 pub mod prs;
 pub mod published;
+pub mod queues;
 pub mod quiet;
 pub mod quote;
 pub mod recalls;
