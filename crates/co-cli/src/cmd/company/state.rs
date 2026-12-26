@@ -1,12 +1,13 @@
 //! `co pr state`: where a pull request stands.
 
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{Command as Program, CommandRunner as _, PullRequestRef, Refusal, Sha, System};
+use co_core::{PullRequestRef, Refusal, Sha};
+use co_github::{Ancestry as _, Holds};
 use co_messages::queue::QueueCheck;
+use co_review::change::Checkout;
 use co_review::company::CompanyError;
 use co_review::state::{Head, JustPushed, StateRoute};
 use co_watch::calls::CallsRoute;
@@ -22,37 +23,25 @@ pub struct StateArgs {
     url: PullRequestRef,
 }
 
-/// How long git may take to answer from the checkout.
-const GIT: Duration = Duration::from_secs(20);
-
-/// What git printed for `args` in the working folder; none where it failed.
-fn git(args: &[&str]) -> Option<String> {
-    let done = System::default().run(&Program::git(args, GIT)).ok()?;
-    let printed = String::from_utf8_lossy(&done.stdout).trim().to_owned();
-    done.succeeded().then_some(printed)
-}
-
 impl StateArgs {
-    /// The commit that this checkout pushed to `told`'s branch after `told`; none where it pushed none. It asks no remote.
-    fn pushed_after(told: &Head) -> Option<Sha> {
-        let pushed = format!("refs/remotes/origin/{}", told.branch);
-        let pushed: Sha = git(&["rev-parse", "--verify", "--quiet", &pushed])?.parse().ok()?;
-        Self::follows(&told.sha, &pushed).then_some(pushed)
+    /// The commit that `here` pushed to `told`'s branch after `told`; none where it pushed none. It asks no remote.
+    fn pushed_after(here: &Checkout, told: &Head) -> Option<Sha> {
+        let pushed = here.named(&format!("refs/remotes/origin/{}", told.branch)).ok()??;
+        let pushed = pushed.parse().ok()?;
+        Self::follows(here, &told.sha, &pushed).then_some(pushed)
     }
 
-    /// The one of two heads that follows the other in this checkout; none where it lacks a commit or neither follows.
-    fn newer([one, other]: &[Sha; 2]) -> Option<Sha> {
-        let newer = match (Self::follows(one, other), Self::follows(other, one)) {
-            (true, _) => other,
-            (_, true) => one,
-            (false, false) => return None,
-        };
-        Some(newer.clone())
+    /// The one of two heads that follows the other in `here`; none where it lacks a commit or neither follows.
+    fn newer(here: &Checkout, [one, other]: &[Sha; 2]) -> Option<Sha> {
+        let newer = [(one, other), (other, one)]
+            .into_iter()
+            .find(|(before, later)| Self::follows(here, before, later));
+        newer.map(|(_, later)| later.clone())
     }
 
-    /// Whether `later` is another commit than `before` and holds it, as this checkout knows.
-    fn follows(before: &Sha, later: &Sha) -> bool {
-        before != later && git(&["merge-base", "--is-ancestor", before.as_str(), later.as_str()]).is_some()
+    /// Whether `later` is another commit than `before` and holds it, as `here` knows.
+    fn follows(here: &Checkout, before: &Sha, later: &Sha) -> bool {
+        before != later && matches!(here.holds(later.as_str(), before.as_str()), Ok(Holds::Yes))
     }
 }
 
@@ -69,8 +58,9 @@ impl Command for StateArgs {
         let kept = place
             .daemon()
             .and_then(|daemon| Ok(ask::<StateRoute>(daemon, url, ANSWER)?));
+        let here = Checkout::at(".");
         match kept {
-            Ok(Some(kept)) => match kept.head.as_ref().and_then(StateArgs::pushed_after) {
+            Ok(Some(kept)) => match kept.head.as_ref().and_then(|told| Self::pushed_after(&here, told)) {
                 Some(head) => ctx.out.print(JustPushed { pr: url.clone(), head })?,
                 None => ctx.out.print(kept)?,
             },
@@ -78,7 +68,7 @@ impl Command for StateArgs {
                 let mut co = place.reviewing(&github)?;
                 match co.stands(&github, url) {
                     Err(CompanyError::Moved { pr, heads }) => {
-                        let Some(head) = Self::newer(&heads) else {
+                        let Some(head) = Self::newer(&here, &heads) else {
                             return Err(CompanyError::Moved { pr, heads }.into());
                         };
                         ctx.out.print(JustPushed { pr, head })?;
