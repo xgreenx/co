@@ -1,4 +1,4 @@
-//! What the lint says of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
+//! What the lints say of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
 //! outside the company, and the process in which either reads the files.
 
 use std::{
@@ -18,6 +18,9 @@ use co_core::{
 };
 use co_github::github::pull_request::PullRequest;
 use co_lints::{
+    Lint,
+    LintRules,
+    Linted,
     Program,
     Reader,
     Sides,
@@ -26,7 +29,6 @@ use co_review::diff::Whole;
 use co_watch::lints::{
     LintAsk,
     LintRoute,
-    Linted,
     Linter,
 };
 
@@ -42,28 +44,36 @@ use crate::{
 const JUDGED: Duration = Duration::from_secs(60);
 
 impl Company<'_> {
-    /// What the lint says of `pr`; none where it says nothing, or doesn't read it.
+    /// What the lints say of `pr`; none where they don't read it.
     pub(crate) fn linted(&self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
-        match LintAsk::of(pr) {
-            Some(change) => Ok(ask::<LintRoute>(self.daemon()?, &change, JUDGED)?),
-            None => Ok(None),
-        }
+        LintAsk::of(pr)
+            .map(|change| self.linted_at(&change))
+            .transpose()
+    }
+
+    /// What they say of `change`, which nobody outside the company wrote.
+    pub(crate) fn linted_at(&self, change: &LintAsk) -> Result<Linted, Refusal> {
+        Ok(ask::<LintRoute>(self.daemon()?, change, JUDGED)?)
+    }
+
+    /// What each lint does here.
+    pub(crate) fn lint_rules(&self) -> Result<LintRules, Refusal> {
+        LintRules::of(self.build()).map_err(Refusal::of)
     }
 }
 
 /// The lint over a request by a person outside the company, which the daemon does not parse: its reviewer's command
 /// reads it from the reviewer's clone.
 pub(crate) trait LintsHere {
-    /// The lines for the end of `co pr diff`: each free function that the change adds and that belongs on a type, and
-    /// each file that did not read; nothing for a change without Rust. A process of its own parses the files, with a time limit, so a text that ends it
+    /// The lines for the end of `co pr diff`: each place that a lint finds, and
+    /// each file that did not read; nothing for a change that no lint reads. A process of its own parses the files, with a time limit, so a text that ends it
     /// stops nothing; nothing of the change is built or run.
     fn linted_here(&self, clone: &Path) -> String;
 }
 
 impl LintsHere for Whole {
     fn linted_here(&self, clone: &Path) -> String {
-        // The lint reads Rust alone, so of a request without it it says nothing.
-        if !self.paths().any(|path| path.ends_with(".rs")) {
+        if !self.paths().any(Lint::any_reads) {
             return String::new();
         }
         let read = (|| {
@@ -76,15 +86,18 @@ impl LintsHere for Whole {
             Linter::read(&reader, clone, (&start, &head), sides)
                 .map_err(|e| e.to_string())
         })();
-        match read.map(|added| added.to_string()) {
-            Ok(says) if says.is_empty() => {
-                "the lint finds no free function in the Rust this request adds\n"
-                    .to_owned()
+        match read {
+            Ok(Linted { finds, unread, .. }) if finds.is_empty() && unread.is_empty() => {
+                "the lints find nothing in what this request adds\n".to_owned()
             }
-            Ok(says) => format!(
-                "what the lint finds in the Rust this request adds, to post with your review:\n{says}"
-            ),
-            Err(why) => format!("the lint did not read this request: {why}\n"),
+            Ok(linted) => {
+                let finds = linted.finds.iter().map(|found| format!("- {found}\n"));
+                let finds: String = finds.chain(linted.unread()).collect();
+                format!(
+                    "what the lints find in what this request adds, to post with your review:\n{finds}"
+                )
+            }
+            Err(why) => format!("the lints did not read this request: {why}\n"),
         }
     }
 }

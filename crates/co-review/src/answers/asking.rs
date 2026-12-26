@@ -30,6 +30,7 @@ use co_github::{
     FileDiff,
     GitHub,
 };
+use co_lints::Linted;
 use co_store::{
     called::called,
     store::{
@@ -76,7 +77,6 @@ use crate::{
     outside::{
         CallId,
         ChangedFile,
-        OutsideCalls,
         QuestionName,
     },
     scope::InScope,
@@ -102,6 +102,8 @@ pub struct AskedAt<'a> {
     pub sha: &'a Sha,
     /// Tells what its change reaches.
     pub callers: &'a dyn Callers,
+    /// What the lints say of the change; none where nobody asked them.
+    pub linted: Option<&'a Linted>,
 }
 
 /// The one role that judges the answers about calls where a merge needs a review of each of `groups`: the security
@@ -365,7 +367,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The answers' log of the pull request, and what its head asks where no line of it says so yet, or where the change
-    /// was not followed up its callers there and now is.
+    /// was not followed up its callers or not read by the lints there and now is.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
@@ -386,6 +388,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             (Some(_), None) => None,
             _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
         };
+        let asked = AskedHere::linted(asked, here, texts.at.linted, &questions.lints);
         Ok((log, asked))
     }
 
@@ -430,16 +433,18 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(None);
         }
         let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
-        let waits = head.and_then(|head| head.waits());
+        let holds =
+            |question: &Question| questions.holds(&question.set, &question.question);
+        let waits = head.and_then(|head| head.waits(holds));
         Ok(waits.map(|waits| match waits {
             Waiting::Unanswered(open) => format!(
-                "{} question(s) on its calls to other services wait for the author's answers: co pr link {} {}",
+                "{} question(s) on what it calls or what the lints find wait for the author's answers: co pr link {} {}",
                 open.len(),
                 at.task_id,
                 at.pr
             ),
             Waiting::Unjudged(open) => format!(
-                "{} answer(s) on its calls to other services wait for the reviewer's judgement",
+                "{} answer(s) on what it calls or what the lints find wait for the reviewer's judgement",
                 open.len()
             ),
         }))
@@ -470,6 +475,7 @@ impl Company<'_, Store> {
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
                 let more = |here: &AskedHere| {
                     here.followed.is_none() && asked.followed.is_some()
+                        || !asked.lints.is_subset(&here.lints)
                 };
                 if log.here(at.sha).is_none_or(more) {
                     write.add_answers(
@@ -569,6 +575,14 @@ impl Company<'_, Store> {
                     .into());
                 };
                 let (to, _) = head.named(given).map_err(Refusal::new)?;
+                if to.set == SetName::lints()
+                    && matches!(grounds, GivenGrounds::Shown { .. })
+                {
+                    return Err(Refusal::new(format!(
+                        "{given}: what a lint finds is mended, or `cannot` says why the code stays"
+                    ))
+                    .into());
+                }
                 if answers.iter().any(|answer| answer.to == *to) {
                     return Err(Refusal::new(format!("{given}: answered twice")).into());
                 }
@@ -607,16 +621,17 @@ impl Company<'_, Store> {
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
     /// judgements, and each reviewer's answers to the questions of its role. Nothing for one that does not stand at the
-    /// live head.
+    /// live head; `linted` is what the lints say of it.
     pub fn weigh(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
+        linted: Option<&Linted>,
     ) -> Result<Weighed, CompanyError> {
         let (questions, unread) = Questions::of_approve(self.build)?;
         let mut weighed = match questions {
             Some(questions) => {
-                let mut weighed = self.weigh_by(github, asked, &questions)?;
+                let mut weighed = self.weigh_by(github, asked, linted, &questions)?;
                 if weighed.refused.is_none() {
                     let owned = self.weigh_reviewer(github, asked, &questions);
                     weighed.said.push_str(&owned.said);
@@ -640,11 +655,12 @@ impl Company<'_, Store> {
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
+        linted: Option<&Linted>,
         questions: &Questions,
     ) -> Result<Weighed, CompanyError> {
-        let Some(calls) = &questions.calls else {
+        if questions.calls.is_none() && !questions.lints.ask() {
             return Ok(Weighed::default());
-        };
+        }
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
             return Ok(Weighed::default());
         };
@@ -687,6 +703,7 @@ impl Company<'_, Store> {
             pr,
             sha,
             callers: &NoCallers,
+            linted,
         };
         let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
             Err(why) if !questions.held() => {
@@ -752,7 +769,11 @@ impl Company<'_, Store> {
                 names.join(", ")
             ));
         }
-        let Some(waits) = head.waits() else {
+        let holds =
+            |question: &Question| questions.holds(&question.set, &question.question);
+        let held = head.waits(holds);
+        let is_held = held.is_some();
+        let Some(waits) = held.or_else(|| head.waits(Question::is_judged)) else {
             return Ok(weighed);
         };
         let author = author.map(String::as_str).unwrap_or_default();
@@ -760,10 +781,9 @@ impl Company<'_, Store> {
         let lists = Lists {
             head: &head,
             waits: &waits,
-            calls,
             questions,
         };
-        if !questions.held() {
+        if !is_held {
             weighed.said = format!("{}not held up: {lists}", weighed.said);
             return Ok(weighed);
         }
@@ -860,7 +880,6 @@ impl AskedHead {
 struct Lists<'h> {
     head: &'h AskedHead,
     waits: &'h Waiting,
-    calls: &'h OutsideCalls,
     questions: &'h Questions,
 }
 
@@ -871,18 +890,40 @@ impl fmt::Display for Lists<'_> {
                 open.contains(question)
             }
         };
+        let (Waiting::Unanswered(open) | Waiting::Unjudged(open)) = self.waits;
+        let of = |set: SetName| open.iter().any(|question| question.set == set);
+        let (calls, lints) = (of(SetName::calls()), of(SetName::lints()));
         match self.waits {
             Waiting::Unanswered(_) => {
+                if calls {
+                    writeln!(
+                        f,
+                        "calls to other services wait for their author's answers."
+                    )?;
+                }
+                if lints {
+                    writeln!(
+                        f,
+                        "what the lints find waits for its author: a mend, or why the code stays."
+                    )?;
+                }
+            }
+            Waiting::Unjudged(_) => {
                 writeln!(
                     f,
-                    "calls to other services wait for their author's answers."
+                    "judge each answer with \"answers\" in the findings file: held, or the number of a finding."
                 )?;
+                if let Some(settings) = self.questions.calls.as_ref().filter(|_| calls) {
+                    writeln!(f, "{}", settings.reviewer.trim())?;
+                }
+                if lints {
+                    writeln!(
+                        f,
+                        "Of what a lint finds: open the place. Does the reason hold in this code?"
+                    )?;
+                }
+                writeln!(f)?;
             }
-            Waiting::Unjudged(_) => writeln!(
-                f,
-                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}\n",
-                self.calls.reviewer.trim()
-            )?,
         }
         if let Waiting::Unjudged(open) = self.waits {
             Texts {
@@ -983,13 +1024,17 @@ struct Texts<'h> {
 
 impl fmt::Display for Texts<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: IndexSet<&QuestionName> = self
+        let names: IndexSet<(bool, &QuestionName)> = self
             .open
             .iter()
-            .map(|question| &question.question)
+            .map(|question| (question.set == SetName::lints(), &question.question))
             .collect();
-        for name in names {
-            if let Some(text) = self.questions.text(name) {
+        for (of_lint, name) in names {
+            let text = match of_lint {
+                true => self.questions.lints.question(name.as_str()),
+                false => self.questions.text(name),
+            };
+            if let Some(text) = text {
                 writeln!(f, "{name}: {text}")?;
             }
         }
@@ -1012,7 +1057,10 @@ struct Blank<'h> {
     set: &'h SetName,
     place: Vec<usize>,
     question: &'h QuestionName,
-    shown: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shown: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cannot: Option<&'static str>,
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
@@ -1063,6 +1111,7 @@ impl fmt::Display for AskedOfAuthor<'_> {
             return later.fmt(f);
         }
         let of_calls = |question: &Question| question.set == SetName::calls();
+        let of_lints = |question: &Question| question.set == SetName::lints();
         if let Some(calls) = self
             .questions
             .calls
@@ -1085,9 +1134,16 @@ impl fmt::Display for AskedOfAuthor<'_> {
             .questions
             .sets
             .as_ref()
-            .filter(|_| !open.iter().all(of_calls))
+            .filter(|_| !open.iter().all(|one| of_calls(one) || of_lints(one)))
         {
             writeln!(f, "{}\n", sets.author.trim())?;
+        }
+        if open.iter().any(of_lints) {
+            writeln!(
+                f,
+                "A lint names places of this change. Mend each: at the next head it is gone, and nobody asks again. Where \
+                 the code is right as it stands, `cannot` says why.\n"
+            )?;
         }
         Texts {
             questions: self.questions,
@@ -1110,7 +1166,8 @@ impl fmt::Display for AskedOfAuthor<'_> {
                         set: &question.set,
                         place: vec![number],
                         question: &question.question,
-                        shown: "",
+                        shown: (!of_lints(question)).then_some(""),
+                        cannot: of_lints(question).then_some(""),
                     }),
                 }
             }

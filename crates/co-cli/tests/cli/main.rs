@@ -34,6 +34,7 @@ mod held_rows;
 mod hold;
 mod hook;
 mod hook_notes;
+mod idlelints;
 mod judged;
 mod knowledge;
 // `.github/workflows/ci.yml` runs it by this name on every pull request.

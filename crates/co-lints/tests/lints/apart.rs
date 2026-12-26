@@ -52,10 +52,10 @@ impl Scripted {
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let files: Vec<(Option<String>, Option<String>)> =
+        let files: Vec<(String, Option<String>, Option<String>)> =
             serde_json::from_slice(&given).expect("the files");
-        let ends = |file: &(Option<String>, Option<String>)| {
-            let after = file.1.as_deref();
+        let ends = |file: &(String, Option<String>, Option<String>)| {
+            let after = file.2.as_deref();
             [DEEP, LONG, SHORT]
                 .into_iter()
                 .find(|end| after == Some(end))

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use tree_sitter::Node;
 
 use crate::{
+    change::Edited,
     find::Find,
     script::{
         Script,
@@ -150,8 +151,8 @@ impl<'t> Script<'t> {
         chains
     }
 
-    /// The chains that this file, at `path`, holds and `before` did not. One that has grown is new.
-    pub fn new_chains(&self, path: &str, before: Option<&Script<'_>>) -> Vec<Find> {
+    /// The chains that this file holds and `before` did not. One that has grown is new.
+    fn new_chains(&self, before: Option<&Script<'_>>) -> Vec<Find> {
         let mut stood: HashMap<(&str, usize), usize> = HashMap::new();
         for chain in before.iter().flat_map(|before| before.chains()) {
             *stood.entry((chain.on, chain.branches)).or_default() += 1;
@@ -161,12 +162,22 @@ impl<'t> Script<'t> {
             match stood.get_mut(&(on, branches)).filter(|left| **left > 0) {
                 Some(left) => *left -= 1,
                 None => finds.push(Find {
-                    path: path.to_owned(),
                     line,
+                    key: format!("{on}:{branches}"),
                     says: format!("{branches} branches on `{}`", Find::short(on)),
                 }),
             }
         }
         finds
+    }
+
+    /// The chains that the change of `file` adds, or why the file does not read.
+    pub(crate) fn chains_added(file: &Edited<'_>) -> Result<Vec<Find>, String> {
+        let Some(after) = file.after.filter(|_| Script::is_at(file.path)) else {
+            return Ok(Vec::new());
+        };
+        let read = |text| Script::of(file.path, text).map_err(|why| why.to_string());
+        let before = file.before.map(read).transpose()?;
+        Ok(read(after)?.new_chains(before.as_ref()))
     }
 }

@@ -84,6 +84,7 @@ use co_ledger::{
         StagesRoute,
     },
 };
+use co_lints::Linted;
 use co_messages::{
     envelope::{
         Kind,
@@ -868,25 +869,32 @@ impl Post<'_, '_> {
         }
     }
 
-    /// Prints the free functions that `pr` adds and that belong on a type, which keep it a draft. The link has landed, so
-    /// a daemon that doesn't tell is only said.
-    fn added(&mut self, pr: &PullRequest) -> Result<(), Refusal> {
-        match self.place.linted(pr) {
-            Ok(None) => Ok(()),
-            Ok(Some(linted)) => {
-                let what = match linted.refused {
-                    true => format!(
-                        "{} stays a draft until each of these is a method:",
-                        pr.reference
-                    ),
-                    false => format!("the lint did not read all of {}:", pr.reference),
-                };
-                self.out.print(format_args!("{what}\n{}", linted.says))
-            }
-            Err(why) => self.out.print(format_args!(
-                "the free functions it adds were not looked at: {why}\n"
-            )),
+    /// Prints the places of `pr` that the lints refuse, which keep it a draft, and gives all that the lints say. The link
+    /// has landed, so a daemon that doesn't tell is only said.
+    fn linted(&mut self, pr: &PullRequest) -> Result<Option<Linted>, Refusal> {
+        let read = self.place.linted(pr);
+        let (linted, rules) =
+            match read.and_then(|read| Ok((read, self.place.lint_rules()?))) {
+                Ok((Some(linted), rules)) => (linted, rules),
+                Ok((None, _)) => return Ok(None),
+                Err(why) => {
+                    self.out
+                        .print(format_args!("the lints did not look at it: {why}\n"))?;
+                    return Ok(None);
+                }
+            };
+        let request = &pr.reference;
+        if let Some(refused) = linted.refused(&rules) {
+            self.out.print(format_args!(
+                "{request} stays a draft until each of these is mended:\n{refused}"
+            ))?;
         }
+        if let Some(unread) = linted.unread() {
+            self.out.print(format_args!(
+                "the lints did not read all of {request}:\n{unread}"
+            ))?;
+        }
+        Ok(Some(linted))
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but

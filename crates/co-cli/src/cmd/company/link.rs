@@ -163,13 +163,14 @@ impl Command for LinkArgs {
             }
             if answers.is_some() || co.asks_authors()? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
-                post.added(&pr)?;
+                let linted = post.linted(&pr)?;
                 let sha = pr.head_sha;
                 let at = AskedAt {
                     task_id: id.as_str(),
                     pr: &url,
                     sha: &sha,
                     callers,
+                    linted: linted.as_ref(),
                 };
                 let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
@@ -243,12 +244,13 @@ impl Command for LinkArgs {
         if let Some(words) = &words {
             co.say_look(&id, &url, &row, words)?;
         }
-        post.added(&pr)?;
+        let linted = post.linted(&pr)?;
         let at = AskedAt {
             task_id: id.as_str(),
             pr: &url,
             sha: &sha,
             callers,
+            linted: linted.as_ref(),
         };
         let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
         post.out.print(asked)?;

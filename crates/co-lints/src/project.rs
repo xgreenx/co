@@ -326,9 +326,10 @@ impl Project {
             .iter()
             .find_map(|ending| place.strip_suffix(ending));
         let ends = |stem: &str| {
-            Script::ENDINGS
-                .map(|ending| format!("{stem}.{ending}"))
-                .to_vec()
+            Script::READS
+                .iter()
+                .map(|ending| format!("{stem}{ending}"))
+                .collect::<Vec<_>>()
         };
         iter::once(place.clone())
             .chain(ends(&place))
@@ -421,7 +422,7 @@ impl Project {
     }
 
     /// The code that nobody uses since the change of `before` into this project.
-    pub fn newly_unused(&self, before: &Project, entries: &Globs) -> Vec<Find> {
+    pub fn newly_unused(&self, before: &Project, entries: &Globs) -> Vec<(String, Find)> {
         let stood = before.unused(entries);
         let stood: HashSet<(&str, &What)> = stood
             .iter()
@@ -436,7 +437,7 @@ impl Project {
 
     /// Each value that the change of `before` into this project writes down though it stands here already: in another
     /// file, or under another name. A number counts where its name is the same too.
-    pub fn new_doubles(&self, before: &Project) -> Vec<Find> {
+    pub fn new_doubles(&self, before: &Project) -> Vec<(String, Find)> {
         let mut places: HashMap<&str, Vec<(&str, &Constant)>> = HashMap::new();
         for (path, module) in &self.modules {
             for constant in &module.constants {
@@ -466,9 +467,9 @@ impl Project {
                     })
                     .min_by_key(|(place, one)| (one.plain() != constant.plain(), *place));
                 if let Some((place, one)) = other {
-                    finds.push(Find {
-                        path: path.clone(),
+                    let find = Find {
                         line: constant.line,
+                        key: constant.name.clone(),
                         says: format!(
                             "`{}` is {}, and so is `{}` at {place}:{}",
                             constant.name,
@@ -476,7 +477,8 @@ impl Project {
                             one.name,
                             one.line
                         ),
-                    });
+                    };
+                    finds.push((path.clone(), find));
                 }
             }
         }
@@ -504,17 +506,20 @@ struct Unused {
 }
 
 impl Unused {
-    fn find(&self) -> Find {
-        Find {
-            path: self.path.clone(),
+    fn find(&self) -> (String, Find) {
+        let (key, says) = match &self.what {
+            What::File => ("the file", "no entry file leads to this file".to_owned()),
+            What::Code(name) => (name.as_str(), format!("nobody uses `{name}`")),
+            What::Export(name) => (
+                name.as_str(),
+                format!("nobody imports `{name}`, which this file alone uses"),
+            ),
+        };
+        let find = Find {
             line: self.line,
-            says: match &self.what {
-                What::File => "no entry file leads to this file".to_owned(),
-                What::Code(name) => format!("nobody uses `{name}`"),
-                What::Export(name) => {
-                    format!("nobody imports `{name}`, which this file alone uses")
-                }
-            },
-        }
+            key: key.to_owned(),
+            says,
+        };
+        (self.path.clone(), find)
     }
 }

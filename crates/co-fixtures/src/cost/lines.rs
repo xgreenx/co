@@ -428,6 +428,10 @@ const UNMEASURED: &[(&str, &str)] = &[
         "follow-main",
         "it asks git in the main checkout, and GitHub once for all new commits",
     ),
+    (
+        "idle-lints",
+        "it stands in `co-cli`, out of reach of the tests that count",
+    ),
     ("lints", "git reads each change in a copy"),
     (
         "left-branches",

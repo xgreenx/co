@@ -2,6 +2,7 @@
 
 mod apart;
 mod change;
+mod rules;
 mod scripts;
 mod standing;
 

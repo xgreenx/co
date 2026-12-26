@@ -1,6 +1,6 @@
 [package]
 name = "co-lints"
-description = "What clippy has no lint for: a free function whose first parameter is an object, in any Rust repository."
+description = "What clippy has no lint for, in any repository: the places of a change that each lint asks about."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -23,6 +23,9 @@ thiserror.workspace = true
 toml.workspace = true
 tree-sitter.workspace = true
 tree-sitter-typescript.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

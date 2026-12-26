@@ -6,6 +6,8 @@ use co_core::Globs;
 use co_lints::{
     Edited,
     Find,
+    Found,
+    Lint,
     Project,
     Script,
 };
@@ -16,19 +18,27 @@ trait Told {
     fn told(&self) -> Vec<String>;
 }
 
-impl Told for Vec<Find> {
+impl Told for Vec<(String, Find)> {
     fn told(&self) -> Vec<String> {
-        let told = |Find { path, line, says }: &Find| format!("{path}:{line} {says}");
+        let told = |(path, Find { line, says, .. }): &(String, Find)| {
+            format!("{path}:{line} {says}")
+        };
         self.iter().map(told).collect()
     }
 }
 
-/// The chains that `after` holds and `before` did not.
+/// What the lint of branches finds in a file that was `before` and is `after`, each as `line says`.
 fn chains(before: Option<&str>, after: &str) -> Vec<String> {
-    let path = "a.ts";
-    let read = |text| Script::of(path, text).expect("it is read");
-    let before = before.map(read);
-    read(after).new_chains(path, before.as_ref()).told()
+    let file = Edited {
+        path: "a.ts",
+        before,
+        after: Some(after),
+    };
+    let (found, unread) = Lint::in_file(Lint::ALL, &file);
+    assert_eq!(unread, None);
+    let of_branches = |found: &&Found| found.lint.as_str() == "branches-on-one-value";
+    let told = |Found { find, .. }: &Found| format!("{} {}", find.line, find.says);
+    found.iter().filter(of_branches).map(told).collect()
 }
 
 /// The project of the files `after`, and as it was when it held `before`.
@@ -75,11 +85,11 @@ fn doubles(before: &[(&str, &str)], after: &[(&str, &str)]) -> Vec<String> {
 #[test]
 fn three_branches_on_one_value_are_named_in_each_form() {
     let nested = "function f(e) {\n  if (e.kind === 'a') return 1;\n  else if (e.kind === 'b') return 2;\n  else if (e.kind === 'c') return 3;\n}";
-    assert_eq!(chains(None, nested), ["a.ts:2 3 branches on `e.kind`"]);
+    assert_eq!(chains(None, nested), ["2 3 branches on `e.kind`"]);
     let beside = "if (kind === 'a') go(1);\n// the next\nif (kind === 'b' || kind === 'c') go(2);\nif (kind == 4) go(3);";
-    assert_eq!(chains(None, beside), ["a.ts:1 3 branches on `kind`"]);
+    assert_eq!(chains(None, beside), ["1 3 branches on `kind`"]);
     let asked = "const n =\n  k === 'a' ? 1 : k === 'b' ? 2 : k === 'c' ? 3 : 4;";
-    assert_eq!(chains(None, asked), ["a.ts:2 3 branches on `k`"]);
+    assert_eq!(chains(None, asked), ["2 3 branches on `k`"]);
     let two = "if (kind === 'a') go(1); else if (kind === 'b') go(2); else go(3);";
     assert_eq!(chains(None, two), Vec::<String>::new());
 }
@@ -105,7 +115,7 @@ fn a_chain_that_stood_is_not_asked_about_until_it_grows() {
     let moved = format!("start();\n{three}");
     assert_eq!(chains(Some(three), &moved), Vec::<String>::new());
     let four = format!("{three}\nif (k === 4) go(4);");
-    assert_eq!(chains(Some(three), &four), ["a.ts:1 4 branches on `k`"]);
+    assert_eq!(chains(Some(three), &four), ["1 4 branches on `k`"]);
 }
 
 /// Break: leave the parser's own stack to the text, or drop the whole file for one mistake in it.
@@ -118,7 +128,7 @@ fn a_text_that_nests_deep_ends_nothing_and_a_broken_one_gives_the_rest() {
         "const = ;\nif (k === 1) go(1);\nif (k === 2) go(2);\nif (k === 3) go(3);";
     let script = Script::of("a.ts", broken).expect("it is read");
     assert!(script.is_broken());
-    assert_eq!(chains(None, broken), ["a.ts:2 3 branches on `k`"]);
+    assert_eq!(chains(None, broken), ["2 3 branches on `k`"]);
 }
 
 /// Break: name what is imported, what an entry file gives, or a function that its own file uses as if nobody did.
