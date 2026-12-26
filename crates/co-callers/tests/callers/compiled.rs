@@ -886,7 +886,7 @@ impl Pot {
 }
 
 /// Breaks: expect a list of each crate that lies in the repository; tell of a crate that the change leaves alone; or tell
-/// nothing of one that no other uses, or of a new file in one.
+/// nothing of one that no other uses, of a new file in one, or of lines that go; or tell of a comment.
 #[test]
 fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outcome {
     let program = Program::new()?;
@@ -916,6 +916,13 @@ fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outco
     let inner = INNER.replace("self.0 + 20", "self.0 + 21");
     assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
     assert_eq!(gaps("lend/src/new.rs", "pub fn new() {}\n")?, outside);
+    let shorter: String = INNER
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("self.0 + 20"))
+        .collect();
+    assert_eq!(gaps("lend/src/inner.rs", &shorter)?, outside);
+    let comment = format!("{INNER}// A word.\n");
+    assert_eq!(gaps("lend/src/inner.rs", &comment)?, Vec::<String>::new());
     assert_eq!(
         gaps("alone/src/lib.rs", "pub fn alone() {\n    drop(2);\n}\n")?,
         ["The code of `alone/src/lib.rs` was not read: it is in no crate that was compiled."]

@@ -127,19 +127,22 @@ impl<'i> Graph<'i> {
         self.index.gaps.iter().cloned().chain(files).collect()
     }
 
-    /// Why the index holds nothing of the changed `file`, where it holds code: a new one is no gap in a crate that was
-    /// read.
+    /// Why the index holds nothing of the changed `file`, where the change is in code: a new one is no gap in a crate that
+    /// was read.
     fn unread(&self, file: &str) -> Option<String> {
-        let lines = self.lines.get(file).filter(|_| file.ends_with(".rs"))?;
-        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
-        defined.find(|(line, _)| !self.tests.holds(file, *line))?;
+        let hunks = self.change.files.get(file)?;
+        if !file.ends_with(".rs") || self.tests.is_file(file) || !hunks.parts.iter().any(Hunk::changes_code) {
+            return None;
+        }
         let mut outside = self.index.outside.iter();
         if let Some((_, package)) = outside.find(|(folder, _)| Path::new(file).starts_with(folder)) {
             return Some(format!(
                 "The code of `{package}` was not read: it is no member of the workspace."
             ));
         }
-        let hunks = self.change.files.get(file)?;
+        let lines = self.lines.get(file)?;
+        let mut defined = (1..).zip(lines).filter(|(_, line)| defines(line).is_some());
+        defined.find(|(line, _)| !self.tests.holds(file, *line))?;
         let new = matches!(hunks.parts.as_slice(), [all] if all.removed.is_empty() && all.added.len() == lines.len());
         (!new).then(|| format!("The code of `{file}` was not read: it is in no crate that was compiled."))
     }
