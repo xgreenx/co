@@ -90,6 +90,7 @@ fn started_by(event: &str) -> [String; 4] {
 fn run(id: u64, conclusion: Option<Conclusion>) -> WorkflowRun {
     WorkflowRun {
         head: "a".repeat(40).parse().expect("a sha"),
+        head_repo: REPO.to_owned(),
         id,
         workflow: WORKFLOW.into(),
         url: page(id),
