@@ -3,10 +3,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::rc::Rc;
 
 use co_callers::{Answer, Reaches};
 use co_core::{At, DEVELOPER, Decision, Group, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};
-use co_github::GitHub;
+use co_github::{FileDiff, GitHub};
 use co_store::called::called;
 use co_store::store::{ReadStore, Store};
 use co_store::task::Tasks as _;
@@ -56,10 +57,12 @@ fn judge_of(groups: &[Group]) -> &'static str {
     }
 }
 
-/// The files of a pull request at its head, each read from GitHub once.
+/// The files of a pull request at its head, their list and the text of each read from GitHub once.
 pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
     at: AskedAt<'a>,
+    /// What the change does to each file, once it is read; none inside where GitHub cuts the list.
+    files: Option<Option<Rc<[FileDiff]>>>,
     read: HashMap<String, Option<String>>,
     /// The base that has no index, where the change can't be followed for want of one.
     unindexed: Option<Sha>,
@@ -72,10 +75,20 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         HeadTexts {
             github,
             at,
+            files: None,
             read: HashMap::new(),
             unindexed: None,
             followed: None,
         }
+    }
+
+    /// What the change does to each file; none where GitHub cuts the list.
+    fn files(&mut self) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
+        if let Some(files) = &self.files {
+            return Ok(files.clone());
+        }
+        let files = self.github.whole_files(self.at.pr)?.map(Rc::from);
+        Ok(self.files.insert(files).clone())
     }
 
     /// Reads the text of each of `files` that is not read yet, in one call.
@@ -127,7 +140,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         reaches: Option<&Reaches>,
     ) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere::default();
-        let Some(files) = self.github.whole_files(self.at.pr)? else {
+        let Some(files) = self.files()? else {
             asked.unread.push("the files past the end of GitHub's list".to_owned());
             asked.scopes = Some(Vec::new());
             return Ok(asked);
@@ -331,8 +344,8 @@ impl Company<'_, Store> {
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on, or nobody of the staff wrote it. The questions past the limit come with `all`. In `told` a head that can't be asked is
-    /// a line of it, unless `given` would be lost.
+    /// where no questions are on, or nobody of the staff wrote it. The questions past the limit come with `all`. In
+    /// `told` a head that can't be asked is a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,

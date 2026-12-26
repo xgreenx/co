@@ -4,7 +4,7 @@
 use std::fmt;
 
 use co_core::{GateName, PrState, Refusal, RoleKey};
-use co_github::{GitHub, PullRequest};
+use co_github::{FileDiff, GitHub, PullRequest};
 use co_store::called::called;
 use co_store::store::Store;
 use co_store::task::Task;
@@ -90,7 +90,7 @@ impl Company<'_, Store> {
             ))
             .into());
         };
-        let calls = self.calls_to_read(&texts, &questions, &asker)?;
+        let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let mut asked = self.put(at, &questions, &asker)?;
         let role = &asker.role;
         let fitting = !asked.is_empty();
@@ -128,8 +128,8 @@ impl Company<'_, Store> {
     /// The questions of its role that this session has yet to answer about `pr` at its head, for who reads the change,
     /// recorded as asked, and the traces of the change that `callers` tells: its verdict then answers them at the first
     /// try. Before them, who uses the names of the change outside the code, and the calls it reads in place of an author
-    /// outside the staff. None where nothing is left of these, for its
-    /// author, for who has no role in its task, and once the request is merged or closed.
+    /// outside the staff. None where nothing is left of these, for its author, for who has no role in its task, and once
+    /// the request is merged or closed.
     pub fn ask_reader(
         &self,
         github: &impl GitHub,
@@ -172,16 +172,17 @@ impl Company<'_, Store> {
                 false => put.to_string(),
             });
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
-        let calls = self.calls_to_read(&texts, &questions, &asker)?;
+        let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
         let put = uses.unwrap_or_default() + &calls + &questions.listed(&asked) + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
 
     /// The calls of a change from outside the staff, for the one reviewer that judges the answers of a member; empty for
-    /// anybody else and for a member's change. Of a change whose files GitHub does not list whole, each reviewer reads that.
+    /// anybody else and for a member's change. Of a change whose files GitHub does not list whole, each reviewer reads
+    /// that.
     fn calls_to_read<G: GitHub>(
         &self,
-        texts: &HeadTexts<'_, G>,
+        texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
         asker: &Asker,
     ) -> Result<String, CompanyError> {
@@ -190,8 +191,8 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.github.whole_files(pr)? {
-            let files: Vec<String> = files.iter().map(|file| file.filename.clone()).collect();
+        if let Some(files) = texts.files()? {
+            let files: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
             let required = self.config.required(&pr.repo, &files, GateName::Merge, &[]);
             if asker.role.as_str() != judge_of(&required) {
                 return Ok(String::new());

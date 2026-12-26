@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, MANAGER, MergeTable, PinnedLine,
-    PullRequestRef, QuestionId, Refusal, ReposAdded, SECURITY_AUDITOR, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, ForWhom, Globs, MANAGER, MergeTable, PathRule,
+    PinnedLine, PullRequestRef, QuestionId, Refusal, ReposAdded, SECURITY_AUDITOR, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
@@ -420,10 +420,17 @@ impl Desk {
         self
     }
 
-    /// The same desk where each merge needs an approve of the security auditor.
-    pub(crate) fn audited(mut self) -> Desk {
-        self.config.routing.always.push(vec![SECURITY_AUDITOR.to_owned()]);
-        self
+    /// The same desk where a change of a file that `glob` matches needs an approve of the security auditor.
+    pub(crate) fn audited(mut self, glob: &str) -> Outcome<Desk> {
+        let routing = &mut self.config.routing;
+        let auditor = vec![SECURITY_AUDITOR.to_owned()];
+        routing.importance.insert("audited".to_owned(), vec![auditor]);
+        routing.paths.push(PathRule {
+            repo: "*".to_owned(),
+            globs: Globs::new(vec![glob.to_owned()])?,
+            importance: "audited".to_owned(),
+        });
+        Ok(self)
     }
 
     /// The same desk where a member may hold `points`.
