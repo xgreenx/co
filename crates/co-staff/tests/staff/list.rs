@@ -78,6 +78,7 @@ impl Staff {
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
+                ..StaffLimits::default()
             },
         };
         Ok(Staff { standings, suite })

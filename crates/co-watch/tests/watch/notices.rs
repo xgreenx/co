@@ -688,6 +688,7 @@ impl Watched {
                     never: Never::Anything,
                     reason: "a test".into(),
                 }],
+                ..StaffLimits::default()
             },
             ..Ground::of(&folder, github)
         };

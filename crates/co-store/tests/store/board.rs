@@ -799,6 +799,7 @@ fn a_standing_member_holds_no_seat_its_limits_keep_it_from() -> Outcome {
             never: Never::Reviews,
             reason: "a test".into(),
         }],
+        ..StaffLimits::default()
     };
     let board = Board::of(&folder.store, &limits)?;
     assert_eq!(

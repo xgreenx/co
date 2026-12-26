@@ -1,4 +1,4 @@
-//! limits.toml: what a member never takes, beside its role.
+//! limits.toml: what a member never takes, beside its role, and which asks are their reader's alone.
 
 use std::fmt;
 
@@ -11,9 +11,53 @@ use crate::subject::{PullRequestRef, Repo};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaffLimits {
+    /// The words of an ask that nobody but its reader is offered.
+    #[serde(default)]
+    pub alone: Alone,
     /// The limits, in the file's order.
     #[serde(default, rename = "limit")]
     pub limits: Vec<Limit>,
+}
+
+/// Words that make an ask its reader's alone, whether in capitals or small letters: on funds, or on what lies in a place
+/// closed to most members.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Alone(pub Vec<String>);
+
+/// What holds where the file lists none.
+impl Default for Alone {
+    fn default() -> Alone {
+        let words = [
+            "fund",
+            "funds",
+            "credential",
+            "credentials",
+            "password",
+            "passwords",
+            "passkey",
+            "passkeys",
+            "secret",
+            "secrets",
+            "private key",
+            "private keys",
+        ];
+        Alone(words.map(str::to_owned).to_vec())
+    }
+}
+
+impl Alone {
+    /// Whether `text` holds one of them, whole.
+    pub fn named_in(&self, text: &str) -> bool {
+        let spaced = |text: &str| {
+            let text = text.to_lowercase();
+            let words = text
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty());
+            format!(" {} ", words.collect::<Vec<_>>().join(" "))
+        };
+        let said = spaced(text);
+        self.0.iter().any(|word| said.contains(&spaced(word)))
+    }
 }
 
 /// One thing one member never takes.

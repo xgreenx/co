@@ -57,20 +57,6 @@ pub struct Unbegun<A> {
     pub clocks: Clocks,
 }
 
-/// The words, in small letters, of an ask that nobody but its reader is offered: on funds, or on what a place closed to
-/// most members holds.
-const ALONE: [&str; 9] = [
-    "funds",
-    "credential",
-    "credentials",
-    "password",
-    "passwords",
-    "private key",
-    "private keys",
-    "passkey",
-    "secrets",
-];
-
 /// When each open ask's time began to run.
 #[derive(Debug, Default)]
 pub struct Clocks {
@@ -194,7 +180,8 @@ impl Over {
     }
 
     /// Whether no move takes it from `reader`: it went to several, moved before or names a decision of the owner's, or the
-    /// reader parked it, judged the pull request it asks a review of, or read it and works, maybe on the answer.
+    /// reader parked it, judged the pull request it asks a review of, or read it and may be writing the
+    /// answer: it works, or a wake runs it.
     fn stays(&self, review: Option<&Review>, reader: &StaffRow) -> bool {
         self.kept
             || self.ask.to.len() != 1
@@ -202,19 +189,8 @@ impl Over {
             || DecisionId::named_in(&self.ask.text).next().is_some()
             || match review {
                 Some(review) => review.judged.contains(&reader.session),
-                None => self.read && reader.state == Presence::Working,
+                None => self.read && matches!(reader.state, Presence::Working | Presence::Headless),
             }
-    }
-
-    /// Whether it holds one of [`ALONE`].
-    fn alone(&self) -> bool {
-        let text = self.ask.text.to_lowercase();
-        let words: Vec<&str> = text
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| !word.is_empty())
-            .collect();
-        let said = format!(" {} ", words.join(" "));
-        ALONE.iter().any(|word| said.contains(&format!(" {word} ")))
     }
 }
 
@@ -243,7 +219,7 @@ impl Staffed<'_> {
 
     /// To whom its asker may give `over`; nobody where it stays with `reader`.
     fn by_hand(&self, sends: &WatcherSends, over: &Over, review: Option<&Review>, reader: &StaffRow) -> Vec<&str> {
-        match over.stays(review, reader) || over.alone() || reader.role == MANAGER {
+        match over.stays(review, reader) || sends.limits.alone.named_in(&over.ask.text) || reader.role == MANAGER {
             true => Vec::new(),
             false => self.able(sends, over, review, reader),
         }

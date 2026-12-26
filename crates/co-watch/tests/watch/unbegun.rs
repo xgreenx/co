@@ -476,9 +476,9 @@ fn a_call_of_the_watchers_moves_as_an_authors_ask_does_but_for_the_leads() {
 /// Break: move a member's own ask, or one whose reader may be writing the answer; or let the asker get its own.
 #[test]
 fn an_ask_to_a_role_moves_to_a_free_member_unless_its_reader_works_on_it() {
-    let asked = |address: &str, reads: bool| {
+    let asked = |address: &str, reads: bool, state: Presence| {
         let mut asks = Asks::new();
-        asks.member(FIRST, "developer", Presence::Working);
+        asks.member(FIRST, "developer", state);
         asks.asks_at(AUTHOR, &[FIRST], address, "Which key opens the menu?");
         asks.told("2026-12-18T10:00:00Z");
         if reads {
@@ -489,9 +489,15 @@ fn an_ask_to_a_role_moves_to_a_free_member_unless_its_reader_works_on_it() {
     };
     let moved = vec![holding(SECOND, AUTHOR, Some(FIRST))];
     let stays = vec![holding(FIRST, AUTHOR, None)];
-    assert_eq!(asked("developer", false).1, moved);
-    assert_eq!(asked("developer", true), (vec![AUTHOR.to_owned()], stays.clone()));
-    assert_eq!(asked(&name(FIRST), false).1, stays);
+    assert_eq!(asked("developer", true, Presence::Idle).1, moved);
+    for state in [Presence::Working, Presence::Headless] {
+        assert_eq!(asked("developer", false, state).1, moved);
+        assert_eq!(
+            asked("developer", true, state),
+            (vec![AUTHOR.to_owned()], stays.clone())
+        );
+    }
+    assert_eq!(asked(&name(FIRST), false, Presence::Working).1, stays);
 }
 
 /// The asker hears who is free and moves its own ask there, once, and nobody else's. Break: let the command take an ask that
@@ -526,7 +532,7 @@ fn an_asker_moves_an_ask_that_names_a_member() {
 fn an_ask_on_funds_or_a_credential_is_its_readers_alone() {
     for text in [
         "Where do the Funds go?",
-        "Is the private-key, there?",
+        "Where is the secret for the page?",
         "It waits by P-0007: why?",
     ] {
         let mut asks = Asks::new();

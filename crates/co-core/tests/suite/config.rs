@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
     Account, AskedMethod, At, Build, ByHand, Changed, Config, ConfigError, CredentialShapes, Critical, GateName, Group,
-    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, System, WATCHER, Waiting,
+    Groups, MergeTable, PushRef, Repo, RouteName, Ruling, SettingsReader, StaffLimits, System, WATCHER, Waiting,
 };
 use jiff::SignedDuration;
 use regex::Regex;

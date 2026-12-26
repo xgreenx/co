@@ -323,6 +323,7 @@ fn off(name: &str) -> Arc<StaffLimits> {
             never: Never::Anything,
             reason: "on leave".to_owned(),
         }],
+        ..StaffLimits::default()
     })
 }
 

@@ -36,7 +36,7 @@ mod routing;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, CredentialShapes, Gate, GateName};
-pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
+pub use limits::{Alone, Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
 pub use merge::{
     Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, PinnedLine, Ruling, UnknownWord,
