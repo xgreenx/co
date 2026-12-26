@@ -11,7 +11,10 @@ use std::{
         Path,
         PathBuf,
     },
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 use co_core::{
@@ -70,27 +73,43 @@ const ADDRESS: &str = "remote.origin.url";
 /// How long the first fetch may take, which brings every commit.
 const WHOLE: Duration = Duration::from_secs(1800);
 
+/// Where a move left the store, and how long its steps took; none took any where the store lay there already.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    /// The branch's commit.
+    pub commit: String,
+    /// The first fetch, before the store lock.
+    pub fetched: Duration,
+    /// The file by which a log of one path skips commits, made before the store lock.
+    pub indexed: Duration,
+    /// How long the store lock was held.
+    pub locked: Duration,
+}
+
 impl Store {
     /// Gives the store a repository of its own, `.git` in its folder, and takes its branch out of the main checkout's.
     /// Answers the branch's commit.
-    pub fn own_repository(&self) -> Result<String, StoreError> {
+    pub fn own_repository(&self) -> Result<Moved, StoreError> {
         let shared = self.movable()?;
+        let mut moved = Moved::default();
         if self.is_linked()? {
             self.published()?;
-            self.fetch_own(&shared)?;
-            self.standing_still(|| self.change_to_own(&shared))?;
+            self.fetch_own(&shared, &mut moved)?;
+            moved.locked = self.standing_still(|| self.change_to_own(&shared))?;
         }
         // A store that never moved left nothing there: a branch of the same name is another's.
         if self.moved()? {
             self.leave_checkout(&shared)?;
         }
-        self.tip()
+        moved.commit = self.tip()?;
+        Ok(moved)
     }
 
     /// Takes the store back into the main checkout's repository, a work tree of its branch, with all it wrote since.
     /// Its own repository stays aside in the checkout's git folder. Answers the branch's commit.
-    pub fn shared_repository(&self) -> Result<String, StoreError> {
+    pub fn shared_repository(&self) -> Result<Moved, StoreError> {
         let shared = self.movable()?;
+        let mut moved = Moved::default();
         if !self.is_linked()? {
             if !self.moved()? {
                 return Err(StoreError::NeverShared {
@@ -99,11 +118,14 @@ impl Store {
                 });
             }
             self.drop_unused(&shared)?;
+            let since = Instant::now();
             self.fetch_shared(&shared)?;
-            self.standing_still(|| self.change_to_shared(&shared))?;
+            moved.fetched = since.elapsed();
+            moved.locked = self.standing_still(|| self.change_to_shared(&shared))?;
         }
         self.come_back()?;
-        self.tip()
+        moved.commit = self.tip()?;
+        Ok(moved)
     }
 
     /// Refuses while pushes fail: after the move the commits that origin lacks lie in the store's folder alone. What a push
@@ -151,11 +173,11 @@ impl Store {
     }
 
     /// `change` while nothing else writes or publishes the store, which stands as its last commit. The publisher takes
-    /// the store lock under its own, so its lock comes first here too.
+    /// the store lock under its own, so its lock comes first here too. Answers how long the store lock was held.
     fn standing_still(
         &self,
         change: impl FnOnce() -> Result<(), StoreError>,
-    ) -> Result<(), StoreError> {
+    ) -> Result<Duration, StoreError> {
         let path = self.git_folder()?.join(PUBLISHING);
         let publishing = match FileLock::try_open(&path) {
             Ok(None) => {
@@ -170,6 +192,7 @@ impl Store {
         let path = self.root.join(LOCK);
         let (lock, _, turn) =
             Turn::take(&path).map_err(|source| StoreError::Io { path, source })?;
+        let since = Instant::now();
         writing.hold(lock, turn);
         self.settle()?;
         let index = self.index_lock()?;
@@ -177,11 +200,12 @@ impl Store {
         drop(index);
         writing.release();
         drop(publishing);
-        Ok(())
+        Ok(since.elapsed())
     }
 
     /// Fetches the store's commits into the repository aside, with the files by which a log of one path skips commits.
-    fn fetch_own(&self, shared: &Path) -> Result<(), StoreError> {
+    fn fetch_own(&self, shared: &Path, moved: &mut Moved) -> Result<(), StoreError> {
+        let since = Instant::now();
         let aside = Aside::in_folder(shared);
         fs::create_dir_all(&aside.tree).map_err(|e| aside.io(e))?;
         let git = self.git_in(&aside.tree).within(WHOLE);
@@ -195,7 +219,10 @@ impl Store {
             git.run(&["config", "--replace-all", FETCH, &fetched], None)?;
         }
         self.bring(shared, &aside.tree)?;
+        moved.fetched = since.elapsed();
+        let since = Instant::now();
         git.run(GRAPH, None)?;
+        moved.indexed = since.elapsed();
         Ok(())
     }
 

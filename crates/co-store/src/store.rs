@@ -93,6 +93,7 @@ pub use journal::{
 };
 pub use live::LiveStore;
 pub use mark::MARK;
+pub use repository::Moved;
 pub use snapshot::Snapshot;
 pub use tasks::Writer;
 pub use write::Write;

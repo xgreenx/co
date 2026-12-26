@@ -34,6 +34,7 @@ use co_fixtures::{
 };
 use co_store::store::{
     MARK,
+    Moved,
     Store,
     StoreError,
     Writers,
@@ -135,7 +136,7 @@ fn the_store_gets_a_repository_of_its_own_with_every_commit() {
         .root()
         .git_run(&["rev-parse", "refs/remotes/origin/tasks"]);
 
-    let at = office.store.own_repository().expect("the move");
+    let at = office.store.own_repository().expect("the move").commit;
 
     let root = office.root();
     assert!(root.join(".git").is_dir());
@@ -181,7 +182,11 @@ fn the_way_back_keeps_what_was_written_since() {
     office.write("four");
     let before = Office::commits(&office.root());
 
-    let at = office.store.shared_repository().expect("the way back");
+    let at = office
+        .store
+        .shared_repository()
+        .expect("the way back")
+        .commit;
 
     let root = office.root();
     assert!(root.join(".git").is_file());
@@ -280,7 +285,7 @@ impl CommandRunner for Dying {
 }
 
 /// A way the store's repository moves.
-type Move = fn(&Store) -> Result<String, StoreError>;
+type Move = fn(&Store) -> Result<Moved, StoreError>;
 
 /// A move that dies before its first git, its second and so on leaves a store that reads and writes, and the same move
 /// done again, or the other one, finishes with every commit. Breaks: change the places before the fetch under the lock;

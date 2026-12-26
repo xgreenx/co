@@ -38,6 +38,7 @@ use co_fixtures::{
 use co_store::{
     roster::Session,
     store::{
+        Moved,
         Store,
         StoreError,
         Writer,
@@ -267,7 +268,7 @@ fn the_plan_is_as_co_plan_last_committed_it() -> Outcome {
 }
 
 /// A way the store's repository moves.
-type Move = fn(&Store) -> Result<String, StoreError>;
+type Move = fn(&Store) -> Result<Moved, StoreError>;
 
 /// What is committed reads the same wherever the store's commits lie. Break: read the checkout's branch alone, and no
 /// decision finds a task once the store has a repository of its own.

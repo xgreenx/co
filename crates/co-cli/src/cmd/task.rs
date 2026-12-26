@@ -201,14 +201,19 @@ impl RepositoryArgs {
             ));
         }
         let store = copy.as_ref().unwrap_or(store);
-        let (commit, place) = match self.whose {
+        let (moved, place) = match self.whose {
             Whose::Own => (store.own_repository()?, "a repository of its own"),
             Whose::Shared => {
                 (store.shared_repository()?, "the main checkout's repository")
             }
         };
         Ok(format!(
-            "the task store is at {commit} in {place}. Start the daemon anew: it follows the old place's files\n"
+            "the task store is at {commit} in {place}. Start the daemon anew: it follows the old place's files\n\
+             before the store's lock: {fetched:.1} s the commits, {indexed:.1} s the search of a path; under it: {locked:.2} s\n",
+            commit = moved.commit,
+            fetched = moved.fetched.as_secs_f64(),
+            indexed = moved.indexed.as_secs_f64(),
+            locked = moved.locked.as_secs_f64(),
         ))
     }
 }
