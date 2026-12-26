@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, BufRead as _, BufReader, Write};
 use std::net::TcpListener;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::LazyLock;
@@ -4414,11 +4414,23 @@ fn a_version_that_comes_out_during_the_look_is_tried_then() {
     assert!(Command::new("mkfifo").arg(&known).status().expect("mkfifo").success());
 
     thread::scope(|scope| {
-        let first = scope.spawn(|| versions.go("next").map_err(|e| e.to_string()));
-        fs::write(&known, "no table").expect("the look reads it");
+        let (ends, ended) = mpsc::channel();
+        scope.spawn(|| ends.send(versions.go("next").map_err(|e| e.to_string())));
+        // A pipe that nobody reads yet does not open so.
+        let mut pipe = OpenOptions::new();
+        pipe.write(true).custom_flags(nix::libc::O_NONBLOCK);
+        let mut read = loop {
+            match (pipe.open(&known), ended.recv_timeout(Duration::from_millis(20))) {
+                (Ok(read), _) => break read,
+                (Err(_), Err(mpsc::RecvTimeoutError::Timeout)) => {}
+                (Err(_), ended) => panic!("it ended without a look for a newer version: {ended:?}"),
+            }
+        };
+        read.write_all(b"no table").expect("the look reads it");
+        drop(read);
         fs::remove_file(&known).expect("the pipe");
         versions.go("next").expect("it knocks");
-        first.join().expect("the first one").expect("live");
+        ended.recv().expect("the first one").expect("live");
     });
 
     assert_eq!(versions.told(), Some(End::Live));

@@ -189,7 +189,7 @@ impl Way<'_> {
     /// request after it merges no sooner; an open request.
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
         let open = self.open(stands)?;
-        if open == Some(To::Back) || stands.serves && self.passed(&stands.named)? {
+        if open == Some(To::Back) || stands.serves && self.proofs().looked(&stands.named)? {
             return Ok(open);
         }
         // A way back, called again once main is back, looks at what serves.

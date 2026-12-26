@@ -446,11 +446,6 @@ impl Way<'_> {
         Ok(trials.next.is_some())
     }
 
-    /// Whether `version` passed its look.
-    pub(crate) fn passed(&self, version: &Commit) -> Result<bool, Refusal> {
-        Ok(self.proofs().kept::<Passed>(version, LIVE)?.is_some())
-    }
-
     /// Opens the request of `next`, or merges the open one and installs what it names.
     fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
         let to = &args.to;

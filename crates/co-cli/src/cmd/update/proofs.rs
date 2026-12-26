@@ -96,8 +96,12 @@ impl Proofs<'_> {
             return Ok(None);
         }
         let named = pin.source();
-        let passed = self.kept::<Passed>(&named, LIVE)?;
-        Ok(passed.is_none().then_some(named))
+        Ok((!self.looked(&named)?).then_some(named))
+    }
+
+    /// Whether `version` passed its look.
+    pub(crate) fn looked(&self, version: &Commit) -> Result<bool, Refusal> {
+        Ok(self.kept::<Passed>(version, LIVE)?.is_some())
     }
 
     /// Whether the daemon's last call stopped, as at a look that failed.
