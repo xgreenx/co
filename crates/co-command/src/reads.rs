@@ -53,6 +53,9 @@ pub(crate) static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
 /// GitHub's link to the next page among the heads of an answer, its query alone.
 static NEXT: LazyLock<Regex> = pattern!(r#"(?im)^link:.*?<https://api\.github\.com/[^>?]*\?([^>]*)>; rel="next""#);
 
+/// A place in a route that gh fills in from its folder, which the daemon's gh has none of.
+static FILLED: LazyLock<Regex> = pattern!(r"\{|:(?:owner|repo|branch)(?:[^a-z]|$)");
+
 /// The name of an account, whole.
 static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
 
@@ -464,7 +467,11 @@ impl Of {
         let strange = || NoRead::Strange(route.to_owned());
         let path = route.split('?').next().unwrap_or_default();
         let path = path.strip_prefix('/').unwrap_or(path);
-        if !Steps(path).stay() || route.contains(['#', '\\']) || route.contains(char::is_control) {
+        if !Steps(path).stay()
+            || FILLED.is_match(route)
+            || route.contains(['#', '\\'])
+            || route.contains(char::is_control)
+        {
             return Err(strange());
         }
         let mut steps = path.split('/');
