@@ -137,10 +137,7 @@ use co_page::{
         Crews,
         MembersRoute,
     },
-    merges::{
-        MergeTitlesRoute,
-        MergesRoute,
-    },
+    merges::MergeTitlesRoute,
     notes::{
         Learned,
         LiveNotes,
@@ -235,9 +232,7 @@ fn main() -> Outcome<ExitCode> {
         (MembersRoute::NAME, json(&company.crew(&room)?)?),
         (TasksRoute::NAME, json(&company.standing(&room)?)?),
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
-        (MergesRoute::NAME, json(&merges::sample()?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
-        (RunsRoute::NAME, json(&runs::sample()?)?),
         (GripesRoute::NAME, json(&gripes::sample()?)?),
         (NotesRoute::NAME, json(&company.learned()?)?),
         (DayRoute::NAME, json(&day::sample()?)?),

@@ -245,7 +245,7 @@ impl Common<'_> {
         let mut sources: Vec<Arc<dyn Source>> = vec![
             Arc::new(work),
             crews.clone(),
-            runs.clone(),
+            runs,
             Arc::new(self.request_merges()),
             Arc::new(unread),
         ];
@@ -274,7 +274,6 @@ impl Common<'_> {
             Arc::new(wakes),
             Arc::new(titles),
             crews,
-            runs,
         ])
     }
 
@@ -341,7 +340,7 @@ impl Common<'_> {
     }
 
     /// The list of the requests on hold and of those that merged by themselves.
-    pub fn request_merges(&self) -> RequestMerges {
+    fn request_merges(&self) -> RequestMerges {
         RequestMerges {
             room: self.room.clone(),
             staff: self.staff.clone(),
