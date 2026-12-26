@@ -32,6 +32,7 @@ use serde::{
 };
 
 use super::{
+    NOTHING,
     Plan,
     Row,
     RowState,
@@ -48,8 +49,6 @@ use crate::{
 
 /// The state of a row that waits for what its plan names, and for nothing a person holds back.
 const WAITING: &str = "waiting";
-/// The cells of an `after` column that name nothing.
-const NOTHING: [&str; 7] = ["", "-", "–", "—", "none", "any", "now"];
 /// The words before the names in a cell: `after Mark`.
 static OPENING: LazyLock<Regex> =
     pattern!(r"(?i)^(?:starts after|after|waits for|waits on)\s+");

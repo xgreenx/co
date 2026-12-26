@@ -755,6 +755,9 @@ impl Company<'_> {
         {
             return Err(refusal.into());
         }
+        if let Some(refusal) = self.unbound(write, rewrite, &task)? {
+            return Err(refusal.into());
+        }
         let id = rewrite.task_id.as_str();
         let split = match rewrite.file {
             HandFile::Plan if self.config.routing.asks_split => {

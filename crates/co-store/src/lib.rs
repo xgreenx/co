@@ -61,6 +61,8 @@ pub use plan::{
     RowRequest,
     RowState,
     Served,
+    Share,
+    ShareError,
     Stage,
     Stands,
     Stood,

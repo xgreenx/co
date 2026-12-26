@@ -36,6 +36,17 @@ impl Common<'_> {
         }
     }
 
+    /// The owner's wishes, with the state of the rows that make them.
+    pub fn wishes(&self) -> WishList {
+        WishList {
+            questions: self.room.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(self.daemon.store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        }
+    }
+
     /// The handlers of the tasks, their rows, talk and history, and of what `waits` for the owner.
     pub fn tasks(&self, waits: Arc<OwnerWaits>) -> Handlers {
         let Daemon { store, .. } = self.daemon;
@@ -68,17 +79,9 @@ impl Common<'_> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        let wishes = WishList {
-            questions: self.room.clone(),
-            build: self.daemon.build.clone(),
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
         vec![
             Arc::new(deploys),
             Arc::new(steps),
-            Arc::new(wishes),
             Arc::new(rows),
             Arc::new(open),
             waits,

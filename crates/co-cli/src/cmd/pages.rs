@@ -29,6 +29,7 @@ use co_ledger::{
 };
 use co_messages::messages::room::Room;
 use co_review::{
+    bonds::Bonds,
     company::Company,
     decided::Holdings as _,
     order::{
@@ -68,7 +69,7 @@ use crate::cmd::daemon::pressing::ReadStages;
 
 /// How long a command waits for the daemon before it works its answer out itself.
 const ANSWER: Duration = Duration::from_secs(2);
-/// How many later looks that ended a task's page shows, the last ones.
+/// How many looks that ended a task's page shows of each kind, the last ones.
 const LOOKED_SHOWN: usize = 5;
 
 /// `tasks.page`: the page of one task whose texts anybody may read.
@@ -199,6 +200,13 @@ impl Pages<'_> {
             }
             None => String::new(),
         };
+        let closing = task.closing_looks().into_iter().take(LOOKED_SHOWN);
+        let mut closed: String = closing
+            .map(|(row, look)| format!("  {row}: {look}\n"))
+            .collect();
+        if !closed.is_empty() {
+            closed.insert_str(0, "Last looks that closed a row:\n");
+        }
         let reminders = Reminders::of(*store).map_err(|e| refused(&e))?;
         let mut looks = String::new();
         for (reminder, look) in reminders.looks() {
@@ -219,10 +227,17 @@ impl Pages<'_> {
         if !looks.is_empty() {
             looks.insert_str(0, "Later looks at rows that ended:\n");
         }
-        Ok(format!("{page}{looks}{split}{}", decided.page()))
+        Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
     }
 
-    /// The order `which`, each row with how far it is.
+    /// Whether the texts of `task` stay with its members.
+    fn stays_with_members(&self, task: &TaskId) -> Result<bool, Refusal> {
+        let closed = self.company.build.closed_tasks();
+        let closed = closed.map_err(|e| Refusal::new(format!("co order: {e}")))?;
+        Ok(closed.named(task.as_str()).is_some())
+    }
+
+    /// The order `which`, each row with how far it is and, but for a task whose texts stay with its members, what it shares.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
@@ -235,6 +250,13 @@ impl Pages<'_> {
             Which::AllRows => (self.company.whole_order()?, None),
         };
         let short = task.is_none();
+        let bonds = match &task {
+            // An order asks nobody who they are, and what a row shares is a text of its task.
+            Some(task) if !self.stays_with_members(task)? => {
+                self.company.bonds_of(task)?
+            }
+            _ => Bonds::default(),
+        };
         let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });
         // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
@@ -254,6 +276,8 @@ impl Pages<'_> {
         };
         let with = |(key, by, about): (String, By, String)| {
             let row = key.parse::<Subtask>().ok();
+            let bonds = row.iter().flat_map(|row| bonds.of(&row.row));
+            let about = bonds.fold(about, |about, bond| format!("{about}; {bond}"));
             let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
             let about = match stands {
                 Some(stands) if short => format!("{about} [{}]", stands.stage()),
