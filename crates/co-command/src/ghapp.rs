@@ -22,8 +22,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
 use co_core::{
-    Account, Acts, ActsError, Build, Clock, Command, CommandRunner, ConfigError, Env, IfThere as _, Refuses, Repo,
-    RunError, System, SystemClock,
+    Account, Acts, ActsError, Build, Clock, Command, CommandRunner, ConfigError, Env, IfThere as _, Kind, Refuses,
+    Repo, RunError, System, SystemClock,
 };
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
@@ -245,11 +245,21 @@ pub enum Scope {
     Talk,
     /// Both.
     Everything,
+    /// Start its workflows, start their runs again and end them.
+    Runs,
 }
 
 impl Scope {
     /// Each of them.
-    pub const ALL: [Scope; 3] = [Scope::Push, Scope::Talk, Scope::Everything];
+    pub const ALL: [Scope; 4] = [Scope::Push, Scope::Talk, Scope::Everything, Scope::Runs];
+
+    /// The one that does an act of `kind`.
+    pub fn of(kind: Kind) -> Scope {
+        match kind {
+            Kind::Apply => Scope::Runs,
+            Kind::Merge | Kind::Approve | Kind::Release => Scope::Everything,
+        }
+    }
 
     /// The permissions a request for such a token asks for.
     pub fn asks(self) -> Permissions {
@@ -257,6 +267,7 @@ impl Scope {
             Scope::Push => &[("contents", "write")],
             Scope::Talk => &[("contents", "read"), ("issues", "write"), ("pull_requests", "write")],
             Scope::Everything => &[("contents", "write"), ("issues", "write"), ("pull_requests", "write")],
+            Scope::Runs => &[("actions", "write")],
         })
     }
 
@@ -266,6 +277,7 @@ impl Scope {
             Scope::Push => format!("{repo}/push"),
             Scope::Talk => format!("{repo}/talk"),
             Scope::Everything => repo.to_owned(),
+            Scope::Runs => format!("{repo}/runs"),
         }
     }
 }

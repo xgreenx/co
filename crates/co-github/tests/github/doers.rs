@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{Approvals, At, Build, Config, Doer, Repo, Sha};
+use co_core::{Approvals, At, Build, Config, Doer, Kind, Repo, Sha};
 use co_fixtures::Program;
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Answer, ScriptedGh};
@@ -36,7 +36,7 @@ struct App(Result<&'static str, ErrorKind>);
 impl AppSignIn for App {
     type Error = io::Error;
 
-    fn token(&self, _: &Repo) -> io::Result<String> {
+    fn token(&self, _: &Repo, _: Kind) -> io::Result<String> {
         self.0.map(str::to_owned).map_err(io::Error::from)
     }
 
