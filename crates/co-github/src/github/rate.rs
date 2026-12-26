@@ -119,23 +119,27 @@ impl Rate {
     }
 }
 
-/// What GitHub said last of each login's limits.
-#[derive(Default)]
-pub(crate) struct Rates(Mutex<BTreeMap<Payer, BTreeMap<Quota, Limit>>>);
+/// What GitHub said last of each login's limits. It counts one login's calls of some routes apart from the others, each
+/// count with a time of its own.
+#[derive(Debug, Default)]
+pub(crate) struct Rates(Mutex<BTreeMap<Payer, BTreeMap<Quota, Vec<Limit>>>>);
 
 impl Rates {
     /// Notes what the head of an answer to the App on `account`, or to the login `gh` holds, said.
     pub(crate) fn note(&self, account: Option<&str>, rate: Rate) {
         if let Some((quota, limit)) = rate.limit {
             let mut told = self.0.lock().whole();
-            told.entry(Payer::of(account))
+            let counters = told
+                .entry(Payer::of(account))
                 .or_default()
-                .insert(quota, limit);
+                .entry(quota)
+                .or_default();
+            limit.heard_among(counters);
         }
     }
 
     /// The limits of `payer` that answers told since this was last asked.
-    pub(crate) fn take(&self, payer: &Payer) -> BTreeMap<Quota, Limit> {
+    pub(crate) fn take(&self, payer: &Payer) -> BTreeMap<Quota, Vec<Limit>> {
         self.0.lock().whole().remove(payer).unwrap_or_default()
     }
 }

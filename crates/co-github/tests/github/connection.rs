@@ -43,6 +43,7 @@ use co_github::{
     Answers,
     ConnectionError,
     Connections,
+    Counts,
     Gh,
     GitHub as _,
     GitHubError,
@@ -618,6 +619,43 @@ fn a_list_is_read_through_all_its_pages() {
     assert_eq!(server.on(), [0, 0, 0]);
 }
 
+/// Break: count a list as one call, whatever pages it has; or lose what a refusal says of the limit.
+#[test]
+fn each_page_counts_and_a_refusal_tells_its_limit() {
+    let server = Server::new([]);
+    let head = |used: u64, reset: i64| {
+        format!(
+            "X-RateLimit-Resource: core\r\nX-RateLimit-Limit: 5000\r\nX-RateLimit-Used: {used}\r\n\
+             X-RateLimit-Remaining: {}\r\nX-RateLimit-Reset: {reset}\r\n",
+            5000 - used
+        )
+    };
+    let next = format!(
+        "{}Link: <https://localhost:{}/b?page=2>; rel=\"next\"\r\n",
+        head(3, 1_800_000_000),
+        server.port
+    );
+    server.does.lock().expect("the answers").extend([
+        says(200, &next, "[]"),
+        says(200, &head(4, 1_800_000_001), "[]"),
+        says(
+            403,
+            &head(5000, 1_800_003_000),
+            r#"{"message": "API rate limit exceeded"}"#,
+        ),
+    ]);
+    let counts = Counts::default();
+    let gh = server.gh(&unasked()).counted_in(counts.clone());
+    gh.pr_files(&pull()).expect("both pages");
+    gh.main().expect_err("a refusal");
+
+    let calls: u64 = counts.take().values().map(|times| times.calls).sum();
+    assert_eq!(calls, 3);
+    let told = counts.told(&Payer::App("acme".to_owned()));
+    let used: Vec<u64> = told[&Quota::Rest].iter().map(|limit| limit.used).collect();
+    assert_eq!(used, [4, 5000], "one count's end comes a second apart");
+}
+
 /// Break, one for each status: read it on the connection otherwise than from `gh`.
 #[test]
 fn a_refusal_means_the_same_on_both_ways() {
@@ -719,18 +757,23 @@ fn the_answers_tell_the_limits() {
         says(200, &rate("graphql", 4), OPEN),
         says(200, "", asked),
     ]);
-    let gh = server.gh(&unasked());
+    let counts = Counts::default();
+    let gh = server.gh(&unasked()).counted_in(counts.clone());
     gh.main().expect("an answer");
     gh.pr_states(&[pull()])
         .and_then(Answers::whole)
         .expect("an answer");
     let payer = Payer::App("acme".to_owned());
-    let told = gh.told(&payer);
+    let told = counts.told(&payer);
     assert_eq!(
         told,
-        [(Quota::GraphQl, limit(4)), (Quota::Rest, limit(3))].into()
+        [
+            (Quota::GraphQl, vec![limit(4)]),
+            (Quota::Rest, vec![limit(3)])
+        ]
+        .into()
     );
-    assert_eq!(gh.told(&payer), BTreeMap::new());
+    assert_eq!(counts.told(&payer), BTreeMap::new());
     assert_eq!(server.on().len(), 2);
     let told = gh.limits(&payer).expect("the limits").expect("the App's");
     assert_eq!((told.rest, told.graphql), (limit(7), limit(8)));

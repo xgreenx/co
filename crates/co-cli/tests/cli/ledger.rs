@@ -11,6 +11,7 @@ use std::{
     },
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
+    slice,
     sync::Arc,
     time::Duration,
 };
@@ -470,7 +471,7 @@ impl Desk {
         let body = body.into();
         self.folder.store().append(
             &self.task,
-            |_| Ok::<_, LoadError>(body),
+            |_| Ok::<_, LoadError>(body.clone()),
             writer,
             text,
         )?;
@@ -1626,7 +1627,7 @@ fn recall_prints_the_decision_of_the_callers_task_first() -> Outcome {
         };
         let draft = draft.checked(&desk.config.approvals, store)?;
         let (_, line) = Ledger::of(store)?.add(draft, NOW.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
     }
     let first = |key: &str| -> Result<String, Refusal> {
         let recall = RecallArgs {
@@ -1921,7 +1922,7 @@ impl Desk {
         let id = added.note.id;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[first], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&first), "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
             Moving {
@@ -1940,7 +1941,7 @@ impl Desk {
         )?;
         self.folder
             .store()
-            .write(|write| write.add_rows(&[second], "note"))?;
+            .write(|write| write.add_rows(slice::from_ref(&second), "note"))?;
         Ok(id)
     }
 
@@ -2156,7 +2157,7 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         (parsers, topic("parser", "Where is its database?"), true),
     ];
     desk.folder.store().write(|write| {
-        for (form, found, live) in forms {
+        for (form, found, live) in forms.clone() {
             let known = Notes::of(write)?;
             let (standing, line) =
                 known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;

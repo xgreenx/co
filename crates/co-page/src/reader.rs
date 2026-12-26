@@ -91,7 +91,7 @@ impl Reader {
         let Directory { names, former, .. } = &*self.directory;
         names
             .get(session)
-            .or_else(|| former.get(session))?
+            .or_else(|| Some(&former.get(session)?.name))?
             .parse()
             .ok()
     }
@@ -99,7 +99,9 @@ impl Reader {
     /// The member that a record names `name`, or by the session of one.
     pub(crate) fn named(&self, name: &str) -> Option<MemberName> {
         let Directory { names, former, .. } = &*self.directory;
-        let mut known = names.values().chain(former.values());
+        let mut known = names
+            .values()
+            .chain(former.values().map(|former| &former.name));
         known
             .find(|known| *known == name)
             .and_then(|name| name.parse().ok())

@@ -241,7 +241,7 @@ impl Case {
         };
         let body = body.into();
         self.store
-            .append(task, |_| Ok::<_, LoadError>(body), writer, text)?;
+            .append(task, |_| Ok::<_, LoadError>(body.clone()), writer, text)?;
         Ok(())
     }
 
