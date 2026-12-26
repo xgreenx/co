@@ -200,6 +200,12 @@ impl Work<'_> {
                 continue;
             }
             names.insert(member, task.reviewer(member, verdict));
+            for lifted in verdict.lifts.keys() {
+                let place = (pr, lifted.as_str(), &verdict.role);
+                if let Some(Some(open)) = said.insert(place, None) {
+                    met.extend(open.ended(place, &names, at));
+                }
+            }
             let place = (pr, member, &verdict.role);
             match verdict.decision {
                 Decision::Changes => {

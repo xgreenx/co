@@ -1,10 +1,11 @@
 //! Rows whose requests are all in: the member who took a row whose linked pull requests are all settled, one at least
 //! merged, gets one open ask to end the row or to say what is left. A row with a request of co's own code is asked once
-//! the program that serves holds each of its merges, as GitHub tells by the merge commits, with the row's name and its
-//! `Done:` sentence as what to look at, and again each hour while the row stands with none of its steps left; a merge whose commit GitHub does not tell yet is looked up again at the next
-//! pass, and a program that knows no commit of its own asks once at the merge. Any other row is asked at the merge and
-//! again each day. The ask ends with `co finish`, and the watcher takes it back once the row ends, changes hands or has
-//! an open request again; one asked because the program held its merges stays when an older program serves again.
+//! the program that serves holds each of its merges, with the row's name and its `Done:` sentence as what to look at,
+//! and again each hour while the row stands with none of its steps left; a merge whose commit GitHub does not tell yet
+//! is looked up again at the next pass, and a program that knows no commit of its own asks once at the merge. Any other
+//! row is asked at the merge and again each day. The ask ends with `co finish`, and the watcher takes it back once the
+//! row ends, changes hands or has an open request again; one asked because the program held its merges stays when an
+//! older program serves again.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
@@ -28,6 +29,7 @@ use thiserror::Error;
 
 use crate::duty::{Duty, News, STORE_REST, Tell};
 use crate::leadlast::TaskNews;
+use crate::program::Program;
 
 /// How the question to a row's owner begins; its row and task follow, then ` is merged`.
 pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
@@ -48,10 +50,10 @@ pub struct LastMerge<G> {
     store: Arc<ReadStore>,
     /// Takes an ask back.
     sends: WatcherSends,
-    /// Tells each merge's commit, and whether the program's history holds it.
+    /// Tells each merge's commit.
     github: Arc<G>,
-    /// The commit this program was built at; none where it knows none.
-    program: Option<String>,
+    /// Tells whether the program that serves holds a commit; none where it knows no commit of its own.
+    program: Option<Arc<dyn Program>>,
     /// Whether the program holds each merge of co's code that a pass found the commit of: the program does not change
     /// while it runs, nor does a merge's commit.
     holds: HashMap<PullRequestRef, Holds>,
@@ -339,13 +341,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
 }
 
 impl<G: GitHub> LastMerge<G> {
-    /// The duty of the program built at `program`, none where it knows no commit of its own.
+    /// The duty of `program`, none where it knows no commit of its own.
     pub fn new(
         staff: Arc<KeptStaff>,
         store: Arc<ReadStore>,
         sends: WatcherSends,
         github: Arc<G>,
-        program: Option<String>,
+        program: Option<Arc<dyn Program>>,
     ) -> LastMerge<G> {
         LastMerge {
             staff,
@@ -372,9 +374,8 @@ impl<G: GitHub> LastMerge<G> {
         Ok(Plan::from(self.store.text(task, TaskFile::Plan)?.as_str()))
     }
 
-    /// Asks GitHub whether the program holds each of `prs`, merges of co's code: one call for their commits, and one
-    /// for each commit. A merge whose commit GitHub does not tell yet, as just after the merge, is asked about at the
-    /// next pass.
+    /// Looks up whether the program holds each of `prs`, merges of co's code whose commits GitHub tells. A merge whose
+    /// commit GitHub does not tell yet, as just after the merge, is asked about at the next pass.
     fn look_up(&mut self, prs: &[PullRequestRef]) -> Result<(), GitHubError> {
         let Some(program) = &self.program else {
             self.holds.extend(prs.iter().map(|pr| (pr.clone(), Holds::Unknown)));
@@ -388,7 +389,7 @@ impl<G: GitHub> LastMerge<G> {
             let Some(commit) = settled.get(pr).and_then(|settled| settled.commit.as_ref()) else {
                 continue;
             };
-            let holds = match self.github.contains(&pr.repo, commit, program)? {
+            let holds = match program.holds(commit)? {
                 true => Holds::Yes,
                 false => Holds::No,
             };

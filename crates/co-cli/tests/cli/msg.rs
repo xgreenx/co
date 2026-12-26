@@ -23,6 +23,7 @@ use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, MergeFolder, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout,
     Unread, Wait,
 };
+use co_cli::piped::{Output, Piped};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, Pid, PullRequestRef, Refusal, Sha};
@@ -48,7 +49,7 @@ use serde::de::IgnoredAny;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Closed, short_home};
 use crate::settings::settings;
 
 /// One request the daemon took.
@@ -205,7 +206,7 @@ impl Member {
         })
     }
 
-    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut Vec<u8>) -> Mail<'a> {
+    fn mail<'a>(&'a self, daemon: &'a dyn Daemon, out: &'a mut dyn Output) -> Mail<'a> {
         Mail {
             daemon,
             github: &*self.github,
@@ -1427,6 +1428,24 @@ fn show_prints_the_one_message_asked_for_and_marks_it_read() {
     );
     assert_eq!(member.daemon.asked::<ShowRoute>(0).0, id("M-74009"));
     assert_eq!(member.daemon.asked::<ReadRoute>(1).0, vec![id("M-74009")]);
+}
+
+/// A message whose reader left before its end, as `head` does, stays unread, and the command still ends well. Break: mark
+/// it once it was written, in either command, and an ask nobody saw counts as read.
+#[test]
+fn a_message_whose_reader_left_stays_unread() {
+    let message = received("M-74009", Kind::Ask, "the text");
+    let shown = Member::with(Scripted::new().then(&message));
+    let listed = Member::with(Scripted::new().then(&vec![message]));
+    for (member, msg) in [
+        (&shown, Msg::Show(Show { id: id("M-74009") })),
+        (&listed, Msg::Inbox(Inbox { all: false })),
+    ] {
+        let code = msg
+            .run(&mut member.mail(&member.daemon, &mut Piped::new(Closed)))
+            .expect("it goes on");
+        assert_eq!((code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
+    }
 }
 
 #[test]

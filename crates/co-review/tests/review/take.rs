@@ -12,7 +12,7 @@ use co_store::Plan;
 use co_store::roster::Roster;
 use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, member};
+use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, also, member};
 
 /// Take's plan: rows free for each role, in either repo, one in none, one closed.
 const PLAN: &str = concat!(
@@ -109,7 +109,7 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
     )?;
     let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "F")?;
     assert_eq!(task.repos_of(&member("dev-9")), [REPO]);
-    let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, "L")?;
+    let Took { task, .. } = desk.co("dev-9").take(&single.parse()?, also("L"))?;
     let rows = task.events.iter().filter_map(|e| match &e.body {
         Body::Taken(taken) => Some((taken.row.as_str(), taken.repos.clone())),
         _ => None,
@@ -143,7 +143,7 @@ fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
     );
 
     for row in ["B", "F"] {
-        desk.co("dev-9").take(&task.parse()?, row)?;
+        desk.co("dev-9").take(&task.parse()?, also(row))?;
     }
     let refused = desk.co("dev-8").take(&task.parse()?, "A").refused();
     assert_eq!(refused, format!("{taken}\nNo row of {task} is free for a developer."));
@@ -261,7 +261,7 @@ fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Out
     let taker = member("dev-9");
     let Took { task, .. } = desk.co("dev-9").take(desk.id(), "A")?;
     assert_eq!(task.repos_of(&taker), [SECOND_REPO]);
-    let Took { task, .. } = desk.co("dev-9").take(desk.id(), "B")?;
+    let Took { task, .. } = desk.co("dev-9").take(desk.id(), also("B"))?;
     assert_eq!(task.repos_of(&taker), [REPO, SECOND_REPO]);
     let desk = self::desk()?;
     desk.hire("developer", "developer", "claude")?;
@@ -367,7 +367,7 @@ fn a_row_that_names_one_member_is_taken_by_that_member_alone() -> Outcome {
         ("A", "| dev-9 (took; was dev-9 (from dev-8)) |"),
         ("B", "| dev-9 (took; was only dev-9) |"),
     ] {
-        let Took { task, .. } = desk.co("dev-9").take(desk.id(), row)?;
+        let Took { task, .. } = desk.co("dev-9").take(desk.id(), also(row))?;
         assert_eq!(task.role_of(&member("dev-9")), Some("developer"));
         assert!(desk.file("plan.md").contains(cell), "{}", desk.file("plan.md"));
     }

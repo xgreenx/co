@@ -20,7 +20,7 @@ use co_store::roster::Change;
 use co_store::roster::Roster;
 use co_store::task::{Task, Tasks as _};
 
-use crate::fixture::{Desk, LATER, Outcome, Refused, question, unanswered};
+use crate::fixture::{Desk, LATER, Outcome, Refused, also, question, unanswered};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = "| row | owner | state | points |\n|---|---|---|---|\n| A. the gate | free (developer) | open | 1 |\n| B. the door | free (developer) | open | 1 |\n";
@@ -50,7 +50,7 @@ fn desk() -> Outcome<Desk> {
         ..Wanted::from("A")
     };
     desk.co("dev-9").take(desk.id(), alone)?;
-    desk.co("dev-10").take(desk.id(), "B")?;
+    desk.co("dev-10").take(desk.id(), also("B"))?;
     Ok(desk)
 }
 
@@ -176,7 +176,7 @@ fn a_take_waits_for_the_question_a_row_was_let_go_with() -> Outcome {
         Answer::Words("one file".to_owned()),
     )]);
     let roster = Roster::of(desk.store())?;
-    let co = desk.co("dev-10");
+    let co = desk.co("dev-9");
     let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains("`co take T-0001 A`"), "{free}");
     let busy = || -> Outcome<bool> {
@@ -204,7 +204,7 @@ fn a_question_taken_back_frees_the_row() -> Outcome {
     desk.questions
         .1
         .replace(vec![("Q-0012".parse::<QuestionId>()?, Answer::TakenBack)]);
-    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
+    let Took { row, .. } = desk.co("dev-10").take(desk.id(), also("A"))?;
     assert_eq!(row.owner, "dev-10 (took; was free (developer))");
     Ok(())
 }
@@ -235,12 +235,13 @@ fn a_row_let_go_with_an_open_request_is_taken_once_answered() -> Outcome {
         .replace(Some(vec![question("Q-0012", Stands::Ended(LATER.parse()?))?]));
     let words = Answer::Words("the new one".to_owned());
     desk.questions.1.replace(vec![("Q-0012".parse::<QuestionId>()?, words)]);
+    desk.hire("dev-11", "developer", "claude")?;
     let roster = Roster::of(desk.store())?;
-    let co = desk.co("dev-10");
+    let co = desk.co("dev-11");
     let free = co.free_rows(co.standing(&roster)?)?.to_string();
     assert!(free.contains(&format!("`co take {} A`", desk.task)), "{free}");
-    let Took { row, .. } = desk.co("dev-10").take(desk.id(), "A")?;
-    assert_eq!(row.owner, "dev-10 (took; was free (developer))");
+    let Took { row, .. } = desk.co("dev-11").take(desk.id(), "A")?;
+    assert_eq!(row.owner, "dev-11 (took; was free (developer))");
     Ok(())
 }
 

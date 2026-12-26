@@ -1,5 +1,6 @@
 //! The index of every task: kept from one ask to the next, and equal to a whole fold after any change.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write as _;
@@ -128,6 +129,7 @@ fn approve(url: &str) -> Body {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
         findings: Vec::new(),
         read: None,
