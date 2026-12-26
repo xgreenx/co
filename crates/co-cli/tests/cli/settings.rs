@@ -1275,7 +1275,8 @@ fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcom
 }
 
 /// The place holds a folder that nobody may list, so whatever goes through it fails. Breaks: lay the lock without its
-/// switch, compare nothing in `settings check` or go through the places there, or leave out a place that is not there.
+/// switch, compare nothing in `settings check` or go through the places there, call a place without a rule nothing wrong, pass
+/// over rules that do not read, or leave out a place that is not there.
 #[test]
 fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Outcome {
     let checkout = Checkout::open()?;
@@ -1306,14 +1307,20 @@ fn the_lock_of_the_table_is_laid_compared_and_switched_in_the_home_alone() -> Ou
     );
     let said = co(&["settings", "check"], root)?.0;
     assert!(
-        said.contains("\"Read(~/shut/**)\"")
+        said.contains("- .claude/settings.json: ~/shut is in `places` of the lock")
+            && said.contains("\"Read(~/shut/**)\"")
             && !said.contains(differs)
             && said.contains("the lock: ~/gone is not there"),
         "{said}"
     );
     let rules = checkout.0.path().join(".claude/settings.json");
+    let bare = fs::read_to_string(&rules)?;
+    let unlisted = r#"{"permissions": {"deny": "Read(~/shut/**)"},"#;
+    fs::write(&rules, bare.replacen('{', unlisted, 1))?;
+    let said = co(&["settings", "check"], root)?.0;
+    assert!(said.contains("- .claude/settings.json: invalid type: string"), "{said}");
     let ruled = r#"{"permissions": {"deny": ["Read(~/shut/**)", "Read(~/gone)"]},"#;
-    fs::write(&rules, fs::read_to_string(&rules)?.replacen('{', ruled, 1))?;
+    fs::write(&rules, bare.replacen('{', ruled, 1))?;
     symlink("/", home.path().join("shut/out"))?;
     let run = |args: &[&str], root: Option<&Path>| {
         let mut run = Command::new(installed.program()?);

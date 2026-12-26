@@ -107,7 +107,8 @@ fn the_table_has_each_row_in_its_place_with_its_stage_and_its_plain_words() {
     let stages = Stages {
         rows: [("T-0001/Till".parse().expect("a key"), till)].into(),
         failed: Some("acme/shop#9 is not read yet".to_owned()),
-        at: at(90),
+        before: [].into(),
+        at: Some(at(90)),
     };
 
     let table = desk.table(Ok(stages));
@@ -224,7 +225,8 @@ fn a_waiting_row_lists_what_it_waits_for() {
         ]
         .into(),
         failed: None,
-        at: at(90),
+        before: [].into(),
+        at: Some(at(90)),
     };
 
     let table = desk.table(Ok(stages));
@@ -269,6 +271,29 @@ fn a_waiting_row_lists_what_it_waits_for() {
     assert_eq!(menu.facts.waits.as_deref(), Some(&waits[..]));
     let wire = serde_json::to_string(menu).expect("it is written");
     assert_eq!(serde_json::from_str::<TableRow>(&wire).expect("it is read"), *menu);
+}
+
+/// Right after a start of the daemon. Breaks: leave the stage out; show it as if it was told now.
+#[test]
+fn a_row_shows_the_stage_it_was_last_known_at() {
+    let desk = Desk::open(BEGAN);
+    let page = &desk.said.page;
+    page.write("T-0001", "plan.md", &plan(&["Till | dev-1 | any | 5 | | | | open"]));
+    let till = standing(Stage::InReview, "approves by architect", &[]);
+    let stages = Stages {
+        rows: [].into(),
+        before: [("T-0001/Till".parse().expect("a key"), till)].into(),
+        failed: Some("GitHub is still being read".to_owned()),
+        at: None,
+    };
+
+    let table = desk.table(Ok(stages));
+
+    let row = &table.epics[0].rows[0].facts;
+    assert_eq!((row.stage, row.last_known), (Some(Stage::InReview), true));
+    assert_eq!(row.next, Some(text("approves by architect")));
+    assert_eq!(table.sum.stages, [(Stage::InReview, 1)].into());
+    assert_eq!(table.stages_at, None);
 }
 
 /// Break: refuse the table where the stages are refused.

@@ -285,7 +285,6 @@ fn the_daemon_tells_of_a_login_before_the_shims_own_gh() {
             out: String::new(),
             err: if gone { "gh: Not Found (HTTP 404)" } else { "" }.to_owned(),
             code: u8::from(gone),
-            told: None,
         })
     };
     let said = folder.shim(|shim| shim.advice(&args, &mut io::empty(), daemon));
