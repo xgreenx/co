@@ -64,7 +64,6 @@ use co_review::{
 };
 use co_store::task::{
     NoReviews,
-    Task,
     TaskFile,
     Tasks,
 };
@@ -1084,20 +1083,25 @@ fn a_merge_waits_for_a_call_nobody_judged() -> Outcome {
     Ok(())
 }
 
-/// Whoever looks at a row at the end knows how from the request on. Breaks: open a request whose author did not say how to
-/// see its row live; ask it of a row that changes no program; take the words of another member, or of a request that
-/// closed unmerged; or ask again once they are said.
+/// Whoever looks at a row at the end knows how from the request on. Breaks: open a request with a row that nobody said how to
+/// see live; ask it of a row that changes no program, or that ended; let one row's words stand for another, or replace them;
+/// take the words of a member for another's row, or of a request that closed unmerged; or write twice what is said again.
 #[test]
-fn a_pull_request_stays_a_draft_until_its_author_said_how_to_see_it_live() -> Outcome {
+fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live()
+-> Outcome {
     let case = Case::open("told")?;
     std::fs::write(
         case.desk.path("plan.md"),
-        "| task | owner | state |\n|---|---|---|\n| Lock: one key | dry-developer | open |\n\
-         | Words: the price list [no build] | dry-developer | open |\n",
+        "| task | owner | state |\n|---|---|---|\n\
+         | Lock: one key | dry-developer (took; was free (developer)) | open |\n\
+         | Door: it is red | dry-peer (took; was free (developer)) | open |\n\
+         | Words: the price list [no build] | dry-developer | open |\n\
+         | Roof: it is dry | dry-developer | done |\n",
     )?;
-    let of_rows = |url: &str, row: &str, beside: &[&str]| {
+    let id = case.desk.id();
+    let of_rows = |row: &str, beside: &[&str]| {
         let named = PrRow {
-            url: pull(url),
+            url: pull(URL),
             row: row.to_owned(),
             beside: beside.iter().map(|&row| row.to_owned()).collect(),
         };
@@ -1105,45 +1109,63 @@ fn a_pull_request_stays_a_draft_until_its_author_said_how_to_see_it_live() -> Ou
     };
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     let stays = || case.desk.co("developer").stays_draft(&case.github, pr);
-    let words = |how: &str| -> Outcome<_> {
-        Ok(LookWords {
+    let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
+        let words = LookWords {
             how: how.parse()?,
             shows: "one key".parse()?,
-        })
+        };
+        let rows: Vec<String> = rows.iter().map(|&row| row.to_owned()).collect();
+        Ok(case.desk.co(key).say_look(id, &pull(URL), &rows, &words)?)
+    };
+    let task = || case.desk.store().load(&case.desk.task);
+    let how = |row: &str| -> Outcome<Option<String>> {
+        Ok(task()?.look_of(row).map(|look| look.how.clone()))
     };
     case.link("developer", Some(&ANSWERS))?;
-    of_rows(URL, "Words", &[])?;
-    assert_eq!(stays()?, None, "nothing of it is live");
+    of_rows("Words", &["Roof"])?;
+    assert_eq!(stays()?, None, "nothing of it is to be seen live");
 
-    of_rows(URL, "Lock", &["Words"])?;
+    of_rows("Lock", &["Door", "Words"])?;
     let why = stays()?.ok_or("it is open")?;
-    assert!(
-        why.starts_with("How will somebody see Lock work once it is live?"),
+    let asked: Vec<&str> = why
+        .lines()
+        .filter_map(|line| line.split('`').next())
+        .collect();
+    assert_eq!(
+        asked[1..],
+        ["- Lock, dry-developer's: ", "- Door, dry-peer's: "],
         "{why}"
     );
-    let another = case.desk.co("peer").say_look(
-        case.desk.id(),
-        &pull(URL),
-        Some(words("shop lock")?),
+    assert!(say("developer", &[], "shop lock").is_err(), "which row?");
+    assert!(
+        say("peer", &["Lock"], "shop lock").is_err(),
+        "another's row"
     );
-    assert!(another.is_err(), "another member's words");
+    assert!(
+        say("developer", &["Roof"], "shop roof").is_err(),
+        "no row of it"
+    );
 
-    let mut author = case.desk.co("developer");
-    let left = author.say_look(case.desk.id(), &pull(URL), Some(words("shop lock")?))?;
-    assert_eq!((left.as_str(), stays()?), ("", None));
-    let events = case.desk.store().load(&case.desk.task)?.events.len();
-    author.say_look(case.desk.id(), &pull(URL), Some(words("shop lock")?))?;
-    let task = case.desk.store().load(&case.desk.task)?;
-    assert_eq!(task.events.len(), events, "said twice, written once");
-    let how = |task: &Task| task.look_of("Lock").map(|look| look.how.clone());
-    assert_eq!(how(&task).as_deref(), Some("shop lock"));
+    say("developer", &["Lock"], "shop lock")?;
+    let left = case.desk.co("developer").asks_looks(id, &pull(URL))?;
+    assert!(
+        left.contains("- Door") && !left.contains("- Lock"),
+        "{left}"
+    );
+    say("peer", &["Door"], "the door")?;
+    assert_eq!(stays()?, None);
+    let events = task()?.events.len();
+    say("peer", &["Door"], "the door")?;
+    assert_eq!(task()?.events.len(), events, "said twice, written once");
+    assert_eq!(how("Lock")?.as_deref(), Some("shop lock"));
+    assert_eq!(how("Door")?.as_deref(), Some("the door"));
 
     let closed = PrSettled {
         url: pull(URL),
         state: PrState::Closed,
     };
     case.desk.write_as("local_developer", closed)?;
-    assert_eq!(how(&case.desk.store().load(&case.desk.task)?), None);
+    assert_eq!(how("Lock")?, None);
     Ok(())
 }
 

@@ -143,7 +143,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| !head.is_later(question))
         };
-        let untold = self.lacks_words(task, link)?;
+        let untold = self.untold_looks(task, link)?;
         let asked = head.filter(waits).map(|head| {
             let asked = AskedOfAuthor {
                 unindexed: None,

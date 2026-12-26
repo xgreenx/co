@@ -128,6 +128,7 @@ impl Clone {
         folder.append(task, &session("local_developer"), row.into(), None)?;
         let look = PrLook {
             url: pr(),
+            row: "Lock".to_owned(),
             how: "shop lock --show".to_owned(),
             shows: "one key".to_owned(),
         };
@@ -169,7 +170,7 @@ fn a_reviewer_is_handed_what_the_change_is_for_and_what_was_decided() -> Outcome
         "you read the whole of it as developer; files: 6, lines added: 300, removed: 100\n",
         "Nobody enters the shop at night.",
         "row Lock: the lock holds one key. Two keys never fit Files: company: a.txt, b1.txt, shop/door, shop/*.md.",
-        "how to see Lock live, in its author's words: `shop lock --show`, which has to show: one key\n",
+        "how to see Lock live, in its builder's words: `shop lock --show`, which has to show: one key\n",
         "the lock is brass",
         "no key leaves the shop",
         "a tag before each release",

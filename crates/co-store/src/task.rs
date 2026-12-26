@@ -410,8 +410,8 @@ pub struct Task {
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The merged PR that each linked PR mends.
     pub mends: IndexMap<PullRequestRef, PullRequestRef>,
-    /// How to see each linked PR live, where its author said it.
-    pub looks: IndexMap<PullRequestRef, PrLook>,
+    /// How to see each row live, by its id, where its builder said it with a linked PR.
+    pub looks: BTreeMap<String, PrLook>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<PullRequestRef, Recorded<PrSettled>>,
     /// Each release its plan names that GitHub showed as published.
@@ -636,9 +636,7 @@ impl Task {
                 }
             }
             Body::PrLook(look) => {
-                // The last one said stands last.
-                self.looks.shift_remove(&look.url);
-                self.looks.insert(look.url.clone(), (**look).clone());
+                self.looks.insert(look.row.clone(), (**look).clone());
             }
             Body::PrOutside(outside) => {
                 self.outside
@@ -1035,16 +1033,13 @@ impl Task {
         merged
     }
 
-    /// How to see `row` live: what the author of the last of its PRs that has such words said there; none of a PR that
-    /// closed unmerged.
+    /// How to see `row` live, as its builder last said; none where that was with a PR that closed unmerged.
     pub fn look_of(&self, row: &str) -> Option<&PrLook> {
-        let closed = |pr: &PullRequestRef| {
-            let settled = self.settled.get(pr);
+        let closed = |look: &&PrLook| {
+            let settled = self.settled.get(&look.url);
             settled.is_some_and(|settled| settled.body.state == PrState::Closed)
         };
-        let of_row = |pr: &PullRequestRef| self.rows_of(pr).iter().any(|one| one == row);
-        let mut looks = self.looks.values().rev();
-        looks.find(|look| of_row(&look.url) && !closed(&look.url))
+        self.looks.get(row).filter(|look| !closed(look))
     }
 
     /// Whether `pr` repairs a merged request for `row` that another member linked: that one's work on the row is over.

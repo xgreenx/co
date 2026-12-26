@@ -78,8 +78,9 @@ pub struct LinkArgs {
     /// needs no row of yours. Work beyond the repair takes a row of its own.
     #[arg(long, value_name = "MERGED", conflicts_with = "row")]
     mends: Option<PullRequestRef>,
-    /// How to see that it works once it is live, in one line: the command to run, or where to look. The reviewers read it
-    /// with the change, and whoever looks at the end goes by it.
+    /// How to see one row work once it is live, in one line: the command to run, or where to look. The reviewers read it
+    /// with the change, and whoever looks at the end goes by it. The row is the one that --row names, or the only one of
+    /// the PR; on a PR that is linked, whoever took the row says it, and nothing else of the link changes.
     #[arg(long, value_name = "command|where", requires = "shows")]
     look: Option<LookLine>,
     /// What that has to show, in one line.
@@ -140,6 +141,13 @@ impl Command for LinkArgs {
         let followed = InClone::now(place);
         let callers: &dyn Callers = followed.as_ref().map_or(&NoCallers, |clone| clone);
         let co = &mut place.judging(place.store(&checked)?)?;
+        if let Some(words) = &words
+            && co.links(&id, &url)?
+        {
+            co.say_look(&id, &url, &row, words)?;
+            post.out.print(co.asks_looks(&id, &url)?)?;
+            return Ok(ExitCode::SUCCESS);
+        }
         let open = row
             .iter()
             .map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
@@ -153,7 +161,6 @@ impl Command for LinkArgs {
                 Some(mended) => post.mends(co, &id, &url, mended)?,
                 None => post.rows_of(co, &id, &url, rows)?,
             }
-            let untold = co.say_look(&id, &url, words)?;
             if answers.is_some() || co.asks_authors()? {
                 let pr = github.pull_request(Some(&url.to_string()), None, &cwd)?;
                 post.added(&pr)?;
@@ -167,7 +174,7 @@ impl Command for LinkArgs {
                 let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
                 post.out.print(asked)?;
             }
-            post.out.print(untold)?;
+            post.out.print(co.asks_looks(&id, &url)?)?;
             post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
             return Ok(ExitCode::SUCCESS);
         }
@@ -233,7 +240,9 @@ impl Command for LinkArgs {
                 format!("the notice to {before}"),
             );
         }
-        let untold = co.say_look(&id, &url, words)?;
+        if let Some(words) = &words {
+            co.say_look(&id, &url, &row, words)?;
+        }
         post.added(&pr)?;
         let at = AskedAt {
             task_id: id.as_str(),
@@ -243,7 +252,7 @@ impl Command for LinkArgs {
         };
         let asked = co.ask_author(&github, at, answers.as_ref(), all)?;
         post.out.print(asked)?;
-        post.out.print(untold)?;
+        post.out.print(co.asks_looks(&id, &url)?)?;
         post.unagreed(Consent::questions(co.build, &github, &url, id.as_str()))?;
         Ok(ExitCode::SUCCESS)
     }

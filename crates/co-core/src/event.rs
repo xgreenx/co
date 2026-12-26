@@ -666,11 +666,14 @@ pub struct PrMends {
     pub mends: PullRequestRef,
 }
 
-/// How to see that what a linked PR brings works once it is live, as its author said before anybody reviewed it.
+/// How to see that what a linked PR brings for a row works once it is live, as the row's builder said before anybody
+/// reviewed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLook {
     /// The PR's link.
     pub url: PullRequestRef,
+    /// The row's id.
+    pub row: String,
     /// The command to run, or where to look.
     pub how: String,
     /// What it has to show.
