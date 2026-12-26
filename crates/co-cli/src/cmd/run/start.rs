@@ -52,7 +52,7 @@ pub enum Program {
     Forge,
 }
 
-/// The words that ask a program for its help, its version or a list, and start nothing heavy.
+/// The words that ask a program for its help, wherever they stand, and start nothing heavy.
 const HELP: [&str; 2] = ["--help", "-h"];
 
 /// The options that ask the program alone for its version or its list of commands; behind a command they may be its
