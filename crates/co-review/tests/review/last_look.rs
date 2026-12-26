@@ -1,0 +1,244 @@
+//! `co look`: who looks whether a merged row works, and what becomes of the row.
+
+use std::{
+    collections::BTreeSet,
+    fs,
+};
+
+use co_core::{
+    Found,
+    LookOpened,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    TakeSaid,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    pr,
+    tasks::pull,
+};
+use co_review::{
+    finish::{
+        Done,
+        How,
+    },
+    last_look::Settled,
+    wanted::Wanted,
+};
+use co_store::{
+    order::{
+        Orders,
+        Subtask,
+    },
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+};
+
+const ONE: &str = pr!(21);
+const SEEN: &str = "the page shows both rows";
+const PLAN: &str = "| row | owner | after | state | points |\n|---|---|---|---|---|\n\
+    | B. the door | free (developer) | A | open | 1 |\n\
+    | C. the roof | free (developer) | | open | 1 |\n";
+
+/// A task whose row A `builder` built from the cell `was`: its request is merged and the look at it open; and rel-1, who
+/// built nothing.
+fn desk(was: &str) -> Outcome<Desk> {
+    let desk = Desk::open()?;
+    for (name, role) in [
+        ("dev-9", "developer"),
+        ("rel-1", "developer"),
+        ("dev-3", "developer"),
+    ] {
+        desk.hire(name, role, "claude")?;
+    }
+    fs::write(
+        desk.path("plan.md"),
+        format!("{PLAN}| A. the gate | {was} | | open | 1 |\n"),
+    )?;
+    desk.co("dev-9").take(desk.id(), alone("A"))?;
+    let (url, author) = (pull(ONE), String::new());
+    desk.write_as("dev-9", PrLinked { url, author })?;
+    let named = PrRow {
+        url: pull(ONE),
+        row: "A".into(),
+        beside: Vec::new(),
+    };
+    desk.write_as("dev-9", named)?;
+    let merged = PrSettled {
+        url: pull(ONE),
+        state: PrState::Merged,
+    };
+    desk.write_as("manager", merged)?;
+    let opened = LookOpened {
+        row: "A".into(),
+        requests: BTreeSet::from([pull(ONE)]),
+    };
+    desk.write_as("manager", opened)?;
+    Ok(desk)
+}
+
+/// A take of `row` without another beside it.
+fn alone(row: &str) -> Wanted {
+    Wanted {
+        said: TakeSaid {
+            alone: Some("the others are somebody else's".into()),
+            ..TakeSaid::default()
+        },
+        ..Wanted::from(row)
+    }
+}
+
+fn works() -> Found {
+    Found::Works(SEEN.into())
+}
+
+fn task(desk: &Desk) -> Outcome<Task> {
+    Ok(desk.store().load(&desk.task)?)
+}
+
+/// Breaks: let the builder take it; let a second member take it from the first.
+#[test]
+fn a_look_is_taken_by_one_member_that_did_not_build_the_row() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let own = desk.co("dev-9").take_look(desk.id(), "A").refused();
+    assert!(own.contains("you built row A"), "{own}");
+    let early = desk
+        .co("rel-1")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(early.contains("nobody has the look at row A"), "{early}");
+
+    let (after, _) = desk.co("rel-1").take_look(desk.id(), "A")?;
+    let holder = after.look_at("A").and_then(|look| look.holder.as_ref());
+    assert_eq!(holder.map(|one| &*one.name), Some("rel-1"));
+    let second = desk.co("dev-3").take_look(desk.id(), "A").refused();
+    assert!(second.contains("rel-1 has the look at row A"), "{second}");
+    let other = desk
+        .co("dev-3")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(other.contains("rel-1 has the look at row A"), "{other}");
+    Ok(())
+}
+
+/// Break: end the look and leave the row open, or leave out what was seen.
+#[test]
+fn a_row_that_works_is_over_with_what_was_seen_and_opens_the_next() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let Settled::Closed(closed) =
+        desk.co("rel-1").settle_look(desk.id(), "A", works())?
+    else {
+        return Err("the row is open".into());
+    };
+    assert_eq!(closed.results, [ONE]);
+    let others: Vec<&str> = closed.others.iter().map(|(_, row)| row.id()).collect();
+    assert_eq!(others, ["B"]);
+    let plan = desk.file("plan.md");
+    assert!(
+        plan.contains(
+            "| A. the gate | dev-9 (took; was free (developer)) | | done | 1 |"
+        ),
+        "{plan}"
+    );
+    let task = task(&desk)?;
+    assert_eq!(task.look_at("A"), None);
+    let again = desk
+        .co("rel-1")
+        .settle_look(desk.id(), "A", works())
+        .refused();
+    assert!(again.contains("no look at row A"), "{again}");
+    Ok(())
+}
+
+/// Breaks: leave the row its builder's; let it wait its turn; or keep the finding from whoever takes it.
+#[test]
+fn a_row_that_does_not_work_is_free_before_all_others_until_it_is_taken() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let first = |desk: &Desk| -> Outcome<Option<Subtask>> {
+        let task = task(desk)?;
+        let rows = desk.store().plan(&desk.task)?.unfinished();
+        let placed = Orders::default().placed_all([(&task, rows)]);
+        Ok(placed.into_iter().next().map(|one| one.key))
+    };
+    let named = |row: &str| -> Outcome<Option<Subtask>> {
+        Ok(Some(format!("{}/{row}", desk.task).parse()?))
+    };
+    assert_eq!(first(&desk)?, named("B")?);
+
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let found = Found::Fails("the second row is missing".into());
+    let Settled::Freed { task: after, row } =
+        desk.co("rel-1").settle_look(desk.id(), "A", found)?
+    else {
+        return Err("the row is over".into());
+    };
+    assert_eq!(row.owner, "free (developer)");
+    let left = after.row_lefts.get("A").ok_or("what was seen")?;
+    assert_eq!(left.back.as_deref(), Some("the second row is missing"));
+    assert_eq!(left.done, ONE);
+    assert_eq!(first(&desk)?, named("A")?);
+
+    desk.co("dev-3").take(desk.id(), alone("A"))?;
+    assert_eq!(first(&desk)?, named("B")?, "it is in somebody's hand");
+    Ok(())
+}
+
+/// Break: hold a row that is meant for one member to the rule of giving back, and its look never ends.
+#[test]
+fn a_row_of_one_member_alone_stays_theirs_when_it_does_not_work() -> Outcome {
+    let desk = desk("only dev-9")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let found = Found::Fails("the second row is missing".into());
+    let Settled::Freed { row, .. } =
+        desk.co("rel-1").settle_look(desk.id(), "A", found)?
+    else {
+        return Err("the row is over".into());
+    };
+    assert_eq!(row.owner, "only dev-9");
+    Ok(())
+}
+
+/// Break: drop the holder, or take a look without a word on what it waits for.
+#[test]
+fn a_look_that_waits_stays_with_its_holder() -> Outcome {
+    let desk = desk("free (developer)")?;
+    desk.co("rel-1").take_look(desk.id(), "A")?;
+    let blank = desk.co("rel-1").look_waits(desk.id(), "A", " ").refused();
+    assert!(blank.contains("say what the look waits for"), "{blank}");
+    let (after, _) = desk
+        .co("rel-1")
+        .look_waits(desk.id(), "A", "the next push")?;
+    let look = after.look_at("A").ok_or("the look")?;
+    assert_eq!(look.waits.as_deref(), Some("the next push"));
+    assert!(look.holder.is_some());
+    Ok(())
+}
+
+/// Break: let its builder end a row whose look is open.
+#[test]
+fn its_builder_does_not_end_a_row_that_somebody_looks_at() -> Outcome {
+    let desk = desk("free (developer)")?;
+    let ended = desk.co("dev-9").finish(
+        desk.id(),
+        "A",
+        How::Done(Done::default()),
+        None::<&FakeGitHub>,
+    );
+    let refused = ended.refused();
+    assert!(
+        refused.contains("row A of") && refused.contains("co look works"),
+        "{refused}"
+    );
+    Ok(())
+}

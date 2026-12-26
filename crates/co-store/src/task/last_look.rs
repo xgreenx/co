@@ -57,7 +57,7 @@ impl Task {
     }
 
     /// Takes in what `event` says of a look. A line about one that is not open says nothing.
-    pub(super) fn hears_of_look(&mut self, event: &Event, member: &str) {
+    pub(crate) fn hears_of_look(&mut self, event: &Event, member: &str) {
         match &event.body {
             Body::LookOpened(opened) => {
                 let row = Row::id_of(&opened.row).to_owned();
@@ -88,17 +88,20 @@ impl Task {
                 let row = Row::id_of(&ended.row);
                 if self.looks.remove(row).is_some() && ended.found.fails() {
                     self.row_takes.shift_remove(row);
+                    self.failed_looks.insert(row.to_owned());
                 }
             }
             // Somebody works on the row again, or it is over.
             Body::Taken(taken) => {
                 self.looks.remove(Row::id_of(&taken.row));
+                self.failed_looks.remove(Row::id_of(&taken.row));
             }
             Body::Left(left) => {
                 self.looks.remove(Row::id_of(&left.row));
             }
             Body::Finished(finished) => {
                 self.looks.remove(Row::id_of(&finished.row));
+                self.failed_looks.remove(Row::id_of(&finished.row));
             }
             _ => {}
         }

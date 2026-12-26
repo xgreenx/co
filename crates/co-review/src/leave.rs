@@ -420,7 +420,7 @@ impl Company<'_> {
     }
 
     /// Writes the let-go `left` of the open row that its `row` names by the first words of its label.
-    fn let_go(
+    pub(crate) fn let_go(
         &mut self,
         write: &mut Write<'_>,
         task_id: &TaskId,
