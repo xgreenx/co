@@ -2,7 +2,10 @@
 
 use std::{
     fmt,
-    io,
+    io::{
+        self,
+        Write as _,
+    },
     path::PathBuf,
     process::ExitCode,
     time::{
@@ -200,7 +203,10 @@ impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
     /// returns it with its pin.
     fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
-        let Some(goal) = self.goal.as_deref().and_then(Goal::said) else {
+        // A program from before the goal opens its tasks without one; its title stands for the goal there.
+        let missing = self.goal.is_none();
+        let said = self.goal.as_deref().unwrap_or(&self.title);
+        let Some(goal) = Goal::said(said) else {
             return Err(Refusal::new(format!(
                 "a new task says what it is for, in the owner's words: {}",
                 self.again("--goal")
@@ -227,6 +233,15 @@ impl NewArgs {
             again: &again,
         };
         let task = co.new_task(&new, head.git(), &main)?;
+        if missing {
+            let id = &task.id;
+            writeln!(
+                io::stderr(),
+                "co task new: {id} has no goal, so its title stands for it. Write what it is for, in the owner's \
+                 words, on its Goal line: `co plan {id} intake.md --body-file <the intake with it>`"
+            )
+            .ok();
+        }
         Ok((task, pin))
     }
 
