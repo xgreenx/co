@@ -109,7 +109,7 @@ jobs:
       - name: Fetch what the versions that may serve try a change by
         # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
         # the token reads contents alone.
-        if: matrix.part == 1
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: versions
@@ -144,6 +144,7 @@ jobs:
         if: matrix.nextest
         run: |
           tests='all()' server=yes
+          [[ $GITHUB_REF != refs/heads/linux/* ]] || server=no
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
@@ -185,14 +186,14 @@ jobs:
           ${{ matrix.run }}
 
       - name: Try the program as the versions that may serve will
-        if: matrix.part == 1
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: try
 
       - name: Name the version that serves
         id: serving
-        if: matrix.part == 1
+        if: env.TRIAL == 'true'
         env:
           LIVE: ${{ runner.temp }}/versions.live
         run: |
@@ -214,7 +215,7 @@ jobs:
       - name: Restore the program of the version that serves
         # Built once for each version, with its settings: main saves it, and a request takes main's.
         id: serving-cache
-        if: matrix.part == 1
+        if: env.TRIAL == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/co-serving
@@ -222,7 +223,7 @@ jobs:
 
       - name: Build the program of the version that serves
         # From its tag, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
-        if: matrix.part == 1 && steps.serving-cache.outputs.cache-hit != 'true'
+        if: env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
         env:
           COMMIT: ${{ steps.serving.outputs.commit }}
           SERVING: ${{ runner.temp }}/serving
@@ -238,7 +239,7 @@ jobs:
           mv "$RUNNER_TEMP/co-built" target/debug/co
 
       - name: Save the program of the version that serves
-        if: github.ref == 'refs/heads/main' && matrix.part == 1 && steps.serving-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/co-serving
@@ -247,7 +248,7 @@ jobs:
       - name: Have the version that serves try the program by its own trial
         # The program that serves tries the next version before it installs it, by its own steps and answers; this
         # change's trial may ask other things.
-        if: matrix.part == 1
+        if: env.TRIAL == 'true'
         env:
           TAG: ${{ steps.serving.outputs.tag }}
         run: |
@@ -288,6 +289,9 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    env:
+      # The versions that may serve try a request and main, no whole run of its own branch.
+      TRIAL: ${{ matrix.part == 1 && !startsWith(github.ref, 'refs/heads/linux/') }}
     outputs:
       tests1: ${{ steps.passed.outputs.tests1 }}
       tests2: ${{ steps.passed.outputs.tests2 }}
