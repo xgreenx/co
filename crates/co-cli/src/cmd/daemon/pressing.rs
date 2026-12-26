@@ -6,8 +6,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
+use co_core::company::REPOSITORY;
 use co_core::daemon::Handler;
-use co_core::{Acts, ActsError, Build, Config, Env, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, Gh, Known, Mirrors, SecondLook};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
@@ -37,6 +38,7 @@ use co_watch::selfmerge::{Judged, Judges as LineJudges, SelfMerging};
 use super::Daemon;
 use super::serves::Serves;
 use crate::cmd::doers::CompanyDoers;
+use crate::cmd::settings::head::HeadCheck;
 use crate::main_head::MainHead;
 
 /// The folder in the daemon's state of the copies that a press on a mended pull request is judged in.
@@ -53,6 +55,10 @@ pub struct LiveLooks {
     room: Arc<Room>,
     /// The copies in which git says what a new commit brings, apart from those that another duty fetches anew.
     mirrors: Mirrors,
+    /// The main checkout.
+    main: PathBuf,
+    /// The home whose skills the check of the company's settings knows.
+    home: Home,
 }
 
 /// The holds in the daemon's own mailroom.
@@ -102,7 +108,16 @@ impl LiveLooks {
 
 impl Judges for LiveLooks {
     fn whose(&self, line: &MergeLine) -> Result<Whose, Refusal> {
-        Ok(self.company().whose(&*self.github, &self.buttons(), line)?)
+        let env = Env::current();
+        let files = HeadCheck {
+            repository: &REPOSITORY,
+            checkout: &self.main,
+            home: &self.home,
+            env: &env,
+        };
+        Ok(self
+            .company()
+            .whose(&*self.github, &self.buttons(), Some(&files), line)?)
     }
 }
 
@@ -110,8 +125,6 @@ impl Judges for LiveLooks {
 /// in the main checkout nor what the daemon read as it started gives one a merge.
 pub struct LiveLines {
     looks: LiveLooks,
-    /// The main checkout.
-    main: PathBuf,
 }
 
 /// The merge lines in the daemon's own mailroom.
@@ -125,7 +138,7 @@ impl MergeLines for RoomLines<'_> {
 
 impl LineJudges for LiveLines {
     fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let main = MainHead::of(&Env::current(), &self.main);
+        let main = MainHead::of(&Env::current(), &self.looks.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
         if !config.approvals.merge.by_itself().contains(&pr.repo) {
@@ -190,6 +203,8 @@ impl Daemon {
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
             mirrors: self.mirrors(PRESSED),
+            main: self.main.clone(),
+            home: self.home.clone(),
         }
     }
 
@@ -209,7 +224,6 @@ impl Daemon {
             sending,
             judge: LiveLines {
                 looks: self.looks(room, &github),
-                main: self.main.clone(),
             },
             acting: CompanyDoers::installed(&github, &self.build, approvals, &self.home, &folder)?,
             acts: Acts::installed(&self.build)?,
