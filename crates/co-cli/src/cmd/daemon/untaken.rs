@@ -66,8 +66,8 @@ impl Duty for LeftFree {
         }
         tells.extend(lists.into_iter().map(|(lead, rows)| {
             let text = format!(
-                "Nobody took these free rows in the {} minutes after their offer. Send one to a member, or change what \
-                 keeps them from it.\n{}",
+                "Nobody took these free rows in the {} minutes after their offer. Change what keeps members from \
+                 them.\n{}",
                 OFFERED.as_mins(),
                 rows.join("\n")
             );

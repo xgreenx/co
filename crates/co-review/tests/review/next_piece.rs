@@ -456,33 +456,38 @@ fn a_row_that_is_merged_and_not_yet_live_is_no_work_and_no_next_piece() -> Outco
     Ok(())
 }
 
-/// Breaks: count from the first offer ever, and a lead hears that nobody took the row the moment it is offered anew; or
-/// begin anew with each word of a member that leaves the row.
+/// Breaks: count from the first offer ever, and a lead hears that nobody took the row the moment it is offered anew; begin
+/// anew with each word of a member that leaves the row; or forget who stands before them in the new offer, and that one hears
+/// of the row twice.
 #[test]
 fn an_offer_to_all_anew_begins_its_time_again() -> Outcome {
     let mut desk = desk()?;
     desk.plan(&[("F", "free (developer)", "any", "open")])?;
-    let roster = Roster::of(desk.store())?;
     let first = desk.store().now();
-    let offer = |desk: &Desk| -> Outcome {
+    let offer = |desk: &Desk, names: &[&str]| -> Outcome {
+        let roster = Roster::of(desk.store())?;
         let mut co = desk.co("dev-row");
-        let [row, two] = ["dev-row", "dev-two"].map(|name| roster.by_session(&format!("local_{name}")).expect("staff"));
-        let free = co.free_rows(row)?.0;
-        co.offered(&desk.task, &[(row, vec![&free[0].row]), (two, vec![&free[0].row])])?;
+        let to = names.iter().map(|name| roster.by_session(&format!("local_{name}")));
+        let to: Vec<_> = to.collect::<Option<_>>().ok_or("no member")?;
+        let free = co.free_rows(to[0])?.0;
+        let offers: Vec<_> = to.into_iter().map(|member| (member, vec![&free[0].row])).collect();
+        co.offered(&desk.task, &offers)?;
         Ok(())
     };
     let since = |desk: &Desk| -> Outcome<(Vec<jiff::Timestamp>, usize)> {
+        let roster = Roster::of(desk.store())?;
         let untaken = desk.co("dev-row").untaken(&roster, desk.store().now())?;
         let heard = untaken.iter().map(|one| one.heard.len()).sum();
         Ok((untaken.iter().map(|one| one.since).collect(), heard))
     };
-    offer(&desk)?;
+    offer(&desk, &["dev-row", "dev-two"])?;
     assert_eq!(since(&desk)?, (vec![first], 2));
+    desk.hire("dev-new", "developer", "claude")?;
     let later = first + SignedDuration::from_mins(10);
     desk.go_to(later);
     desk.co("dev-two").pass(desk.id(), &["F"], "no time")?;
     assert_eq!(since(&desk)?, (vec![first], 2), "a word is no offer");
-    offer(&desk)?;
-    assert_eq!(since(&desk)?, (vec![later], 2));
+    offer(&desk, &["dev-new", "dev-row", "dev-two"])?;
+    assert_eq!(since(&desk)?, (vec![later], 3));
     Ok(())
 }

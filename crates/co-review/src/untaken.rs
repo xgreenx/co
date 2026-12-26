@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use co_core::{Body, PieceNamed, Refusal, TaskId};
+use co_core::{At, Body, PieceNamed, Refusal, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::task::{Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row};
@@ -33,7 +33,8 @@ impl Untaken {
 
     /// `row` of `task` as the task's log tells who heard of it; none where nobody did since its last take.
     fn of(task: &Arc<Task>, row: &Row) -> Option<Untaken> {
-        let (mut since, mut heard) = (None, BTreeMap::new());
+        let mut since = None;
+        let mut heard: BTreeMap<String, (At, Option<String>)> = BTreeMap::new();
         for event in &task.events {
             match &event.body {
                 Body::Taken(taken) if Row::id_of(&taken.row) == row.id() => {
@@ -44,10 +45,10 @@ impl Untaken {
                     // Nobody hears of it twice but with an offer to all anew, as when the owner's hold ends.
                     if named.why.is_none() && heard.contains_key(&named.member) {
                         since = None;
-                        heard.clear();
+                        heard.retain(|_, (at, _)| *at == event.at);
                     }
                     since.get_or_insert(Timestamp::from(event.at));
-                    let why = heard.entry(named.member.clone()).or_insert(None);
+                    let (_, why) = heard.entry(named.member.clone()).or_insert((event.at, None));
                     *why = named.why.clone().or(why.take());
                 }
                 _ => {}
@@ -57,7 +58,7 @@ impl Untaken {
             task: Arc::clone(task),
             row: row.clone(),
             since: since?,
-            heard,
+            heard: heard.into_iter().map(|(member, (_, why))| (member, why)).collect(),
         })
     }
 }

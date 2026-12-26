@@ -1334,8 +1334,8 @@ fn a_free_row_nobody_takes_in_three_minutes_goes_to_its_lead_with_what_each_said
     let after = due.duration_since(before);
     assert!((2..=3).contains(&after.as_mins()), "{after}");
     let lead = format!(
-        "Nobody took these free rows in the 3 minutes after their offer. Send one to a member, or change what keeps them \
-         from it.\n- {} `C`: dev-a: It needs a Mac.; no reason from dev-b",
+        "Nobody took these free rows in the 3 minutes after their offer. Change what keeps members from them.\n\
+         - {} `C`: dev-a: It needs a Mac.; no reason from dev-b",
         case.task
     );
     let told = [("dev-c", case.offer("C", row, &["dev-c"])), ("manager", lead)];
