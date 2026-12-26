@@ -109,6 +109,20 @@ struct Gripe {
     text: &'static str,
 }
 
+impl Gripe {
+    fn by(by: &'static str) -> Gripe {
+        Gripe {
+            v: 1,
+            kind: "again",
+            id: "G-0001",
+            opens: false,
+            at: AT,
+            by,
+            text: "The queue is long.",
+        }
+    }
+}
+
 impl LogRow for Gripe {
     const FOLDER: &'static str = "gripes";
 }
@@ -126,15 +140,7 @@ impl Seat {
             ),
             answered: Arc::clone(&answered),
         };
-        let gripe = Gripe {
-            v: 1,
-            kind: "again",
-            id: "G-0001",
-            opens: false,
-            at: AT,
-            by,
-            text: "The queue is long.",
-        };
+        let gripe = Gripe::by(by);
         Store::folder(folder.root())
             .handing(applier)
             .write(|write| write.add_rows(slice::from_ref(&gripe), "gripe"))
@@ -177,6 +183,38 @@ fn the_daemon_lands_all_but_a_new_stores_first_write_and_a_repair() {
     assert_eq!(repair(true).expect("a lead's repair"), Lands::Here);
     let refused = repair(false).expect_err("a member's repair").to_string();
     assert!(refused.contains(REPAIR), "{refused}");
+}
+
+/// A daemon that is away.
+struct Away;
+
+impl Way for Away {
+    fn hand(&self, _: &Handed) -> Result<Hand, StoreError> {
+        Err(StoreError::NotTaken("no daemon runs".to_owned()))
+    }
+}
+
+/// Breaks: land here what the daemon is to land; or hand over what lands here.
+#[test]
+fn without_a_daemon_only_a_write_that_lands_here_is_in_the_store() {
+    let folder = TaskFolder::open();
+    let write = |lands: Lands| {
+        lands
+            .on(Store::folder(folder.root()), || Ok(Away))
+            .expect("a store")
+            .write(|write| write.add_rows(&[Gripe::by("local_a")], "gripe"))
+    };
+    let lines = || {
+        let log = folder.store().read_log("gripes").expect("the log");
+        log.lines().count()
+    };
+
+    let handed: Result<(), StoreError> = write(Lands::ByDaemon).map(drop);
+    assert!(matches!(handed, Err(StoreError::NotTaken(_))), "{handed:?}");
+    assert_eq!(lines(), 0);
+
+    write(Lands::Here).map(drop).expect("a write");
+    assert_eq!(lines(), 1);
 }
 
 /// Three jobs, the first of which holds its round until the others are on their way. Nothing tells when a job stands in the

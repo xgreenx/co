@@ -38,6 +38,7 @@ use co_store::store::{
     REPAIR,
     ReadStore,
     Store,
+    Way,
 };
 use std::{
     cell::OnceCell,
@@ -233,6 +234,18 @@ impl Lands {
             ))),
         }
     }
+
+    /// `store` with its writes landed so: the way to the `daemon` is asked for only where they go there.
+    pub fn on<W: Way + 'static>(
+        self,
+        store: Store,
+        daemon: impl FnOnce() -> Result<W, Refusal>,
+    ) -> Result<Store, Refusal> {
+        Ok(match self {
+            Lands::ByDaemon => store.handing(daemon()?),
+            Lands::Here => store,
+        })
+    }
 }
 
 /// The company's store, opened on first use in each of its two modes, which stay apart: a read run inside a
@@ -299,10 +312,7 @@ impl Company<'_> {
             }
             false => Lands::Here,
         };
-        let store = match lands {
-            Lands::ByDaemon => store.handing(ToDaemon(self.socket()?.clone())),
-            Lands::Here => store,
-        };
+        let store = lands.on(store, || Ok(ToDaemon(self.socket()?.clone())))?;
         // The publisher's log is named by the store's folder, which has to stand.
         let store = match own.then(|| self.publish(store.root())).flatten() {
             Some(publish) => store.publishing(publish),
