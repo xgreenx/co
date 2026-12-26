@@ -316,7 +316,6 @@ impl Store {
     pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<(), StoreError> {
         let mut args = vec!["log", "--format=", "--name-only"];
         args.extend(UNSEEN);
-        args.extend(["--", "*/events.jsonl"]);
         let paths = self.run(&args, None)?;
         let folders = paths
             .lines()

@@ -569,15 +569,17 @@ fn an_environment_with_a_proxy_leaves_the_reads_to_gh() {
     }
 }
 
-/// Break: write the route as it is, and a branch's name could end the request and begin another.
+/// Break: write the route as it is, and an address that GitHub names ends the request's first line.
 #[test]
 fn a_route_stays_in_the_request_s_first_line() {
-    let server = Server::new([says(200, "", r#"{"total_count": 0, "workflow_runs": []}"#)]);
-    let gh = server.gh(&unasked());
-    let read = gh
-        .runs(&repo("acme/r"), "ci.yml\r\nX: 1 ü", "push", None)
-        .expect("an answer");
-    assert!(read.is_empty());
+    let server = Server::new([]);
+    let to = format!("Location: https://localhost:{}/a HTTP/1.0 ü\r\n", server.port);
+    let does = [says(301, &to, ""), says(200, "", MAIN)];
+    server.does.lock().expect("the answers").extend(does);
+    assert_eq!(main_of(&server.gh(&unasked())).expect("an answer"), "main");
     let asked = server.asked();
-    assert!(asked[0].text.contains("ci.yml%0D%0AX:%201%20%C3%BC"), "{asked:?}");
+    assert!(
+        asked[1].text.starts_with("GET /a%20HTTP/1.0%20%C3%BC HTTP/1.1\r\n"),
+        "{asked:?}"
+    );
 }
