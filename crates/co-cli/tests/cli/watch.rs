@@ -116,9 +116,10 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
     let case = Case::new();
     let none = case.runs(&["github"], "developer");
     assert_eq!(
-        (none.code, none.stdout.as_str()),
-        (0, "The daemon asked GitHub nothing in the last hour.\n"),
-        "{none:?}"
+        (none.code, none.out.as_str()),
+        (Some(0), "The daemon asked GitHub nothing in the last hour.\n"),
+        "{}",
+        none.err
     );
 
     let id = StoreId::of(case.folder.root()).expect("the store's id");
@@ -135,12 +136,13 @@ fn github_prints_what_the_store_s_daemon_wrote_down() {
 
     let hour = case.runs(&["github"], "developer");
     assert_eq!(
-        hour.stdout,
+        hour.out,
         "the login gh holds, the last hour: 1 calls, 0 refused\n  route next: 1; repository 1\n"
     );
     let day = case.runs(&["github", "--day"], "developer");
     assert!(
-        day.stdout.contains("the last day: 1 calls") && day.stdout.contains("by the hour, UTC: "),
-        "{day:?}"
+        day.out.contains("the last day: 1 calls") && day.out.contains("by the hour, UTC: "),
+        "{}",
+        day.out
     );
 }
