@@ -26,6 +26,7 @@ use co_review::{
 };
 use co_store::{
     NewCell,
+    Points,
     order::Subtask,
     steps::{
         GivenSteps,
@@ -33,7 +34,10 @@ use co_store::{
     },
 };
 
-use crate::cmd::msg::BodyFile;
+use crate::cmd::{
+    company::design::DesignArgs,
+    msg::BodyFile,
+};
 
 /// What `co plan` writes beside a whole file.
 #[derive(Debug, Subcommand)]
@@ -208,12 +212,53 @@ pub struct PlanRowArgs {
     /// where the row is new or split anew: why no other split delivers sooner in solid quality, as `co plan` takes it
     #[arg(long, value_name = "path")]
     pub split_file: Option<BodyFile>,
+    /// where the row has 13 points or more: a role that writes its design beside an architect and a developer, once for
+    /// each; `architect` alone where nobody else does. The design is opened in the same call, as `co pr design` does it
+    #[arg(long, value_name = "role")]
+    pub role: Vec<String>,
     /// of a new row, the steps in which it is built, as `co plan steps` takes them
     #[arg(long, value_name = "path", requires = "below")]
     pub steps_file: Option<BodyFile>,
 }
 
 impl PlanRowArgs {
+    /// Whether it gives the row so many points that it is designed first.
+    fn is_designed_first(&self) -> bool {
+        let points = self.cells.iter().filter(|cell| cell.heading == "points");
+        points
+            .filter_map(|cell| cell.text.parse::<Points>().ok())
+            .any(|points| points >= Points::DESIGNED)
+    }
+
+    /// The design to open once the row is written; none for a row that needs none. Refused where the row needs one and
+    /// nobody says who writes it.
+    pub(crate) fn design(
+        &self,
+        designs_first: bool,
+    ) -> Result<Option<DesignArgs>, Refusal> {
+        if !designs_first && !self.role.is_empty() {
+            return Err(Refusal::new(
+                "routing.toml names no repository for designs, so nobody can be called to one: leave `--role` out",
+            ));
+        }
+        if self.role.is_empty() && !(designs_first && self.is_designed_first()) {
+            return Ok(None);
+        }
+        if self.role.is_empty() {
+            return Err(Refusal::new(format!(
+                "a row of {} points or more is designed and split before anybody builds it: name who writes the design of {} \
+                 beside an architect and a developer, `--role security-auditor`, once for each, or `--role architect` where \
+                 nobody else does",
+                Points::DESIGNED,
+                self.row
+            )));
+        }
+        Ok(Some(DesignArgs {
+            row: self.row.clone(),
+            role: self.role.clone(),
+        }))
+    }
+
     /// Writes the row through `co`: its task, and what was written.
     pub fn write(self, co: &mut Company<'_>) -> Result<(TaskId, Planned), Refusal> {
         let split = self.split_file.as_ref().map(BodyFile::read).transpose()?;

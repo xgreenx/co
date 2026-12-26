@@ -119,8 +119,22 @@ impl Command for PlanArgs {
         let out = &mut *ctx.out;
         match part {
             Some(PlanPart::Row(row)) => {
+                let designs_first =
+                    place.build().limits().map_err(Refusal::of)?.designs_first;
+                let design = row.design(designs_first)?;
                 let (id, planned) = row.write(&mut co)?;
                 place.tell_planned(out, store, &id, &[planned])?;
+                if let Some(design) = design {
+                    let row = design.row.clone();
+                    let opened = design.opens(place, &mut place.judging(store)?, out);
+                    // The row is written, and nobody takes it before its design.
+                    opened.map_err(|why| {
+                        Refusal::new(format!(
+                            "{row} is written and its design is not open: {}. `co pr design {row} --role <role>` opens it",
+                            why.reason()
+                        ))
+                    })?;
+                }
                 return Ok(ExitCode::SUCCESS);
             }
             Some(PlanPart::Steps(steps)) => {

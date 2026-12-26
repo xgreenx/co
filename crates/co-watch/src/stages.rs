@@ -70,6 +70,7 @@ use co_store::{
     Served,
     Stood,
     Waits,
+    large_row::LargeRow,
     order::Subtask,
     raised::TellsQuestions as _,
     roster::Hold,
@@ -553,6 +554,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             rows.iter().map(used).collect()
         })?;
 
+        let designs_first = self.settings.now().limits.designs_first;
         let (mut rows_told, mut left_out) = (BTreeMap::new(), BTreeSet::new());
         for (one, used) in rows.into_iter().zip(used) {
             let OpenRow {
@@ -597,6 +599,10 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             // Its requests all merged, and a look saw that they do not do: it is as before its first one.
             if task.is_unmended(row.id(), prs.iter().copied()) {
                 stood.next = Next::of(&state, &[], to_do);
+            }
+            let designed_first = designs_first && row.is_designed_first();
+            if designed_first && matches!(stood.next, Next::Begin(_)) {
+                stood.next = Next::Begin(LargeRow { task, row }.design());
             }
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;

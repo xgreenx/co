@@ -483,9 +483,12 @@ impl Build {
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
-    /// What the members never take, as `limits.toml` lists it.
+    /// What the members never take, as `limits.toml` lists it, and whether a large row waits for its design.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
-        self.read(LIMITS)
+        Ok(StaffLimits {
+            designs_first: Routing::load(self)?.designs().is_some(),
+            ..self.read(LIMITS)?
+        })
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
