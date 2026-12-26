@@ -21,6 +21,10 @@ use co_fixtures::{
     },
     tasks::REPO,
 };
+use co_github::github::login::{
+    APP_LOGIN,
+    OWNER_LOGIN,
+};
 use co_lints::{
     LintRules,
     Linted,
@@ -70,7 +74,7 @@ fn commit(clone: &Path, file: &str, text: &str) -> Sha {
 
 /// Breaks: read the base as it is now, not where the change left it; read a change that touches no contract; say
 /// nothing in a folder without the commits, or say it of a change without contracts; or read where the settings ask
-/// nothing.
+/// nothing; or start a compiler on a change that brings somebody else's commit.
 #[test]
 fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -79,6 +83,7 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     fs::create_dir_all(&compiler).expect("a folder");
     fs::write(compiler.join("solc-0.8.33"), "").expect("a file");
     repository(clone);
+    git(clone, &["config", "user.email", "t@t"]);
     let start = commit(clone, "foundry.toml", "\n");
     let head = commit(clone, "End.sol", "one\ntwo\nthree\n");
     let later = commit(clone, "notes.md", "a note\n");
@@ -124,6 +129,38 @@ fn the_contracts_of_a_change_are_read_in_a_clone_that_holds_it() {
     assert!(nothing(&below, &head, &later, ""));
     assert!(nothing(&below, &base, &head, "asked = false\n"));
     assert!(nothing(home, &base, &head, "asked = false\n"));
+
+    // Whose address is on a commit that the change brings, and whether it is one of ours.
+    let by_github = |login: &str| format!("1+{login}@users.noreply.github.com");
+    for (mail, is_ours) in [
+        (by_github("grace"), false),
+        ("grace@example.com".to_owned(), false),
+        ("t@t".to_owned(), true),
+        (by_github(&OWNER_LOGIN), true),
+        (by_github(&APP_LOGIN), true),
+    ] {
+        git(clone, &["checkout", "-q", "--detach", head.as_str()]);
+        let author = format!("--author=Somebody <{mail}>");
+        let words = ["commit", "-q", "--allow-empty", "-m", "a step", &author];
+        git(clone, &words);
+        let theirs = git(clone, &["rev-parse", "HEAD"]);
+        let theirs: Sha = theirs.trim().parse().expect("a commit");
+        let read = linted(&below, &base, &theirs, "").expect("a clone that holds it");
+        let read = read.expect("it touches a contract");
+        assert_eq!(read.finds.is_empty(), !is_ours, "{mail}");
+        assert_eq!(read.unread.is_empty(), is_ours, "{mail}");
+        if let [why] = &read.unread[..] {
+            assert!(why.contains("somebody outside the company"), "{why}");
+        }
+        // Once it is on the base, it is no longer the change's.
+        let after = commit(clone, "End.sol", "more\n");
+        let read = linted(&below, &theirs, &after, "").expect("a clone that holds it");
+        assert_eq!(
+            read.expect("it touches a contract").unread,
+            [""; 0],
+            "{mail}"
+        );
+    }
 
     let elsewhere: Sha = "1".repeat(40).parse().expect("a commit");
     for (folder, base) in [(home, &base), (below.as_path(), &elsewhere)] {

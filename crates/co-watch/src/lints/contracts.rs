@@ -2,6 +2,7 @@
 //! daemon's copy of a repository does not.
 
 use std::{
+    fmt,
     path::{
         Path,
         PathBuf,
@@ -17,6 +18,7 @@ use co_core::{
     RunError,
     Sha,
 };
+use co_github::github::login::Login;
 use co_lints::{
     InContracts,
     LintRules,
@@ -32,6 +34,9 @@ use super::LintAsk;
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
 
+/// Whom git names as the committer of what GitHub merged.
+const GITHUB: &str = "noreply@github.com";
+
 /// What was read of a change's contracts.
 #[derive(Debug)]
 pub struct Given {
@@ -39,6 +44,23 @@ pub struct Given {
     pub read: InContracts,
     /// The top folder of the clone.
     pub clone: PathBuf,
+}
+
+impl Given {
+    /// Nothing, for the reason `why`.
+    fn unread(clone: &Path, why: impl fmt::Display) -> Given {
+        let linted = Linted {
+            unread: vec![format!("the contracts: {why}")],
+            ..Linted::default()
+        };
+        Given {
+            read: InContracts {
+                linted,
+                ..InContracts::default()
+            },
+            clone: clone.to_owned(),
+        }
+    }
 }
 
 /// The folder is in no clone that holds the change.
@@ -87,19 +109,8 @@ impl Contracts<'_> {
             .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
         let start = self.start(change).ok_or(NoClone)?;
-        Ok(match self.read(&clone, &start, &change.head) {
-            Ok(given) => given,
-            Err(why) => Some(Given {
-                read: InContracts {
-                    linted: Linted {
-                        unread: vec![format!("the contracts: {why}")],
-                        ..Linted::default()
-                    },
-                    ..InContracts::default()
-                },
-                clone,
-            }),
-        })
+        let given = self.read(&clone, &start, change);
+        Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
@@ -113,12 +124,20 @@ impl Contracts<'_> {
         &self,
         clone: &Path,
         start: &Sha,
-        head: &Sha,
+        change: &LintAsk,
     ) -> Result<Option<Given>, RunError> {
+        let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
         let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
         if !changed.lines().any(Solidity::reads) {
             return Ok(None);
+        }
+        if self.holds_others(change)? {
+            return Ok(Some(Given::unread(
+                clone,
+                "a commit of somebody outside the company is in this change and not yet on its base, so no compiler reads \
+                 them here",
+            )));
         }
         let contracts = Solidity {
             clone,
@@ -129,6 +148,22 @@ impl Contracts<'_> {
         Ok(Some(Given {
             read: contracts.read(&before, &after),
             clone: clone.to_owned(),
+        }))
+    }
+
+    /// Whether somebody outside the company wrote or committed one of the commits that `change` brings to its base. Ours
+    /// carry the address of this clone, or the one that GitHub gave the owner or the App.
+    fn holds_others(&self, change: &LintAsk) -> Result<bool, RunError> {
+        let own = self.git(&["config", "user.email"]).unwrap_or_default();
+        let is_ours = |mail: &str| {
+            mail == own.trim()
+                || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
+        };
+        let brought = format!("{}..{}", change.base, change.head);
+        let commits = self.git(&["log", "--format=%ae %ce", &brought])?;
+        Ok(commits.lines().any(|line| {
+            let (author, committer) = line.split_once(' ').unwrap_or((line, ""));
+            !is_ours(author) || !(committer == GITHUB || is_ours(committer))
         }))
     }
 
