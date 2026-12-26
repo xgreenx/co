@@ -149,10 +149,6 @@ use co_page::{
         HistoryRoute,
     },
     look,
-    members::{
-        Crew,
-        MembersRoute,
-    },
     notes::{
         Learned,
         NotesRoute,
@@ -165,10 +161,6 @@ use co_page::{
     rows::{
         Rows,
         RowsRoute,
-    },
-    steps::{
-        StepsRoute,
-        Walked,
     },
     stream::{
         Changes,
@@ -187,14 +179,6 @@ use co_page::{
     talk::{
         self,
         TalkRoute,
-    },
-    tasks::{
-        Standing,
-        TasksRoute,
-    },
-    waits::{
-        OnOwner,
-        WaitsRoute,
     },
     wishes::{
         Wishes,
@@ -615,7 +599,7 @@ fn nothing_else_is_served() {
         "//hello.js",
         "/hello.js/",
         "/answers/",
-        "/answers/page.tasks/",
+        "/answers/page.gripes/",
         "/answers/page.none",
         "/answers/msg.send",
         "*",
@@ -627,7 +611,7 @@ fn nothing_else_is_served() {
             "{path}"
         );
     }
-    for path in ["/", "/answers/page.tasks"] {
+    for path in ["/", "/answers/page.gripes"] {
         for method in ["HEAD", "get"] {
             let answer = page.send(&format!(
                 "{method} {path} HTTP/1.1\r\n{OWNER}{}\r\n",
@@ -675,7 +659,7 @@ fn a_request_to_another_host_gets_nothing() {
         "Host: localhost\r\nProxy-Host: page.test.stranger.test\r\n",
         "Host: localhost\r\nProxy-Host: page.test:8443\r\n",
     ] {
-        for path in ["/", "/answers/page.tasks", "/none"] {
+        for path in ["/", "/answers/page.gripes", "/none"] {
             let owner = "Proxy-Login: owner@page.test\r\n";
             let answer = page.send(&format!(
                 "GET {path} HTTP/1.1\r\n{host}{owner}{}\r\n",
@@ -700,8 +684,7 @@ fn a_request_to_another_host_gets_nothing() {
 /// Break: leave out the look at `Sec-Fetch-Site`, and any site the owner opens keeps the daemon busy.
 #[test]
 fn a_question_from_another_sites_page_never_reaches_the_daemon() {
-    let standing = Standing::default();
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let company = Company::default().replies::<GripesRoute>(&Reply::Answer(griped()));
     let page = Page::of(company.clone());
     let from = |site: &str, path: &str| {
         let request = format!(
@@ -712,19 +695,19 @@ fn a_question_from_another_sites_page_never_reaches_the_daemon() {
     };
     for site in ["cross-site", "same-site", "none"] {
         assert_eq!(
-            from(site, "/answers/page.tasks"),
+            from(site, "/answers/page.gripes"),
             "HTTP/1.1 403 Forbidden",
             "{site}"
         );
         // A link to the page works from anywhere.
         assert_eq!(from(site, "/"), "HTTP/1.1 200 OK", "{site}");
     }
-    assert_eq!(company.asked::<TasksRoute>().len(), 0);
+    assert_eq!(company.asked::<GripesRoute>().len(), 0);
     assert_eq!(
-        from("same-origin", "/answers/page.tasks"),
+        from("same-origin", "/answers/page.gripes"),
         "HTTP/1.1 200 OK"
     );
-    assert_eq!(company.asked::<TasksRoute>().len(), 1);
+    assert_eq!(company.asked::<GripesRoute>().len(), 1);
 }
 
 /// Break: leave out the proxy's word, and the page opens to whoever reaches its address.
@@ -765,6 +748,30 @@ fn begun() -> SignInStart {
     .expect("a start")
 }
 
+/// No gripe.
+fn griped() -> Griped {
+    Griped { gripes: Vec::new() }
+}
+
+/// A disk nobody looked at yet.
+fn disk_stands() -> DiskStands {
+    DiskStands {
+        facts: DiskFacts {
+            looked_at: None,
+            looking: true,
+            failed: None,
+            free: 7,
+            docker_off: false,
+            by_settings: false,
+            freeing: None,
+            run: None,
+            run_failed: None,
+            docker: None,
+        },
+        kinds: Vec::new(),
+    }
+}
+
 /// A pass of one digit.
 fn pass(digit: &str) -> Pass {
     digit.repeat(64).try_into().expect("a pass")
@@ -773,8 +780,7 @@ fn pass(digit: &str) -> Pass {
 /// Break: answer a question before the look, and a browser that showed nothing reads what the daemon says.
 #[test]
 fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
-    let standing = Standing::default();
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let company = Company::default().replies::<GripesRoute>(&Reply::Answer(griped()));
     let page = Page::of(company.clone());
     let door = page.get("/hello.html").body;
     assert_ne!(page.get("/").body, door);
@@ -791,7 +797,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         for path in ["/main.js", "/deep/er/look.css", "/none"] {
             assert_eq!(get(path).body, door, "{path} {cookie}");
         }
-        for path in ["/answers/page.tasks", "/answers/page.none"] {
+        for path in ["/answers/page.gripes", "/answers/page.none"] {
             assert_eq!(
                 get(path).status,
                 "HTTP/1.1 403 Forbidden",
@@ -800,12 +806,12 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         }
         assert_eq!(get("/hello.js").body, "open", "{cookie}");
     }
-    assert!(company.asked::<TasksRoute>().is_empty());
+    assert!(company.asked::<GripesRoute>().is_empty());
 
     company.door.shut();
     assert_eq!(page.get("/").body, door);
     assert_eq!(
-        page.get("/answers/page.tasks").status,
+        page.get("/answers/page.gripes").status,
         "HTTP/1.1 403 Forbidden"
     );
 }
@@ -813,12 +819,11 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
 /// Break: count each question as a use, and a page that stands open somewhere keeps its browser signed in for good.
 #[test]
 fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
-    let standing = Standing::default();
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let company = Company::default().replies::<GripesRoute>(&Reply::Answer(griped()));
     let page = Page::of(company.clone());
     page.get("/");
     page.get("/hello.js");
-    page.get("/answers/page.tasks");
+    page.get("/answers/page.gripes");
     assert_eq!(company.door.uses(), [true, false]);
     page.get("/main.js");
     assert_eq!(company.door.uses(), [false]);
@@ -1364,22 +1369,6 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T10:00:00+00:00".parse().expect("a moment")),
         unread: 1,
     };
-    let standing = Standing {
-        unread: 2,
-        ..Standing::default()
-    };
-    let crew = Crew {
-        members: Vec::new(),
-    };
-    let waits = OnOwner {
-        items: Vec::new(),
-        blockers: Vec::new(),
-        lists: Vec::new(),
-        hidden: 3,
-        later: Vec::new(),
-        later_hidden: 0,
-        unread: 4,
-    };
     let moves = Moves {
         asks: Vec::new(),
         older: Some(6),
@@ -1412,36 +1401,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         .replies::<TalkRoute>(&Reply::Answer(talk.clone()))
         .replies::<HistoryRoute>(&Reply::Answer(past.clone()))
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
-        .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
-        .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
-        .replies::<MembersRoute>(&Reply::Answer(crew.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
         .replies::<TrafficRoute>(&Reply::Answer(moves.clone()))
         .replies::<RowsRoute>(&Reply::Answer(plan.clone()));
     let page = Page::of(company.clone());
-
-    let tasks = page.get("/answers/page.tasks");
-    assert_eq!(tasks.status, "HTTP/1.1 200 OK");
-    assert_eq!(tasks.headers["Content-Type"], "application/json");
-    assert_eq!(
-        serde_json::from_str::<Standing>(&tasks.body).expect("the answer"),
-        standing
-    );
-    assert_eq!(company.asked::<TasksRoute>(), [()]);
-
-    let answer = page.get("/answers/page.waits");
-    assert_eq!(
-        serde_json::from_str::<OnOwner>(&answer.body).expect("the answer"),
-        waits
-    );
-    assert_eq!(company.asked::<WaitsRoute>(), [()]);
-
-    let answer = page.get("/answers/page.members");
-    assert_eq!(
-        serde_json::from_str::<Crew>(&answer.body).expect("the answer"),
-        crew
-    );
-    assert_eq!(company.asked::<MembersRoute>(), [()]);
 
     let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
     let answer =
@@ -1477,6 +1440,8 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     );
 
     let answer = page.get("/answers/page.switches");
+    assert_eq!(answer.status, "HTTP/1.1 200 OK");
+    assert_eq!(answer.headers["Content-Type"], "application/json");
     let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
     assert_eq!(read, switches);
     assert_eq!(company.asked::<SwitchesRoute>(), [()]);
@@ -1550,10 +1515,6 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         unread: 5,
     };
     let griped = Griped { gripes: Vec::new() };
-    let walked = Walked {
-        steps: Vec::new(),
-        ahead: Vec::new(),
-    };
     let company = Company::default()
         .replies::<GripesRoute>(&Reply::Answer(griped.clone()))
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
@@ -1561,17 +1522,8 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
         .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
         .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
-        .replies::<StepsRoute>(&Reply::Answer(walked.clone()))
         .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
     let page = Page::of(company.clone());
-
-    let answer = page.get("/answers/page.steps?task=T-0001");
-    assert_eq!(
-        serde_json::from_str::<Walked>(&answer.body).expect("the answer"),
-        walked
-    );
-    let task = "T-0001".parse().expect("a task");
-    assert_eq!(company.asked::<StepsRoute>(), [OneTask { task }]);
 
     let answer = page.get("/answers/page.gripes");
     assert_eq!(
@@ -1633,8 +1585,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
     let company = Company::default();
     let page = Page::of(company.clone());
     for question in [
-        "page.tasks?task=T-0001",
-        "page.waits?task=T-0001",
+        "page.gripes?task=T-0001",
+        "page.switches?task=T-0001",
         "page.day?secret=1",
         "page.day?since=secret",
         "page.day?since=2026-05-04T09:30:00Z",
@@ -1672,9 +1624,9 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
 #[test]
 fn a_daemon_without_an_answer_is_told_apart_and_not_quoted() {
     let page = Page::of(
-        Company::default().replies::<TasksRoute>(&Reply::Refused("secret".to_owned())),
+        Company::default().replies::<GripesRoute>(&Reply::Refused("secret".to_owned())),
     );
-    let refused = page.get("/answers/page.tasks");
+    let refused = page.get("/answers/page.gripes");
     assert_eq!(refused.status, "HTTP/1.1 502 Bad Gateway");
     assert_eq!(refused.body, "the daemon refused the question");
     let silent = page.get("/answers/page.day");
@@ -1858,20 +1810,19 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
 /// or keep the copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
-    let standing = Standing::default();
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let company = Company::default().replies::<GripesRoute>(&Reply::Answer(griped()));
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
         for _ in 0..3 {
-            assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 200 OK");
+            assert_eq!(page.get("/answers/page.gripes").status, "HTTP/1.1 200 OK");
         }
         // Another ask of the same route has an answer of its own.
         assert_eq!(
-            page.get("/answers/page.tasks?a=1").status,
+            page.get("/answers/page.gripes?a=1").status,
             "HTTP/1.1 400 Bad Request"
         );
-        company.asked::<TasksRoute>().len()
+        company.asked::<GripesRoute>().len()
     };
     thread::scope(|scope| {
         // Gone with a failed check too, so that no page waits on for a reply.
@@ -1909,23 +1860,11 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
     });
 }
 
-/// Breaks: pack without asking what the browser takes; or pack what waits, which holds the marks a press must carry, in an
-/// answer of its own or among the topics of the stream.
+/// Breaks: pack without asking what the browser takes; or pack what holds the marks a press must carry, in an answer of
+/// its own or among the topics of the stream.
 #[test]
 fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_is() {
-    let standing = Standing {
-        unread: 3,
-        ..Standing::default()
-    };
-    let waits = OnOwner {
-        items: Vec::new(),
-        blockers: Vec::new(),
-        lists: Vec::new(),
-        hidden: 3,
-        later: Vec::new(),
-        later_hidden: 0,
-        unread: 4,
-    };
+    let disk = disk_stands();
     let changes = Changes {
         held: Held {
             started: "2026-05-04T09:00:00+00:00".parse().expect("a moment"),
@@ -1944,8 +1883,8 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
     };
     let page = Page::of(
         Company::default()
-            .replies::<TasksRoute>(&Reply::Answer(standing))
-            .replies::<WaitsRoute>(&Reply::Answer(waits))
+            .replies::<GripesRoute>(&Reply::Answer(griped()))
+            .replies::<DiskRoute>(&Reply::Answer(disk))
             .replies::<StreamRoute>(&Reply::Answer(changes)),
     );
     let takes = |path: &str, encodings: &str| {
@@ -1966,8 +1905,8 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
         );
         (head.contains("Content-Encoding: gzip\r\n"), body.to_vec())
     };
-    let plain = page.get("/answers/page.tasks").body;
-    let (packed, body) = takes("/answers/page.tasks", "gzip, deflate, br, zstd");
+    let plain = page.get("/answers/page.gripes").body;
+    let (packed, body) = takes("/answers/page.gripes", "gzip, deflate, br, zstd");
     assert!(packed);
     let mut read = String::new();
     GzDecoder::new(&body[..])
@@ -1977,15 +1916,15 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
 
     for encodings in ["br", "gzip;q=0"] {
         assert_eq!(
-            takes("/answers/page.tasks", encodings),
+            takes("/answers/page.gripes", encodings),
             (false, plain.clone().into_bytes()),
             "{encodings}"
         );
     }
-    let waits = page.get("/answers/page.waits").body;
+    let disk = page.get("/answers/disk.look").body;
     assert_eq!(
-        takes("/answers/page.waits", "gzip"),
-        (false, waits.into_bytes())
+        takes("/answers/disk.look", "gzip"),
+        (false, disk.into_bytes())
     );
 
     for (topics, packs) in [
@@ -2008,23 +1947,23 @@ fn an_answer_is_packed_for_a_browser_that_takes_it_but_one_with_a_secret_never_i
 #[test]
 fn an_answer_the_page_holds_is_not_sent_again() {
     let laid = Laid::small();
-    let standing = |unread| Standing {
-        unread,
-        ..Standing::default()
+    let holding = |quiet| {
+        let switches = Switches {
+            stopped: None,
+            quiet,
+        };
+        Company::default().replies::<SwitchesRoute>(&Reply::Answer(switches))
     };
-    let holding = |unread| {
-        Company::default().replies::<TasksRoute>(&Reply::Answer(standing(unread)))
-    };
-    let company = holding(3);
+    let company = holding(None);
     let door = company.door.clone();
     let of =
         |company| Page::laid(Way::Inside, Some(laid.read().expect("a page")), company);
     let page = of(company);
-    let first = page.get("/answers/page.tasks");
+    let first = page.get("/answers/page.switches");
     let tag = &first.headers["ETag"];
     let holds = |page: &Page| {
         page.send(&format!(
-            "GET /answers/page.tasks HTTP/1.1\r\n{OWNER}{}If-None-Match: {tag}\r\n\r\n",
+            "GET /answers/page.switches HTTP/1.1\r\n{OWNER}{}If-None-Match: {tag}\r\n\r\n",
             cookie()
         ))
     };
@@ -2045,7 +1984,7 @@ fn an_answer_the_page_holds_is_not_sent_again() {
         assert_eq!(same.headers[kept], first.headers[kept], "{kept}");
     }
 
-    let changed = holds(&of(holding(4)));
+    let changed = holds(&of(holding(Some(Quiet { since: None }))));
     assert_eq!(changed.status, "HTTP/1.1 200 OK");
     assert_ne!(&changed.headers["ETag"], tag);
 
@@ -2280,8 +2219,7 @@ const STRANGER: &str =
 /// address there.
 #[test]
 fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
-    let standing = Standing::default();
-    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let company = Company::default().replies::<GripesRoute>(&Reply::Answer(griped()));
     let page = Page::by(Way::Internet, company.clone());
     let get = |path: &str, more: &str| {
         page.send(&format!("GET {path} HTTP/1.1\r\n{STRANGER}{more}\r\n"))
@@ -2302,7 +2240,7 @@ fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
                 "{path} {more}"
             );
         }
-        for path in ["/answers/page.tasks", "/answers/page.none"] {
+        for path in ["/answers/page.gripes", "/answers/page.none"] {
             assert_eq!(
                 get(path, more).status,
                 "HTTP/1.1 403 Forbidden",
@@ -2315,14 +2253,14 @@ fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
         (own.status.as_str(), own.body.as_str()),
         ("HTTP/1.1 403 Forbidden", "")
     );
-    assert!(company.asked::<TasksRoute>().is_empty());
+    assert!(company.asked::<GripesRoute>().is_empty());
 
     let away = format!(
         "Cookie: __Host-away-look={}\r\n",
         String::from(Door::pass())
     );
     assert_ne!(get("/", &away).body, door);
-    assert_eq!(get("/answers/page.tasks", &away).status, "HTTP/1.1 200 OK");
+    assert_eq!(get("/answers/page.gripes", &away).status, "HTTP/1.1 200 OK");
 }
 
 /// Breaks, each in turn: ask whether the page is open once as the server starts, or for its answers alone; or take a daemon
@@ -2342,7 +2280,7 @@ fn a_closed_page_gives_the_internet_nothing() {
         start.clone(),
         format!("GET / HTTP/1.1\r\n{STRANGER}\r\n"),
         format!("GET /hello.js HTTP/1.1\r\n{STRANGER}\r\n"),
-        format!("GET /answers/page.tasks HTTP/1.1\r\n{STRANGER}{away}\r\n"),
+        format!("GET /answers/page.gripes HTTP/1.1\r\n{STRANGER}{away}\r\n"),
     ];
     assert_eq!(page.send(&start).status, "HTTP/1.1 200 OK");
     assert_eq!(
@@ -2439,21 +2377,7 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
 /// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
 #[test]
 fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
-    let stands = DiskStands {
-        facts: DiskFacts {
-            looked_at: None,
-            looking: true,
-            failed: None,
-            free: 7,
-            docker_off: false,
-            by_settings: false,
-            freeing: None,
-            run: None,
-            run_failed: None,
-            docker: None,
-        },
-        kinds: Vec::new(),
-    };
+    let stands = disk_stands();
     let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
     let page = Page::of(company.clone());
 

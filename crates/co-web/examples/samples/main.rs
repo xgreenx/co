@@ -14,7 +14,6 @@ mod look;
 mod merges;
 mod roles;
 mod runs;
-mod steps;
 mod stream;
 mod table;
 mod talk;
@@ -130,12 +129,10 @@ use co_page::{
     gripes::GripesRoute,
     history::HistoryRoute,
     look::LookRoute,
-    mail::MailRoute,
     members::{
         AtLimit,
         Crew,
         Crews,
-        MembersRoute,
     },
     merges::MergeTitlesRoute,
     notes::{
@@ -150,21 +147,17 @@ use co_page::{
         TaskPlan,
     },
     runs::RunsRoute,
-    steps::StepsRoute,
     stream::StreamRoute,
     switches::{
         Switched,
         Switches,
         SwitchesRoute,
     },
-    table::TableRoute,
     talk::TalkRoute,
     tasks::{
         OpenTasks,
         Standing,
-        TasksRoute,
     },
-    waits::WaitsRoute,
     wishes::WishesRoute,
 };
 use co_shown::{
@@ -224,13 +217,11 @@ fn main() -> Outcome<ExitCode> {
     let changes = stream::sample(
         company.crew(&room)?,
         company.standing(&room)?,
-        waits.clone(),
+        waits,
         disk.clone(),
     )?;
     let mut stale = false;
     let answers = [
-        (MembersRoute::NAME, json(&company.crew(&room)?)?),
-        (TasksRoute::NAME, json(&company.standing(&room)?)?),
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (GripesRoute::NAME, json(&gripes::sample()?)?),
@@ -238,20 +229,16 @@ fn main() -> Outcome<ExitCode> {
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
         (TalkRoute::NAME, json(&talk::sample()?)?),
-        (MailRoute::NAME, json(&talk::mail()?)?),
         (WishesRoute::NAME, json(&wishes::sample()?)?),
         (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
         (RolesRoute::NAME, json(&roles::sample()?)?),
         (VersionsRoute::NAME, json(&versions::sample()?)?),
-        (WaitsRoute::NAME, json(&waits)?),
         (SwitchesRoute::NAME, json(&empty.switches()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
-        (StepsRoute::NAME, json(&steps::sample()?)?),
-        (TableRoute::NAME, json(&table::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),
     ];

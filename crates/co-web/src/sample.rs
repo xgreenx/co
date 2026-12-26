@@ -40,7 +40,6 @@ const KEYED: &[(&str, &str)] = &[
     ("page.look", "creatures"),
     ("page.look", "sigils"),
     ("page.look", "names"),
-    ("page.table", "stages"),
 ];
 
 /// Each route that a page may ask, with a sample of its answer; that of the stream stands under two names.
