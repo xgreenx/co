@@ -4,7 +4,10 @@
 use std::{
     fs,
     os::unix::fs::symlink,
-    path::PathBuf,
+    path::{
+        Path,
+        PathBuf,
+    },
     process::Command as Process,
 };
 
@@ -66,15 +69,30 @@ impl Tried {
         tried
     }
 
-    /// Has a version serve the company: this build, by the name that is a link.
+    /// Has this build serve the company.
     #[cfg(target_os = "macos")]
     fn serves(&self) {
-        let at = |name: &str| self.company.at(name);
-        at("bin/co-7e57")
-            .copy_of(&at("bin/co"))
+        self.company
+            .serves(env!("CARGO_BIN_EXE_co").as_ref())
             .expect("the version that serves");
-        fs::copy(at("bin/co.toml"), at("bin/co-7e57.toml")).expect("its settings");
-        symlink("co-7e57", at("bin/co-current")).expect("the name that serves");
+    }
+
+    /// The version that serves, `serving`, tries the company's program by its own trial: what it said, and whether it
+    /// passed.
+    fn tried_by(&self, serving: &Path) -> (String, bool) {
+        self.company
+            .serves(serving)
+            .expect("the version that serves");
+        let tried = self
+            .company
+            .tried_by_serving(self.home.path())
+            .expect("the trial");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&tried.stdout),
+            String::from_utf8_lossy(&tried.stderr)
+        );
+        (said, tried.status.success())
     }
 
     /// Tries it: why it failed.
@@ -284,5 +302,65 @@ fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words
     assert!(
         why.contains("no answer to: api repos/trial/trial/compare/"),
         "{why}"
+    );
+}
+
+/// Break: try the program by its own trial in place of that of the version that serves.
+#[test]
+fn the_version_that_serves_tries_the_program_by_its_own_trial() {
+    let tried = Tried::open();
+    let serving = tried.home.path().join("co-older");
+    let real = env!("CARGO_BIN_EXE_co");
+    serving
+        .script(&format!(
+            "#!/bin/sh\ncase \"$*\" in\n\"update try \"*) echo \"the older trial\" >&2; exit 1 ;;\n*) exec {real} \"$@\" ;;\nesac\n"
+        ))
+        .expect("the version that serves");
+
+    let (said, passed) = tried.tried_by(&serving);
+
+    assert!(!passed && said.contains("the older trial"), "{said}");
+}
+
+/// Break: lay the version that serves without its settings.
+#[test]
+fn the_version_that_serves_passes_this_build() {
+    let tried = Tried::open();
+
+    let (said, passed) = tried.tried_by(env!("CARGO_BIN_EXE_co").as_ref());
+
+    assert!(
+        passed && said.contains("/bin/co passed its trial"),
+        "{said}"
+    );
+}
+
+/// Break: take the exit of the version that serves for a pass.
+#[test]
+fn the_version_that_serves_fails_a_program_at_the_step_it_does_wrong() {
+    let tried = Tried::faulty("verdict", "exit 0");
+
+    let (said, passed) = tried.tried_by(env!("CARGO_BIN_EXE_co").as_ref());
+
+    assert!(!passed && said.contains("verdict: "), "{said}");
+}
+
+/// The version that serves reads the sample of its own version, which may lack a key that this build knows. Break: give it
+/// the company's settings; or leave the sample's mark in them.
+#[test]
+fn the_version_that_serves_reads_the_settings_of_its_own_version() {
+    let tried = Tried::open();
+    let serving = tried.home.path().join("co-older");
+    serving
+        .script("#!/bin/sh\ncat \"${0%/*}/co-serving.toml\" >&2\nexit 1\n")
+        .expect("the version that serves");
+    let sample = "# its own version's\nsample = true\nowner = \"older\"\n";
+    fs::write(serving.with_extension("toml"), sample).expect("its sample");
+
+    let (said, _) = tried.tried_by(&serving);
+
+    assert!(
+        said.contains("its own version's") && !said.contains("sample = true"),
+        "{said}"
     );
 }

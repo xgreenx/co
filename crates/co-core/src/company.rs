@@ -34,6 +34,10 @@ use toml::{
 pub use self::session::NoVariable;
 use crate::{
     IfThere as _,
+    sha::{
+        LOCAL_MAIN,
+        ORIGIN_MAIN,
+    },
     text::Hex as _,
 };
 
@@ -54,7 +58,8 @@ pub(crate) fn running() -> io::Result<PathBuf> {
     env::current_exe().and_then(fs::canonicalize)
 }
 
-/// The company's own repository, as `owner/name`.
+/// The company's own repository, as `owner/name`: on GitHub where the settings name one there ([`remote`]), else `local/` and
+/// the name of the main checkout's folder, which is no address.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
@@ -208,6 +213,20 @@ impl Here {
     }
 }
 
+/// Whether the settings name the company's repository on GitHub. Without one its main branch and its task store stand in the
+/// main checkout alone, and nothing is fetched or pushed, whatever remotes git knows there.
+pub fn remote() -> bool {
+    Here::get().settings.remote
+}
+
+/// The company's main branch in the main checkout, by its full name: origin's as last fetched, else the checkout's own.
+pub fn main_ref() -> &'static str {
+    match remote() {
+        true => ORIGIN_MAIN,
+        false => LOCAL_MAIN,
+    }
+}
+
 /// The folder of the company's tables.
 pub(crate) fn tables() -> &'static Path {
     &Here::get().tables
@@ -227,7 +246,10 @@ pub fn claude_env() -> &'static BTreeMap<String, String> {
 #[derive(Debug)]
 pub struct Settings {
     sample: bool,
-    repository: String,
+    /// Whether `repository` is one on GitHub.
+    pub remote: bool,
+    /// The company's own repository, as `owner/name`.
+    pub repository: String,
     program_repository: String,
     /// The repositories that strangers read.
     pub public_repositories: Vec<&'static str>,
@@ -315,7 +337,8 @@ impl From<Document> for Settings {
         let program = file.company.program;
         let mut public = file.company.public;
         let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
-        if !known(&file.company.repository) && !public.iter().any(known) {
+        let own = file.company.repository;
+        if !own.as_ref().is_some_and(known) && !public.iter().any(known) {
             public.push(Text(program.0.clone()));
         }
         // Read once, these texts live as long as the program.
@@ -323,7 +346,8 @@ impl From<Document> for Settings {
             |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
         Settings {
             sample: file.sample,
-            repository: file.company.repository.0,
+            remote: own.is_some(),
+            repository: own.map_or_else(|| file.folders.local(), |own| own.0),
             program_repository: program.0,
             public_repositories: texts(public),
             owner: file.owner.name.0,
@@ -470,7 +494,9 @@ struct Document {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Company {
-    repository: Text,
+    /// None in a company without a repository on GitHub.
+    #[serde(default)]
+    repository: Option<Text>,
     program: Text,
     #[serde(default)]
     public: Vec<Text>,
@@ -497,6 +523,20 @@ struct App {
 struct Folders {
     checkout: Text,
     work: Text,
+}
+
+impl Folders {
+    /// The name of a company's repository that stands on no server: `local/company` for the checkout `work/company`. It
+    /// comes from the settings alone, so that a folder moved on the disk renames nothing.
+    fn local(&self) -> String {
+        let last = self.checkout.0.rsplit('/').find(|part| !part.is_empty());
+        let name = last.unwrap_or_default().chars();
+        let name = name.map(|c| match c {
+            c if c.is_ascii_alphanumeric() || "._-".contains(c) => c,
+            _ => '-',
+        });
+        format!("local/{}", name.collect::<String>())
+    }
 }
 
 #[derive(Deserialize)]

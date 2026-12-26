@@ -17,6 +17,10 @@ use co_core::{
     Repo,
     Sha,
     System,
+    company::{
+        main_ref,
+        remote,
+    },
 };
 use co_github::FetchesMain as _;
 use co_store::origin::Origin;
@@ -57,8 +61,12 @@ impl<'a> GitIn<'a> {
         })
     }
 
-    /// The commit of origin's main after a fetch now, from the company's address.
+    /// The commit of origin's main after a fetch now, from the company's address; in a company without a remote that of the
+    /// folder's own main.
     pub(crate) fn fetched(&self) -> Result<Sha, Refusal> {
+        if !remote() {
+            return self.commit(main_ref());
+        }
         let address = self.address()?;
         let fetch = [
             "fetch",
@@ -90,9 +98,13 @@ impl<'a> GitIn<'a> {
     }
 
     /// Where the folder's pushes and fetches go: the company's address, where its `origin` names the same repository and
-    /// none of git's settings sends the address elsewhere.
+    /// none of git's settings sends the address elsewhere. Refused in a company without a remote.
     pub(crate) fn address(&self) -> Result<String, Refusal> {
-        let company = Origin::company(self.env);
+        let company = Origin::company(self.env).ok_or_else(|| {
+            Refusal::new(
+                "the company's settings name no repository on GitHub, so nothing is fetched or pushed",
+            )
+        })?;
         let address = company.of_checkout(|args| self.ended(args, ""))?;
         Ok(address.to_owned())
     }
