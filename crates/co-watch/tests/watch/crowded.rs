@@ -35,7 +35,7 @@ const OLDEST: &str = pr!(5);
 const HIDDEN: &str = "acme/hidden";
 
 /// The request `n`, which changes `file`, opened in the order of the numbers.
-fn open(n: u64, file: &str) -> OpenPull {
+pub(crate) fn open(n: u64, file: &str) -> OpenPull {
     let opened = format!("2026-12-16T00:00:{n:02}+00:00");
     OpenPull {
         pr: pull(&format!("https://github.com/{REPO}/pull/{n}")),
@@ -49,6 +49,47 @@ fn open(n: u64, file: &str) -> OpenPull {
         files: vec![file.to_owned()],
         passed: None,
     }
+}
+
+/// The judge over the members of `desk` and what `github` tells, where two may be ready.
+pub(crate) fn judge(desk: &Desk, github: Arc<FakeGitHub>, board: CallBoard) -> Arc<Crowd<FakeGitHub>> {
+    let build = desk.tasks.root().join("build");
+    fs::create_dir_all(&build).expect("the settings' folder");
+    let row = |repo: &str| {
+        format!("[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{}}\nrepair = \"30m\"\nmost_ready = 2\n")
+    };
+    fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
+    Arc::new(Crowd {
+        build: Build::at(build),
+        staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+        pulls: Arc::new(OpenPulls::of(github)),
+        board,
+        clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
+    })
+}
+
+/// Why `judge` gives a change of `files` with `text`, whose draft is `own`, no request of its own.
+fn refused(judge: &Arc<Crowd<FakeGitHub>>, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
+    let asking = Asking {
+        name: "dry-developer".parse().expect("a name"),
+        member: "local_developer".parse().expect("a member"),
+        session: "local_developer".parse().expect("a session"),
+    };
+    let ask = CrowdAsk {
+        repo: REPO.parse().expect("a repository"),
+        own: own.map(pull),
+        files: files.iter().map(|&file| file.to_owned()).collect(),
+        text: text.to_owned(),
+    };
+    Answer::<CrowdRoute>::answer(judge, &asking, ask).expect("an answer")
+}
+
+/// The number of the request that `judge` has a change of `files` join.
+pub(crate) fn nearest(judge: &Arc<Crowd<FakeGitHub>>, files: &[&str]) -> Option<u64> {
+    let why = refused(judge, None, files, "")?;
+    let (_, link) = why.split_once("nearest is ")?;
+    let link = link.split(' ').next()?;
+    Some(pull(link).number)
 }
 
 /// The staffed task, whose developer wrote PR 9 and whose team lead wrote every other request, and the judge and the duty
@@ -76,48 +117,19 @@ impl Crowding {
         }
         github.open_in.insert(REPO.to_owned(), requests);
         github.hidden.insert(HIDDEN.parse().expect("a repository"));
-        let build = desk.tasks.root().join("build");
-        fs::create_dir_all(&build).expect("the settings' folder");
-        let row = |repo: &str| {
-            format!(
-                "[[main]]\nrepo = \"{repo}\"\nbranch = \"main\"\nworkflows = {{}}\nrepair = \"30m\"\nmost_ready = 2\n"
-            )
-        };
-        fs::write(build.join("runs.toml"), row(HIDDEN) + &row(REPO)).expect("the rows");
         let github = Arc::new(github);
-        let crowd = Crowd {
-            build: Build::at(build),
-            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
-            pulls: Arc::new(OpenPulls::of(github.clone())),
-            board: CallBoard::default(),
-            clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
-        };
-        let duty = Crowded(Arc::new(crowd));
+        let duty = Crowded(judge(&desk, github.clone(), CallBoard::default()));
         Crowding { desk, duty, github }
     }
 
     /// Why a change of `files` with `text`, whose draft is `own`, gets no request of its own.
     fn refused(&self, own: Option<&str>, files: &[&str], text: &str) -> Option<String> {
-        let asking = Asking {
-            name: "dry-developer".parse().expect("a name"),
-            member: "local_developer".parse().expect("a member"),
-            session: "local_developer".parse().expect("a session"),
-        };
-        let ask = CrowdAsk {
-            repo: REPO.parse().expect("a repository"),
-            own: own.map(pull),
-            files: files.iter().map(|&file| file.to_owned()).collect(),
-            text: text.to_owned(),
-        };
-        Answer::<CrowdRoute>::answer(&self.duty.0, &asking, ask).expect("an answer")
+        refused(&self.duty.0, own, files, text)
     }
 
     /// The number of the request a change of `files` is to join.
     fn nearest(&self, files: &[&str]) -> Option<u64> {
-        let why = self.refused(None, files, "")?;
-        let (_, link) = why.split_once("nearest is ")?;
-        let link = link.split(' ').next()?;
-        Some(pull(link).number)
+        nearest(&self.duty.0, files)
     }
 
     /// Whom this turn told what.
