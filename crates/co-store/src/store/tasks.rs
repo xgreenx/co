@@ -224,14 +224,14 @@ impl ReadStore {
         }
         let mut files = self.log(task_id)?;
         let last = files.pop().ok_or_else(|| self.no_task(task_id))?;
-        let mut closed = Closed::default();
-        // Until a cut has ended, one file holds the lines of two.
-        let parts = self.parts(task_id)?;
-        if last.path == path && parts.len() == files.len() {
-            closed.parts = parts;
-        }
+        // In the middle of a cut these are not all the parts, so the next look reads the whole log again.
+        let names = files.iter().filter_map(|file| file.path.rsplit('/').next());
+        let parts = names.map(str::to_owned).collect();
         let mut events = self.events_of(files)?;
-        closed.events = events.len();
+        let closed = Closed {
+            parts,
+            events: events.len(),
+        };
         events.extend(own(last.data)?);
         Ok((self.fold(task_id, events)?, closed))
     }

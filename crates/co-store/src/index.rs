@@ -22,7 +22,7 @@ pub struct Shared {
 /// The closed parts of a task's log, which never change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Closed {
-    /// Their names, oldest first; none where the log has none, or a cut of it has not ended.
+    /// Their names, oldest first, but for one that a cut under way has written.
     pub(crate) parts: Vec<String>,
     /// How many of the task's events they hold: its first ones.
     pub(crate) events: usize,
