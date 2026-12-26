@@ -29,8 +29,8 @@ use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, LinkState, Look, MergeState, Merged, Note,
-    Opened, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, Opened,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::record::HeadRecord;
@@ -281,14 +281,6 @@ impl GitHub for Gh {
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
-        Ok(self
-            .links(prs)?
-            .into_iter()
-            .map(|(pr, link)| (pr, link.state))
-            .collect())
-    }
-
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
         self.api.each::<StateRaw, _>(prs)
     }
 
