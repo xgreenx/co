@@ -65,6 +65,7 @@ fn a_labelled_container_and_any_other_command_stay() {
         "npm run build && docker ps",
         "git commit -m 'docker run redis'",
         "docker run 'redis",
+        "docker run x <<EOF",
         "docker run x <<EOF\ny",
     ] {
         assert_eq!(ran(line), line);
