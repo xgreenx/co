@@ -196,7 +196,7 @@ fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
         let rest = format!(r#""url":"{}","row":"{first}","beside":[{beside}]"#, url(n));
         line("10:01", "pr-row", "ada", &rest)
     };
-    let mut lines = vec![
+    let lines = [
         link("ada", 1),
         rows(1, "Door", ""),
         link("ada", 2),
@@ -204,10 +204,12 @@ fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
         rows(1, "Oven", r#""Door""#),
         link("ada", 3),
         rows(3, "Oven", ""),
+        link("eve", 2),
+        rows(3, "Sign", ""),
+        rows(2, "Sign", r#""Oven""#),
     ];
-    for more in [link("eve", 2), rows(3, "Sign", ""), rows(2, "Sign", r#""Oven""#)] {
-        lines.push(more);
-        let task = task(lines.clone())?;
+    for read in 1..=lines.len() {
+        let task = task(lines[..read].to_vec())?;
         for row in ["Oven", "Door", "Sign", "Till"] {
             let named = task
                 .pr_rows
