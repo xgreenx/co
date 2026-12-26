@@ -186,7 +186,8 @@ impl Compare {
             .filter(|file| !before.contains(file.filename.as_str()))
         {
             let files = match file.status.as_str() {
-                "modified" | "removed" | "changed" => &mut step.changed,
+                "modified" | "removed" => &mut step.changed,
+                status if status.starts_with("changed") => &mut step.changed,
                 _ => &mut step.new,
             };
             files.insert(file.filename.clone());

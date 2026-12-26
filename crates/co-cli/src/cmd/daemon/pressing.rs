@@ -342,7 +342,7 @@ impl Daemon {
             settings: self.settings.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
-            known: self.known.clone(),
+            known: self.known.clone().for_merges(),
             second_look: self.carry.second_look().clone(),
             room: Arc::clone(room),
             staff,
