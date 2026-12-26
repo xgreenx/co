@@ -423,7 +423,9 @@ fn a_store_whose_pushes_fail_stays_where_it_is() {
 
     let seen = "refs/remotes/origin/tasks";
     office.root().git_run(&["update-ref", seen, HEADS]);
-    store.own_repository().expect("the move once all is published");
+    store
+        .own_repository()
+        .expect("the move once all is published");
 }
 
 /// Break: move a store that is a plain folder, or one that this checkout may not write.
