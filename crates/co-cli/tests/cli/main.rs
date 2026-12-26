@@ -23,6 +23,7 @@ mod cut;
 mod daemon;
 mod deciding;
 mod desk;
+mod docker;
 mod done;
 mod duties;
 mod git;

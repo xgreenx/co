@@ -3,10 +3,7 @@
 
 use std::path::Path;
 
-use co_core::Refusal;
 use co_docker::Labels;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
 
 use crate::cmd::hook::simple::Simple;
 
@@ -105,27 +102,5 @@ impl Simple {
         };
         let says = words.any(|(word, _)| word.contains(&labels.test_of) || word.contains(&labels.keep));
         (!says).then_some(end)
-    }
-}
-
-/// A member, by the name its takes hold.
-pub(crate) struct Taker<'m>(pub(crate) &'m str);
-
-impl Taker<'_> {
-    /// The open task of the row it took last and has not ended; none where it has none.
-    pub(crate) fn task(&self, store: &ReadStore) -> Result<Option<String>, Refusal> {
-        let unread = |error: &dyn std::error::Error| Refusal::new(format!("whose test a container is: {error}"));
-        let tasks = store.tasks().map_err(|error| unread(&error))?;
-        let mut last = None;
-        for task in tasks.iter().filter(|task| task.open()) {
-            if !task.row_takes.values().any(|take| take.name == self.0) {
-                continue;
-            }
-            let rows = store.plan(&task.id).map_err(|error| unread(&error))?.unfinished();
-            let taken = rows.iter().filter_map(|row| row.taken_in(&task.row_takes));
-            let at = taken.filter(|take| take.name == self.0).map(|take| take.at).max();
-            last = last.max(at.map(|at| (at, task.id.clone())));
-        }
-        Ok(last.map(|(_, task)| task))
     }
 }

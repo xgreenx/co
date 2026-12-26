@@ -336,7 +336,11 @@ impl Env {
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git", "cargo", "forge"].iter().any(|t| d.join(t).is_shim()))
+            .filter(|d| {
+                !["gh", "git", "cargo", "forge", "docker"]
+                    .iter()
+                    .any(|t| d.join(t).is_shim())
+            })
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system

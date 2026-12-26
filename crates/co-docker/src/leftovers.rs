@@ -19,6 +19,8 @@ pub struct Labels {
     pub test_of: String,
     /// The one of a container that stays, with why.
     pub keep: String,
+    /// The one that names the member that started it; none where the file names none.
+    pub member: Option<String>,
 }
 
 /// A container's whole id.
