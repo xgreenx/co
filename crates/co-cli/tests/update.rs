@@ -2158,6 +2158,55 @@ fn a_job_that_read_a_file_twice_restarts_when_either_text_is_gone() {
     assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
 }
 
+/// The daemon checks a commit's settings in a folder that it lays for that and takes away again. Break: note what a job
+/// reads outside its checkout.
+#[test]
+fn settings_read_in_a_folder_that_went_away_restart_nothing() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let laid = TempDir::new().expect("a folder");
+    let limits = laid.path().join("build").join("limits.toml");
+    let mut noted = Noted::new(checkout.bin.join(Job::Daemon.notes()));
+    noted
+        .note(
+            Source::Disk,
+            &checkout.root.join("build").join("none.toml"),
+            Found::Missing,
+        )
+        .expect("the daemon's notes");
+    noted
+        .note(Source::Disk, &limits, Found::text("one"))
+        .expect("the daemon's notes");
+    drop(laid);
+
+    checkout.update(&[("LOADED", "1")]);
+
+    assert_eq!(checkout.kicks(), Vec::<String>::new());
+}
+
+/// A build names its checkout by its own folder and `..`. Breaks: compare the two paths as they are written; or note what
+/// another folder's build reads.
+#[test]
+fn a_job_notes_what_its_own_build_reads_and_no_other() {
+    let (checkout, other) = (TempDir::new().expect("a folder"), TempDir::new().expect("a folder"));
+    let [build, laid] = [&checkout, &other].map(|folder| {
+        let build = folder.path().join("build");
+        fs::create_dir(&build).expect("build");
+        fs::write(build.join("limits.toml"), "one = 1\n").expect("a setting");
+        Build::at(build)
+    });
+    fs::create_dir(checkout.path().join("bin")).expect("bin");
+
+    Job::Page.begin(&build);
+    for build in [&build, &laid] {
+        build.text("limits.toml").expect("the setting");
+    }
+
+    let noted = Noted::of(&checkout.path().join("bin").join(Job::Page.notes())).expect("the notes");
+    let read: Vec<&PathBuf> = noted.disk.keys().collect();
+    assert_eq!(read, [&checkout.path().join("build").join("limits.toml")]);
+}
+
 /// Break: ask the index for the settings, and the services restart for a change nobody committed.
 #[test]
 fn staged_settings_restart_nothing_until_they_are_committed() {
