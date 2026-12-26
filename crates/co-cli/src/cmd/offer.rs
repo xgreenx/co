@@ -16,7 +16,7 @@ use co_review::plan::Freed;
 use co_review::untaken::Untaken;
 use co_store::Row;
 use co_store::called::{self, called};
-use co_store::roster::{Member, Roster};
+use co_store::roster::Member;
 use co_store::store::Store;
 use co_watch::duty::Tell;
 use co_watch::resolved::{Offer, Offering, Vacancy};
