@@ -79,12 +79,6 @@ impl Way<'_> {
             }
             return self.to(to, &stands, args, out);
         }
-        if args.by_itself
-            && let Some(opened) = self.number(&stands)?
-        {
-            out.print(format_args!("{} gives {} a number\n", opened.pr, stands.named))?;
-            return Ok(End::Numbered(opened));
-        }
         let mut known = self.known().at(Stage::Checks)?;
         let mut done = args.done.as_deref();
         self.goes_past_left(&stands, &mut known, &mut done).at(Stage::Answer)?;
@@ -308,17 +302,11 @@ impl Way<'_> {
         }
     }
 
-    /// Where git finds the repository of `of`, as the main checkout has it.
-    pub(crate) fn source(&self, of: &Commit) -> Result<String, Refusal> {
-        let address = self.main().git(&["ls-remote", "--get-url", &of.url()])?;
-        Ok(address.trim().to_owned())
-    }
-
     /// The repository on this machine that holds the main branch of the one `of` is of, fetched now.
     pub(crate) fn history(&self, of: &Commit) -> Result<PathBuf, Refusal> {
         let history = self.folder().join(HISTORY);
         let main = self.main();
-        let address = self.source(of)?;
+        let address = main.git(&["ls-remote", "--get-url", &of.url()])?;
         if !history.exists() {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
@@ -326,7 +314,7 @@ impl Way<'_> {
             main: &history,
             env: self.update.env,
         };
-        there.git(&["fetch", "--quiet", &address, "+refs/heads/main:refs/heads/main"])?;
+        there.git(&["fetch", "--quiet", address.trim(), "+refs/heads/main:refs/heads/main"])?;
         Ok(history)
     }
 
@@ -387,11 +375,11 @@ impl Known {
 }
 
 /// The versions that the tags of co's repository name, by their commits.
-pub(crate) struct Tags(BTreeMap<Sha, Vec<Version>>);
+struct Tags(BTreeMap<Sha, Vec<Version>>);
 
 impl Tags {
     /// Those that `git ls-remote --tags` told.
-    pub(crate) fn of(told: &str) -> Tags {
+    fn of(told: &str) -> Tags {
         let mut commits = BTreeMap::new();
         for line in told.lines() {
             let Some((rev, name)) = line.split_once("\trefs/tags/") else {
@@ -408,12 +396,6 @@ impl Tags {
             tags.entry(rev).or_default().push(version);
         }
         Tags(tags)
-    }
-
-    /// The commit of `version`; none where no tag names it.
-    pub(crate) fn commit(&self, version: &Version) -> Option<&Sha> {
-        let mut tags = self.0.iter();
-        tags.find_map(|(commit, versions)| versions.contains(version).then_some(commit))
     }
 
     /// The version of `commit`, by its number where it has one: a number sorts before the name of a state of main.

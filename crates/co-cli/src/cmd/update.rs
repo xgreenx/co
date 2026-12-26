@@ -52,7 +52,6 @@ mod made;
 mod main_git;
 mod next;
 mod noted;
-pub(crate) mod number;
 pub(crate) mod pin;
 pub mod proofs;
 mod stopped;
@@ -414,12 +413,8 @@ impl Update<'_> {
         let mut fresh = !binary.exists();
         while !binary.exists() {
             if let Some(pin) = &sources.pin {
-                let macos = pin
-                    .prove(self.github)
+                pin.prove(self.github)
                     .map_err(|e| Stop::new(Some(&tree), Step::Unproven, format!("{e}; {CURRENT} still serves")))?;
-                if let Some(said) = macos {
-                    writeln!(err, "co update: {said}").ok();
-                }
             }
             let staged = bin.join(tree.staged());
             self.make(&sources, &staged, out, err)?;

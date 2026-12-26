@@ -15,14 +15,9 @@ use super::gate::{Gate, NO_MACHINE, Tested};
 /// The branch the commit is on.
 pub(crate) const MAIN: &str = "main";
 /// The checks that prove a commit.
-const LINUX: Checks = Checks {
+const CHECKS: Checks = Checks {
     path: ".github/workflows/ci.yml",
     gate: Gate("ci"),
-};
-/// The checks on macOS, which prove nothing: [`Commit::on_macos`] tells what they say.
-const MACOS: Checks = Checks {
-    path: ".github/workflows/macos.yml",
-    gate: Gate("macos"),
 };
 
 /// Why a commit is not proven.
@@ -43,7 +38,7 @@ pub enum CommitError {
     #[error("{0} is red on main: the job \"{1}\" failed")]
     Red(Commit, String),
     /// Its checks have not passed.
-    #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = LINUX.path)]
+    #[error("{0} has no run of {checks} on main that ended in success, the newest: {1}", checks = CHECKS.path)]
     Unchecked(Commit, String),
 }
 
@@ -83,9 +78,8 @@ impl Commit {
         format!("https://github.com/{}", self.repo)
     }
 
-    /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
-    /// Answers every run of its.
-    pub fn prove(&self, github: &(impl GitHub + ?Sized)) -> Result<Vec<ActionsRun>, CommitError> {
+    /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
+    pub fn prove(&self, github: &(impl GitHub + ?Sized)) -> Result<(), CommitError> {
         let unread = |error| CommitError::Unread {
             commit: self.clone(),
             error: Box::new(error),
@@ -94,35 +88,20 @@ impl Commit {
             return Err(CommitError::OffMain(self.clone()));
         }
         let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
-        match self.outcome(&LINUX, &runs, github).map_err(unread)? {
-            Outcome::Passed => Ok(runs),
+        match self.outcome(&runs, github).map_err(unread)? {
+            Outcome::Passed => Ok(()),
             Outcome::Red(job) => Err(CommitError::Red(self.clone(), job)),
             Outcome::Open(newest) => Err(CommitError::Unchecked(self.clone(), newest)),
         }
     }
 
-    /// What its checks on macOS say among `runs`, the runs that [`Commit::prove`] answered; none where they passed.
-    pub fn on_macos(&self, runs: &[ActionsRun], github: &(impl GitHub + ?Sized)) -> Option<String> {
-        match self.outcome(&MACOS, runs, github) {
-            Ok(Outcome::Passed) => None,
-            Ok(Outcome::Red(job)) => Some(format!("{self} is red on macOS: the job \"{job}\" failed")),
-            Ok(Outcome::Open(newest)) => Some(format!("{self} has not passed on macOS, the newest run: {newest}")),
-            Err(e) => Some(format!("GitHub did not say whether {self} passed on macOS: {e}")),
-        }
-    }
-
-    /// What `checks` say of this commit's files, from the newest of their `runs` on main back: the first that passed or
+    /// What [`CHECKS`] say of this commit's files, from the newest of their `runs` on main back: the first that passed or
     /// has a red job tells.
-    fn outcome(
-        &self,
-        checks: &Checks,
-        runs: &[ActionsRun],
-        github: &(impl GitHub + ?Sized),
-    ) -> Result<Outcome, GitHubError> {
+    fn outcome(&self, runs: &[ActionsRun], github: &(impl GitHub + ?Sized)) -> Result<Outcome, GitHubError> {
         let mut newest = None;
-        for run in checks.among(runs, self) {
+        for run in CHECKS.among(runs, self) {
             let attempts = github.job_attempts(&self.repo, run.id)?;
-            let stands = match checks.gate.tested(run.attempt, &attempts) {
+            let stands = match CHECKS.gate.tested(run.attempt, &attempts) {
                 Tested::Red(job) => return Ok(Outcome::Red(job)),
                 Tested::Passed => return Ok(Outcome::Passed),
                 Tested::NoMachine if run.completed() => NO_MACHINE.to_owned(),
