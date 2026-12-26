@@ -6,6 +6,7 @@
 
 use std::{
     collections::{
+        BTreeSet,
         HashMap,
         HashSet,
     },
@@ -20,6 +21,7 @@ use co_core::{
     checked_text,
 };
 use co_ledger::LogError;
+use co_lints::LintName;
 use co_store::{
     log::TaskRow,
     store::Write,
@@ -50,6 +52,7 @@ use crate::{
 
 mod asking;
 mod given;
+mod linted;
 mod traces;
 mod uses;
 mod ways;
@@ -68,6 +71,11 @@ pub use given::{
     GivenGrounds,
     GivenTrace,
     Own,
+};
+pub use linted::{
+    CountsLints,
+    LintCount,
+    LintCounts,
 };
 use traces::{
     TraceAnswered,
@@ -112,6 +120,11 @@ impl SetName {
     /// The set asked once for each trace of the change.
     pub(crate) fn traces() -> SetName {
         SetName("traces".to_owned())
+    }
+
+    /// The set asked once for each place that a lint finds: its questions have the lints' names.
+    pub(crate) fn lints() -> SetName {
+        SetName("lints".to_owned())
     }
 
     /// The name that the settings keep for the question which ends every review.
@@ -238,6 +251,9 @@ struct AskedHere {
     /// What following the change up its callers came to; none where nobody could.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     followed: Option<Followed>,
+    /// The lints that looked at the change: every place that one of them finds is among the points.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    lints: BTreeSet<LintName>,
 }
 
 /// One place of a change and the questions it is asked.
@@ -291,11 +307,19 @@ pub struct AskedLine {
     pub of: CallKind,
     /// Its number.
     pub line: usize,
+    /// What a lint says of it; none for a call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub says: Option<String>,
 }
 
 impl From<OutsideCall> for AskedPlace {
     fn from(OutsideCall { id, kind, line }: OutsideCall) -> AskedPlace {
-        AskedPlace::Line(AskedLine { id, of: kind, line })
+        AskedPlace::Line(AskedLine {
+            id,
+            of: kind,
+            line,
+            says: None,
+        })
     }
 }
 
@@ -329,9 +353,10 @@ impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             AskedPlace::Way(way) => way.fmt(f),
-            AskedPlace::Line(AskedLine { id, of, line }) => {
-                write!(f, "{}:{line} `{}` ({of})", id.file, id.text)
-            }
+            AskedPlace::Line(AskedLine { id, of, line, says }) => match says {
+                Some(says) => write!(f, "{}:{line} {says}", id.file),
+                None => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
+            },
             AskedPlace::Change {
                 scopes,
                 touched,
@@ -386,6 +411,13 @@ struct Question {
     set: SetName,
     place: PlaceId,
     question: QuestionName,
+}
+
+impl Question {
+    /// Whether a reviewer judges its answer.
+    fn is_judged(&self) -> bool {
+        [SetName::calls(), SetName::lints()].contains(&self.set)
+    }
 }
 
 /// An answer to one question.
@@ -630,11 +662,11 @@ impl AnswerLog {
                 point.questions.iter().map(stands).collect(),
             )
         });
-        // The ways have a number of their own.
+        // The ways have a number of their own, and what the lints find is mended rather than answered.
         let limited = asked
             .points
             .iter()
-            .filter(|point| point.set != SetName::ways());
+            .filter(|point| ![SetName::ways(), SetName::lints()].contains(&point.set));
         let names: IndexSet<&QuestionName> =
             limited.flat_map(|point| &point.questions).collect();
         let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
@@ -729,7 +761,7 @@ impl AskedHead {
 
     /// Whether `question` is past the limit.
     fn is_later(&self, question: &Question) -> bool {
-        self.later.contains(&question.question)
+        question.set != SetName::lints() && self.later.contains(&question.question)
     }
 
     /// The open questions about calls that are past the limit: no approve waits for them.
@@ -741,13 +773,12 @@ impl AskedHead {
         open.into_iter().map(|question| question.question).collect()
     }
 
-    /// What an approve waits for, of the questions about calls within the limit: the author's answers first, then the
+    /// What waits, of the questions within the limit that `counts` takes: the author's answers first, then the
     /// reviewer's judgements; none where each is judged.
-    fn waits(&self) -> Option<Waiting> {
-        let calls = SetName::calls();
+    fn waits(&self, counts: impl Fn(&Question) -> bool) -> Option<Waiting> {
         let within = |stands: fn(&Standing) -> bool| {
             let mut open = self.questions(stands);
-            open.retain(|question| question.set == calls && !self.is_later(question));
+            open.retain(|question| counts(question) && !self.is_later(question));
             open
         };
         let unanswered = within(|standing| *standing == Standing::Open);

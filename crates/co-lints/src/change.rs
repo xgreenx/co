@@ -6,9 +6,13 @@ use crate::{
         Find,
         Found,
         LintName,
+        Linted,
     },
     free::Free,
-    lints::FREE_FUNCTION,
+    lints::{
+        FREE_FUNCTION,
+        Lint,
+    },
     standing::MEND,
 };
 use std::fmt;
@@ -87,18 +91,25 @@ impl Added {
         added
     }
 
-    /// Every find of the change, the free functions it adds first.
-    pub fn finds(&self) -> Vec<Found> {
-        let free = self.new.iter().map(|(file, free)| Found {
+    /// What the lints say of the change, the free functions it adds first.
+    pub fn linted(self) -> Linted {
+        let free = self.new.into_iter().map(|(file, free)| Found {
             lint: LintName::fixed(FREE_FUNCTION),
-            file: file.clone(),
+            file,
             find: Find {
                 line: free.line,
                 key: format!("fn {}", free.name),
                 says: format!("{free}: {MEND}"),
             },
         });
-        free.chain(self.found.iter().cloned()).collect()
+        let unread = self.unread.into_iter();
+        Linted {
+            read: Lint::by_text().collect(),
+            finds: free.chain(self.found).collect(),
+            unread: unread
+                .map(|(path, why)| format!("{path} does not read, {why}"))
+                .collect(),
+        }
     }
 }
 

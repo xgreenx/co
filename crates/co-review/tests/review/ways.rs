@@ -198,7 +198,7 @@ impl Case {
             callers: index,
         };
         let co = self.desk.co("developer");
-        Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
+        Ok(co.ask_author(&self.github, at, None, given.as_ref(), false)?)
     }
 }
 

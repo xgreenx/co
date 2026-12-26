@@ -30,6 +30,7 @@ mod learned;
 mod leave;
 mod left;
 mod link;
+mod linted;
 mod merge;
 mod merges;
 mod new;

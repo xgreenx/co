@@ -35,6 +35,7 @@ use co_github::{
     Lent,
     Source,
 };
+use co_lints::Linted;
 use co_messages::{
     envelope::{
         Kind,
@@ -94,10 +95,14 @@ use co_store::{
         Carries,
         CarryError,
         Task,
+        Tasks as _,
         Who,
     },
 };
-use co_watch::calls::ReadingRoute;
+use co_watch::{
+    calls::ReadingRoute,
+    lints::LintAsk,
+};
 
 use super::{
     Asked,
@@ -418,6 +423,33 @@ impl VerdictArgs {
         )))
     }
 
+    /// What the lints say of the change at the live head, for an approve of a member's request; none where nobody is asked
+    /// about it, or nobody tells: the log says why.
+    fn linted(
+        &self,
+        place: &crate::Company<'_>,
+        task: &Task,
+        (pr, live): (&PullRequestRef, Option<&Live>),
+        approves: bool,
+    ) -> Option<Linted> {
+        if !approves || !task.prs.contains_key(pr) || task.outside.contains_key(pr) {
+            return None;
+        }
+        let head = self.sha.clone()?;
+        let base = live?.at(&head)?.base_sha.clone()?;
+        let linted = place.lint_rules().and_then(|rules| match rules.ask() {
+            true => {
+                let repo = pr.repo.clone();
+                place.linted_at(&LintAsk { repo, base, head }).map(Some)
+            }
+            false => Ok(None),
+        });
+        linted.unwrap_or_else(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the lints did not look at the change");
+            None
+        })
+    }
+
     /// Since when this session has the review of `pr`. A daemon that does not tell holds no verdict up.
     fn taken(&self, place: &crate::Company<'_>, pr: &PullRequestRef) -> Option<At> {
         if self.on_behalf.is_some() {
@@ -571,7 +603,16 @@ impl VerdictArgs {
             clone: clone.map(Checkout::path),
             taken: pr.and_then(|pr| self.taken(place, pr)),
         };
-        let weighed = co.weigh(github, &judgment)?;
+        let approves = typed.as_ref().map(Findings::decision).or(self.decision)
+            == Some(Decision::Approve);
+        let linted = match pr {
+            Some(pr) => {
+                let task = store.load(self.id.as_str())?;
+                self.linted(place, &task, (pr, live.as_ref()), approves)
+            }
+            None => None,
+        };
+        let weighed = co.weigh(github, &judgment, linted.as_ref())?;
         if let Some(Ring { member, text }) = weighed.rings {
             let rung = Post { place, out }.tell(&member, text, Kind::Prompt);
             Post::landed(rung, format!("telling {member}"));

@@ -102,6 +102,7 @@ impl AskedWay {
                 },
                 of: kind,
                 line: way.entry.at.line.try_into().unwrap_or(usize::MAX),
+                says: None,
             },
             through: through.cloned().collect(),
             unsure: unsure.map(|step| step.at.to_string()),
@@ -116,7 +117,7 @@ impl AskedWay {
 
 impl fmt::Display for AskedWay {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let AskedLine { id, of, line } = &self.entry;
+        let AskedLine { id, of, line, .. } = &self.entry;
         let (first, last) = self.through.split_at(self.through.len().min(NAMED) / 2);
         let last_named = &last[last.len().saturating_sub(NAMED / 2)..];
         let mut names: Vec<String> =

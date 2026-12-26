@@ -34,12 +34,15 @@ pub use find::{
     Find,
     Found,
     LintName,
+    Linted,
 };
 pub use free::{
     Free,
     NotRust,
 };
 pub use lints::{
+    Finds,
+    Lint,
     LintMode,
     LintRules,
     LintsError,

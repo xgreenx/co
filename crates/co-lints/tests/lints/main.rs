@@ -2,6 +2,7 @@
 
 mod apart;
 mod change;
+mod rules;
 mod standing;
 
 use co_lints::{

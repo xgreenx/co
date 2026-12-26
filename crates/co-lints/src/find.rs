@@ -1,11 +1,20 @@
 //! What a lint finds in a change.
 
-use std::fmt;
+use std::{
+    borrow::Borrow,
+    collections::BTreeSet,
+    fmt,
+};
 
 use co_core::checked_text;
 use serde::{
     Deserialize,
     Serialize,
+};
+
+use crate::lints::{
+    LintMode,
+    LintRules,
 };
 
 /// A lint's name: `free-function`.
@@ -30,6 +39,12 @@ impl LintName {
 
     /// Its text.
     pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Borrow<str> for LintName {
+    fn borrow(&self) -> &str {
         &self.0
     }
 }
@@ -65,5 +80,34 @@ impl fmt::Display for Found {
             find: Find { line, says, .. },
         } = self;
         write!(f, "{file}:{line}: {says}")
+    }
+}
+
+/// What the lints say of a change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Linted {
+    /// The lints that looked at it. What another one found before stands as it did.
+    pub read: BTreeSet<LintName>,
+    /// What they found.
+    pub finds: Vec<Found>,
+    /// What did not read, a line each with why; nothing is said of that.
+    pub unread: Vec<String>,
+}
+
+impl Linted {
+    /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
+    pub fn refused(&self, rules: &LintRules) -> Option<String> {
+        let refused = self
+            .finds
+            .iter()
+            .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
+        let lines: String = refused.map(|found| format!("- {found}\n")).collect();
+        (!lines.is_empty()).then_some(lines)
+    }
+
+    /// What did not read, a line each; none where all did.
+    pub fn unread(&self) -> Option<String> {
+        let lines: String = self.unread.iter().map(|one| format!("- {one}\n")).collect();
+        (!lines.is_empty()).then_some(lines)
     }
 }

@@ -44,6 +44,7 @@ use co_github::{
     PR_FILES,
     RollupState,
 };
+use co_lints::Linted;
 use co_review::{
     answers::{
         AskedAt,
@@ -199,19 +200,19 @@ const UNBOUND: &[&str] = &[
 /// An entry of the list, as each side writes it.
 #[derive(Clone, Copy, Serialize)]
 pub(crate) struct Entry {
-    set: &'static str,
-    place: Place,
-    question: &'static str,
+    pub(crate) set: &'static str,
+    pub(crate) place: Place,
+    pub(crate) question: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    shown: Option<&'static str>,
+    pub(crate) shown: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cannot: Option<&'static str>,
+    pub(crate) cannot: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    held: Option<bool>,
+    pub(crate) held: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    finding: Option<usize>,
+    pub(crate) finding: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    mended: Option<&'static str>,
+    pub(crate) mended: Option<&'static str>,
 }
 
 /// The calls an entry speaks of, by their numbers.
@@ -236,7 +237,7 @@ struct Review<'e> {
     answers: &'e [Entry],
 }
 
-const SILENT: Entry = Entry {
+pub(crate) const SILENT: Entry = Entry {
     set: "calls",
     place: Place::One(1),
     question: "silent",
@@ -314,11 +315,13 @@ pub(crate) struct Case {
     pub(crate) github: FakeGitHub,
     nine: Subject,
     pub(crate) head: Sha,
+    /// What the lints say of the head.
+    pub(crate) linted: Option<Linted>,
     suite: Suite,
 }
 
 impl Case {
-    fn open(mode: &str) -> Outcome<Case> {
+    pub(crate) fn open(mode: &str) -> Outcome<Case> {
         let suite = Suite::open()?;
         let settings = SETTINGS.replace("MODE", mode);
         let at = suite.root().join("build");
@@ -328,6 +331,7 @@ impl Case {
             github: FakeGitHub::new(),
             nine: subject(URL),
             head: commit_id(HEAD),
+            linted: None,
             suite,
         };
         case.push(HEAD, ONE);
@@ -496,7 +500,7 @@ impl Case {
     }
 
     /// What `co pr link` prints for `key`, once `answers` are recorded.
-    fn link(&self, key: &str, answers: Option<&[Entry]>) -> Outcome<String> {
+    pub(crate) fn link(&self, key: &str, answers: Option<&[Entry]>) -> Outcome<String> {
         self.linked(key, answers, false)
     }
 
@@ -517,10 +521,13 @@ impl Case {
             sha: &self.head,
             callers: &NoCallers,
         };
-        Ok(self
-            .desk
-            .co(key)
-            .ask_author(&self.github, at, given.as_ref(), all)?)
+        Ok(self.desk.co(key).ask_author(
+            &self.github,
+            at,
+            self.linted.as_ref(),
+            given.as_ref(),
+            all,
+        )?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
@@ -565,7 +572,10 @@ impl Case {
             clone: None,
             taken: None,
         };
-        let weighed = self.desk.co(key).weigh(&self.github, &judgment)?;
+        let weighed =
+            self.desk
+                .co(key)
+                .weigh(&self.github, &judgment, self.linted.as_ref())?;
         if weighed.refused.is_none() && !weighed.judged.is_empty() {
             self.desk.co(key).verdict(&Judgment {
                 judged: &weighed.judged,
@@ -576,7 +586,7 @@ impl Case {
     }
 
     /// Why the peer's approve with `answers` is refused; empty where it goes through.
-    fn refused(&self, answers: &[Entry]) -> Outcome<String> {
+    pub(crate) fn refused(&self, answers: &[Entry]) -> Outcome<String> {
         let weighed = self.weigh("peer", &[], answers)?;
         Ok(weighed
             .refused
@@ -586,7 +596,7 @@ impl Case {
 }
 
 /// The lines of `text` that number a place.
-fn places(text: &str) -> Vec<&str> {
+pub(crate) fn places(text: &str) -> Vec<&str> {
     let numbered = |line: &&str| {
         line.split_once(". ")
             .is_some_and(|(n, _)| n.parse::<usize>().is_ok())
@@ -661,7 +671,7 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
         Ok(case
             .desk
             .co(key)
-            .stays_draft(&case.github, pr)?
+            .stays_draft(&case.github, pr, case.linted.as_ref())?
             .unwrap_or_default())
     };
     let first = "1. src/net.rs:2 `http.get(first);` (site-read): silent, refusing";
@@ -683,10 +693,11 @@ fn a_pull_request_stays_a_draft_until_its_author_answered() -> Outcome {
 
     let mut other = case.github.prs.get(URL).ok_or("the request")?.clone();
     other.reference = format!("https://github.com/{REPO}/pull/71").parse()?;
-    let why = case
-        .desk
-        .co("developer")
-        .stays_draft(&case.github, &other)?;
+    let why = case.desk.co("developer").stays_draft(
+        &case.github,
+        &other,
+        case.linted.as_ref(),
+    )?;
     let why = why.ok_or("a request of no task is held back")?;
     assert!(why.starts_with("no open task links https://"), "{why}");
 
@@ -1109,7 +1120,11 @@ fn a_pull_request_stays_a_draft_until_each_row_s_builder_said_how_to_see_it_live
         case.desk.write_as("local_developer", named)
     };
     let pr = case.github.prs.get(URL).ok_or("the request")?;
-    let stays = || case.desk.co("developer").stays_draft(&case.github, pr);
+    let stays = || {
+        case.desk
+            .co("developer")
+            .stays_draft(&case.github, pr, case.linted.as_ref())
+    };
     let say = |key: &str, rows: &[&str], how: &str| -> Outcome {
         let words = LookWords {
             how: how.parse()?,
@@ -1183,7 +1198,9 @@ fn a_change_from_outside_the_staff_waits_for_no_answer() -> Outcome {
     assert_eq!(case.link("developer", None)?, "");
     let pr = case.github.prs.get(URL).ok_or("the request")?;
     assert_eq!(
-        case.desk.co("developer").stays_draft(&case.github, pr)?,
+        case.desk
+            .co("developer")
+            .stays_draft(&case.github, pr, case.linted.as_ref())?,
         None
     );
     let answered = case
