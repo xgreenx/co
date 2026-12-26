@@ -49,11 +49,11 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let last: IndexMap<&str, &Verdict> = self
-            .tally(&pr.into(), sha, None)?
+        let tally = self.tally(&pr.into(), sha, None)?;
+        let last: IndexMap<&str, &Verdict> = tally
             .whole
-            .into_iter()
-            .map(|((_, role), verdict)| (role, verdict))
+            .iter()
+            .map(|((_, role), verdict)| (*role, *verdict))
             .collect();
         let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
         let checks =

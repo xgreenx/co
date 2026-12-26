@@ -9,7 +9,7 @@ use co_page::mail::MailRoute;
 use co_page::members::{Crew, MembersRoute};
 use co_page::merges::MergesRoute;
 use co_page::runs::RunsRoute;
-use co_page::stream::{Changes, OpenWork, Stream, Streams};
+use co_page::stream::{Changes, OpenWork, Stream, Streams, Topic};
 use co_page::table::TableRoute;
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
@@ -38,7 +38,16 @@ pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStand
     );
     let first = Stream {
         known: None,
-        topics: None,
+        topics: [
+            Topic::Table,
+            Topic::Staff,
+            Topic::Runs,
+            Topic::Merges,
+            Topic::Mail,
+            Topic::Waits,
+            Topic::Disk,
+        ]
+        .into(),
         poll: Duration::ZERO,
     };
     Ok(route.serve(first)?)

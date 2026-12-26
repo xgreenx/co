@@ -106,6 +106,11 @@ const GH_AND_GIT: Grows = grows(
     0,
     "gh, for each call, and git, which tells what the clone holds",
 );
+const VERDICTS: Grows = grows(
+    What::Tallies,
+    0,
+    "the verdicts on the request named, or on those of the task named",
+);
 const NAME_AND_ADDRESS: Grows = grows(
     What::Programs,
     0,
@@ -214,7 +219,7 @@ pub(super) const TYPED: &[Typed] = &[
         .then(&[NAMED]),
     typed("manager", "staff hire --name dev-7 local_dev-7 developer").may(&[LOGS, STAMPS]),
     typed("manager", "staff fire dev-7").may(&[LOGS, STAMPS]),
-    typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
+    typed("developer", "pr state $PR").may(&[LOGS, STAMPS_TWICE, VERDICTS, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "pr diff $PR").may(&[LOGS, STAMPS_TWICE, ASKED_OF_GITHUB, GH_AND_GIT]),
     typed("architect", "verdict $TASK $PR --sha $HEAD --findings $REVIEW").may(&[
         LOGS,
@@ -223,6 +228,7 @@ pub(super) const TYPED: &[Typed] = &[
             5,
             "breach: the time of each task's log is asked for five times in one verdict",
         ),
+        VERDICTS,
         ASKED_OF_GITHUB,
         GH_AND_GIT,
     ]),
@@ -241,7 +247,7 @@ pub(super) const TYPED: &[Typed] = &[
     )
     .may(&[PLANS])
     .then(&[NAMED]),
-    typed("manager", "task keep-back $TASK").may(&[NAMED]),
+    typed("manager", "task keep-back $TASK").may(&[NAMED, VERDICTS]),
     typed("manager", "task merges $TASK off").may(&[NAMED]),
     typed("manager", "staff quiet on").may(&[LOGS, STAMPS]),
 ];
@@ -286,9 +292,14 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "docker done $TASK", &["docker.done"]),
     asks("developer", "aws session test", &["aws.session"]),
     asks("developer", "gh-app git-credential get", &["gh.token"]).given(LOGIN),
-    asks("developer", "pr state $PR", &["pr.state", "calls.read"]),
+    asks("developer", "pr state $PR", &["pr.state", "pr.settings", "calls.read"]),
     asks("developer", "prs --json", &["prs.read"]).given(r#"{"prs":["https://github.com/ada/company/pull/100"]}"#),
     asks("developer", "pr take", &["calls.take"]),
+    asks(
+        "developer",
+        "self-merge try $PR",
+        &["self_merge.look", "self_merge.standing"],
+    ),
     asks("developer", "word show W-0001", &["word.show"]),
     asks("developer", "answer Q-0001 yes", &["question.answer"]),
     asks("developer", "docker extend $TASK", &["docker.extend"]),
@@ -313,8 +324,8 @@ pub(super) const ASKS: &[Asks] = &[
 
 /// The commands without a line: one that gets its line leaves, and none comes in. `disk` can get none: what it reads
 /// depends on the programs that run beside it. `staff card` and `task new` ask the repository that holds the program's
-/// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and
-/// `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
+/// tables for its main, so what they need is there in one checkout and not in another. `pr merge`, `pr join` and the
+/// others of `self-merge` refuse a copy of the store, and `run add` starts a run that outlives it.
 pub(super) const UNMEASURED: &[&str] = &[
     "agent",
     "callers keep",
@@ -377,7 +388,6 @@ pub(super) const UNMEASURED: &[&str] = &[
     "self-merge list",
     "self-merge off",
     "self-merge on",
-    "self-merge try",
     "settings check",
     "settings lay",
     "settings web",

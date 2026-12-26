@@ -5,11 +5,13 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner as _, Env, Home, ORIGIN_MAIN, Refusal, System};
+use co_core::{Command, CommandRunner as _, Env, Home, LIMITS, ORIGIN_MAIN, PullRequestRef, Refusal, Sha, System};
 use co_github::{FetchesMain as _, Merging};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
+use super::expected::FILE;
+use super::staff::{RollCall, StaffRoll};
 use crate::cmd::update::BUILDS;
 use crate::cmd::update::pin::{PIN, Pin};
 use crate::cmd::update::proofs::{Proofs, Tried};
@@ -28,13 +30,20 @@ pub struct HeadCheck<'a> {
     pub home: &'a Home,
     /// What git runs with and the page the settings name is fetched with.
     pub env: &'a Env,
+    /// The members the settings may name, asked where a request changes the files that name them.
+    pub staff: &'a dyn RollCall,
 }
 
 impl HeadFiles for HeadCheck<'_> {
-    /// Refuses a request whose merge with main conflicts; finds it faulty where its merge has a fault that main itself
-    /// doesn't have, and tells main's own faults.
     fn lets(&self, request: &MergeRequest) -> Result<Files, Refusal> {
-        let MergeRequest { pr, sha, .. } = request;
+        self.merging(&request.pr, &request.sha)
+    }
+}
+
+impl HeadCheck<'_> {
+    /// What it finds at the merge of `pr` at `sha`. Refuses a request whose merge with main conflicts; finds it faulty
+    /// where its merge has a fault that main itself doesn't have, and tells main's own faults.
+    pub(crate) fn merging(&self, pr: &PullRequestRef, sha: &Sha) -> Result<Files, Refusal> {
         if !pr.repo.as_str().eq_ignore_ascii_case(self.repository) {
             return Ok(Files::Elsewhere);
         }
@@ -49,13 +58,38 @@ impl HeadFiles for HeadCheck<'_> {
                 )));
             }
         };
-        let merged = self.found(&tree).map_err(unchecked)?;
-        if merged.wrong().is_empty() {
+        let named = self
+            .git(
+                &[
+                    "diff",
+                    "--name-only",
+                    &main,
+                    &tree,
+                    "--",
+                    &format!("build/{LIMITS}"),
+                    &format!("build/{FILE}"),
+                ],
+                None,
+            )
+            .map_err(unchecked)?;
+        // Main's own names are told as the main checkout follows it.
+        let staff = match named.is_empty() {
+            true => StaffRoll::Unread,
+            false => self.staff.roll(),
+        };
+        let merged = self.found(&tree, &staff).map_err(unchecked)?;
+        let strangers = merged.strangers();
+        if merged.wrong().is_empty() && strangers.is_empty() {
             return Ok(Files::Clean(format!(
                 "`co settings check` passes at the merge with main {main}"
             )));
         }
-        let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
+        if merged.wrong().is_empty() {
+            return Ok(Files::Pass(format!(
+                "`co settings check` passes at the merge with main {main}.{strangers}"
+            )));
+        }
+        let before = self.found(&format!("{main}^{{tree}}"), &staff).map_err(unchecked)?;
         let had = before.listed(before.wrong());
         let laid = self.laid_by_version(sha.as_str(), &tree).map_err(unchecked)?;
         let own: Vec<String> = laid.iter().map(|file| Found::differs(file)).collect();
@@ -64,13 +98,13 @@ impl HeadFiles for HeadCheck<'_> {
         if new.is_empty() && !laid.is_empty() {
             return Ok(Files::Pass(format!(
                 "`co settings check` finds nothing more at the merge than the texts that the version it names laid in its \
-                 trial here: {}{had}",
+                 trial here: {}{had}{strangers}",
                 laid.join(", ")
             )));
         }
         if new.is_empty() {
             return Ok(Files::Pass(format!(
-                "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
+                "`co settings check` finds at main {main}, and nothing more at the merge:{had}{strangers}"
             )));
         }
         let new = merged.listed(new);
@@ -79,13 +113,11 @@ impl HeadFiles for HeadCheck<'_> {
             false => format!("\nMain has these already, which stop no merge:{had}"),
         };
         Ok(Files::Faulty(format!(
-            "`co settings check` of {}, which runs here, finds at the merge of {pr} with main:{new}{had}",
+            "`co settings check` of {}, which runs here, finds at the merge of {pr} with main:{new}{had}{strangers}",
             Provenance::here()
         )))
     }
-}
 
-impl HeadCheck<'_> {
     /// The files that a version of co laid in its trial on this machine, where `sha` is the very commit that this trial
     /// passed and the merge's `tree` holds them as they are there; none for any other request, whatever its pin names.
     fn laid_by_version(&self, sha: &str, tree: &str) -> Result<Vec<String>, String> {
@@ -114,11 +146,12 @@ impl HeadCheck<'_> {
     /// What `co settings check` finds in the tree of `to` that it does not find in that of `from`, a line each; none where
     /// it finds nothing new.
     pub(crate) fn new_between(&self, from: &str, to: &str) -> Result<Option<String>, String> {
-        let after = self.found(&format!("{to}^{{tree}}"))?;
+        // Names the staff lacks are never wrong, so the staff is not asked.
+        let after = self.found(&format!("{to}^{{tree}}"), &StaffRoll::Unread)?;
         if after.wrong().is_empty() {
             return Ok(None);
         }
-        let new = after.beyond(&self.found(&format!("{from}^{{tree}}"))?);
+        let new = after.beyond(&self.found(&format!("{from}^{{tree}}"), &StaffRoll::Unread)?);
         Ok((!new.is_empty()).then(|| after.listed(new)))
     }
 
@@ -155,7 +188,7 @@ impl HeadCheck<'_> {
 
     /// What `co settings check` finds in `tree`, laid by an index of its own: every file is laid, whatever a
     /// `.gitattributes` asks of an archive, and a link is laid as a file that holds its target, which leads nowhere.
-    fn found(&self, tree: &str) -> Result<Found, String> {
+    fn found(&self, tree: &str, staff: &StaffRoll) -> Result<Found, String> {
         let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
         let (index, laid) = (folder.path().join("index"), folder.path().join("tree"));
         fs::create_dir(&laid).map_err(|e| e.to_string())?;
@@ -165,6 +198,6 @@ impl HeadCheck<'_> {
             &["-c", "core.symlinks=false", "checkout-index", "--all", &prefix],
             Some(&index),
         )?;
-        Found::at(&laid, self.home, self.env).map_err(|e| e.to_string())
+        Found::at(&laid, self.home, self.env, staff).map_err(|e| e.to_string())
     }
 }

@@ -396,6 +396,7 @@ fn answer(room: &Room, answering: Answering) -> Answered {
         by: "local_team-lead".to_owned(),
         at: Timestamp::now().into(),
         how: How::Answered { words, struck: strike },
+        item: None,
     };
     room.add(vec![Record::QuestionEnded(ended)]).expect("the answer");
     Answered::Ended {

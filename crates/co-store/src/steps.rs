@@ -352,9 +352,11 @@ impl StepRow {
                 since: steps.since,
             },
         };
-        let marks = steps.iter().filter_map(|step| {
-            let mark = step.mark.as_ref()?;
-            Some(StepRow::done(mark.at, &mark.session, row, &step.text))
+        let marks = steps.iter().flat_map(|step| {
+            let opened = step.opened.iter();
+            let opened = opened.map(|mark| StepRow::reopened(mark.at, &mark.session, row, &step.text));
+            let done = step.mark.iter();
+            opened.chain(done.map(|mark| StepRow::done(mark.at, &mark.session, row, &step.text)))
         });
         [written].into_iter().chain(marks).collect()
     }
@@ -398,6 +400,15 @@ pub struct RowStep {
     pub mark: Option<Mark>,
     /// The step of `co`'s that shows it done: itself, or one that stands behind it. Its mark is not a member's to take.
     pub shown: Option<StepText>,
+    /// When it was last opened again. A look at the row live counts for it only after that.
+    opened: Option<Mark>,
+}
+
+impl RowStep {
+    /// Whether it was opened again since `at`, or in that same moment.
+    fn opened_since(&self, at: At) -> bool {
+        self.opened.as_ref().is_some_and(|opened| opened.at >= at)
+    }
 }
 
 /// The steps of one row, in their order. Printed as `3 of 5`.
@@ -483,14 +494,14 @@ impl Steps {
     /// The steps `texts` of a list written `at`, each with the mark that the same text has here; a row that was others
     /// `was` before, with a first list from `since`, or that was some already, stays theirs.
     fn rewritten(&self, at: At, texts: Vec<StepText>, was: Vec<Subtask>, since: Option<At>) -> Steps {
-        let step = |text: StepText| RowStep {
-            mark: self
-                .list
-                .iter()
-                .find(|step| step.text == text)
-                .and_then(|step| step.mark.clone()),
-            text,
-            shown: None,
+        let step = |text: StepText| {
+            let held = self.list.iter().find(|step| step.text == text);
+            RowStep {
+                mark: held.and_then(|step| step.mark.clone()),
+                opened: held.and_then(|step| step.opened.clone()),
+                text,
+                shown: None,
+            }
         };
         let first = self.list.is_empty();
         Steps {
@@ -538,6 +549,7 @@ impl Steps {
                         by_hand += 1;
                         None
                     }
+                    None if sight == Sight::Live => Steps::look(step, &mut others),
                     None => others.pop().map(|seen| seen.mark),
                 };
                 if let Some(mark) = seen {
@@ -548,12 +560,25 @@ impl Steps {
         }
     }
 
+    /// The first of `looks`, the latest of which stands first, that came after `step` was opened again; else the last one
+    /// before it.
+    fn look(step: &RowStep, looks: &mut Vec<Sighted<'_>>) -> Option<Mark> {
+        let mut look = looks.pop()?.mark;
+        while step.opened_since(look.at)
+            && let Some(later) = looks.pop()
+        {
+            look = later.mark;
+        }
+        Some(look)
+    }
+
     /// Whether the row's first list was begun after the request that `seen` tells of was over.
     fn begun_after(&self, seen: &Sighted<'_>) -> bool {
         self.since.zip(seen.over).is_some_and(|(since, over)| over < since)
     }
 
-    /// Marks the step at `at`, which `co` saw done, and those before it that are done with it.
+    /// Marks the step at `at`, which `co` saw done, and those before it that are done with it. A look at the row live from
+    /// before that step was opened again marks those before it alone.
     fn show(&mut self, at: usize, sight: Sight, mark: &Mark) {
         let shown = self.list[at].text.clone();
         self.list[at].mark = Some(mark.clone());
@@ -562,6 +587,11 @@ impl Steps {
                 step.mark.get_or_insert_with(|| mark.clone());
                 step.shown = Some(shown.clone());
             }
+        }
+        let step = &mut self.list[at];
+        if sight == Sight::Live && step.opened_since(mark.at) {
+            step.mark = None;
+            step.shown = None;
         }
     }
 
@@ -716,8 +746,14 @@ impl RowSteps {
                 steps.marked(&step, mark);
             }
             StepBody::Reopened { step } => {
-                let named = steps.list.iter_mut().filter(|held| held.text == step);
-                named.for_each(|held| held.mark = None);
+                let opened = Mark {
+                    at: row.at,
+                    session: row.session,
+                };
+                for held in steps.list.iter_mut().filter(|held| held.text == step) {
+                    held.mark = None;
+                    held.opened = Some(opened.clone());
+                }
             }
             StepBody::Unknown => {}
         }

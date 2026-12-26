@@ -278,7 +278,7 @@ fn last(text: &str, first: u8) -> u8 {
         .expect("an item")
         + first;
     let indent = lines[head].len() - lines[head].trim_start().len();
-    let closed = lines[head].ends_with(['}', ';', ',']);
+    let closed = lines[head].ends_with(['}', ';', ',', ')']);
     let more = lines[head + 1..]
         .iter()
         .position(|line| *line == format!("{}}}", " ".repeat(indent)));
@@ -290,18 +290,27 @@ fn last(text: &str, first: u8) -> u8 {
     u8::try_from(last).expect("a small file")
 }
 
-fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
+fn document(file: &str, text: &str, names: &[Name], columns: bool) -> Vec<u8> {
     let mut document = field(1, file.as_bytes());
     for (needle, symbol, item) in names {
         // A needle of several lines names its first, but for a comment's or an attribute's.
         let at = line(text, needle);
         let (package, path) = symbol.split_once(' ').unwrap_or(("post", symbol));
-        let mut name = field(1, &[at, 0, 1]);
+        let own = path.trim_end_matches(['(', ')', '.', '#', '/']);
+        let own = own.rsplit([']', '/', '#', '(']).next().unwrap_or(own);
+        let named = text.lines().nth(usize::from(at)).and_then(|line| line.rfind(own));
+        let column = u8::try_from(named.filter(|_| columns).unwrap_or_default()).expect("a short line");
+        let mut name = field(1, &[at, column, column + 1]);
         name.extend(field(2, format!("scip cargo {package} 1.0.0 {path}").as_bytes()));
         if let Some(item) = item {
+            // An empty one is the whole file.
             let first = line(text, item);
+            let last = match item.is_empty() {
+                true => u8::try_from(text.lines().count() - 1).expect("a small file"),
+                false => last(text, first.max(at)),
+            };
             name.extend([3 << 3, 1]);
-            name.extend(field(7, &[first, 0, last(text, first), 1]));
+            name.extend(field(7, &[first, 0, last, 1]));
         }
         document.extend(field(2, &name));
     }
@@ -316,28 +325,84 @@ pub(crate) fn scip() -> Vec<u8> {
 /// What it writes where `names` stand in the program too, on lines that `CODE` has.
 pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
     let mut scip = field(1, b"");
-    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat())));
-    scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES)));
+    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat(), true)));
+    scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES, true)));
     scip
 }
 
 /// The program in a repository, with the index of its first commit.
 pub(crate) struct Post {
     folder: TempDir,
+    /// The file that a change of it changes.
+    file: &'static str,
     pub(crate) base: Sha,
     pub(crate) index: Index,
 }
 
 impl Post {
     pub(crate) fn new() -> Post {
+        Post::of(&[(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)], &scip())
+    }
+
+    /// Another program, of `files`, of which an indexer wrote `scip`.
+    fn of(files: &[(&str, &str)], scip: &[u8]) -> Post {
         let folder = tempfile::tempdir().expect("a folder");
         folder.path().init("main");
-        for (file, text) in [(LIB, CODE), (TESTS, TEST_CODE), ("callers.toml", RULES)] {
+        for (file, text) in files {
             write(folder.path(), file, text);
         }
         let base: Sha = folder.path().commit_all("the program").parse().expect("a commit");
-        let index = Index::of(folder.path(), base.clone(), &scip(), &System::default()).expect("an index");
-        Post { folder, base, index }
+        let index = Index::of(folder.path(), base.clone(), scip, &System::default()).expect("an index");
+        Post {
+            folder,
+            file: LIB,
+            base,
+            index,
+        }
+    }
+
+    /// A program of the text `code` alone, in which the `names` stand, beside a test of the text `test`; it has no file
+    /// that tells its entry points.
+    pub(crate) fn plain(code: &str, names: &[Name], test: &str) -> Post {
+        Post::placed(LIB, code, names, test)
+    }
+
+    /// The same, whose text is the file `file`.
+    pub(crate) fn placed(file: &'static str, code: &str, names: &[Name], test: &str) -> Post {
+        Post::told(file, code, names, test, true)
+    }
+
+    /// The program of the text `code`, of which the index tells the line of each name and no column.
+    pub(crate) fn by_lines(code: &str, names: &[Name]) -> Post {
+        Post::told(LIB, code, names, "", false)
+    }
+
+    fn told(file: &'static str, code: &str, names: &[Name], test: &str, columns: bool) -> Post {
+        let mut scip = field(1, b"");
+        scip.extend(field(2, &document(file, code, names, columns)));
+        scip.extend(field(2, &document(TESTS, test, &[], columns)));
+        Post {
+            file,
+            ..Post::of(&[(file, code), (TESTS, test)], &scip)
+        }
+    }
+
+    /// A page of the `scripts`, each a file with its text and the names in it, beside a browser's test of the text `test`.
+    /// A change of it changes the first.
+    pub(crate) fn page(scripts: &[(&'static str, &str, &[Name])], test: &str) -> Post {
+        const SPEC: &str = "e2e/page.spec.ts";
+        let mut scip = field(1, b"");
+        let mut files = vec![(SPEC, test)];
+        for (file, text, names) in scripts {
+            scip.extend(field(2, &document(file, text, names, true)));
+            files.push((file, text));
+        }
+        scip.extend(field(2, &document(SPEC, test, &[], true)));
+        let page = Post::of(&files, &scip);
+        Post {
+            file: scripts[0].0,
+            ..page
+        }
     }
 
     /// A commit that no longer tells the entry points.
@@ -362,7 +427,7 @@ impl Post {
 
     /// The program's text now.
     pub(crate) fn text(&self) -> String {
-        std::fs::read_to_string(self.folder.path().join(LIB)).expect("the program")
+        std::fs::read_to_string(self.folder.path().join(self.file)).expect("the program")
     }
 
     /// Puts `text` into the file `file`, for the next commit.
@@ -391,7 +456,7 @@ impl Post {
             assert_eq!(text.matches(old).count(), 1, "{old:?} stands there once");
             text = text.replace(old, new);
         }
-        write(self.folder.path(), LIB, &text);
+        write(self.folder.path(), self.file, &text);
         self.folder.path().commit_all("a change").parse().expect("a commit")
     }
 

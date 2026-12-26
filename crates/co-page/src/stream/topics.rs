@@ -2,9 +2,10 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
+use std::thread;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal};
+use co_core::{At, Refusal, ScopedAnswer as _};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use serde::de::IntoDeserializer as _;
@@ -305,8 +306,12 @@ where
     }
 
     fn tell(&self) -> Result<Told, Refusal> {
+        let (table, open) = thread::scope(|scope| {
+            let open = scope.spawn(|| self.open.serve(()));
+            (self.table.serve(()), open.joined())
+        });
         Ok(Told {
-            entries: Entry::of_table(self.table.serve(())?, self.open.serve(())?),
+            entries: Entry::of_table(table?, open?),
             next: None,
         })
     }

@@ -108,6 +108,8 @@ impl Joined {
                 .iter()
                 .map(|name| Occurrence {
                     line: name.line,
+                    // The compiler's lists tell none.
+                    column: 0,
                     symbol: &name.symbol,
                     defines: name.defines.map(|(first, last)| first..=last),
                     sure: name.sure,
@@ -638,8 +640,10 @@ impl Crates<'_> {
                 if !found.is_empty() {
                     return sure(found);
                 }
+                // Cargo names no package for the standard library.
+                let standard = path.first().filter(|first| lists::STANDARD.contains(&first.as_str()));
                 if let ([first, .., last], None) = (path.as_slice(), self.here(number, path.first()))
-                    && let Some(package) = self.packages.get(first)
+                    && let Some(package) = self.packages.get(first).or(standard)
                 {
                     return vec![(format!("rust-analyzer cargo {package} . {last}()."), true)];
                 }

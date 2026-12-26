@@ -256,7 +256,7 @@ fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
     );
 }
 
-/// Breaks: record a verdict where none is given; ask at another commit than the head; take a command that names a note or
+/// Breaks: record a verdict where none is given; leave out what the settings check finds at the merge; ask at another commit than the head; take a command that names a note or
 /// checks for the question; record an approve that leaves its question open.
 #[test]
 fn a_verdict_without_a_decision_asks_the_reviewer_and_records_none() {
@@ -282,6 +282,11 @@ card = "cards/developer.md:5"
     .expect("questions of a role");
     let asked = desk.verdict("peer", &[URL]).expect("the questions");
     assert!(asked.contains("- case: Which input is untried?\n"), "{asked}");
+    let found = "at the head: `co settings check` finds a stale command";
+    desk.sent.1.lock().expect("the queue").settings = Some(found.to_owned());
+    let beside = desk.verdict("peer", &[URL]).expect("the questions and what is found");
+    assert_eq!(beside, format!("{asked}{found}\n"));
+    desk.sent.1.lock().expect("the queue").settings = None;
     assert_eq!(desk.verdict("peer", &[URL, "--sha", HEAD]).expect("the same"), asked);
     assert!(!desk.thread().exists(), "no verdict is recorded");
     assert_eq!(desk.sent.waiting(), 0);

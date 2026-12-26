@@ -1302,7 +1302,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "page.stream?change=1",
         "page.stream?started=2026-05-04T09:00:00%2B00:00&change=-1&of=table",
         "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&of=table&poll=9",
-        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1",
+        "page.stream?of=table",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&of=",
         "page.stream?topics=",
         "page.stream?topics=table,secret",
         "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
@@ -1399,7 +1400,7 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
-/// a page that waits gets an old one at once.
+/// a page that waits gets an old one at once; or refuse or answer whole a page that knows no topics.
 #[test]
 fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let held = Held {
@@ -1420,12 +1421,21 @@ fn a_page_that_waits_for_changes_names_the_state_it_holds() {
     let page = Page::of(company.clone());
 
     let known = "started=2026-05-04T09:00:00%2B00:00&change=7&of=table,staff";
-    let staff = || Some([Topic::Staff].into());
+    let staff = || BTreeSet::from([Topic::Staff]);
+    let table = || BTreeSet::from([Topic::Table]);
+    let without_topics = Held {
+        topics: table(),
+        ..held
+    };
     for (query, known, topics) in [
-        (String::new(), None, None),
+        (String::new(), None, table()),
         ("?topics=staff".to_owned(), None, staff()),
-        (format!("?{known}"), Some(held.clone()), None),
-        (format!("?{known}"), Some(held.clone()), None),
+        (
+            "?started=2026-05-04T09:00:00%2B00:00&change=7".to_owned(),
+            Some(without_topics),
+            table(),
+        ),
+        (format!("?{known}&topics=staff"), Some(held.clone()), staff()),
         (format!("?{known}&topics=staff"), Some(held), staff()),
     ] {
         let answer = page.get(&format!("/answers/page.stream{query}"));

@@ -307,12 +307,10 @@ impl Fields {
         self.none().map(|()| Some(marks))
     }
 
-    /// What a page asks of the stream: `topics`, all where it names none, and the state it holds, which is `of` some.
+    /// What a page asks of the stream: `topics`, and the state it holds, which is `of` some. A page that knows no topics
+    /// names none, and means the table in both.
     fn stream(mut self) -> Result<Stream, NoAnswer> {
-        let topics = match self.0.contains_key("topics") {
-            true => Some(self.topics("topics")?),
-            false => None,
-        };
+        let topics = self.topics("topics")?;
         let known = match self.0.is_empty() {
             true => None,
             false => Some(Held {
@@ -328,8 +326,11 @@ impl Fields {
         })
     }
 
-    /// Takes out the topics that the field `name` lists, with commas between them.
+    /// Takes out the topics that the field `name` lists, with commas between them; the table where there is none.
     fn topics(&mut self, name: &str) -> Result<BTreeSet<Topic>, NoAnswer> {
+        if !self.0.contains_key(name) {
+            return Ok([Topic::Table].into());
+        }
         let listed: String = self.take(name)?;
         let topics = listed.split(',').map(str::parse);
         topics.collect::<Result<_, _>>().map_err(|_| NoAnswer::Unfit)

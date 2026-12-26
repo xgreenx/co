@@ -276,6 +276,31 @@ pub mod cli {
     }
 }
 
+pub fn starts() {
+    std::thread::spawn(minds);
+}
+
+fn minds() {
+    drop(240);
+}
+
+pub fn listens() {
+    axum::Router
+        .route(\"/cups\", axum::routing::get(lists))
+        .route(
+            \"/cups/{id}\",
+            axum::routing::post(fills),
+        );
+}
+
+fn lists() {
+    drop(250);
+}
+
+fn fills() {
+    drop(251);
+}
+
 pub mod brew {
     pub fn brew() -> u8 {
         110
@@ -342,6 +367,8 @@ const MAIN: &str = "fn main() {
     shop::in_closures(&[]);
     shop::plain_text();
     shop::locks(&std::sync::Mutex::new(1));
+    shop::starts();
+    shop::listens();
 }
 ";
 
@@ -357,10 +384,25 @@ fn a_plain_one_is_told() {
 }
 ";
 
-const FILES: [(&str, &str); 10] = [
+/// A crate of another repository, by the name and the functions of the real one.
+const AXUM: &str = "pub struct Router;
+
+impl Router {
+    pub fn route(self, _: &str, _: ()) -> Router {
+        self
+    }
+}
+
+pub mod routing {
+    pub fn get<H>(_: H) {}
+    pub fn post<H>(_: H) {}
+}
+";
+
+const FILES: [(&str, &str); 12] = [
     (
         "Cargo.toml",
-        "[workspace]\nmembers = [\"lend\", \"shop\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"lend\", \"shop\"]\nexclude = [\"axum\"]\nresolver = \"3\"\n",
     ),
     (
         "lend/Cargo.toml",
@@ -368,8 +410,13 @@ const FILES: [(&str, &str); 10] = [
     ),
     (
         "shop/Cargo.toml",
-        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\nlend = { path = \"../lend\" }\n",
+        "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[dependencies]\naxum = { path = \"../axum\" }\nlend = { path = \"../lend\" }\n",
     ),
+    (
+        "axum/Cargo.toml",
+        "[package]\nname = \"axum\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    ),
+    ("axum/src/lib.rs", AXUM),
     ("lend/src/lib.rs", LEND),
     ("lend/src/inner.rs", INNER),
     ("shop/src/lib.rs", SHOP),
@@ -635,6 +682,28 @@ fn a_command_has_all_its_words() -> Outcome {
         .flat_map(|one| &one.ways)
         .map(|way| way.entry.name.as_str());
     assert_eq!(entries.collect::<Vec<_>>(), ["wait add"]);
+    Ok(())
+}
+
+/// Break: leave the start of a thread out with the rest of the standard library.
+#[test]
+fn what_a_thread_begins_with_is_an_entry_point() -> Outcome {
+    let (name, ways) = way("shop/src/lib.rs", "drop(240)", "drop(241)")?;
+    assert_eq!(name, "minds");
+    assert_eq!(ways, ["Task minds, untested: ", "Command shop: starts < main"]);
+    Ok(())
+}
+
+/// Break: ask for the column of a call, which the compiler's lists leave out.
+#[test]
+fn what_a_server_is_given_is_a_route_there_too() -> Outcome {
+    for (old, new, route) in [
+        ("drop(250)", "drop(252)", "Route GET /cups, untested: "),
+        ("drop(251)", "drop(252)", "Route POST /cups/{id}, untested: "),
+    ] {
+        let (_, ways) = way("shop/src/lib.rs", old, new)?;
+        assert_eq!(ways.first().map(String::as_str), Some(route));
+    }
     Ok(())
 }
 
