@@ -286,6 +286,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "page secret",
     "page take-new",
     "page take-off",
+    "playwright",
     "pr diff",
     "pr halves",
     "pr join",
