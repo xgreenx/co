@@ -11,7 +11,7 @@ use crate::answers::{Case, OwnEntry};
 use crate::findings::{DROPPED, Found};
 use crate::fixture::{Outcome, approve};
 
-/// Six questions of a developer, three at a time and the first two first, and the one that ends every review.
+/// Seven questions of a developer, three at a time and the first two first, and the one that ends every review.
 const PICKS: &str = r#"
 author = "Show each."
 reviewer = "Before your verdict."
@@ -285,5 +285,59 @@ fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
     assert_eq!(case.names("peer", URL)?, all);
     let again = ["caller", "same", "simpler", "shape", "names", "hack", "claim"];
     assert_eq!(case.names("second", URL)?, again, "in the file's order");
+    Ok(())
+}
+
+/// Breaks: round half of seven down; ask one that does not fit before one that does, or say nothing of it; ask it anew
+/// before one that nobody was asked.
+#[test]
+fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
+    let mut case = Case::picks()?;
+    let half = PICKS.replace("review = 3", "review = \"half\"");
+    case.set("questions.toml", &half)?;
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "simpler", "claim"]
+    );
+
+    case.set("questions.toml", &half.replace("any = true", "scopes = [\"sql\"]"))?;
+    case.push(&head(1), SHAPE);
+    let said = case.before("peer")?.ok_or("nothing")?;
+    assert_eq!(names(&said), ["shape", "caller", "same", "simpler", "claim"]);
+    let unfit = "(it does not fit the change: one word answers it)";
+    assert!(said.contains(&format!("- caller {unfit}")), "{said}");
+    assert_eq!(said.matches(unfit).count(), 3, "{said}");
+    assert_eq!(case.names("second", URL)?, ["shape", "plan", "names", "hack", "claim"]);
+    Ok(())
+}
+
+/// Breaks: ask it at the first review alone; ask it after the others; let it take the place of the role's first two.
+#[test]
+fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> Outcome {
+    let mut case = Case::picks()?;
+    let last = "name = \"own-last\"\n";
+    let each = PICKS.replace(last, &format!("{last}each_review = true\n"));
+    case.set("questions.toml", &each.replace("review = 3", "review = 4"))?;
+    assert_eq!(case.names("peer", URL)?, ["names", "hack", "caller", "same", "claim"]);
+    assert_eq!(
+        case.names("second", URL)?,
+        ["names", "hack", "shape", "simpler", "claim"]
+    );
+    case.approved("peer", &case.head)?;
+    case.push(&head(1), STATEMENT);
+    assert_eq!(case.names("peer", URL)?[..2], ["names", "hack"]);
+    Ok(())
+}
+
+/// Break: put it to a change that its set does not fit.
+#[test]
+fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
+    let case = Case::picks()?;
+    let sql = "scopes = [\"sql\"]";
+    case.set(
+        "questions.toml",
+        &PICKS.replace(sql, &format!("{sql}\neach_review = true")),
+    )?;
+    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
     Ok(())
 }

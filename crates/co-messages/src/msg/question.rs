@@ -18,7 +18,7 @@ use co_store::called::called;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Session};
 use co_store::store::ReadStore;
-use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::task::{Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -264,7 +264,7 @@ impl fmt::Display for Subtasks<'_> {
 /// A task as the daemon finds it, with the members it can reach.
 pub(crate) struct Scene {
     task: Task,
-    plan: Plan,
+    plan: Arc<Plan>,
     reach: Reach,
 }
 
@@ -619,10 +619,10 @@ impl Questioning {
     /// The task as it stands now.
     fn scene(&self, task: &TaskId) -> Result<Scene, Refusal> {
         let unread = |error: String| Refusal::new(format!("{task} did not read: {error}"));
-        let text = self.store.text(task.as_str(), TaskFile::Plan);
+        let plan = self.store.plan(task.as_str());
         Ok(Scene {
             task: self.store.load(task.as_str()).map_err(|e| unread(e.to_string()))?,
-            plan: Plan::from(text.map_err(|e| unread(e.to_string()))?.as_str()),
+            plan: plan.map_err(|e| unread(e.to_string()))?,
             reach: self.sending.staff.reach()?,
         })
     }

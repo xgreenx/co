@@ -7,6 +7,7 @@ use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
+use crate::plan::Plan;
 use crate::store::{CURRENT, StoreError};
 
 /// A task log that folds to no task.
@@ -98,6 +99,12 @@ pub trait Tasks {
     /// A file's content; none when there is none.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError>;
 
+    /// The contents of `paths`, in their order; none for one that is missing. A store that can read many at once asks
+    /// once for all of them.
+    fn read_many(&self, paths: &[String]) -> Result<Vec<Option<Vec<u8>>>, StoreError> {
+        paths.iter().map(|path| self.read(path)).collect()
+    }
+
     /// The folders that hold an event log.
     fn folders(&self) -> Result<BTreeSet<String>, StoreError>;
 
@@ -138,6 +145,11 @@ pub trait Tasks {
     /// The text of `file` in a task's folder, empty when it is missing.
     fn text(&self, task_id: &str, file: TaskFile) -> Result<String, StoreError> {
         self.text_at(&format!("{task_id}/{file}"))
+    }
+
+    /// A task's plan, with no rows where the file is missing.
+    fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
+        Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str())))
     }
 
     /// The text of the file spelt `path`, empty when it is missing.

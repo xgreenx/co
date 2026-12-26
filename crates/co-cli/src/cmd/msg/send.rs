@@ -16,7 +16,6 @@ use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use co_store::called::called;
 use co_store::task::Turn;
 use jiff::Timestamp;
-use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
 use std::fs;
@@ -110,9 +109,10 @@ pub struct Send {
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
     /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required
     /// checks. A line more names each test run approvals.toml asks for the files the pull request changes and the body
-    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read. You alone read which reviews it still needs, your own approve left out, and for a joint request
-    /// those of each pull request the body links whose head it holds. Its merge answers it and tells you with a notice
-    /// that rides, or prompts when another head was merged.
+    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read.
+    /// You alone read which reviews it still needs, your own approve left out: a joint request's are read at its own
+    /// head, and what it joins needs none. Its merge answers it and tells you with a notice that rides, or prompts when
+    /// another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
     pub merge: Option<PullRequestRef>,
     /// With `--merge`: the head to merge.
@@ -175,9 +175,9 @@ impl Send {
             }
             None => None,
         };
-        let places = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
+        let to_merge = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
             let head = landing.checks.head().cloned().or_else(|| merge.sha.parse().ok());
-            Places::asked(merge, head, &text)
+            (merge.pr.clone(), head)
         });
         let aimless = merge.is_some() && What::said(&text).is_none();
         let unasked = merge.is_none().then(|| Unasked::of(&self.to, &text)).flatten();
@@ -244,8 +244,8 @@ impl Send {
                     .print(format_args!("the {} can't merge this yet\n", called(MANAGER)))?;
             }
         }
-        if let Some(places) = places {
-            mail.out.print(places.read(mail.github, mail.places))?;
+        if let Some((pr, head)) = to_merge {
+            mail.out.print(Vacant::read(&pr, head.as_ref(), mail.places))?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -507,63 +507,6 @@ impl fmt::Display for Unnamed {
     }
 }
 
-/// The pull requests a merge line is about: the one it names, or for a joint request those its text links.
-struct Places {
-    pr: PullRequestRef,
-    /// Its head; none where the line names a short one and GitHub showed none that begins with it.
-    head: Option<Sha>,
-    joint: bool,
-    parts: Vec<PullRequestRef>,
-}
-
-impl Places {
-    fn asked(merge: &MergeAsk, head: Option<Sha>, text: &str) -> Places {
-        let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(text).filter(|_| merge.joint).collect();
-        Places {
-            pr: merge.pr.clone(),
-            head,
-            joint: merge.joint,
-            parts: linked.into_iter().filter(|part| *part != merge.pr).collect(),
-        }
-    }
-
-    /// The reviews they lack. The line is sent by now, so a failed read is told and refuses nothing.
-    fn read(self, github: &Opener<'_>, places: &EmptyPlaces<'_>) -> Lacking {
-        let Some(head) = &self.head else {
-            let why = Refusal::new("the line names a short head, and GitHub showed none that begins with it");
-            return Lacking(vec![(None, Vacant::Unread(why))]);
-        };
-        if !self.joint {
-            return Lacking(vec![(None, Vacant::of(places(&self.pr, head)))]);
-        }
-        let heads = match self.heads(github, head) {
-            Ok(heads) => heads,
-            Err(why) => return Lacking(vec![(None, Vacant::Unread(why))]),
-        };
-        let lacks = heads.into_iter().map(|(part, head)| {
-            let vacant = Vacant::of(places(&part, &head));
-            (Some(part), vacant)
-        });
-        Lacking(lacks.collect())
-    }
-
-    /// Its parts that the joint head `joint` holds, each with its head.
-    fn heads(&self, github: &Opener<'_>, joint: &Sha) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
-        let github = github()?;
-        let mut read = github.checks(&self.parts)?;
-        let mut held = Vec::new();
-        for part in self.parts.iter().filter(|part| part.repo == self.pr.repo) {
-            let Some(head) = read.remove(part).map(|ci| ci.head) else {
-                continue;
-            };
-            if github.contains(&part.repo, &head, joint.as_str())? {
-                held.push((part.clone(), head));
-            }
-        }
-        Ok(held)
-    }
-}
-
 /// How the reviews of one pull request stand at its head, its author's own approve left out.
 enum Vacant {
     /// These groups have no approve; none where each has one.
@@ -575,8 +518,14 @@ enum Vacant {
 }
 
 impl Vacant {
-    fn of(read: Result<Option<Vec<Group>>, Refusal>) -> Vacant {
-        match read {
+    /// The reviews that `pr` lacks at `head`; none for `head` where the line names a short one and GitHub
+    /// showed none that begins with it. The line is sent by now, so a failed read is told and refuses nothing.
+    fn read(pr: &PullRequestRef, head: Option<&Sha>, places: &EmptyPlaces<'_>) -> Vacant {
+        let Some(head) = head else {
+            let why = "the line names a short head, and GitHub showed none that begins with it";
+            return Vacant::Unread(Refusal::new(why));
+        };
+        match places(pr, head) {
             Ok(Some(groups)) => Vacant::Groups(groups),
             Ok(None) => Vacant::NoApprove,
             Err(why) => Vacant::Unread(why),
@@ -584,28 +533,15 @@ impl Vacant {
     }
 }
 
-/// What the author reads of each: a line for one that lacks a review, with its link in a joint request. It is empty for
-/// a joint request that holds none its text links.
-struct Lacking(Vec<(Option<PullRequestRef>, Vacant)>);
-
-impl fmt::Display for Lacking {
+/// What the author reads of it; nothing where no review is missing.
+impl fmt::Display for Vacant {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0.is_empty() {
-            writeln!(
-                f,
-                "cannot tell which reviews are missing: the text links no request this head holds"
-            )?;
+        match self {
+            Vacant::Groups(groups) if groups.is_empty() => Ok(()),
+            Vacant::Groups(groups) => writeln!(f, "still empty: {}; ask one", Turn::positions(groups)),
+            Vacant::NoApprove => writeln!(f, "still empty: no approve counts at the head"),
+            Vacant::Unread(why) => writeln!(f, "cannot tell which reviews are missing: {why}"),
         }
-        for (part, vacant) in &self.0 {
-            let on = part.as_ref().map(|part| format!(" on {part}")).unwrap_or_default();
-            match vacant {
-                Vacant::Groups(groups) if groups.is_empty() => {}
-                Vacant::Groups(groups) => writeln!(f, "still empty{on}: {}; ask one", Turn::positions(groups))?,
-                Vacant::NoApprove => writeln!(f, "still empty{on}: no approve counts at the head")?,
-                Vacant::Unread(why) => writeln!(f, "cannot tell which reviews are missing{on}: {why}")?,
-            }
-        }
-        Ok(())
     }
 }
 

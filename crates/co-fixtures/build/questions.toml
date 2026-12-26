@@ -8,7 +8,8 @@
 # sets but those with `both_halves`, and `co pr halves` compares how many of each half a review asked for changes.
 # A set with a `role`, such as `security-auditor`, is asked of the reviewers in that role instead: `co verdict <task>
 # <link>` without a decision prints at most `asked_at_once.review` of those that fit the change, and the findings file
-# answers them under `own`.
+# answers them under `own`. With `review = "half"` it prints half of the role's list: those that fit first, then others.
+# A set with `each_review = true` comes first at each review that it fits.
 # They are counted by role over the pull requests of one row of the plan, or over one that is of no row: the first
 # review gets the role's first `asked_at_once.first` and then those that fit by a scope, each later one what nobody in
 # the role was asked there yet, and once all were asked, the one asked longest ago.

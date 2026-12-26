@@ -13,8 +13,8 @@ use co_store::raised::TaskQuestions;
 use co_store::roster::{Hold, Member, Roster};
 use co_store::steps::Listed;
 use co_store::store::{ReadStore, StoreError, Write};
-use co_store::task::{Listing, Take, Task, TaskFile, Tasks};
-use co_store::{Row, RowState, Stage, Wait, Waits};
+use co_store::task::{Listing, Take, Task, Tasks};
+use co_store::{Plan, Row, RowState, Stage, Wait, Waits};
 use jiff::Timestamp;
 
 use crate::allowance::InWork;
@@ -235,7 +235,7 @@ impl<'r> Board<'r> {
     pub(crate) fn of(
         crew: Crew<'r>,
         Open { mut listing, orders }: Open,
-        text: impl Fn(&str) -> Result<String, StoreError>,
+        plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
         told: &TaskQuestions,
     ) -> Result<Board<'r>, StoreError> {
         let Crew {
@@ -244,7 +244,7 @@ impl<'r> Board<'r> {
             hold,
         } = crew;
         listing.tasks.sort_by(|one, other| orders.by_task(one, other));
-        let waits = Waits::of(&listing.tasks, text, told)?;
+        let waits = Waits::of(&listing.tasks, plan, told)?;
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
             let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
@@ -466,7 +466,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let store = self.store.as_ref();
         let open = Open::of(store)?;
         let told = self.questions_of(open.tasks())?;
-        let plan = |id: &str| store.text(id, TaskFile::Plan);
+        let plan = |id: &str| store.plan(id);
         let listed = self.listed(store, &open);
         let board = Board::of(self.crew(roster), open, plan, &told)?;
         Ok(board.offering(listed).told(self.stages.stages()))
@@ -482,7 +482,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Board<'r>, CompanyError> {
         let open = Open::of(write)?;
         let listed = self.listed(write, &open);
-        let plan = |id: &str| write.text(id, TaskFile::Plan);
+        let plan = |id: &str| write.plan(id);
         let board = Board::of(self.crew(roster), open, plan, &known.questions)?;
         Ok(board.offering(listed).told(known.stages))
     }

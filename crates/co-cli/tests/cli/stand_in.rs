@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 /// What the stand-in answers one request: a reply line.
+#[derive(Clone)]
 pub(crate) struct Answer(String);
 
 impl Answer {

@@ -21,11 +21,10 @@ use co_run::{
     RunsError, Search, Seen, Sends, Starts, State, Stays, Stop, Turn, What,
 };
 use co_shown::PageFile;
-use co_store::Plan;
 use co_store::called::called;
 use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
+use co_store::task::Tasks as _;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::{SignedDuration, Timestamp};
@@ -268,13 +267,8 @@ impl<'c, 'e> Queue<'c, 'e> {
             }
         };
         if let (Some(task), Some(row)) = (&what.task, &what.row) {
-            match store.text(task.as_str(), TaskFile::Plan) {
-                Ok(plan)
-                    if Plan::from(plan.as_str())
-                        .rows()
-                        .iter()
-                        .all(|planned| planned.id() != row) =>
-                {
+            match store.plan(task.as_str()) {
+                Ok(plan) if plan.every().iter().all(|planned| planned.id() != row) => {
                     return Err(Refusal::new(format!("not queued: {task} has no row {row}")));
                 }
                 Ok(_) => {}
@@ -391,7 +385,8 @@ impl<'c, 'e> Queue<'c, 'e> {
         Ok(self.script(repo, lane)?.map_or(Starts::Folder, Starts::Script))
     }
 
-    /// Makes the call to the other machine for the process at the other end of standard input.
+    /// Makes the call to the other machine for the process at the other end of standard input, and ends with the code of
+    /// what it came to.
     fn call(&self) -> Result<ExitCode, Refusal> {
         let lanes = Lanes::of(self.company.build())?;
         let folder = lanes
@@ -400,10 +395,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let machine = Machine::of(&self.company.home()?.path().join(folder))
             .map_err(|why| Refusal::new(format!("co run call: {why}")))?;
         let caller = io::stdin().as_fd().try_clone_to_owned().map(UnixStream::from);
-        caller
+        let relayed = caller
             .and_then(|caller| machine.relays(&caller))
             .map_err(|error| Refusal::new(format!("co run call: {error}")))?;
-        Ok(ExitCode::SUCCESS)
+        Ok(ExitCode::from(relayed.code()))
     }
 
     /// The script that starts the runs of `repo` in `lane`, in the company's main checkout.

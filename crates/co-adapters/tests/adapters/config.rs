@@ -12,7 +12,6 @@ const HARNESS: &str = r#"
 [member.ruby-1]
 work = "acme/work/ruby-1"
 ports = [47216, 47231]
-postgres = true
 note = "**You push nothing:** hand a change on as a patch file."
 
 [member.amber-1]
@@ -40,13 +39,6 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
 
     let red = config.member(&member_name("ruby-1")).expect("ruby-1 has a row");
     assert_eq!(red.work, PathBuf::from("acme/work/ruby-1"));
-    assert!(red.postgres);
-    assert!(
-        !config
-            .member(&member_name("amber-1"))
-            .expect("amber-1 has a row")
-            .postgres
-    );
     assert_eq!(config.skills(), ["plain-words", "rust-rules"]);
 
     let install = config

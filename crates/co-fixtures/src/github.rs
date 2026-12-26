@@ -1,7 +1,7 @@
 //! `FakeGitHub`, a `GitHub` answered from maps a test fills, or from a local repository for commits and compares; and
 //! `ScriptedGh`, a `gh` program that records each call and prints the answers a test gave, for the live `Gh`.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::slice;
@@ -328,8 +328,8 @@ pub enum Asked {
     MergeBase(String, String, String),
     /// How many commits a head has that its base lacks, of a repository, a base and a head.
     Ahead(String, String, String),
-    /// A file's text, by its repository, path and ref.
-    FileText(String, String, String),
+    /// The texts of files asked together, by their repository, paths and ref.
+    FileTexts(String, Vec<String>, String),
     /// Whether a release is out.
     Published(ReleaseRef),
     /// The file a run kept, by the run's id and the artifact's name.
@@ -1123,12 +1123,14 @@ impl GitHub for FakeGitHub {
         Ok(Vec::new())
     }
 
-    fn file_text(&self, repo: &RepoName, path: &str, git_ref: &str) -> Result<Option<String>> {
-        self.read(Asked::FileText(repo.to_string(), path.to_owned(), git_ref.to_owned()))?;
-        Ok(self
-            .texts
-            .get(&(repo.to_string(), path.to_owned(), git_ref.to_owned()))
-            .cloned())
+    fn file_texts(&self, repo: &RepoName, paths: &[&str], git_ref: &str) -> Result<HashMap<String, Option<String>>> {
+        let asked: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+        self.read(Asked::FileTexts(repo.to_string(), asked.clone(), git_ref.to_owned()))?;
+        let text = |path: String| {
+            let text = self.texts.get(&(repo.to_string(), path.clone(), git_ref.to_owned()));
+            (path, text.cloned())
+        };
+        Ok(asked.into_iter().map(text).collect())
     }
 
     fn published(&self, release: &ReleaseRef) -> Result<bool> {

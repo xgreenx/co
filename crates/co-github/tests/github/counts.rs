@@ -2,13 +2,13 @@
 
 use co_core::PullRequestRef;
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Counts, GitHub, Limit, Payer, ReadTokens};
+use co_github::{Counted, Counts, GitHub, Limit, Part, Payer, ReadTokens};
 
 use crate::{repo, sha};
 
 const LIMITED: &str = "gh: API rate limit already exceeded for installation ID 1.";
-const LIMITS: &str = r#"{"resources": {"core": {"limit": 5000, "used": 7, "remaining": 4993, "reset": 1},
-    "graphql": {"limit": 6000, "used": 5990, "remaining": 10, "reset": 1},
+const LIMITS: &str = r#"{"resources": {"core": {"limit": 5000, "used": 7, "remaining": 4993, "reset": 1798250400},
+    "graphql": {"limit": 6000, "used": 5990, "remaining": 10, "reset": 1798250400},
     "search": {"limit": 30, "used": 0, "remaining": 30, "reset": 1}}}"#;
 
 /// An App that is installed on `acme` alone.
@@ -22,13 +22,12 @@ impl ReadTokens for Installed {
 
 /// What was counted, as lines of the payer, the route, the calls and those refused.
 fn taken(counts: &Counts) -> Vec<String> {
-    let counted = counts.take().into_iter();
-    let lines = counted.flat_map(|(payer, routes)| {
-        routes
-            .into_iter()
-            .map(move |(route, times)| format!("{payer}: {route} {} {}", times.calls, times.refused))
-    });
-    lines.collect()
+    let lines = counts.take().into_iter();
+    let lines = lines
+        .map(|(Counted { payer, route, .. }, times)| format!("{payer}: {route} {} {}", times.calls, times.refused));
+    let mut lines: Vec<String> = lines.collect();
+    lines.sort();
+    lines
 }
 
 /// Break: keep a number, a commit or a repository in the route, and each item is a line of its own.
@@ -57,7 +56,7 @@ fn calls_of_one_kind_are_one_route_whatever_they_ask_for() {
             "the login gh holds: actions/jobs/N/logs 2 0",
             "the login gh holds: commits/heads 2 0",
             "the login gh holds: compare 2 0",
-            "the login gh holds: graphql File 2 0",
+            "the login gh holds: graphql Files 2 0",
             "the login gh holds: graphql Head 2 0",
             "the login gh holds: pulls/N/reviews 2 0",
             "the login gh holds: repository 2 0",
@@ -100,9 +99,31 @@ fn the_limits_are_read_while_a_pause_holds_every_other_call() {
     let graphql = Limit {
         limit: 6000,
         used: 5990,
+        reset: 1_798_250_400,
     };
     assert_eq!((limits.graphql, limits.rest.used), (graphql, 7));
     assert_eq!(gh.limits(&Payer::App("else".to_owned())).expect("no fault"), None);
     assert_eq!(script.tokens(), ["reads-acme", "reads-acme"]);
     assert_eq!(taken(&counts), Vec::<String>::new());
+}
+
+/// Break: start the threads that ask beside each other without their part, or keep the part once its work is done.
+#[test]
+fn calls_on_helper_threads_count_for_the_part_that_starts_them() {
+    let script = ScriptedGh::new(&[Answer::ok(r#"{"data": {}}"#)]);
+    let counts = Counts::default();
+    let gh = script.gh().counted_in(counts.clone());
+    let links = (1..=200).map(|number| format!("https://github.com/o/r/pull/{number}"));
+    let prs: Vec<PullRequestRef> = links.map(|link| link.parse().expect("a PR link")).collect();
+    let part = Part::route("next");
+    part.clone().does(|| gh.heads(&prs)).expect("an answer");
+    let asked: Vec<(Part, u64)> = counts
+        .take()
+        .into_iter()
+        .map(|(asked, times)| (asked.part, times.calls))
+        .collect();
+    assert!(matches!(asked.as_slice(), [(one, 2..)] if *one == part), "{asked:?}");
+
+    gh.heads(&prs[..1]).expect("an answer");
+    assert!(counts.take().keys().all(|asked| asked.part != part));
 }
