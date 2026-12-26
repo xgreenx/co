@@ -597,9 +597,14 @@ impl Mailroom {
         self.index.self_merges.open()
     }
 
-    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    /// Whether the daemon started the merge of `pr` at `head` by itself and starts it there no more.
     pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
         self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether GitHub refused the first one of `pr` at `head`, so that the next is the last.
+    pub fn self_merges_again(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.goes_again(pr, head)
     }
 
     /// Whether one of those in `repo` has not ended.
