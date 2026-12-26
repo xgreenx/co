@@ -13,10 +13,11 @@ use std::{fs, thread};
 use crate::traffic::Screened;
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Belongs, Details, Draft};
-use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::nothing_before;
 use co_fixtures::member_name;
+use co_fixtures::settings::settings;
 use co_github::{MergeMethod, Seen, WaitsOn};
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::awaited::{
@@ -928,8 +929,7 @@ impl Desk {
                 }),
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
-                limits: Arc::new(limits),
-                roles: Arc::new(Build::compiled().roles().expect("the roles")),
+                settings: settings(limits),
             },
             reading: Reading {
                 room: Arc::clone(&room),
@@ -1248,6 +1248,7 @@ fn an_answer_to_a_member_that_is_off_closes_its_ask() {
             never: Never::Anything,
             reason: "a test".to_owned(),
         }],
+        ..StaffLimits::default()
     });
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");

@@ -183,7 +183,7 @@ impl Company<'_> {
     /// shows.
     pub fn untold(&self, looking: &Looking<'_>) -> Result<Option<News>, CompanyError> {
         let Looking { member, hidden, now } = *looking;
-        if !self.config.routing.news.serves(&member.name) {
+        if !self.config.routing.news.serves(&member.name, &member.role) {
             return Ok(None);
         }
         let roster = self.staff()?;

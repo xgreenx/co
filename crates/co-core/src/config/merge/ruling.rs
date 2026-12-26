@@ -348,6 +348,14 @@ impl MergeTable {
         })
     }
 
+    /// The role and the check of each approve that the company's merge of `path` waits for, but of a row that names `lines`.
+    pub fn asks(&self, repo: &Repo, path: &str) -> impl Iterator<Item = (&str, &str)> {
+        let never = self.rulings.never.get(repo).is_some_and(|never| never.hold(path));
+        let rows = self.rulings.asked.iter();
+        rows.filter(move |row| !never && row.lines.is_none() && row.names(repo, path))
+            .map(|row| (row.role.as_str(), row.check.as_str()))
+    }
+
     /// The rule that leaves `path` of `file` to the owner; none where the company merges it.
     fn held(&self, repo: &Repo, file: &Changed<'_>, path: &str, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
         let Rulings {

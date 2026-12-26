@@ -174,7 +174,11 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         }
         self.judge.unstopped(complete)?;
         match self.sending.starts_self_merge(complete, before.clone()) {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(checked) = &complete.checked {
+                    tracing::info!(pr = %line.pr, head = %act.head(), "co_watch::selfmerge: {checked}");
+                }
+            }
             // Each is a change of the log since the line was judged, and brings the next judgement.
             Err(NotStarted::Off | NotStarted::Moved | NotStarted::Held | NotStarted::Before | NotStarted::Busy) => {
                 return Ok(Standing::Waits);
@@ -191,21 +195,28 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
                 !untold(&seen)
             });
         }
-        let last = |mailroom: &Mailroom| mailroom.self_merges_again(&line.pr, act.head());
-        let refused = match self.sending.room.read(last) {
-            true => MergeEnd::Refused,
-            false => MergeEnd::Again,
+        let refused = match self.rests_until(complete) {
+            Some(_) => MergeEnd::Refused,
+            None => MergeEnd::Again,
         };
         Ok(match self.ends(&line.pr, seen, refused)? {
-            Some(MergeEnd::Again) => Standing::Until(now + PAUSE),
+            Some(MergeEnd::Again) => Standing::Until(self.rests_until(complete).unwrap_or(now + PAUSE)),
             _ => Standing::Waits,
         })
     }
 
-    /// When the wait of `complete` after its line and the last verdict on it ends; none where it is over at `now`, or there is none.
+    /// When the [`PAUSE`] after GitHub's refusal of `complete` ends; none where it refused none.
+    fn rests_until(&self, complete: &Complete) -> Option<Timestamp> {
+        let refused = |mailroom: &Mailroom| mailroom.self_merge_refused_at(&complete.line.pr, complete.act.head());
+        self.sending.room.read(refused).map(|at| Timestamp::from(at) + PAUSE)
+    }
+
+    /// When `complete` may start, by its wait after its line and the last verdict on it, and by the rest after a refusal;
+    /// none where both are over at `now`.
     fn waits(&self, complete: &Complete, now: Timestamp) -> Result<Option<Timestamp>, Refusal> {
+        let rests = self.rests_until(complete).filter(|until| *until > now);
         if complete.wait <= SignedDuration::ZERO {
-            return Ok(None);
+            return Ok(rests);
         }
         let id = complete.line.id;
         let logged = self.sending.room.read(|mailroom| mailroom.line(id));
@@ -213,7 +224,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         let asked = Timestamp::from(logged.message().map_err(Refusal::of)?.at);
         let last = complete.judged.map_or(asked, |judged| asked.max(judged.into()));
         let until = last + complete.wait;
-        Ok((until > now).then_some(until))
+        Ok(rests.max((until > now).then_some(until)))
     }
 
     /// Judges the line on `pr` at `now`, and merges it where nothing is missing at a second look either.
@@ -397,6 +408,10 @@ where
                 // It was merged or taken back while it was judged.
                 self.judged.reads.remove(&line.pr);
                 continue;
+            }
+            if matches!(looked, Ok(Standing::Until(_))) {
+                // Nothing is in its way, so a cause that comes back is news.
+                told.remove(&line.pr);
             }
             let why = self.keep(&line, subject, looked, now);
             for why in told.entry(line.pr.clone()).or_default().news(why) {

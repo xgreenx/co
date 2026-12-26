@@ -23,6 +23,7 @@ test = false
 cargo_metadata.workspace = true
 clap.workspace = true
 co-adapters.workspace = true
+co-callers.workspace = true
 co-command.workspace = true
 co-core.workspace = true
 co-disk.workspace = true

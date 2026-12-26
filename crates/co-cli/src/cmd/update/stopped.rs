@@ -144,6 +144,9 @@ impl fmt::Display for Failed {
 pub trait Tell {
     /// Tells them of `failed`.
     fn tell(&self, failed: &Failed) -> Result<Told, Refusal>;
+
+    /// Has the daemon that runs take the settings that stand, as one set.
+    fn take(&self) -> Result<Took, Refusal>;
 }
 
 /// The daemon of the main checkout's store, which tells them through [`FailedRoute`], and the page's server beside it.
@@ -167,6 +170,12 @@ impl Tell for CompanyDaemon {
         let id = StoreId::of(&self.tasks)?;
         let socket = Socket::of(&id, StoreKind::Company)?;
         Ok(ask::<FailedRoute>(&socket, failed, ANSWER)?)
+    }
+
+    fn take(&self) -> Result<Took, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        Ok(ask::<TakeSettingsRoute>(&socket, &(), ANSWER)?)
     }
 }
 
@@ -203,6 +212,62 @@ impl Update<'_> {
             writeln!(err, "co update: the managers were not told ({e})").ok();
         }
     }
+}
+
+impl Update<'_> {
+    /// Has the daemon take the settings that stand as it runs: whether it did. One that does not answer, or whose program
+    /// knows no such ask, starts anew instead. Settings that it refuses stop the update: a start would end at them too.
+    pub(crate) fn taken(&self, tree: &Tree, out: &mut dyn Write, err: &mut dyn Write) -> Result<bool, Stop> {
+        match self.tell.take() {
+            Ok(Took::These(files)) => {
+                writeln!(
+                    out,
+                    "co update: the daemon goes by the new {} as it runs",
+                    files.join(", ")
+                )
+                .ok();
+                Ok(true)
+            }
+            Ok(Took::Nothing) => Ok(true),
+            Ok(Took::NeedsStart) => Ok(false),
+            Ok(Took::Refused(why)) => Err(Stop::new(
+                Some(tree),
+                Step::Settings,
+                format!("the daemon goes on by the settings it has: {why}"),
+            )),
+            Err(e) => {
+                writeln!(
+                    err,
+                    "co update: the daemon starts anew, since it took no settings as it runs ({e})"
+                )
+                .ok();
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// `settings.take`: has the daemon go by the settings that stand.
+pub struct TakeSettingsRoute;
+
+impl Route for TakeSettingsRoute {
+    const NAME: &'static str = "settings.take";
+    type Ask = ();
+    type Answer = Took;
+}
+
+/// What `settings.take` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Took {
+    /// The daemon goes by these files as they stand now, and by the others as before.
+    These(Vec<String>),
+    /// It went by them already.
+    Nothing,
+    /// One of the changes counts only from a start on.
+    NeedsStart,
+    /// One does not read, or they do not go together: it goes by none of them, for this reason.
+    Refused(String),
 }
 
 /// `update.failed`: what stopped an update, from which the daemon words its message to the managers.

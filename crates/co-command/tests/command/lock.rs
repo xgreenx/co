@@ -421,12 +421,18 @@ fn a_part_that_is_changed_missing_or_can_t_be_run_is_named_and_a_lay_mends_it() 
     Ok(())
 }
 
+/// Break: read the names alone, and a role in the table locks nobody, or frees nobody.
 #[test]
-fn a_member_is_locked_by_name_or_with_all_but_some() -> Outcome {
+fn a_member_is_locked_by_name_or_role_or_with_all_but_some() -> Outcome {
     let all = TABLE.replace("only", "all-but");
     let (only, but): (Lock, Lock) = (toml::from_str(TABLE)?, toml::from_str(&all)?);
-    assert!(only.who.holds("one") && !only.who.holds("two"));
-    assert!(!but.who.holds("one") && but.who.holds("two"));
+    for (name, role, named) in [("one", "tester", true), ("two", "one", true), ("two", "tester", false)] {
+        assert_eq!(
+            (only.who.holds(name, role), but.who.holds(name, role)),
+            (named, !named),
+            "{name}, {role}"
+        );
+    }
     Ok(())
 }
 

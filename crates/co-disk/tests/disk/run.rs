@@ -5,10 +5,9 @@ use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, RunError, SystemClock};
+use co_core::{Command, CommandRunner, Done, RunError, System, SystemClock};
 use co_disk::{Cache, Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
 use co_docker::{Docker as Dockers, GaveBack, UNHURRIED};
-use co_fixtures::AnySystem;
 use rustix::fs::{FlockOperation, flock};
 
 use crate::{Home, TARGET};
@@ -22,7 +21,7 @@ struct Docker(&'static str);
 impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         if command.argv()[0] != "docker" {
-            return AnySystem.run(command);
+            return System::default().run(command);
         }
         Ok(Done {
             program: "docker".to_owned(),
@@ -231,7 +230,7 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
     let disk = Disk {
         rules: &home.rules,
         home: home.folder.path(),
-        runner: &AnySystem,
+        runner: &System::default(),
     };
     let run = Run {
         disk: &disk,

@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use co_cli::cmd::pages::{KeptPages, TellsOrders, TellsPages, Which};
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, StaffLimits, SystemClock};
+use co_core::{Build, StaffLimits, SystemClock};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::settings::settings;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -20,7 +21,6 @@ use co_watch::standings::OpenRequests;
 /// The daemon's answers over the tasks of `folder` and an empty mailroom in `mail`, before it read GitHub.
 fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
     let build = Build::compiled();
-    let config = Config::load(&build).expect("the build's tables");
     let history = History {
         tasks: "9a8b7c".into(),
         log: Vec::new(),
@@ -33,16 +33,15 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         store: Arc::clone(&store),
         standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
         github: Arc::new(FakeGitHub::new()),
-        config: config.clone(),
+        settings: settings(StaffLimits::default()),
         build: build.clone(),
-        limits: Arc::new(StaffLimits::default()),
         room: Arc::clone(&room),
         program: None,
         held: Mutex::default(),
         clock: Arc::new(SystemClock),
     };
     Arc::new(KeptPages {
-        config,
+        settings: settings(StaffLimits::default()),
         build,
         store,
         room,

@@ -29,9 +29,10 @@ impl<G: GitHub> Teller<G> {
     /// passed or failed: the rollout, or the repair, is its next step. GitHub is read once, and not at all when no open
     /// task holds such an approve.
     pub(crate) fn released(&mut self, repo: &Repo, sha: &Sha) -> Result<(), Untold> {
+        let set = self.reads.settings.now();
         let approved = self
             .reads
-            .present(|index, present| Approved::at(index, sha, &self.reads.roles, present));
+            .present(|index, present| Approved::at(index, sha, &set.config.roles, present));
         let Approved(approved) = approved.map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: the releases approved were not read");
             Untold

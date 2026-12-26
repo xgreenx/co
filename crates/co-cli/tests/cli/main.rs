@@ -4,6 +4,7 @@
 
 mod agent;
 mod awaited;
+mod callers;
 mod calls;
 mod chat_answers;
 mod chat_members;
@@ -58,6 +59,7 @@ mod publish;
 mod push_stop;
 mod queue;
 mod ran;
+mod reading;
 mod rehearsal;
 mod renamed;
 mod repaired;
@@ -72,6 +74,7 @@ mod slack;
 mod small;
 mod staff;
 mod stand_in;
+mod taking;
 mod task;
 mod ten_rows;
 mod tokens;

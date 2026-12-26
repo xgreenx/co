@@ -926,7 +926,12 @@ impl Desk {
 
     /// Each of `keys` approves PR 9 at [`HEAD`]: what they printed.
     fn approve(&self, keys: &[&str]) -> String {
-        keys.iter().map(|key| self.judge(key, &["approve"])).collect()
+        let says = |key: &str| match key {
+            // The merge asks it of the auditor, since PR 9 changes a file of the gate.
+            "security-auditor" => self.judge(key, &["approve", "--checks", "not-critical"]),
+            _ => self.judge(key, &["approve"]),
+        };
+        keys.iter().map(|key| says(key)).collect()
     }
 
     /// The notices sent to `local_<key>` since the last read, which this read takes.

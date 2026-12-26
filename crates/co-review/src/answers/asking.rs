@@ -15,8 +15,8 @@ use serde::Serialize;
 
 use super::given::Says;
 use super::{
-    AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, GivenAnswers, GivenGrounds, Grounds, Half,
-    Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
+    AddAnswers, AnswerLog, AnswerRow, Answered, AskedHead, AskedHere, AskedPoint, GivenAnswers, GivenGrounds, Grounds,
+    Half, Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
 use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
@@ -253,7 +253,7 @@ impl Company<'_, Store> {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
                 if AnswerLog::of(&*write, at.task_id, at.pr)?.at(at.sha).is_none() {
-                    write.add_task_rows(at.task_id, &[self.row(at, RowBody::Asked(asked))], "asked")?;
+                    write.add_answers(at.task_id, &[self.row(at, RowBody::Asked(asked))], "asked")?;
                 }
                 Ok::<_, CompanyError>(())
             })?;
@@ -271,8 +271,7 @@ impl Company<'_, Store> {
 
     fn log(&self, at: AskedAt<'_>, body: RowBody, kind: &str) -> Result<(), CompanyError> {
         let row = self.row(at, body);
-        self.store
-            .write(|write| Ok(write.add_task_rows(at.task_id, &[row], kind)?))
+        self.store.write(|write| write.add_answers(at.task_id, &[row], kind))
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
