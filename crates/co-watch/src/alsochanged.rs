@@ -49,8 +49,11 @@ pub struct NamedFiles {
     pub repos: BTreeSet<Repo>,
     /// Their paths there. A folder names no file: many rows share one.
     pub files: BTreeSet<String>,
-    /// The requests that the member knows: its own, and those of the rows.
+    /// The requests that the member knows: its own of this task, and those of the rows.
     pub known: BTreeSet<PullRequestRef>,
+    /// The member's session.
+    #[serde(default)]
+    pub taker: String,
 }
 
 /// The requests that change functions of those files, in the order of their links.
@@ -75,7 +78,10 @@ impl NamedFiles {
         rows: impl Iterator<Item = &'r Row>,
         taker: &str,
     ) -> NamedFiles {
-        let mut named = NamedFiles::default();
+        let mut named = NamedFiles {
+            taker: taker.to_owned(),
+            ..NamedFiles::default()
+        };
         let mut taken = BTreeSet::new();
         for row in rows {
             let repos = row.repos_in(&task.repos);
@@ -133,6 +139,33 @@ impl NamedFiles {
             }
         }
         Ok(AlsoChanged(found))
+    }
+}
+
+/// Whose a request is.
+#[derive(Clone, Copy, Debug)]
+pub struct Author<'a> {
+    /// The session.
+    pub session: &'a str,
+    /// The name.
+    pub name: &'a str,
+}
+
+impl AlsoChanged {
+    /// Each with its author, as `whose` tells it, but for those of `taker`: it knows its own, whichever task they are of.
+    pub fn by_others<'a>(
+        self,
+        taker: &str,
+        whose: impl Fn(&PullRequestRef) -> Option<Author<'a>>,
+    ) -> AlsoChanged {
+        let authored = |mut one: Changing| {
+            let author = whose(&one.request);
+            one.author = author.map(|author| author.name.to_owned());
+            author
+                .is_none_or(|author| author.session != taker)
+                .then_some(one)
+        };
+        AlsoChanged(self.0.into_iter().filter_map(authored).collect())
     }
 }
 

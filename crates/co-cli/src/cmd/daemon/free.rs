@@ -26,6 +26,7 @@ use co_watch::{
     alsochanged::{
         AlsoChanged,
         AlsoChangedRoute,
+        Author,
         NamedFiles,
     },
     standings::OpenRequests,
@@ -64,20 +65,18 @@ pub struct AlsoChanges {
 
 impl Answer<AlsoChangedRoute> for AlsoChanges {
     fn answer(&self, _: &Asking, named: NamedFiles) -> Result<AlsoChanged, Refusal> {
-        let mut found = named.also_changed(&*self.standings, &self.state)?;
+        let found = named.also_changed(&*self.standings, &self.state)?;
         if found.0.is_empty() {
             return Ok(found);
         }
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         let (tasks, roster) = (company.store.tasks()?, company.store.roster()?);
-        for one in &mut found.0 {
-            let task = tasks.task_of(&Subject::from(&one.request));
-            let author = task.and_then(|task| {
-                Some(task.name_of(task.self_reviewer(&one.request)?, &roster))
-            });
-            one.author = author.map(str::to_owned);
-        }
-        Ok(found)
+        Ok(found.by_others(&named.taker, |request| {
+            let task = tasks.task_of(&Subject::from(request))?;
+            let session = task.self_reviewer(request)?;
+            let name = task.name_of(session, &roster);
+            Some(Author { session, name })
+        }))
     }
 }

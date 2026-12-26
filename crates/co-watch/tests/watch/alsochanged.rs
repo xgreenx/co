@@ -17,6 +17,7 @@ use co_core::{
 use co_watch::{
     alsochanged::{
         AlsoChanged,
+        Author,
         Changing,
         NamedFiles,
     },
@@ -105,6 +106,7 @@ impl Bakery {
                 .iter()
                 .map(|&number| Bakery::request(number))
                 .collect(),
+            taker: "local_ada".to_owned(),
         };
         named
             .also_changed(self, self.state.path())
@@ -145,6 +147,30 @@ fn a_request_is_named_by_the_functions_it_changes_in_the_files_of_the_row() {
         AlsoChanged::default()
     );
     assert_eq!(bakery.also_changed(&[], &[]), AlsoChanged::default());
+}
+
+/// Breaks: name the member's own request of another task; or leave out one whose author nobody knows.
+#[test]
+fn a_member_s_own_request_is_not_named_to_it() {
+    let found = AlsoChanged(vec![
+        changing(7, &["a"]),
+        changing(8, &["a"]),
+        changing(9, &["a"]),
+    ]);
+    let whose = |request: &PullRequestRef| match request.number {
+        7 => Some(("local_ada", "ada")),
+        8 => Some(("local_ben", "ben")),
+        _ => None,
+    };
+    let whose = |request: &PullRequestRef| {
+        whose(request).map(|(session, name)| Author { session, name })
+    };
+    let mut theirs = changing(8, &["a"]);
+    theirs.author = Some("ben".to_owned());
+    assert_eq!(
+        found.by_others("local_ada", whose),
+        AlsoChanged(vec![theirs, changing(9, &["a"])])
+    );
 }
 
 /// Breaks: print a heading over nothing; or name every function of a request that changes many.
