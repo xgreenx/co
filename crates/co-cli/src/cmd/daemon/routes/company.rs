@@ -20,7 +20,7 @@ use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
 use co_store::board::Boards;
 use co_store::publish::LOG;
-use co_store::queue::Queues;
+use co_watch::queues::Queues;
 
 use super::Handlers;
 use crate::cmd::daemon::Daemon;
@@ -57,7 +57,7 @@ impl Common<'_> {
         };
         let queues = Queues {
             store: Arc::clone(store.reading()),
-            carry: self.carry.clone(),
+            standings: Arc::clone(&self.standings),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
