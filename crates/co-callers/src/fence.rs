@@ -10,6 +10,7 @@ use co_core::{
     CommandRunner,
     Done,
     Env,
+    Refuses,
     RunError,
     SANDBOX,
 };
@@ -157,6 +158,8 @@ pub enum FenceError {
         source: io::Error,
     },
 }
+
+impl Refuses for FenceError {}
 
 /// What the programs of one command may do in a fence, beyond what it allows each.
 #[derive(Clone, Debug, Default)]

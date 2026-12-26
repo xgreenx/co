@@ -344,9 +344,10 @@ fn a_commit_that_does_not_compile_is_told_and_left_for_an_hour() {
 fn the_code_of_a_repository_of_no_project_is_compiled_as_that_of_others() {
     for (project, whose) in [("o/other", CodeOf::Others), ("o/r", CodeOf::Company)] {
         let desk = Desk::new();
-        desk.main_of("o/r");
+        let (origin, head) = desk.main_of("o/r");
+        origin.run(&["update-ref", "refs/pull/7/head", head.as_str()]);
         desk.project(&[project]);
-        let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+        let mut duty = desk.duty(FakeGitHub::new(), slice::from_ref(&head));
         duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
         assert_eq!(desk.compiler.whose(), [whose]);
     }

@@ -159,7 +159,6 @@ impl TypeScript<'_> {
             Whose::Ours => Bounds::default(),
             Whose::Others(bounds) => bounds,
         };
-        let refused = |error: FenceError| Refusal::new(error.to_string());
         let Some(installed) = Installed::find(self.folder) else {
             return match self.whose {
                 Whose::Ours => Ok(None),
@@ -178,7 +177,7 @@ impl TypeScript<'_> {
         match stands {
             Ok(fence) => Ok(Some((fence, installed))),
             Err(FenceError::NoSandbox(_)) if self.whose == Whose::Ours => Ok(None),
-            Err(error) => Err(refused(error)),
+            Err(error) => Err(error.into()),
         }
     }
 
