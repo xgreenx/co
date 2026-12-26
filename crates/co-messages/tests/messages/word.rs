@@ -915,13 +915,16 @@ fn only_a_file_that_was_laid_is_taken() {
         commands.handing.lay(&b"c"[..]).expect("it is laid"),
     );
     let at = |name: &LaidName| commands.path(&name.to_string());
-    let elsewhere = commands.folder.path().join("elsewhere.txt");
-    fs::write(&elsewhere, "elsewhere").expect("a file");
+    let elsewhere = |name: &str| {
+        let path = commands.folder.path().join(name);
+        fs::write(&path, "elsewhere").expect("a file");
+        path
+    };
     for name in [&linked.name, &named.name] {
         fs::remove_file(at(name)).expect("it goes");
     }
-    symlink(&elsewhere, at(&linked.name)).expect("a link");
-    fs::hard_link(&elsewhere, at(&named.name)).expect("a second name");
+    symlink(elsewhere("one.txt"), at(&linked.name)).expect("a link");
+    fs::hard_link(elsewhere("two.txt"), at(&named.name)).expect("a second name");
     let grown = File::options().write(true).open(at(&long.name)).expect("it opens");
     grown.set_len(LARGEST + 1).expect("its length");
     for (name, why) in [
