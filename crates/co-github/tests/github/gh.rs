@@ -58,7 +58,10 @@ mod reads {
         let unruled = "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)";
         let private = ScriptedGh::new(&[Answer::failed(unruled), Answer::ok(r#"{"protected": false}"#)]);
         assert!(!private.gh().guarded(&o_r, "fix").expect("no rulesets"));
-        let refused = ScriptedGh::new(&[Answer::failed("gh: Resource not accessible (HTTP 403)")]);
+        let refused = ScriptedGh::new(&[
+            Answer::failed("gh: Resource not accessible (HTTP 403)"),
+            Answer::ok(r#"{"protected": false}"#),
+        ]);
         assert!(refused.gh().guarded(&o_r, "fix").is_err());
     }
 
