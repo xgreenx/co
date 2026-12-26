@@ -16,12 +16,14 @@ use co_core::{
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
 use co_github::Carry;
+use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_review::plan::{HandFile, Rewrite};
 use co_review::split::SplitAnswer;
+use co_review::wanted::Wanted;
 use co_store::log::LogRow as _;
 use co_store::raised::{Answer, Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
@@ -109,6 +111,23 @@ pub(crate) struct AskedOf(
     pub(crate) RefCell<BTreeMap<QuestionId, TaskId>>,
 );
 
+/// `wanted` by a member that has another row in work: the mend of what it broke.
+pub(crate) fn also(wanted: impl Into<Wanted>) -> Wanted {
+    let mut wanted = wanted.into();
+    wanted.said.mend = Some("the bell".to_owned());
+    wanted
+}
+
+/// How far the rows are, as a test sets it.
+#[derive(Default)]
+pub(crate) struct StagesOf(pub(crate) RefCell<Option<Stages>>);
+
+impl TellsStages for &StagesOf {
+    fn stages(&self) -> Option<Stages> {
+        self.0.borrow().clone()
+    }
+}
+
 /// The question `id` to the manager, which blocks nothing and `stands` so.
 pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
     Ok(Raised {
@@ -158,6 +177,8 @@ pub(crate) struct Desk {
     pub(crate) holds: Told,
     /// The open questions of every task.
     pub(crate) questions: AskedOf,
+    /// How far the rows are; nobody tells it until a test does.
+    pub(crate) stages: StagesOf,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
     /// The task's id.
@@ -218,6 +239,7 @@ impl Desk {
                 RefCell::new(Vec::new()),
                 RefCell::new(BTreeMap::new()),
             ),
+            stages: StagesOf::default(),
             later: None,
             task,
             id: OnceCell::new(),
@@ -496,6 +518,7 @@ impl Desk {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(&self.holds),
             questions: Box::new(&self.questions),
+            stages: Box::new(&self.stages),
         }
     }
 

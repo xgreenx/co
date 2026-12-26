@@ -30,11 +30,13 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Subcommand;
-use co_core::daemon::ask;
-use co_core::{Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
+use co_command::ghapp::handed::ByDaemon;
+use co_core::daemon::{Socket, ask};
+use co_core::{Build, Config, Decision, MANAGER, PullRequestRef, Refusal, TEAM_LEAD, TaskId, Verdict, WATCHER};
 use co_github::{Carry, Gh, Git, GitHub, Known, MainRow, SecondLook};
 use co_ledger::ConsentError;
 use co_ledger::stages::{self, Stages, StagesRoute};
@@ -43,7 +45,7 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
 use co_review::company::{Assignment, Company, Took};
-use co_review::holds::Holds;
+use co_review::holds::{Holds, TellsStages};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -169,6 +171,12 @@ impl TellsQuestions for crate::Company<'_> {
     }
 }
 
+impl TellsStages for &crate::Company<'_> {
+    fn stages(&self) -> Option<Stages> {
+        crate::Company::stages(self, None).ok()
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -217,6 +225,7 @@ impl crate::Company<'_> {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
             questions: Box::new(self),
+            stages: Box::new(self),
         })
     }
 
@@ -232,10 +241,22 @@ impl crate::Company<'_> {
         main.mains(&main.pin()?)
     }
 
+    /// The company's App: the daemon hands out its tokens.
+    pub(crate) fn app(&self) -> ByDaemon<Socket, Build> {
+        let socket = self
+            .socket()
+            .inspect_err(|error| tracing::debug!(%error, "co: no daemon to ask for a token"));
+        ByDaemon {
+            daemon: socket.ok().cloned(),
+            own: self.build().clone(),
+        }
+    }
+
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
         let reads = AppReads {
             build: self.build().clone(),
+            app: Arc::new(self.app()),
             refused: Refused::default(),
         };
         Ok(reads.github(self.real_tool("gh")?))

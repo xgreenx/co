@@ -261,7 +261,7 @@ impl Case {
             .map(|tell| {
                 let name = tell.address.trim_start_matches("local_");
                 let row = |says: &str| {
-                    let before = tell.text.lines().next()?.split_once(says)?.0;
+                    let before = tell.text.lines().find_map(|line| line.split_once(says))?.0;
                     Some(before.rsplit(' ').next()?.trim_matches('`').to_owned())
                 };
                 let news = [

@@ -37,7 +37,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         build: build.clone(),
         limits: Arc::new(StaffLimits::default()),
         room: Arc::clone(&room),
-        built: None,
+        program: None,
         held: Mutex::default(),
         clock: Arc::new(SystemClock),
     };

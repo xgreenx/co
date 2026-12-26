@@ -65,6 +65,9 @@ impl<'t> Others<'t> {
             return Others { asking };
         }
         for entry in task.thread(&pr.into()) {
+            if let Some(verdict) = entry.verdict() {
+                asking.retain(|(who, last)| last.role != verdict.role || !verdict.lifts.contains_key(*who));
+            }
             let by = task.member_id(&entry.event.session);
             let Some(verdict) = entry.verdict().filter(|given| by != member || given.role != *role) else {
                 continue;

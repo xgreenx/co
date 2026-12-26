@@ -107,6 +107,7 @@ pub(crate) fn sample() -> Outcome<Table> {
     };
     for (key, stage, next, moved, links) in ROWS {
         let mut standing = Standing {
+            writes: None,
             stage,
             steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
             time: None,

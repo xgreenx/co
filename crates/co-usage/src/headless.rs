@@ -12,10 +12,10 @@ use crate::tokens::Tokens;
 
 /// The switches that keep the user's own context out of a session's first request, beside `--setting-sources ""`.
 const SWITCHES: [&str; 4] = [
+    "CLAUDE_CODE_DISABLE_ATTACHMENTS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
     "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS",
-    "CLAUDE_CODE_DISABLE_ATTACHMENTS",
 ];
 
 /// A session that reads its input from stdin and ends with its answer. It loads no settings, hooks, CLAUDE.md,

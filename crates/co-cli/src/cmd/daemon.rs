@@ -25,6 +25,7 @@ pub mod serves;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod tokens;
 pub mod untaken;
 
 use std::env;
@@ -49,6 +50,7 @@ use co_core::{
     StaffLimits, System, SystemClock, Wakes,
 };
 use co_github::{Carry, Gh, KeptCarry, Known, Mirrors, SecondLook};
+use co_messages::answer::Identify;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -100,8 +102,9 @@ use hearing::StoreHearing;
 use now::Now;
 use open_files::OpenFiles;
 use parts::Parts;
-use pressing::Tended;
+use pressing::{LiveStages, Tended};
 use serves::{Rehearsal, Serves};
+use tokens::Tokens;
 
 use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::Print;
@@ -141,6 +144,7 @@ impl TaskSettles for StoreSettles {
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
             questions: Box::new(&*self.room),
+            stages: Box::new(Untold),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -371,6 +375,8 @@ pub struct Daemon {
     known: Known,
     /// Which earlier verdicts count at a head, for each of its parts that only tells of them.
     carry: Arc<KeptCarry>,
+    /// What tells how far the rows are, for each of its parts that asks who is at work; empty until the daemon reads them.
+    stages: LiveStages,
     /// Where it binds its socket.
     socket: PathBuf,
     /// The settings of its company.
@@ -455,6 +461,7 @@ impl Daemon {
             known,
             refused,
             carry: Arc::new(carry),
+            stages: LiveStages::default(),
             home,
             socket,
             build: build.clone(),
@@ -839,6 +846,15 @@ impl Daemon {
             Arc::clone(self.store.reading()),
             room,
         ))
+    }
+
+    /// What hands out the App's tokens, to the callers that `identify` names in the log.
+    pub fn tokens(&self, identify: Arc<dyn Identify>) -> Tokens {
+        Tokens {
+            mint: self.serves.app(&self.build),
+            build: self.build.clone(),
+            identify,
+        }
     }
 
     /// GitHub, as what it serves may reach it.

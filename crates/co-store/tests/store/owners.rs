@@ -1,7 +1,7 @@
 //! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
 //! a PR that waits on the manager alone.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
@@ -65,6 +65,7 @@ fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
         since_bytes: 0,
         unled: false,
         beside: None,
+        lifts: BTreeMap::new(),
         back: Vec::new(),
     }
 }

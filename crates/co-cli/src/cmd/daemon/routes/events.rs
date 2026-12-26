@@ -31,7 +31,6 @@ use crate::cmd::daemon::pressing::PressNews;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::pages::{KeptPages, TellsOrders, TellsPages};
 use crate::main_head::MainSettings;
-use crate::provenance::Provenance;
 
 /// The titles that the board's kept requests hold.
 struct OwnTitles(Arc<Prs<Gh>>);
@@ -89,11 +88,12 @@ impl Common<'_> {
             build: self.daemon.build.clone(),
             limits: self.limits.clone(),
             room: self.room.clone(),
-            built: Provenance::here().commit().map(str::to_owned),
+            program: self.program.clone(),
             held: Mutex::default(),
             clock: self.clock.clone(),
         };
         let stages = Arc::new(stages);
+        self.daemon.stages.follow(Arc::clone(&stages));
         let followed = Arc::clone(&stages).follow();
         followed
             .map_err(|error| Refusal::new(format!("co daemon: the thread of the stages did not start: {error}")))?;

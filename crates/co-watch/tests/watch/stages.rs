@@ -6,22 +6,24 @@ use std::time::Duration;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, StaffLimits, TakeSaid, Taken, Verdict};
+use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, Sha, StaffLimits, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Carry, GitHub as _, KeptCarry, Known, RollupState, Settlement, Title};
+use co_github::{Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
+use co_watch::program::Program;
 use co_watch::stages::StageReads;
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
 use crate::moves::room;
+use crate::program::Holding;
 
 const AUTHOR: &str = "local_developer";
 const MERGE: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -130,18 +132,19 @@ impl Epic {
 
     /// The route before anything of `github`, in GitHub's place, was read.
     fn unread(&self, github: FakeGitHub) -> StageReads<FakeGitHub> {
+        let github = Arc::new(github);
         let room = room(self._kept.path());
         let store = Arc::clone(self.folder.shared().reading());
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
             standings: Arc::new(OpenRequests::of(Arc::clone(&room))),
-            github: Arc::new(github),
+            github: Arc::clone(&github),
             config: Config::load(&Build::compiled()).expect("the build's tables"),
             build: Build::at(self._kept.path()),
             limits: Arc::new(StaffLimits::default()),
             room,
-            built: Some(BUILT.to_owned()),
+            program: Some(Arc::new(Holding::of(&github, BUILT))),
             held: Mutex::default(),
             clock: Arc::new(Hands::at(AT.parse().expect("a moment"))),
         }
@@ -334,6 +337,34 @@ fn a_merge_of_the_program_waits_for_its_version() {
         reads.learn().expect("the merges");
         assert_eq!(reads.github.count(&of), 1);
     }
+}
+
+/// A start of the daemon looks up every merge of the program, and GitHub is asked for their commits in one batch, never for
+/// one of them alone: each start would else take hundreds of calls from its hourly limit. Break: ask GitHub whether the
+/// program holds each.
+#[test]
+fn a_start_asks_github_nothing_for_each_merge() {
+    struct Newest;
+    impl Program for Newest {
+        fn holds(&self, _: &Sha) -> Result<bool, GitHubError> {
+            Ok(true)
+        }
+    }
+    let epic = Epic::open();
+    let mut github = github();
+    for n in 1..=40 {
+        let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}");
+        epic.links(&program);
+        epic.merges(&program);
+        merge(&mut github, &program, true);
+    }
+    let reads = StageReads {
+        program: Some(Arc::new(Newest)),
+        ..epic.unread(github)
+    };
+    reads.learn().expect("the merges");
+    assert_eq!(reads.held.lock().expect("what was told").len(), 40);
+    assert!(reads.github.asked.lock().expect("the asks").is_empty());
 }
 
 /// Nothing here tells whether the merge of another repository serves, so its row is not live. Break: take it for one that
