@@ -260,8 +260,8 @@ impl Company<'_> {
         })
     }
 
-    /// This session's open requests for `row`, each with `goes_on`; refused where they have nobody to go on with them, and
-    /// where a member is named for none.
+    /// This session's open requests for `row` alone, each with `goes_on`; refused where they have nobody to go on with
+    /// them, and where a member is named for none. One for other rows too stays with this session.
     fn handed_on(
         &self,
         task: &Task,
@@ -272,12 +272,12 @@ impl Company<'_> {
         let me = task.member_of(&self.session).unwrap_or(&self.session.id);
         let mine = task
             .unsettled_links()
-            .filter(|(pr, by)| *by == me && task.rows_of(pr).iter().any(|one| one == row));
+            .filter(|(pr, by)| *by == me && matches!(task.rows_of(pr), [only] if only == row));
         let mine: Vec<&PullRequestRef> = mine.map(|(pr, _)| pr).collect();
         match (mine.first(), goes_on) {
             (None, None) => Ok(BTreeMap::new()),
             (None, Some(name)) => Err(Refusal::new(format!(
-                "no open request of yours is for row {row}, so {name} has none to go on with: leave out --request."
+                "no open request of yours is for row {row} alone, so {name} has none to go on with: leave out --request."
             ))),
             (Some(pr), None) => Err(Refusal::new(format!(
                 "your request {pr} for row {row} is open: name who goes on with it, --request <member>."

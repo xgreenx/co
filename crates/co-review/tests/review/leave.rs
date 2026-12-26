@@ -518,8 +518,8 @@ fn a_row_waits_for_a_question_of_another_task() -> Outcome {
     Ok(())
 }
 
-/// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; take a name
-/// that is no other member's, or one for no request.
+/// Breaks: leave the row with its member, or take it from the log why; let an open request go on with nobody; hand on one
+/// that is for another row of the member too; take a name that is no other member's, or one for no request.
 #[test]
 fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
     let desk = desk()?;
@@ -546,6 +546,19 @@ fn a_row_given_back_keeps_why_and_who_goes_on_with_its_request() -> Outcome {
         author: String::new(),
     };
     desk.write_to(&desk.task, "dev-9", link)?;
+    let shared = PrRow {
+        url: url.clone(),
+        row: "B".into(),
+        beside: vec!["A".into()],
+    };
+    desk.write_to(&desk.task, "dev-9", shared)?;
+    let none = give(Some("dev-10"))?.refused();
+    assert!(none.contains("no open request of yours is for row A"), "{none}");
+    let (task, _) = give(None)??;
+    assert_eq!(kept(&task)?, (why.clone(), BTreeMap::new()));
+    assert_eq!(task.rows_of(&url), ["B"], "it goes on for the other row");
+
+    desk.co("dev-9").take(desk.id(), "A")?;
     let named = PrRow {
         url: url.clone(),
         row: "A".into(),
