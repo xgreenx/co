@@ -174,7 +174,7 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
 }
 
 /// Break: hand out the id of a message or a session, which the page's reader can't open, or leave out where a note was
-/// learned.
+/// learned; or link to the file as it is today, which may be gone.
 #[test]
 fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
     let page = Page::open();
@@ -219,7 +219,7 @@ fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
     assert_eq!(
         sources,
         [
-            Some("https://github.com/acme/site/blob/HEAD/docs/prices.md"),
+            Some("https://github.com/acme/site/blob/HEAD@%7B2026-12-18T00:00:10Z%7D/docs/prices.md"),
             Some("https://github.com/acme/site/pull/12"),
             Some("P-0007"),
             Some("D-001"),
