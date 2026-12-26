@@ -197,7 +197,8 @@ impl Pushing {
             &from_base,
             &to,
         ];
-        // Each file a commit between touches, a merge's own resolutions among them, by the name git keeps, unquoted.
+        // Each file a commit between touches, a merge's own resolutions among them, and each the whole diff changes:
+        // `--cc` leaves out a merge that keeps one side's older version. By the name git keeps, unquoted.
         let between = format!("{from_base}..{to}");
         let listed = self.git(&[
             "log",
@@ -208,8 +209,10 @@ impl Pushing {
             "--format=",
             &between,
         ])?;
-        let mut names: Vec<String> = listed
-            .split('\0')
+        let changed = self.git(&["diff", "--no-renames", "--name-only", "-z", &from_base, &to])?;
+        let mut names: Vec<String> = [listed, changed]
+            .iter()
+            .flat_map(|listed| listed.split('\0'))
             .map(|name| name.trim_start_matches('\n'))
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
