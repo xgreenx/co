@@ -1182,7 +1182,7 @@ fn a_draft_that_github_shows_again_stands_where_it_stood() {
     for _ in 0..2 {
         crowding.shows(free());
         assert_eq!(crowding.told(), [], "the place is still that draft's");
-        assert_eq!(crowding.in_line(), ["change-9", "sign"]);
+        assert_eq!(crowding.in_line(), ["sign"], "the other waits still");
     }
 }
 
