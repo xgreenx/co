@@ -39,7 +39,6 @@ use co_run::{
     Files,
     Goes,
     Heard,
-    Hosted,
     InTurn,
     Job,
     Lane,
@@ -346,7 +345,6 @@ pub(crate) struct Github {
 impl Tests for Github {
     fn ended(
         &self,
-        _: &Hosted,
         (id, job): (u64, &Job),
         log: &mut dyn Write,
         push: &dyn Fn() -> Result<(), Stays>,

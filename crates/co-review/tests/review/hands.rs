@@ -476,6 +476,62 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
     Ok(())
 }
 
+/// Break: let a member of a lead's role hand in what takes a role off a design.
+#[test]
+fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
+    let case = Case::open()?;
+    let seat = "design:security-auditor";
+    let tagged = PrTagged {
+        url: pull(URL),
+        importance: seat.to_owned(),
+        groups: vec![vec!["security-auditor".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("manager", tagged)?;
+    for reason in [None, Some("no key is near it".to_owned())] {
+        let untagged = PrUntagged {
+            url: pull(URL),
+            importance: seat.to_owned(),
+            reason,
+        };
+        for key in ["manager", "team-lead", "aud-9", "developer"] {
+            let line = case.event(key, untagged.clone())?;
+            let handed = case.adds(key, &case.log(), &line)?;
+            assert_eq!(handed.is_ok(), key == "manager", "{key}: {handed:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Breaks: let a lead write the tag of a design's role anew with no role, another one or one more, and the named one is
+/// gone or need not come; or refuse the tag that names its own.
+#[test]
+fn the_tag_of_a_design_s_role_calls_that_role_and_no_other() -> Outcome {
+    let case = Case::open()?;
+    let group = |roles: &[&str]| -> Vec<String> {
+        roles.iter().map(|&role| role.to_owned()).collect()
+    };
+    let (own, other) = ("security-auditor", "developer");
+    for (groups, may) in [
+        (vec![group(&[own])], true),
+        (vec![], false),
+        (vec![group(&[other])], false),
+        (vec![group(&[own, other])], false),
+        (vec![group(&[own]), group(&[other])], false),
+    ] {
+        let tagged = PrTagged {
+            url: pull(URL),
+            importance: format!("design:{own}"),
+            groups,
+            holds: ScopePlaces::default(),
+        };
+        let line = case.event("team-lead", tagged.clone())?;
+        let handed = case.adds("team-lead", &case.log(), &line)?;
+        assert_eq!(handed.is_ok(), may, "{:?}: {handed:?}", tagged.groups);
+    }
+    Ok(())
+}
+
 /// Breaks: let a member end or let go another's row, or settle what an architect said of it; end a blocker that is another
 /// role's; or refuse the row's own member.
 #[test]

@@ -6,11 +6,9 @@ use std::{
 };
 
 use co_core::{
-    Clock as _,
     Repo,
     RunRef,
     Sha,
-    SystemClock,
 };
 use co_github::{
     Conclusion,
@@ -22,16 +20,12 @@ use co_github::{
 use co_run::{
     Ci,
     Hosted,
-    Job,
+    HostedEnd,
     NamedTests,
-    Runs,
 };
 
 use crate::{
-    event::GitHubEvent,
-    hook::Kind,
     listed::FirstFew,
-    prs::Hears,
     runwatch::{
         JobLog,
         Results,
@@ -163,24 +157,25 @@ impl Said {
         }))
     }
 
-    /// What the jobs of `hosted` say of the tests that `job` picks, whose commit a branch of its own holds.
+    /// What the jobs of `hosted` say of the tests that `command` picks, whose `commit` a branch of its own holds in `repo`.
     pub fn of_pushed(
         hosted: &Hosted,
-        job: &Job,
+        (repo, commit): (&Repo, &Sha),
+        command: &[String],
         github: &dyn GitHub,
     ) -> Result<Said, GitHubError> {
-        let Some(named) = NamedTests::of(&job.command) else {
+        let Some(named) = NamedTests::of(command) else {
             return Ok(Said::Unseen);
         };
-        for run in github.head_runs(&job.repo, &job.commit)? {
-            let attempts = github.job_attempts(&job.repo, run.id)?;
+        for run in github.head_runs(repo, commit)? {
+            let attempts = github.job_attempts(repo, run.id)?;
             // Of the jobs that stand in for one another the last that had a machine ran the tests.
             let listing = hosted.jobs.iter().filter_map(|name| {
                 let tries = attempts.iter().filter(|job| job.name == *name);
                 tries.max_by_key(|job| job.attempt)
             });
             let run = RunRef {
-                repo: job.repo.clone(),
+                repo: repo.clone(),
                 id: run.id,
             };
             let listing: Vec<_> = listing.collect();
@@ -196,17 +191,25 @@ impl Said {
         }
         Ok(Said::Unseen)
     }
-}
 
-impl Hears for Runs {
-    fn hear(&self, event: &GitHubEvent) {
-        let (Kind::WorkflowRun, false, Some(head)) =
-            (event.kind, event.going, &event.head)
-        else {
-            return;
-        };
-        if let Err(error) = self.ended_on_github(head, SystemClock.now().into()) {
-            tracing::warn!(%error, "co_watch::runqueue: a run does not hear that GitHub ended its tests");
+    /// How a run on GitHub's Mac ended by it; none while more is to come.
+    pub fn ends(&self) -> Option<HostedEnd> {
+        match self {
+            Said::Answered(answer) => {
+                let mut says = format!("on GitHub's Mac, {}", answer.ended());
+                if let Some(tests) = &answer.tests {
+                    says.push_str(&format!("\n{tests}"));
+                }
+                Some(HostedEnd {
+                    passed: answer.passed(),
+                    says,
+                })
+            }
+            Said::Red { run, .. } | Said::Silent(run) => Some(HostedEnd {
+                passed: false,
+                says: format!("on GitHub's Mac the tests gave no result: {run}"),
+            }),
+            Said::Going(_) | Said::Unseen => None,
         }
     }
 }

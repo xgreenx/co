@@ -50,7 +50,6 @@ use co_core::{
     TaskId,
     company::PUBLIC_REPOSITORIES,
 };
-use co_github::GitHub;
 use co_messages::{
     msg::order::OnRun,
     queue::QueueCheck,
@@ -64,7 +63,6 @@ use co_run::{
     GITHUB,
     GRACE,
     Goes,
-    Hosted,
     Job,
     Lane,
     Lanes,
@@ -101,13 +99,16 @@ use co_store::{
     task::Tasks as _,
 };
 use co_watch::{
+    hostedends::{
+        Awaited,
+        Unheard,
+    },
     kernel::Kernel,
     runqueue::{
         Answer,
         Asked,
         Said,
     },
-    watcher::Input,
 };
 use jiff::{
     SignedDuration,
@@ -623,24 +624,15 @@ impl Search for Queue<'_, '_> {
 impl Tests for Queue<'_, '_> {
     fn ended(
         &self,
-        hosted: &Hosted,
         (id, job): (u64, &Job),
         log: &mut dyn io::Write,
         push: &dyn Fn() -> Result<(), Stays>,
     ) -> Result<i32, Stays> {
-        let shut = |why: &dyn fmt::Display| Stays::Shut(why.to_string());
-        let github = self.company.github().map_err(|error| shut(&error))?;
         let news = self
             .runs
             .hears_of(&job.commit, id)
-            .map_err(|error| shut(&error))?;
-        let pushed = Pushed {
-            hosted,
-            job,
-            github: &github,
-            news: &news,
-        };
-        let ended = pushed.ended(log, push);
+            .map_err(|error| Stays::Shut(error.to_string()))?;
+        let ended = Pushed { job, news: &news }.ended(log, push);
         if let Err(error) = fs::remove_file(&news) {
             tracing::warn!(%error, "co run: the file by which GitHub's word came stays");
         }
@@ -650,10 +642,8 @@ impl Tests for Queue<'_, '_> {
 
 /// A commit that a run pushed, and what tells of GitHub's word on it.
 struct Pushed<'a> {
-    hosted: &'a Hosted,
     job: &'a Job,
-    github: &'a dyn GitHub,
-    /// The file that is written each time GitHub ended a workflow run of the commit.
+    /// The file into which the daemon writes how it ended.
     news: &'a Path,
 }
 
@@ -664,60 +654,21 @@ impl Pushed<'_> {
         log: &mut dyn io::Write,
         push: &dyn Fn() -> Result<(), Stays>,
     ) -> Result<i32, Stays> {
-        let Pushed {
-            hosted,
-            job,
-            github,
-            news,
-        } = *self;
-        let deaf = |why: &dyn fmt::Display| {
-            Stays::Shut(format!("nothing tells of GitHub's answer: {why}"))
+        let stays = |why: Unheard| match why {
+            Unheard::Deaf(_) => Stays::Shut(why.to_string()),
+            Unheard::Late(_) => Stays::Here(why.to_string()),
         };
-        let (inputs, heard) = mpsc::channel();
-        let kernel = Kernel::start(inputs).map_err(|error| deaf(&error))?;
-        kernel.follow(news).map_err(|error| deaf(&error))?;
+        let awaited = Awaited::of(self.news).map_err(stays)?;
         let until: Timestamp = SystemClock.now() + HOSTED;
-        kernel.wake_at(Some(until)).map_err(|error| deaf(&error))?;
         push()?;
         let mut says = |line: fmt::Arguments<'_>| {
             writeln!(log, "{line}")
                 .map_err(|error| Stays::Shut(format!("the run's log: {error}")))
         };
-        says(format_args!("on GitHub's Mac, commit {}", job.commit))?;
-        loop {
-            let last = match heard.recv().map_err(|error| deaf(&error))? {
-                Input::Due => true,
-                Input::Stopped(what) => return Err(deaf(&what)),
-                _ => false,
-            };
-            match Said::of_pushed(hosted, job, github) {
-                Ok(Said::Answered(answer)) => {
-                    says(format_args!("on GitHub's Mac, {}", answer.ended()))?;
-                    if let Some(tests) = &answer.tests {
-                        says(format_args!("{tests}"))?;
-                    }
-                    return Ok(i32::from(!answer.passed()));
-                }
-                Ok(Said::Red { run, .. } | Said::Silent(run)) => {
-                    says(format_args!(
-                        "on GitHub's Mac the tests gave no result: {run}"
-                    ))?;
-                    return Ok(1);
-                }
-                Ok(Said::Going(_) | Said::Unseen) if !last => {}
-                Ok(Said::Going(_) | Said::Unseen) => {
-                    return Err(Stays::Here(format!(
-                        "GitHub's Mac gave no answer in {HOSTED:#}"
-                    )));
-                }
-                Err(error) if last => {
-                    return Err(Stays::Here(format!("GitHub did not answer: {error}")))
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "co run: GitHub's answer did not read");
-                }
-            }
-        }
+        says(format_args!("on GitHub's Mac, commit {}", self.job.commit))?;
+        let end = awaited.end(until, HOSTED).map_err(stays)?;
+        says(format_args!("{}", end.says))?;
+        Ok(i32::from(!end.passed))
     }
 }
 
