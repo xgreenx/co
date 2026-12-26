@@ -4431,7 +4431,7 @@ fn a_way_back_names_the_texts_that_it_undoes() {
     let (branch, body) = versions.requests.lock().whole()[1].clone();
     let changed = versions.origin.run(&["diff", "--name-only", "main", &branch]);
     assert_eq!(changed, "build/co/Cargo.toml\nbuild/laid.txt");
-    assert!(body.contains("- `build/laid.txt` "), "{body}");
+    assert!(body.contains("- `build/laid.txt` goes back too."), "{body}");
 }
 
 /// The settings of a company whose daemon brings the versions.

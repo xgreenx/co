@@ -1658,6 +1658,10 @@ fn a_version_s_request_brings_the_text_that_it_lays() -> Outcome {
         matches!(&told, Ok(Files::Pass(told)) if told.contains(hook)),
         "{told:?}"
     );
+    // A way back may take a file away with it.
+    tried(&version, &format!("{hook}\",\"docs/gone.md"))?;
+    let told = origin.lets(COMPANY, &version)?;
+    assert!(matches!(&told, Ok(Files::Pass(_))), "{told:?}");
     Ok(())
 }
 
