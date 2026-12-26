@@ -141,14 +141,22 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
     }
 
-    /// What the change does to each file; none where GitHub cuts the list.
-    fn files(&mut self) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
+    /// What the change does to each file; none where GitHub cuts the list. A file that `questions` don't read may lack its
+    /// patch.
+    fn files(
+        &mut self,
+        questions: &Questions,
+    ) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
         if let Some(files) = &self.files {
             return Ok(files.clone());
         }
         let mut files = self.github.whole_files(self.at.pr)?;
-        // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes.
-        let lacks = |file: &FileDiff| file.patch.is_none() && file.moved().is_none();
+        // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes, as of a picture.
+        let lacks = |file: &FileDiff| {
+            file.patch.is_none()
+                && file.moved().is_none()
+                && questions.reads(&file.filename)
+        };
         match &mut files {
             None => files = self.compared(),
             Some(listed) if listed.iter().any(lacks) => {
@@ -242,7 +250,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         reaches: Option<&Reaches>,
     ) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere::default();
-        let Some(files) = self.files()? else {
+        let Some(files) = self.files(questions)? else {
             asked
                 .unread
                 .push("the files past the end of GitHub's list".to_owned());

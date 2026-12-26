@@ -1291,13 +1291,14 @@ fn a_patch_that_github_leaves_out_comes_from_the_copy() -> Outcome {
     Ok(())
 }
 
-/// Breaks: take a compare that lacks more patches in place of the list; or ask for one because of a file that only moved.
+/// Breaks: take a compare that lacks more patches in place of the list; or ask for one because of a file that
+/// only moved, or of a picture.
 #[test]
 fn the_copy_only_fills_what_the_list_lacks() -> Outcome {
     let mut case = Case::open("told")?;
     let whole = case.link("developer", None)?;
     let github = &mut case.github;
-    github.add(URL, HEAD, &["src/net.rs", "src/moved.rs"]);
+    github.add(URL, HEAD, &["src/net.rs", "src/moved.rs", "sign.png"]);
     let old = "src/old.rs".to_owned();
     github.renamed.insert("src/moved.rs".to_owned(), old);
     github.take_calls();
