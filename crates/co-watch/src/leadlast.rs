@@ -275,6 +275,8 @@ impl<G: GitHub + Send + Sync + 'static> LeadLast<G> {
     fn wanted(&mut self, open: Vec<Open>) -> (BTreeMap<String, (PullRequestRef, Rung)>, HashSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
+        let moved = open.iter().filter(|one| one.task.is_some());
+        carry.expect(&moved.map(|one| &one.pr).collect::<Vec<_>>());
         let mut waits = HashMap::new();
         let (mut wanted, mut unknown) = (BTreeMap::new(), HashSet::new());
         for Open {
