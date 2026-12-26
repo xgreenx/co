@@ -422,8 +422,9 @@ impl Store {
     }
 
     /// Applies each of `all`, as [`Store::take`] does, one after another in one commit; what became of each, in their
-    /// order. `allowed` is asked of each by its place, with those before it applied. Where the commit fails, each is
-    /// applied by itself, so none falls for another's fault.
+    /// order. `allowed` is asked of each by its place, with those before it applied to the files. The journal hears of all of them
+    /// at the end, so whoever goes by it judges each as before the first: nobody has an answer from one of them yet. Where
+    /// the commit fails, each is applied by itself, so none falls for another's fault.
     pub fn take_all<E: From<StoreError> + From<NotOurs>>(
         &self,
         all: &[Handed],

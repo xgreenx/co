@@ -30,6 +30,7 @@ mod query;
 mod queue;
 mod recalls;
 mod renamed;
+mod repository;
 mod roster;
 mod settings;
 mod shares;

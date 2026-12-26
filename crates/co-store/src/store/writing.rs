@@ -89,6 +89,9 @@ const OWNED: [(&str, Kept); 10] = [
     ("*/meetings.md", Kept::Rewritten),
 ];
 
+/// The lock of the store's start, in the main checkout's git folder.
+pub(crate) const START: &str = "co-store-start.lock";
+
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
     read: Arc<ReadStore>,
@@ -575,7 +578,7 @@ impl Store {
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
     fn start_lock(&self) -> Result<FileLock, StoreError> {
-        let path = self.common_dir()?.join("co-store-start.lock");
+        let path = self.common_dir()?.join(START);
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
