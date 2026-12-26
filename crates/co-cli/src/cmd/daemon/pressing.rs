@@ -252,6 +252,7 @@ impl Looks for LiveLooks {
             Act::Approve { .. }
             | Act::StartWorkflow { .. }
             | Act::Rerun { .. }
+            | Act::Cancel { .. }
             | Act::ApproveRun { .. }
             | Act::PublishRelease { .. } => Ok(None),
         }
