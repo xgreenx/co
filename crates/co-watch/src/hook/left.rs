@@ -1,46 +1,22 @@
-//! What is left to do for a pull request whose checks passed: the one command its author runs next, or whose reviews
-//! are still to come.
+//! What is left to do for a pull request whose checks passed: its merge line, or whose reviews are still to come.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::Arc;
 
 use co_core::{Config, Decision, Group, MANAGER, PullRequestRef, Sha};
 use co_store::index::Index;
 use co_store::roster::Roster;
-use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task, Turn};
+use co_store::task::{Carries, ChangedPaths, MissingError, OwnChecks, Task};
 
 /// What a pull request waits for once its checks passed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Left {
-    /// Its author, who made it a draft.
-    Ready,
     /// The answer to the changes these members ask for, by name.
     Changes(Vec<String>),
     /// An approve of each of these review groups; none where no approve that counts tells which it needs.
     Reviews(Option<Vec<Group>>),
     /// Its merge line, to this member.
     Line(String),
-}
-
-impl Left {
-    /// How the words on a merge line begin.
-    pub(crate) const COMPLETE: &'static str = "Every review is in.";
-
-    /// The notice's words on it for `pr` at `head`, a command written with `co`.
-    pub(crate) fn text(&self, pr: &PullRequestRef, head: &Sha, co: &Path) -> String {
-        match self {
-            Left::Ready => format!("It is a draft: `gh pr ready {pr}` when it is done."),
-            Left::Changes(by) => format!("Left: the changes that {} asked for.", by.join(", ")),
-            Left::Reviews(Some(groups)) => format!("Left: an approve of {}.", Turn::positions(groups)),
-            Left::Reviews(None) => "Left: its reviews; no approve counts at this head.".to_owned(),
-            Left::Line(to) => format!(
-                "{} Left: `{} msg send {to} --merge {pr} --sha {head} --body-file -`.",
-                Left::COMPLETE,
-                co.display()
-            ),
-        }
-    }
 }
 
 /// An open pull request in the task that holds its reviews.
