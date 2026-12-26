@@ -283,8 +283,8 @@ mod gate {
             command.run(self, Checked::at(level))
         }
 
-        /// What of `open` still holds a step on `about`. Each unread message about something else is printed and marked
-        /// read; where the caller reads nothing of what is printed, it stays unread and comes with its next call.
+        /// What of `open` still holds a step on `about`. Each unread message about something else is printed, and marked
+        /// read where the caller reads the command's output; else it comes with its next call.
         fn over(&mut self, about: About, open: Vec<Item>) -> Result<Vec<Item>, Refusal> {
             if !open.iter().any(|item| matches!(item, Item::Unread { .. })) {
                 return Ok(open);
@@ -306,8 +306,8 @@ mod gate {
             Ok(held)
         }
 
-        /// What `open` refuses a step with: each unread message is printed and marked read, unless the caller reads
-        /// nothing of what is printed; one that does not print stays unread, and the refusal names it.
+        /// What `open` refuses a step with: each unread message is printed, unless the caller reads nothing of that, and
+        /// marked read where it reads the command's output. The refusal names one that stays unread.
         fn held(&mut self, open: Vec<Item>) -> Held {
             let reads = self.company.reads();
             let (shown, open) = open.into_iter().partition(|item| match item {
@@ -316,21 +316,21 @@ mod gate {
                         tracing::warn!(%id, %error, "an unread message does not show");
                         false
                     },
-                    |()| true,
+                    |()| reads == Reads::Out,
                 ),
                 Item::Unread { .. } | Item::Ask { .. } | Item::Learned { .. } => false,
             });
             Held { shown, open }
         }
 
-        /// Prints the caller's message `id` where it `reads` it, then marks it read.
+        /// Prints the caller's message `id` where it `reads` it, then marks it read. One printed to the errors stays
+        /// unread: those may go to a file that nobody opens.
         fn show(&mut self, id: MessageId, reads: Reads) -> Result<(), Refusal> {
-            let mut errors = std::io::stderr();
-            let out: &mut dyn Write = match reads {
-                Reads::Out | Reads::Nothing => &mut *self.out,
-                Reads::Errors => &mut errors,
-            };
-            Show { id }.print(self.company.daemon()?, self.company.home()?, out)
+            let (daemon, home) = (self.company.daemon()?, self.company.home()?);
+            match reads {
+                Reads::Out | Reads::Nothing => Show { id }.print(daemon, home, &mut *self.out),
+                Reads::Errors => Show { id }.tell(daemon, home, &mut std::io::stderr()),
+            }
         }
     }
 
