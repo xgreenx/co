@@ -88,6 +88,28 @@ fn a_new_branch_is_shown_from_where_it_leaves_main_then_pushed_and_read_back() {
     assert_eq!(pair.show(&sha).expect("read").1, None);
 }
 
+/// Break: leave the ids to git, which shortens them by the number of objects at hand: the digest of one change differs.
+#[test]
+fn a_shown_change_names_its_files_by_their_whole_ids() {
+    let pair = Pair::new();
+    git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+    let workflow = ".github/workflows/ci.yml";
+    let ids = ["on: push\n", "on: pull_request\n"].map(|text| {
+        let sha = pair.commit(workflow, text);
+        pair.at(&pair.clone(), &format!("{sha}:{workflow}"))
+    });
+    let sha = pair.at(&pair.clone(), "HEAD");
+    let shown = pair.show(&sha).expect("shown").1.expect("a change");
+    let [first, last] = ids;
+    let none = "0".repeat(40);
+    assert!(shown.diff.contains(&format!("index {none}..{last}")), "{}", shown.diff);
+    assert!(
+        shown.between.contains(&format!("index {first}..{last}")),
+        "{}",
+        shown.between
+    );
+}
+
 /// Break: ask only the commits that the branch holds where it leaves main, and it is refused once main moved.
 #[test]
 fn a_new_branch_is_shown_from_where_it_left_main_once_main_moved() {
