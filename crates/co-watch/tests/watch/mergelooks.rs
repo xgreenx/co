@@ -322,6 +322,30 @@ fn words_are_old_after_ten_minutes() {
     desk.is_judged_anew();
 }
 
+/// Break: tell the old words again and again, and not why no new ones come.
+#[test]
+fn a_look_anew_that_failed_is_told_beside_the_old_words() {
+    let desk = Desk::judged();
+    let pushed = event(Kind::PullRequest, Some(pull(URL).number), Some(PrChange::Pushed));
+    desk.looks.hear(&pushed);
+    assert_eq!(desk.ask().expect("the old words").failed, None);
+    let look = desk.began.recv().expect("a look beside");
+    desk.says
+        .send(Err(Refusal::new("GitHub is away")))
+        .expect("the judge listens");
+    look.ends();
+    let told = desk.ask().expect("the old words");
+    assert_eq!(
+        (told.text.as_str(), told.old, told.failed.as_deref()),
+        ("first", true, Some("GitHub is away"))
+    );
+    let look = desk.began.recv().expect("another look");
+    desk.says("second");
+    look.ends();
+    let told = desk.ask().expect("the new words");
+    assert_eq!((told.text.as_str(), told.old, told.failed), ("second", false, None));
+}
+
 /// Break: judge once for each who asks before the first words.
 #[test]
 fn all_who_ask_first_wait_for_one_judgement() {

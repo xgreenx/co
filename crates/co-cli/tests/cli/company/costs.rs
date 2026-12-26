@@ -343,6 +343,7 @@ fn a_command_that_the_daemon_answers_asks_it_once_and_reads_nothing() {
         text: "nothing keeps it\n".to_owned(),
         at: AT.parse().expect("a moment"),
         old: false,
+        failed: None,
     };
     stand_in.serve(move |request: Request<IgnoredAny>| {
         routes.lock().expect("the routes").push(request.route.clone());

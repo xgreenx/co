@@ -267,14 +267,17 @@ struct Looked(MergeLook);
 
 impl fmt::Display for Looked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Looked(MergeLook { text, at, old }) = self;
-        let since = match old {
-            true => {
-                "; something changed since, or that was long ago: it is judged anew now, so ask again in some seconds"
-            }
-            false => "",
-        };
-        writeln!(f, "{}\njudged at {at}{since}", text.trim_end())
+        let Looked(MergeLook { text, at, old, failed }) = self;
+        write!(f, "{}\njudged at {at}", text.trim_end())?;
+        if *old {
+            f.write_str(
+                "; something changed since, or that was long ago: it is judged anew now, so ask again in some seconds",
+            )?;
+        }
+        if let Some(why) = failed {
+            write!(f, ". The last try to judge it anew failed: {why}")?;
+        }
+        writeln!(f)
     }
 }
 
