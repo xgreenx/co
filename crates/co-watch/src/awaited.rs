@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Body, Routing, WATCHER};
+use co_core::{Body, Routing};
 use co_github::NoCarry;
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
@@ -35,10 +35,7 @@ impl Awaited for Store {
 
     fn came(&self, task: &str, body: Body, routing: &Routing) -> Result<(), LoadError> {
         let writer = Writer {
-            session: &Session {
-                id: WATCHER.to_owned(),
-                claude: None,
-            },
+            session: &Session::watcher(),
             routing,
             carry: &mut NoCarry,
         };

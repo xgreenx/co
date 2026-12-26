@@ -213,6 +213,17 @@ impl Route for LastMergeLinesRoute {
     const WRITES: bool = false;
 }
 
+/// `queue.standing_merge_lines`: each member's last merge line on each pull request, but for an answered one and one
+/// whose merge by itself was started at its head.
+pub struct StandingLinesRoute;
+
+impl Route for StandingLinesRoute {
+    const NAME: &'static str = "queue.standing_merge_lines";
+    type Ask = ();
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
 /// `self_merge.switch`: a manager lets complete merge lines merge by themselves, and any member ends it.
 pub struct SelfMergeSwitchRoute;
 

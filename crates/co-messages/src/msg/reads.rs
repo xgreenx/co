@@ -17,7 +17,7 @@ use crate::members::{Reach, Staff};
 use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing};
+use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing, StandingLinesRoute};
 
 /// How much older than a message logged before it one may be: each gets its time before it waits for its place in the
 /// log.
@@ -201,6 +201,13 @@ impl Answer<LastMergeLinesRoute> for Reading {
         Ok(self
             .room
             .read(|mailroom| mailroom.last_merge_lines(&pr).cloned().collect()))
+    }
+}
+
+impl Answer<StandingLinesRoute> for Reading {
+    /// For any caller, as [`MergeLinesRoute`] is.
+    fn answer(&self, _asking: &Asking, (): ()) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self.room.read(|mailroom| mailroom.unstarted_lines().cloned().collect()))
     }
 }
 

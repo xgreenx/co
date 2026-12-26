@@ -23,14 +23,14 @@ use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, E
 use crate::msg::question::QuestionError;
 use crate::send::Sending;
 
-/// What an item of the list may not ask, as nothing records its answer.
-trait Undecided {
+/// A draft of an item that is no question.
+trait NoQuestion {
     /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
     /// recorded as a decision.
     fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError>;
 }
 
-impl Undecided for Draft {
+impl NoQuestion for Draft {
     fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
         let known = held.into_iter().flat_map(|held| &held.choices);
         let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();

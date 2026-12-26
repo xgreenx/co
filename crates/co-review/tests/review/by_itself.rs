@@ -17,7 +17,7 @@ use co_github::{
 };
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_messages::msg::self_merge::Standing;
-use co_review::by_itself::{Found, Judging, Leaves, MergeLines};
+use co_review::by_itself::{Found, Hand, Judging, Leaves, MergeLines};
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 use co_store::roster::Change;
 
@@ -140,9 +140,14 @@ impl Complete {
 
     /// `desk`, where requests of the company's repo may merge by themselves.
     fn on(desk: Desk) -> Outcome<Desk> {
+        Complete::on_with(desk, "")
+    }
+
+    /// `desk`, where requests of the company's repo may merge by themselves, with `more` rows of the merge gate.
+    fn on_with(desk: Desk, more: &str) -> Outcome<Desk> {
         desk.with_merge_table(&format!(
             "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n\
-             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n"
+             [[gate.merge.self.after_merge]]\nrepo = {REPO:?}\njobs = [\"The page\"]\npaths = [\"web/**\"]\n{more}"
         ))
     }
 
@@ -270,6 +275,62 @@ fn a_line_sent_before_its_reviews_waits_in_silence() -> Outcome {
     let mut by_hand = Complete::open()?;
     by_hand.changes("Cargo.lock");
     assert!(matches!(by_hand.found()?.standing(), Standing::Left { .. }));
+    Ok(())
+}
+
+/// Breaks: count a line that merges by itself as one for a person; put a line whose checks still run among the ready;
+/// leave out of a ready line why a person merges it; keep a line from the ready ones for a branch nobody watches or for a
+/// red one whose row lets a merge by hand through; count red as a person's where its row stops merges; or count a
+/// missing review or an unnamed test run as a person's.
+#[test]
+fn a_line_left_to_a_person_is_ready_or_names_what_is_missing_first() -> Outcome {
+    let by_hand = |request: &Complete| request.found().map(|found| found.by_hand(&request.mains));
+    assert_eq!(by_hand(&Complete::open()?)?, None, "it merges by itself");
+    let mut unworded = Complete::open()?;
+    unworded.line()?.by_itself = None;
+    let unsaid = "its author's last merge line does not carry `--by-itself`".to_owned();
+    assert_eq!(by_hand(&unworded)?, Some(Hand::Ready(vec![unsaid])));
+    let mut locked = Complete::open()?;
+    locked.changes("Cargo.lock");
+    let Some(Hand::Ready(why)) = by_hand(&locked)? else {
+        return Err("a change of Cargo.lock is not left to a person".into());
+    };
+    assert!(matches!(&why[..], [one] if one.contains("Cargo.lock")), "{why:?}");
+    let mut unwatched = Complete::open()?;
+    unwatched.mains.clear();
+    let unwatched_why = format!("no [[main]] row of runs.toml names the checks on {TRUNK}");
+    assert_eq!(by_hand(&unwatched)?, Some(Hand::Ready(vec![unwatched_why])));
+    let mut red_trunk = Complete::open()?;
+    red_trunk.pushes("macos.yml", vec![pushed(7, "macos.yml", Conclusion::Failure)?]);
+    red_trunk.runs_jobs(7, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(
+        by_hand(&red_trunk)?,
+        Some(Hand::Ready(red("Tests on macOS", 7).to_vec()))
+    );
+    red_trunk.mains[0].stops_merges = true;
+    assert_eq!(by_hand(&red_trunk)?, None, "a run clears it, no person");
+    red_trunk.line()?.by_itself = None;
+    let [red_why] = red("Tests on macOS", 7);
+    let missing = Some(Hand::Missing(format!("{red_why} (a run that passes there clears it)")));
+    assert_eq!(by_hand(&red_trunk)?, missing);
+    let mut unreviewed = Complete::open()?;
+    unreviewed.desk = Complete::on(Desk::open()?)?;
+    unreviewed.line()?.by_itself = None;
+    let hand = by_hand(&unreviewed)?;
+    assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
+    let mut unnamed = Complete::open()?;
+    let tested =
+        format!("[[gate.merge.tested]]\nrepo = {REPO:?}\nglobs = [\"web/**\"]\nrun = \"cargo test -p page\"\n");
+    unnamed.desk = Complete::on_with(Desk::open()?.approved(URL)?, &tested)?;
+    unnamed.changes("web/page.rs");
+    unnamed.line()?.by_itself = None;
+    let hand = by_hand(&unnamed)?;
+    assert!(matches!(hand, Some(Hand::Missing(_))), "{hand:?}");
+    unworded.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    assert_eq!(
+        by_hand(&unworded)?,
+        Some(Hand::Missing("its checks still run (it passes)".to_owned()))
+    );
     Ok(())
 }
 

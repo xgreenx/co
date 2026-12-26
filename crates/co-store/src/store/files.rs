@@ -1,20 +1,16 @@
 //! The store's files on disk: read and appended without following a link or waiting on a pipe, replaced whole.
 
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use co_core::replace::beside;
 use co_sys::PlainFile as _;
 use sha1::{Digest, Sha1};
 
 /// The mode of every file the store writes.
 const MODE: u32 = 0o644;
-
-/// Names each temporary file a replace writes, within this process.
-static TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// A file of the store, at its path on disk.
 pub(crate) struct OnDisk<'p>(pub(crate) &'p Path);
@@ -72,26 +68,14 @@ impl OnDisk<'_> {
     }
 
     /// Writes `data` to a temporary file beside the file, named `.status-…`, then renames it over the file: a reader
-    /// sees the old content or the new, and a cut leaves at most the temporary file, which only co writes.
+    /// sees the old content or the new. One that fails takes its temporary file with it, and a kill leaves at most that
+    /// file, which only co writes.
     pub(crate) fn replace(&self, data: &[u8]) -> io::Result<()> {
-        let path = self.0;
-        let folder = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(folder)?;
-        let (temporary, mut file) = loop {
-            let name = folder.join(format!(
-                ".status-{}-{}",
-                process::id(),
-                TEMPORARY.fetch_add(1, Ordering::Relaxed)
-            ));
-            match OpenOptions::new().write(true).create_new(true).mode(MODE).open(&name) {
-                Ok(file) => break (name, file),
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(e),
-            }
-        };
-        file.write_all(data)?;
-        file.set_permissions(Permissions::from_mode(MODE))?;
-        fs::rename(&temporary, path)
+        if let Some(folder) = self.0.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let (spare, _) = beside(self.0, ".status-", data, MODE)?;
+        spare.persist(self.0).map(drop).map_err(|error| error.error)
     }
 }
 

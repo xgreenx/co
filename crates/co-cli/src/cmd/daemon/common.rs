@@ -34,7 +34,6 @@ use super::{BUILD, Daemon};
 
 /// What the daemon's duties and routes share, built once: one room, one read of the staff and one clock, and what the
 /// routes hear for the duties.
-#[derive(Clone)]
 pub struct Common<'d> {
     /// Whose parts share it.
     pub daemon: &'d Daemon,

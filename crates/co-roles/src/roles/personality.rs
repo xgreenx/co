@@ -152,8 +152,7 @@ impl Git<'_> {
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
-        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-        let mut command = Command::new(argv, DEADLINE).env(env);
+        let mut command = Command::git(&args, DEADLINE).env(env);
         if let Some(cwd) = self.cwd {
             command = command.cwd(cwd);
         }

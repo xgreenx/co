@@ -140,8 +140,8 @@ impl fmt::Display for List {
             Read::Key(key) => {
                 return writeln!(
                     f,
-                    "Stopped: the pattern \"{}\" at line {} of the day's text; no reader ran.",
-                    key.kind, key.line
+                    "Stopped: line {} of the day's text has the shape `{}` of approvals.toml; no reader ran.",
+                    key.line, key.shape
                 );
             }
             Read::Unanswered(code) => return writeln!(f, "Stopped: the reader gave no answer, exit code {code:?}."),

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use clap::{CommandFactory as _, Parser};
 use co_cli::about::About;
+use co_cli::cmd::self_merge::Hands;
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, MANAGER, Refusal, SECURITY_AUDITOR, SystemClock, TEAM_LEAD, TaskId};
@@ -19,7 +20,7 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL};
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, ReadRoute, Received, Sender, ShowRoute};
 use co_messages::messages::held_but;
-use co_messages::messages::record::Wake;
+use co_messages::messages::record::{MergeLine, Wake};
 use co_messages::queue::{Item, OpenRoute, QueueCheck, Stop};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, Except, FOLDER};
@@ -93,9 +94,9 @@ impl<C: Command> Command for Around<C> {
 }
 
 /// A command with the queue check `.0` that hands its own check to `.1`.
-struct Hands(QueueCheck, Step);
+struct HandsCheck(QueueCheck, Step);
 
-impl Command for Hands {
+impl Command for HandsCheck {
     fn queue(&self) -> QueueCheck {
         self.0
     }
@@ -830,7 +831,7 @@ fn a_stop_s_check_runs_no_forward_step() {
     let case = Case::new("local_developer");
     for check in [QueueCheck::Stop(Stop::Hold), QueueCheck::Resolve, QueueCheck::Read] {
         let refused = case
-            .run(Hands(check, Step(QueueCheck::Forward)))
+            .run(HandsCheck(check, Step(QueueCheck::Forward)))
             .expect_err("another level");
         assert_eq!(
             refused.to_string(),
@@ -845,7 +846,7 @@ fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let case = Case::new("local_developer");
     let daemon = case.daemon(Vec::new());
     let (code, out) = case
-        .run(Hands(QueueCheck::Forward, Step(QueueCheck::Forward)))
+        .run(HandsCheck(QueueCheck::Forward, Step(QueueCheck::Forward)))
         .expect("one check");
     assert_eq!(daemon.recv_timeout(ASKED).expect("an ask").route, "queue.open");
     assert!(daemon.try_recv().is_err(), "one ask");
@@ -981,6 +982,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "update",
                 "update name .",
                 "update fetch 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
+                "update duties 0.2.0 0123456789abcdef0123456789abcdef01234567 co",
                 "update try co",
                 "commands",
                 "settings",
@@ -1013,6 +1015,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr halves",
                 "self-merge try https://github.com/ada/company/pull/9",
                 "self-merge list",
+                "self-merge hand",
                 "roles hook",
                 "roles sync",
                 "roles card",
@@ -1125,6 +1128,48 @@ fn each_command_meets_the_queue_as_it_says() {
         .filter(|path| !met.contains(path))
         .collect();
     assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// Each command `co self-merge hand` prints for the lines a person merges is one the program reads, and names those
+/// lines. Break: print the ids without `--re`.
+#[test]
+fn the_merges_a_person_is_handed_are_commands_that_parse() -> Result<(), Box<dyn std::error::Error>> {
+    let line = |id: &str, n: u32| -> Result<MergeLine, Box<dyn std::error::Error>> {
+        Ok(MergeLine {
+            id: id.parse()?,
+            by: "local_developer".to_owned(),
+            pr: format!("https://github.com/ada/company/pull/{n}").parse()?,
+            sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            tested_on: None,
+            joint: false,
+            unnamed: None,
+            by_itself: None,
+            what: None,
+        })
+    };
+    let hands = Hands {
+        ready: vec![
+            (line("M-0001", 1)?, "w".to_owned()),
+            (line("M-0002", 2)?, "w".to_owned()),
+        ],
+        read: vec![(line("M-0003", 3)?, "w".to_owned())],
+        missing: vec![(line("M-0004", 4)?, "w".to_owned())],
+    };
+    let printed = hands.to_string();
+    let mut named = Vec::new();
+    for command in printed.lines().filter(|line| line.starts_with("co ")) {
+        let parsed = Words::try_parse_from(command.split(' ')).unwrap_or_else(|e| panic!("{command}: {e}"));
+        assert_eq!(parsed.area.queue(), QueueCheck::Forward, "{command}");
+        assert!(command.starts_with("co pr merge --re "), "{command}");
+        named.extend(
+            command
+                .split(' ')
+                .filter(|word| word.starts_with("M-"))
+                .map(str::to_owned),
+        );
+    }
+    assert_eq!(named, ["M-0001", "M-0002", "M-0003"], "{printed}");
+    Ok(())
 }
 
 /// A day, a place or a commit that does not read, and a pin with no task to keep it, are refused as the command line is
