@@ -355,7 +355,14 @@ impl Needs {
                 "Approved, ours: the lead's merge",
                 self.approved
                     .iter()
-                    .map(|a| line(&[&a.pr.to_string(), &a.task, &a.leads.join(", "), &a.waited(self.at)]))
+                    .map(|a| {
+                        line(&[
+                            &a.pr.to_string(),
+                            &a.task,
+                            &a.leads.join(", "),
+                            &a.waited(self.at).to_string(),
+                        ])
+                    })
                     .collect(),
             ),
             (

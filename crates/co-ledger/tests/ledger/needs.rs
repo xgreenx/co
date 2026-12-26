@@ -647,7 +647,8 @@ mod approved_ours {
 
     /// test_the_leads_merges_list_oldest_first_with_their_wait
     ///
-    /// Breaks: `Approved::listed` newest first, or no hours in the wait, and A, B and C swap or lose their wait.
+    /// Breaks: `Approved::listed` newest first, or no hours in the wait, or minutes behind full hours, and A, B and C swap or
+    /// lose their wait.
     #[test]
     fn the_leads_merges_list_oldest_first_with_their_wait() -> Outcome {
         let mut case = Case::new();
@@ -655,7 +656,7 @@ mod approved_ours {
         for url in [b, c] {
             case.link(url)?;
         }
-        for (url, time) in [(a, "05:00"), (c, "05:25"), (b, "06:30")] {
+        for (url, time) in [(a, "05:00"), (c, "05:10"), (b, "06:30")] {
             case.at(&format!("2026-12-18T{time}:00+00:00"));
             case.approve(url, &["developer", "peer", "security-auditor", "team-lead"])?;
         }
@@ -669,7 +670,7 @@ mod approved_ours {
         let task = &case.task;
         let shown = format!(
             "\nApproved, ours: the lead's merge\n  {a}  {task}  dry-team-lead  2 h 10 min\n  {c}  {task}  dry-team-lead  \
-             1 h 45 min\n  {b}  {task}  dry-team-lead  40 min\n"
+             2 h\n  {b}  {task}  dry-team-lead  40 min\n"
         );
         assert!(text.contains(&shown), "{text}");
         assert!(text.contains(" · 3 approved · "), "{text}");
