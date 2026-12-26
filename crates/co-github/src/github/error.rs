@@ -2,6 +2,7 @@
 
 use co_core::{Refuses, Repo, RunError, Sha};
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -181,6 +182,12 @@ pub enum GitHubError {
     /// co's daemon, which reads it for the commands, did not tell it.
     #[error("co's daemon did not tell it: {0}")]
     Untold(String),
+    /// A read that co's daemon made for this process failed.
+    #[error("{}", .0.why)]
+    Told(Cause),
+    /// Not asked: it takes the owner's login of GitHub, which this process does not use.
+    #[error("it takes the owner's login of GitHub, which is closed to this process")]
+    OwnersLogin,
 }
 
 impl GitHubError {
@@ -190,6 +197,7 @@ impl GitHubError {
         match self {
             Self::Failed { .. } | Self::Refused { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
+            Self::Told(cause) => cause.answered,
             Self::Run { .. }
             | Self::Connection { .. }
             | Self::Limited { .. }
@@ -232,7 +240,38 @@ impl GitHubError {
             Self::Failed { stderr, .. } => stderr.contains("rate limit"),
             Self::Limited { .. } | Self::Paused { .. } => true,
             Self::Kept(error) => error.limited(),
+            Self::Told(cause) => cause.limited,
             _ => false,
+        }
+    }
+
+    /// Whether it was not asked, since it takes the owner's login, which this process does not use.
+    pub(crate) fn closed(&self) -> bool {
+        match self {
+            Self::OwnersLogin => true,
+            Self::Kept(error) => error.closed(),
+            _ => false,
+        }
+    }
+}
+
+/// Why a read failed, as one process tells it to another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cause {
+    /// In words.
+    pub why: String,
+    /// Whether another try brings the same, as [`GitHubError::answered`] says.
+    pub answered: bool,
+    /// Whether a rate limit is used up, as [`GitHubError::limited`] says.
+    pub limited: bool,
+}
+
+impl From<&GitHubError> for Cause {
+    fn from(error: &GitHubError) -> Cause {
+        Cause {
+            why: error.to_string(),
+            answered: error.answered(),
+            limited: error.limited(),
         }
     }
 }

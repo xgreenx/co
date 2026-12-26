@@ -149,7 +149,7 @@ struct Judged {
 impl Judged {
     /// Judges each of `prs`.
     fn of(place: &crate::Company<'_>, prs: &[PullRequestRef]) -> Result<Judged, Refusal> {
-        let github = place.github()?.with_reserve();
+        let github = place.owners_github()?.with_reserve();
         let checkout = place.main_checkout()?;
         let main = MainHead::of(place.env(), &checkout);
         let head = main.newest()?;

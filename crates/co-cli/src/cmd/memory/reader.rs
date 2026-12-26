@@ -69,7 +69,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
 
     /// Answers the look-ups asked on standard input, until it ends.
     pub(crate) fn serve(&self) -> Result<(), Refusal> {
-        let github = self.company.github()?;
+        let github = self.company.owners_github()?;
         Server::new(&self.world(&github)?)
             .serve(io::stdin().lock(), io::stdout().lock())
             .map_err(|e| NoteReader::refused(&e))
@@ -100,7 +100,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             .replaced()
             .map(|old| Ok(&notes.note(old)?.note))
             .collect::<Result<_, Refusal>>()?;
-        let github = self.company.github()?;
+        let github = self.company.owners_github()?;
         for repository in self.world(&github)?.fetch() {
             tracing::warn!(%repository, "the note reader: origin/main could not be fetched, so it is read as last fetched");
         }
