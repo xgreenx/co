@@ -8,7 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::process::Command as Process;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::{Env, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh};
@@ -317,8 +317,10 @@ fn a_read_ends_at_its_deadline() {
     for does in [Does::Waits, Does::Says(half)] {
         let server = Server::new([does, says(200, "", MAIN)]);
         let gh = over(&unasked(), server.reach(Duration::from_secs(1)));
+        let began = Instant::now();
         let error = why(main_of(&gh));
         assert!(error.to_string().contains("timed out"), "{error}");
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
         // Break: keep the connection, and the next read takes the rest of this answer for its own.
         assert_eq!(main_of(&gh).expect("an answer"), "main");
         assert_eq!(server.on(), [0, 1]);
