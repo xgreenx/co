@@ -893,6 +893,17 @@ impl Crowding {
         said.collect()
     }
 
+    /// GitHub shows `requests` from now on, and the same daemon hears that something moved.
+    fn shows(&self, requests: Vec<OpenPull>) {
+        let shown = &self.github.open_now;
+        shown
+            .lock()
+            .expect("the requests")
+            .insert(REPO.to_owned(), requests);
+        let moved = event(Kind::PullRequest, Some(PrChange::Aside));
+        self.judge.0.pulls.hear(&moved);
+    }
+
     /// Somebody pushes to `branch`.
     fn pushes(&self, branch: &str) {
         self.judge.0.line.hear(&GitHubEvent {
@@ -977,6 +988,67 @@ fn a_branch_whose_place_ran_out_stands_first_once_its_author_asks_again() {
         .line
         .join(changes("developer", "oven", &["c.rs"]));
     assert_eq!(crowding.in_line(), ["oven", "sign"]);
+}
+
+/// Breaks: say two numbers of the changes before it, or not whose place it waits behind.
+#[test]
+fn a_change_put_first_reads_whose_place_it_waits_behind() {
+    let mut crowding = Crowding::full(vec![changes("peer", "door", &["c.rs"])]);
+    crowding.has(vec![open(5, "a.rs")]);
+    assert_eq!(crowding.told().len(), 1);
+    let first = First {
+        by: "dry-team-lead".to_owned(),
+        because: "each build waits for it".to_owned(),
+        told: false,
+    };
+    crowding.judge.0.line.join(Finished {
+        first: Some(first),
+        ..changes("developer", "oven", &["c.rs"])
+    });
+    let judge = &crowding.judge;
+    let why = judge.refused_at(None, &["c.rs"], LAST, tip("oven", "a"));
+    let why = why.expect("no place");
+    assert!(
+        why.contains("1 before it. `door`, dry-peer's, has a place until 10:20 UTC. ")
+            && !why.contains("in line before yours"),
+        "{why}"
+    );
+}
+
+/// Breaks: count a request that its author made a draft again as open; let it take the next place before its author asks; or
+/// forget it at a push.
+#[test]
+fn a_request_made_a_draft_again_gives_its_place_to_the_next() {
+    let ready = OpenPull {
+        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
+        commits: vec!["b".repeat(40).parse().expect("a commit")],
+        ..open(12, "b.rs")
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), ready.clone()]);
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("peer", "door", &["d.rs"]));
+    assert_eq!(crowding.told(), []);
+    let draft = OpenPull {
+        draft: true,
+        ..ready
+    };
+    crowding.shows(vec![open(5, "a.rs"), draft]);
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].0 == "local_peer" && told[0].1.contains("is free"),
+        "{told:?}"
+    );
+    crowding.pushes("change-12");
+    crowding
+        .judge
+        .0
+        .line
+        .join(changes("peer", "sign", &["b.rs"]));
+    crowding.judge.0.line.join(waits(None, "change-12"));
+    assert_eq!(crowding.in_line(), ["change-12", "sign"]);
 }
 
 /// Break: leave the drafts that waited before their files were kept to go in one by one.
@@ -1334,10 +1406,7 @@ fn a_newcomer_goes_behind_those_in_line() {
     assert!(refused(&crowding, "oven").is_some());
     crowding.has(vec![open(5, "a.rs")]);
     let why = refused(&crowding, "door").expect("oven waits longer");
-    assert!(
-        why.contains(", and 1 change is in line before yours"),
-        "{why}"
-    );
+    assert!(why.contains("in line for a place, 1 before it. "), "{why}");
 
     assert!(crowding.told()[0].1.contains("`oven`"));
     assert!(refused(&crowding, "sign").is_some(), "the place is kept");

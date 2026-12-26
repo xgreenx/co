@@ -21,7 +21,10 @@ use co_core::{
     TEAM_LEAD,
     Whole as _,
 };
-use co_github::OpenPull;
+use co_github::{
+    OpenPull,
+    crowd::Change,
+};
 use co_messages::messages::{
     record::Wake,
     room::{
@@ -160,7 +163,7 @@ pub struct Finished {
     /// Whether its author heard that the place runs out.
     #[serde(default)]
     pub warned: bool,
-    /// Whether a place of its own ran out: it keeps the front of the line for when its author asks again.
+    /// Whether a place of its own ended: it keeps its place in line for when its author asks again.
     #[serde(default)]
     pub ran_out: bool,
     /// The paths it changes; none where they are not known.
@@ -234,6 +237,39 @@ impl PlaceWaits {
 }
 
 impl Finished {
+    /// `change` of `author`, by the roster's id and by name, on the branch of `tip` in `repo`, which waits from `since` on.
+    pub(crate) fn of(
+        author: (&str, &str),
+        repo: &Repo,
+        tip: Tip,
+        change: &Change<'_>,
+        since: At,
+    ) -> Finished {
+        let (member, name) = author;
+        Finished {
+            member: member.to_owned(),
+            name: name.to_owned(),
+            repo: repo.clone(),
+            own: None,
+            row: None,
+            tip,
+            since,
+            told: None,
+            mends: None,
+            room: false,
+            first: None,
+            works: None,
+            moved: None,
+            warned: false,
+            ran_out: false,
+            files: change.files.to_vec(),
+            alone: change.alone(),
+            took: change.joined(),
+            together: None,
+            apart: None,
+        }
+    }
+
     /// Its wait, over at `until`.
     fn waited(&self, until: At) -> Waited {
         Waited {
@@ -527,6 +563,7 @@ impl Places<'_> {
         branch: Option<&str>,
     ) -> Taken {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
+        let all = line;
         let line = line.iter().filter(|one| {
             one.repo == *self.repo
                 && (!one.follows() || is_own(one))
@@ -543,7 +580,7 @@ impl Places<'_> {
             !is_own(one) && (one.told.is_some() || !called && *place < at)
         };
         let waits =
-            |pr: &PullRequestRef| line.iter().any(|one| one.own.as_ref() == Some(pr));
+            |pr: &PullRequestRef| all.iter().any(|one| one.own.as_ref() == Some(pr));
         let mends = line.get(at).is_some_and(|one| one.mends.is_some());
         let takes = |one: &&&OpenPull| {
             Some(&one.pr) != own && !waits(&one.pr) && !(mends && one.draft)
@@ -661,8 +698,11 @@ impl PlaceLine {
             }
             at = finished.before(line).into_iter().chain(at).min();
             let at = at.unwrap_or(line.len());
-            let before = line.iter().take(at).filter(|one| {
-                one.repo == finished.repo && one.works.is_none() && !one.follows()
+            let before = line.iter().enumerate().filter(|(place, one)| {
+                one.repo == finished.repo
+                    && one.works.is_none()
+                    && !one.follows()
+                    && (*place < at || one.told.is_some())
             });
             let before = before.count();
             line.insert(at, finished);
@@ -674,6 +714,35 @@ impl PlaceLine {
             self.bell.ring();
         }
         before
+    }
+
+    /// `finished`, whose author made its request a draft again, stands last in line, and waits for no place until its author
+    /// asks for one.
+    pub(crate) fn gives_back(&self, finished: Finished) {
+        self.change(|line| {
+            line.retain(|one| !one.is(&finished.repo, &finished.tip.branch));
+            line.push(Finished {
+                works: Some(finished.since),
+                ran_out: true,
+                ..finished
+            });
+        });
+    }
+
+    /// Whose places of `repo` are kept at `now`, and until when, but for that of `branch`: a sentence for each.
+    pub(crate) fn held(&self, repo: &Repo, branch: &str, now: Timestamp) -> String {
+        let line = self.line.lock().whole();
+        let held = line.state().iter().filter(|one| {
+            one.repo == *repo && one.tip.branch != branch && !one.missed(now)
+        });
+        let held = held.filter_map(|one| {
+            let ends = one.place_ends()?.strftime("%H:%M UTC");
+            Some(format!(
+                "`{}`, {}'s, has a place until {ends}. ",
+                one.tip.branch, one.name
+            ))
+        });
+        held.collect()
     }
 
     /// Whether one in the line of `repo` mends its red main branch.
