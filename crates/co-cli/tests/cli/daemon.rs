@@ -1881,7 +1881,7 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
     serving.crash();
     let read = format!("\n- `co pr diff {URL}`, then `co verdict {task} {URL} --findings <file> --sha ");
     let free =
-        format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: bake it\nOr read one");
+        format!("Free for you, the one to take first at the top:\n- `co take {task} Oven`: Bake it\nOr read one");
     for (ran, free) in [
         (developer, free.as_str()),
         (manager, "No row is free for you now.\nOr read one"),
