@@ -6,6 +6,7 @@ use std::{
         self,
         Write,
     },
+    os::unix::net::UnixStream,
     path::{
         Path,
         PathBuf,
@@ -14,9 +15,11 @@ use std::{
 };
 
 use co_core::{
+    IfThere as _,
     Refusal,
     Sha,
     daemon::{
+        Caller,
         NoSocket,
         Route,
         Socket,
@@ -25,6 +28,8 @@ use co_core::{
         ask,
     },
 };
+use co_messages::server::Peer as _;
+use co_sys::Process;
 use co_web::{
     PageSocket,
     Served,
@@ -183,6 +188,75 @@ pub trait Tell {
 
     /// Has the daemon that runs take the settings that stand, as one set.
     fn take(&self) -> Result<Took, Refusal>;
+
+    /// The daemon that runs now; none where none does.
+    fn serving(&self) -> Result<Option<Serving>, Refusal>;
+}
+
+/// The process that answers at the daemon's socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Serving {
+    /// Its pid.
+    pub pid: i32,
+    /// The file it runs; none where the system doesn't tell.
+    pub program: Option<PathBuf>,
+}
+
+impl Serving {
+    /// The one that listens at `socket`, as the kernel tells it: a daemon of any version is known so.
+    pub fn at(socket: &Path) -> io::Result<Option<Serving>> {
+        let connected = UnixStream::connect(socket);
+        if let Err(error) = &connected
+            && error.kind() == io::ErrorKind::ConnectionRefused
+        {
+            return Ok(None);
+        }
+        let Some(stream) = connected.if_there()? else {
+            return Ok(None);
+        };
+        let Caller { pid, pid_version } = Caller::peer(&stream)?;
+        let process = Process(pid);
+        let program = process.file();
+        // Looked at after the program: a pid that another process took since the connect holds another version.
+        let same = process.version() == Some(pid_version);
+        Ok(same.then_some(Serving { pid, program }))
+    }
+
+    /// Whether it runs `binary`, which may be named through a link.
+    fn runs(&self, binary: &Path) -> bool {
+        let binary = binary.canonicalize();
+        binary.is_ok_and(|binary| self.program.as_deref() == Some(&binary))
+    }
+}
+
+impl Update<'_> {
+    /// Says so where the daemon that serves runs another program than `binary`: launchd restarts its own job alone, so
+    /// one started in another way goes on with what it was started on.
+    pub(crate) fn left(&self, binary: &Path, out: &mut dyn Write, err: &mut dyn Write) {
+        let serving = match self.tell.serving() {
+            Ok(serving) => serving,
+            Err(e) => {
+                writeln!(err, "co update: which daemon serves is not known: {e}").ok();
+                return;
+            }
+        };
+        let Some(old) = serving.filter(|serving| !serving.runs(binary)) else {
+            return;
+        };
+        let program = old.program.as_ref().map_or_else(
+            || "a program that the system doesn't name".to_owned(),
+            |program| program.display().to_string(),
+        );
+        let bin = binary.parent().unwrap_or(binary);
+        writeln!(
+            out,
+            "co update: the daemon still serves by {program}, as launchd did not start it: end it with `kill {}`, then \
+             start `{} daemon` in its place",
+            old.pid,
+            bin.join(CURRENT).display()
+        )
+        .ok();
+    }
 }
 
 /// The daemon of the main checkout's store, which tells them through [`FailedRoute`], and the page's server beside it.
@@ -212,6 +286,13 @@ impl Tell for CompanyDaemon {
         let id = StoreId::of(&self.tasks)?;
         let socket = Socket::of(&id, StoreKind::Company)?;
         Ok(ask::<TakeSettingsRoute>(&socket, &(), ANSWER)?)
+    }
+
+    fn serving(&self) -> Result<Option<Serving>, Refusal> {
+        let id = StoreId::of(&self.tasks)?;
+        let socket = Socket::of(&id, StoreKind::Company)?;
+        let path = socket.path();
+        Serving::at(path).map_err(|e| Refusal::new(format!("{}: {e}", path.display())))
     }
 }
 

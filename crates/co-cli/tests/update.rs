@@ -8,7 +8,10 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
-    ffi::OsString,
+    ffi::{
+        OsStr,
+        OsString,
+    },
     fs::{
         self,
         OpenOptions,
@@ -21,10 +24,13 @@ use std::{
         Write,
     },
     net::TcpListener,
-    os::unix::fs::{
-        OpenOptionsExt as _,
-        PermissionsExt as _,
-        symlink,
+    os::unix::{
+        fs::{
+            OpenOptionsExt as _,
+            PermissionsExt as _,
+            symlink,
+        },
+        net::UnixListener,
     },
     path::{
         Path,
@@ -81,6 +87,7 @@ use co_cli::{
             Noted,
             Only,
             Page,
+            Serving,
             Source,
             Step,
             Tell,
@@ -341,9 +348,15 @@ struct Heard {
     failures: Mutex<Vec<(Failed, Vec<String>)>>,
     /// What the daemon answers that is to take new settings; without one it knows no such ask.
     took: Option<Took>,
+    /// The daemon that serves once the jobs restarted.
+    serving: Option<Serving>,
 }
 
 impl Tell for Heard {
+    fn serving(&self) -> Result<Option<Serving>, Refusal> {
+        Ok(self.serving.clone())
+    }
+
     fn take(&self) -> Result<Took, Refusal> {
         self.took
             .clone()
@@ -666,6 +679,7 @@ impl Checkout {
             deaf: false,
             failures: Mutex::new(Vec::new()),
             took: None,
+            serving: None,
         };
         let mut github = self.github(rev, vec![checked(rev)]);
         let records = records.into_iter();
@@ -700,6 +714,7 @@ impl Checkout {
             deaf: false,
             failures: Mutex::new(Vec::new()),
             took: None,
+            serving: None,
         };
         self.update_by(&self.env, &heard, 0, github)
     }
@@ -756,6 +771,7 @@ impl Checkout {
             deaf: false,
             failures: Mutex::default(),
             took,
+            serving: None,
         };
         self.update_by(&env, &heard, 0, &FakeGitHub::new())
     }
@@ -772,8 +788,21 @@ impl Checkout {
             deaf,
             failures: Mutex::new(Vec::new()),
             took: None,
+            serving: None,
         };
         self.update_by(&env, &heard, min_free, &FakeGitHub::new())
+    }
+
+    /// An update that finds the daemon `serving` once the jobs restarted; launchd has no job of ours.
+    fn update_beside(&self, serving: Serving) -> Ran {
+        let heard = Heard {
+            launches: self.launches.clone(),
+            deaf: false,
+            failures: Mutex::default(),
+            took: None,
+            serving: Some(serving),
+        };
+        self.update_by(&self.env, &heard, 0, &FakeGitHub::new())
     }
 
     /// An update in `env` that reads a pinned commit's checks from `github`.
@@ -1855,6 +1884,7 @@ fn an_update_waits_for_the_running_one_then_builds_the_tree_it_left() {
                 deaf: false,
                 failures: Mutex::new(Vec::new()),
                 took: None,
+                serving: None,
             };
             let update = Update {
                 checkout: checkout.root.clone(),
@@ -2230,6 +2260,52 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
 
     assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
     assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// Breaks: end the update without a word of a daemon that launchd did not start; or name one that runs the new program.
+#[test]
+fn a_daemon_that_launchd_did_not_start_is_named_with_its_old_program() {
+    let checkout = Checkout::open();
+    checkout.update(&[]);
+    let first = checkout.bin.join(checkout.current());
+    checkout.commit("two");
+    let by = |program: &Path| Serving {
+        pid: 4242,
+        program: Some(program.canonicalize().expect("the program")),
+    };
+
+    let ran = checkout.update_beside(by(&first));
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
+    let last = ran.out.lines().last().expect("a last line");
+    let name = first.file_name().and_then(OsStr::to_str).expect("its name");
+    for said in [name, "`kill 4242`", "co-current daemon`"] {
+        assert!(last.contains(said), "{said}: {last}");
+    }
+
+    let second = checkout.bin.join(checkout.current());
+    let ran = checkout.update_beside(by(&second));
+
+    assert!(!ran.out.contains("still serves"), "{}", ran.out);
+}
+
+/// Break: read the pid from anything but the socket, or take a socket that nobody listens at for an error.
+#[test]
+fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("co.sock");
+    assert_eq!(Serving::at(&path)?, None);
+
+    let listener = UnixListener::bind(&path)?;
+    let this = Serving {
+        pid: std::process::id().cast_signed(),
+        program: Some(std::env::current_exe()?.canonicalize()?),
+    };
+    assert_eq!(Serving::at(&path)?, Some(this));
+
+    drop(listener);
+    assert_eq!(Serving::at(&path)?, None);
+    Ok(())
 }
 
 /// Break: take a job that launchd does not have for one that failed to restart.
@@ -3277,6 +3353,7 @@ impl Paged {
             deaf: false,
             failures: Mutex::new(Vec::new()),
             took: None,
+            serving: None,
         };
         checkout.update_by(&env, &heard, 0, &github)
     }
@@ -4581,6 +4658,7 @@ impl Versions {
             deaf: false,
             failures: Mutex::default(),
             took: None,
+            serving: None,
         };
         let work = self.checkout._folder.path();
         let way = Way {
