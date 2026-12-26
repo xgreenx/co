@@ -17,6 +17,8 @@ pub struct Index {
     pub(crate) items: Vec<Item>,
     /// The traits whose types are entry points, with what they are: a change may add one.
     pub(crate) traits: Vec<(String, Kind)>,
+    /// The folder of each crate that holds a program or that one of the repository uses.
+    pub(crate) used: BTreeSet<String>,
     /// The files of the modules that are compiled for tests alone, without their ending.
     pub(crate) test_modules: BTreeSet<String>,
 }

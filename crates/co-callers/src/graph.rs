@@ -1,6 +1,6 @@
 //! The index joined with what a change does to it.
 
-use crate::added::{Added, defines};
+use crate::added::{Added, crate_folder, defines};
 use crate::change::{Change, Hunk};
 use crate::doors::is_called_there;
 use crate::index::{How, Index, Item};
@@ -160,7 +160,11 @@ impl<'i> Graph<'i> {
             return Some((*kind, name, item.tested));
         }
         let added = self.added(number)?;
-        let (of, implements) = (added.of.as_ref()?, added.implements.as_ref()?);
+        let Some((of, implements)) = added.of.as_ref().zip(added.implements.as_ref()) else {
+            let is_used = self.calls.contains_key(&number) || self.index.used.contains(crate_folder(&added.at.file));
+            let is_test = self.tests.holds(&added.at.file, added.at.line);
+            return (added.is_offered && !is_used && !is_test).then_some((Kind::Public, &added.name, false));
+        };
         let Some((_, kind)) = self.index.traits.iter().find(|(name, _)| name == implements) else {
             let known = (0..self.known()).filter_map(|number| self.item(number));
             let types = known.filter(|item| item.is_type).map(|item| item.name.as_str());

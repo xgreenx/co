@@ -2,7 +2,7 @@
 //! or an `extern` opens to other programs, the methods of a remote interface, and a library's public functions.
 
 use crate::Kind;
-use crate::added::indent;
+use crate::added::{indent, is_public};
 use crate::arguments::Arguments;
 use crate::build::Items;
 use crate::scip::Occurrence;
@@ -290,7 +290,7 @@ impl<'s> Doors<'_, '_, 's> {
         let used = self.items.used_packages();
         let offered = self.items.functions().filter_map(|(number, symbol)| {
             let package = self.items.symbol(number)?.package;
-            let public = is_public(&self.items.code.head(symbol));
+            let public = self.items.code.head(symbol).lines().last().is_some_and(is_public);
             let item = self.items.items.get(number as usize)?;
             (public && !used.contains(package)).then(|| Door {
                 item: number,
@@ -312,11 +312,4 @@ impl<'s> Doors<'_, '_, 's> {
 /// Whether another repository's code calls what implements its trait `name`, and nothing else says so.
 pub(crate) fn is_called_there(name: &str) -> bool {
     !COMMON.contains(&name)
-}
-
-/// Whether the function with the head `head` is public.
-fn is_public(head: &str) -> bool {
-    head.lines()
-        .last()
-        .is_some_and(|line| line.trim_start().starts_with("pub "))
 }

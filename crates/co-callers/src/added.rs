@@ -23,6 +23,8 @@ pub(crate) struct Added {
     pub(crate) last: u32,
     /// Whether it is a type or a trait.
     pub(crate) is_type: bool,
+    /// Whether it is a function that other crates may call.
+    pub(crate) is_offered: bool,
     /// The type of the `impl` around it.
     pub(crate) of: Option<String>,
     /// The trait of that `impl`.
@@ -70,9 +72,23 @@ impl Added {
             first,
             last: u32::try_from(last + 1).ok()?,
             is_type: ITEM.captures(text)?.get(1).is_some(),
+            is_offered: is_public(text) && text.contains("fn "),
             of,
             implements: implements.flatten(),
         })
+    }
+}
+
+/// Whether the line that names an item makes it public.
+pub(crate) fn is_public(line: &str) -> bool {
+    line.trim_start().starts_with("pub ")
+}
+
+/// The folder of the crate that `file` belongs to; empty for one at the top of the repository.
+pub(crate) fn crate_folder(file: &str) -> &str {
+    match file.split_once("src/") {
+        Some((folder, _)) if folder.is_empty() || folder.ends_with('/') => folder,
+        _ => "",
     }
 }
 

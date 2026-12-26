@@ -402,3 +402,27 @@ fn what_a_change_adds_for_a_librarys_trait_is_an_entry_point() {
     assert_eq!(added("Display"), Vec::<String>::new());
     assert_eq!(added("Own"), Vec::<String>::new());
 }
+
+/// Breaks: tell a public function that a change adds to a library as if nothing led to it; or tell one that the crate keeps
+/// to itself, or one of a crate that a program here uses.
+#[test]
+fn what_a_change_adds_to_a_library_for_others_is_an_entry_point() {
+    let library = "pub fn cut() {\n    1;\n}\n";
+    let library_names: &[Name] = &[("pub fn cut()", "cut().", Some("pub fn cut()"))];
+    let program = "fn main() {\n    1;\n}\n";
+    let program_names: &[Name] = &[("fn main()", "main().", Some("fn main()"))];
+    let added = |code: &str, names: &[Name], new: &str| {
+        let new = format!("    1;\n}}\n\n{new} {{\n    2;");
+        let changed = Post::plain(code, names, "").changed(&[("    1;", &new)]);
+        let sewn = changed.iter().find(|one| one.name == "sewn").expect("the new function");
+        sewn.ways.iter().map(told).collect::<Vec<_>>()
+    };
+    let none = Vec::<String>::new();
+    assert_eq!(
+        added(library, library_names, "pub fn sewn()"),
+        ["Public sewn, untested: "]
+    );
+    assert_eq!(added(library, library_names, "pub(crate) fn sewn()"), none);
+    assert_eq!(added(library, library_names, "fn sewn()"), none);
+    assert_eq!(added(program, program_names, "pub fn sewn()"), none);
+}

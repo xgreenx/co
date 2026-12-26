@@ -1,5 +1,6 @@
 //! Makes an index out of a SCIP file and the text of the code it was made from.
 
+use crate::added::crate_folder;
 use crate::commands::Commands;
 use crate::doors::{Door, Doors};
 use crate::index::{Call, How, Index, Item};
@@ -70,9 +71,17 @@ impl Index {
 
     fn build(commit: Sha, documents: Vec<Document<'_>>, texts: &Texts, rules: &Rules) -> Index {
         let code = Code::of(documents, texts);
+        let items = Items::of(&code).with_entries(rules);
+        let used = items.used_packages();
+        let files = items.numbers().zip(&items.items).filter_map(|(number, item)| {
+            let package = items.symbol(number)?.package;
+            used.contains(package).then(|| crate_folder(&item.at.file).to_owned())
+        });
+        let used = files.collect();
         Index {
             commit,
-            items: Items::of(&code).with_entries(rules).items,
+            used,
+            items: items.items,
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
         }
