@@ -801,9 +801,8 @@ struct Followed {
 }
 
 /// What wakes the duty: another text of an open task's plan, a task opened, closed, paused or let go on, a pull
-/// request linked, settled or opened again, a release published, a run over, a request known to
-/// be from outside, a question ended, the owner's hold began or ended, or an
-/// ask parked until another thing than before.
+/// request linked, settled or opened again, a release published, a run over, a request known to be from outside, a
+/// question ended, the owner's hold began or ended, or an ask parked until another thing than before.
 struct PlanNews {
     store: Arc<ReadStore>,
     staff: Arc<KeptStaff>,
