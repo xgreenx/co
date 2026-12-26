@@ -297,9 +297,24 @@ impl Checkout {
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
-        let commits = [self.resolve(base)?, self.resolve(head)?];
+        self.resolved_diff(&[self.resolve(base)?, self.resolve(head)?])
+    }
+
+    /// [`Checkout::tree_diff`] of two commits as [`Checkout::resolve`] names them.
+    pub(crate) fn resolved_diff(&self, commits: &[String; 2]) -> Result<Vec<u8>, ChangeError> {
         self.bring(&commits[0], &commits[1])?.checked()?;
-        self.borrowed()?.checkout().copy_diff(&commits)
+        self.borrowed()?.checkout().copy_diff(commits)
+    }
+
+    /// Whether it holds each of `commits`, asked once for all.
+    fn holds_all(&self, commits: &[&Sha]) -> bool {
+        let named: Vec<String> = commits.iter().map(|commit| format!("{commit}^{{commit}}")).collect();
+        let args: Vec<&str> = ["rev-parse"]
+            .into_iter()
+            .chain(named.iter().map(String::as_str))
+            .collect();
+        let done = self.git(&args, Env::current().real().for_repo());
+        done.is_ok_and(|done| done.succeeded())
     }
 
     /// The caller's environment without the switches that change how git reads a path.
@@ -501,20 +516,17 @@ impl AtHand {
     /// borrows the clone's objects and into which `source` brings them: nothing is written to the clone, and no setting
     /// of it says where they come from. The clone again where that fails, since its refusal names what it lacks.
     pub fn of(clone: Checkout, source: &Source, repo: &Repo, commits: &[&Sha]) -> AtHand {
-        let missing = |commit: &&Sha| clone.resolve(commit.as_str()).is_err();
         let same = || GitDir::of(clone.path()).and_then(|git| git.origin()).as_ref() == Some(repo);
         let brought = || -> Result<Borrowed, ChangeError> {
             let borrowed = clone.borrowed()?;
             source.bring(repo, commits, &borrowed.path())?;
             Ok(borrowed)
         };
-        let borrowed = (commits.iter().any(missing) && same())
-            .then(brought)
-            .and_then(|brought| {
-                brought
-                    .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
-                    .ok()
-            });
+        let borrowed = (!clone.holds_all(commits) && same()).then(brought).and_then(|brought| {
+            brought
+                .inspect_err(|error| tracing::warn!(%error, "what the clone lacks was not fetched"))
+                .ok()
+        });
         AtHand {
             checkout: borrowed.as_ref().map_or(clone, Borrowed::checkout),
             _borrowed: borrowed,
