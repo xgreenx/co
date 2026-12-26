@@ -1,9 +1,6 @@
-//! The exit code a command ended with, as a conversation reads it, and the pipe that hides it.
+//! The exit code a command ended with, as a conversation reads it.
 
-use co_usage::shell::{Ran, Then};
 use serde::Deserialize;
-
-use crate::cmd::hook::triggers::called::Call;
 
 /// How the text of a failed command opens: its exit code, on a line before all it printed.
 pub(crate) const EXITED: &str = "Exit code ";
@@ -21,12 +18,7 @@ impl<'e> FailedText<'e> {
     }
 }
 
-/// What keeps the exit code of a pipe's first command: the shell's option, and the variable that holds each one.
-const KEPT: [&str; 2] = ["pipefail", "pipestatus"];
-/// The programs that fail when they find nothing, so at a pipe's end they are the check.
-const FINDERS: [&str; 3] = ["grep", "egrep", "rg"];
-
-/// A command whose exit code says whether the next step may run: a program, or a program and what it is asked to do.
+/// A command: a program, or a program and what it is asked to do.
 #[derive(Debug, Deserialize)]
 #[serde(from = "String")]
 pub struct Checked {
@@ -52,27 +44,8 @@ impl From<String> for Checked {
 }
 
 impl Checked {
-    /// Whether `ran` is this command.
-    pub(crate) fn is(&self, ran: &Ran) -> bool {
-        ran.program == self.program && self.verb.as_deref().is_none_or(|verb| ran.verb() == Some(verb))
-    }
-}
-
-impl Call {
-    /// Whether a pipe took the exit code of one of `checked` and `&&` went on after the pipe's last command, which
-    /// passes whatever came before it. A finder at the end is itself the check, and a line that sets `pipefail` or
-    /// reads `pipestatus` keeps the exit code.
-    pub(crate) fn hides_the_exit_of(&self, checked: &[Checked]) -> bool {
-        let ran = self.ran();
-        let keeps = |arg: &String| KEPT.iter().any(|word| arg.to_ascii_lowercase().contains(word));
-        if ran.iter().flat_map(|ran| &ran.args).any(keeps) {
-            return false;
-        }
-        ran.split_inclusive(|ran| ran.then != Then::Pipe).any(|pipeline| {
-            pipeline.split_last().is_some_and(|(last, before)| {
-                let asks = FINDERS.contains(&last.program.as_str());
-                last.then == Then::And && !asks && before.iter().any(|ran| checked.iter().any(|one| one.is(ran)))
-            })
-        })
+    /// Whether `program`, asked for `verb`, is this command.
+    pub(crate) fn is(&self, program: &str, verb: &str) -> bool {
+        program == self.program && self.verb.as_deref().is_none_or(|own| own == verb)
     }
 }

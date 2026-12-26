@@ -1,5 +1,7 @@
 //! What a row is in plain words.
 
+use super::WHAT;
+
 /// What a row is, for a reader who does not work on it, as its three cells say it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plain {
@@ -16,7 +18,7 @@ impl Plain {
     pub(crate) fn of(get: impl Fn(&str) -> Option<String>) -> Option<Plain> {
         let written = |heading| get(heading).filter(|cell| !cell.is_empty());
         Some(Plain {
-            what: written("what")?,
+            what: written(WHAT)?,
             why: written("why"),
             gives: written("gives"),
         })

@@ -151,23 +151,14 @@ impl ToolCall {
         requests
     }
 
-    /// The workflow runs a `gh workflow run` in Bash's command line started, by the links it printed.
+    /// The workflow runs that a call with `gh workflow run` in its command line started, by the links it printed.
     pub fn started(&self) -> BTreeSet<RunRef> {
-        let line = self
-            .tool_input
-            .command
-            .as_deref()
-            .filter(|line| line.contains("workflow run"));
+        let line = self.tool_input.command.as_deref();
         let printed = self.tool_response.as_ref().and_then(|answer| answer.stdout.as_deref());
-        let (Some(line), Some(printed)) = (line, printed) else {
-            return BTreeSet::new();
-        };
-        let starts = |ran: &Ran| ran.program == "gh" && ran.args.iter().take(2).eq(["workflow", "run"]);
-        if !Ran::all(&Ran::with_variables(line, "")).iter().any(starts) {
-            return BTreeSet::new();
-        }
         printed
-            .split_whitespace()
+            .filter(|_| line.is_some_and(|line| line.contains("gh workflow run")))
+            .into_iter()
+            .flat_map(str::split_whitespace)
             .filter_map(|word| word.parse().ok())
             .collect()
     }

@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
 
 use co_core::PullRequestRef;
 use co_store::board::ListedStep;
@@ -235,7 +234,7 @@ pub struct Charge<'a> {
     /// What for.
     pub kind: Use,
     /// The tasks it gave a verdict on: there it was a review.
-    pub verdicts: &'a [Arc<str>],
+    pub verdicts: &'a [&'a str],
     /// The tokens.
     pub tokens: &'a Tokens,
     /// The UTC day its USD goes to; none for spend with no time, which no day counts.
@@ -311,7 +310,7 @@ impl Ledger {
             // A standing member on a task that does not list it is there to review, unless its role is on a brief.
             let here = if held.is_none() && self.briefed.contains(&role) {
                 role.clone()
-            } else if held.is_none() || verdicts.iter().any(|judged| **judged == **task) {
+            } else if held.is_none() || verdicts.iter().any(|judged| judged == task) {
                 Use::Review.to_string()
             } else {
                 kind.to_string()

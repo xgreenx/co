@@ -13,7 +13,7 @@ use std::time::Duration;
 use co_command::ghapp::CurlQuoted;
 use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
 use co_github::{Commit, GitHub, GitHubError};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
@@ -46,8 +46,8 @@ pub(crate) struct Release {
 
 /// The name of a version, the tag of its release: a number, `0.2.0`, or a state of `main` by the first eight characters of
 /// its commit, `main-1a2b3c4d`.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct Version(String);
 
 checked_text!(Version, Version::holds, String, |text| format!(
@@ -233,6 +233,11 @@ impl Program {
 }
 
 impl Release {
+    /// Its version.
+    pub(crate) fn version(&self) -> &Version {
+        &self.version
+    }
+
     /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
     /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
     /// short left there goes first.

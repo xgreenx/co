@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use co_command::ghapp::{Age, AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint, Scope};
 use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
 use co_core::company::OWNER;
 use co_core::{Acts, ActsError, Env};
@@ -23,11 +23,14 @@ const URL: &str = "https://github.com/ada/company/pull/9";
 #[derive(Default)]
 struct App {
     asked: RefCell<Vec<String>>,
+    /// What each of them may do.
+    scopes: RefCell<Vec<Scope>>,
 }
 
 impl Mint for App {
-    fn token(&self, repo: &str) -> Result<String, AppError> {
+    fn token(&self, repo: &str, scope: Scope) -> Result<String, AppError> {
         self.asked.borrow_mut().push(repo.to_owned());
+        self.scopes.borrow_mut().push(scope);
         Ok(format!("app-token-for-{repo}"))
     }
 
@@ -37,13 +40,17 @@ impl Mint for App {
             Age::New => format!("reads-{account}-for-an-hour"),
         })
     }
+
+    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
+        Ok(())
+    }
 }
 
 /// The App with no installation on any account.
 struct NoInstallation;
 
 impl Mint for NoInstallation {
-    fn token(&self, repo: &str) -> Result<String, AppError> {
+    fn token(&self, repo: &str, _: Scope) -> Result<String, AppError> {
         Err(AppError::NotInstalled {
             owner: repo.split('/').next().unwrap_or(repo).to_owned(),
             installed: Vec::new(),
@@ -51,7 +58,11 @@ impl Mint for NoInstallation {
     }
 
     fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
-        self.token(account)
+        self.token(account, Scope::Everything)
+    }
+
+    fn forget(&self, _: &str, _: &str) -> Result<(), AppError> {
+        Ok(())
     }
 }
 
@@ -135,6 +146,41 @@ impl<'a> Write<'a> {
 /// The token gh runs with, if any.
 fn token(env: &Env) -> Option<&OsStr> {
     env.0.get(OsStr::new("GH_TOKEN")).map(OsString::as_os_str)
+}
+
+/// A call that writes on issues and pull requests alone gets a token that writes no code. Break: name `ready` among
+/// them, or pass over the branch that a close deletes.
+#[test]
+fn a_call_s_token_may_do_what_the_call_does() {
+    let folder = GhFolder::new(Some("o/r"));
+    let talk: [&[&str]; 9] = [
+        &["pr", "create", "--draft", "--title", "t", "--body", "b"],
+        &["pr", "edit", "9", "--body", "b"],
+        &["pr", "comment", "9", "--body", "b"],
+        &["pc", "9", "--body", "b"],
+        &["pr", "review", "9", "--approve"],
+        &["pr", "close", "9", "-c", "done"],
+        &["pr", "reopen", "9"],
+        &["issue", "create", "--title", "t", "--body", "b"],
+        &["label", "create", "bug"],
+    ];
+    let everything: [&[&str]; 8] = [
+        &["pr", "ready", "9"],
+        &["pr", "update-branch", "9"],
+        &["pr", "close", "9", "--delete-branch"],
+        &["pr", "close", "9", "-d"],
+        &["issue", "develop", "9"],
+        &["workflow", "run", "ci.yml"],
+        &["release", "create", "v1"],
+        &["api", "repos/o/r/issues", "-f", "title=t"],
+    ];
+    for (scope, calls) in [(Scope::Talk, &talk[..]), (Scope::Everything, &everything[..])] {
+        for args in calls {
+            let app = App::default();
+            folder.env(args, &[], &app).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            assert_eq!(app.scopes.borrow().as_slice(), [scope], "{args:?}");
+        }
+    }
 }
 
 #[test]

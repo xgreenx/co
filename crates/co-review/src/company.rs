@@ -8,9 +8,9 @@ use std::sync::Arc;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
-    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, Pinned, PullRequestRef, REVIEWER,
-    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, TakeSaid,
-    Taken, TaskId, Unassigned,
+    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Needed, OneLine as _, Pinned, PullRequestRef,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD,
+    TakeSaid, Taken, TaskId, Titled, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -1176,6 +1176,28 @@ impl Company<'_> {
                 }
             };
             self.append(write, task_id, body, None)
+        })
+    }
+
+    /// Gives an open task the title `title`, for its manager or team lead.
+    pub fn retitle(&mut self, task_id: &str, title: &str) -> Result<Task, CompanyError> {
+        let title = title.trim();
+        self.clean(title)?;
+        if title.is_empty() || !title.is_one_line() {
+            return Err(Refusal::new("a title is one line of words").into());
+        }
+        let store = self.store;
+        store.write(|write| {
+            let task = write.load(task_id)?;
+            self.member(&task, &[MANAGER, TEAM_LEAD])?;
+            if !task.open() {
+                return Err(Refusal::new(format!("{task_id} is closed; its title stays as it was.")).into());
+            }
+            if task.title == title {
+                return Ok(task);
+            }
+            let title = title.to_owned();
+            self.append(write, task_id, Titled { title }.into(), None)
         })
     }
 

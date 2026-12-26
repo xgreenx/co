@@ -1,0 +1,3 @@
+{"v": 1, "kind": "hired", "at": "2026-01-05T10:00:00+00:00", "session": "local_lead", "name": "lead", "role": "team-lead"}
+{"v": 1, "kind": "hired", "at": "2026-01-05T10:00:00+00:00", "session": "local_dev", "name": "dev", "role": "developer"}
+{"v": 1, "kind": "held", "at": "2026-01-05T11:00:00+00:00", "entry": "e1", "words": "Stop all work."}

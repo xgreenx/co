@@ -393,18 +393,6 @@ impl Missing {
 }
 
 impl Draft {
-    /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
-    /// recorded as a decision.
-    pub fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
-        let known = held.into_iter().flat_map(|held| &held.choices);
-        let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();
-        let mut replaced = self.choices.iter().flatten().filter_map(|choice| choice.replaces);
-        match replaced.find(|id| !known.contains(id)) {
-            Some(id) => Err(DraftError::Replaces(id)),
-            None => Ok(()),
-        }
-    }
-
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         [&self.step, &self.why, &self.because, &self.takes, &self.by, &self.undo]
