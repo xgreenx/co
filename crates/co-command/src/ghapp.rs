@@ -714,15 +714,15 @@ pub trait Mint {
     /// no repository: neither git nor a write is ever answered with it.
     fn reading(&self, account: &str, age: Age) -> Result<String, AppError>;
 
-    /// The reading token of `account`; none in a company without the App's key, on an account it is not installed on,
-    /// and, with a warning, where GitHub or the key refuses. The read then runs on the login `gh` holds.
-    fn reads(&self, account: &str, age: Age) -> Option<String> {
+    /// The reading token of `account`; none in a company without the App's key and on an account it is not installed on.
+    /// Where GitHub or the key refuses, the read runs on the login `gh` holds, as it does without a token.
+    fn reads(&self, account: &str, age: Age) -> Result<Option<String>, AppError> {
         match self.reading(account, age) {
-            Ok(token) => Some(token),
-            Err(AppError::NotInstalled { .. } | AppError::NoKey(_)) => None,
+            Ok(token) => Ok(Some(token)),
+            Err(AppError::NotInstalled { .. } | AppError::NoKey(_)) => Ok(None),
             Err(error) => {
                 tracing::warn!(account, %error, "gh-app: no reading token, so gh's own login reads");
-                None
+                Err(error)
             }
         }
     }

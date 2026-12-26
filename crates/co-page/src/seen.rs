@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::place::{Number, Place};
+use crate::talk::pieces::Piece;
 
 /// The file's name in the folder of the owner's words.
 const FILE: &str = "seen.jsonl";
@@ -55,14 +56,23 @@ pub(crate) struct Upto {
 
 impl Upto {
     /// The place in the talk of `task` up to which it is read.
-    pub(crate) fn of(&self, task: &TaskId) -> &Place {
+    fn of(&self, task: &TaskId) -> &Place {
         self.marks.get(task).unwrap_or(&self.began)
     }
 
     /// The place up to which what stands at `row` of `task` is read, by itself or with the whole talk.
-    pub(crate) fn at_row(&self, task: &TaskId, row: &RowName) -> &Place {
+    fn at_row(&self, task: &TaskId, row: &RowName) -> &Place {
         let alone = self.rows.get(&(task.clone(), row.clone()));
         alone.map_or(self.of(task), |alone| alone.max(self.of(task)))
+    }
+
+    /// Whether it leaves `piece`, which stands at `place` in the talk of `task`, unread.
+    pub(crate) fn leaves(&self, task: &TaskId, place: &Place, piece: &Piece<'_>) -> bool {
+        let read = match piece.row() {
+            Some(row) => self.at_row(task, row),
+            None => self.of(task),
+        };
+        place > read
     }
 }
 

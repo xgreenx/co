@@ -271,7 +271,7 @@ impl Desk {
         let shown = Shown {
             whole: messages
                 .iter()
-                .map(|message| Received::of(&message.sent(), str::to_owned).unwrap_or_else(|e| panic!("{e}")))
+                .map(|message| Received::of(&message.sent(), &Directory::default()).unwrap_or_else(|e| panic!("{e}")))
                 .collect(),
             named: Vec::new(),
         };
