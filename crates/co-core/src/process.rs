@@ -53,9 +53,6 @@ pub const HOST_SESSION: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The first bytes of bin/shims/gh and bin/shims/git carry this marker, so a PATH entry holding them is skipped.
 const SHIM_MARKER: &[u8] = b"co shim";
 
-/// The programs whose company shim sends a member's build to the queue.
-pub const BUILDS: [&str; 2] = ["cargo", "forge"];
-
 /// The folder of the system's own programs. Its `git` on macOS is a stub, which looks up the developer tools' git at
 /// each start and takes twice git's own start over it.
 const SYSTEM_BIN: &str = "/usr/bin";
@@ -345,7 +342,7 @@ impl Env {
             .cloned()
             .unwrap_or_else(|| OsString::from("/bin:/usr/bin"));
         let mut dirs: Vec<PathBuf> = env::split_paths(&path)
-            .filter(|d| !["gh", "git"].iter().chain(&BUILDS).any(|t| d.join(t).is_shim()))
+            .filter(|d| !["gh", "git", "cargo", "forge"].iter().any(|t| d.join(t).is_shim()))
             .collect();
         let system = dirs.iter().position(|d| d == Path::new(SYSTEM_BIN));
         if let Some(system) = system

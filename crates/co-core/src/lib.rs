@@ -84,7 +84,7 @@ pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Attendance, BUILDS, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
+    Attendance, CLAUDE_CHILD, CliTokens, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION,
     HoldError, LauncherRecord, LauncherRoots, LimitWindow, OthersClone, Own, Owned, Pid, PlanLimit, Presence, Proc,
     ProcessStart, Program, RunError, SessionRecord, SessionRecords, Sessions, SessionsError, System, Wakes,
 };

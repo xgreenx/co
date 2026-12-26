@@ -4,7 +4,10 @@ use std::env;
 use std::ffi::OsStr;
 use std::path::PathBuf;
 
-use co_core::{BUILDS, Env, Program as _};
+use co_core::{Env, Program as _};
+
+/// The programs whose company shim stands in a folder of its own.
+const BUILDS: [&str; 2] = ["cargo", "forge"];
 
 /// An environment for a build co starts.
 pub trait PastBuilds {
