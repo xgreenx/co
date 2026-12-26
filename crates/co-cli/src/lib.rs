@@ -73,14 +73,15 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use about::About;
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory as _, FromArgMatches as _, Parser, Subcommand};
+use cmd::awaited::WaitList;
 use cmd::daemon::calls::Calls;
 use cmd::daemon::hearing::StoreHearing;
-use cmd::msg::Desk;
 use cmd::msg::outbox::Outbox;
+use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, claude::ClaudeArgs, company::CompanyArgs, daemon::DaemonArgs,
     disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs,
@@ -103,6 +104,7 @@ use co_staff::profile::Profile;
 use co_store::publish::{LOG, Spawn};
 use co_store::roster::{Directory, Member, Roster, Session};
 use co_store::store::{LiveStore, ReadStore, Store};
+use co_watch::costs::Ran;
 use jiff::Timestamp;
 use landing::Landing;
 use piped::{Output, Piped};
@@ -846,7 +848,63 @@ pub struct Cli {
     command: Area,
 }
 
+/// A command that runs, for the record of how long each takes.
+pub struct Timed {
+    /// Its name, without what it was given: `pr state`; none for one that waits.
+    name: Option<String>,
+    began: Instant,
+}
+
+impl Timed {
+    /// Adds how long it ran to the record. That it can't stops no command.
+    pub fn note(self) {
+        let Some(name) = self.name else { return };
+        let noted = Home::of_env().and_then(|home| {
+            let version = Provenance::here().to_string();
+            Ran::of(&home).note(&version, &name, self.began.elapsed())
+        });
+        if let Err(error) = noted {
+            tracing::debug!(%error, "how long the command ran was not written down");
+        }
+    }
+}
+
 impl Cli {
+    /// The command line of this process, or its exit as clap says what is wrong with it.
+    pub fn timed() -> (Cli, Timed) {
+        let began = Instant::now();
+        let matches = Cli::command().get_matches();
+        let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.format(&mut Cli::command()).exit());
+        let mut name = Vec::new();
+        let mut at = &matches;
+        while let Some((word, below)) = at.subcommand() {
+            name.push(word);
+            at = below;
+        }
+        let name = (!cli.waits()).then(|| name.join(" "));
+        (cli, Timed { name, began })
+    }
+
+    /// Whether the command lasts as long as what it waits for, starts or serves, so that its time tells nothing of co.
+    pub fn waits(&self) -> bool {
+        matches!(
+            self.command,
+            Area::Timeout(_)
+                | Area::Claude(_)
+                | Area::Slack(_)
+                | Area::Daemon(_)
+                | Area::Page(_)
+                | Area::Update(_)
+                | Area::Version(_)
+                | Area::Run(_)
+                | Area::Start(_)
+                | Area::Agent(_)
+                | Area::Watch(WatchArgs::Webhook)
+                | Area::Wait(WaitCommand::List(WaitList { follow: true, .. }))
+                | Area::Msg(MsgArgs::Msg(MsgCommand::Ring(_) | MsgCommand::Mail(Msg::Wait(_))))
+        )
+    }
+
     /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {

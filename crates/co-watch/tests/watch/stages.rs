@@ -10,7 +10,7 @@ use co_core::{Build, Config, Decision, PrRow, PrSettled, PrState, Sha, StaffLimi
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, HEAD, TaskFolder, URL, commit_id, linked, pull, session, verdict_of};
-use co_github::{Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
+use co_github::{Brought, Carry, GitHub as _, GitHubError, KeptCarry, Known, RollupState, Settlement, Title};
 use co_ledger::stages::{Ask, Stages};
 use co_messages::members::KeptStaff;
 use co_store::Stage;
@@ -348,6 +348,10 @@ fn a_start_asks_github_nothing_for_each_merge() {
     impl Program for Newest {
         fn holds(&self, _: &Sha) -> Result<bool, GitHubError> {
             Ok(true)
+        }
+
+        fn brought(&self, _: &str) -> Result<Vec<Brought>, GitHubError> {
+            Ok(Vec::new())
         }
     }
     let epic = Epic::open();

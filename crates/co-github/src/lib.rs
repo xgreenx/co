@@ -45,7 +45,7 @@ pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
 pub use github::login::Login;
 pub use github::merging::Merging;
-pub use github::mirror::{FetchLogin, Mirror, Mirrors, Source};
+pub use github::mirror::{Brought, FetchLogin, Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pause::Quota;
 pub use github::pull_request::{
@@ -57,5 +57,6 @@ pub use github::reader::ReadTokens;
 pub use github::record::{Found, HeadRecord, HeadRun, Push, PushKind, RequiredRun, Unproven};
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::touched::{Committed, Touched};
+pub use github::work::Work;
 pub use github::{ByPr, GitHub};
 pub use mains::MainRow;
