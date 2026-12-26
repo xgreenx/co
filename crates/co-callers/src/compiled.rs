@@ -7,12 +7,13 @@ use crate::{
     Index,
     Reader,
     Whose,
-    fence::{
-        Fence,
-        FenceError,
+    fence::Bounds,
+    fenced::{
         Fenced,
+        FencedError,
+        Fencing,
         Step,
-        Toolchain,
+        Written as _,
     },
     lists::{
         COMPILER,
@@ -30,7 +31,6 @@ use co_core::{
     Refuses,
     RunError,
 };
-use co_sys::PlainFile as _;
 use serde::Deserialize;
 use std::{
     collections::{
@@ -39,10 +39,7 @@ use std::{
     },
     fmt,
     fs,
-    io::{
-        self,
-        Read as _,
-    },
+    io,
     path::{
         Path,
         PathBuf,
@@ -79,9 +76,9 @@ pub(crate) enum CompileError {
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
-    /// The code is of other people, and no fence stands around its build.
+    /// The code is of other people, and nothing compiles it in a fence.
     #[error(transparent)]
-    Fence(#[from] FenceError),
+    Fenced(#[from] FencedError),
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -95,6 +92,14 @@ pub(crate) enum CompileError {
 impl Refuses for CompileError {}
 
 impl CompileError {
+    /// Of a path, the error that names it.
+    pub(crate) fn at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
+        move |source| CompileError::Io {
+            path: path.to_owned(),
+            source,
+        }
+    }
+
     /// Why, in one line: of a compiler that refused the code, its first error and where; none of the words of `others`.
     fn sentence(&self, others: bool) -> String {
         let why = match self {
@@ -317,7 +322,23 @@ impl Reader for Build<'_> {
                 at.runner,
             )?)
         });
-        index.map_err(|error| Refusal::new(error.sentence(self.whose != Whose::Ours)))
+        let others = self.whose != Whose::Ours;
+        let why = match index {
+            Ok(index) => return Ok(index),
+            Err(refused) => refused.sentence(others),
+        };
+        // Of our own code the last commit that compiled tells more than the text of this one.
+        let Whose::Others(bounds) = self.whose else {
+            return Err(Refusal::new(why));
+        };
+        // The text's own refusal says no more than that there is no fence here or that the code does not read either.
+        let Ok(Some(mut index)) = self.analysed(at, bounds) else {
+            return Err(Refusal::new(why));
+        };
+        index
+            .gaps
+            .push(format!("The compiler gave nothing: {why}."));
+        Ok(index)
     }
 }
 
@@ -345,7 +366,7 @@ impl Build<'_> {
     /// Compiles each workspace of `at`, the checkout.
     fn run(&self, at: &Files<'_>) -> Result<Compiled, CompileError> {
         let lists = self.lists();
-        fs::create_dir_all(&lists).map_err(io_at(&lists))?;
+        fs::create_dir_all(&lists).map_err(CompileError::at(&lists))?;
         let mut so_far = SoFar::from_now();
         let mut first = None;
         for (folder, locked) in Build::workspaces(at)? {
@@ -387,7 +408,7 @@ impl Build<'_> {
 
     /// The folder of each workspace that `at` holds, the outermost first, and whether a `Cargo.lock` stands there: beside
     /// one, and at each `Cargo.toml` with neither above it.
-    fn workspaces(at: &Files<'_>) -> Result<Vec<(String, bool)>, RunError> {
+    pub(crate) fn workspaces(at: &Files<'_>) -> Result<Vec<(String, bool)>, RunError> {
         let paths = at.paths()?;
         let within = |name: &str| -> BTreeSet<&str> {
             let folders = paths.iter().filter_map(|path| path.strip_suffix(name));
@@ -418,21 +439,22 @@ impl Build<'_> {
         so_far: &mut SoFar,
     ) -> Result<(), CompileError> {
         let (code, lists) = (at.clone.join(folder), self.lists());
-        let fence = self.fence(at, (folder, locked), so_far.began)?;
-        let compiles = fence
+        let fenced = match self.whose {
+            Whose::Ours => None,
+            Whose::Others(bounds) => {
+                Some(self.fenced(at, (folder, locked), bounds, so_far.began)?)
+            }
+        };
+        let compiles = fenced
             .as_ref()
-            .map(|fence| fence.step(Step::Compile, at.runner));
+            .map(|fenced| fenced.step(Step::Compile, at.runner));
         let runner = compiles
             .as_ref()
-            .map_or(at.runner, |fenced| fenced as &dyn CommandRunner);
-        let env = self.env(&code, &lists, fence.as_ref(), runner)?;
-        if let Some(fence) = &fence {
-            let words = ["cargo", "fetch"]
-                .iter()
-                .chain(locked.then_some(&"--locked"));
-            let words = words.map(|word| (*word).to_owned());
-            let fetch = Command::new(words, BUILD).cwd(&code).env(env.clone());
-            fence.step(Step::Fetch, at.runner).run(&fetch)?.checked()?;
+            .map_or(at.runner, |steps| steps as &dyn CommandRunner);
+        let env = self.env(&code, &lists, fenced.as_ref(), runner)?;
+        if let Some(fenced) = &fenced {
+            let fetch = Build::fetch(&code, locked, &env);
+            fenced.step(Step::Fetch, at.runner).run(&fetch)?.checked()?;
         }
         let at = &Files { runner, ..*at };
         let workspace = Build::workspace(at, (&code, locked), &env)?;
@@ -473,6 +495,15 @@ impl Build<'_> {
         so_far.compiled.outside.extend(own.outside);
         so_far.done.insert(workspace.folder);
         Ok(())
+    }
+
+    /// The command that fetches the packages of the workspace in `code`.
+    pub(crate) fn fetch(code: &Path, locked: bool, env: &Env) -> Command<'static> {
+        let words = ["cargo", "fetch"]
+            .into_iter()
+            .chain(locked.then_some("--locked"))
+            .map(str::to_owned);
+        Command::new(words, BUILD).cwd(code).env(env.clone())
     }
 
     /// Takes in the crate that `message` tells of.
@@ -516,7 +547,7 @@ impl Build<'_> {
         let text = file.text().filter(|text| List::read(text).is_some());
         let Some(text) = text else {
             for folder in [lists, &self.target()] {
-                fs::remove_dir_all(folder).map_err(io_at(folder))?;
+                fs::remove_dir_all(folder).map_err(CompileError::at(folder))?;
             }
             // The file is named by what the build says of itself.
             return Err(CompileError::NoList(match self.whose {
@@ -542,53 +573,35 @@ impl Build<'_> {
         self.folder.join("target")
     }
 
-    /// The fence around the build of the workspace in `folder` of `at`, which has a lock file or gets one there; none around
-    /// our own code. What the project says of cargo and of the compiler leaves the checkout first: the version that it names
-    /// is read as text.
-    fn fence(
+    /// The fence around the build of `workspace` in `at`, by its folder and whether it has a lock file.
+    pub(crate) fn fenced(
         &self,
         at: &Files<'_>,
-        (folder, locked): (&str, bool),
+        workspace: (&str, bool),
+        bounds: Bounds,
         began: Instant,
-    ) -> Result<Option<Fence>, CompileError> {
-        let Whose::Others(bounds) = self.whose else {
-            return Ok(None);
-        };
-        let mut named = None;
-        for above in Path::new(folder).ancestors() {
-            let above = at.clone.join(above);
-            for file in ["rust-toolchain.toml", "rust-toolchain"] {
-                let file = above.join(file);
-                named = named.or_else(|| Channel::of(&file.text()?));
-                file.leave().map_err(io_at(&file))?;
-            }
-            let settings = above.join(".cargo");
-            settings.leave().map_err(io_at(&settings))?;
-        }
-        let named = named.as_ref().map(|Channel(named)| named.as_str());
-        let lock = at.clone.join(folder).join("Cargo.lock");
-        let fenced = Fenced {
+    ) -> Result<Fenced, FencedError> {
+        Fencing {
             folder: self.folder,
-            code: at.clone,
-            lock: (!locked).then_some(lock),
+            at,
+            workspace,
             built: [self.target(), self.lists()],
             program: self.program,
-            toolchain: Toolchain::of(named, self.folder, at.runner)?,
             bounds,
             began,
-        };
-        Ok(Some(fenced.fence(at.runner)?))
+        }
+        .stand()
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where no `fence` does.
+    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
     fn env(
         &self,
         at: &Path,
         lists: &Path,
-        fence: Option<&Fence>,
+        fenced: Option<&Fenced>,
         runner: &dyn CommandRunner,
     ) -> Result<Env, CompileError> {
-        let mut env = fence.map_or_else(|| Env::current().for_repo(), Fence::env);
+        let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
         let words = ["rustc", "-vV"].map(str::to_owned);
         let asked = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&asked)?.checked()?.stdout;
@@ -629,7 +642,10 @@ impl Build<'_> {
         let told: Metadata = serde_json::from_slice(&told)?;
         Ok(Workspace {
             folder: told.workspace_root,
-            code: at.clone.canonicalize().map_err(io_at(at.clone))?,
+            code: at
+                .clone
+                .canonicalize()
+                .map_err(CompileError::at(at.clone))?,
             locked,
             members: told.workspace_members,
             library: told
@@ -638,70 +654,6 @@ impl Build<'_> {
                 .flat_map(|package| &package.targets)
                 .any(Built::is_library),
         })
-    }
-}
-
-/// The version of the compiler that a `rust-toolchain.toml` names, as rustup knows its toolchains.
-struct Channel(String);
-
-impl Channel {
-    /// The one that `text` names: in TOML, or as its only line. None where it is no plain name, as a path is none.
-    fn of(text: &str) -> Option<Channel> {
-        #[derive(Deserialize)]
-        struct File {
-            toolchain: Named,
-        }
-        #[derive(Deserialize)]
-        struct Named {
-            channel: Option<String>,
-        }
-        let named = match toml::from_str::<File>(text) {
-            Ok(file) => file.toolchain.channel?,
-            Err(_) => text.trim().to_owned(),
-        };
-        let plain = |letter: char| {
-            letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '_')
-        };
-        let is_name = named.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && named.len() < 64
-            && named.chars().all(plain);
-        is_name.then_some(Channel(named))
-    }
-}
-
-/// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
-trait Written {
-    /// The text of the file; none where it is no plain file of this very path.
-    fn text(&self) -> Option<String>;
-
-    /// Takes it away, whatever it is; a link goes alone.
-    fn leave(&self) -> io::Result<()>;
-}
-
-impl Written for Path {
-    fn text(&self) -> Option<String> {
-        let mut text = String::new();
-        self.open_plain().ok()??.read_to_string(&mut text).ok()?;
-        Some(text)
-    }
-
-    fn leave(&self) -> io::Result<()> {
-        match fs::symlink_metadata(self) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            // Something above it is a file or leads nowhere, so nothing is read there either.
-            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(()),
-            Err(error) => Err(error),
-            Ok(held) if held.is_dir() => fs::remove_dir_all(self),
-            Ok(_) => fs::remove_file(self),
-        }
-    }
-}
-
-/// Of a path, the error that names it.
-fn io_at(path: &Path) -> impl FnOnce(io::Error) -> CompileError + '_ {
-    move |source| CompileError::Io {
-        path: path.to_owned(),
-        source,
     }
 }
 

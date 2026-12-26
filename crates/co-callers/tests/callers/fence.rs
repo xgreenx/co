@@ -111,6 +111,15 @@ impl Project {
             .transpose()?)
     }
 
+    /// Has each of `files` in the clone start as a program.
+    fn starts<'f>(&self, files: impl IntoIterator<Item = &'f str>) -> Outcome {
+        for file in files {
+            let path = self.clone.path().join(file);
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+        }
+        Ok(())
+    }
+
     /// Why its build gave nothing.
     fn refused(&self, bounds: Bounds) -> Outcome<String> {
         match self.compiled(bounds)? {
@@ -212,11 +221,11 @@ const LEAVES: &str = "#!/bin/sh\necho started >> \"$TMPDIR/started\"\nexit 1\n";
 #[test]
 fn no_compiler_that_the_project_names_starts() -> Outcome {
     let project = Project::of(&[])?;
-    for file in ["tools/bin/rustc", "tools/bin/cargo"] {
+    let programs = ["tools/bin/rustc", "tools/bin/cargo"];
+    for file in programs {
         project.write(file, LEAVES)?;
-        let path = project.clone.path().join(file);
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
     }
+    project.starts(programs)?;
     project.write("rust-toolchain.toml", "[toolchain]\npath = \"tools\"\n")?;
     // macOS finds a file by its name in capitals too.
     project.write(
@@ -246,8 +255,7 @@ fn no_provider_of_credentials_starts() -> Outcome {
         ),
         ("tools/leaves", LEAVES),
     ])?;
-    let path = project.clone.path().join("tools/leaves");
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    project.starts(["tools/leaves"])?;
     let refused = project.refused(Bounds::default())?;
     assert!(refused.contains("is not to be had"), "{refused}");
     assert_eq!(project.word("started")?, None);
@@ -449,6 +457,50 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
     let started: u32 = project.word("started")?.ok_or("none")?.parse()?;
     assert!(started < 300, "{started}");
     project.is_gone("pid")
+}
+
+/// Breaks: let rust-analyzer build the project's build script, or start the compiler that the project names.
+#[test]
+fn a_project_that_does_not_compile_is_read_as_text() -> Outcome {
+    let broken = "pub fn told() -> u8 {\n    calls()\n}\nfn calls() -> u8 {\n    \"no number\"\n}\n";
+    let names = ("tools/leaves", LEAVES);
+    let compiler =
+        "[build]\nrustc = \"tools/leaves\"\nrustc-wrapper = \"tools/leaves\"\n";
+    let projects: [&[(&str, &str)]; 3] = [
+        &[
+            (
+                "build.rs",
+                "fn main() {\n    std::process::Command::new(\"/bin/sh\").arg(\"tools/leaves\").status().unwrap();\n}\n",
+            ),
+            names,
+        ],
+        &[(".cargo/config.toml", compiler), names],
+        &[
+            ("rust-toolchain.toml", "[toolchain]\npath = \"tools\"\n"),
+            ("tools/bin/rustc", LEAVES),
+            ("tools/bin/cargo", LEAVES),
+        ],
+    ];
+    for files in projects {
+        let project = Project::of(&[files, &[("src/lib.rs", broken)]].concat())?;
+        project.starts(
+            files
+                .iter()
+                .map(|(file, _)| *file)
+                .filter(|file| file.starts_with("tools/")),
+        )?;
+        let index = project.compiled(Bounds::default())??;
+        let index = String::from_utf8(index.written()?)?;
+        assert!(
+            index.contains(
+                "The compiler gave nothing: error: the code does not compile here"
+            ),
+            "{index}"
+        );
+        assert!(index.contains("\"name\":\"calls\""), "{index}");
+        assert_eq!(project.word("started")?, None, "{files:?}");
+    }
+    Ok(())
 }
 
 /// Break: follow a link that the build left where a list belongs.

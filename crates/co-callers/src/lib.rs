@@ -12,6 +12,7 @@
 )]
 
 mod added;
+mod analysed;
 mod arguments;
 mod build;
 mod cases;
@@ -21,6 +22,7 @@ mod commands;
 mod compiled;
 mod doors;
 mod fence;
+mod fenced;
 mod graph;
 mod index;
 mod join;

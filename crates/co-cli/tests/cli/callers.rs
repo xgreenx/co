@@ -49,7 +49,10 @@ use co_review::{
         Checkout,
     },
 };
-use co_watch::callersindex::Compiles as _;
+use co_watch::callersindex::{
+    CodeOf,
+    Compiles as _,
+};
 use tempfile::TempDir;
 
 use crate::done::Done;
@@ -498,12 +501,12 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         build: Build::at(world.folder.path().join("build")),
     };
     let repo = "acme/station".parse()?;
-    let index = compiler.index(&repo, &clone, &good)?;
+    let index = compiler.index(&repo, CodeOf::Company, &clone, &good)?;
     assert_eq!(index.commit(), &good);
     let written = String::from_utf8(index.written()?)?;
     assert!(written.contains("depart"), "{written}");
     let why = compiler
-        .index(&repo, &clone, &bad)
+        .index(&repo, CodeOf::Company, &clone, &bad)
         .expect_err("it calls nothing");
     assert_eq!(
         why,
