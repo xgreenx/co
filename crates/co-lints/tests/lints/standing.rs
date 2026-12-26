@@ -1,6 +1,6 @@
 //! A repository's own list beside what its files hold.
 
-use co_lints::{Free, Standing};
+use co_lints::Standing;
 use std::collections::BTreeSet;
 
 const FILES: [(&str, &str); 2] = [
@@ -19,8 +19,14 @@ fn list(text: &str) -> Standing {
 #[test]
 fn only_a_function_that_the_list_does_not_name_is_new() {
     let judged = |text: &str| list(text).judge(FILES).to_string();
-    let told = "belongs on Way: make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it\n";
-    let ask = "b.rs:1: fn ask belongs on Room: make it a method, or a trait's where the type is another crate's; or write `// stays free: <why>` above it\n";
+    let mend = |line: &str| {
+        format!(
+            "make it a method, or a trait's where the type is another crate's. Where that is wrong, put `\"{line}: <why>\",` \
+             into `stays = [ ]` at the top of free-functions.toml, with your reason in place of <why>\n"
+        )
+    };
+    let told = format!("belongs on Way: {}", mend("a.rs: told"));
+    let ask = format!("b.rs:1: fn ask belongs on Room: {}", mend("b.rs: ask"));
     let plain = "plain = [\"Sha\"]\n[standing]\n";
 
     assert_eq!(
@@ -88,16 +94,14 @@ fn a_file_that_does_not_read_is_named_and_the_others_are_judged() {
     assert!(unread.to_string().starts_with("a.rs, line 1: "), "{unread}");
 }
 
-/// Breaks: print the plain lines, and GitHub shows nothing on the request; leave a comma in the name of a file, which ends
+/// Breaks: show what is refused as a warning; print the plain lines, and GitHub shows nothing on the request; leave a comma in the name of a file, which ends
 /// the field; or leave a carriage return in the words.
 #[test]
 fn github_shows_each_thing_to_mend_at_its_line() {
-    let list = list("[standing]\n\"c.rs\" = [\"old\\r\"]\n");
-    let text = "\nfn told(way: &Way) {}\n// stays free: a table takes it\nfn a(way: &Way) {}\n";
-    let shown = list
-        .judge([("a,b.rs", text), ("bad.rs", "fn {}\n")])
-        .on_github(None)
-        .to_string();
+    let list = list("stays = [\"a,b.rs: a: a table takes it\"]\n[standing]\n\"c.rs\" = [\"old\\r\"]\n");
+    let text = "\nfn told(way: &Way) {}\nfn a(way: &Way) {}\n";
+    let judged = list.judge([("a,b.rs", text), ("bad.rs", "fn {}\n")]);
+    let shown = judged.on_github(None).to_string();
     let lines: Vec<&str> = shown.lines().collect();
     let [unread, new, gone, stays] = lines.as_slice() else {
         panic!("{shown}")
@@ -112,9 +116,13 @@ fn github_shows_each_thing_to_mend_at_its_line() {
     );
     assert_eq!(
         *gone,
-        "::warning file=c.rs,line=1::fn old%0D is free no more: take it out of the list"
+        "::warning file=c.rs,line=1::fn old%0D is free no more: take it out of free-functions.toml"
     );
-    assert_eq!(*stays, "a,b.rs:4: fn a stays free: a table takes it");
+    assert_eq!(*stays, "a,b.rs:3: fn a stays free: a table takes it");
+    assert_eq!(
+        judged.refused_on_github().to_string(),
+        shown.replace("::warning ", "::error ")
+    );
 }
 
 /// Break: warn of every file, and each request shows what others merged.
@@ -134,35 +142,52 @@ fn a_request_is_warned_only_of_the_files_it_changes() {
         mine.starts_with("::warning file=mine.rs,line=1::fn ask belongs on Room: "),
         "{mine}"
     );
-    assert_eq!(*gone, "gone.rs:1: fn old is free no more: take it out of the list");
+    assert_eq!(
+        *gone,
+        "gone.rs:1: fn old is free no more: take it out of free-functions.toml"
+    );
 }
 
-/// Breaks: let a function stay without a reason; read a comment that stands above another item; or write one that stays
-/// into the list.
+/// The line goes into the list as the refusal prints it. Breaks: read an entry for each function of its name, for every
+/// file, or with no reason of its own; let one whose function is gone stay; or refuse where the list tells why.
 #[test]
-fn a_function_with_a_reason_stays_free_and_is_shown() {
-    let text = "
-// stays free: the hook's table takes plain functions
-#[inline]
-fn a(way: &Way) {}
-/// Says it.
-// stays free:
-fn b(way: &Way) {}
-// stays free: not this one
-struct Between;
-fn c(way: &Way) {}
-#[inline]
-// stays free: among its attributes
-fn d(way: &Way) {}
-";
-    let judged = Standing::default().judge([("a.rs", text)]);
-    let names = |found: &[(String, Free)]| -> Vec<String> { found.iter().map(|(_, free)| free.name.clone()).collect() };
-    assert_eq!(names(&judged.stays), ["a", "d"]);
-    assert_eq!(names(&judged.new), ["b", "c"]);
-    let shown = "a.rs:4: fn a stays free: the hook's table takes plain functions\n";
-    assert!(judged.to_string().contains(shown), "{judged}");
-    let anew = Standing::default()
-        .taken_anew([("a.rs", text)])
-        .expect("the file is Rust");
-    assert_eq!(anew.standing["a.rs"], ["b", "c"]);
+fn the_line_that_a_refusal_prints_lets_the_function_stay_once_it_tells_why() {
+    let files = [("a.rs", "fn told(way: &Way) {}\nfn told(way: &Way) {}\n"), ("b.rs", "")];
+    let refused = Standing::default().judge(files);
+    assert!(!refused.passes());
+    let said = refused.to_string();
+    let line = said.split('`').nth(1).expect("the line for the list");
+    let with = |entries: &str| toml::from_str::<Standing>(&format!("stays = [{entries}]\n"));
+
+    let unsaid = with(line).expect_err("it has no reason yet").to_string();
+    assert!(
+        unsaid.contains("is not `<file>: <function>: <why>` with a reason of its own"),
+        "{unsaid}"
+    );
+    assert!(with("\"a.rs: told: \"").is_err() && with("\"a.rs: told\"").is_err());
+    let line = line.replace("<why>", "a hook's table: it takes plain functions");
+    let once = with(&line).expect("it reads").judge(files);
+    assert_eq!((once.stays.len(), once.new.len()), (1, 1));
+    let twice = with(&line.repeat(2)).expect("it reads");
+    let judged = twice.judge(files);
+    assert!(judged.passes());
+    let shown = "a.rs:1: fn told stays free: a hook's table: it takes plain functions\n";
+    assert!(judged.to_string().starts_with(shown), "{judged}");
+
+    let moved = twice.judge([("b.rs", files[0].1)]);
+    assert_eq!((moved.new.len(), moved.gone.len()), (2, 2));
+    let written = toml::to_string_pretty(&twice).expect("it is written");
+    assert_eq!(list(&written), twice);
+}
+
+/// Breaks: take a new function in without its reason; or keep one that is gone, of either kind.
+#[test]
+fn a_list_that_names_some_is_only_rid_of_what_is_gone() {
+    let old = list(
+        "stays = [\"a.rs: gone: a table\", \"b.rs: ask: a table\"]\n[standing]\n\"a.rs\" = [\"told\", \"old\"]\n\"c.rs\" = [\"old\"]\n",
+    );
+    let anew = old.taken_anew(FILES).expect("the files are Rust");
+    let left = "stays = [\"b.rs: ask: a table\"]\n[standing]\n\"a.rs\" = [\"told\"]\n";
+    assert_eq!(anew, list(left));
+    assert_eq!(anew.judge(FILES).new.len(), 2);
 }

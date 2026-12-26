@@ -1,7 +1,7 @@
 //! `co-lints`: names each free function of the repository it stands in that takes an object first and that the
 //! repository's list doesn't name; it fails where there is one, or a file that does not read. `co-lints tell` names both
-//! and passes. `co-lints list` writes the list anew. In a job of GitHub each is a warning; for a pull request only those in
-//! the files it changes are.
+//! and passes. `co-lints list` takes the functions that are gone out of the list, or writes the first one. In a job of
+//! GitHub each is an error, and with `tell` a warning, for a pull request only in the files it changes.
 
 use co_core::{Command, CommandRunner as _, IfThere as _, Refusal, System};
 use co_lints::Standing;
@@ -13,7 +13,7 @@ use std::time::Duration;
 use std::{env, fs};
 
 /// The repository's list, in its root.
-const LIST: &str = "free-functions.toml";
+const LIST: &str = Standing::FILE;
 /// How long git may take to name the files.
 const GIT: Duration = Duration::from_secs(60);
 
@@ -71,7 +71,8 @@ impl Asked {
         }
         let judged = list.judge(files);
         let printed = match env::var_os("GITHUB_ACTIONS") {
-            Some(_) => write!(io::stdout(), "{}", judged.on_github(changed()?.as_ref())),
+            Some(_) if self == Asked::Tell => write!(io::stdout(), "{}", judged.on_github(changed()?.as_ref())),
+            Some(_) => write!(io::stdout(), "{}", judged.refused_on_github()),
             None => write!(io::stdout(), "{judged}"),
         };
         printed.map_err(|error| said("standard output", &error))?;

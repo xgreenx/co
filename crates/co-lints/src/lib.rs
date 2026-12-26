@@ -15,4 +15,4 @@ mod standing;
 mod taken;
 
 pub use free::{Free, NotRust};
-pub use standing::{Judged, OnGitHub, Standing, Unread};
+pub use standing::{Judged, NoReason, OnGitHub, Standing, Stays, Unread};

@@ -4,8 +4,21 @@ plain = [
     "Sha",
     "TaskId",
 ]
+stays = []
 
 [standing]
+"crates/co-callers/src/compiled.rs" = ["first_error"]
+"crates/co-callers/src/join.rs" = ["innermost"]
+"crates/co-callers/src/main.rs" = ["write"]
+"crates/co-callers/src/source.rs" = [
+    "told_path",
+    "path_of",
+]
+"crates/co-callers/tests/callers/compiled.rs" = ["callers"]
+"crates/co-callers/tests/callers/lists.rs" = [
+    "check",
+    "list",
+]
 "crates/co-callers/tests/callers/main.rs" = [
     "told",
     "traced",
@@ -62,7 +75,13 @@ plain = [
 ]
 "crates/co-core/tests/suite/ruling.rs" = ["held_in"]
 "crates/co-fixtures/src/staff.rs" = ["line"]
+"crates/co-github/tests/github/connection.rs" = [
+    "over",
+    "main_of",
+    "held",
+]
 "crates/co-github/tests/github/counts.rs" = ["taken"]
+"crates/co-github/tests/github/touched.rs" = ["touched"]
 "crates/co-ledger/src/needs/store.rs" = ["field"]
 "crates/co-ledger/tests/ledger/needs.rs" = ["owning_task"]
 "crates/co-messages/src/messages.rs" = [
@@ -88,6 +107,7 @@ plain = [
 "crates/co-page/src/reader.rs" = ["hidden_tasks"]
 "crates/co-page/tests/page/button.rs" = ["read"]
 "crates/co-page/tests/page/history.rs" = ["told"]
+"crates/co-page/tests/page/stream.rs" = ["keys"]
 "crates/co-page/tests/page/stumble.rs" = ["pressed"]
 "crates/co-page/tests/page/talk.rs" = [
     "heard",
@@ -117,7 +137,10 @@ plain = [
     "menu_row",
 ]
 "crates/co-review/tests/review/press.rs" = ["fact"]
-"crates/co-review/tests/review/state.rs" = ["remembered"]
+"crates/co-review/tests/review/state.rs" = [
+    "remembered",
+    "settled",
+]
 "crates/co-run/src/away/door.rs" = ["relay"]
 "crates/co-run/tests/run/there.rs" = [
     "hears",
