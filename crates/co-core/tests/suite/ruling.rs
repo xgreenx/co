@@ -310,3 +310,25 @@ fn an_asked_row_names_its_paths_in_one_way() {
         toml::from_str::<MergeTable>(&TWICE.replace(globs, row)).expect_err(row);
     }
 }
+
+/// Breaks: name a path that is the owner's in any case; ask another role; ask again for a check that is said.
+#[test]
+fn the_checks_a_role_has_not_said_come_with_the_paths_that_ask_for_them() {
+    let engine = ENGINE.parse().expect("a repo");
+    let table = table();
+    let paths = ["src/lib.rs", ".github/workflows/ci.yml", ".github/CODEOWNERS"].map(str::to_owned);
+    let unsaid = |role: &str, said: &[&str]| {
+        let said: Vec<String> = said.iter().map(|&check| check.to_owned()).collect();
+        let unsaid = table.unsaid(&engine, &paths, role, &said).into_iter();
+        unsaid
+            .map(|(check, paths)| format!("{check}: {}", paths.join(", ")))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        unsaid("security-auditor", &["build"]),
+        ["not-critical: .github/workflows/ci.yml"]
+    );
+    assert_eq!(unsaid("security-auditor", &["not-critical"]), [""; 0]);
+    assert_eq!(unsaid("architect", &[]), [""; 0]);
+}

@@ -436,3 +436,50 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
 }
+
+/// Breaks: record an approve without the check; ask a developer for it; ask a `changes` for it.
+#[test]
+fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
+    let desk = Desk::new();
+    desk.asks_the_auditor();
+    let approve = [URL, "approve", "--sha", HEAD];
+    let refused = desk.verdict("security-auditor", &[&approve[..], &["--checks", "build"]].concat());
+
+    let refused = refused.expect_err("no check").to_string();
+    for says in [
+        "`not-critical`: build/approvals.toml",
+        "`--checks build,not-critical`",
+        "`--critical \"<why, in a sentence>\"`",
+    ] {
+        assert!(refused.contains(says), "{refused}");
+    }
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    assert_eq!(task.verdicts().count(), 0);
+    desk.judge("developer", &["approve"]);
+    desk.judge("security-auditor", &["changes", "--note", "a name"]);
+    let said = desk.judge("security-auditor", &["approve", "--checks", "not-critical"]);
+    assert!(said.starts_with("recorded: security-auditor approve"), "{said}");
+}
+
+/// Breaks: tell nobody why; take the sentence where nothing asks for a check.
+#[test]
+fn why_a_request_is_critical_goes_to_its_lead_with_the_approve() {
+    let desk = Desk::new();
+    let why = ["approve", "--critical", "it says who may merge"];
+    let needless = desk.verdict("security-auditor", &[&[URL, "--sha", HEAD], &why[..]].concat());
+    let needless = needless.expect_err("nothing asks").to_string();
+    assert!(needless.contains("this one lacks none"), "{needless}");
+    desk.asks_the_auditor();
+
+    let said = desk.judge("security-auditor", &why);
+
+    assert!(said.starts_with("recorded: security-auditor approve"), "{said}");
+    let sent = desk.sent.0.lock().expect("the messages");
+    let [told] = sent.as_slice() else {
+        panic!("one message: {said}");
+    };
+    assert!(
+        told.address == "local_team-lead" && told.text.contains("it says who may merge"),
+        "{told:?}"
+    );
+}

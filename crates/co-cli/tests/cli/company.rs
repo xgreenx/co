@@ -825,6 +825,19 @@ impl Desk {
         fs::write(&routing, table.replacen(was, now, 1)).expect("a routing table");
     }
 
+    /// Has the merge of each request wait for the check `not-critical` of a security auditor's approve.
+    fn asks_the_auditor(&self) {
+        let approvals = self.build.join("approvals.toml");
+        let table = fs::read_to_string(&approvals).expect("the table");
+        fs::remove_file(&approvals).expect("the link to it");
+        let repo = &pull(URL).repo;
+        let row = format!(
+            "\n[[gate.merge.asked]]\nrepos = [\"{repo}\"]\nglobs = [\"build/**\"]\nrole = \"security-auditor\"\n\
+             check = \"not-critical\"\n"
+        );
+        fs::write(&approvals, format!("{table}{row}")).expect("a table");
+    }
+
     /// What `co <args>` prints for the member `local_<key>`.
     pub(crate) fn runs(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
         let env = self.env(key);

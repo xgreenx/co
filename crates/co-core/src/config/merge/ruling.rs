@@ -348,6 +348,33 @@ impl MergeTable {
         })
     }
 
+    /// The checks that an approve of `role` still has to carry for the company to merge a change of `paths` in `repo`, each
+    /// with the paths that ask for it, where it carries `said`. A path that is the owner's whatever a reviewer says asks for
+    /// none, and so does a row that names `lines`, since the paths alone do not tell whether it holds.
+    pub fn unsaid<'t>(
+        &'t self,
+        repo: &Repo,
+        paths: &'t [String],
+        role: &str,
+        said: &[String],
+    ) -> BTreeMap<&'t str, Vec<&'t str>> {
+        let never = self.rulings.never.get(repo);
+        let mut unsaid: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for row in &self.rulings.asked {
+            if row.role != role || row.lines.is_some() || said.contains(&row.check) {
+                continue;
+            }
+            let held = paths.iter().filter(|path| row.names(repo, path));
+            for path in held.filter(|path| never.is_none_or(|never| !never.hold(path))) {
+                let paths = unsaid.entry(&row.check).or_default();
+                if !paths.contains(&path.as_str()) {
+                    paths.push(path);
+                }
+            }
+        }
+        unsaid
+    }
+
     /// The rule that leaves `path` of `file` to the owner; none where the company merges it.
     fn held(&self, repo: &Repo, file: &Changed<'_>, path: &str, said: &impl Fn(&str, &str) -> bool) -> Option<HeldBy> {
         let Rulings {
