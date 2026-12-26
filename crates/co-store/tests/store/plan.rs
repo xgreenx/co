@@ -73,15 +73,27 @@ fn a_new_row_stands_under_its_headings_in_the_last_table_that_has_them() {
     let text = "| task | owner | files it owns | with | points |\n|---|---|---|---|---|\n| A | ada | a/ | B | 1 |\n\n\
                 | task | owner |\n|---|---|\n| Old | ada |\n";
     assert_eq!(
-        Plan::from(text).with_new_row("New", &cells),
+        Plan::from(text).with_new_row("New", &cells, &[]),
         text.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ |  | 3 |\n")
     );
     let added = "## Rows\n\n| task | points | owner | files |\n|---|---|---|---|\n| New | 3 | free \\| mine | src/ |\n";
     assert_eq!(
-        Plan::from("# T\n").with_new_row("New", &cells),
+        Plan::from("# T\n").with_new_row("New", &cells, &[]),
         format!("# T\n\n{added}")
     );
-    assert_eq!(Plan::from("").with_new_row("New", &cells), added);
+    assert_eq!(Plan::from("").with_new_row("New", &cells, &[]), added);
+
+    let more = [("why", "It is slow."), ("what", "It is fast.")];
+    assert_eq!(
+        Plan::from(text).with_new_row("New", &cells, &more),
+        Plan::from(text).with_new_row("New", &cells, &[]),
+        "a table without columns for them"
+    );
+    let plain = text.replace("| with |", "| what |");
+    assert_eq!(
+        Plan::from(plain.as_str()).with_new_row("New", &cells, &more),
+        plain.replace("| 1 |\n", "| 1 |\n| New | free \\| mine | src/ | It is fast. | 3 |\n")
+    );
 }
 
 /// Break: answer the text as it was where no such cell stands, so a caller takes the write for done.

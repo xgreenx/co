@@ -282,9 +282,8 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     desk.hire("moss-9", "developer", "antigravity")?;
     desk.hire("architect", "developer", "claude")?;
     let task = desk.task.clone();
-    let off = |session: &str| {
-        format!("session {session} is no standing Claude Code member, and only a standing member takes a row.")
-    };
+    let off =
+        |session: &str| format!("session {session} is no standing member, and only a standing member takes a row.");
     let not_free = |row: &str, cell: &str| {
         format!(
             "row {row} of {task} is not free for a developer: its owner cell reads '{cell}'.\nFree for a developer in \
@@ -293,7 +292,13 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     };
     for (key, row, refusal) in [
         ("stranger", "A", off("local_stranger")),
-        ("moss-9", "A", off("local_moss-9")),
+        (
+            "moss-9",
+            "A",
+            "moss-9 works in antigravity, not in Claude Code, and takes only a row whose owner cell names it: `only \
+             moss-9`."
+                .to_owned(),
+        ),
         ("dev-9", "C", not_free("C", "free (release-operator)")),
         ("dev-9", "D", not_free("D", "free (developer)")),
         ("dev-9", "Z", format!("{task}'s plan.md has 0 rows named 'Z', not one.")),
@@ -317,6 +322,21 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     assert_eq!(
         desk.co("dev-9").take(&task.parse()?, "A").refused(),
         format!("{task} is closed.")
+    );
+    Ok(())
+}
+
+/// Breaks: refuse a member of another harness the row that names it alone; or join a small free row to that.
+#[test]
+fn a_member_of_another_harness_takes_the_row_that_names_it_alone() -> Outcome {
+    let desk = desk()?;
+    desk.hire("moss-9", "developer", "antigravity")?;
+    let plan = PLAN.replace("| A. the gate | free (developer) |", "| A. the gate | only moss-9 |");
+    fs::write(desk.path("plan.md"), &plan)?;
+    desk.co("moss-9").take(desk.id(), "A")?;
+    assert_eq!(
+        desk.file("plan.md"),
+        plan.replace("| only moss-9 |", "| moss-9 (took; was only moss-9) |")
     );
     Ok(())
 }
