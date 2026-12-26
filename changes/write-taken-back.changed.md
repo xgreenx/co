@@ -1,1 +1,0 @@
-- A write of the store that fails at one file leaves nothing of itself in the others. A file it could not open kept it from taking them back.

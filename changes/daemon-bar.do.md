@@ -1,1 +1,0 @@
-- **The bar `daemon_cost` in `checks.toml` is `thousand_commands = "25s"` in place of `percent`:** the daemon's processor time for each thousand commands. A share of a core rises with each member. `percent` still reads and judges nothing, so set the new one.

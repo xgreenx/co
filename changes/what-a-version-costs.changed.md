@@ -1,1 +1,0 @@
-- **`co costs` shows what co itself costs,** for the last full hour of the version that serves: the daemon by part, with its processor time, the programs it started and the bytes read, and each command's middle and slowest time. A version's first full hour is set against that of the version before, and whoever changed a part that costs clearly more hears of it with both numbers.
