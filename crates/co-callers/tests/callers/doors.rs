@@ -91,6 +91,22 @@ fn what_a_server_is_given_is_a_route() {
     );
 }
 
+/// Break: take the column on trust, and an index out of the compiler's lists, which has lines alone, shows no route.
+#[test]
+fn a_route_is_found_by_the_line_of_its_call() {
+    for (old, way) in [
+        ("    1;", "Route GET /status, untested: "),
+        ("        2;", "Route POST /say/{word}, untested: "),
+        ("    3;", "Route GET /raw, untested: app"),
+        ("    4;", "Route PATH, untested: "),
+        ("    5;", "Route admit, untested: "),
+    ] {
+        let changed = Post::by_lines(SERVER, SERVER_NAMES).changed(&[(old, &format!("{old} // Changed."))]);
+        let ways: Vec<String> = changed.iter().flat_map(|one| &one.ways).map(told).collect();
+        assert_eq!(ways[0], way, "{old}");
+    }
+}
+
 const TASKS: &str = r#"fn main() {
     tokio::spawn(watch(first()));
     thread::spawn(|| {

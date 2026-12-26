@@ -239,11 +239,13 @@ impl<'s> Doors<'_, '_, 's> {
                 continue;
             };
             let text = Arguments::of(text);
-            let names: Vec<(usize, &Occurrence<'s>)> = document
-                .names
-                .iter()
-                .filter_map(|name| Some((text.at(name.line, name.column)?, name)))
-                .collect();
+            let mut names: Vec<(usize, &Occurrence<'s>)> = Vec::new();
+            for name in &document.names {
+                if let Some(symbol) = self.items.code.symbols.get(name.symbol) {
+                    let places = text.named(name.line, name.column, symbol.name());
+                    names.extend(places.into_iter().map(|at| (at, name)));
+                }
+            }
             let found = names.iter().filter_map(|(at, name)| {
                 let symbol = self.items.code.symbols.get(name.symbol)?;
                 let (kind, package, _) = TAKES

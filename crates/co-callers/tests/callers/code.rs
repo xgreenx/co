@@ -290,7 +290,7 @@ fn last(text: &str, first: u8) -> u8 {
     u8::try_from(last).expect("a small file")
 }
 
-fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
+fn document(file: &str, text: &str, names: &[Name], columns: bool) -> Vec<u8> {
     let mut document = field(1, file.as_bytes());
     for (needle, symbol, item) in names {
         // A needle of several lines names its first, but for a comment's or an attribute's.
@@ -299,7 +299,7 @@ fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
         let own = path.trim_end_matches(['(', ')', '.', '#', '/']);
         let own = own.rsplit([']', '/', '#']).next().unwrap_or(own);
         let named = text.lines().nth(usize::from(at)).and_then(|line| line.rfind(own));
-        let column = u8::try_from(named.unwrap_or_default()).expect("a short line");
+        let column = u8::try_from(named.filter(|_| columns).unwrap_or_default()).expect("a short line");
         let mut name = field(1, &[at, column, column + 1]);
         name.extend(field(2, format!("scip cargo {package} 1.0.0 {path}").as_bytes()));
         if let Some(item) = item {
@@ -320,8 +320,8 @@ pub(crate) fn scip() -> Vec<u8> {
 /// What it writes where `names` stand in the program too, on lines that `CODE` has.
 pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
     let mut scip = field(1, b"");
-    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat())));
-    scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES)));
+    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat(), true)));
+    scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES, true)));
     scip
 }
 
@@ -364,9 +364,18 @@ impl Post {
 
     /// The same, whose text is the file `file`.
     pub(crate) fn placed(file: &'static str, code: &str, names: &[Name], test: &str) -> Post {
+        Post::told(file, code, names, test, true)
+    }
+
+    /// The program of the text `code`, of which the index tells the line of each name and no column.
+    pub(crate) fn by_lines(code: &str, names: &[Name]) -> Post {
+        Post::told(LIB, code, names, "", false)
+    }
+
+    fn told(file: &'static str, code: &str, names: &[Name], test: &str, columns: bool) -> Post {
         let mut scip = field(1, b"");
-        scip.extend(field(2, &document(file, code, names)));
-        scip.extend(field(2, &document(TESTS, test, &[])));
+        scip.extend(field(2, &document(file, code, names, columns)));
+        scip.extend(field(2, &document(TESTS, test, &[], columns)));
         Post {
             file,
             ..Post::of(&[(file, code), (TESTS, test)], &scip)

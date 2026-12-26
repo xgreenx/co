@@ -21,10 +21,25 @@ impl<'t> Arguments<'t> {
         }
     }
 
-    /// Where the column `column`, from 0, of the line `line`, from 1, stands.
-    pub(crate) fn at(&self, line: u32, column: u32) -> Option<usize> {
-        let begins = self.lines.get(line.checked_sub(1)? as usize)?;
-        Some(begins + column as usize)
+    /// Where the line `line`, from 1, names `word`: at its column `column`, from 0, or wherever it stands on the line for
+    /// an index that tells no column.
+    pub(crate) fn named(&self, line: u32, column: u32, word: &str) -> Vec<usize> {
+        let number = line.saturating_sub(1) as usize;
+        let Some(begins) = self.lines.get(number).copied() else {
+            return Vec::new();
+        };
+        let ends = self.lines.get(number + 1).copied().unwrap_or(self.plain.len());
+        let is_part = |byte: Option<&u8>| byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
+        let stands = |at: &usize| {
+            let before = at.checked_sub(1).and_then(|before| self.plain.get(before));
+            self.plain
+                .get(*at..)
+                .is_some_and(|rest| rest.starts_with(word.as_bytes()))
+                && !is_part(before)
+                && !is_part(self.plain.get(at + word.len()))
+        };
+        let told = Some(begins + column as usize).filter(stands);
+        told.map_or_else(|| (begins..ends).filter(stands).collect(), |told| vec![told])
     }
 
     /// Where the arguments stand that the call gives whose name ends at `at`.
