@@ -75,6 +75,16 @@ fn a_company_names_where_a_merge_brings_the_owner_s_approval() {
     assert!(read("[act]\napprove = \"owner\"\n", true).is_err());
 }
 
+/// Break: read `stops_runs` as `approves_as_owner`.
+#[test]
+fn a_company_names_where_a_manager_stops_runs() {
+    let none = read("[act]\napproves_as_owner = [\"acme/site\"]\n", true).expect("another list");
+    assert_eq!(none.stops_runs(), []);
+    let acts = read("[act]\nstops_runs = [\"Acme/Site\"]\n", true).expect("a list");
+    assert_eq!(acts.stops_runs(), [repo("acme/site")]);
+    assert_eq!(acts.approves_as_owner(), []);
+}
+
 /// Break: keep a name's case.
 #[test]
 fn a_company_names_the_checks_that_pass_ahead_of_that_approval() {

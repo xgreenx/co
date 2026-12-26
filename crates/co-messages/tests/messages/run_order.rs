@@ -14,6 +14,7 @@ use co_github::{Act, ActError, Acting, AskAgain, Before, FetchLogin, HeldBack, M
 use co_messages::envelope::MessageId;
 use co_messages::msg::order::{OnRun, RunOrder, RunOrderRoute};
 use co_messages::msg::run_order::RunOrders;
+use tempfile::TempDir;
 
 use crate::door::BOSS;
 use crate::resolve::{Desk, ME, start};
@@ -183,6 +184,14 @@ fn unknown() -> Seen {
 }
 
 /// The order `does` on `run`, in answer to `re`.
+/// The usual doers, in a company whose acts.toml lets a manager stop the runs of `run()`'s repository.
+fn stopping() -> Acts {
+    let folder = TempDir::new().expect("a folder");
+    let text = format!("[act]\nstops_runs = [\"{}\"]\n", run().repo);
+    fs::write(folder.path().join("acts.toml"), text).expect("the file");
+    Acts::read(folder.path(), true).expect("the usual doers")
+}
+
 fn ordered(does: OnRun, run: Option<RunRef>, re: Option<MessageId>) -> RunOrder {
     RunOrder { does, run, re }
 }
@@ -196,7 +205,7 @@ impl Desk {
             staff: Arc::clone(&self.sending.staff),
             github: Arc::new(github.gh()),
             acting: hands.clone(),
-            acts: Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers")),
+            acts: Arc::new(stopping()),
             deploys: BTreeSet::from([(run().repo, "deploy.yml".to_owned())]),
             again: AskAgain {
                 times: 0,
@@ -258,6 +267,27 @@ fn a_member_who_is_no_manager_orders_nothing() {
     assert_eq!(
         refused,
         Err("only a manager orders a run started again or stopped".to_owned())
+    );
+    assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
+}
+
+/// A company that names no repository in `stops_runs` has no run stopped, and GitHub is not asked.
+///
+/// Break: stop a run wherever a manager orders it.
+#[test]
+fn a_stop_needs_the_company_s_word() {
+    let desk = Desk::new();
+    let github = ScriptedGh::new(&[]);
+    let hands = Hands::showing(runs());
+    let mut orders = desk.orders(&github, &hands, nowhere());
+    orders.acts = Arc::new(Acts::read(Path::new("no folder"), true).expect("the usual doers"));
+    let refused = desk.order(orders, BOSS, &ordered(OnRun::Stop, Some(run()), None));
+    assert_eq!(
+        refused,
+        Err(
+            "a run of ada/company is stopped only where `stops_runs` of [act] in acts.toml names its repository"
+                .to_owned()
+        )
     );
     assert_eq!((hands.started(), desk.next()), (Vec::new(), 1));
 }

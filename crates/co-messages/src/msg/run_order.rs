@@ -212,6 +212,12 @@ impl Answer<RunOrderRoute> for Arc<RunOrders> {
                 run.repo
             )));
         }
+        if order.does == OnRun::Stop && !self.acts.stops_runs().contains(&run.repo) {
+            return Err(Refusal::new(format!(
+                "a run of {} is stopped only where `stops_runs` of [act] in acts.toml names its repository",
+                run.repo
+            )));
+        }
         let now = self.github.run(&run).map_err(Refusal::of)?;
         if let Some(why) = self.refuses(&run, &now, order.does) {
             return Err(Refusal::new(why));
