@@ -6,7 +6,7 @@ use std::thread;
 
 use co_core::{At, CommandRunner, Sha};
 
-use super::git::Git;
+use super::git::{Git, Objects};
 use super::{Away, Goes, Job, Leaves, Machine, Parcel, Search, Stays};
 use crate::entry::What;
 
@@ -50,12 +50,13 @@ impl Sends<'_> {
             clone: &what.clone,
             runner: &*self.runner,
         };
+        let objects = Objects::of(&git)?;
         // Its difference where one from the commit that the machine has may go, else all files.
         let files = |held: Option<&Sha>| match held.zip(job.shown.as_ref()) {
-            Some((held, main)) if git.compares(held, &job.commit, main)? => {
-                git.difference(held, &job.commit).map(Parcel::Difference)
+            Some((held, main)) if objects.compares(held, &job.commit, main)? => {
+                objects.difference(held, &job.commit).map(Parcel::Difference)
             }
-            _ => git.archive(&job.commit).map(Parcel::Tar),
+            _ => objects.archive(&job.commit).map(Parcel::Tar),
         };
         thread::scope(|both| {
             // Looked up while the job runs: it takes seconds, and the line stands at the end.
