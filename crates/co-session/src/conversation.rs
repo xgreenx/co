@@ -245,33 +245,31 @@ pub struct Reads {
 }
 
 impl Reads {
-    /// A digest of the code that reads transcripts, this crate's sources: saved reads are read back only by a build
-    /// that reads transcripts as the one that saved them.
-    const CODE: &str = env!("CO_SESSION_CODE");
+    /// The name of what a transcript is read to: saved reads are read back only by a build that has the same. A change
+    /// of what they take of a line, or of the form they are saved in, takes a new name, and every transcript is read
+    /// again.
+    pub const NAME: &str = "2c81edd7581e7f87be2c82436dd859fc2f9f88ef0138487ffef679e03bb9ad01";
 
-    /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build whose code reads
+    /// The reads [`Reads::save`] wrote at `path`; none when there is no file there, or a build that reads
     /// transcripts otherwise wrote it.
     pub fn saved(path: &Path) -> io::Result<Reads> {
         let Some(text) = fs::read(path).if_there()? else {
             return Ok(Reads::default());
         };
         let Some(end) = memchr::memchr(b'\n', &text) else {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "no line names the code that saved it",
-            ));
+            return Err(io::Error::new(ErrorKind::InvalidData, "no line names what it holds"));
         };
-        let (code, reads) = text.split_at(end);
-        if code != Self::CODE.as_bytes() {
+        let (name, reads) = text.split_at(end);
+        if name != Self::NAME.as_bytes() {
             return Ok(Reads::default());
         }
         Ok(serde_json::from_slice(&reads[1..])?)
     }
 
-    /// Writes the reads to `path`, after a line naming the code that took them, and replaces the file whole. A
+    /// Writes the reads to `path`, after a line with [`Reads::NAME`], and replaces the file whole. A
     /// transcript under a read now is left out, so the next daemon reads it from its start.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let mut text = format!("{}\n", Self::CODE).into_bytes();
+        let mut text = format!("{}\n", Self::NAME).into_bytes();
         serde_json::to_writer(&mut text, self)?;
         path.replace_with(&text)
     }
@@ -358,14 +356,15 @@ impl<T: Clone> Grown<T> {
 }
 
 impl<T> Grown<T> {
-    /// Each file's kept value and the stat it was taken at, by path; a file under a read now is left out.
+    /// Each file's kept value and the stat it was taken at, in the order of the paths; a file under a read now is left out.
     fn kept(&self) -> Vec<(PathBuf, Stat, Arc<T>)> {
         let slots = self.0.lock().whole();
-        let each: Vec<(PathBuf, Arc<Slot<T>>)> = slots
+        let mut each: Vec<(PathBuf, Arc<Slot<T>>)> = slots
             .iter()
             .map(|(path, slot)| (path.clone(), Arc::clone(slot)))
             .collect();
         drop(slots);
+        each.sort_unstable_by(|(one, _), (other, _)| one.cmp(other));
         each.into_iter()
             .filter_map(|(path, slot)| {
                 let held = match slot.try_lock() {
