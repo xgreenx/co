@@ -1,5 +1,6 @@
 //! A task's `spec.md`: what the task must be able to do, one line a feature, and how far each feature is.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -354,10 +355,23 @@ impl Building {
         self.said.get(task)?.get(name)
     }
 
-    /// Those of `spec`, the features of `task`, that nobody builds.
-    pub fn missing<'f>(&self, task: &str, spec: &'f Spec) -> impl Iterator<Item = &'f Feature> {
-        let features = spec.features().iter();
-        features.filter(move |feature| self.state(task, feature) == FeatureState::Missing)
+    /// The names of the features `spec` of `task` that nobody builds, by the plans of `tasks`, a store's, each as `plan`
+    /// reads it. Where there is no feature, neither is asked.
+    pub fn unbuilt<T: Borrow<[Arc<Task>]>>(
+        task: &str,
+        spec: &Spec,
+        tasks: impl FnOnce() -> Result<T, StoreError>,
+        plan: impl Fn(&str) -> Result<Arc<Plan>, StoreError>,
+    ) -> Result<Vec<String>, StoreError> {
+        if spec.features().is_empty() {
+            return Ok(Vec::new());
+        }
+        let building = Building::of(&BTreeSet::from([task]), tasks()?.borrow(), plan)?;
+        let missing = spec
+            .features()
+            .iter()
+            .filter(|feature| building.state(task, feature) == FeatureState::Missing);
+        Ok(missing.map(|feature| feature.name.clone()).collect())
     }
 
     /// The open rows that name the feature `name` of `task`.

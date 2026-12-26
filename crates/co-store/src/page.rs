@@ -210,12 +210,7 @@ impl Page {
         let spec = spec.unwrap_or_default();
         let features = spec.features().len();
         if features > 0 {
-            let plan = |id: &str| store.plan(id);
-            let building = Building::of(&BTreeSet::from([own]), &index.shared(), plan)?;
-            let missing: Vec<&str> = building
-                .missing(own, &spec)
-                .map(|feature| feature.name.as_str())
-                .collect();
+            let missing = Building::unbuilt(own, &spec, || Ok(index.shared()), |id| store.plan(id))?;
             page += &format!("features that no row builds, {} of {features}\n", missing.len());
             if !missing.is_empty() {
                 page += &format!("  {}\n", missing.join(", "));

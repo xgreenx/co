@@ -8,7 +8,7 @@ use co_core::{
     ARCHITECT, At, DecisionId, PullRequestRef, PushRef, Refusal, Repo, SECURITY_AUDITOR, Sha, ShortSha as _, Verdict,
 };
 use co_ledger::Projects;
-use co_ledger::decisions::{Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
+use co_ledger::decisions::{Decision, Held, Hold, Holding, Ledger, Level, Line, Moment, Over, PAGE, Reach, RowName};
 use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::store::{ReadStore, Write};
@@ -67,6 +67,39 @@ pub(crate) struct PushYes {
     pub(crate) settles: String,
     /// Whether its words or what it settles name the push or its commit.
     pub(crate) names: bool,
+}
+
+/// What a decision of the owner is asked to let through.
+enum Act<'a> {
+    /// The merge of a request.
+    Merge(&'a PullRequestRef),
+    /// A push of a task.
+    Push { push: &'a PushRef, task: &'a str },
+}
+
+impl Act<'_> {
+    /// The repository it is done in.
+    fn repo(&self) -> &Repo {
+        match self {
+            Act::Merge(pr) => &pr.repo,
+            Act::Push { push, .. } => &push.repo,
+        }
+    }
+
+    /// That `id` does not let it through, and `why`.
+    fn refused(&self, id: DecisionId, why: impl fmt::Display) -> Refusal {
+        Refusal::new(match self {
+            Act::Merge(pr) => format!("{pr} is not merged by {id}: {why}."),
+            Act::Push { push, .. } => format!("{push} is not pushed by {id}: {why}."),
+        })
+    }
+
+    /// The decision `id` of `ledger`; refused where nobody recorded it.
+    fn recorded<'l>(&self, ledger: &'l Ledger, id: DecisionId) -> Result<&'l Decision, Refusal> {
+        ledger
+            .recorded(id)
+            .ok_or_else(|| self.refused(id, "nobody recorded it"))
+    }
 }
 
 /// The owner's decisions as a store holds them.
@@ -207,12 +240,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         pr: &PullRequestRef,
         undone: Option<&PullRequestRef>,
     ) -> Result<Yes, CompanyError> {
-        let refused = |why: String| Refusal::new(format!("{pr} is not merged by {id}: {why}."));
-        let store = self.store.as_ref();
-        let ledger = Ledger::of(store)?;
-        let decision = ledger
-            .recorded(id)
-            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let act = Act::Merge(pr);
+        let ledger = Ledger::of(self.store.as_ref())?;
+        let decision = act.recorded(&ledger, id)?;
         let texts = [&decision.words, &decision.settles];
         let about = |pr: &PullRequestRef| {
             texts
@@ -222,37 +252,55 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let links = about(pr);
         let reverts = undone.is_some_and(about);
         if let Some(undone) = undone.filter(|_| !links && !reverts) {
-            return Err(refused(format!("it links neither this request nor {undone}")).into());
+            let why = format!("it links neither this request nor {undone}");
+            return Err(act.refused(id, why).into());
         }
+        let used = match links || reverts {
+            true => Ok(()),
+            false => Err(format!(
+                "it is for one act and does not link this request. It settles: {}",
+                decision.settles
+            )),
+        };
+        self.lets(&act, &ledger, decision, used)?;
+        Ok(Yes {
+            decision: id,
+            at: decision.at,
+            settles: decision.settles.clone(),
+            pr: pr.clone(),
+            links,
+        })
+    }
+
+    /// Refused unless `decision` of `ledger` holds now and reaches `act`: for a task that links the request or is the
+    /// push's own, the repository, a project that has it, or the company. `used` is what one that was used
+    /// says to it.
+    fn lets(
+        &self,
+        act: &Act<'_>,
+        ledger: &Ledger,
+        decision: &Decision,
+        used: Result<(), String>,
+    ) -> Result<(), CompanyError> {
+        let store = self.store.as_ref();
         match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
-            Hold::Holds => {}
-            Hold::Over(Over::Used) if links || reverts => {}
-            Hold::Over(Over::Used) => {
-                let why = format!(
-                    "it is for one act and does not link this request. It settles: {}",
-                    decision.settles
-                );
-                return Err(refused(why).into());
-            }
-            Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
-            Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
+            Hold::Holds => Ok(()),
+            Hold::Over(Over::Used) => used,
+            Hold::Over(over) => Err(format!("it is over, {over}")),
+            Hold::Unsorted => Err("nobody has said for whom it holds".to_owned()),
         }
-        let reached = match decision.reach.as_ref().map(Reach::level) {
-            Some(Level::Task { task, .. }) => store.load(task.as_str())?.prs.contains_key(pr),
-            Some(Level::Repository(repo)) => *repo == pr.repo,
-            Some(Level::Project(name)) => Projects::of(self.build)?.of_repo(&pr.repo).any(|of| of == name),
-            Some(Level::Company) => true,
-            None => false,
+        .map_err(|why| act.refused(decision.id, why))?;
+        let reached = match (decision.reach.as_ref().map(Reach::level), act) {
+            (Some(Level::Task { task, .. }), Act::Merge(pr)) => store.load(task.as_str())?.prs.contains_key(*pr),
+            (Some(Level::Task { task: of, .. }), Act::Push { task, .. }) => of.as_str() == *task,
+            (Some(Level::Repository(repo)), _) => repo == act.repo(),
+            (Some(Level::Project(name)), _) => Projects::of(self.build)?.of_repo(act.repo()).any(|of| of == name),
+            (Some(Level::Company), _) => true,
+            (None, _) => false,
         };
         match reached {
-            true => Ok(Yes {
-                decision: id,
-                at: decision.at,
-                settles: decision.settles.clone(),
-                pr: pr.clone(),
-                links,
-            }),
-            false => Err(refused("it holds for something else".to_owned()).into()),
+            true => Ok(()),
+            false => Err(act.refused(decision.id, "it holds for something else").into()),
         }
     }
 
@@ -294,12 +342,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         push: &PushRef,
         sha: &Sha,
     ) -> Result<PushYes, CompanyError> {
-        let refused = |why: String| Refusal::new(format!("{push} is not pushed by {id}: {why}."));
-        let store = self.store.as_ref();
-        let ledger = Ledger::of(store)?;
-        let decision = ledger
-            .recorded(id)
-            .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
+        let act = Act::Push { push, task };
+        let ledger = Ledger::of(self.store.as_ref())?;
+        let decision = act.recorded(&ledger, id)?;
         let (commit, subject) = (sha.to_string(), push.to_string());
         let texts = [&decision.words, &decision.settles];
         // A push is named whole: `fix` is not named by `fix-2`.
@@ -311,30 +356,16 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let names_commit = texts.iter().any(|text| text.contains(&commit));
         let names = names_commit || texts.iter().any(|text| whole(text));
-        match ledger.hold(decision, &Moment::at(store, day(store.now()))) {
-            Hold::Holds => {}
-            // Once used, it lets through the commit it names alone, never the next one on its branch.
-            Hold::Over(Over::Used) if names_commit => {}
-            Hold::Over(Over::Used) => {
-                return Err(refused(format!("it was used, and does not name {sha}")).into());
-            }
-            Hold::Over(over) => return Err(refused(format!("it is over, {over}")).into()),
-            Hold::Unsorted => return Err(refused("nobody has said for whom it holds".to_owned()).into()),
-        }
-        let reached = match decision.reach.as_ref().map(Reach::level) {
-            Some(Level::Task { task: of, .. }) => of.as_str() == task,
-            Some(Level::Repository(repo)) => *repo == push.repo,
-            Some(Level::Project(name)) => Projects::of(self.build)?.of_repo(&push.repo).any(|of| of == name),
-            Some(Level::Company) => true,
-            None => false,
+        // Once used, it lets through the commit it names alone, never the next one on its branch.
+        let used = match names_commit {
+            true => Ok(()),
+            false => Err(format!("it was used, and does not name {sha}")),
         };
-        match reached {
-            true => Ok(PushYes {
-                settles: decision.settles.clone(),
-                names,
-            }),
-            false => Err(refused("it holds for something else".to_owned()).into()),
-        }
+        self.lets(&act, &ledger, decision, used)?;
+        Ok(PushYes {
+            settles: decision.settles.clone(),
+            names,
+        })
     }
 
     /// The decisions as the store holds them now, and none, with a warning, when their log does not read.

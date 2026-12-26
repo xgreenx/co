@@ -1178,8 +1178,8 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
 /// the task sees where it stands.
 ///
 /// Break: let it go without one group's approve, past a changes, by its author, with the auditor's mark at another
-/// commit, without the check or by the pusher, or by a decision nobody recorded or one that names neither the commit
-/// nor the push.
+/// commit, without the check or by the pusher, or by a decision nobody recorded or sorted, one for something else, or
+/// one that names neither the commit nor the push.
 #[test]
 fn a_push_goes_once_its_author_the_gate_and_an_auditor_s_mark_let_it() -> Outcome {
     let bench = Bench::seated(&[])?;
@@ -1239,6 +1239,13 @@ fn a_push_goes_once_its_author_the_gate_and_an_auditor_s_mark_let_it() -> Outcom
     assert!(unrecorded.contains("nobody recorded it"), "{unrecorded}");
     let company = || Reach::of(Level::Company, Ends::Replaced);
     let once = || Reach::of(Level::Company, Ends::Used);
+    let whole = |task: &str| -> Outcome<Reach> {
+        let level = Level::Task {
+            task: task.parse()?,
+            rows: Vec::new(),
+        };
+        Ok(Reach::of(level, Ends::Task)?)
+    };
     let settles = format!("{text} may name a secret");
     bench.folder.store().root().decide(
         &bench.task,
@@ -1264,6 +1271,29 @@ fn a_push_goes_once_its_author_the_gate_and_an_auditor_s_mark_let_it() -> Outcom
     let used = missing("manager", &owners, Some("P-0010")).refused();
     assert!(used.contains("it was used"), "{used}");
     assert_eq!(missing("manager", &owners, Some("P-0011"))?, "");
+    let own = Reach::of(Level::Repository(push.repo.clone()), Ends::Replaced)?;
+    let elsewhere = Reach::of(Level::Repository("else/where".parse()?), Ends::Replaced)?;
+    bench.folder.store().root().decide(
+        &bench.task,
+        &[
+            ("P-0001", &text, Some(whole(&bench.task)?)),
+            ("P-0002", &text, Some(own)),
+            ("P-0003", &text, Some(whole("T-0009")?)),
+            ("P-0004", &text, Some(elsewhere)),
+            ("P-0005", &text, None),
+        ],
+    )?;
+    for reaches in ["P-0001", "P-0002"] {
+        assert_eq!(missing("manager", &owners, Some(reaches))?, "", "{reaches}");
+    }
+    for (id, why) in [
+        ("P-0003", "it holds for something else"),
+        ("P-0004", "it holds for something else"),
+        ("P-0005", "nobody has said for whom it holds"),
+    ] {
+        let refused = missing("manager", &owners, Some(id)).refused();
+        assert!(refused.contains(&format!("is not pushed by {id}: {why}.")), "{refused}");
+    }
     Ok(())
 }
 
