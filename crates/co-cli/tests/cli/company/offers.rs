@@ -258,7 +258,8 @@ fn an_offer_skips_a_member_a_person_stopped() {
 }
 
 /// Breaks: leave the small rows out of the offer, or name them without the sum; offer them again by themselves, and
-/// dev-two is woken for row B; or leave a row that anybody heard of lately out of a take, and dev-two gets row A alone.
+/// dev-two is woken for row B; tell a lead that nobody took it while it goes beside row A; or leave a row that anybody
+/// heard of lately out of a take, and dev-two gets row A alone.
 #[test]
 fn an_offer_ends_with_the_small_rows_for_the_same_pull_request_and_one_take_gives_both() {
     let case = Case::new();
@@ -280,7 +281,11 @@ fn an_offer_ends_with_the_small_rows_for_the_same_pull_request_and_one_take_give
     );
     let both = case.offer("A", &line, &["dev-ring"]);
     let both = both.replacen("A`.", "A --with B`.", 1);
-    assert_eq!(offers.next(), [("dev-ring".to_owned(), both)]);
+    let to = |key: &str| [(key.to_owned(), both.clone())];
+    assert_eq!(offers.next(), to("dev-ring"));
+    assert_eq!(offers.left(Timestamp::now()), []);
+    let due = offers.left_free.next.expect("both rows come up");
+    assert_eq!(offers.left(due), to("dev-two"), "no lead hears of row B");
     let ran = case.co("dev-two", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let plan = case.file("plan.md");
