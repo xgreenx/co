@@ -1935,7 +1935,8 @@ fn a_changed_setting_restarts_only_the_jobs_that_read_it() {
     );
 }
 
-/// Break: look at each file the daemon noted, and a new question or label starts it anew.
+/// Breaks, each in turn: look at each file the daemon noted, and a new question starts it anew; leave out the same files
+/// for every job, and the page never hears of one it keeps.
 #[test]
 fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     let checkout = Checkout::open();
@@ -1948,6 +1949,7 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
         checkout.reading(job, &[]);
     }
     checkout.reading(Job::Daemon, &read);
+    checkout.reading(Job::Page, &["build/questions.toml"]);
     checkout.started(EVERY_JOB);
     for file in &files {
         fs::write(checkout.root.join(file), "new").expect("a setting");
@@ -1958,15 +1960,13 @@ fn a_setting_the_daemon_reads_at_each_use_starts_nothing_anew() {
     let ran = checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks(), Vec::<String>::new());
+    assert_eq!(checkout.kicks(), [Job::Page.kickstart()]);
 
+    checkout.started([Job::Page]);
     checkout.limit("one");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(
-        checkout.kicks(),
-        [Job::Daemon.kickstart()],
-        "a limit is kept from the start"
-    );
+    let after = [Job::Page, Job::Daemon].map(Kickstart::kickstart);
+    assert_eq!(checkout.kicks(), after, "a limit is kept from the start");
 }
 
 /// Break: take a missing file for one that stands, and the page reads no new `page.toml` until it starts for another reason.
