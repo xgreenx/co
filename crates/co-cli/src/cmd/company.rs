@@ -25,7 +25,7 @@ mod unassign;
 mod unhold;
 mod verdict;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
 use std::io::{self, Write};
@@ -46,10 +46,10 @@ use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo};
 use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
-use co_review::company::{Assignment, Company, Took};
+use co_review::company::{Assignment, Company, CompanyError, Took};
 use co_review::finish::Closed;
 use co_review::holds::{Holds, TellsStages};
-use co_review::last_row::LastRow;
+use co_review::last_row::{AfterEnded, LastRow};
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -792,7 +792,17 @@ impl Post<'_, '_> {
         let task = &closed.task;
         let writer = Writer::of(task, &co.session);
         let skip_last = writer.leads.then_some(writer.session.as_str());
-        let after = co.after_ended(id, &ended, skip_last, closed.questions.clone())?;
+        let after = co
+            .after_ended(id, &ended, skip_last, closed.questions.clone())
+            .or_else(|error| {
+                let what = format!("the word to the leads of {id} that a member has no row left");
+                Post::landed(Err(error.into()), what);
+                let busy = co.busy(&roster)?;
+                Ok::<_, CompanyError>(AfterEnded {
+                    busy,
+                    last: BTreeMap::new(),
+                })
+            })?;
         for ended in ended {
             let text = format!("{id} {ended}");
             match (after.busy.contains_key(&ended.member), ended.member == co.session.id) {
