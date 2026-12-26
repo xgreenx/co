@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::path::Path;
 
 use co_callers::{Answer, Reaches};
 use co_core::{At, DEVELOPER, Decision, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha};

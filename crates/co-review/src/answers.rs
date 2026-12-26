@@ -459,14 +459,6 @@ impl AnswerLog {
         Ok(rows)
     }
 
-    /// What was asked first.
-    fn first(&self) -> Option<&AskedHere> {
-        self.0.iter().find_map(|row| match &row.body {
-            RowBody::Asked(asked) => Some(asked),
-            _ => None,
-        })
-    }
-
     /// Each question with an answer that stands at `sha`, and whether it is judged. A new answer ends the judgement of
     /// the one before it; a finding speaks of the head it was found at alone.
     fn answers(&self, sha: &Sha) -> HashMap<&Question, (&Grounds, bool)> {
