@@ -1,4 +1,5 @@
-//! What the daemon's lint says of a member's pull request, and the process in which it reads the files.
+//! What the lint says of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
+//! outside the company, and the process in which either reads the files.
 
 use std::env;
 use std::io;
@@ -57,7 +58,7 @@ impl LintsHere for Whole {
     }
 }
 
-/// `co free-functions`: what the daemon starts to have the files of a change parsed.
+/// `co free-functions`: what the daemon and the reviewer's `co pr diff` start to have the files of a change parsed.
 #[derive(Debug, Args)]
 pub struct FreeFunctionsArgs {}
 

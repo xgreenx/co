@@ -222,6 +222,15 @@ impl Case {
     /// A stand-in `gh` that answers `pr view` with `head` on `base`, the compare and the default branch for PRs 31 and
     /// 32, and fails on anything else; it writes each call's arguments to `gh.calls` in the tools folder.
     fn gh(&self, head: &str, base: &str) {
+        let author = Author {
+            login: &APP_LOGIN,
+            is_bot: false,
+        };
+        self.gh_by(head, base, &author);
+    }
+
+    /// The same for a request that `author` opened.
+    fn gh_by(&self, head: &str, base: &str, author: &Author<'_>) {
         let viewed = |url: &str| {
             let viewed = Viewed {
                 url,
@@ -229,8 +238,8 @@ impl Case {
                 base_ref_name: "main",
                 base_ref_oid: base,
                 author: Author {
-                    login: &APP_LOGIN,
-                    is_bot: false,
+                    login: author.login,
+                    is_bot: author.is_bot,
                 },
                 changed_files: 1,
                 state: "OPEN",
@@ -606,6 +615,35 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     let read = format!("base: main {base}\nhead: {head}\nmerge base: {base}\nfiles:\na.txt\n\n");
     assert!(ran.out.starts_with(&read), "{}", ran.out);
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
+}
+
+/// Breaks: lint no request in `co pr diff`, or every one: the outside request then lacks what the lint finds, or the
+/// App's has it.
+#[test]
+fn a_diff_of_a_request_from_outside_ends_with_what_the_lint_finds() {
+    let case = Case::new();
+    let checkout = Checkout::on(BRANCH);
+    let base = checkout.commit("a.rs", "struct Row;\n");
+    let head = checkout.commit("a.rs", "struct Row;\nfn next(row: &Row) {}\n");
+    let clone = checkout.path().display().to_string();
+    let read = |author: Author<'_>| {
+        case.gh_by(&head, &base, &author);
+        let ran = case.co("developer", &["pr", "diff", NEW, "--clone", &clone], case.home.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
+        ran.out
+    };
+    let found = "- a.rs:2: fn next belongs on Row";
+    let outside = read(Author {
+        login: "stranger",
+        is_bot: false,
+    });
+    assert!(outside.contains(found), "{outside}");
+    let ours = read(Author {
+        login: &APP_LOGIN,
+        is_bot: true,
+    });
+    assert!(ours.contains("+fn next(row: &Row) {}"), "{ours}");
+    assert!(!ours.contains("the lint"), "{ours}");
 }
 
 /// Break: start gh without the empty settings: it ends at the login that it may not read, and each command here fails.
