@@ -153,6 +153,9 @@ pub struct Finished {
     /// Whether its text says that it stands alone.
     #[serde(default)]
     pub alone: bool,
+    /// How many others its request took in, as that says.
+    #[serde(default)]
+    pub took: usize,
     /// The one request that it goes into with others; none while it waits by itself.
     #[serde(default)]
     pub together: Option<Together>,
@@ -308,16 +311,13 @@ impl Finished {
         self.repo == *repo && self.tip.branch == branch
     }
 
-    /// `draft` is its request now: what that changes, says and took in counts.
-    fn is_drafted(&mut self, draft: &OpenPull) {
+    /// Takes over from `draft`, its request, what that changes, says and took in.
+    fn learn_from(&mut self, draft: &OpenPull) {
         let change = draft.change();
         self.own.get_or_insert_with(|| draft.pr.clone());
         self.files = change.files.to_vec();
         self.alone = change.alone();
-        if let Some(together) = &mut self.together {
-            let took = |branch: &&String| change.took_in(branch);
-            together.took = together.heard.iter().filter(took).cloned().collect();
-        }
+        self.took = change.joined();
     }
 
     /// Whether it still has to go in, by the `open` requests of its repository.
@@ -748,12 +748,12 @@ impl PlaceLine {
     }
 
     /// Who hears that one of the `places` is free, or with whom theirs goes into one request, where `open` are all the
-    /// requests of the repository and `in_order` says whether one of two rows waits for the other.
+    /// requests of the repository and `in_order` says whether one of two changes waits for the other.
     pub(crate) fn call(
         &self,
         places: &Places<'_>,
         open: &[OpenPull],
-        in_order: impl Fn(&Subtask, &Subtask) -> bool,
+        in_order: impl Fn(&Finished, &Finished) -> bool,
     ) -> Vec<Tell> {
         self.change(|line| {
             for one in line.iter_mut().filter(|one| one.repo == *places.repo) {
@@ -761,7 +761,7 @@ impl PlaceLine {
                     pull.draft && !pull.fork && pull.branch == one.tip.branch
                 });
                 if let Some(draft) = draft {
-                    one.is_drafted(draft);
+                    one.learn_from(draft);
                 }
             }
             line.retain(|one| {
@@ -804,7 +804,8 @@ impl PlaceLine {
 
 impl Hears for PlaceLine {
     /// A push to a branch makes it work again. One whose author heard of a place keeps that, one that a team lead put first
-    /// or that others put their commits into keeps its place in line for when its author asks again, and one that is deleted leaves the line. A request that is ready or
+    /// or says goes in by itself, or whose request others go into, keeps its place in line for when its author asks again,
+    /// and one that is deleted leaves the line. A request that is ready or
     /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a
     /// branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
@@ -816,18 +817,24 @@ impl Hears for PlaceLine {
                 |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
                 let now = self.clock.now().into();
-                gone = event.deletes_branch();
+                let deleted = event.deletes_branch();
+                gone = deleted;
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if !moved(one) {
                             return true;
                         }
-                        if gone {
+                        if deleted {
                             return false;
                         }
                         one.tip.head = head.clone();
                         one.pushed(now);
-                        one.told.is_some() || one.first.is_some() || one.leads()
+                        // Those that were to go into it wait for places of their own again.
+                        gone |= one.leads() && one.own.is_none();
+                        one.told.is_some()
+                            || one.first.is_some()
+                            || one.apart.is_some()
+                            || one.leads() && one.own.is_some()
                     });
                 });
             }

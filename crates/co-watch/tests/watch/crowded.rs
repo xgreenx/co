@@ -15,6 +15,7 @@ use co_core::{
     Build,
     Conclusion,
     Decision,
+    PrJoined,
     PrState,
     RowCancelled,
     Sha,
@@ -700,6 +701,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         works: None,
         files: Vec::new(),
         alone: false,
+        took: 0,
         together: None,
         apart: None,
     }
@@ -918,7 +920,13 @@ fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
         "{told:?}"
     );
     assert_eq!(crowding.groups(), [into("oven", None), into("door", None)]);
-    // It holds when its author asks again.
+    // It holds through a push, and when its author asks again.
+    let pushed = |branch: &str| GitHubEvent {
+        branch: Some(branch.to_owned()),
+        head: Some("c".repeat(40).parse::<Sha>().expect("a commit")),
+        ..event(Kind::Push, None)
+    };
+    crowding.judge.0.line.hear(&pushed("oven"));
     crowding
         .judge
         .0
@@ -938,11 +946,7 @@ fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
             into("sign", Some("door"))
         ]
     );
-    crowding.judge.0.line.hear(&GitHubEvent {
-        branch: Some("door".to_owned()),
-        head: Some("0".repeat(40).parse::<Sha>().expect("a commit")),
-        ..event(Kind::Push, None)
-    });
+    crowding.judge.0.line.hear(&pushed("door"));
     crowding.told();
     assert_eq!(crowding.groups(), [into("oven", None), into("sign", None)]);
 }
@@ -950,17 +954,14 @@ fn a_change_goes_in_by_itself_by_a_team_lead_s_word_alone() {
 /// Breaks: take a fourth change into a request that took two in; or have it lose its place at the push that brought them.
 #[test]
 fn a_request_that_took_two_in_takes_no_more() {
-    let mut crowding = Crowding::full(vec![
-        changes("developer", "oven", &["c.rs"]),
-        changes("peer", "door", &["d.rs"]),
-        changes("peer", "sign", &["e.rs"]),
-    ]);
-    crowding.told();
+    let mut crowding = Crowding::full(vec![changes("developer", "oven", &["c.rs"])]);
     let joined = OpenPull {
         draft: true,
         branch: "oven".to_owned(),
-        body: "**Joined**\n\n- The door, from the branch `door`\n- The sign, from the branch `sign`\n"
-            .to_owned(),
+        body: format!(
+            "**Joined**\n\n- The door, from the branch `door`\n\n- The sign, from {}\n",
+            pr!(15)
+        ),
         commits: vec!["a".repeat(40).parse().expect("a commit")],
         ..open(9, "c.rs")
     };
@@ -971,10 +972,7 @@ fn a_request_that_took_two_in_takes_no_more() {
         .line
         .join(changes("peer", "roof", &["f.rs"]));
     crowding.told();
-    assert_eq!(
-        crowding.groups(),
-        [into("oven", Some("oven")), into("roof", None)]
-    );
+    assert_eq!(crowding.groups(), [into("oven", None), into("roof", None)]);
 }
 
 /// Break: hold what mends the red main branch back for the request that it was to go into.
@@ -1001,27 +999,83 @@ fn a_grouped_change_that_mends_the_red_main_branch_goes_by_itself() {
     assert_eq!(crowding.groups(), [into("door", None), into("oven", None)]);
 }
 
-/// Break: send the request that others put their commits into to the end of the line.
+/// Breaks: hold the others back for an opener that works on its branch again and has no request; or send the request that
+/// others go into to the end of the line.
 #[test]
-fn a_request_keeps_its_place_in_line_while_others_go_into_it() {
-    let mut crowding = Crowding::full(vec![
-        changes("developer", "oven", &["c.rs"]),
-        changes("peer", "door", &["d.rs"]),
-        changes("peer", "late", &["c.rs", "d.rs"]),
-    ]);
-    crowding.told();
-    let line = Arc::clone(&crowding.judge.0.line);
-    line.hear(&GitHubEvent {
+fn an_opener_that_pushes_keeps_its_place_with_its_draft_alone() {
+    let line = || {
+        vec![
+            changes("developer", "oven", &["c.rs"]),
+            changes("peer", "door", &["d.rs"]),
+            changes("peer", "late", &["c.rs", "d.rs"]),
+        ]
+    };
+    let pushed = GitHubEvent {
         branch: Some("oven".to_owned()),
         head: Some("b".repeat(40).parse::<Sha>().expect("a commit")),
         ..event(Kind::Push, None)
-    });
+    };
+    let mut crowding = Crowding::full(line());
+    crowding.told();
+    crowding.judge.0.line.hear(&pushed);
+    crowding.has(vec![open(5, "a.rs")]);
+    let told = crowding.told();
+    let is_called = |(to, text): &(String, String)| {
+        to == "local_peer" && text.contains("is free for your branch `door`")
+    };
+    assert!(told.iter().any(is_called), "{told:?}");
+
+    let mut crowding = Crowding::full(line());
+    let draft = OpenPull {
+        draft: true,
+        branch: "oven".to_owned(),
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), draft]);
+    crowding.told();
+    let line = Arc::clone(&crowding.judge.0.line);
+    line.hear(&pushed);
     let again = Finished {
         tip: tip("oven", "b").expect("a branch"),
         ..changes("developer", "oven", &["c.rs", "d.rs"])
     };
     assert_eq!(line.join(again), 0);
     assert_eq!(crowding.in_line(), ["oven", "door", "late"]);
+}
+
+/// Break: put two drafts together of whose rows, as their links name them, one waits for the other.
+#[test]
+fn two_drafts_whose_rows_have_an_order_stay_apart() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let plan = "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | a | | open |\n\
+                | Door: it opens | b | Oven | open |\n";
+    fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan)
+        .expect("a plan");
+    let draft = |n: u64, file: &str| OpenPull {
+        draft: true,
+        ..open(n, file)
+    };
+    let drafts = [draft(20, "c.rs"), draft(21, "d.rs")];
+    for (one, row) in drafts.iter().zip(["Oven", "Door"]) {
+        let joined = PrJoined {
+            url: one.pr.clone(),
+            rows: vec![row.to_owned()],
+        };
+        let tasks = &crowding.desk.tasks;
+        tasks
+            .append(TASK, &session(LEAD), joined.into(), None)
+            .expect("the rows");
+    }
+    let [oven, door] = drafts;
+    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs"), oven, door]);
+    for branch in ["change-20", "change-21"] {
+        crowding.judge.0.line.join(waits(None, branch));
+    }
+    crowding.told();
+    assert_eq!(
+        crowding.groups(),
+        [into("change-20", None), into("change-21", None)]
+    );
 }
 
 /// Breaks: leave a mend of the red main branch at the end of the line; ask nobody to make room, or twice; ask for a change
@@ -1796,8 +1850,9 @@ fn the_refusal_names_the_request_its_author_and_the_command() {
          To put yours into one, the nearest is {URL} (Change 9), dry-developer's, which changes a.rs and 1 more of your \
          files: `co pr join {URL}`, from the folder of your branch, puts your commits onto its branch.\n\
          What is not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
-         a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. One that \
-         mends the red main branch names the run, `Mends: <its link>`, and goes first"
+         a file that the manager alone pushes goes into no other: say why in a line of its text, `Alone: <why>`. Once \
+         it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \"<why>\"`. One \
+         that mends the red main branch names the run, `Mends: <its link>`, and goes first"
     );
     assert_eq!(why, Some(says));
     let others = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);

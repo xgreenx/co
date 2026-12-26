@@ -2,14 +2,11 @@
 //! and none of which waits for another. One of them opens the request, the others put their commits into it, and the place
 //! goes to that request. A change stays by itself only by a team lead's word.
 
-use std::collections::BTreeSet;
-
 use co_core::{
     PullRequestRef,
     Repo,
 };
 use co_messages::messages::record::Wake;
-use co_store::order::Subtask;
 use serde::{
     Deserialize,
     Serialize,
@@ -28,9 +25,6 @@ pub struct Together {
     pub into: String,
     /// What its author heard of it: the branches that go together, and the request's link.
     pub heard: Vec<String>,
-    /// The branches that its request took in, as that says.
-    #[serde(default)]
-    pub took: Vec<String>,
 }
 
 impl Together {
@@ -38,7 +32,6 @@ impl Together {
         Together {
             into: branch.to_owned(),
             heard: Vec::new(),
-            took: Vec::new(),
         }
     }
 }
@@ -86,6 +79,17 @@ impl Finished {
         together.is_some_and(|together| together.into == branch)
     }
 
+    /// How many changes it is: itself, and those that its request took in.
+    fn brings(&self) -> usize {
+        1 + self.took
+    }
+
+    /// Whether it can take others in: a request, or a branch whose author opens one next.
+    fn can_open(&self) -> bool {
+        let opens = self.own.is_some() || self.works.is_none();
+        opens && self.apart.is_none() && self.mends.is_none()
+    }
+
     /// Whether it may go in with another: nothing else than its turn holds it, and what it changes is known.
     fn may_group(&self) -> bool {
         self.waits()
@@ -94,17 +98,16 @@ impl Finished {
             && !self.files.is_empty()
     }
 
-    /// Whether both can stand in one request: they are of one repository, share no file, and `in_order` says of their rows
-    /// that neither waits for the other.
+    /// Whether both can stand in one request: they are of one repository, share no file, and `in_order` says that
+    /// neither waits for the other.
     fn fits(
         &self,
         other: &Finished,
-        in_order: &impl Fn(&Subtask, &Subtask) -> bool,
+        in_order: &impl Fn(&Finished, &Finished) -> bool,
     ) -> bool {
-        let rows = self.row.as_ref().zip(other.row.as_ref());
         self.repo == other.repo
             && !self.files.iter().any(|file| other.files.contains(file))
-            && !rows.is_some_and(|(one, other)| in_order(one, other))
+            && !in_order(self, other)
     }
 
     /// Puts those of `line` that wait in `repo` together, and says who hears of it, those too of the groups that `parted`.
@@ -112,7 +115,7 @@ impl Finished {
         line: &mut [Finished],
         repo: &Repo,
         parted: Vec<Parted>,
-        in_order: &impl Fn(&Subtask, &Subtask) -> bool,
+        in_order: &impl Fn(&Finished, &Finished) -> bool,
     ) -> Vec<Tell> {
         for at in 0..line.len() {
             let one = &line[at];
@@ -126,15 +129,11 @@ impl Finished {
                 members.all(|member| member.fits(one, in_order))
             };
             let has_room = |opener: &&Finished| {
-                let took = opener.together.iter().flat_map(|together| &together.took);
-                let comes = line.iter().filter(|other| {
-                    other.repo == *repo
-                        && other.follows()
-                        && other.goes_into(&opener.tip.branch)
+                let members = line.iter().filter(|other| {
+                    other.repo == *repo && other.goes_into(&opener.tip.branch)
                 });
-                let others = took.chain(comes.map(|other| &other.tip.branch));
-                let others: BTreeSet<&String> = others.collect();
-                opener.leads() && opener.may_group() && others.len() + 1 < MOST
+                let members: usize = members.map(Finished::brings).sum();
+                opener.leads() && opener.may_group() && members + one.brings() <= MOST
             };
             let group = line.iter().filter(has_room).find(|opener| fits_all(opener));
             if let Some(into) = group.map(|opener| opener.tip.branch.clone()) {
@@ -146,6 +145,7 @@ impl Finished {
                 *place != at
                     && other.may_group()
                     && other.together.is_none()
+                    && other.brings() + one.brings() <= MOST
                     && other.fits(one, in_order)
             };
             let Some((with, _)) = line.iter().enumerate().find(free) else {
@@ -183,8 +183,7 @@ impl Finished {
     pub(crate) fn part(line: &mut [Finished], repo: &Repo) -> Vec<Parted> {
         let openers: Vec<String> = line
             .iter()
-            .filter(|one| one.repo == *repo && one.leads() && one.apart.is_none())
-            .filter(|one| one.mends.is_none())
+            .filter(|one| one.repo == *repo && one.leads() && one.can_open())
             .map(|one| one.tip.branch.clone())
             .collect();
         let mut left = Vec::new();
@@ -222,12 +221,10 @@ impl Finished {
                 followers.contains(&(one.tip.branch.clone(), branch.clone()))
             };
             // Whoever comes back hears of it again.
-            together
-                .heard
-                .retain(|branch| comes(branch) || together.took.contains(branch));
+            together.heard.retain(comes);
             let followed = followers.iter().any(|(into, _)| *into == one.tip.branch);
             // One that took others in keeps its place through the pushes that follow.
-            if one.apart.is_some() || !followed && together.took.is_empty() {
+            if one.apart.is_some() || !followed && one.took == 0 {
                 one.together = None;
             }
         }
@@ -249,7 +246,7 @@ impl Finished {
                     .map(|other| format!("`{}`, {}'s", other.tip.branch, other.name));
                 others.collect::<Vec<_>>().join(", and ")
             };
-            let (facts, text) = if one.leads() {
+            let (facts, text, waits) = if one.leads() {
                 let others = line.iter().filter(|other| {
                     other.repo == *repo
                         && other.follows()
@@ -260,7 +257,7 @@ impl Finished {
                     .iter()
                     .map(|other| other.tip.branch.clone())
                     .collect();
-                (facts, one.opens(&named(&others)))
+                (facts, one.opens(&named(&others)), false)
             } else {
                 let Some(opener) =
                     line.iter().find(|other| other.is(repo, &together.into))
@@ -272,7 +269,11 @@ impl Finished {
                     .into_iter()
                     .flatten()
                     .collect();
-                (facts, one.joins(opener, &named(&[opener])))
+                (
+                    facts,
+                    one.joins(opener, &named(&[opener])),
+                    opener.own.is_none(),
+                )
             };
             let new = facts.iter().any(|fact| !together.heard.contains(fact));
             let to = one.member.clone();
@@ -282,7 +283,11 @@ impl Finished {
                     .filter(|fact| !together.heard.contains(fact));
                 let unheard: Vec<String> = unheard.collect();
                 together.heard.extend(unheard);
-                tells.push(Tell::ask(to, text, Wake::Now));
+                // Without a link there is nothing to do yet.
+                tells.push(match waits {
+                    true => Tell::notice(to, text, Wake::Ride),
+                    false => Tell::ask(to, text, Wake::Now),
+                });
             }
         }
         tells

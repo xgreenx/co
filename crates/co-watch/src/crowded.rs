@@ -63,7 +63,10 @@ use co_store::{
     order::Subtask,
     roster::Roster,
     store::ReadStore,
-    task::Tasks as _,
+    task::{
+        Named as _,
+        Tasks as _,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -607,6 +610,8 @@ impl<G: GitHub> Crowd<G> {
                  one of them to its merge, or put your change into one together with its author.{lines}\n{into}.\nWhat is \
                  not finished stays on your branch, without a request. One that mends a gap or a standstill, a version, or \
                  a file that the manager alone pushes goes into no other: say why in a line of its text, `{ALONE} <why>`. \
+                 Once it waits in line, it stays by itself only by a team lead's word, `co pr apart <branch> --because \
+                 \"<why>\"`. \
                  One that mends the red main branch names the run, `{MENDS} <its link>`, and goes first"
             );
             let finished = |tip: &&Tip| ask.own.as_ref().is_none_or(|own| look.finished(own, tip));
@@ -634,6 +639,7 @@ impl<G: GitHub> Crowd<G> {
             first: None,
             files: change.files.to_vec(),
             alone: change.alone(),
+            took: change.joined(),
             together: None,
             apart: None,
         };
@@ -763,24 +769,47 @@ impl<G: GitHub> Crowd<G> {
         plan.map_or_else(|_| Vec::new(), |plan| plan.open_rows())
     }
 
-    /// Whether one of two rows waits for the other, as their plans say; those that do not read count as such.
-    fn in_order(&self, one: &Subtask, other: &Subtask) -> bool {
-        let waits = |one: &Subtask, other: &Subtask| {
-            let plan = self.store.plan(one.task.as_str()).inspect_err(|error| {
-                tracing::warn!(%error, "crowded: whether a finished change waits for another did not read");
+    /// Whether one of two changes waits for the other, as the plans of their rows say; those that do not read count as such.
+    fn in_order(&self, index: &Index, one: &Finished, other: &Finished) -> bool {
+        // A request that took others in is for several rows.
+        let rows = |change: &Finished| {
+            let named = change.own.iter().flat_map(|own| {
+                let rows = index.open().rows_for(own);
+                rows.flat_map(|(task, rows)| rows.iter().map(move |row| (task, row)))
             });
-            let Ok(plan) = plan else { return true };
-            let rows = plan.open_rows();
-            let row = rows.iter().find(|row| row.id() == one.row);
-            row.is_some_and(|row| {
-                let mut needs = row
-                    .needs
-                    .iter()
-                    .filter_map(|need| need.row(one.task.as_str()));
-                needs.any(|(task, row)| task == other.task.as_str() && row == other.row)
-            })
+            let named: Vec<(String, String)> = named
+                .map(|(task, row)| (task.id.clone(), row.clone()))
+                .collect();
+            if !named.is_empty() {
+                return named;
+            }
+            let row = change.row.iter();
+            row.map(|row| (row.task.to_string(), row.row.clone()))
+                .collect()
         };
-        waits(one, other) || waits(other, one)
+        let (one, other) = (rows(one), rows(other));
+        let waits = |rows: &[(String, String)], others: &[(String, String)]| {
+            rows.iter()
+                .any(|(task, row)| self.waits_for(task, row, others))
+        };
+        waits(&one, &other) || waits(&other, &one)
+    }
+
+    /// Whether the `row` of `task` waits for one of `others`, each a task with its row.
+    fn waits_for(&self, task: &str, row: &str, others: &[(String, String)]) -> bool {
+        let plan = self.store.plan(task).inspect_err(|error| {
+            tracing::warn!(%error, "crowded: whether a finished change waits for another did not read");
+        });
+        let Ok(plan) = plan else { return true };
+        let rows = plan.open_rows();
+        let needs = rows
+            .iter()
+            .filter(|one| one.id() == row)
+            .flat_map(|one| &one.needs);
+        let mut needs = needs.filter_map(|need| need.row(task));
+        needs.any(|(task, row)| {
+            others.iter().any(|other| other.0 == task && other.1 == row)
+        })
     }
 
     /// The team lead who asks, by name, with the reason `because` as it may be kept.
@@ -841,7 +870,8 @@ impl<G: GitHub> Crowd<G> {
                     done: &look.done,
                     now,
                 };
-                let in_order = |one: &Subtask, other: &Subtask| self.in_order(one, other);
+                let in_order =
+                    |one: &Finished, other: &Finished| self.in_order(index, one, other);
                 self.line.call(&places, &open, in_order)
             })?);
         }
