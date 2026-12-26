@@ -441,7 +441,6 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
 #[test]
 fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
     let desk = Desk::new();
-    desk.asks_the_auditor();
     let approve = [URL, "approve", "--sha", HEAD];
     let refused = desk.verdict("security-auditor", &[&approve[..], &["--checks", "build"]].concat());
 
@@ -454,7 +453,10 @@ fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
         assert!(refused.contains(says), "{refused}");
     }
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    assert_eq!(task.verdicts().count(), 0);
+    let audits = task
+        .verdicts()
+        .filter(|given| given.body.role.as_str() == "security-auditor");
+    assert_eq!(audits.count(), 0);
     desk.judge("developer", &["approve"]);
     desk.judge("security-auditor", &["changes", "--note", "a name"]);
     let said = desk.judge("security-auditor", &["approve", "--checks", "not-critical"]);
@@ -466,10 +468,9 @@ fn an_auditor_s_approve_waits_for_the_check_that_the_merge_asks_for() {
 fn why_a_request_is_critical_goes_to_its_lead_with_the_approve() {
     let desk = Desk::new();
     let why = ["approve", "--critical", "it says who may merge"];
-    let needless = desk.verdict("security-auditor", &[&[URL, "--sha", HEAD], &why[..]].concat());
+    let needless = desk.verdict("developer", &[&[URL, "--sha", HEAD], &why[..]].concat());
     let needless = needless.expect_err("nothing asks").to_string();
     assert!(needless.contains("this one lacks none"), "{needless}");
-    desk.asks_the_auditor();
 
     let said = desk.judge("security-auditor", &why);
 

@@ -311,24 +311,23 @@ fn an_asked_row_names_its_paths_in_one_way() {
     }
 }
 
-/// Breaks: name a path that is the owner's in any case; ask another role; ask again for a check that is said.
+/// Breaks: name a check for a path that is the owner's in any case; for one of another repository.
 #[test]
-fn the_checks_a_role_has_not_said_come_with_the_paths_that_ask_for_them() {
-    let engine = ENGINE.parse().expect("a repo");
+fn a_path_names_the_checks_that_its_merge_waits_for() {
     let table = table();
-    let paths = ["src/lib.rs", ".github/workflows/ci.yml", ".github/CODEOWNERS"].map(str::to_owned);
-    let unsaid = |role: &str, said: &[&str]| {
-        let said: Vec<String> = said.iter().map(|&check| check.to_owned()).collect();
-        let unsaid = table.unsaid(&engine, &paths, role, &said).into_iter();
-        unsaid
-            .map(|(check, paths)| format!("{check}: {}", paths.join(", ")))
-            .collect::<Vec<_>>()
+    let asks = |repo: &str, path: &str| -> Vec<(String, String)> {
+        let repo = repo.parse().expect("a repo");
+        let asks = table.asks(&repo, path);
+        asks.map(|(role, check)| (role.to_owned(), check.to_owned())).collect()
     };
 
-    assert_eq!(
-        unsaid("security-auditor", &["build"]),
-        ["not-critical: .github/workflows/ci.yml"]
-    );
-    assert_eq!(unsaid("security-auditor", &["not-critical"]), [""; 0]);
-    assert_eq!(unsaid("architect", &[]), [""; 0]);
+    let auditor = ("security-auditor".to_owned(), "not-critical".to_owned());
+    assert_eq!(asks(ENGINE, ".github/workflows/ci.yml"), [auditor]);
+    for (repo, path) in [
+        (ENGINE, ".github/CODEOWNERS"),
+        (ENGINE, "src/lib.rs"),
+        (INFRA, ".github/workflows/ci.yml"),
+    ] {
+        assert_eq!(asks(repo, path), [], "{path}");
+    }
 }

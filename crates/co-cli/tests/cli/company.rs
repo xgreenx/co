@@ -825,19 +825,6 @@ impl Desk {
         fs::write(&routing, table.replacen(was, now, 1)).expect("a routing table");
     }
 
-    /// Has the merge of each request wait for the check `not-critical` of a security auditor's approve.
-    fn asks_the_auditor(&self) {
-        let approvals = self.build.join("approvals.toml");
-        let table = fs::read_to_string(&approvals).expect("the table");
-        fs::remove_file(&approvals).expect("the link to it");
-        let repo = &pull(URL).repo;
-        let row = format!(
-            "\n[[gate.merge.asked]]\nrepos = [\"{repo}\"]\nglobs = [\"build/**\"]\nrole = \"security-auditor\"\n\
-             check = \"not-critical\"\n"
-        );
-        fs::write(&approvals, format!("{table}{row}")).expect("a table");
-    }
-
     /// What `co <args>` prints for the member `local_<key>`.
     pub(crate) fn runs(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
         let env = self.env(key);
@@ -935,7 +922,12 @@ impl Desk {
 
     /// Each of `keys` approves PR 9 at [`HEAD`]: what they printed.
     fn approve(&self, keys: &[&str]) -> String {
-        keys.iter().map(|key| self.judge(key, &["approve"])).collect()
+        let says = |key: &str| match key {
+            // The merge asks it of the auditor, since PR 9 changes a file of the gate.
+            "security-auditor" => self.judge(key, &["approve", "--checks", "not-critical"]),
+            _ => self.judge(key, &["approve"]),
+        };
+        keys.iter().map(|key| says(key)).collect()
     }
 
     /// The notices sent to `local_<key>` since the last read, which this read takes.

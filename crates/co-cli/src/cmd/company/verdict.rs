@@ -11,8 +11,7 @@ use clap::Args;
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Body, Config, Decision, GitDir, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD,
-    TaskId,
+    Body, Decision, GitDir, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD, TaskId,
 };
 use co_github::{GitHub, Lent, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
@@ -213,26 +212,29 @@ impl VerdictArgs {
     fn critical(
         &self,
         co: &Company<'_>,
-        config: &Config,
         pr: &PullRequestRef,
         live: Option<&Live>,
-        typed: Option<&Findings>,
+        approves: bool,
     ) -> Result<Option<String>, Refusal> {
         let head = live.zip(self.sha.as_ref()).and_then(|(live, sha)| live.at(sha));
-        let approves = typed.map(Findings::decision).or(self.decision) == Some(Decision::Approve);
         let role = match co.reviewer(pr, self.on_behalf.as_deref()) {
             Ok(reviewer) => Some(reviewer.role),
             // The verdict itself says why.
             Err(CompanyError::Refused(_)) => None,
             Err(other) => return Err(other.into()),
         };
-        let unsaid = match (head, role) {
-            (Some(head), Some(role)) if approves => {
-                let table = &config.approvals.merge;
-                table.unsaid(&pr.repo, &head.files, role.as_str(), &self.checks.0)
+        let mut unsaid: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        if approves && let Some((head, role)) = head.zip(role) {
+            for path in &head.files {
+                for (asked, check) in co.config.approvals.merge.asks(&pr.repo, path) {
+                    let paths = unsaid.entry(check).or_default();
+                    if role.as_str() == asked && !paths.contains(&path.as_str()) {
+                        paths.push(path);
+                    }
+                }
             }
-            _ => BTreeMap::new(),
-        };
+        }
+        unsaid.retain(|check, paths| !paths.is_empty() && !self.checks.0.iter().any(|said| said == check));
         let asked: Vec<String> = unsaid
             .iter()
             .map(|(check, paths)| format!("`{check}`: {}", paths.join(", ")))
@@ -244,7 +246,8 @@ impl VerdictArgs {
                 let lacks: Vec<&str> = unsaid.into_keys().collect();
                 let checks: Vec<&str> = self.checks.0.iter().map(String::as_str).chain(lacks).collect();
                 Err(Refusal::new(format!(
-                    "no verdict is recorded: the merge asks your approve for a check that it lacks. {asked}. Give the same                      verdict again with one of the two:\n- `--checks {}` where the company may merge it\n- `--critical \
+                    "no verdict is recorded: the merge asks your approve for a check that it lacks. {asked}. Give \
+                     the same verdict again with one of the two:\n- `--checks {}` where the company may merge it\n- `--critical \
                      \"<why, in a sentence>\"` where it may not: the team lead gets the sentence",
                     checks.join(",")
                 )))
@@ -382,7 +385,10 @@ impl VerdictArgs {
             self.wait(place, &co, pr, &words)?;
         }
         let critical = match pr {
-            Some(pr) => self.critical(&co, config, pr, live.as_ref(), typed.as_ref())?,
+            Some(pr) => {
+                let decision = typed.as_ref().map(Findings::decision).or(self.decision);
+                self.critical(&co, pr, live.as_ref(), decision == Some(Decision::Approve))?
+            }
             None => None,
         };
         let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
