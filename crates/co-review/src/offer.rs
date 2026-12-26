@@ -67,11 +67,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let stops = self.stops(github, &request, &state)?;
         let standing = &state.standing;
         let checks = standing.ci.required_checks();
-        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out.
+        // Where GitHub runs no check, the runs that the line names stand for them, and `stops` tells one left out. Where
+        // none is asked for either, the settings check stands for them, once the settings take it and it is made below.
+        let merge = &self.config.approvals.merge;
+        let only_settings = matches!(checks, RequiredChecks::Absent(_)) && !merge.asks_runs(&pr.repo);
         let unchecked = match &checks {
-            RequiredChecks::Absent(required) => {
-                !required.is_empty() || !self.config.approvals.merge.asks_runs(&pr.repo)
-            }
+            RequiredChecks::Absent(required) => !required.is_empty() || only_settings && !merge.takes_settings_check(),
             _ => false,
         };
         if unchecked || stops.iter().any(|stop| stop.kind != StopKind::Approval) {
@@ -95,6 +96,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         };
         let told = match files.lets(&request) {
             Ok(Files::Pass(told)) => told,
+            Ok(Files::Elsewhere) if only_settings => return Ok(Whose::NotYet),
             Ok(Files::Elsewhere) => None,
             Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
             Err(error) => {
