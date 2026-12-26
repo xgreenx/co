@@ -43,30 +43,26 @@ fn event(on: On, has: &[&str]) -> Event {
     }
 }
 
-/// A command counts where it runs, in a shell's `-c` too, and not where it is only named: in a here-document, a commit's
-/// message, a pattern, another program's code, a question or message of `co`, or split over two commands. Break: hear the
-/// whole line's text.
+/// The words count where they stand together on a line of the command, quoted or not, and not in a call that speaks of
+/// others through `co`. Breaks: hear a call that speaks; hear words of two lines; split a line that goes on in the next.
 #[test]
-fn a_call_hears_the_words_of_one_command_that_ran() {
+fn a_call_hears_the_words_of_one_line() {
     let push = event(On::Call, &["git push", "--force"]);
     for command in [
         "git push --force origin main",
         "cd /w && GIT_TRACE=1 git  PUSH origin --force",
         "bash -lc 'git push --force'",
         "nice git push --force 2>&1 | tail -3",
+        "git push origin \\\n  main --force",
+        "rg 'git push --force' docs",
+        "cat > note.md <<'EOF'\ngit push --force\nEOF",
     ] {
         assert!(Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
     for command in [
         "git push origin main",
-        "git push origin main; rm --force x",
+        "git push origin main\nrm --force x",
         "git pushd --force",
-        "git commit -m 'never git push --force'",
-        "gh pr create --body='no git push --force'",
-        "rg 'git push --force' docs",
-        "echo git push --force",
-        "python3 -c 'print(\"git push --force\")'",
-        "cat > note.md <<'EOF'\ngit push --force\nEOF",
         "co recall git push --force",
         "/w/bin/co-current recall 'may I git push --force?' | head -5",
         "co msg send dry-peer 'I ran git push --force'",
@@ -75,22 +71,18 @@ fn a_call_hears_the_words_of_one_command_that_ran() {
     ] {
         assert!(!Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
-    let beside = "co recall git push; git push --force";
-    assert!(Heard::call(&ran(beside, "")).fires(&push), "{beside}");
     let mut unsent = event(On::Answer, &["no member"]);
     unsent.command = event(On::Call, &["co msg send"]).has;
-    let answered = Heard::call(&ran(
-        "co msg send dry-peer hello && co staff list",
-        "no member dry-peer",
-    ));
-    assert!(answered.fires(&unsent), "what it answered is an event");
+    let mut refused = ran("co msg send dry-peer hello", "");
+    refused.tool_response = None;
+    refused.error = Some("the hook refused it: no member dry-peer".to_owned());
+    assert!(Heard::call(&refused).fires(&unsent), "a refusal is an event");
     let mut looped = event(On::Call, &["for ", " in $"]);
     looped.lacks = vec!["bash -c".to_owned(), "in $(".to_owned()];
     for (command, fires) in [
         ("for f in $F; do wc -l $f; done", true),
         ("bash -c 'for f in $F; do wc -l $f; done'", false),
         ("for f in $(ls); do wc -l $f; done", false),
-        ("gh pr create --title 'wait for it in $5'", false),
     ] {
         assert_eq!(Heard::call(&ran(command, "")).fires(&looped), fires, "{command}");
     }
@@ -130,7 +122,7 @@ fn a_missed_event_says_why() {
         ),
         (
             &push,
-            "git push; ls origin",
+            "git push\nls origin",
             "",
             Some("its words do not stand there together"),
         ),
@@ -149,10 +141,10 @@ fn a_missed_event_says_why() {
         ),
         (
             &refused,
-            "cat push.log",
+            "co msg show 7 # git push",
             "rejected",
             Some(
-                "the call only read or ran no command, so what it showed is no event; quote the answer of a call that did something",
+                "the call speaks of other calls or ran no command, so what it showed is no event; quote the answer of a call that did something",
             ),
         ),
         (
@@ -168,9 +160,9 @@ fn a_missed_event_says_why() {
 }
 
 /// An answer counts with the words of the command that gave it and without the words it must not hold, a failed call's
-/// too; what a reading command shows is no answer. Break: hear what `cat` prints.
+/// too; what a call that speaks prints is no answer. Break: hear what `co msg` prints.
 #[test]
-fn an_answer_is_heard_from_a_command_that_did_something() {
+fn an_answer_is_heard_with_the_words_of_its_command() {
     let mut refused = event(On::Answer, &["[remote rejected]", "workflow"]);
     refused.command = event(On::Call, &["git pull | git push"]).has;
     refused.lacks = vec!["dry run".to_owned()];
@@ -183,38 +175,13 @@ fn an_answer_is_heard_from_a_command_that_did_something() {
     for (command, text) in [
         ("git push", format!("{text} (dry run)")),
         ("git fetch", text.to_owned()),
-        ("cd /w && cat push.log # git push", text.to_owned()),
+        ("co msg show 7 # git push", text.to_owned()),
     ] {
         assert!(!Heard::call(&ran(command, &text)).fires(&refused), "{command}");
     }
-    let mut denied = ran("sed -n 1,5p .tasks/T-1/plan.md", "");
-    denied.tool_response = None;
-    denied.error =
-        Some("Permission to use Bash with command sed -n 1,5p .tasks/T-1/plan.md has been denied.".to_owned());
-    let words = ["sed ", ".tasks/", "has been denied"];
-    assert!(
-        Heard::call(&denied).fires(&event(On::Answer, &words)),
-        "a refused reading call"
-    );
-    refused.command.clear();
-    for command in [
-        "gh api -X POST repos/o/r/git/refs",
-        "gh api repos/o/r/issues -f title=x",
-    ] {
-        assert!(Heard::call(&ran(command, text)).fires(&refused), "{command}");
-    }
-    for command in [
-        "gh api repos/o/r/pulls",
-        "gh api -X GET search/issues -f q=x",
-        "cat push.log | head -3",
-        "cd /w; git -C /w log -1 && gh pr view 3",
-        "rg rejected .",
-    ] {
-        assert!(!Heard::call(&ran(command, text)).fires(&refused), "{command}");
-    }
 }
 
-/// A file counts as written by a tool that writes and by a shell line that does, by its path; a file only read does not.
+/// A file counts as written by a tool that writes, by its path; a file only read does not.
 /// Break: hear every path a call names.
 #[test]
 fn a_written_file_is_heard_by_its_path() {
@@ -235,25 +202,6 @@ fn a_written_file_is_heard_by_its_path() {
     assert!(Heard::call(&call).fires(&new), "a new file, as a transcript tells it");
     call.tool_name = "Read".to_owned();
     assert!(!Heard::call(&call).fires(&migration), "a file read");
-    for command in [
-        "cat > $W/migrations/0003_add.sql <<'EOF'\nselect 1;\nEOF",
-        "echo x >>migrations/a.sql",
-        "sed -i '' s/a/b/ migrations/a.sql",
-        "make | tee migrations/a.sql",
-        "cp /tmp/a.sql migrations/a.sql",
-        "cp /tmp/a.sql migrations/a.sql > out.txt",
-        "python3 - <<'E'\np = 'migrations/a.sql'\nopen(p, 'w').write(open(p).read())\nE",
-        "python3 -c \"Path('migrations/a.sql').write_text('x')\"",
-    ] {
-        assert!(Heard::call(&ran(command, "")).fires(&migration), "{command}");
-    }
-    for command in [
-        "cat migrations/a.sql > /dev/null",
-        "psql -f migrations/a.sql 2> err.txt",
-        "python3 -c \"print(open('migrations/a.sql').read())\"",
-    ] {
-        assert!(!Heard::call(&ran(command, "")).fires(&migration), "{command}");
-    }
 }
 
 /// A message is heard over its lines, quoted or not. Break: compare its text as it came.
@@ -385,7 +333,7 @@ fn an_event_is_counted_over_the_recent_transcripts() -> Outcome {
         members: ["one", "two", "old"].map(str::to_owned).into(),
     };
     let fired = Firings::of(&event(On::Answer, &["rejected"]), &transcripts)?;
-    assert_eq!((fired.steps, fired.count, fired.sessions), (9, 7, 1));
+    assert_eq!((fired.steps, fired.count, fired.sessions), (9, 8, 2));
     assert!((1..=5).contains(&fired.places.len()), "{:?}", fired.places);
     assert_eq!(fired.places[0].entry, "answered-0");
     let told = Firings::of(&event(On::Message, &["from lead-2", "quiet lane"]), &transcripts)?;

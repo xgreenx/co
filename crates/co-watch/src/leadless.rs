@@ -124,7 +124,7 @@ impl Duty for Leadless {
 
     fn pass(&mut self, told: &mut LeadlessTold, _: Timestamp) -> Result<Vec<Tell>, LeadlessError> {
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let mut now = BTreeMap::new();
         let mut list = String::new();
         for task in &tasks {
@@ -197,7 +197,7 @@ impl Changes {
             Ok((task.id.clone(), stands))
         };
         let tasks = self.store.tasks()?.tasks;
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         Ok(Seen {
             tasks: tasks
                 .iter()

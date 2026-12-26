@@ -541,7 +541,7 @@ fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     write("docs/rules.md", "- Push nothing on a Friday.\n")?;
     let rule = |name: &str, live: bool| {
         format!(
-            "[[rule]]\nname = \"{name}\"\nwhen = [{{ command = \"git push\" }}]\n\
+            "[[rule]]\nname = \"{name}\"\nwhen = [{{ call = \"git push\" }}]\n\
              say = {{ live = {live}, line = \"Push by its full name: {name}.\" }}\n"
         )
     };

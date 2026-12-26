@@ -453,8 +453,8 @@ impl<O: Owner> Duty for StillNeeded<O> {
 
     fn pass(&mut self, told: &mut StillNeededTold, now: Timestamp) -> Result<Vec<Tell>, StillNeededError> {
         self.answered(told, now)?;
-        let roster = Roster::of(&*self.store)?;
-        let stops = Stops::from(&roster);
+        let roster = self.store.roster()?;
+        let stops = Stops::from(&*roster);
         let listed: BTreeSet<String> = self.sends.room.read(|mailroom| {
             let details = mailroom.awaited_items().filter_map(|item| item.details.as_ref());
             details

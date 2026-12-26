@@ -19,8 +19,10 @@ on:
 concurrency:
   # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
   # drops the runs between them. A run started by hand stands alone, and so does one that another workflow calls, whose name
-  # `github.workflow` is then.
-  group: ci-${{ (github.event.pull_request.number && format('{0}-{1}', github.workflow, github.event.pull_request.number)) || (github.event_name == 'push' && github.workflow == 'CI' && github.ref) || github.run_id }}
+  # `github.workflow` is then. A version stands alone too, by the title of its commit: `co` takes none whose run on main was
+  # dropped.
+  group: >-
+    ci-${{ (github.event.pull_request.number && format('{0}-{1}', github.workflow, github.event.pull_request.number)) || (github.event_name == 'push' && github.workflow == 'CI' && !startsWith(github.event.head_commit.message, 'chore: version ') && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

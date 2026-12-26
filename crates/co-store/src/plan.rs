@@ -61,6 +61,8 @@ static PARENS: LazyLock<Regex> = pattern!(r"\([^()]*\)");
 const NEEDS: &str = "after";
 /// The column of how much work a row is.
 const POINTS: &str = "points";
+/// The column of what a row does, in plain words.
+const WHAT: &str = "what";
 /// The column of which features of its task a row serves.
 pub(crate) const FEATURE: &str = "feature";
 /// The columns of the files a row owns.

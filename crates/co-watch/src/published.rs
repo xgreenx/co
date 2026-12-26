@@ -10,7 +10,7 @@ use co_github::{GitHub, GitHubError};
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::Room;
-use co_store::roster::{Roster, RosterError};
+use co_store::roster::RosterError;
 use co_store::store::Store;
 use co_store::task::{LoadError, Tasks as _};
 use co_store::{Need, Needed, Stands, What};
@@ -116,7 +116,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                 }
                 Err(GitHubError::Unreadable { repo }) => {
                     if hidden.insert(release.clone()) {
-                        let roster = Roster::of(&*self.store)?;
+                        let roster = self.store.roster()?;
                         let task = self.store.load(&task)?;
                         let lead = task.standing_lead(&roster).unwrap_or(MANAGER);
                         let text = format!(

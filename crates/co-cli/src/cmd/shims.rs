@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Subcommand;
-use co_command::ghapp::{App, AppConfig, GhApp, Operation};
+use co_command::ghapp::{AppConfig, Operation};
 use co_command::git::{GitSettings, PublicClones};
 use co_command::push::PushSearch;
 use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
@@ -36,7 +36,7 @@ pub enum ShimsArgs {
     /// settings, and when the file they include for the clones of public repositories is not the one co prints. Without
     /// `app.toml` the company has no App, and neither is said.
     Shims,
-    /// The GitHub App's installation tokens: GH_TOKEN for gh, and git's credential helper.
+    /// The GitHub App's logins: gh's, and git's credential helper.
     #[command(subcommand)]
     GhApp(GhAppArgs),
     /// Runs the real git, as `bin/shims/git` hands it over: with the https and file transports alone and traces that hide
@@ -143,11 +143,6 @@ impl Checkout {
 /// A call of `gh-app`, as `bin/gh-app` takes it.
 #[derive(Debug, Subcommand)]
 pub enum GhAppArgs {
-    /// Print an installation token for one repository: GH_TOKEN for gh.
-    Token {
-        /// owner/name
-        repo: String,
-    },
     /// git's credential helper; git runs it, with get, store or erase. It gives the App's token where `acts.toml` has
     /// the App push, and nothing where it names the owner.
     GitCredential {
@@ -170,8 +165,7 @@ impl GhAppArgs {
     fn run(self, company: &Company<'_>) -> ExitCode {
         let (env, build) = (company.env(), company.build());
         let answered = match self {
-            GhAppArgs::Token { repo } => Self::answer(&GhApp::Token(repo), build, &mut io::stdin()),
-            GhAppArgs::GitCredential { operation } => Self::credential(operation, env, build),
+            GhAppArgs::GitCredential { operation } => Self::credential(&operation, company),
             GhAppArgs::Gh { args } => {
                 return RealGh {
                     args,
@@ -192,25 +186,20 @@ impl GhAppArgs {
         }
     }
 
-    /// Answers `call` with the App `build`'s `app.toml` names.
-    fn answer(call: &GhApp, build: &Build, input: &mut dyn Read) -> Result<(), Refusal> {
-        let app = App::new(AppConfig::load(build)?);
-        Ok(call.answer(&app, &Acts::installed(build), input, &mut io::stdout())?)
-    }
-
     /// Answers git's helper call. A push to a repository strangers read gets a login only from a clone that searches
     /// it: `git push` runs no hook, and says nothing, where its settings name none.
-    fn credential(operation: Operation, env: &Env, build: &Build) -> Result<(), Refusal> {
+    fn credential(operation: &Operation, company: &Company<'_>) -> Result<(), Refusal> {
+        let build = company.build();
         let mut request = String::new();
         io::stdin()
             .read_to_string(&mut request)
             .map_err(|e| Refusal::new(format!("git's request: {e}")))?;
-        if operation == Operation::Get {
+        if *operation == Operation::Get {
             let search = PushSearch::of(build)?;
             let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
-            search.check(&request, &cwd, env)?;
+            search.check(&request, &cwd, company.env())?;
         }
-        Self::answer(&GhApp::Credential(operation), build, &mut request.as_bytes())
+        Ok(operation.answer(&company.app(), &Acts::installed(build), &request, &mut io::stdout())?)
     }
 }
 
@@ -313,7 +302,7 @@ impl RealGh<'_> {
             // Standard error may be closed; gh still runs.
             writeln!(io::stderr(), "gh-app: {line}").ok();
         }
-        shim.exec_gh(&self.args, input, &mut io::stdin(), self.build)
+        shim.exec_gh(&self.args, input, &mut io::stdin(), &self.company.app())
             .to_string()
     }
 

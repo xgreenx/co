@@ -15,7 +15,6 @@ use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
 use co_shown::{Line, PageScreen, Screens};
-use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
@@ -366,9 +365,12 @@ impl DiskLooker {
     /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
     /// where nobody can tell.
     fn stopped(&self, pressed: At) -> bool {
-        Roster::of(&*self.store)
+        self.store
+            .roster()
             .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
-            .map_or(true, |roster| roster.hold.is_some_and(|hold| hold.at >= pressed))
+            .map_or(true, |roster| {
+                roster.hold.as_ref().is_some_and(|hold| hold.at >= pressed)
+            })
     }
 
     fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {

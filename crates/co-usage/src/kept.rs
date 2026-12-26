@@ -23,7 +23,7 @@ use crate::refs::Words;
 
 /// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
 /// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
-pub const READS: &str = "e6c5e2f83beb1c11be5245707f17415f42f7776dc7cc8a3b1e0c9b1cdaa4d883";
+pub const READS: &str = "6f54dd3293a091706f47b230590d1b80a3262c79302f7cdefc3ef206a2a64612";
 const CURSOR: &str = "cursor";
 const ENTRIES: &str = "entries";
 const SEEN: &str = "seen.json";

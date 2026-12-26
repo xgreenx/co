@@ -17,7 +17,7 @@ use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::awaited::Awaited as _;
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, STORE_REST, Tell};
 
 /// How long after a pass the next one looks: a plan that names a run which is over, and a run whose process died, change
 /// no file of the queue.
@@ -73,6 +73,7 @@ impl RunsOver {
 }
 
 impl Duty for RunsOver {
+    const REST: Duration = STORE_REST;
     const NAME: &'static str = "runs-over";
 
     type Told = ();

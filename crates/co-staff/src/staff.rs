@@ -8,7 +8,7 @@ use co_core::{
     Wakes,
 };
 use co_messages::messages::room::Room;
-use co_store::roster::{CLAUDE, Member, Roster, RosterError};
+use co_store::roster::{CLAUDE, Member, RosterError};
 use co_store::store::ReadStore;
 use thiserror::Error;
 
@@ -48,7 +48,7 @@ pub struct Standings {
 impl Standings {
     /// The list now: by role, then name.
     pub fn list(&self) -> Result<StaffList, StandingsError> {
-        let roster = Roster::of(&*self.store)?;
+        let roster = self.store.roster()?;
         let sessions = self.records.all()?;
         let mut members: Vec<&Member> = roster.members().iter().collect();
         members.sort_by(|a, b| (&a.role, &a.name).cmp(&(&b.role, &b.name)));
