@@ -140,7 +140,12 @@ impl VerdictArgs {
             sha: &head,
         };
         let asked = co.ask_reviewer(github, at, self.on_behalf.as_deref())?;
-        Ok(match self.early(place, &co, pr)?.read()? {
+        // The questions stand without the words of before.
+        let early = self.early(place, &co, pr).and_then(|early| Ok(early.read()?));
+        let early = early.inspect_err(|error| {
+            tracing::warn!(%error, %pr, "co_cli::cmd::company::verdict: the words written on the draft did not read");
+        });
+        Ok(match early.ok().flatten() {
             Some(early) => Some(format!("{}{early}", asked.unwrap_or_default())),
             None => asked,
         })
