@@ -339,10 +339,12 @@ pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
     }
 }
 
-/// The branches in line, the first one first.
-fn in_line(crowding: &Crowding) -> Vec<String> {
-    let waiting = crowding.judge.0.line.waiting();
-    waiting.into_iter().map(|one| one.tip.branch).collect()
+impl Crowding {
+    /// The branches in line, the first one first.
+    fn in_line(&self) -> Vec<String> {
+        let waiting = self.judge.0.line.waiting();
+        waiting.into_iter().map(|one| one.tip.branch).collect()
+    }
 }
 
 /// Breaks: put one in line twice, or at its end when it asks again; keep one that was pushed to, or that may go in; or tell
@@ -367,7 +369,7 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
         asks("oven", "")
             .is_some_and(|why| why.contains("in line for a place, 0 before it"))
     );
-    assert_eq!(in_line(&crowding), ["oven", "door"]);
+    assert_eq!(crowding.in_line(), ["oven", "door"]);
 
     let pushed = |head: &str| GitHubEvent {
         branch: Some("oven".to_owned()),
@@ -377,12 +379,12 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
     let line = &crowding.judge.0.line;
     line.hear(&pushed("a"));
     assert_eq!(
-        in_line(&crowding),
+        crowding.in_line(),
         ["oven", "door"],
         "the push that brought it"
     );
     line.hear(&pushed("b"));
-    assert_eq!(in_line(&crowding), ["door"]);
+    assert_eq!(crowding.in_line(), ["door"]);
     let mut crowding = crowding;
     crowding.has(vec![open(5, "a.rs")]);
     assert_eq!(
@@ -391,7 +393,7 @@ fn a_refused_change_waits_in_line_until_its_branch_moves() {
             .refused_at(None, &["c.rs"], "", tip("door", "a")),
         None
     );
-    assert_eq!(in_line(&crowding), Vec::<String>::new());
+    assert_eq!(crowding.in_line(), Vec::<String>::new());
 }
 
 /// Breaks: let it in where all places are taken; name one to join; take an empty reason for one; or leave it out of the line,
@@ -410,7 +412,7 @@ fn one_that_stands_alone_waits_for_a_place_and_joins_no_other() {
             && !why.contains("co pr join"),
         "{why}"
     );
-    assert_eq!(in_line(&crowding), ["oven"]);
+    assert_eq!(crowding.in_line(), ["oven"]);
     let why = asks(&crowding, "Alone: ").expect("both places are taken");
     assert!(
         why.contains(&format!("nearest is {OLDEST} ")),
@@ -440,7 +442,7 @@ fn a_draft_waits_in_line_once_its_author_approved_it() {
     });
     let asks = || crowding.judge.refused_at(Some(URL), &[], "", at.clone());
     assert!(asks().is_some_and(|why| why.contains("Once your own review of it")));
-    assert_eq!(in_line(&crowding), Vec::<String>::new());
+    assert_eq!(crowding.in_line(), Vec::<String>::new());
 
     let own = verdict_of("developer", Decision::Approve);
     let tasks = &crowding.desk.tasks;
@@ -448,7 +450,7 @@ fn a_draft_waits_in_line_once_its_author_approved_it() {
         .append(TASK, &session("local_developer"), own.into(), None)
         .expect("a verdict");
     assert!(asks().is_some_and(|why| why.contains("in line for a place, 0 before it")));
-    assert_eq!(in_line(&crowding), ["change-9"]);
+    assert_eq!(crowding.in_line(), ["change-9"]);
 }
 
 /// The line outlives the daemon. Breaks: tell each who waits; tell one twice; give the place to nobody else once its first
@@ -478,7 +480,7 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
     crowding.desk.at("2026-12-17T10:20:00Z");
     let told = crowding.told();
     assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");
-    assert_eq!(in_line(&crowding), ["sign"]);
+    assert_eq!(crowding.in_line(), ["sign"]);
 }
 
 /// Breaks: call a branch that another request took in; keep the place it was called for from that request; or let go one that
@@ -594,7 +596,7 @@ fn a_team_lead_makes_room_for_what_mends_the_red_main_branch() {
             && why.contains("0 before it"),
         "{why}"
     );
-    assert_eq!(in_line(&crowding), ["oven", "sign", "door", "bell", "lamp"]);
+    assert_eq!(crowding.in_line(), ["oven", "sign", "door", "bell", "lamp"]);
 
     let told = crowding.told();
     let [(to, text)] = told.as_slice() else {
@@ -729,7 +731,7 @@ fn a_push_after_the_call_keeps_the_place_for_its_time() {
 
     crowding.judge.0.line.hear(&pushed("door"));
     assert_eq!(
-        in_line(&crowding),
+        crowding.in_line(),
         Vec::<String>::new(),
         "it was not called"
     );
@@ -946,9 +948,9 @@ fn a_team_lead_puts_a_change_first_in_line() {
             says(&crowding, "team-lead", "sign", because).expect_err("no reason to keep");
         assert!(refused.contains(why), "{refused}");
     }
-    assert_eq!(in_line(&crowding), ["oven", "door", "sign"]);
+    assert_eq!(crowding.in_line(), ["oven", "door", "sign"]);
     assert_eq!(first(&crowding, "team-lead", "sign"), Ok(0));
-    assert_eq!(in_line(&crowding), ["sign", "oven", "door"]);
+    assert_eq!(crowding.in_line(), ["sign", "oven", "door"]);
 
     let told = crowding.told();
     assert!(
@@ -973,7 +975,7 @@ fn a_team_lead_puts_a_change_first_in_line() {
         mends: Some("https://github.com/acme/r/actions/runs/1".to_owned()),
         ..waits(None, "mend")
     });
-    assert_eq!(in_line(&crowding), ["mend", "sign", "oven", "door", "roof"]);
+    assert_eq!(crowding.in_line(), ["mend", "sign", "oven", "door", "roof"]);
 
     crowding.judge.0.line.join(Finished {
         repo: HIDDEN.parse().expect("a repository"),
@@ -1008,9 +1010,9 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
         head: Some(letter.repeat(40).parse().expect("a commit")),
         ..event(Kind::Push, None)
     };
-    assert_eq!(in_line(&crowding), ["roof", "oven", "door", "sign"]);
+    assert_eq!(crowding.in_line(), ["roof", "oven", "door", "sign"]);
     crowding.judge.0.line.hear(&push("b"));
-    assert_eq!(in_line(&crowding), ["oven", "door", "sign"]);
+    assert_eq!(crowding.in_line(), ["oven", "door", "sign"]);
     let draft = OpenPull {
         draft: true,
         ..open(9, "c.rs")
@@ -1031,7 +1033,7 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
     };
     let why = asks(&crowding, "b").expect("both places are taken");
     assert!(why.contains("0 before it"), "{why}");
-    assert_eq!(in_line(&crowding), ["roof", "door", "sign"]);
+    assert_eq!(crowding.in_line(), ["roof", "door", "sign"]);
 
     crowding.judge.0.line.hear(&push("c"));
     crowding.desk.at("2026-12-18T10:20:00Z");
@@ -1385,7 +1387,7 @@ fn a_mend_waits_like_any_other_once_the_main_branch_passes() {
     assert!(
         asks(&crowding, "oven", &mends).is_some_and(|why| why.contains("0 before it"))
     );
-    assert_eq!(in_line(&crowding), ["oven", "door"]);
+    assert_eq!(crowding.in_line(), ["oven", "door"]);
 
     let passed = WorkflowRun {
         id: 8,
@@ -1398,7 +1400,7 @@ fn a_mend_waits_like_any_other_once_the_main_branch_passes() {
         .values_mut()
         .for_each(|runs| runs.push(passed.clone()));
     assert_eq!(crowding.told(), []);
-    assert_eq!(in_line(&crowding), ["door", "oven"]);
+    assert_eq!(crowding.in_line(), ["door", "oven"]);
     crowding.has(vec![open(5, "a.rs")]);
     let told = crowding.told();
     assert!(told.len() == 1 && told[0].1.contains("`door`"), "{told:?}");

@@ -303,38 +303,52 @@ fn github() -> FakeGitHub {
     }
 }
 
-/// Has `github` tell that the request at `url`, one of the program, merged, and whether this program `holds` that; which
-/// read asks the second.
-fn merge(github: &mut FakeGitHub, url: &str, holds: bool) -> Asked {
-    let settlement = Settlement {
-        state: PrState::Merged,
-        title: Title {
-            text: "An oven".to_owned(),
-            outside: false,
-        },
-        at: None,
-        by: String::new(),
-        branch: "oven".to_owned(),
-        fork: false,
-        head: commit_id(HEAD),
-        commit: Some(commit_id(MERGE)),
-    };
-    github.settled.insert(url.to_owned(), settlement);
-    let of = (
-        PROGRAM_REPOSITORY.to_string(),
-        MERGE.to_owned(),
-        BUILT.to_owned(),
-    );
-    match holds {
-        true => github.holds.insert(of.clone()),
-        false => github.lacks.insert(of.clone()),
-    };
-    Asked::Contains(of.0, of.1, of.2)
+/// A merge that GitHub knows.
+trait MergesOne {
+    /// Has GitHub tell that the request at `url`, one of the program, merged, and whether this program `holds` that; which
+    /// read asks the second.
+    fn merges(&mut self, url: &str, holds: bool) -> Asked;
 }
 
-fn stage(stages: &Stages, row: &str) -> Option<Stage> {
-    let found = stages.rows.iter().find(|(key, _)| key.row == row);
-    found.map(|(_, standing)| standing.stage)
+impl MergesOne for FakeGitHub {
+    fn merges(&mut self, url: &str, holds: bool) -> Asked {
+        let settlement = Settlement {
+            state: PrState::Merged,
+            title: Title {
+                text: "An oven".to_owned(),
+                outside: false,
+            },
+            at: None,
+            by: String::new(),
+            branch: "oven".to_owned(),
+            fork: false,
+            head: commit_id(HEAD),
+            commit: Some(commit_id(MERGE)),
+        };
+        self.settled.insert(url.to_owned(), settlement);
+        let of = (
+            PROGRAM_REPOSITORY.to_string(),
+            MERGE.to_owned(),
+            BUILT.to_owned(),
+        );
+        match holds {
+            true => self.holds.insert(of.clone()),
+            false => self.lacks.insert(of.clone()),
+        };
+        Asked::Contains(of.0, of.1, of.2)
+    }
+}
+
+/// Where a row stands.
+trait StageOf {
+    fn stage_of(&self, row: &str) -> Option<Stage>;
+}
+
+impl StageOf for Stages {
+    fn stage_of(&self, row: &str) -> Option<Stage> {
+        let found = self.rows.iter().find(|(key, _)| key.row == row);
+        found.map(|(_, standing)| standing.stage)
+    }
 }
 
 /// The rows of a task with their steps, and their sum. Breaks: ask the requests of no row; leave the steps out.
@@ -345,7 +359,7 @@ fn each_open_row_has_its_stage() {
         .reads(github())
         .serve(Ask::default())
         .expect("the store reads");
-    let found = ["Oven", "Door", "Sign"].map(|row| stage(&stages, row));
+    let found = ["Oven", "Door", "Sign"].map(|row| stages.stage_of(row));
     let expected = [Stage::InReview, Stage::NotStarted, Stage::Waiting].map(Some);
     assert_eq!(found, expected, "{stages:#?}");
     assert_eq!(stages.failed, None);
@@ -676,11 +690,11 @@ fn a_merge_of_the_program_waits_for_its_version() {
         epic.merges(&program);
         epic.does("Print it");
         let mut github = github();
-        let of = merge(&mut github, &program, holds);
+        let of = github.merges(&program, holds);
         let reads = epic.reads(github);
         for _ in 0..2 {
             let stages = reads.serve(Ask::default()).expect("the store reads");
-            assert_eq!(stage(&stages, "Oven"), Some(expected), "{stages:#?}");
+            assert_eq!(stages.stage_of("Oven"), Some(expected), "{stages:#?}");
         }
         reads.learn().expect("the merges");
         assert_eq!(reads.github.count(&of), 1);
@@ -708,7 +722,7 @@ fn a_start_asks_github_nothing_for_each_merge() {
         let program = format!("https://github.com/{PROGRAM_REPOSITORY}/pull/{n}");
         epic.links(&program);
         epic.merges(&program);
-        merge(&mut github, &program, true);
+        github.merges(&program, true);
     }
     let reads = StageReads {
         program: Some(Arc::new(Newest)),
@@ -735,7 +749,7 @@ fn an_ask_reads_the_steps_of_a_task_and_not_its_log() {
     let (again, cost) = Cost::of(&github(), || {
         reads.serve(Ask::default()).expect("the store reads")
     });
-    assert_eq!(stage(&again, "Oven"), stage(&first, "Oven"));
+    assert_eq!(again.stage_of("Oven"), first.stage_of("Oven"));
     assert_eq!(cost.used.files, 1, "its steps.jsonl");
 }
 
@@ -750,7 +764,7 @@ fn a_merge_of_another_repository_is_not_called_live() {
         .reads(github())
         .serve(Ask::default())
         .expect("the store reads");
-    assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
+    assert_eq!(stages.stage_of("Oven"), Some(Stage::Merged), "{stages:#?}");
 }
 
 /// What merged so far serves, and a step before the last one is open: its member builds on. Breaks: pass over the steps;
@@ -784,7 +798,7 @@ fn a_failed_read_waits_whatever_changes() {
     epic.links(&program);
     epic.merges(&program);
     let mut github = github();
-    let of = merge(&mut github, &program, true);
+    let of = github.merges(&program, true);
     github.holds.clear();
     let hands = Hands::at(AT.parse().expect("a moment"));
     let reads = StageReads {
@@ -812,7 +826,7 @@ fn what_was_learned_before_a_failure_is_told() {
     for program in [&first, &second] {
         epic.links(program);
         epic.merges(program);
-        merge(&mut github, program, true);
+        github.merges(program, true);
     }
     // GitHub tells nothing of this commit.
     github.settled.get_mut(&second).expect("the merge").commit = Some(commit_id(HEAD));
@@ -837,7 +851,7 @@ fn what_was_learned_before_a_failure_is_told() {
 fn a_row_nobody_told_of_is_left_out() {
     let early = Epic::open().unread(github()).serve(Ask::default());
     let early = early.expect("the store reads");
-    assert_eq!((stage(&early, "Oven"), early.at), (None, None));
+    assert_eq!((early.stage_of("Oven"), early.at), (None, None));
     assert_eq!(early.before, [].into());
     assert_eq!(early.failed.as_deref(), Some("GitHub is still being read"));
 
@@ -845,8 +859,8 @@ fn a_row_nobody_told_of_is_left_out() {
         .reads(FakeGitHub::default())
         .serve(Ask::default());
     let stages = stages.expect("the store reads");
-    assert_eq!(stage(&stages, "Oven"), None);
-    assert_eq!(stage(&stages, "Door"), Some(Stage::NotStarted));
+    assert_eq!(stages.stage_of("Oven"), None);
+    assert_eq!(stages.stage_of("Door"), Some(Stage::NotStarted));
     let why = stages.failed.expect("why Oven is left out");
     assert_eq!(why, format!("GitHub tells nothing of the checks of {URL}"));
 }
@@ -949,7 +963,7 @@ fn an_ask_reads_nothing_of_github() {
     epic.links(&program);
     epic.merges(&program);
     let mut github = github();
-    merge(&mut github, &program, true);
+    github.merges(&program, true);
     let reads = epic.unread(github);
     let changes = verdict_of("team-lead", Decision::Changes);
     epic.folder

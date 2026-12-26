@@ -75,21 +75,33 @@ fn held(
     files: &[Changed<'_>],
     said: &[(&str, &str)],
 ) -> Option<(String, HeldBy)> {
-    held_in(&table(), repo, files, said)
+    table().held_in(repo, files, said)
 }
 
-/// [`held`], by `table`.
-fn held_in(
-    table: &MergeTable,
-    repo: &str,
-    files: &[Changed<'_>],
-    said: &[(&str, &str)],
-) -> Option<(String, HeldBy)> {
-    let repo = repo.parse().expect("a repo");
-    match table.ruling(&repo, files, |role, check| said.contains(&(role, check))) {
-        Ruling::Company => None,
-        Ruling::Owner(Critical::Path { path, why, .. }) => Some((path, why)),
-        Ruling::Owner(why) => panic!("no path: {why}"),
+/// What holds a change for the owner.
+trait HeldIn {
+    /// [`held`], by this table.
+    fn held_in(
+        &self,
+        repo: &str,
+        files: &[Changed<'_>],
+        said: &[(&str, &str)],
+    ) -> Option<(String, HeldBy)>;
+}
+
+impl HeldIn for MergeTable {
+    fn held_in(
+        &self,
+        repo: &str,
+        files: &[Changed<'_>],
+        said: &[(&str, &str)],
+    ) -> Option<(String, HeldBy)> {
+        let repo = repo.parse().expect("a repo");
+        match self.ruling(&repo, files, |role, check| said.contains(&(role, check))) {
+            Ruling::Company => None,
+            Ruling::Owner(Critical::Path { path, why, .. }) => Some((path, why)),
+            Ruling::Owner(why) => panic!("no path: {why}"),
+        }
     }
 }
 
@@ -241,10 +253,10 @@ fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
     let (audited, fits) = (("security-auditor", "not-critical"), ("architect", "fits"));
     let both = [audited, fits];
     let live = "docs/live/shop.md";
-    let why = held_in(&table, INFRA, &[edited(live, &["one"])], &both);
+    let why = table.held_in(INFRA, &[edited(live, &["one"])], &both);
     assert_eq!(why, Some((live.to_owned(), HeldBy::Never)));
     let page = "docs/page.md";
-    let why = held_in(&table, ENGINE, &[edited(page, &["to 0x1"])], &both);
+    let why = table.held_in(ENGINE, &[edited(page, &["to 0x1"])], &both);
     assert_eq!(why, Some((page.to_owned(), HeldBy::Marked)));
     let plain = [edited(page, &["one"])];
     for (said, (role, check)) in [(audited, fits), (fits, audited)] {
@@ -253,11 +265,11 @@ fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
             check: check.into(),
         };
         assert_eq!(
-            held_in(&table, ENGINE, &plain, &[said]),
+            table.held_in(ENGINE, &plain, &[said]),
             Some((page.to_owned(), asked))
         );
     }
-    assert_eq!(held_in(&table, ENGINE, &plain, &both), None);
+    assert_eq!(table.held_in(ENGINE, &plain, &both), None);
 }
 
 /// Break: pass over a key no rule has, and a misspelt `never` leaves its paths to the company.
@@ -285,11 +297,11 @@ fn what_ci_runs_and_who_reviews_is_the_owners_where_no_row_names_it() {
     let table: MergeTable = toml::from_str(&every).expect("a merge table");
     for repo in [INFRA, "acme/new"] {
         for path in [".github/workflows/ci.yml", "CODEOWNERS", "docs/CODEOWNERS"] {
-            let why = held_in(&table, repo, &[edited(path, &["one"])], &[]);
+            let why = table.held_in(repo, &[edited(path, &["one"])], &[]);
             assert_eq!(why, Some((path.to_owned(), HeldBy::Guard)), "{repo}");
         }
         assert_eq!(
-            held_in(&table, repo, &[edited("docs/CODEOWNERS.md", &["one"])], &[]),
+            table.held_in(repo, &[edited("docs/CODEOWNERS.md", &["one"])], &[]),
             None
         );
     }

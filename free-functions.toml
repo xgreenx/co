@@ -53,26 +53,6 @@
     "drafted",
     "asked",
 ]
-"crates/co-command/src/names.rs" = ["taken"]
-"crates/co-command/tests/command/gh_login.rs" = ["token"]
-"crates/co-command/tests/command/laid.rs" = ["text"]
-"crates/co-command/tests/command/reads.rs" = ["owners"]
-"crates/co-core/tests/suite/acts.rs" = ["all"]
-"crates/co-core/tests/suite/config.rs" = [
-    "company_merges",
-    "passed",
-]
-"crates/co-core/tests/suite/ruling.rs" = ["held_in"]
-"crates/co-fixtures/src/staff.rs" = ["line"]
-"crates/co-github/tests/github/connection.rs" = [
-    "over",
-    "main_of",
-    "held",
-]
-"crates/co-github/tests/github/counts.rs" = ["taken"]
-"crates/co-github/tests/github/touched.rs" = ["touched"]
-"crates/co-ledger/src/needs/store.rs" = ["field"]
-"crates/co-ledger/tests/ledger/needs.rs" = ["owning_task"]
 "crates/co-messages/src/messages.rs" = [
     "held_but",
     "let_go",
@@ -111,39 +91,6 @@
 ]
 "crates/co-page/tests/page/waits.rs" = ["anew"]
 "crates/co-page/tests/page/wishes.rs" = ["rows"]
-"crates/co-reader/src/session.rs" = ["bare"]
-"crates/co-reader/tests/reader/day.rs" = ["read"]
-"crates/co-review/src/company.rs" = ["not_one"]
-"crates/co-review/src/overlooked.rs" = [
-    "line",
-    "missed",
-]
-"crates/co-review/src/plan_row.rs" = ["over"]
-"crates/co-review/tests/review/allowance.rs" = ["told"]
-"crates/co-review/tests/review/features.rs" = [
-    "said",
-    "rewrite_again",
-]
-"crates/co-review/tests/review/finish.rs" = [
-    "others",
-    "ended",
-    "gripes",
-    "griped",
-]
-"crates/co-review/tests/review/order.rs" = [
-    "keys",
-    "menu_row",
-]
-"crates/co-review/tests/review/press.rs" = ["fact"]
-"crates/co-review/tests/review/state.rs" = [
-    "remembered",
-    "settled",
-]
-"crates/co-run/src/away/door.rs" = ["relay"]
-"crates/co-run/tests/run/there.rs" = [
-    "hears",
-    "sent",
-]
 "crates/co-session/tests/session/stood.rs" = [
     "grow",
     "texts",
@@ -170,29 +117,6 @@
     "log_path",
 ]
 "crates/co-store/tests/store/roster.rs" = ["hours_held"]
-"crates/co-watch/src/hook/linked.rs" = ["since"]
-"crates/co-watch/src/stages.rs" = [
-    "requests",
-    "moved",
-]
-"crates/co-watch/tests/watch/checks.rs" = ["disk_looks"]
-"crates/co-watch/tests/watch/crowded.rs" = ["in_line"]
-"crates/co-watch/tests/watch/mergelooks.rs" = ["ask"]
-"crates/co-watch/tests/watch/moves.rs" = ["end"]
-"crates/co-watch/tests/watch/notices.rs" = [
-    "twelve_linked",
-    "staffs",
-    "decided",
-    "is_draft",
-    "complete",
-    "after",
-    "activity",
-]
-"crates/co-watch/tests/watch/stages.rs" = [
-    "merge",
-    "stage",
-]
-"crates/co-watch/tests/watch/tried.rs" = ["told"]
 "crates/co-web/examples/samples/merges.rs" = ["route"]
 "crates/co-web/tests/web/entry.rs" = ["of_an_open_page"]
 "crates/co-web/tests/web/web_page.rs" = ["answer"]

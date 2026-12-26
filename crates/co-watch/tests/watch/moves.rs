@@ -148,9 +148,16 @@ fn process() -> Child {
     Command::new("sleep").arg("600").spawn().expect("a process")
 }
 
-fn end(mut process: Child) {
-    process.kill().expect("an end");
-    process.wait().expect("an exit");
+/// The end of a process of the tests.
+trait Ends {
+    fn end(self);
+}
+
+impl Ends for Child {
+    fn end(mut self) {
+        self.kill().expect("an end");
+        self.wait().expect("an exit");
+    }
 }
 
 #[test]
@@ -217,7 +224,7 @@ fn a_session_moves_the_staff_as_it_starts_turns_and_is_killed() {
     company.moved(Part::Staff, before);
 
     let before = company.room.moves(Part::Staff);
-    end(session);
+    session.end();
     company.moved(Part::Staff, before);
     drop(moves);
 }
@@ -238,7 +245,7 @@ fn a_session_whose_record_is_seen_before_it_is_written_moves_the_staff() {
     company.moved(Part::Store, 0);
     company.record(&session, "idle", 1);
     company.moved(Part::Staff, 0);
-    end(session);
+    session.end();
     drop(moves);
 }
 
@@ -259,7 +266,7 @@ fn a_record_emptied_to_be_written_anew_moves_nothing() {
     company.moved(Part::Store, 0);
     drop(moves);
     assert_eq!(company.room.moves(Part::Staff), 0);
-    end(session);
+    session.end();
 }
 
 /// The store's write after the record's is what says that the follower heard both.
@@ -274,7 +281,7 @@ fn a_record_written_again_in_the_same_state_moves_nothing() {
     company.moved(Part::Store, 0);
     drop(moves);
     assert_eq!(company.room.moves(Part::Staff), 0);
-    end(session);
+    session.end();
 }
 
 #[test]

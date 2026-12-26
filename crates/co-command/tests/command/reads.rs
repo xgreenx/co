@@ -346,8 +346,10 @@ fn noon() -> Timestamp {
     "2026-01-31T12:00:00Z".parse().expect("a time")
 }
 
-fn owners(gh: &Gh, clock: impl Clock) -> OwnersGh<Gh, impl Clock> {
-    OwnersGh::of(gh.clone(), clock, "/bin/gh".into(), "/home/ada".into())
+impl Gh {
+    fn owners(&self, clock: impl Clock) -> OwnersGh<Gh, impl Clock> {
+        OwnersGh::of(self.clone(), clock, "/bin/gh".into(), "/home/ada".into())
+    }
 }
 
 /// The App is on ada's account alone.
@@ -358,8 +360,9 @@ fn on_ada(account: &str) -> bool {
 #[test]
 fn a_member_gets_what_gh_prints_and_its_exit_code() {
     let gh = Gh::of("private", b"open\n");
-    let shown =
-        owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
+    let shown = gh
+        .owners(Hands::at(noon()))
+        .read(&read("pr view 9").expect("a read"), on_ada);
     let shown = shown.expect("an answer");
     let printed = Shown {
         out: "open\n".to_owned(),
@@ -380,15 +383,16 @@ fn a_member_gets_what_gh_prints_and_its_exit_code() {
 fn outside_the_app_s_accounts_a_public_repository_alone_is_read() {
     let (closed, open) = (Gh::of("private", b""), Gh::of("public", b""));
     let elsewhere = read("pr view 9 -R o/r").expect("a read");
-    let refused = owners(&closed, Hands::at(noon())).read(&elsewhere, on_ada);
+    let refused = closed.owners(Hands::at(noon())).read(&elsewhere, on_ada);
     assert!(matches!(refused, Err(ReadError::Private(_))), "{refused:?}");
     assert_eq!(closed.started().len(), 1, "the read itself did not run");
-    let account = owners(&closed, Hands::at(noon()))
+    let account = closed
+        .owners(Hands::at(noon()))
         .read(&read("repo list o").expect("a read"), on_ada);
     assert!(matches!(account, Err(ReadError::Outside(_))), "{account:?}");
 
     let clock = Hands::at(noon());
-    let reads = owners(&open, clock.clone());
+    let reads = open.owners(clock.clone());
     for calls in [2, 3] {
         reads.read(&elsewhere, on_ada).expect("an answer");
         assert_eq!(open.started().len(), calls);
@@ -569,7 +573,7 @@ fn reads_leave_the_daemon_places_for_all_else() {
 #[test]
 fn gh_s_environment_is_the_same_for_all() {
     let gh = Gh::of("private", b"");
-    let reads = owners(&gh, Hands::at(noon()));
+    let reads = gh.owners(Hands::at(noon()));
     reads
         .read(&read("pr view 9").expect("a read"), on_ada)
         .expect("an answer");
@@ -580,8 +584,9 @@ fn gh_s_environment_is_the_same_for_all() {
 #[test]
 fn what_is_no_text_is_not_given() {
     let gh = Gh::of("private", &[0xff, 0xfe]);
-    let given =
-        owners(&gh, Hands::at(noon())).read(&read("pr view 9").expect("a read"), on_ada);
+    let given = gh
+        .owners(Hands::at(noon()))
+        .read(&read("pr view 9").expect("a read"), on_ada);
     assert!(matches!(given, Err(ReadError::NoText)), "{given:?}");
 }
 

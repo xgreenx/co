@@ -63,12 +63,19 @@ const DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
 const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
 
-/// The environment a session runs with: [`KEPT`] of `caller`, and the five-minute cache, whose writes cost 1.25 times the
-/// input and not twice: a reading's turns follow one another at once.
-pub(crate) fn bare(caller: &Env) -> Env {
-    let mut env = Headless::env(caller, &KEPT);
-    env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
-    env
+/// The surroundings of a claude without a window.
+pub(crate) trait Bare {
+    /// The environment a session runs with: [`KEPT`] of these, and the five-minute cache, whose writes cost 1.25 times the
+    /// input and not twice: a reading's turns follow one another at once.
+    fn bare(&self) -> Env;
+}
+
+impl Bare for Env {
+    fn bare(&self) -> Env {
+        let mut env = Headless::env(self, &KEPT);
+        env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
+        env
+    }
 }
 
 /// What a session that answers in a schema is held to.
@@ -147,7 +154,7 @@ impl ApiKey {
     /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
     /// sign-in, so that a refused key ends the session. It writes nowhere else.
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
-        let mut env = bare(caller);
+        let mut env = caller.bare();
         env.0.remove(&OsString::from("USER"));
         for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
@@ -517,7 +524,7 @@ impl Reader<'_> {
     }
 
     fn session(&self) -> Env {
-        bare(&self.env).signed_in()
+        self.env.bare().signed_in()
     }
 }
 
