@@ -128,7 +128,8 @@ fn a_design_goes_to_no_repository_that_strangers_see() {
 }
 
 /// Breaks: put another file into the commit or lose one; open the request as no draft; push a second commit where the call
-/// before died after the first; take a closed request for the design's; or open a second one beside an open one.
+/// before died after the first; take a closed request for the design's, or its dropped text for the goal; or open a second
+/// one beside an open one.
 #[test]
 fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     let root = tempfile::tempdir().expect("a folder");
@@ -171,6 +172,16 @@ fn a_design_is_one_commit_on_main_and_one_draft_whatever_call_died_before() {
     let anew = Opening::default();
     assert_eq!(opens(&origin, &github, &anew), Ok(pull(LINK)));
     assert_eq!(anew.opened.lock().whole().len(), 1, "a new one");
+
+    origin.run(&["checkout", "--quiet", BRANCH]);
+    let file = origin.join("designs/T-0001-Menu/design.md");
+    fs::write(&file, "# The goal\n\nIts dropped design.\n").expect("a file");
+    origin.commit_all("a design");
+    origin.run(&["checkout", "--quiet", "main"]);
+    let old = Opening::default();
+    let why = opens(&origin, &github, &old).expect_err("it holds a design");
+    assert!(why.to_string().contains("delete the branch"), "{why}");
+    assert!(old.opened.lock().whole().is_empty(), "the old text");
 
     github
         .prs

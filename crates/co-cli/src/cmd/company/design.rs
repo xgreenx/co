@@ -114,7 +114,8 @@ pub struct Opener<'a> {
 
 impl Opener<'_> {
     /// The open request of the design, which a call that stopped halfway may have left; else a new one. Refused, before
-    /// anything is pushed, where strangers see the repository.
+    /// anything is pushed, where strangers see the repository, and where the branch holds more than the goal while no
+    /// request of it is open.
     pub fn opened(&self) -> Result<PullRequestRef, Refusal> {
         let (design, repo) = (self.design, &self.design.repository);
         let visibility = self.requests.visibility(repo)?;
@@ -146,6 +147,12 @@ impl Opener<'_> {
                 &format!("+refs/heads/{branch}:refs/heads/{branch}"),
                 &format!("+refs/heads/main:{BASE}"),
             ])?;
+            if !self.is_goal_alone(&here, &branch)? {
+                return Err(Refusal::new(format!(
+                    "the branch {branch} of {repo} holds another design than this goal alone, and GitHub shows no open request \
+                     of it: open that request again, or delete the branch and ask once more"
+                )));
+            }
         } else {
             here.git(&[
                 "fetch",
@@ -169,6 +176,20 @@ impl Opener<'_> {
             ),
             alone: "a design takes no place among the changes.",
         })
+    }
+
+    /// Whether the last commit of `branch` adds the goal and nothing else, as [`Opener::push`] makes it.
+    fn is_goal_alone(&self, here: &GitIn<'_>, branch: &str) -> Result<bool, Refusal> {
+        let blob = here.fed(&["hash-object", "--stdin"], &self.design.goal)?;
+        let added =
+            here.git(&["diff-tree", "-r", "--no-commit-id", "--no-renames", branch])?;
+        let none = "0".repeat(blob.trim().len());
+        let goal = format!(
+            ":000000 100644 {none} {} A\t{}",
+            blob.trim(),
+            self.design.file()
+        );
+        Ok(added.trim() == goal)
     }
 
     /// Makes the commit with the goal on main and pushes it as `branch`.
