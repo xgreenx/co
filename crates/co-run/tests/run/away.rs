@@ -603,6 +603,22 @@ fn a_hidden_repository_never_goes_and_a_lost_network_passes() -> Outcome {
     Ok(())
 }
 
+/// Break: take a project without a `main` for none, though its default branch has another name.
+#[test]
+fn a_project_whose_default_branch_has_another_name_goes() -> Outcome {
+    let bench = Bench::open()?;
+    let github = bench.shown();
+    Bench::git_in(&github, &["branch", "-m", "main", "trunk"])?;
+    let what = bench.run(&TEST)?;
+    let job = bench.job(&what)?;
+    assert_eq!(Some(&job.commit), what.commit.as_ref());
+    assert_eq!(job.shown, what.commit);
+
+    Bench::git_in(&github, &["symbolic-ref", "HEAD", "refs/heads/none"])?;
+    bench.stays("no main or default branch", &what)?;
+    Ok(())
+}
+
 /// Break: leave the scheme open, or let git read the clone's word for GitHub's address.
 #[test]
 fn github_is_asked_by_its_address_s_scheme_alone() -> Outcome {
