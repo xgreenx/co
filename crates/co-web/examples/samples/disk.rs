@@ -25,7 +25,6 @@ use co_fixtures::{
     github::Repo as _,
 };
 use co_page::disk::{
-    AskDisk,
     DiskLooker,
     DiskLooks,
     DiskStands,
@@ -144,13 +143,8 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         screens: company.screens(),
         docker: None,
     });
-    looks.serve(AskDisk { again: true })?;
-    let looked = |_: &_| {
-        looks
-            .serve(AskDisk::default())
-            .ok()
-            .filter(|stands| !stands.facts.looking)
-    };
+    looks.measure()?;
+    let looked = |_: &_| looks.serve(()).ok().filter(|stands| !stands.facts.looking);
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut stands = room.wait(deadline, looked).ok_or("the look did not end")?;
     drop(build);

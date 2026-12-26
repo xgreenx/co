@@ -57,7 +57,6 @@ use co_messages::{
 };
 use co_page::{
     disk::{
-        AskDisk,
         DiskLooker,
         DiskLooks,
         DiskStands,
@@ -230,13 +229,14 @@ impl Page {
         }
     }
 
-    fn ask(&self, again: bool) -> DiskStands {
-        self.looks.serve(AskDisk { again }).expect("an answer")
+    fn ask(&self) -> DiskStands {
+        self.looks.serve(()).expect("an answer")
     }
 
     /// The answer once a look that begins now is ready.
     fn looked(&self) -> DiskStands {
-        assert!(self.ask(true).facts.looking);
+        self.looks.measure().expect("a look");
+        assert!(self.ask().facts.looking);
         self.go.send(()).expect("a machine");
         self.settled()
     }
@@ -248,7 +248,7 @@ impl Page {
             |stands: &DiskStands| !stands.facts.looking && stands.facts.freeing.is_none();
         let ready = self
             .room
-            .wait(deadline, |_| Some(self.ask(false)).filter(settled));
+            .wait(deadline, |_| Some(self.ask()).filter(settled));
         ready.expect("the end")
     }
 
@@ -275,7 +275,7 @@ impl Page {
     fn refuses(&self, marks: &[Mark], why: &str) {
         let refused = self.looks.free(marks).expect_err("a refusal");
         assert!(refused.to_string().contains(why), "{refused}");
-        assert!(self.has_package() && self.ask(false).facts.freeing.is_none());
+        assert!(self.has_package() && self.ask().facts.freeing.is_none());
     }
 }
 
@@ -283,7 +283,7 @@ impl Page {
 #[test]
 fn the_last_look_is_answered_until_the_next_is_ready() {
     let page = Page::open(CACHE, CACHE, 0);
-    let first = page.ask(false);
+    let first = page.ask();
     assert_eq!((first.facts.looked_at, first.facts.looking), (None, false));
     assert!(first.facts.free > 0 && first.kinds.is_empty());
 
@@ -298,7 +298,8 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
     assert!(caches.bytes >= 5000);
 
     // The next look waits for its go meanwhile.
-    let meanwhile = page.ask(true);
+    page.looks.measure().expect("a look");
+    let meanwhile = page.ask();
     assert!(meanwhile.facts.looking);
     assert_eq!(meanwhile.kinds, looked.kinds);
     page.go.send(()).expect("a machine");
@@ -311,7 +312,7 @@ fn a_press_measures_once_and_tells_each_page() {
     let moves = page.room.moves(Part::Disk);
     page.looks.measure().expect("a look");
     let begun = page.room.moves(Part::Disk);
-    assert!(begun > moves && page.ask(false).facts.looking);
+    assert!(begun > moves && page.ask().facts.looking);
     page.looks.measure().expect("the same look");
     assert_eq!(page.room.moves(Part::Disk), begun);
 
@@ -323,7 +324,7 @@ fn a_press_measures_once_and_tells_each_page() {
 #[test]
 fn the_machine_stands_beside_the_disk_with_who_holds_it() {
     let page = Page::open(CACHE, CACHE, 0);
-    let docker = page.ask(false).facts.docker.expect("a machine");
+    let docker = page.ask().facts.docker.expect("a machine");
     let size = (docker.cores, docker.memory_gib, docker.minutes);
     assert_eq!((docker.power, size), (Power::On, (4, 8, 30)));
     let because: Vec<Option<&str>> = docker
