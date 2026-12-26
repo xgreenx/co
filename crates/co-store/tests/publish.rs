@@ -36,6 +36,7 @@ use co_core::{
     Command as Run,
     CommandRunner,
     Config,
+    Created,
     Done,
     Routing,
     RunError,
@@ -319,8 +320,12 @@ fn a_task_s_status_is_left_once_before_the_push() {
     };
     let created = store.write(|write| {
         write.create(
-            "One",
-            &["acme/r".to_owned()],
+            Created {
+                title: "One".into(),
+                repos: vec!["acme/r".to_owned()],
+                differs: None,
+            },
+            "",
             writer.again(),
             &Build::compiled(),
         )
@@ -403,8 +408,12 @@ fn a_store_that_cannot_push_gets_its_statuses_and_starts_no_publisher_by_it() {
         .publishing(Spawn::new("/usr/bin/true".into(), started.clone()));
     let created = store.write(|write| {
         write.create(
-            "One",
-            &["acme/r".to_owned()],
+            Created {
+                title: "One".into(),
+                repos: vec!["acme/r".to_owned()],
+                differs: None,
+            },
+            "",
             writer.again(),
             &Build::compiled(),
         )

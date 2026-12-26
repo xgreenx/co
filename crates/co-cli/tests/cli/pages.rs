@@ -52,6 +52,7 @@ use co_store::task::TaskFile;
 use co_sys::Used;
 use co_watch::{
     placeline::PlaceLine,
+    rowruns::RowRuns,
     stages::{
         LastTold,
         StageReads,
@@ -96,6 +97,7 @@ impl KeptAnswers for TaskFolder {
                 )
                 .expect("a line"),
             ),
+            runs: Arc::new(RowRuns::of(None)),
             last: LastTold::open(mail.join(LastTold::FILE)),
             clock: Arc::new(SystemClock),
         };
@@ -170,7 +172,8 @@ fn the_order_of_a_task_that_stays_with_its_members_tells_not_what_its_rows_share
         fs::write(folder.root().join(task).join("plan.md"), plan).expect("a plan");
         let which = Which::RowsOf(task.parse().expect("a task"));
         let order = orders.serve(which).expect("the order").text;
-        assert!(order.contains(&format!("{task}/Menu")), "{order}");
+        assert_eq!(order.contains(&format!("{task}/Menu")), told, "{order}");
+        assert_eq!(order.contains("T-0008 row 2  "), !told, "{order}");
         assert_eq!(order.contains("the prices"), told, "{order}");
     }
 }
@@ -193,6 +196,72 @@ fn a_page_stands_while_its_log_is_written() {
     assert!(page.expect("a page").starts_with(&task));
     // One of the page, and one of how far its rows are.
     assert_eq!(Used::so_far().looks - before, 2);
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members, and the route names no caller.
+/// Breaks, each in turn: leave its title in the order of the tasks; or its rows' names, or what they do, in either order
+/// of rows; say of the rows of another task no more than of its own; or quote the line of its log that does not load.
+#[test]
+fn an_order_there_has_no_word_of_a_task_that_stays_with_its_members() {
+    let folder = TaskFolder::open();
+    let open = folder.staffed().id;
+    folder.create_up_to("T-0008", "Sealed", &session("local_manager"));
+    let plan = |row: &str| {
+        format!(
+            "| task | owner | points | state |\n|---|---|---|---|\n| {row} | free (developer) | 2 | open |\n"
+        )
+    };
+    for (task, row) in [
+        (
+            "T-0008",
+            "Vault: its door | free (developer) | 1 | open |\n| Key: its lock",
+        ),
+        (open.as_str(), "Oven: it bakes"),
+    ] {
+        fs::write(folder.root().join(task).join("plan.md"), plan(row)).expect("a plan");
+    }
+    let mail = tempfile::tempdir().expect("a folder");
+    let orders = TellsOrders(folder.kept(mail.path()));
+    let order = |which: Which| orders.serve(which).expect("an order");
+
+    let tasks = order(Which::Tasks).text;
+    assert!(
+        tasks.contains("T-0008  stays with its members\n"),
+        "{tasks}"
+    );
+    let own = order(Which::RowsOf("T-0008".parse().expect("a task")));
+    let all = order(Which::AllRows);
+    for rows in [&own, &all] {
+        for line in [
+            "T-0008 row 1  [not started]\n",
+            "T-0008 row 2  [not started]\n",
+        ] {
+            assert!(rows.text.contains(line), "{rows:?}");
+        }
+        assert_eq!(
+            rows.untold.as_deref(),
+            Some("how far some rows are is not known")
+        );
+    }
+    for word in ["Vault", "door", "Key", "lock", "free (developer) | 1"] {
+        assert!(
+            !format!("{tasks}{}{}", own.text, all.text).contains(word),
+            "{word}"
+        );
+    }
+    assert!(all.text.contains(&format!("{open}/Oven  ")), "{all:?}");
+    assert!(
+        all.text.contains("2 points, free (developer): It bakes"),
+        "{all:?}"
+    );
+
+    let log = folder.root().join("T-0008").join(TaskFile::Log.to_string());
+    let mut log = OpenOptions::new().append(true).open(log).expect("the log");
+    writeln!(log, r#"{{"at":"the door"}}"#).expect("a line");
+    let refused = orders
+        .serve(Which::RowsOf("T-0008".parse().expect("a task")))
+        .expect_err("no order");
+    assert_eq!(refused.to_string(), "co order: T-0008 does not load");
 }
 
 /// Break: leave out the looks that closed a row, or name one that found it broken among them.

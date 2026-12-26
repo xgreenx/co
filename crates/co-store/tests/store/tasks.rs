@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     Config,
+    Created,
     Decision,
     Event,
     Message,
@@ -147,7 +148,16 @@ fn past_the_last_number_no_task_is_opened() {
         carry: &mut NoCarry,
     };
     let refused = folder.store().write(|write| {
-        write.create("Two", &[REPO.into()], writer.again(), &Build::compiled())
+        write.create(
+            Created {
+                title: "Two".into(),
+                repos: vec![REPO.into()],
+                differs: None,
+            },
+            "",
+            writer.again(),
+            &Build::compiled(),
+        )
     });
     assert!(
         matches!(refused, Err(LoadError::Store(StoreError::NoNumber { .. }))),
@@ -173,7 +183,16 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     let opened = folder
         .store()
         .write(|write| {
-            write.create("Two", &[REPO.into()], writer.again(), &Build::compiled())
+            write.create(
+                Created {
+                    title: "Two".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
@@ -218,8 +237,12 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
         .store()
         .write(|write| {
             write.create(
-                "A $title",
-                &repos,
+                Created {
+                    title: "A $title".into(),
+                    repos: repos.to_vec(),
+                    differs: None,
+                },
+                "",
                 writer.again(),
                 &Build::at(build.clone()),
             )
@@ -231,6 +254,39 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
         format!(
             "T-0001 A $title: {REPO}, ada/other, $5 T-0001x $nothing ${{ open $ $id2 ${{}} $_id"
         )
+    );
+}
+
+/// An intake template with no place for the goal opens no task, which would lose its goal. Break: drop the check.
+#[test]
+fn an_intake_with_no_place_for_the_goal_opens_no_task() {
+    let folder = TaskFolder::open();
+    let build = folder.suite().root().join("build");
+    fs::create_dir_all(build.join("templates/task")).expect("the templates' folder");
+    fs::write(build.join("templates/task/intake.md"), "# $id: $title\n")
+        .expect("a template");
+    let mut writer = Writer {
+        session: &session("local_m"),
+        routing: folder.routing(),
+        carry: &mut NoCarry,
+    };
+    let created = folder.store().write(|write| {
+        write.create(
+            Created {
+                title: "Postcards".into(),
+                repos: vec![REPO.to_owned()],
+                differs: None,
+            },
+            "Postcards for the shop.",
+            writer.again(),
+            &Build::at(build.clone()),
+        )
+    });
+    let error = created.expect_err("no task");
+    assert!(matches!(error, LoadError::Goalless { .. }), "{error:?}");
+    assert!(
+        folder.store().load("T-0001").is_err(),
+        "no task was written"
     );
 }
 
@@ -630,7 +686,16 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
     };
     let task = store
         .write(|write| {
-            write.create("One", &[REPO.into()], writer.again(), &Build::compiled())
+            write.create(
+                Created {
+                    title: "One".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .expect("a new task");
     let mut writer = Writer {
@@ -804,7 +869,16 @@ fn a_task_lands_in_one_commit_on_the_branch() {
     };
     let task = store
         .write(|write| {
-            write.create("One", &[REPO.into()], writer.again(), &Build::compiled())
+            write.create(
+                Created {
+                    title: "One".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer.again(),
+                &Build::compiled(),
+            )
         })
         .expect("a new task");
     let writer = Writer {
@@ -988,7 +1062,16 @@ fn two_tasks_one_write_creates_take_the_next_ids_in_turn() {
             };
             created.push(
                 write
-                    .create(title, &[REPO.into()], writer, folder.build())?
+                    .create(
+                        Created {
+                            title: title.to_owned(),
+                            repos: vec![REPO.into()],
+                            differs: None,
+                        },
+                        "",
+                        writer,
+                        folder.build(),
+                    )?
                     .id,
             );
         }

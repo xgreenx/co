@@ -231,7 +231,17 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     let pin = company.at("").head();
     let opened = company.co(
         "chef",
-        &["task", "new", "A new dish", "--repo", REPO, "--pin", &pin],
+        &[
+            "task",
+            "new",
+            "A new dish",
+            "--repo",
+            REPO,
+            "--goal",
+            "Soup on the menu.",
+            "--pin",
+            &pin,
+        ],
         &checkout,
     );
     let task = opened

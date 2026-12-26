@@ -2,6 +2,10 @@
 //! or in the command itself where no daemon answers.
 
 use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     fmt,
     sync::Arc,
     time::Duration,
@@ -119,6 +123,8 @@ pub struct Pages<'a> {
     pub company: Company<'a, ReadStore>,
     /// Tells how far the open rows are.
     pub stages: Box<dyn Fn(Ask) -> Result<Stages, Refusal> + 'a>,
+    /// The tasks whose words an order leaves out.
+    pub sealed: BTreeSet<TaskId>,
 }
 
 impl Pages<'_> {
@@ -230,42 +236,55 @@ impl Pages<'_> {
         Ok(format!("{page}{closed}{looks}{split}{}", decided.page()))
     }
 
-    /// Whether the texts of `task` stay with its members.
-    fn stays_with_members(&self, task: &TaskId) -> Result<bool, Refusal> {
-        let closed = self.company.build.closed_tasks();
-        let closed = closed.map_err(|e| Refusal::new(format!("co order: {e}")))?;
-        Ok(closed.named(task.as_str()).is_some())
-    }
-
-    /// The order `which`, each row with how far it is and, but for a task whose texts stay with its members, what it shares.
+    /// The order `which`, each row with how far it is and what it shares. Of a sealed task it has the number and the stage
+    /// of each row alone, and no title.
     pub fn order(&self, which: &Which) -> Result<Ordered, Refusal> {
         let (order, task) = match which {
             Which::Tasks => {
+                let mut order = self.company.board_order()?;
+                for (key, _, title) in &mut order.lines {
+                    if self.sealed.iter().any(|task| task.as_str() == key) {
+                        *title = "stays with its members".to_owned();
+                    }
+                }
                 return Ok(Ordered {
-                    text: self.company.board_order()?.to_string(),
+                    text: order.to_string(),
                     untold: None,
                 });
+            }
+            // The error of a log that does not load quotes its line.
+            Which::RowsOf(task)
+                if self.sealed.contains(task)
+                    && self.company.store.load(task.as_str()).is_err() =>
+            {
+                return Err(Refusal::new(format!("co order: {task} does not load")));
             }
             Which::RowsOf(task) => (self.company.row_order(task)?, Some(task.clone())),
             Which::AllRows => (self.company.whole_order()?, None),
         };
         let short = task.is_none();
+        let rows = order.lines.iter();
+        let mut rows = rows.filter_map(|(key, ..)| key.parse::<Subtask>().ok());
+        let any_sealed = rows.any(|row| self.sealed.contains(&row.task));
         let bonds = match &task {
-            // An order asks nobody who they are, and what a row shares is a text of its task.
-            Some(task) if !self.stays_with_members(task)? => {
-                self.company.bonds_of(task)?
-            }
+            // What a row shares is a text of its task.
+            Some(task) if !self.sealed.contains(task) => self.company.bonds_of(task)?,
             _ => Bonds::default(),
         };
         let now = Timestamp::now();
         let stages = (self.stages)(Ask { task });
         // Each line of the answer is a row, so a program reads it: what is not known stands beside it.
         let untold = match &stages {
+            // The reason may quote a step of a sealed task, or name a request of one.
+            Err(_) if any_sealed => Some("how far the rows are is not known".to_owned()),
             Err(why) => Some(why.to_string()),
             Ok(stages) => stages
                 .failed
                 .as_ref()
-                .map(|why| format!("how far some rows are is not known: {why}"))
+                .map(|why| match any_sealed {
+                    true => "how far some rows are is not known".to_owned(),
+                    false => format!("how far some rows are is not known: {why}"),
+                })
                 .into_iter()
                 .chain(
                     stages
@@ -274,11 +293,23 @@ impl Pages<'_> {
                 )
                 .reduce(|one, other| format!("{one}; {other}")),
         };
+        let mut numbers: BTreeMap<TaskId, usize> = BTreeMap::new();
         let with = |(key, by, about): (String, By, String)| {
             let row = key.parse::<Subtask>().ok();
+            let stands = row
+                .as_ref()
+                .and_then(|row| stages.as_ref().ok()?.shown(row));
+            if let Some(row) = row.as_ref()
+                && self.sealed.contains(&row.task)
+            {
+                let stage = stands.map(|stands| format!("[{}]", stands.standing.stage));
+                let number = numbers.entry(row.task.clone()).or_default();
+                *number += 1;
+                let key = format!("{} row {number}", row.task);
+                return (key, by, stage.unwrap_or_default());
+            }
             let bonds = row.iter().flat_map(|row| bonds.of(&row.row));
             let about = bonds.fold(about, |about, bond| format!("{about}; {bond}"));
-            let stands = row.and_then(|row| stages.as_ref().ok()?.shown(&row));
             let about = match stands {
                 Some(stands) if short => format!("{about} [{}]", stands.stage()),
                 Some(stands) => format!("{about} [{}]", stands.at(now)),
@@ -302,7 +333,7 @@ impl crate::Company<'_> {
         if closed.named(task.as_str()).is_none() {
             return match self.told::<PageRoute>(task) {
                 Some(page) => Ok(page),
-                None => self.pages()?.page(task),
+                None => self.pages(BTreeSet::new())?.page(task),
             };
         }
         let store = self.reader()?;
@@ -310,17 +341,44 @@ impl crate::Company<'_> {
         let roster = store.roster().map_err(|e| refused(&e))?;
         let staff = Directory::of(std::iter::empty(), &roster);
         match staff.shows(&held, self.session()?, &closed) {
-            true => self.pages()?.page(task),
+            true => self.pages(BTreeSet::new())?.page(task),
             false => Err(refused(&format!("{task} stays with its members"))),
         }
     }
 
-    /// The order `which`.
+    /// The order `which` for this caller, who reads the words of a task that stays with its members where they are one.
     pub(crate) fn order_of(&self, which: &Which) -> Result<Ordered, Refusal> {
-        match self.told::<OrderRoute>(which) {
-            Some(order) => Ok(order),
-            None => self.pages()?.order(which),
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co order: {e}"));
+        let closed = self.build().closed_tasks().map_err(|e| refused(&e))?;
+        let asked: BTreeSet<TaskId> = closed
+            .ids()
+            .filter(|id| match which {
+                Which::RowsOf(task) => task == *id,
+                Which::Tasks | Which::AllRows => true,
+            })
+            .cloned()
+            .collect();
+        let mut sealed = asked.clone();
+        if !asked.is_empty() {
+            let store = self.reader()?;
+            let roster = store.roster().map_err(|e| refused(&e))?;
+            let staff = Directory::of(std::iter::empty(), &roster);
+            // A command that no session runs is a member of none, and a task that does not read is shown to nobody.
+            if let Ok(session) = self.session() {
+                sealed.retain(|id| {
+                    let task = store.load(id.as_str()).ok();
+                    let mut open = task.iter().filter(|task| task.open());
+                    !open.any(|task| staff.shows(task, session, &closed))
+                });
+            }
         }
+        // The daemon's answer names no caller, so it leaves out the words of each such task.
+        if sealed == asked
+            && let Some(order) = self.told::<OrderRoute>(which)
+        {
+            return Ok(order);
+        }
+        self.pages(sealed)?.order(which)
     }
 
     /// The daemon's answer to `asked`; none where it gives none.
@@ -343,10 +401,12 @@ impl crate::Company<'_> {
         }
     }
 
-    fn pages(&self) -> Result<Pages<'_>, Refusal> {
+    /// What answers here, whose orders leave out the words of `sealed`.
+    fn pages(&self, sealed: BTreeSet<TaskId>) -> Result<Pages<'_>, Refusal> {
         Ok(Pages {
             company: self.looking()?,
             stages: Box::new(|asked| self.stages(asked.task.as_ref())),
+            sealed,
         })
     }
 }
@@ -366,15 +426,17 @@ pub struct KeptPages<G> {
 }
 
 impl<G: Send + Sync> KeptPages<G> {
-    fn pages<'a>(&'a self, set: &'a SettingsSet) -> Pages<'a> {
-        Pages {
+    fn pages<'a>(&'a self, set: &'a SettingsSet) -> Result<Pages<'a>, Refusal> {
+        let closed = self.build.closed_tasks()?;
+        Ok(Pages {
             company: Company {
                 questions: Box::new(&*self.room),
                 stages: Box::new(ReadStages(&self.stages)),
                 ..Company::watcher(&set.config, &set.build, &*self.store)
             },
             stages: Box::new(|asked| self.stages.serve(asked)),
-        }
+            sealed: closed.ids().cloned().collect(),
+        })
     }
 }
 
@@ -392,7 +454,7 @@ impl<G: Send + Sync> Serves for TellsPages<G> {
                 "co task show: {task} stays with its members"
             )));
         }
-        self.0.pages(&self.0.settings.now()).page(&task)
+        self.0.pages(&self.0.settings.now())?.page(&task)
     }
 }
 
@@ -404,6 +466,6 @@ impl<G: Send + Sync> Serves for TellsOrders<G> {
     type Error = Refusal;
 
     fn serve(&self, which: Which) -> Result<Ordered, Refusal> {
-        self.0.pages(&self.0.settings.now()).order(&which)
+        self.0.pages(&self.0.settings.now())?.order(&which)
     }
 }
