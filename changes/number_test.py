@@ -25,7 +25,8 @@ GH = """#!/bin/sh
 case "$1 $2" in
 "release list") cat "$0.releases" ;;
 "pr list") cat "$0.open" ;;
-"pr create") printf '%s\\n' "$@" > "$0.opened"; echo https://github.com/acme/co/pull/8 ;;
+"pr create") [ ! -e "$0.refuses" ] || { echo "no place is free" >&2; exit 1; }
+  printf '%s\\n' "$@" > "$0.opened"; echo https://github.com/acme/co/pull/8 ;;
 *) exit 1 ;;
 esac
 """
@@ -134,6 +135,22 @@ class Numbers(unittest.TestCase):
         self.cut()
 
         self.assertEqual(self.git("rev-parse", "version-0.3.1^", at=self.origin), served)
+
+    def test_a_request_that_was_refused_is_opened_by_the_next_call(self) -> None:
+        """Break: cut the number again, and its push is refused, for the branch is there with another commit."""
+        served = self.noted("a.changed.md")
+        refuses = self.gh.with_name("gh.refuses")
+        refuses.touch()
+        with self.assertRaisesRegex(number.Failed, "no place is free"):
+            number.main()
+        left = self.git("rev-parse", "version-0.3.1", at=self.origin)
+        self.noted("b.changed.md")
+        refuses.unlink()
+
+        self.assertEqual(self.cut(), "https://github.com/acme/co/pull/8")
+
+        self.assertEqual(self.git("rev-parse", "version-0.3.1", at=self.origin), left)
+        self.assertIn(f"`main` at {served[:8]} served", self.gh.with_name("gh.opened").read_text())
 
     def test_nothing_is_cut_without_a_reason(self) -> None:
         with self.subTest("no state served"):

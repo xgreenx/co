@@ -8,7 +8,7 @@
 It cuts the number from the newest state of `main` whose release is no pre-release, for a state loses that mark once it
 served and passed its look. A note that ends with `.do.md` grows the middle number, any other the last one. It opens
 nothing and says why while the last number is on its way or its request is open, and where that state has no note. It
-needs `gh`, and git with a name to sign off with.
+needs `gh`, and git with a name to sign off with. Where the request is refused, call it again: the branch waits for it.
 """
 
 import json
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -133,16 +133,25 @@ def cut(number: Number, at: Path) -> None:
     ran("git", "commit", "--quiet", "--signoff", "-m", number.title, at=at)
 
 
-def main() -> None:
-    number = due()
+def pushed(number: Number) -> Number:
+    """Cuts `number` and pushes its branch. One that is there already, whose request was refused, stays as it is."""
+    ref = f"refs/heads/{number.branch}"
+    if ran("git", "ls-remote", "origin", ref):
+        ran("git", "fetch", "--quiet", "origin", ref)
+        return replace(number, commit=ran("git", "rev-parse", "FETCH_HEAD^").strip())
     with tempfile.TemporaryDirectory() as folder:
         at = Path(folder) / "co"
         ran("git", "worktree", "add", "--quiet", "--detach", str(at), number.commit)
         try:
             cut(number, at)
-            ran("git", "push", "--quiet", "origin", f"HEAD:refs/heads/{number.branch}", at=at)
+            ran("git", "push", "--quiet", "origin", f"HEAD:{ref}", at=at)
         finally:
             ran("git", "worktree", "remove", "--force", str(at))
+    return number
+
+
+def main() -> None:
+    number = pushed(due())
     opened = ran("gh", "pr", "create", "--draft", "--base", "main", "--head", number.branch, "--title", number.title,
                  "--body", number.body)
     print(opened.strip())
