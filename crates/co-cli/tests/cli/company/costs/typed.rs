@@ -440,6 +440,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "step",
     "task copy",
     "task new",
+    "task repository",
     "timeout",
     "update duties",
     "update fetch",

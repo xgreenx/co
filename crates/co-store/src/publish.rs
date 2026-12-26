@@ -92,10 +92,10 @@ const LOG: &str = "publish.log";
 /// (…)`. `[remote rejected]` is the server's own refusal, which may pass.
 const REJECTED: &str = "[rejected]";
 /// The publishers' lock in the store's git folder: one pushes at a time.
-const LOCK: &str = "co-publish.lock";
+pub(crate) const PUBLISHING: &str = "co-publish.lock";
 /// The file beside the lock that is written at each push: when it was tells the last push, and it holds how many there
 /// were.
-const PUSHES: &str = "co-publish.pushes";
+pub(crate) const PUSHES: &str = "co-publish.pushes";
 /// The variable git counts its settings from the environment by; without it a push goes as whoever runs it.
 pub const CONFIG_COUNT: &str = "GIT_CONFIG_COUNT";
 /// The prefix of the `n`th setting's key, git reading only those below [`CONFIG_COUNT`].
@@ -113,6 +113,15 @@ const HOME: &str = "HOME";
 const ASKPASS: [&str; 2] = ["GIT_ASKPASS", "SSH_ASKPASS"];
 /// The most of a failed push's words one log line keeps.
 const SAID: usize = 300;
+/// What writes the commit-graph, by which a log of one path skips the commits that left it alone.
+pub(crate) const GRAPH: &[&str] = &[
+    "commit-graph",
+    "write",
+    "--reachable",
+    "--changed-paths",
+    "--split",
+    "--no-progress",
+];
 /// The store's upkeep after a push, in order.
 ///
 /// - The commit-graph gains the new commits with their changed-path filters, which let a path-limited log of the
@@ -120,17 +129,7 @@ const SAID: usize = 300;
 ///   over 163,000 commits. It writes only the new commits, in 0.03 s. A graph written before holds no filters for its
 ///   own commits; the next gc rewrites it whole with filters for every commit, since it keeps the ones it finds.
 /// - git's own maintenance where due. Run last, a gc it detaches finds the graph's lock free.
-const UPKEEP: [&[&str]; 2] = [
-    &[
-        "commit-graph",
-        "write",
-        "--reachable",
-        "--changed-paths",
-        "--split",
-        "--no-progress",
-    ],
-    &["maintenance", "run", "--auto", "--quiet"],
-];
+const UPKEEP: [&[&str]; 2] = [GRAPH, &["maintenance", "run", "--auto", "--quiet"]];
 
 /// What `.claude/settings.json` holds that the publisher reads: the environment Claude Code gives each session.
 #[derive(Deserialize)]
@@ -465,7 +464,7 @@ impl Held {
     /// The lock of the publishers of `store`, taken without waiting; none while a publisher holds it, which then owns
     /// the backlog.
     pub(crate) fn of(store: &ReadStore) -> Result<Option<Held>, PublishError> {
-        let path = store.git_folder()?.join(LOCK);
+        let path = store.git_folder()?.join(PUBLISHING);
         let lock = FileLock::try_open(&path)
             .map_err(|source| PublishError::Lock { path, source })?;
         Ok(lock.map(|lock| Held { _lock: lock }))

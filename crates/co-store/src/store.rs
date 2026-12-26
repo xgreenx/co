@@ -1,6 +1,6 @@
 //! The task store: task folders and logs under one root. The company's store is git-backed: `.tasks/` in the main
-//! checkout is a work tree of the `tasks` branch, and each write is one commit there, with no network; `co publish`
-//! publishes the commits.
+//! checkout holds the `tasks` branch, as a work tree of the checkout's repository or with one of its own, and each write
+//! is one commit there, with no network; `co publish` publishes the commits.
 
 mod commit;
 mod copy;
@@ -14,6 +14,7 @@ mod logs;
 mod mark;
 mod plans;
 mod query;
+mod repository;
 mod settle;
 mod snapshot;
 mod tasks;
@@ -222,6 +223,39 @@ pub enum StoreError {
         /// The store.
         root: PathBuf,
     },
+    /// The store is gone with the repository that lay in it.
+    #[error(
+        "the task store {root} is gone, and the repository in it. Origin has what was published: `git clone --branch {branch} \
+         <the company's repository> {root}` in the main checkout brings that back",
+        branch = BRANCH,
+        root = root.display()
+    )]
+    GoneWhole {
+        /// The store.
+        root: PathBuf,
+    },
+    /// A fetch between the checkout's repository and the store's own left a ref behind.
+    #[error("{} did not get {name} at {commit}: the task store stays where it was", to.display())]
+    NotBrought {
+        /// The ref.
+        name: String,
+        /// Its commit in the other repository.
+        commit: String,
+        /// The repository that lacks it.
+        to: PathBuf,
+    },
+    /// The folder around the store holds no repository that the store was a branch of.
+    #[error(
+        "{} is no checkout whose repository held the task store {}: there is nowhere to take it",
+        checkout.display(),
+        root.display()
+    )]
+    NeverShared {
+        /// The store.
+        root: PathBuf,
+        /// The folder around it.
+        checkout: PathBuf,
+    },
     /// A log's files were renamed or rewritten at each read of them.
     #[error("{}: its log files change faster than they can be read", log.display())]
     Churning {
@@ -373,6 +407,16 @@ pub enum StoreError {
 }
 
 impl Refuses for StoreError {}
+
+impl StoreError {
+    /// The file or folder at `path` could not be read or written.
+    fn io_at(path: &Path, source: io::Error) -> StoreError {
+        StoreError::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -737,6 +781,11 @@ impl ReadStore {
         if self.present()? {
             return Ok(true);
         }
+        if self.moved()? {
+            return Err(StoreError::GoneWhole {
+                root: self.root.clone(),
+            });
+        }
         let main = self.checkout();
         let local = self.has(HEADS)?;
         if !local && !self.has(SEEN)? {
@@ -776,13 +825,16 @@ impl ReadStore {
     /// Whether there is a store whose work tree is absent: its branch, here or as origin's was last seen, outlives the
     /// entry git keeps of the work tree.
     fn stood(&self) -> Result<bool, StoreError> {
-        Ok(self.has(HEADS)? || self.has(SEEN)? || self.trees()?.own)
+        Ok(self.has(HEADS)? || self.has(SEEN)? || self.moved()? || self.trees()?.own)
     }
 
     /// The error of a read once this store's work tree is gone.
     fn gone(&self) -> StoreError {
-        StoreError::Gone {
-            root: self.root.clone(),
+        let root = self.root.clone();
+        match self.moved() {
+            Ok(true) => StoreError::GoneWhole { root },
+            Ok(false) => StoreError::Gone { root },
+            Err(error) => error,
         }
     }
 

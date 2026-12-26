@@ -85,6 +85,9 @@ const OWNED: [(&str, Kept); 10] = [
     ("*/meetings.md", Kept::Rewritten),
 ];
 
+/// The lock of the store's start, in the main checkout's git folder.
+pub(crate) const START: &str = "co-store-start.lock";
+
 /// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
 pub struct Store {
     read: Arc<ReadStore>,
@@ -144,7 +147,7 @@ impl<'s> Writing<'s> {
     }
 
     /// Holds the store lock until [`Writing::release`]: each git the write runs in the store holds it too.
-    fn hold(&self, lock: File, turn: Turn) {
+    pub(crate) fn hold(&self, lock: File, turn: Turn) {
         self.store
             .writing()
             .insert(thread::current().id(), Some(lock));
@@ -152,7 +155,7 @@ impl<'s> Writing<'s> {
     }
 
     /// Lets the store lock go, the store whole. A write that ends without this leaves the next one to settle the store.
-    fn release(&self) {
+    pub(crate) fn release(&self) {
         let lock = self
             .store
             .writing()
@@ -515,7 +518,7 @@ impl Store {
 
     /// Whether this store may write: the company's is written from one checkout, since two clones that both wrote would
     /// give out the same ids.
-    fn may_write(&self) -> Result<(), StoreError> {
+    pub(crate) fn may_write(&self) -> Result<(), StoreError> {
         let allowed = match &self.writers {
             Writers::Any => return Ok(()),
             Writers::Only(allowed) => allowed.as_ref().ok_or(StoreError::NoWriter)?,
@@ -597,7 +600,7 @@ impl Store {
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
     fn start_lock(&self) -> Result<FileLock, StoreError> {
-        let path = self.common_dir()?.join("co-store-start.lock");
+        let path = self.common_dir()?.join(START);
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 

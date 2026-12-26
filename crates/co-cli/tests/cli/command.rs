@@ -1191,7 +1191,10 @@ impl Paths for clap::Command {
 fn each_command_meets_the_queue_as_it_says() {
     let mut met = BTreeSet::new();
     let table = [
-        (QueueCheck::Upkeep, &["publish"] as &[&str]),
+        (
+            QueueCheck::Upkeep,
+            &["task repository own", "publish"] as &[&str],
+        ),
         (
             QueueCheck::Resolve,
             &[

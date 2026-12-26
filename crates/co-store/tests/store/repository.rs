@@ -1,0 +1,416 @@
+//! The store's repository moves out of the main checkout's git folder and back: every commit of the branch stays, no
+//! write is lost, and work on the checkout's other branches no longer meets the store's.
+
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Barrier,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    thread,
+};
+
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+};
+use co_fixtures::store::{
+    Clones,
+    git,
+};
+use co_store::store::{
+    MARK,
+    Store,
+    StoreError,
+    Writers,
+};
+
+/// The branch by its full name.
+const HEADS: &str = "refs/heads/tasks";
+
+/// A main checkout whose store holds three writes, one of them published.
+struct Office {
+    main: PathBuf,
+    store: Store,
+    clones: Clones,
+}
+
+impl Office {
+    fn open() -> Office {
+        let clones = Clones::open();
+        let main = clones.clone("main");
+        let store = clones.store(&main, Writers::Any);
+        let office = Office {
+            main,
+            store,
+            clones,
+        };
+        office.write("one");
+        office
+            .root()
+            .git_run(&["update-ref", "refs/remotes/origin/tasks", HEADS]);
+        office.write("two");
+        office.write("three");
+        office
+    }
+
+    fn root(&self) -> PathBuf {
+        self.main.join(".tasks")
+    }
+
+    /// One write of a program that starts now.
+    fn write(&self, line: &str) {
+        self.store.add(line).expect("a write");
+    }
+
+    /// Every commit of the store's branch, newest first, as git finds them in `folder`.
+    fn commits(folder: &Path) -> Vec<String> {
+        let listed = folder.git_run(&["rev-list", HEADS]);
+        listed.lines().map(str::to_owned).collect()
+    }
+
+    /// The refs of the main checkout that tell of the store.
+    fn shared(&self) -> Vec<String> {
+        let refs = self.main.git_run(&["for-each-ref", "--format=%(refname)"]);
+        let of_store = refs.lines().filter(|name| name.contains("tasks"));
+        of_store.map(str::to_owned).collect()
+    }
+
+    /// The entries that git keeps of the main checkout's other work trees.
+    fn entries(&self) -> usize {
+        fs::read_dir(self.main.join(".git/worktrees")).map_or(0, Iterator::count)
+    }
+}
+
+/// git in a folder, as a person at the terminal runs it.
+trait GitRun {
+    fn git_run(&self, args: &[&str]) -> String;
+}
+
+impl GitRun for Path {
+    fn git_run(&self, args: &[&str]) -> String {
+        git(self, args).trim_end().to_owned()
+    }
+}
+
+/// A write of one line.
+trait Adds {
+    fn add(&self, line: &str) -> Result<(), StoreError>;
+}
+
+impl Adds for Store {
+    fn add(&self, line: &str) -> Result<(), StoreError> {
+        self.log("reminders", "reminder", |_| {
+            Ok::<_, StoreError>(vec![line.to_owned()])
+        })
+    }
+}
+
+/// Breaks: fetch the last commit alone, and the older ones are missing; leave the index behind, and git calls each file
+/// changed; leave the old branch, its entry or its hook, and the checkout still tells of a store.
+#[test]
+fn the_store_gets_a_repository_of_its_own_with_every_commit() {
+    let office = Office::open();
+    let before = Office::commits(&office.main);
+    let mark = office.root().git_run(&["rev-parse", MARK]);
+    let seen = office
+        .root()
+        .git_run(&["rev-parse", "refs/remotes/origin/tasks"]);
+
+    let at = office.store.own_repository().expect("the move");
+
+    let root = office.root();
+    assert!(root.join(".git").is_dir());
+    assert_eq!(at, before[0]);
+    assert_eq!(Office::commits(&root), before);
+    assert_eq!(root.git_run(&["rev-parse", MARK]), mark);
+    assert_eq!(
+        root.git_run(&["rev-parse", "refs/remotes/origin/tasks"]),
+        seen
+    );
+    assert_eq!(root.git_run(&["status", "--porcelain"]), "");
+    assert_eq!(
+        root.git_run(&["remote", "get-url", "origin"]),
+        office.main.git_run(&["remote", "get-url", "origin"])
+    );
+    assert_eq!(root.git_run(&["fsck", "--connectivity-only"]), "");
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    assert_eq!(office.entries(), 0);
+    let hook = office.main.join(".git/hooks/reference-transaction");
+    assert!(!hook.exists(), "the shared folder's guard goes");
+    assert_eq!(office.main.git_run(&["status", "--porcelain"]), "");
+
+    office.write("four");
+    office
+        .clones
+        .store(&office.main, Writers::Any)
+        .add("five")
+        .expect("a new program's write");
+    assert_eq!(Office::commits(&root)[2..], before);
+    assert_eq!(
+        office.store.read_log("reminders").expect("the log"),
+        "one\ntwo\nthree\nfour\nfive\n"
+    );
+    assert_eq!(root.git_run(&["status", "--porcelain"]), "");
+}
+
+/// Breaks: go back to the branch as it stood at the move, and what was written since is gone; leave the note of the move,
+/// and a store that is gone never comes back from its branch.
+#[test]
+fn the_way_back_keeps_what_was_written_since() {
+    let office = Office::open();
+    office.store.own_repository().expect("the move");
+    office.write("four");
+    let before = Office::commits(&office.root());
+
+    let at = office.store.shared_repository().expect("the way back");
+
+    let root = office.root();
+    assert!(root.join(".git").is_file());
+    assert_eq!(at, before[0]);
+    assert_eq!(Office::commits(&office.main), before);
+    assert_eq!(root.git_run(&["status", "--porcelain"]), "");
+    assert_eq!(office.entries(), 1);
+    assert_eq!(office.shared(), [MARK, HEADS, "refs/remotes/origin/tasks"]);
+    let fetched = office
+        .main
+        .git_run(&["config", "--get-all", "remote.origin.fetch"]);
+    assert_eq!(fetched, "+refs/heads/*:refs/remotes/origin/*");
+    office.write("five");
+    assert_eq!(Office::commits(&office.main)[1..], before);
+
+    // The second move goes on from what the first one left.
+    office.store.own_repository().expect("the second move");
+    office.write("six");
+    assert_eq!(Office::commits(&root)[2..], before);
+    assert_eq!(
+        office.store.read_log("reminders").expect("the log"),
+        "one\ntwo\nthree\nfour\nfive\nsix\n"
+    );
+}
+
+/// Break: change the repositories without the store's lock, or before the last fetch under it, and a write that landed
+/// meanwhile is missing.
+#[test]
+fn writes_beside_the_move_are_all_kept() {
+    let office = Office::open();
+    let start = Barrier::new(3);
+    thread::scope(|scope| {
+        for name in ["a", "b"] {
+            let store = office.clones.store(&office.main, Writers::Any);
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for n in 0..12 {
+                    store.add(&format!("{name}{n}")).expect("a write");
+                }
+            });
+        }
+        start.wait();
+        office.store.own_repository().expect("the move");
+        office.store.shared_repository().expect("the way back");
+        office.store.own_repository().expect("the second move");
+    });
+    let log = office.store.read_log("reminders").expect("the log");
+    for name in ["a", "b"] {
+        let kept: Vec<&str> = log.lines().filter(|line| line.starts_with(name)).collect();
+        let written: Vec<String> = (0..12).map(|n| format!("{name}{n}")).collect();
+        assert_eq!(kept, written);
+    }
+    assert_eq!(Office::commits(&office.root()).len(), 1 + 3 + 24);
+    assert_eq!(office.root().git_run(&["status", "--porcelain"]), "");
+}
+
+/// A move that was cut after the change of the folders is finished by the next one. Break: take a store with its own
+/// repository for one that is done, and the old branch stays beside it.
+#[test]
+fn a_cut_move_is_finished_by_the_next() {
+    let office = Office::open();
+    office.store.own_repository().expect("the move");
+    let tip = Office::commits(&office.root())[0].clone();
+    office.main.git_run(&["update-ref", HEADS, &tip]);
+    office.write("four");
+
+    office.store.own_repository().expect("the rest of the move");
+
+    assert_eq!(office.shared(), ["refs/co/tasks-moved"]);
+    assert_eq!(
+        office.store.read_log("reminders").expect("the log"),
+        "one\ntwo\nthree\nfour\n"
+    );
+}
+
+/// The git of a program that dies: `left` more of them run, and none after.
+struct Dying {
+    left: AtomicUsize,
+}
+
+impl CommandRunner for Dying {
+    fn run(&self, command: &Command<'_>) -> Result<Done, RunError> {
+        let left = |left: usize| left.checked_sub(1);
+        match self
+            .left
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, left)
+        {
+            Ok(_) => System::default().run(command),
+            Err(_) => Err(RunError::Spawn {
+                program: "git".to_owned(),
+                source: io::Error::other("the program died"),
+            }),
+        }
+    }
+}
+
+/// A way the store's repository moves.
+type Move = fn(&Store) -> Result<String, StoreError>;
+
+/// A move that dies before its first git, its second and so on leaves a store that reads and writes, and the same move
+/// done again, or the other one, finishes with every commit. Breaks: change the places before the fetch under the lock;
+/// drop the old branch before that; or take an entry left by a cut move back for the store's own.
+#[test]
+fn a_move_cut_before_any_of_its_gits_loses_nothing() {
+    let moves: [Move; 2] = [Store::own_repository, Store::shared_repository];
+    for (from, cut) in moves.into_iter().enumerate() {
+        let mut gits = 0;
+        loop {
+            let office = Office::open();
+            if from == 1 {
+                office.store.own_repository().expect("the store's own");
+                office.write("between");
+            }
+            let before = Office::commits(&office.root());
+            let dying = Dying {
+                left: AtomicUsize::new(gits),
+            };
+            let store = Store::branch(office.root(), Writers::Any, dying);
+
+            let ended = cut(&store);
+
+            office.write("after");
+            let after = Office::commits(&office.root());
+            assert_eq!(after[1..], before, "cut before git {gits} of move {from}");
+            // The next one goes on, or turns back.
+            for (at, next) in [moves[(from + gits) % 2], moves[from], moves[1 - from]]
+                .into_iter()
+                .enumerate()
+            {
+                next(&office.store).expect("the next move");
+                assert_eq!(
+                    Office::commits(&office.root()),
+                    after,
+                    "move {at} after the cut before git {gits} of move {from}"
+                );
+                assert_eq!(office.root().git_run(&["status", "--porcelain"]), "");
+                let linked = office.root().join(".git").is_file();
+                assert_eq!(office.entries(), usize::from(linked));
+            }
+            if ended.is_ok() {
+                break;
+            }
+            gits += 1;
+        }
+        assert!(gits > 10, "only {gits} cuts of move {from}");
+    }
+}
+
+/// Break: look for the old branch alone, and a store whose folder is gone is made anew from what origin was last seen
+/// with, without the commits that nobody published.
+#[test]
+fn a_store_that_is_gone_with_its_repository_is_never_made_anew() {
+    let office = Office::open();
+    office.store.own_repository().expect("the move");
+    office.main.git_run(&[
+        "update-ref",
+        "refs/remotes/origin/tasks",
+        "refs/co/tasks-moved",
+    ]);
+    fs::rename(office.root(), office.main.join("aside")).expect("the store goes");
+    let store = Store::branch(office.root(), Writers::Any, System::default());
+
+    let written = store.add("four");
+    let read = store.read_log("reminders");
+
+    assert!(
+        matches!(written, Err(StoreError::GoneWhole { .. })),
+        "{written:?}"
+    );
+    assert!(
+        matches!(read, Err(StoreError::GoneWhole { .. })),
+        "{read:?}"
+    );
+    assert!(!office.root().exists());
+}
+
+/// A branch deleted in the checkout rewrites its packed refs. Break: leave the store's refs in the checkout, and the file
+/// that every such deletion writes anew holds them.
+#[test]
+fn a_branch_deleted_in_the_checkout_leaves_the_store_alone() {
+    let office = Office::open();
+    office.store.own_repository().expect("the move");
+    let own = office.root().join(".git");
+    let before = Office::commits(&office.root());
+    office.main.git_run(&["branch", "work"]);
+    office.main.git_run(&["pack-refs", "--all"]);
+
+    office.main.git_run(&["branch", "-D", "work"]);
+
+    let packed =
+        fs::read_to_string(office.main.join(".git/packed-refs")).expect("the refs");
+    assert!(!packed.contains(HEADS), "{packed}");
+    assert!(own.join(HEADS).is_file());
+    assert_eq!(Office::commits(&office.root()), before);
+}
+
+/// A copy of the store lies in some other repository, which has a branch of the same name. Breaks: take the repository
+/// around the copy for its checkout; or clean up after a move that never was, and that branch is deleted.
+#[test]
+fn a_copy_in_another_repository_leaves_that_one_alone() {
+    let office = Office::open();
+    let other = office.clones.clone("other");
+    other.git_run(&["branch", "tasks"]);
+    for copy in [other.join("copy"), other.join("below/copy")] {
+        office.store.copy(&copy).expect("a copy");
+        let store = Store::branch(&copy, Writers::Any, System::default());
+        let commits = Office::commits(&copy);
+
+        let own = store.own_repository();
+        let shared = store.shared_repository();
+
+        assert!(
+            matches!(own, Ok(_) | Err(StoreError::NeverShared { .. })),
+            "{own:?}"
+        );
+        assert!(
+            matches!(shared, Err(StoreError::NeverShared { .. })),
+            "{shared:?}"
+        );
+        assert_eq!(Office::commits(&copy), commits);
+        assert_eq!(Office::commits(&other).len(), 1);
+    }
+}
+
+/// Break: move a store that is a plain folder, or one that this checkout may not write.
+#[test]
+fn only_the_stores_own_writer_moves_it() {
+    let office = Office::open();
+    let other = office.clones.store(&office.main, Writers::Only(None));
+    let refused = other.own_repository();
+    assert!(matches!(refused, Err(StoreError::NoWriter)), "{refused:?}");
+    let plain = Store::folder(office.clones.dir().join("plain")).own_repository();
+    assert!(
+        matches!(plain, Err(StoreError::NoBranch { .. })),
+        "{plain:?}"
+    );
+    assert!(office.root().join(".git").is_file());
+}

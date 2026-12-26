@@ -21,6 +21,7 @@ use co_core::{
     Home,
     MANAGER,
     Refusal,
+    System,
     TaskId,
     company::OWNER,
     daemon,
@@ -63,6 +64,7 @@ use co_store::{
     store::{
         ReadStore,
         Store,
+        Writers,
     },
     task::{
         NoCarry,
@@ -155,6 +157,60 @@ pub enum TaskCommand {
     /// copy the task store for a trial: its last commit, as a repository of its own in a missing or empty folder that
     /// no git run there can take back to the company's tasks
     Copy(CopyArgs),
+    /// say where the task store's commits lie: `own` gives them a repository in the store's folder, `shared` takes them
+    /// back into the main checkout's; none is lost on either way (a team lead or the manager)
+    Repository(RepositoryArgs),
+}
+
+/// `co task repository <own|shared>`.
+#[derive(Debug, Args)]
+pub struct RepositoryArgs {
+    /// whose repository holds the commits
+    #[arg(value_enum)]
+    pub whose: Whose,
+}
+
+/// Whose repository holds the store's commits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Whose {
+    /// The store's own, `.git` in its folder.
+    Own,
+    /// The main checkout's, of whose branches the store's is one.
+    Shared,
+}
+
+impl RepositoryArgs {
+    /// Moves `store`'s commits where they are to lie, and says where they are then.
+    fn run(&self, company: &Company<'_>, store: &Store) -> Result<String, Refusal> {
+        if company.copy_folder().is_none() && !company.is_lead_or_terminal()? {
+            return Err(Refusal::new(
+                "a team lead or the manager moves the task store's repository",
+            ));
+        }
+        // A copy opens as a plain folder, and only a branch moves.
+        let copy = company
+            .copy()?
+            .map(|copied| Store::branch(copied.folder, Writers::Any, System::default()));
+        let around = copy.as_ref().and_then(|copy| copy.root().parent());
+        let around = around.and_then(|folder| folder.canonicalize().ok());
+        let main = company.main_checkout().ok();
+        let main = main.and_then(|main| main.canonicalize().ok());
+        if around.is_some() && around == main {
+            return Err(Refusal::new(
+                "CO_STORE lies in the company's checkout, whose repository this would change",
+            ));
+        }
+        let store = copy.as_ref().unwrap_or(store);
+        let (commit, place) = match self.whose {
+            Whose::Own => (store.own_repository()?, "a repository of its own"),
+            Whose::Shared => {
+                (store.shared_repository()?, "the main checkout's repository")
+            }
+        };
+        Ok(format!(
+            "the task store is at {commit} in {place}. Start the daemon anew: it follows the old place's files\n"
+        ))
+    }
 }
 
 /// `co task copy <folder>`.
@@ -554,6 +610,7 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Copy(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Repository(_)) => QueueCheck::Upkeep,
             TaskArgs::Publish => QueueCheck::Upkeep,
         }
     }
@@ -664,6 +721,13 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(said.as_bytes())
                     .map_err(|e| Refusal::new(format!("co task copy: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Repository(whose)) => {
+                let said = whose.run(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(said.as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task repository: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Publish => {
