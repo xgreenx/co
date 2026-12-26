@@ -47,7 +47,9 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::question;
 use co_messages::queue::{HeldPr, HoldsRoute, Item, QueueCheck, Resolve, ResolveRoute, ReviewAsk};
 use co_review::company::{Assignment, Company, Took};
+use co_review::finish::Closed;
 use co_review::holds::{Holds, TellsStages};
+use co_review::last_row::LastRow;
 use co_review::next_piece::{PieceAsk, PieceRoute};
 use co_review::plan::{HandFile, Planned};
 use co_review::pr_row::{OpenRow, RowLine, RowOfPr};
@@ -491,16 +493,16 @@ impl Post<'_, '_> {
     fn taken(&mut self, co: &Company<'_>, took: &Took, taker: &str) -> Result<(), Refusal> {
         let Took { task, row, .. } = took;
         let directory = Directory::load(co.store)?;
+        let staff = co.store.roster()?;
         let with = took
             .with()
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
         let text = format!("{}: {} took row {}{with}.", task.id, directory.label(taker), row.id());
-        let above = Post::above(task, &directory, taker);
+        let above = Post::above(task, &staff, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
         }
-        let staff = Roster::of(co.store)?;
         let was = row.taken_from().and_then(|name| staff.member(name));
         let named = was.map(|member| member.session.as_str());
         if let Some(member) = named.filter(|member| *member != taker && !above.contains(member)) {
@@ -510,12 +512,12 @@ impl Post<'_, '_> {
     }
 
     /// The team leads of `task` but `writer`, else its managers, without those who have left.
-    fn above<'t>(task: &'t Task, directory: &Directory, writer: &str) -> Vec<&'t str> {
+    fn above<'t>(task: &'t Task, roster: &Roster, writer: &str) -> Vec<&'t str> {
         let holding = |role: &str| -> Vec<&'t str> {
             let members = task
                 .members
                 .iter()
-                .filter(|(member, held)| *held == role && *member != writer && !directory.former.contains_key(*member));
+                .filter(|(member, held)| *held == role && *member != writer && roster.left(member).is_none());
             members.map(|(member, _)| member.as_str()).collect()
         };
         let leads = holding(TEAM_LEAD);
@@ -556,11 +558,24 @@ impl Post<'_, '_> {
         if ended.is_empty() {
             self.tell_free(co, member, format!("{id}: no other row of yours is left to work on."))?;
         }
-        let text = format!("{id}: {last}");
+        let roster = co.store.roster()?;
+        self.notify_last_row(&task, &roster, &writer, leads, &last)
+    }
+
+    /// Prints `last` for a lead writer, else notifies the leads or managers of `task`.
+    fn notify_last_row(
+        &mut self,
+        task: &Task,
+        roster: &Roster,
+        writer: &str,
+        leads: bool,
+        last: &LastRow,
+    ) -> Result<(), Refusal> {
+        let text = format!("{}: {last}", task.id);
         if leads {
             return self.out.print(format_args!("{text}\n"));
         }
-        for lead in Post::above(&task, &Directory::load(co.store)?, &writer) {
+        for lead in Post::above(task, roster, writer) {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
@@ -570,7 +585,7 @@ impl Post<'_, '_> {
     /// wakes it; the writer reads it as a line of this
     /// command's output.
     fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
+        let roster = co.store.roster()?;
         let Some(standing) = roster.by_session(member) else {
             return Ok(());
         };
@@ -770,21 +785,31 @@ impl Post<'_, '_> {
     /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
     /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]), and
     /// the leads of one left without a row hear it.
-    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
-        let roster = Roster::of(co.store)?;
-        let ended = planned.ended(&roster);
+    fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, closed: &Closed) -> Result<(), Refusal> {
+        let roster = co.store.roster()?;
+        let ended = closed.planned.ended(&roster);
         if ended.is_empty() {
             return Ok(());
         }
-        let busy = co.busy(&roster)?;
+        let task = &closed.task;
+        let writer = task.member_of(&co.session).unwrap_or(&co.session.id).to_owned();
+        let leads = matches!(task.members.get(&writer).map(String::as_str), Some(TEAM_LEAD | MANAGER));
+        let skip_last = leads.then_some(writer.as_str());
+        let after = co.after_ended(id, &ended, skip_last, closed.questions.clone())?;
         for ended in ended {
             let text = format!("{id} {ended}");
-            match (busy.contains_key(&ended.member), ended.member == co.session.id) {
+            match (after.busy.contains_key(&ended.member), ended.member == co.session.id) {
                 (false, _) => self.tell_free(co, &ended.member, text)?,
                 (true, true) => self.out.print(format_args!("{text}\n"))?,
                 (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
-            self.last_row(co, id, &ended.member, &ended.rows);
+            if let Some(last) = after.last.get(&ended.member) {
+                let told = self.notify_last_row(task, &roster, &writer, leads, last);
+                Post::landed(
+                    told,
+                    format!("the word to the leads of {id} that {} has no row left", ended.member),
+                );
+            }
         }
         Ok(())
     }
