@@ -18,6 +18,7 @@ use co_core::{
     Body,
     Build,
     Config,
+    Created,
     Decision,
     PrLinked,
     PrSettled,
@@ -180,7 +181,18 @@ impl Case {
             carry: &mut NoCarry,
         };
         let task = store
-            .write(|write| write.create("Review queue", &[REPO.into()], writer, &build))
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: "Review queue".into(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer,
+                    &build,
+                )
+            })
             .expect("a new task")
             .id;
         let case = Case {

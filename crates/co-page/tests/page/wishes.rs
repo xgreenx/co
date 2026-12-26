@@ -267,6 +267,7 @@ fn a_bare_number_is_a_pull_request_of_the_task_beside_it() {
     let of = |repo: &str| Created {
         title: "Other".into(),
         repos: vec![repo.into()],
+        differs: None,
     };
     page.log("T-0002", 0, "local_manager", of("acme/site").into());
     page.log("T-0003", 0, "local_manager", of("acme/menu").into());

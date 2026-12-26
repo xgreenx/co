@@ -37,6 +37,7 @@ pub(crate) fn sample() -> Outcome<Day> {
     let created = |title: &str| Created {
         title: title.into(),
         repos: vec!["acme/shop".into()],
+        differs: None,
     };
     for (task, title) in [
         ("T-0001", "Garden shop"),

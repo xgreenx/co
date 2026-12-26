@@ -129,6 +129,7 @@ impl Logs {
         let created: Body = Created {
             title: "Kept".into(),
             repos: Vec::new(),
+            differs: None,
         }
         .into();
         self.event(task, created);

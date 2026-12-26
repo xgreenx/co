@@ -568,7 +568,15 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;
     small.push(&["build", ".claude"], "The prompts");
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
 
     let office = Office::of(&small.root().join("build"), &small.tasks())?;
     let task = "T-0001";
@@ -694,7 +702,15 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
 #[test]
 fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
     let small = Small::serving()?;
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
     let tasks = small.tasks();
     let daemon = StandIn {
         home: small.user.path(),
@@ -739,8 +755,18 @@ fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() ->
 #[test]
 fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outcome {
     let small = Small::serving()?;
-    let own = format!(r#"{{ title = "Pictures", repos = ["{REPO}"] }}"#);
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    let own = format!(
+        r#"{{ title = "Pictures", repos = ["{REPO}"], goal = "Pictures of the shop." }}"#
+    );
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
     let tasks = small.tasks();
     let daemon = StandIn {
         home: small.user.path(),

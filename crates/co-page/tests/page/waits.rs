@@ -194,6 +194,7 @@ impl Page {
             Created {
                 title: "Paint".into(),
                 repos: Vec::new(),
+                differs: None,
             }
             .into(),
         );
@@ -765,6 +766,7 @@ fn what_the_page_may_not_show_is_counted_without_a_word() {
     let of_other = Created {
         title: "Menu".into(),
         repos: vec!["acme/menu".into()],
+        differs: None,
     };
     page.log("T-0002", 0, "local_manager", of_other.into());
     let numbered = Awaited {

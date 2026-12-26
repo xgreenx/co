@@ -202,6 +202,9 @@ pub struct Created {
     pub title: String,
     /// The repos it works in, `owner/name`.
     pub repos: Vec<String>,
+    /// What differs from the open tasks and rows that its goal is near to; none where none was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub differs: Option<String>,
 }
 
 /// A member bound to a role on the task.

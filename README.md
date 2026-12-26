@@ -79,7 +79,7 @@ Make the folder and its first task, which your session manages:
 ```sh
 export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
-target/debug/co task new --repo acme/site "Set up the company"
+target/debug/co task new --repo acme/site --goal "The company runs its first task." "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
@@ -94,7 +94,7 @@ Then open a task, move it on and look at it:
 
 ```sh
 export CO_STORE="$PWD/target/store"
-target/debug/co task new --repo acme/site "The sign-in page"
+target/debug/co task new --repo acme/site --goal "Users sign in with their email." "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
 target/debug/co task list
@@ -220,7 +220,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
 4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
-   bin/co task new --repo your-org/your-repo "Set up the company"
+   bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.

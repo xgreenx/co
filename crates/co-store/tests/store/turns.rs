@@ -178,6 +178,7 @@ impl Case {
         let created = Created {
             title: title.into(),
             repos: vec![REPO.into()],
+            differs: None,
         };
         case.by("manager", created);
         let joined = Joined {

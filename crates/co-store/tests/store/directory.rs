@@ -147,6 +147,7 @@ fn task(id: &str, bodies: impl IntoIterator<Item = (&'static str, Body)>) -> Tas
     let created = Created {
         title: id.into(),
         repos: vec!["ada/company".into()],
+        differs: None,
     };
     let staff = [
         Hand::of("dev-3", DEV, "developer").assigned(),

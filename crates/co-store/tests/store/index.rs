@@ -121,6 +121,7 @@ fn created() -> Body {
     Created {
         title: "Scan".into(),
         repos: vec![REPO.into()],
+        differs: None,
     }
     .into()
 }
@@ -604,6 +605,7 @@ fn a_last_line_with_bytes_that_are_no_utf8_folds() -> Outcome {
     let scan = Created {
         title: "Scan BAD".into(),
         repos: vec![REPO.into()],
+        differs: None,
     };
     logs.add_bytes("T-0001", &line("local_manager", scan.into(), 1)?)?;
     logs.store.index()?;

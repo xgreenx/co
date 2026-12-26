@@ -25,6 +25,7 @@ use co_core::{
     Clock,
     CompanyRoles,
     Config,
+    Created,
     Decision,
     ForWhom,
     Globs,
@@ -384,7 +385,18 @@ impl Desk {
         };
         Ok(self
             .store()
-            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))?
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: title.to_owned(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer,
+                    &self.build,
+                )
+            })?
             .id)
     }
 

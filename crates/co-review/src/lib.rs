@@ -47,6 +47,7 @@ pub mod link;
 pub mod live;
 pub mod look;
 pub mod merge;
+mod near_tasks;
 pub mod new_features;
 pub mod news;
 pub mod next_piece;

@@ -466,6 +466,8 @@ impl Place<'_> {
             "Trial",
             "--repo",
             "trial/trial",
+            "--goal",
+            "The new version keeps the flow of a task.",
             "--pin",
             base,
         ];

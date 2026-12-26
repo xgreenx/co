@@ -15,6 +15,7 @@ use co_core::{
     Build,
     Clock,
     Config,
+    Created,
     Decision,
     PrLinked,
     PullRequestRef,
@@ -144,7 +145,18 @@ impl TaskFolder {
             carry: &mut NoCarry,
         };
         self.store
-            .write(|write| write.create(title, &[REPO.into()], writer, &self.build))
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: title.to_owned(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer,
+                    &self.build,
+                )
+            })
             .expect("a new task")
     }
 

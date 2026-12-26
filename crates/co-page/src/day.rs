@@ -291,6 +291,7 @@ impl Reader {
                 let Created {
                     title,
                     repos: named,
+                    ..
                 } = &**created;
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
                 (Did::Created, texts.map(Cow::from).collect())

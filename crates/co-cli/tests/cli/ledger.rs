@@ -660,7 +660,7 @@ fn a_decided_feature_becomes_a_task_or_nothing() -> Outcome {
     let desk = Desk::open();
     let store = desk.folder.store();
     let before = store.folders()?;
-    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
     let refused = desk
         .add("manager", desk.asks_for(own, "\"Fileview\"")?)
         .expect_err("no such row")
@@ -706,7 +706,7 @@ fn a_decision_reaches_what_its_features_add_and_nothing_unknown() -> Outcome {
     let desk = Desk::open();
     let store = desk.folder.store();
     let before = store.folders()?;
-    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let own = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
     let rows = |task: &str, rows: &str| -> Result<DecisionAdd, Box<dyn Error>> {
         Ok(DecisionAdd {
             reach: reach("task", Some(rows), "task"),
@@ -852,7 +852,7 @@ fn a_tasks_lead_says_later_what_a_decision_builds() -> Outcome {
     let files = format!("{}/Files", desk.task).as_str().into();
     assert_eq!(desk.wanted()?, Some(Wanted::Features(vec![files])));
 
-    let pictures = "{ title = \"Pictures\", repos = [\"acme/shop\"] }";
+    let pictures = "{ title = \"Pictures\", repos = [\"acme/shop\"], goal = \"Pictures of the shop.\" }";
     let (task, _) = work("manager", pictures, FILEVIEW)??
         .planned
         .expect("the new task");

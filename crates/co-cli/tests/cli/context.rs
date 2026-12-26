@@ -46,6 +46,7 @@ use co_cli::{
 use co_core::{
     At,
     Build,
+    Created,
     Env,
     Home,
     MANAGER,
@@ -527,7 +528,18 @@ impl CliCommand for Opens {
         };
         let task = company
             .store(&checked)?
-            .write(|write| write.create("One", &[REPO.into()], writer, company.build()))
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: "One".into(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    writer,
+                    company.build(),
+                )
+            })
             .map_err(|e| Refusal::new(e.to_string()))?;
         for event in &task.events {
             writeln!(ctx.out, "{}", event.at).map_err(|e| Refusal::new(e.to_string()))?;
@@ -623,6 +635,9 @@ fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
             repos: vec![REPO.to_owned()],
             pin: None,
             slack: None,
+            goal: Some(format!("{title} is done.")),
+            differs: None,
+            into: None,
         })))
     };
     assert_eq!(

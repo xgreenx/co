@@ -2,7 +2,7 @@
 
 What was asked for, in a few lines.
 
-- **Goal**:
+- **Goal**: $goal
 - **Repos**: $repos
 - **Constraints**:
 - **Definition of done**:

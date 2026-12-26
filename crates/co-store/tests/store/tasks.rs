@@ -17,6 +17,7 @@ use co_core::{
     Body,
     Build,
     Config,
+    Created,
     Decision,
     Event,
     Message,
@@ -146,9 +147,18 @@ fn past_the_last_number_no_task_is_opened() {
         routing: folder.routing(),
         carry: &mut NoCarry,
     };
-    let refused = folder
-        .store()
-        .write(|write| write.create("Two", &[REPO.into()], writer, &Build::compiled()));
+    let refused = folder.store().write(|write| {
+        write.create(
+            Created {
+                title: "Two".into(),
+                repos: vec![REPO.into()],
+                differs: None,
+            },
+            "",
+            writer,
+            &Build::compiled(),
+        )
+    });
     assert!(
         matches!(refused, Err(LoadError::Store(StoreError::NoNumber { .. }))),
         "{refused:?}"
@@ -172,7 +182,18 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     };
     let opened = folder
         .store()
-        .write(|write| write.create("Two", &[REPO.into()], writer, &Build::compiled()))
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "Two".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer,
+                &Build::compiled(),
+            )
+        })
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
     fs::set_permissions(folder.root(), Permissions::from_mode(0o755))
@@ -214,7 +235,18 @@ fn a_template_takes_its_values_and_keeps_other_dollars() {
     let repos = [REPO.to_owned(), "ada/other".to_owned()];
     folder
         .store()
-        .write(|write| write.create("A $title", &repos, writer, &Build::at(build)))
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "A $title".into(),
+                    repos: repos.to_vec(),
+                    differs: None,
+                },
+                "",
+                writer,
+                &Build::at(build),
+            )
+        })
         .expect("a new task");
     let plan = folder.file("T-0001", "plan.md");
     assert_eq!(
@@ -620,7 +652,18 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
         carry: &mut NoCarry,
     };
     let task = store
-        .write(|write| write.create("One", &[REPO.into()], writer, &Build::compiled()))
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "One".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer,
+                &Build::compiled(),
+            )
+        })
         .expect("a new task");
     let writer = Writer {
         session: &manager,
@@ -792,7 +835,18 @@ fn a_task_lands_in_one_commit_on_the_branch() {
         carry: &mut NoCarry,
     };
     let task = store
-        .write(|write| write.create("One", &[REPO.into()], writer, &Build::compiled()))
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "One".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                writer,
+                &Build::compiled(),
+            )
+        })
         .expect("a new task");
     let writer = Writer {
         session: &manager,
@@ -975,7 +1029,16 @@ fn two_tasks_one_write_creates_take_the_next_ids_in_turn() {
             };
             created.push(
                 write
-                    .create(title, &[REPO.into()], writer, folder.build())?
+                    .create(
+                        Created {
+                            title: title.to_owned(),
+                            repos: vec![REPO.into()],
+                            differs: None,
+                        },
+                        "",
+                        writer,
+                        folder.build(),
+                    )?
                     .id,
             );
         }

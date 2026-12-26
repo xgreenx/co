@@ -1,6 +1,6 @@
 # $id $title: intake
 
-- **Goal**:
+- **Goal**: $goal
 - **Repositories**: $repos
 - **Constraints**:
 - **Definition of done**:

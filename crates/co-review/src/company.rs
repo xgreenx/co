@@ -21,6 +21,7 @@ use co_core::{
     CompanyRoles,
     Config,
     ConfigError,
+    Created,
     DEVELOPER,
     DecisionId,
     Event,
@@ -77,6 +78,7 @@ use co_store::{
     Waits,
     What,
     called::called,
+    goal::Goal,
     order::{
         OrderError,
         PutError,
@@ -312,6 +314,14 @@ pub struct NewTask<'a> {
     pub pin: &'a Pin,
     /// The message of a chat that gave it, if one did.
     pub chatted: Option<&'a Chatted>,
+    /// What it is for, which its intake holds as its `Goal`.
+    pub goal: &'a Goal,
+    /// What differs from the open tasks and rows its goal is near to, where the opener said it.
+    pub differs: Option<&'a str>,
+    /// The open task that takes the chat's message in place of a new one, where the opener named it.
+    pub into: Option<&'a str>,
+    /// How the opener gives what differs, which a refusal for the missing answer names: its command again, or its file.
+    pub again: &'a str,
 }
 
 impl Pin {
@@ -1279,6 +1289,10 @@ impl Company<'_> {
             repos,
             pin: Pin(commit),
             chatted,
+            goal,
+            differs,
+            into,
+            again,
         } = *new;
         self.clean(title)?;
         let names = named_repos(repos)?;
@@ -1308,8 +1322,27 @@ impl Company<'_> {
             ))
             .into());
         }
+        if let Some(into) = into {
+            return self.extend_task(write, into, chatted);
+        }
+        let differs = differs.map(str::trim).filter(|differs| !differs.is_empty());
+        if differs.is_none() {
+            let near = self.near_tasks(write, goal)?;
+            if !near.is_empty() {
+                return Err(Refusal::new(format!(
+                    "its goal is near open work:\n{near}Extend that task in place of a new one, `--into <task>` with \
+                     the chat's message, or say what differs: {again}"
+                ))
+                .into());
+            }
+        }
         let build = self.build;
-        let task = write.create(title, &names, self.writer(), build)?;
+        let created = Created {
+            title: title.to_owned(),
+            repos: names,
+            differs: differs.map(str::to_owned),
+        };
+        let task = write.create(created, &goal.whole, self.writer(), build)?;
         // In the write that opens it: a task without it would never be told of in its thread.
         if let Some(chatted) = chatted {
             self.append(write, &task.id, chatted.clone().into(), None)?;
@@ -1318,6 +1351,29 @@ impl Company<'_> {
             commit: commit.clone(),
         };
         self.append(write, &task.id, pinned.into(), None)
+    }
+
+    /// The open task `into`, given the chat's message that would have opened a new one: its thread hears of it.
+    fn extend_task(
+        &mut self,
+        write: &mut Write<'_>,
+        into: &str,
+        chatted: Option<&Chatted>,
+    ) -> Result<Task, CompanyError> {
+        let Some(chatted) = chatted else {
+            return Err(Refusal::new(
+                "--into carries the chat's message to an open task: name the message with --slack.",
+            )
+            .into());
+        };
+        let task = write.load(into)?;
+        if !task.open() {
+            return Err(Refusal::new(format!(
+                "{into} is closed: extend an open task, or open a new one."
+            ))
+            .into());
+        }
+        self.append(write, &task.id, chatted.clone().into(), None)
     }
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role

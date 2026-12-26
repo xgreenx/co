@@ -20,6 +20,7 @@ use co_store::{
     Plan,
     Points,
     Row,
+    goal::Goal,
     spec::{
         Building,
         COLUMNS,
@@ -68,7 +69,7 @@ pub struct NewFeatures {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(
     untagged,
-    expecting = "`task` is the task they are a subtask of, \"T-0001\", or a new one, { title = \"…\", repos = [\"owner/name\"] }"
+    expecting = "`task` is the task they are a subtask of, \"T-0001\", or a new one, { title = \"…\", repos = [\"owner/name\"], goal = \"…\" }"
 )]
 enum Whose {
     /// One that stands: each feature is a subtask of it.
@@ -83,6 +84,10 @@ enum Whose {
 struct Opening {
     title: String,
     repos: Vec<String>,
+    /// What it is for, which its intake holds as its `Goal`.
+    goal: String,
+    /// What differs from the open tasks and rows its goal is near to.
+    differs: Option<String>,
 }
 
 /// A feature a task gets, or a new sentence for one it has.
@@ -466,11 +471,21 @@ impl Company<'_> {
         let task = match (&new.task, pin) {
             (Whose::Standing(task), _) => task.clone(),
             (Whose::New(opening), Some(pin)) => {
+                let Some(goal) = Goal::said(&opening.goal) else {
+                    return Err(Refusal::new(
+                        "a new task says what it is for: `goal = \"…\"` in `task`.",
+                    )
+                    .into());
+                };
                 let task = NewTask {
                     title: &opening.title,
                     repos: &opening.repos,
                     pin,
                     chatted: None,
+                    goal: &goal,
+                    differs: opening.differs.as_deref(),
+                    into: None,
+                    again: "`differs = \"…\"` beside `goal` in the file's `task`.",
                 };
                 self.open_task(write, &task)?
                     .id

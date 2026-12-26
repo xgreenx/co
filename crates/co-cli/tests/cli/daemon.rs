@@ -78,6 +78,7 @@ use co_core::{
     CLAUDE_CHILD,
     CompanySession,
     Config,
+    Created,
     Env,
     Finished,
     Home,
@@ -1135,7 +1136,18 @@ fn a_file_told_to_the_owner_is_the_daemon_s_and_nothing_stays_of_the_member_s()
         carry: &mut NoCarry,
     };
     let task = store
-        .write(|write| write.create("The oven", &[REPO.into()], opens, &build))?
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "The oven".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                opens,
+                &build,
+            )
+        })?
         .id;
     let home = Home::at(lab.home.path());
     let own = home.work().join("dev-1");
@@ -2385,7 +2397,18 @@ fn a_take_without_a_row_lists_the_rows_the_member_can_take_and_the_merged_reques
         carry: &mut NoCarry,
     };
     let task = store
-        .write(|write| write.create("The oven", &[REPO.into()], opens, &build))?
+        .write(|write| {
+            write.create(
+                Created {
+                    title: "The oven".into(),
+                    repos: vec![REPO.into()],
+                    differs: None,
+                },
+                "",
+                opens,
+                &build,
+            )
+        })?
         .id;
     let linked = PrLinked {
         url: pull(URL),
@@ -2692,7 +2715,18 @@ impl Lab {
             carry: &mut NoCarry,
         };
         let task = store
-            .write(|write| write.create("The cart", &[REPO.into()], opens, &build))?
+            .write(|write| {
+                write.create(
+                    Created {
+                        title: "The cart".into(),
+                        repos: vec![REPO.into()],
+                        differs: None,
+                    },
+                    "",
+                    opens,
+                    &build,
+                )
+            })?
             .id;
         let ends = Writer {
             session: &peer,
