@@ -22,6 +22,12 @@ The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's
 {"repository":"xgreenx/co","commit":"<40 hex>","command":["cargo","test","--workspace"]}
 ```
 
+- **A difference in place of the tar:** with `"send":"diff"` in that line the server first answers `base <40 hex>`, the
+  `main` its image of the repository was made from (`base none` for an image without that note). The caller then sends a
+  line `diff` and `git diff --binary --full-index --no-renames <base> <commit>`, or, lacking that commit, a line `tar` and
+  the tar. The machine applies the difference to its checkout of `main` with `git apply --index` and commits it; one
+  that does not apply ends the job as broken. `"send":"tar"`, or no `send`, is the tar alone, as above. The queue sends a
+  difference only for a commit that GitHub shows; other changes go as a tar.
 - **Back come** `started <number> <word>`, the log, and `ended <word> <exit code> <seconds>`. `waits <n>` before them, at once and each minute, while every place is taken: `n` calls came earlier. Neither: the server takes no job, or is away. No last line with the first line's word: the result is unknown, since the log can say anything, or the machine ran out of memory.
 - **Limits:** 30 minutes from `started` (then the exit code is 124), 4 threads, 12 GB, 200 MB of files, a log of 50 MB, 40 GB written to its disk.
 - **All machines together** get 110 GB (`units/build.slice`), so the server keeps the rest for itself. Past that the kernel ends the largest machine; its call ends as one that broke off.

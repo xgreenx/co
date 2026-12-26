@@ -30,6 +30,8 @@ class Order:
     word: str
     command: list[str]
     files: int
+    # `tar`: the whole commit; `diff`: `git diff --binary --full-index` against the image's main.
+    kind: str = "tar"
 
 
 @dataclass(frozen=True)
@@ -61,8 +63,8 @@ class Machine:
         self.folder, self.size, self.extra = folder, size, extra
         self.word = secrets.token_hex(24)
 
-    def input_disk(self, command: list[str], files) -> Path:
-        """The order and the files behind it. `files` yields bytes."""
+    def input_disk(self, command: list[str], files, kind: str) -> Path:
+        """The order and the files behind it, of `kind`. `files` yields bytes."""
         path = self.folder / "input"
         with path.open("wb") as disk:
             disk.seek(PAGE)
@@ -71,7 +73,7 @@ class Machine:
                 disk.write(piece)
                 length += len(piece)
             disk.truncate(PAGE + (length + 511) // 512 * 512 + 512)
-            order = json.dumps(asdict(Order(self.word, command, length))).encode()
+            order = json.dumps(asdict(Order(self.word, command, length, kind))).encode()
             if len(order) >= PAGE:
                 raise ValueError("the command is too long")
             disk.seek(0)
@@ -103,13 +105,14 @@ class Machine:
             *self.extra,
         ]
 
-    def run(self, image: Path, command: list[str], files, write, gone=lambda: False, shut_down=False) -> int | None:
+    def run(self, image: Path, command: list[str], files, write, gone=lambda: False, shut_down=False,
+            kind: str = "tar") -> int | None:
         """The command's exit code, or BROKE where the machine ended without its last line.
 
         `write` gets the log as it comes; `gone` tells that nobody listens any longer. With `shut_down` the machine goes
         off by itself, so that its disk is whole afterwards; without, it is cut off at the last line.
         """
-        order = self.input_disk(command, files)
+        order = self.input_disk(command, files, kind)
         end = time.monotonic() + self.size.seconds
         with subprocess.Popen(
             self.arguments(self.copy_of(image), order), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
