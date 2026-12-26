@@ -32,6 +32,7 @@ use crate::allowance::InWork;
 use crate::beside::{Area, Group};
 use crate::free::FreeRow;
 use crate::holds::Holds;
+use crate::live::ReadFirst;
 use crate::plan::{HandFile, Planned, Rewrite};
 use crate::sets::QuestionsError;
 use crate::split::{SplitAnswer, Unanswered};
@@ -90,6 +91,9 @@ pub enum CompanyError {
     /// The company refuses it, for a reason the member reads.
     #[error(transparent)]
     Refused(#[from] Refusal),
+    /// A verdict is refused until its reviewer read something.
+    #[error(transparent)]
+    ReadFirst(#[from] ReadFirst),
     /// The task does not load.
     #[error(transparent)]
     Load(#[from] LoadError),

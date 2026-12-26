@@ -816,7 +816,11 @@ fn a_new_file_below_a_folder_git_knows_goes_with_its_run() -> Outcome {
     let what = of("src/more/next.rs", "fn next() {}\n")?;
     let new = vec!["src/more/next.rs".to_owned()];
     assert_eq!(bench.goes(&what)?, Goes::There { new });
-    assert_eq!(bench.git(&["status", "--short"])?, "?? src/more/");
+    assert_eq!(
+        bench.git(&["ls-files", "src/more"])?,
+        "",
+        "git knows it no more than before"
+    );
     done("src/more/next.rs")?;
 
     for (file, text, why) in [

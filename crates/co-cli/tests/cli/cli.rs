@@ -5,6 +5,7 @@ use co_cli::Cli;
 use co_cli::provenance::Provenance;
 use co_core::{CODE_OWNER, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, SECURITY_AUDITOR, TEAM_LEAD};
 use std::error::Error;
+use std::io;
 use std::process::{Command, Stdio};
 
 #[test]
@@ -41,6 +42,24 @@ fn an_unknown_command_exits_2_with_its_name() -> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("frobnicate").output()?;
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8(out.stderr)?.contains("frobnicate"));
+    Ok(())
+}
+
+/// `co usage --prices | head -1` prints the line and nothing on the errors. Break: tell of each output that was not
+/// written.
+#[test]
+fn a_reader_that_closes_the_output_early_is_told_nothing() -> Result<(), Box<dyn Error>> {
+    let (reader, output) = io::pipe()?;
+    drop(reader);
+    let ended = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["usage", "--prices"])
+        .stdin(Stdio::null())
+        .stdout(output)
+        .stderr(Stdio::piped())
+        .spawn()?
+        .wait_with_output()?;
+    assert_eq!(String::from_utf8(ended.stderr)?, "");
+    assert_eq!(ended.status.code(), Some(1));
     Ok(())
 }
 

@@ -1,21 +1,26 @@
 //! `co verdict`: a session's verdict in its role on a pull request, a release, a push or the route.
 
+use std::env;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{Body, Decision, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD, TaskId};
-use co_github::{Carry, GitHub};
+use co_core::{
+    Body, Decision, GitDir, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD, TaskId,
+};
+use co_github::{Carry, GitHub, Source};
 use co_messages::envelope::{Kind, MessageId, Received, Sender, ShowRoute};
 use co_messages::queue::{QueueCheck, Stop};
 use co_review::answers::{AskedAt, Ring};
-use co_review::company::Company;
+use co_review::change::{AtHand, Checkout};
+use co_review::company::{Company, CompanyError};
+use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::finish::MetAnswer;
 use co_review::handed::Others;
-use co_review::live::{Live, Reads};
+use co_review::live::{Live, ReadFirst, Reads};
 use co_review::verdict::{Judgment, Word};
 use co_store::called::called;
 use co_store::roster::Roster;
@@ -24,6 +29,7 @@ use co_store::task::{Carries, CarryError, Task, Who};
 
 use super::{Asked, Keys, Post, Recorded};
 use crate::about::About;
+use crate::cmd::doers::FetchesAs as _;
 use crate::cmd::msg::{ANSWER, BodyFile, Print};
 use crate::{Checked, Command, Context};
 
@@ -53,8 +59,8 @@ pub struct VerdictArgs {
     /// changes, at the live head.
     #[arg(long)]
     pub findings: Option<PathBuf>,
-    /// With --findings reading `since`: a clone holding the PR's head and the head of your own last verdict, where co
-    /// measures the change since.
+    /// With --findings reading `since`: a clone of the PR's repository holding the head of your own last verdict, where co
+    /// measures the change since; default: the current directory, where it is one.
     #[arg(long)]
     pub clone: Option<PathBuf>,
     /// Manager only: the position of a subagent it ran.
@@ -97,6 +103,7 @@ impl Command for VerdictArgs {
         let reads = VerdictReads {
             github: &github,
             carry: place.carry(&github)?,
+            source: Source::github(place.build().fetches_as()),
         };
         self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
         Ok(ExitCode::SUCCESS)
@@ -109,9 +116,42 @@ pub struct VerdictReads<'g, G> {
     pub github: &'g G,
     /// Tells which earlier verdicts a merge of the PR's base carried; none where the store is a copy.
     pub carry: Option<Carry<'g>>,
+    /// Where the commits come from that the reviewer's clone lacks.
+    pub source: Source,
 }
 
 impl VerdictArgs {
+    /// The clone the review is measured in, with the head and the base of `pr` as `live` has them: the one named, else the
+    /// current directory where that is a clone of the repository.
+    fn at_hand(&self, source: &Source, pr: &PullRequestRef, live: Option<&Live>) -> Option<AtHand> {
+        let named = self.clone.clone().or_else(|| {
+            let here = env::current_dir().ok()?;
+            (GitDir::of(&here)?.origin().as_ref() == Some(&pr.repo)).then_some(here)
+        })?;
+        let commits: Vec<&Sha> = live.map(Live::commits).unwrap_or_default();
+        Some(AtHand::of(Checkout::at(named), source, &pr.repo, &commits))
+    }
+
+    /// What the reviewer of `pr` has to read before its verdict counts, as `first` names it.
+    fn unread(
+        &self,
+        first: &ReadFirst,
+        co: &Company<'_>,
+        github: &impl GitHub,
+        (pr, clone): (&PullRequestRef, &Checkout),
+    ) -> Result<String, Refusal> {
+        let pull = github.pull_request(Some(&pr.to_string()), None, Path::new("."))?;
+        Ok(match &first.since {
+            Some(since) => clone.since(since, &pull.head_sha)?,
+            None => co.diff(&DiffAsk {
+                pr: &pull,
+                clone,
+                since: false,
+                on_behalf: self.on_behalf.as_deref(),
+            })?,
+        })
+    }
+
     /// The questions of this session's role about `pr` at its head, before a verdict on it; none where the settings hold
     /// none for a reviewer.
     fn before(
@@ -164,7 +204,7 @@ impl VerdictArgs {
         reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
-        let VerdictReads { github, carry } = reads;
+        let VerdictReads { github, carry, source } = reads;
         let typed = match &self.findings {
             Some(path) => Some(Findings::load(path).map_err(|e| Refusal::new(format!("--findings {e}")))?),
             None => None,
@@ -218,6 +258,8 @@ impl VerdictArgs {
             }
             _ => None,
         };
+        let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
+        let clone = clone.as_ref().map(AtHand::checkout);
         let judgment = Judgment {
             task_id: self.id.as_str(),
             subject: &self.subject,
@@ -232,7 +274,7 @@ impl VerdictArgs {
             typed: typed.as_ref(),
             words: &words,
             judged: &[],
-            clone: self.clone.as_deref(),
+            clone: clone.map(Checkout::path),
         };
         let weighed = co.weigh(github, &judgment)?;
         if let Some(Ring { member, text }) = weighed.rings {
@@ -243,10 +285,24 @@ impl VerdictArgs {
             return Err(refused);
         }
         co.judge_reviews(&self.id, &self.met)?;
-        let task = co.verdict(&Judgment {
+        let judgment = Judgment {
             judged: &weighed.judged,
             ..judgment
-        })?;
+        };
+        let task = match co.verdict(&judgment) {
+            Err(CompanyError::ReadFirst(first)) => {
+                let shown = pr.zip(clone).map(|at| self.unread(&first, &co, github, at));
+                let Some(unread) = shown.transpose().unwrap_or_else(|error| {
+                    tracing::warn!(%error, "what the reviewer has to read first is not printed");
+                    None
+                }) else {
+                    return Err(first.into());
+                };
+                out.print(unread)?;
+                return Err(Refusal::new(format!("{first}. It stands above.")));
+            }
+            recorded => recorded?,
+        };
         let recorded = task
             .verdicts()
             .next_back()

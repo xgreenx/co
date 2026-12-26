@@ -24,13 +24,13 @@ use co_core::{
     At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
     SessionRecord, SystemClock, TaskId, WATCHER,
 };
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
-use co_github::{Carry, Known};
+use co_github::{Carry, FetchLogin, Known, Source};
 use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
@@ -1952,13 +1952,19 @@ impl Desk {
 
     /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.
     fn verdict(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let mut out = Vec::new();
+        self.verdict_into(&mut out, key, args)?;
+        Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// The same, printed into `out`, also what stands above a refusal.
+    fn verdict_into(&self, out: &mut Vec<u8>, key: &str, args: &[&str]) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         let CompanyArgs::Verdict(verdict) = action(&line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
-        let mut out = Vec::new();
         // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
@@ -1968,9 +1974,13 @@ impl Desk {
                 Known::home(company.home()?),
                 Carry::monotonic(),
             )),
+            source: Source {
+                address: format!("file://{}/", self.case.home.path().join("github").display()),
+                protocol: "file",
+                login: FetchLogin::Nobody,
+            },
         };
-        verdict.record(&company, &store, reads, &mut out)?;
-        Ok(String::from_utf8(out).expect("text"))
+        verdict.record(&company, &store, reads, out)
     }
 
     /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.
@@ -2361,6 +2371,39 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let settled = task.settled.get(&pull(URL)).map(|settled| settled.body.state);
     assert_eq!(settled, Some(PrState::Merged));
+}
+
+/// A verdict on a commit that the request has left is refused, and what changed since stands above the refusal. Break:
+/// name the two commits alone, and the reviewer has to ask for what lies between.
+#[test]
+fn a_verdict_on_an_old_head_prints_what_changed_since() {
+    let mut desk = Desk::new();
+    let clone = desk.case.home.path().join("tool");
+    clone.init("main");
+    let commit = |text: &str| {
+        fs::write(clone.join("a.txt"), text).expect("the file");
+        clone.commit_all(text)
+    };
+    let (read, next) = (commit("one"), commit("two"));
+    desk.github.prs.get_mut(URL).expect("the PR").head_sha = commit_id(&next);
+    let whole = r#"{"decision": "approve", "read": "whole", "findings": [], "components": [{"name": "callers", "held": true, "why": "none changed"}]}"#;
+    let (typed, at) = (desk.case.saved("findings.json", whole), clone.display().to_string());
+    let mut out = Vec::new();
+    let args = [URL, "--sha", &read, "--findings", &typed, "--clone", &at];
+    let refused = desk
+        .verdict_into(&mut out, "peer", &args)
+        .expect_err("an old head")
+        .to_string();
+    assert!(
+        refused.contains(&format!("then approve with --sha {next}. It stands above.")),
+        "{refused}"
+    );
+    let out = String::from_utf8(out).expect("text");
+    assert!(
+        out.starts_with(&format!("since: {read}\nhead: {next}\nfiles:\na.txt\n")),
+        "{out}"
+    );
+    assert!(out.contains("-one") && out.contains("+two"), "{out}");
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`

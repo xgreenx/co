@@ -302,7 +302,7 @@ impl Company<'_, Store> {
                 answers.push(Answered {
                     to: to.clone(),
                     grounds,
-                    mended: given.mended.clone(),
+                    mended: given.mended.as_ref().map(|named| named.of(github, at.pr)).transpose()?,
                 });
             }
             self.log(at, RowBody::Answered { answers }, "answered")?;
