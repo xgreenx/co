@@ -68,6 +68,12 @@ impl<'d> Change<'d> {
     }
 }
 
+/// Whether `line` is a comment, whose further lines begin with a star in a script, or brings a name into a script.
+pub(crate) fn runs_nothing(line: &str, is_script: bool) -> bool {
+    let line = line.trim_start();
+    line.starts_with("//") || is_script && ["*", "/*", "import "].iter().any(|begin| line.starts_with(begin))
+}
+
 impl Hunk<'_> {
     /// The hunk that `line` heads, without its text.
     fn headed(line: &str) -> Option<Self> {
@@ -89,11 +95,9 @@ impl Hunk<'_> {
     }
 
     /// Whether it changes more than comments and empty lines.
-    pub(crate) fn changes_code(&self) -> bool {
-        self.removed.iter().chain(&self.added).any(|line| {
-            let line = line.trim();
-            !line.is_empty() && !line.starts_with("//")
-        })
+    pub(crate) fn changes_code(&self, is_script: bool) -> bool {
+        let mut lines = self.removed.iter().chain(&self.added);
+        lines.any(|line| !line.trim().is_empty() && !runs_nothing(line, is_script))
     }
 
     /// Whether it changes a line of an item that stands on the lines `first` to `last` before it.

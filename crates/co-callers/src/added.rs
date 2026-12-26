@@ -1,6 +1,7 @@
 //! What a change adds, read from the text at its head: the index does not know it yet.
 
 use crate::Place;
+use crate::script;
 use crate::symbol::bare;
 use co_core::pattern;
 use co_core::regex::Regex;
@@ -31,8 +32,11 @@ pub(crate) struct Added {
     pub(crate) implements: Option<String>,
 }
 
-/// The name of the function, the constant or the type that begins on `line`.
-pub(crate) fn defines(line: &str) -> Option<&str> {
+/// The name of the function, the constant or the type that begins on `line` of `file`.
+pub(crate) fn defines<'l>(file: &str, line: &'l str) -> Option<&'l str> {
+    if script::is_script(file) {
+        return script::defines(line).map(|(name, _)| name);
+    }
     Some(ITEM.captures(line)?.get(2)?.as_str())
 }
 
@@ -41,7 +45,10 @@ impl Added {
     pub(crate) fn read(file: &str, lines: &[&str], line: u32) -> Option<Added> {
         let at = line.checked_sub(1)? as usize;
         let text = lines.get(at)?;
-        let own = defines(text)?;
+        if script::is_script(file) {
+            return Added::of_script(file, lines, line);
+        }
+        let own = defines(file, text)?;
         let indent = indent(text);
         let one_line = text.trim_end().ends_with([';', '}']);
         let more = lines.iter().skip(at + 1).position(|line| {
@@ -75,6 +82,26 @@ impl Added {
             is_offered: is_public(text) && text.contains("fn "),
             of,
             implements: implements.flatten(),
+        })
+    }
+
+    /// The same in a script.
+    fn of_script(file: &str, lines: &[&str], line: u32) -> Option<Added> {
+        let at = line.checked_sub(1)? as usize;
+        let (own, is_type) = script::defines(lines.get(at)?)?;
+        let comment = |line: &&&str| line.trim_start().starts_with(['/', '*']);
+        let above = lines.iter().take(at).rev().take_while(comment).count();
+        Some(Added {
+            name: format!("{}::{own}", file.replace('/', "::")),
+            at: Place {
+                file: file.to_owned(),
+                line,
+            },
+            first: line - u32::try_from(above).ok()?,
+            last: u32::try_from(script::last(lines, at) + 1).ok()?,
+            is_type,
+            of: None,
+            implements: None,
         })
     }
 }

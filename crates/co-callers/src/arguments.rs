@@ -13,22 +13,25 @@ pub(crate) struct Arguments<'t> {
 
 impl<'t> Arguments<'t> {
     pub(crate) fn of(text: &'t str) -> Arguments<'t> {
-        let begins = text.match_indices('\n').map(|(at, _)| at + 1);
         Arguments {
             text,
             plain: plain(text.as_bytes()),
-            lines: [0].into_iter().chain(begins).collect(),
+            lines: begins(text),
         }
+    }
+
+    /// Where the line `line`, from 1, begins.
+    pub(crate) fn begin(&self, line: u32) -> Option<usize> {
+        self.lines.get(line.checked_sub(1)? as usize).copied()
     }
 
     /// Where the line `line`, from 1, names `word`: at its column `column`, from 0, or wherever it stands on the line for
     /// an index that tells no column.
     pub(crate) fn named(&self, line: u32, column: u32, word: &str) -> Vec<usize> {
-        let number = line.saturating_sub(1) as usize;
-        let Some(begins) = self.lines.get(number).copied() else {
+        let Some(begins) = self.begin(line) else {
             return Vec::new();
         };
-        let ends = self.lines.get(number + 1).copied().unwrap_or(self.plain.len());
+        let ends = self.begin(line + 1).unwrap_or(self.plain.len());
         let is_part = |byte: Option<&u8>| byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'_');
         let stands = |at: &usize| {
             let before = at.checked_sub(1).and_then(|before| self.plain.get(before));
@@ -40,6 +43,29 @@ impl<'t> Arguments<'t> {
         };
         let told = Some(begins + column as usize).filter(stands);
         told.map_or_else(|| (begins..ends).filter(stands).collect(), |told| vec![told])
+    }
+
+    /// The arguments in `text`, of which the parts `asides` are no code.
+    pub(crate) fn beside(text: &'t str, asides: impl Iterator<Item = Range<usize>>) -> Arguments<'t> {
+        let mut plain = text.as_bytes().to_vec();
+        for aside in asides {
+            plain.get_mut(aside).unwrap_or_default().fill(b' ');
+        }
+        Arguments {
+            text,
+            plain,
+            lines: begins(text),
+        }
+    }
+
+    /// What stands between the brackets around `at`.
+    pub(crate) fn around(&self, at: usize) -> Option<Range<usize>> {
+        let mut deep = 0;
+        let before = self.plain.get(..at)?.iter().rposition(|byte| {
+            deep += turn(*byte);
+            deep == 1
+        })?;
+        self.after(before)
     }
 
     /// Where the arguments stand that the call gives whose name ends at `at`.
@@ -95,7 +121,7 @@ impl<'t> Arguments<'t> {
     }
 
     /// Each of the arguments `given`, without the blanks around it.
-    fn each(&self, given: &Range<usize>) -> Vec<Range<usize>> {
+    pub(crate) fn each(&self, given: &Range<usize>) -> Vec<Range<usize>> {
         let mut deep = 0;
         let plain = self.plain.get(given.clone()).unwrap_or_default();
         let commas = plain.iter().zip(given.clone()).filter(|(byte, _)| {
@@ -112,6 +138,12 @@ impl<'t> Arguments<'t> {
         });
         each.collect()
     }
+}
+
+/// Where each line of `text` begins.
+fn begins(text: &str) -> Vec<usize> {
+    let after = text.match_indices('\n').map(|(at, _)| at + 1);
+    [0].into_iter().chain(after).collect()
 }
 
 /// How many brackets deeper the text stands after `byte`.
