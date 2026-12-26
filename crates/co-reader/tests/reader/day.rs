@@ -163,8 +163,8 @@ fn a_turn_beside_a_word_for_a_secret_stays_out() {
     }
 }
 
-/// Breaks: look at each line alone; leave a line's marks in it; go from the first lines on; or look for a message's
-/// credentials alone.
+/// Breaks: look at each line alone; leave a line's marks in it; go from the first lines on; join four
+/// lines at once; or look for a message's credentials alone.
 #[test]
 fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
     let (approvals, shape) = (approvals(), SHAPE.to_owned());
@@ -183,6 +183,8 @@ fn a_key_is_found_by_its_shape_and_line_however_it_is_broken() {
     }
     let of_a_note = Key::find("one\nmade-up-token=\nkTBGzvAmwufUxbvJDCTba1B2", &approvals);
     assert_eq!(of_a_note.map(|key| key.line), Some(2));
+    let to_its_edge = Key::find("one\nmade-up-seal-\n12345678\nthree", &approvals);
+    assert_eq!(to_its_edge.map(|key| key.line), Some(2));
     for text in [
         "one\ntwo\nthree",
         "Here is my seed phrase.",

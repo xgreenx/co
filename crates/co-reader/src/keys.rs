@@ -1,7 +1,6 @@
 //! Keys and passwords by the settings' shapes, found in a long text before anybody reads it, and the words that announce
 //! one.
 
-use std::iter;
 use std::sync::LazyLock;
 
 use co_core::{Approvals, pattern};
@@ -38,14 +37,14 @@ impl Key {
             return Some(key);
         }
         let bare: Vec<&str> = lines.iter().map(|line| line.trim_matches(MARKS)).collect();
-        // The last lines stand in windows shorter than the others.
-        let ends = bare.iter().copied().chain(iter::repeat_n("", LINES - 1));
-        let padded: Vec<&str> = ends.collect();
-        let joined = padded.windows(LINES).map(<[&str]>::concat);
-        joined
-            .enumerate()
-            .rev()
-            .find_map(|(line, joined)| at((line, joined.as_str())))
+        // Two lines before more: a shape may end at a word's edge, which the line behind the key would take away.
+        (2..=LINES).find_map(|many| {
+            let joined = bare.windows(many).map(<[&str]>::concat);
+            joined
+                .enumerate()
+                .rev()
+                .find_map(|(line, joined)| at((line, joined.as_str())))
+        })
     }
 
     /// Whether `text` holds a word that announces a secret.

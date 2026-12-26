@@ -22,12 +22,14 @@ use co_messages::question::{About, AboutError};
 use co_messages::queue::QueueCheck;
 
 use self::button::{Acts, ButtonArgs, Now};
+use self::hint::Hints as _;
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use super::question::{AlikeArgs, Joined};
 use crate::{Checked, Command, Context, NO};
 use co_store::called::called;
 
 pub mod button;
+mod hint;
 
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
