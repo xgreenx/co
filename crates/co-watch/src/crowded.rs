@@ -349,10 +349,22 @@ impl<G: GitHub> Crowd<G> {
         let Some(tip) = &ask.tip else {
             return Ok(refused.map(|(text, ..)| text));
         };
+        let change_in_line = |row, mends| Finished {
+            member: asking.member.to_string(),
+            name: asking.name.to_string(),
+            repo: ask.repo.clone(),
+            own: ask.own.clone(),
+            row,
+            tip: tip.clone(),
+            since: now.into(),
+            told: None,
+            mends,
+            room: false,
+        };
         Ok(match refused {
             None => {
                 match ask.own {
-                    Some(_) => self.line.leave(&ask.repo, &tip.branch),
+                    Some(_) => self.line.goes_in(change_in_line(None, None), now),
                     None => self.line.drafts_by(&ask.repo, &tip.branch, now),
                 }
                 None
@@ -370,18 +382,7 @@ impl<G: GitHub> Crowd<G> {
                          team lead makes room for it"
                     )
                 });
-                let before = self.line.join(Finished {
-                    member: asking.member.to_string(),
-                    name: asking.name.to_string(),
-                    repo: ask.repo.clone(),
-                    own: ask.own.clone(),
-                    row,
-                    tip: tip.clone(),
-                    since: now.into(),
-                    told: None,
-                    mends,
-                    room: false,
-                });
+                let before = self.line.join(change_in_line(row, mends));
                 Some(format!(
                     "{text}{mend}. Until it is joined or has a place it waits in line for a place, {before} before it: it counts as \
                      no work of yours, so take another piece, and you hear once a place is free. A push to `{}` makes it work again",

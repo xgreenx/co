@@ -246,7 +246,7 @@ fn tip(name: &str, letter: &str) -> Option<Tip> {
 }
 
 /// An event of the repository.
-fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
+pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
     GitHubEvent {
         delivery: None,
         kind,
@@ -528,8 +528,8 @@ fn a_push_after_the_call_keeps_the_place_for_its_time() {
     assert_eq!(refused(&crowding, "sign", "a"), None, "its time is over");
 }
 
-/// Breaks: let the place go once its draft is open, which does not count yet; keep it for a draft past its time; or for a
-/// request that is ready, which counts itself.
+/// Breaks: let the place go once its draft is open, which does not count yet, or once that may be made ready, which GitHub
+/// shows a moment later; keep it for a draft past its time; or for a request that is ready, which counts itself.
 #[test]
 fn a_place_stays_with_its_change_until_the_draft_is_ready() {
     let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -552,9 +552,38 @@ fn a_place_stays_with_its_change_until_the_draft_is_ready() {
     assert_eq!(crowding.told(), [], "the place is not free");
     assert!(refused(&crowding, None, "door"));
     assert!(!refused(&crowding, Some(URL), "change-9"), "it is made ready");
+    assert_eq!(crowding.told(), [], "GitHub shows a draft still");
+    assert!(refused(&crowding, None, "door"));
 
     crowding.has(vec![open(9, "c.rs")]);
     assert!(crowding.told()[0].1.contains("`door`"), "one place for one request");
+}
+
+/// Breaks: let a second change in while GitHub shows the first, which never waited, as a draft still; or keep the place of
+/// a request that was ready and then merged.
+#[test]
+fn one_that_goes_in_at_once_has_its_place_before_github_shows_it() {
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), draft]);
+    let refused = |crowding: &Crowding, own, branch| {
+        crowding
+            .judge
+            .refused_at(own, &["c.rs"], "", tip(branch, "a"))
+            .is_some()
+    };
+    assert!(!refused(&crowding, Some(URL), "change-9"));
+    assert!(refused(&crowding, None, "door"), "both places are taken");
+
+    let ready = GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    };
+    crowding.judge.0.line.hear(&ready);
+    crowding.has(vec![open(5, "a.rs")]);
+    assert!(!refused(&crowding, None, "door"), "it merged");
 }
 
 /// Break: keep a row where its author has two that it may be.

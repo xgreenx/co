@@ -273,9 +273,16 @@ impl PlaceLine {
         });
     }
 
-    /// Takes the change on `branch` of `repo` out of the line.
-    pub fn leave(&self, repo: &Repo, branch: &str) {
-        self.change(|line| line.retain(|one| !one.is(repo, branch)));
+    /// The draft of `change` may be made ready at `now`. GitHub shows it as a draft for a moment still, so its place stays
+    /// its own until an event tells that it is ready.
+    pub(crate) fn goes_in(&self, change: Finished, now: Timestamp) {
+        self.change(|line| {
+            let told = Some(now.into());
+            match line.iter_mut().find(|one| one.is(&change.repo, &change.tip.branch)) {
+                Some(one) => one.told = told,
+                None => line.push(Finished { told, ..change }),
+            }
+        });
     }
 
     /// Those that wait and whose author has not heard of a place.
@@ -346,8 +353,8 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again, but one whose author heard of a place keeps that; and a request that
-    /// merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red main one.
+    /// A push to a branch makes it work again, but one whose author heard of a place keeps that. A request that is ready or
+    /// closed has left the line, and one that merged, closed or went back to a draft frees a place. The end of a run on a branch may be that of the red main one.
     fn hear(&self, event: &GitHubEvent) {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
@@ -361,6 +368,13 @@ impl Hears for PlaceLine {
                         true
                     });
                 });
+            }
+        }
+        if let (Some(PrChange::Ready | PrChange::State), Some(number)) = (event.change, event.number) {
+            let left =
+                |one: &Finished| one.repo == event.repo && one.own.as_ref().is_some_and(|own| own.number == number);
+            if self.line.lock().whole().state().iter().any(left) {
+                self.change(|line| line.retain(|one| !left(one)));
             }
         }
         let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));
