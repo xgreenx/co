@@ -329,14 +329,21 @@ impl<'l> Look<'l> {
         })
     }
 
-    /// The last decision of each who judged `one`, but for its author.
-    fn judged(&self, one: &OpenPull) -> BTreeMap<&str, Decision> {
+    /// Each who judged `one`, but for its author, and whether their last word asks for changes at its newest commit. After a
+    /// push the seats tell who reads again.
+    fn judged(&self, one: &OpenPull) -> BTreeMap<&str, bool> {
+        let head = one.commits.last();
         let author = self.author(&one.pr).map(|(member, _)| member);
         let judged = self.index.open().flat_map(|task| {
             let verdicts = task.verdicts().filter(|given| {
                 given.body.subject == Subject::PullRequest(one.pr.clone())
             });
-            verdicts.map(|given| (task.member_id(given.session), given.body.decision))
+            verdicts.map(move |given| {
+                let stands =
+                    head.is_none_or(|head| given.body.sha.as_ref() == Some(head));
+                let changes = given.body.decision == Decision::Changes;
+                (task.member_id(given.session), stands && changes)
+            })
         });
         judged.filter(|(judge, _)| Some(*judge) != author).collect()
     }
@@ -350,7 +357,7 @@ impl<'l> Look<'l> {
     fn through(&self, one: &OpenPull) -> Option<Through> {
         let tested = self.tested(one);
         let judged = self.judged(one);
-        let changes = judged.values().any(|given| *given == Decision::Changes);
+        let changes = judged.values().any(|changes| *changes);
         if one.draft || tested.red || changes {
             return None;
         }
@@ -817,9 +824,16 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
             told.0
                 .retain(|pr| pr.repo != row.repo || open.iter().any(|one| one.pr == *pr));
             // Its author hears of a place, and goes on with other work until then.
+            // How far the tests are is asked only where somebody is to hear which one to join.
+            let done = open.iter().filter(|one| !one.fork && one.done(now));
+            let tested = match done.count() > row.most_ready {
+                true => crowd.tested(&open, now),
+                false => BTreeMap::new(),
+            };
             let in_line = crowd.line.drafts();
             let heard = crowd.staff.read(|index, roster| {
-                let mut look = Look::of((index, roster), &crowd.board, &open, now);
+                let mut look = Look::of((index, roster), &crowd.board, &open, now)
+                    .with_tested(tested);
                 look.done.retain(|one| !in_line.contains(&one.pr));
                 look.tells(row.most_ready, told)
             })?;

@@ -57,6 +57,7 @@ use co_fixtures::{
 };
 use co_github::{
     Head,
+    OpenPull,
     RollupState,
 };
 use co_messages::{
@@ -1353,6 +1354,34 @@ fn a_request_whose_seat_somebody_took_takes_no_other_in() {
     assert_eq!(judge.nearest(&[PLAIN]), Some(9), "its seats are open");
     seats.take(FIRST, Some(URL)).expect("the seat");
     assert_eq!(judge.nearest(&[PLAIN]), Some(10));
+}
+
+/// Breaks: let a word at an older commit stand, though another of that role approved the newest since; or say of a request
+/// with all its reviews that its seats are not the caller's, and name none.
+#[test]
+fn a_request_whose_seats_are_all_filled_has_all_its_reviews() {
+    let mut seats = Seats::of(READY);
+    seats.second("dry-second", Presence::Idle);
+    let old = Verdict {
+        sha: Some(commit_id(NEXT)),
+        name: name(SECOND),
+        ..verdict_of("developer", Decision::Changes)
+    };
+    seats.write(SECOND, old);
+    seats.verdict(FIRST, "developer", Decision::Approve);
+    seats.verdict(LEAD, "team-lead", Decision::Approve);
+    let mut github = FakeGitHub::default();
+    let ninth = OpenPull {
+        commits: vec![commit_id(NEXT), commit_id(HEAD)],
+        ..open(9, PLAIN)
+    };
+    github.open_in.insert(REPO.to_owned(), vec![ninth]);
+    let board = seats.duty.board.clone();
+    let judge = Judge::over(&seats.desk, Arc::new(github), board);
+    seats.turn();
+    assert!(judge.through(9).is_some(), "all its reviews are in");
+    let why = seats.take(SECOND, Some(URL)).expect_err("no seat");
+    assert!(why.contains("waits for no review"), "{why}");
 }
 
 /// Breaks: name one that every reviewer approved, or hold one back that its author has to push to.

@@ -1269,6 +1269,13 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
     assert_eq!(less.judge.nearest(&["a.rs"]), Some(12), "one of eight");
     let begun = judge(waits(), since("10:02:00"));
     assert_eq!(begun.judge.nearest(&["elsewhere.rs"]), Some(5), "none yet");
+    let ahead = judge(since("10:06:00"), since("10:02:00"));
+    let named = ahead.judge.nearest(&["elsewhere.rs"]);
+    assert_eq!(
+        named,
+        Some(5),
+        "GitHub's clock is ahead: they have only begun"
+    );
     let red = judge(
         ended(RollupState::Failure, Outcome::Failed),
         since("10:00:00"),
@@ -1282,6 +1289,24 @@ fn a_request_whose_tests_are_half_done_takes_no_other_in() {
         .expect("both are taken");
     assert!(why.contains("a place comes free soon"), "{why}");
     assert!(!why.contains("co pr join"), "{why}");
+}
+
+/// Break: tell the author of a request too many to join one whose tests are nearly done, which `co pr join` then refuses.
+#[test]
+fn the_duty_names_no_request_that_a_join_refuses() {
+    let requests = vec![open(12, "a.rs"), open(9, "a.rs"), open(5, "b.rs")];
+    let mut crowding = Crowding::new(requests.clone());
+    let mut github = Crowding::github(requests);
+    let passed = ci_at(HEAD, Some(RollupState::Success), "", "main");
+    github.ci.insert(URL.to_owned(), passed);
+    crowding.judge = Judge::over(&crowding.desk, Arc::new(github), CallBoard::default());
+    crowding.duty = crowding.judge.duty();
+    assert!(crowding.judge.through(9).is_some(), "a join is refused");
+    let told = crowding.told();
+    let [(_, text)] = told.as_slice() else {
+        panic!("one author hears: {told:?}")
+    };
+    assert!(text.contains(&format!("co pr join {OLDEST}")), "{text}");
 }
 
 /// Breaks: open one more where none takes another in; or name none of what the refusal has to name.

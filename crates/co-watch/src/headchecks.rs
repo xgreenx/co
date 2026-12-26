@@ -242,7 +242,8 @@ impl<G: GitHub> HeadChecks<G> {
 
     /// How many tenths of the usual time in `repo` the checks of `ci` have run at `now`, nine at most while they do.
     fn tenths(&self, repo: &Repo, ci: &Ci, now: Timestamp) -> Option<u8> {
-        let ran = now.duration_since(ci.began()?.into()).as_millis();
+        // GitHub's clock may be ahead of this one.
+        let ran = now.duration_since(ci.began()?.into()).as_millis().max(0);
         let usual = self.usual(repo)?.as_millis().max(1);
         Some(u8::try_from(ran * 10 / usual).map_or(9, |tenths| tenths.min(9)))
     }

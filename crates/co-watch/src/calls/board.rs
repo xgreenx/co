@@ -460,7 +460,8 @@ impl SeatTakes {
             let Some(pr) = pr else {
                 return Err(NotTaken::Nothing);
             };
-            let Some(followed) = self.board.seats(pr) else {
+            let open = |followed: &Followed| !followed.seats.is_empty();
+            let Some(followed) = self.board.seats(pr).filter(open) else {
                 return Err(NotTaken::NoSeat(pr.clone()));
             };
             let seats: Vec<String> =
