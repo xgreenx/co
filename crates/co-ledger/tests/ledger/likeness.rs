@@ -5,7 +5,6 @@ use co_ledger::Likeness;
 
 /// Two pieces of work that each brought a counter of the programs started and the bytes read.
 const COUNTED_IN_TESTS: &[&str] = &[
-    "A question can be answered wrongly, a count can't.",
     "The stand-ins that the tests already use for GitHub, git and the store count what is asked of them: calls, programs started, files and bytes read.",
     "One table of the tests runs each command, each duty of the daemon, each hook and a start of the daemon on a made-up store with 10 and with 300 tasks and requests, twice in a row: the counts of the second size may exceed the first only where the table says so with a reason, and a second run or a restart asks nothing again that can't have changed.",
     "A new command, duty or hook without a line in the table is red.",
@@ -15,7 +14,6 @@ const COUNTED_IN_TESTS: &[&str] = &[
 const COUNTED_IN_USE: &[&str] = &[
     "What tests with made-up data miss shows in use.",
     "For each hour and each part of the daemon: processor time, its own and its children's, bytes read, programs started, calls to GitHub; for each command its middle and slowest time.",
-    "Kept on disk, by version.",
     "A version's first full hour is set against the same measure of the version before, per event handled and not per hour, since the load changes: a part that costs clearly more is told to the developer who changed it, with both numbers.",
     "One command shows the table, and what is worst stands first.",
 ];
@@ -24,26 +22,38 @@ const OTHERS: &[&[&str]] = &[
     &[
         "The menu of the page opens with one press on a phone, and closes with the next.",
         "Its entries stand in the order that the reader gave them.",
+        "Each entry says in a few words where it leads, and a blind reader hears the same words.",
+        "A new entry comes last until somebody moves it.",
     ],
     &[
         "A letter that nobody opened for a week is read out by the porter.",
         "The porter writes down who heard it.",
+        "Letters with a black border go to the family at once, whatever the hour.",
+        "Parcels wait in the cellar, sorted by street and by weight.",
     ],
     &[
         "The lamp in the hall goes out once the last guest has left.",
         "A guest who comes back finds it lit within a second.",
+        "In summer it stays dark until nine, in winter until five.",
+        "A broken bulb is replaced by the caretaker on the same evening.",
     ],
     &[
         "A key that was lent stands in the book with its borrower and the day.",
         "The book names each key that is late.",
+        "Whoever loses one pays for a new lock and tells the neighbours.",
+        "The cellar and the attic share a key, the garden has its own.",
     ],
     &[
         "The bread is baked before the shop opens, and what is left at noon costs half.",
         "The baker counts the loaves at night.",
+        "Rye takes three hours and wheat two, so the oven is never empty.",
+        "On Sundays the shop sells cake alone, and the queue goes round the corner.",
     ],
     &[
         "A picture on the page is shown small first and whole after a press.",
         "It keeps its place while it loads.",
+        "Below it stands who took it and where, in small grey letters.",
+        "An old browser gets a smaller one that needs no script.",
     ],
 ];
 
