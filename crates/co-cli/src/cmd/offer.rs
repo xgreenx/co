@@ -264,9 +264,13 @@ impl Offering for LiveOffers {
 }
 
 impl Looks for LiveOffers {
-    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<(), Refusal> {
+    fn open(&self, task: &TaskId, opened: LookOpened) -> Result<Vec<Tell>, Refusal> {
         let set = self.looks.settings();
-        Ok(self.looks.company(&set).end_merged(task, opened)?)
+        let words = self.looks.company(&set).end_merged(task, opened)?;
+        let tells = words
+            .into_iter()
+            .map(|word| Tell::notice(word.member, word.text, Wake::Ride));
+        Ok(tells.collect())
     }
 
     fn close(&self, task: &TaskId, row: &str, seen: String) -> Result<(), Refusal> {

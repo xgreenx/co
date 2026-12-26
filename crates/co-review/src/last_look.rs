@@ -72,6 +72,15 @@ use crate::{
 /// The longest that a look waits before somebody looks whether it waits still.
 const LONGEST: SignedDuration = SignedDuration::from_hours(7 * 24);
 
+/// What a member hears of a row that is done at its last merge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndWord {
+    /// The member's session.
+    pub member: String,
+    /// The words.
+    pub text: String,
+}
+
 /// What a look came to.
 #[derive(Debug)]
 pub enum Settled {
@@ -325,15 +334,16 @@ impl Company<'_> {
     }
 
     /// Ends the row whose requests are all merged, as `opened` tells, and opens its look beside it, in one write: each only
-    /// where that is still to do. A row whose table has no `state` column ends with its look.
+    /// where that is still to do. A row whose table has no `state` column ends with its look. Answers what the members hear of the
+    /// end, none where this ended nothing.
     pub fn end_merged(
         &mut self,
         task_id: &TaskId,
         opened: LookOpened,
-    ) -> Result<(), CompanyError> {
+    ) -> Result<Vec<EndWord>, CompanyError> {
         let store = self.store;
         let questions = self.questions_of(&store.tasks()?.tasks)?;
-        store.write(|write| {
+        let closed = store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let row = Company::one_row(
                 task_id,
@@ -349,7 +359,7 @@ impl Company<'_> {
                 None => task,
             };
             if row.closed() || row.state.is_none() || task.open_look(row.id()).is_none() {
-                return Ok(());
+                return Ok(None);
             }
             let before =
                 Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
@@ -362,9 +372,45 @@ impl Company<'_> {
                 before: &before,
                 questions: questions.clone(),
             };
-            self.end_row(write, task_id, end)?;
-            Ok(())
-        })
+            Ok::<_, CompanyError>(Some(self.end_row(write, task_id, end)?))
+        })?;
+        match closed {
+            Some(closed) => self.end_words(task_id, &closed),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// What the owner of the row that `closed` ended hears of it, and what the leads hear where that member has no row left.
+    fn end_words(
+        &mut self,
+        task_id: &TaskId,
+        closed: &Closed,
+    ) -> Result<Vec<EndWord>, CompanyError> {
+        let roster = self.staff()?;
+        let ended = closed.planned.ended(&roster);
+        let mut words: Vec<EndWord> = ended
+            .iter()
+            .map(|one| EndWord {
+                member: one.member.clone(),
+                text: format!("{task_id} {one}"),
+            })
+            .collect();
+        // The end is written: a word to the leads that fails takes the owner's with it no more.
+        match self.after_ended(task_id, &ended, None, closed.questions.clone()) {
+            Ok(after) => {
+                for last in after.last.values() {
+                    let leads = closed.task.above(&roster, &self.session.id);
+                    words.extend(leads.into_iter().map(|lead| EndWord {
+                        member: lead.to_owned(),
+                        text: format!("{task_id}: {last}"),
+                    }));
+                }
+            }
+            Err(why) => {
+                tracing::warn!(task = %task_id, %why, "co-review: the leads do not hear that a member has no row left")
+            }
+        }
+        Ok(words)
     }
 
     /// The end of `row` with each sentence of its text done, by its merged `results` and what was `seen` of it.
