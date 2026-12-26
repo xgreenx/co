@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_ledger::decisions::{Draft, Ends, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, KeptLedger, Level, Reach};
 use co_page::decisions::{Ask, Decisions, EveryDecision};
 
 use crate::{Company, MEMBERS, Outcome, TASKS};
@@ -40,7 +40,7 @@ pub(crate) fn sample() -> Outcome<Decisions> {
         ..said("2026-05-04", "Leave the search as it is until the summer.")?
     })?;
     let route = EveryDecision {
-        store: Arc::clone(company.store().reading()),
+        ledger: Arc::new(KeptLedger::of(Arc::clone(company.store().reading()))),
         staff: company.staff(),
         screens: company.screens(),
         build: company.build(),

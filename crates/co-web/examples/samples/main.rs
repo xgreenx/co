@@ -38,7 +38,7 @@ use co_core::{
     Whole as _,
 };
 use co_ledger::Signature;
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
+use co_ledger::decisions::{Draft, Ends, KeptLedger, Ledger, Level, Line, Reach};
 use co_ledger::notes::{
     AnyOf, Event as Trigger, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showing, Shown, Source,
     Topic, Without,
@@ -765,6 +765,7 @@ impl Company {
             build: self.build(),
             written: Arc::default(),
             store: Arc::clone(self.store().reading()),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(self.store().reading()))),
         };
         Ok(route.serve(())?)
     }

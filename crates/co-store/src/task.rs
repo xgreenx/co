@@ -24,8 +24,8 @@ use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Chatted, Event, Group, Left, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Refuses, ReleaseRef, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told, Verdict,
-    WATCHER, WordId,
+    Refusal, Refuses, ReleaseRef, Repo, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Told,
+    Verdict, WATCHER, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -357,6 +357,8 @@ pub struct Task {
     pub row_prs: HashMap<String, Vec<PullRequestRef>>,
     /// Where in `events` the takes, the returns and the ends of each plan row stand, by its id, in order.
     pub row_events: HashMap<String, Vec<usize>>,
+    /// The repositories of the PRs it links or holds a verdict on.
+    pub pr_repos: BTreeSet<Repo>,
 }
 
 /// A note to the owner in a task's log.
@@ -520,6 +522,7 @@ impl Task {
                 if self.prs.insert(linked.url.clone(), author.clone()) != Some(author) {
                     self.names_rows(&linked.url, None);
                 }
+                self.links_repo(&linked.url);
                 if !linked.author.is_empty() {
                     self.outside.insert(linked.url.clone(), linked.author.clone());
                 }
@@ -572,7 +575,12 @@ impl Task {
                     groups.shift_remove(&untagged.importance);
                 }
             }
-            Body::Verdict(_) => self.judged.push(self.events.len()),
+            Body::Verdict(verdict) => {
+                self.judged.push(self.events.len());
+                if let Some(pr) = verdict.subject.pull_request() {
+                    self.links_repo(pr);
+                }
+            }
             Body::Told(_) => self.told.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
@@ -681,6 +689,13 @@ impl Task {
         }
         self.events.push(event);
         Ok(())
+    }
+
+    /// Notes the repository of `pr`, which it links or judges.
+    fn links_repo(&mut self, pr: &PullRequestRef) {
+        if !self.pr_repos.contains(&pr.repo) {
+            self.pr_repos.insert(pr.repo.clone());
+        }
     }
 
     /// `pr` is for `rows` from now on; for none that its link names without them.

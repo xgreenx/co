@@ -8,6 +8,7 @@ use co_cli::cmd::slack::shelf::Pages as _;
 use co_core::{Build, KeptBack, PrLinked, Released, StaffLimits};
 use co_fixtures::settings::settings;
 use co_fixtures::tasks::{URL, session};
+use co_ledger::decisions::KeptLedger;
 use co_page::tasks::OpenTasks;
 use co_reader::SlackLevel;
 use co_watch::unnamed::StoreScreens;
@@ -31,6 +32,7 @@ impl Office {
             screens: Arc::new(screens),
             build,
             written: Arc::default(),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(self.company.shared().reading()))),
         }))
     }
 }

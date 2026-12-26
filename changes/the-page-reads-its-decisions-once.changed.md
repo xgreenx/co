@@ -1,0 +1,1 @@
+- **An open page costs the daemon less.** The decisions are read again only once their log changed, and each task keeps the repositories of its pull requests, where both were worked out anew for every look at the table.

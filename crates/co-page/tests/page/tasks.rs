@@ -8,6 +8,7 @@ use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
 use co_fixtures::orders::Orders as _;
 use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
+use co_ledger::decisions::KeptLedger;
 use co_page::tasks::{Bases, Filled, OpenRow, OpenTask, OpenTasks, Stand, Work};
 use co_shown::Line;
 use co_store::log::LogRow as _;
@@ -67,6 +68,7 @@ impl Page {
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
             written: Arc::default(),
+            ledger: Arc::new(KeptLedger::of(Arc::clone(self.store().reading()))),
         }
     }
 }
