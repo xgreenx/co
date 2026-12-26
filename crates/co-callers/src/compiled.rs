@@ -33,6 +33,7 @@ use std::{
         BTreeMap,
         BTreeSet,
     },
+    ffi::OsStr,
     fs,
     io,
     path::{
@@ -53,6 +54,9 @@ const ASK: Duration = Duration::from_secs(60);
 const TARGETS: [&str; 2] = ["--bins", "--tests"];
 /// The same of a library. Cargo refuses it where no package has one.
 const LIBRARY: &str = "--lib";
+
+/// The variable by which cargo starts a program in the place of the compiler.
+const WRAPPER: &str = "RUSTC_WORKSPACE_WRAPPER";
 
 /// Why a repository gave no lists.
 #[derive(Debug, thiserror::Error)]
@@ -319,7 +323,10 @@ impl Build<'_> {
         let env = self.env(&at, &lists, fenced.as_ref(), runner)?;
         if let Some(fenced) = &fenced {
             let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
-            let fetch = Command::new(words, BUILD).cwd(&at).env(env.clone());
+            let mut bare = env.clone();
+            // Cargo asks the compiler for its version through it, and in the fetch no program of ours starts.
+            bare.0.remove(OsStr::new(WRAPPER));
+            let fetch = Command::new(words, BUILD).cwd(&at).env(bare);
             fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
         }
         let workspace = self.workspace(&at, &env, runner)?;
@@ -462,10 +469,7 @@ impl Build<'_> {
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
-            (
-                "RUSTC_WORKSPACE_WRAPPER",
-                self.program.as_os_str().to_owned(),
-            ),
+            (WRAPPER, self.program.as_os_str().to_owned()),
             // An incremental build looks at changed functions alone, and the others would be in no list.
             ("CARGO_INCREMENTAL", "0".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
