@@ -737,6 +737,25 @@ fn a_started_publisher_is_detached_and_logs_to_its_file() {
     assert_eq!(lines[2], "stdin ", "its standard input is empty");
 }
 
+/// Breaks: start a publisher at each write; or look at the lock and keep it, so that the one started leaves at once.
+#[test]
+fn a_write_starts_a_publisher_only_while_none_is_at_work() {
+    let main = Main::open();
+    let log = main.clones.dir().join("publish.log");
+    // Its log is made before the start returns.
+    let store = main
+        .store()
+        .publishing(Spawn::new(PathBuf::from("/usr/bin/true"), log.clone()));
+    let publisher = Publisher::new(&store, main.login(), main.address());
+    let held = publisher.lock().expect("the lock").expect("free");
+    Main::write(&store, "{}");
+    assert!(!log.exists(), "one is at work");
+    drop(held);
+    Main::write(&store, "{\"n\": 2}");
+    assert!(log.exists());
+    assert!(publisher.lock().expect("the lock").is_some(), "the look let it go");
+}
+
 /// `co task list`'s line for commits origin lacks names `co publish` and the log it writes.
 #[test]
 fn the_table_names_co_publish_and_its_log_while_commits_wait() {

@@ -325,7 +325,7 @@ pub enum Asked {
     MergeBase(String, String, String),
     /// How many commits a head has that its base lacks, of a repository, a base and a head.
     Ahead(String, String, String),
-    /// A file's text, by its repository, path and ref.
+    /// The texts of files asked together, by their repository, paths and ref.
     FileTexts(String, Vec<String>, String),
     /// Whether a release is out.
     Published(ReleaseRef),
