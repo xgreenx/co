@@ -54,7 +54,10 @@ use crate::{
         ChangedFile,
         QuestionName,
     },
-    scope::Touched,
+    scope::{
+        HeadFiles,
+        Touched,
+    },
     sets::Questions,
     verdict::Judgment,
 };
@@ -619,9 +622,14 @@ impl Company<'_, Store> {
 
 impl Questions {
     /// What a reviewer in `role` is asked about a change of `files` that nobody in the role looked at before; empty where
-    /// the settings ask the role nothing.
-    pub fn first_look(&self, role: &RoleKey, files: &[ChangedFile<'_>]) -> String {
-        let scopes = Touched::scopes(&self.touched(files));
+    /// the settings ask the role nothing. `beside` holds the texts that [`Questions::telling`] names.
+    pub fn first_look(
+        &self,
+        role: &RoleKey,
+        files: &[ChangedFile<'_>],
+        beside: &HeadFiles,
+    ) -> String {
+        let scopes = Touched::scopes(&self.touched(files, beside));
         let of_role = self.of_role(role, &scopes);
         of_role.map_or(String::new(), |of_role| self.listed(&of_role.first_look()))
     }

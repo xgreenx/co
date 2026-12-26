@@ -35,7 +35,10 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::{
-    catalog::Catalog,
+    catalog::{
+        Catalog,
+        Texts,
+    },
     compose::AGENTS,
     personality::{
         Checkout,
@@ -45,6 +48,7 @@ use super::{
         PersonalityError,
         STAMP,
         Tree,
+        Version,
         blob_id,
     },
 };
@@ -82,13 +86,7 @@ pub enum PinStateError {
 /// `build/roles.toml` at the pin, the field read.
 #[derive(Deserialize)]
 struct Roles {
-    personality: Personality,
-}
-
-/// The personality pin `build/roles.toml` names.
-#[derive(Deserialize)]
-struct Personality {
-    commit: Sha,
+    personality: Texts,
 }
 
 /// What a pin commits for its prompts folder.
@@ -96,8 +94,8 @@ struct Personality {
 pub struct Committed {
     /// The blob id of each `.claude/agents/*.md`, by file name.
     pub prompts: BTreeMap<String, String>,
-    /// The personality commit `build/roles.toml` pins.
-    pub personality: Sha,
+    /// The version of the texts that `build/roles.toml` names.
+    pub personality: Version,
 }
 
 /// What changed a prompt on main.
@@ -224,17 +222,30 @@ impl TaskPin {
         ))
     }
 
-    /// The personality commit `build/roles.toml` pins at this commit.
-    pub fn personality(&self) -> Result<Sha, PersonalityError> {
-        self.personality_in(&self.show(ROLES)?)
+    /// The version of the texts that `build/roles.toml` names at this commit.
+    pub fn personality(&self) -> Result<Version, PersonalityError> {
+        self.version(&self.texts()?)
     }
 
-    /// The personality commit a `build/roles.toml` of this pin names.
-    fn personality_in(&self, text: &str) -> Result<Sha, PersonalityError> {
+    /// The texts that `build/roles.toml` names at this commit.
+    pub(crate) fn texts(&self) -> Result<Texts, PersonalityError> {
+        self.texts_in(&self.show(ROLES)?)
+    }
+
+    /// The texts a `build/roles.toml` of this pin names.
+    fn texts_in(&self, text: &str) -> Result<Texts, PersonalityError> {
         let roles: Roles = toml::from_str(text).map_err(|e| {
             PersonalityError::Pin(format!("{ROLES} at {}: {e}", self.short()))
         })?;
-        Ok(roles.personality.commit)
+        Ok(roles.personality)
+    }
+
+    /// The version of `texts` at this commit: the repository's own are those of the company commit.
+    fn version(&self, texts: &Texts) -> Result<Version, PersonalityError> {
+        match &texts.pin {
+            Some(pin) => Ok(Version::pinned(pin.commit.clone())),
+            None => Checkout(self.root.clone()).version(texts, self.commit.clone()),
+        }
     }
 
     /// The blob id of each role prompt in the pin's `.claude/agents` tree, by file name.
@@ -253,7 +264,8 @@ impl TaskPin {
     }
 
     /// What each of `pins` commits, read in one `git cat-file --batch` in `root` whatever their number: each pin's
-    /// `.claude/agents` tree and `build/roles.toml`. A pin that lacks either gets its own error.
+    /// `.claude/agents` tree and `build/roles.toml`. One whose texts are the repository's own has them listed too. A pin
+    /// that lacks either gets its own error.
     pub fn committed(
         root: &Path,
         pins: &[TaskPin],
@@ -280,8 +292,8 @@ impl TaskPin {
                 let toml = toml
                     .filter(|toml| toml.kind == "blob")
                     .ok_or_else(|| pin.missing(ROLES))?;
-                let personality =
-                    pin.personality_in(&String::from_utf8_lossy(&toml.data))?;
+                let texts = pin.texts_in(&String::from_utf8_lossy(&toml.data))?;
+                let personality = pin.version(&texts)?;
                 Ok(Committed {
                     prompts,
                     personality,
@@ -383,14 +395,14 @@ impl TaskPin {
         )))
     }
 
-    /// The personality commit the prompts folder is stamped with, when it is a folder written whole: none for one
+    /// The version of the texts the prompts folder is stamped with, when it is a folder written whole: none for one
     /// never written, a link, or one an older co wrote without a stamp.
-    pub fn served(&self) -> Option<Sha> {
+    pub fn served(&self) -> Option<Version> {
         if !fs::symlink_metadata(&self.prompts).is_ok_and(|meta| meta.is_dir()) {
             return None;
         }
         let stamp = fs::read_to_string(self.prompts.join(STAMP)).ok()?;
-        stamp.strip_suffix('\n')?.parse().ok()
+        Version::stamped(stamp.strip_suffix('\n')?)
     }
 
     /// Whether the prompts folder is a folder: written, stamped or not.
@@ -413,22 +425,21 @@ impl TaskPin {
         })
     }
 
-    /// Stamps a folder an older co wrote whole with the personality commit the pin names.
-    pub fn stamp(&self, personality: &Sha) -> Result<(), PersonalityError> {
+    /// Stamps a folder an older co wrote whole with the version of the texts the pin names.
+    pub fn stamp(&self, personality: &Version) -> Result<(), PersonalityError> {
         let stamp = self.prompts.join(STAMP);
         stamp.delete()?;
-        fs::write(&stamp, format!("{personality}\n"))
-            .map_err(PersonalityError::io(&stamp))?;
+        fs::write(&stamp, personality.stamp()).map_err(PersonalityError::io(&stamp))?;
         self.prompts.read_only()
     }
 
     /// Writes the pin's role prompts, stamped with `personality`, to a new folder, then swaps it in for
     /// `personality/<commit>.agents/`: a reader sees the whole folder or none, never a link's target.
-    pub fn write(&self, personality: &Sha) -> Result<(), PersonalityError> {
+    pub fn write(&self, personality: &Version) -> Result<(), PersonalityError> {
         let want = self.roles()?;
         let checkout = Checkout(self.root.clone());
         let lock = checkout.lock()?;
-        let laid = checkout.lay(&self.prompts, &format!("{personality}\n"), |folder| {
+        let laid = checkout.lay(&self.prompts, &personality.stamp(), |folder| {
             want.iter().try_for_each(|(name, text)| {
                 let path = folder.join(name);
                 fs::write(&path, text).map_err(PersonalityError::io(&path))
@@ -480,7 +491,7 @@ impl TaskPin {
         let stamped = (self.served().as_ref() != Some(personality)).then(|| {
             format!(
                 "{at}/{STAMP} does not name {}, the personality of {}",
-                personality,
+                personality.name,
                 self.short()
             )
         });

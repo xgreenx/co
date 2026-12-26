@@ -6,7 +6,11 @@ use std::{
         File,
         Permissions,
     },
-    io::Write as _,
+    io::{
+        ErrorKind,
+        Write as _,
+    },
+    net::TcpListener,
     os::unix::fs::{
         PermissionsExt as _,
         symlink,
@@ -15,6 +19,7 @@ use std::{
     process::Stdio,
     slice,
     sync::Arc,
+    time::Duration,
 };
 
 use co_core::{
@@ -98,12 +103,17 @@ impl Shelf {
     fn copies(&self) -> Copies {
         Copies::of(Mirrors {
             folder: self.root.path().join("copies"),
-            source: Source {
-                address: format!("file://{}/", self.root.path().join("origin").display()),
-                protocol: "file",
-                login: FetchLogin::Nobody,
-            },
+            source: self.source(),
         })
+    }
+
+    /// Where they are fetched from.
+    fn source(&self) -> Source {
+        Source {
+            address: format!("file://{}/", self.root.path().join("origin").display()),
+            protocol: "file",
+            login: FetchLogin::Nobody,
+        }
     }
 
     fn compared(&self, base: &Sha, head: &Sha) -> Result<Arc<Compare>, GitHubError> {
@@ -351,7 +361,7 @@ fn what_git_holds_comes_from_the_copy_and_github_says_where_the_ends_stand() {
 }
 
 /// Breaks: take the copy's list where GitHub counts another number of files, and a copy that is not what GitHub holds decides
-/// who reviews; ask a copy for a repository of an account without the App; or for where a branch stands.
+/// who reviews; or ask a copy for a repository of an account without the App.
 #[test]
 fn github_tells_what_no_copy_does() {
     let shelf = Shelf::open();
@@ -374,11 +384,142 @@ fn github_tells_what_no_copy_does() {
         let last = calls.last().expect("a call");
         assert!(last.iter().any(|word| word.contains("/files?")), "{last:?}");
     }
-    let ahead = Answer::ok(r#"{"status": "ahead"}"#);
-    let (script, github) = answers(&[ahead], true);
-    let held = github.contains(&repo(REPO), &base, "refs/heads/trunk");
-    assert!(held.expect("GitHub's word"));
-    assert_eq!(script.calls().len(), 1);
+}
+
+/// Breaks: hand a branch's name to a copy, which holds no branch of the moment; or leave the whole question to GitHub.
+#[test]
+fn github_says_where_a_branch_stands_and_the_copy_what_it_holds() {
+    let shelf = Shelf::open();
+    let [base, first, head] = shelf.requested();
+    let stands = Answer::ok(format!(
+        r#"{{"data": {{"repository": {{"commit": {{"oid": "{first}"}}}}}}}}"#
+    ));
+    let script = ScriptedGh::new(&[stands]);
+    let github = script
+        .gh()
+        .reading_with(App(true))
+        .copied_in(Arc::new(shelf.copies()));
+    let (name, branch) = (repo(REPO), "refs/heads/feature");
+
+    assert!(github.contains(&name, &base, branch).expect("an answer"));
+    assert!(!github.contains(&name, &head, branch).expect("an answer"));
+    let ahead = github.ahead(&name, &base, branch);
+    assert_eq!(ahead.expect("an answer"), 1);
+    let shared = github.merge_base(&name, branch, head.as_str());
+    assert_eq!(shared.expect("an answer"), first);
+    let compare = github.compare(&name, branch, head.as_str());
+    assert_eq!(compare.expect("an answer").files.len(), 1);
+    let text = github.file_text(&name, "new.txt", branch);
+    assert_eq!(text.expect("an answer"), Some(numbered("line", 20)));
+    let calls = script.calls();
+    assert_eq!(calls.len(), 6, "one question each: where the branch stands");
+    for call in calls {
+        let named = format!("ref={branch}");
+        assert!(call.contains(&named), "{call:?}");
+        assert!(!call.iter().any(|word| word.contains("text")), "{call:?}");
+    }
+}
+
+/// Breaks: tell nothing, or nothing new, of a commit that is not there; or ask GitHub for it again.
+#[test]
+fn a_commit_that_the_repository_lacks_is_refused_and_github_not_asked() {
+    let shelf = Shelf::open();
+    let [base, ..] = shelf.requested();
+    let script = ScriptedGh::new(&[Answer::ok("{}")]);
+    let github = script
+        .gh()
+        .reading_with(App(true))
+        .copied_in(Arc::new(shelf.copies()));
+    let (name, none) = (repo(REPO), commit_id(&"f".repeat(40)));
+    let to = none.as_str();
+
+    let refused = [
+        github.compare(&name, base.as_str(), to).map(drop),
+        github.contains(&name, &base, to).map(drop),
+        github.ahead(&name, &base, to).map(drop),
+        github.merge_base(&name, base.as_str(), to).map(drop),
+        github.parents(&name, &none).map(drop),
+        github.file_text(&name, "old.txt", to).map(drop),
+    ];
+    for (which, told) in refused.into_iter().enumerate() {
+        let why = told.expect_err("no such commit");
+        assert!(
+            why.answered() && why.to_string().contains(to),
+            "{which}: {why}"
+        );
+    }
+    assert_eq!(script.calls().len(), 0);
+}
+
+/// Break: copy only where an App reads, and a company without one has GitHub asked for what git holds.
+#[test]
+fn a_company_without_an_app_is_told_by_a_copy_too() {
+    let shelf = Shelf::open();
+    let [base, _, head] = shelf.requested();
+    let script = ScriptedGh::new(&[Answer::ok("{}")]);
+    let github = script.gh().copied_in(Arc::new(shelf.copies()));
+
+    let compare = github.compare(&repo(REPO), base.as_str(), head.as_str());
+    assert_eq!(compare.expect("the copy tells").files.len(), 2);
+    assert_eq!(script.calls().len(), 0);
+}
+
+/// Whoever can write into the copy's folder names a program there. Breaks: heed the copy's hooks as a ref is let go; or show
+/// a commit's signature, which the program does that `gpg.program` names.
+#[test]
+fn no_program_that_a_copy_s_folder_names_is_started() {
+    let shelf = Shelf::open();
+    shelf.write("a.txt", "one\n");
+    let base = shelf.commit("start");
+    let origin = shelf.origin();
+    let commit = origin.run(&["cat-file", "commit", "HEAD"]);
+    let (head, text) = commit.split_once("\n\n").expect("its text");
+    let signed = shelf.root.path().join("signed");
+    let sign = "-----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----";
+    let lines = format!("{head}\nparent {base}\ngpgsig {sign}\n\n{text}\n");
+    let (tree, rest) = lines.split_once('\n').expect("its tree");
+    let (who, parent) = rest.split_once("\nparent").expect("its parent");
+    let (parent, rest) = parent.split_once('\n').expect("a line");
+    fs::write(&signed, format!("{tree}\nparent{parent}\n{who}\n{rest}"))
+        .expect("a commit");
+    let signed = signed.display().to_string();
+    let signed = origin.run(&["hash-object", "-t", "commit", "-w", &signed]);
+    origin.run(&["update-ref", "refs/heads/signed", &signed]);
+    let mirrors = Mirrors {
+        folder: shelf.root.path().join("copies"),
+        source: shelf.source(),
+    };
+    let copy = mirrors.of(&repo(REPO));
+    let bases = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+    copy.fetch(&bases(&[TRUNK, "signed"]), &[].into())
+        .expect("a fetch");
+
+    let (ran, program) = (shelf.root.path().join("ran"), shelf.copy().join("program"));
+    fs::write(
+        &program,
+        format!("#!/bin/sh\necho \"$0\" >> '{}'\n", ran.display()),
+    )
+    .expect("a program");
+    fs::set_permissions(&program, Permissions::from_mode(0o755)).expect("it runs");
+    let hooks = shelf.copy().join("hooks");
+    fs::create_dir_all(&hooks).expect("a folder");
+    symlink(&program, hooks.join("reference-transaction")).expect("a hook");
+    let settings = [
+        ("gpg.program", program.display().to_string()),
+        ("log.showSignature", "true".to_owned()),
+    ];
+    for (name, value) in settings {
+        shelf.copy().run(&["config", name, &value]);
+    }
+
+    let landed = copy
+        .landings(&base, &commit_id(&signed))
+        .expect("its commits");
+    assert_eq!(landed.len(), 1);
+    copy.fetch(&bases(&[TRUNK]), &[].into())
+        .expect("one base goes");
+    assert_eq!(copy.refs().expect("its refs").base("signed"), None);
+    assert!(!ran.exists(), "{:?}", fs::read_to_string(&ran));
 }
 
 /// Whoever writes a line into the copy's folder makes a request smaller than it is. Breaks: heed `info/grafts`, and a commit
@@ -932,4 +1073,47 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
             "{approved:?}, then {now:?}"
         );
     }
+}
+
+/// A source that does not answer in time is asked once for two questions: the second goes to GitHub at once. Break: keep
+/// no word of the fetch that ran out of time, and the second question waits as long again and asks the source again.
+#[test]
+fn a_source_that_does_not_answer_in_time_is_asked_once_for_two_questions() {
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+    silent
+        .set_nonblocking(true)
+        .expect("a listener that does not wait");
+    let folder = TempDir::new().expect("a folder");
+    let copies = Copies::of(Mirrors {
+        folder: folder.path().join("copies"),
+        source: Source {
+            address: format!("git://{}/", silent.local_addr().expect("its address")),
+            protocol: "git",
+            login: FetchLogin::Nobody,
+        },
+    })
+    .fetching_within(Duration::from_secs(1));
+    let (base, head) = (commit_id(&"a".repeat(40)), commit_id(&"b".repeat(40)));
+
+    let first = copies
+        .compared(&repo(REPO), (&base, &head))
+        .expect_err("no answer");
+    let second = copies
+        .compared(&repo(REPO), (&base, &head))
+        .expect_err("not asked");
+
+    assert!(first.late(), "{first}");
+    assert!(
+        matches!(second, GitHubError::Resting { .. }) && !second.answered(),
+        "{second}"
+    );
+    let mut asked = 0;
+    loop {
+        match silent.accept() {
+            Ok(_) => asked += 1,
+            Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+            Err(e) => panic!("{e}"),
+        }
+    }
+    assert_eq!(asked, 1);
 }

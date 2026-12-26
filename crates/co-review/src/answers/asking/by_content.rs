@@ -1,7 +1,5 @@
 //! The importances a pull request carries for what its change holds, by the scope rules of `routing.toml`.
 
-use std::iter;
-
 use co_core::{
     InScope,
     PrTagged,
@@ -128,12 +126,13 @@ impl Company<'_> {
                     .push("the files past the end of GitHub's list".to_owned());
                 return Ok(found);
             };
-            let changed =
-                texts.changed(&files, |path| scopes.reads(path), iter::empty())?;
+            let telling = scopes.telling(files.iter().map(|file| file.filename.as_str()));
+            let beside = telling.iter().map(String::as_str);
+            let changed = texts.changed(&files, |path| scopes.reads(path), beside)?;
             found.unread = changed.unread;
             let read: Vec<ChangedFile<'_>> =
                 changed.read.iter().map(ReadFile::as_changed).collect();
-            held = Touched::places(&scopes.scopes(&read));
+            held = Touched::places(&scopes.scopes(&read, &texts.read));
         }
         let store = self.store;
         store.write(|write| {
