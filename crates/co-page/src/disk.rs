@@ -76,18 +76,9 @@ pub struct DiskRoute;
 
 impl Route for DiskRoute {
     const NAME: &'static str = "disk.look";
-    type Ask = AskDisk;
+    type Ask = ();
     type Answer = DiskStands;
     const WRITES: bool = false;
-}
-
-/// What is asked of the disk.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AskDisk {
-    /// Whether a new look begins. It takes minutes, and [`Part::Disk`] moves once it is ready.
-    #[serde(default)]
-    pub again: bool,
 }
 
 /// How the disk stood at the last look, and what could go from it.
@@ -346,10 +337,7 @@ impl Serves for DiskLooks {
     type Error = Refusal;
 
     /// The last look at once, while a new one is on its way too.
-    fn serve(&self, AskDisk { again }: AskDisk) -> Result<DiskStands, Refusal> {
-        if again {
-            self.measure()?;
-        }
+    fn serve(&self, (): ()) -> Result<DiskStands, Refusal> {
         let free = self.0.looker.home.free_space().map_err(|error| {
             Refusal::new(format!("the disk's free space is not read: {error}"))
         })?;

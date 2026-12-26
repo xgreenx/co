@@ -26,6 +26,12 @@ use crate::{
 const LINTS: &str = "lints.toml";
 /// The lint for a function that belongs on the type of its first parameter.
 pub(crate) const FREE_FUNCTION: &str = "free-function";
+/// The lint for a setter that changes what a check read before something was stored under it.
+pub(crate) const LOOSENED_CHECK: &str = "loosened-check";
+/// The lint for the classic holes of a contract.
+pub(crate) const CONTRACT_HOLE: &str = "contract-hole";
+/// The lint for a check of a contract that no test misses.
+pub(crate) const UNTESTED_GUARD: &str = "untested-guard";
 
 /// A lint: what it is called, what the author of a change is asked at each place it finds, and how it finds them.
 #[derive(Debug)]
@@ -68,13 +74,36 @@ pub enum LintMode {
 
 impl Lint {
     /// Every lint.
-    pub const ALL: &[Lint] = &[Lint {
-        name: FREE_FUNCTION,
-        question: "Why is this no method of its first parameter's type?",
-        starts: LintMode::Refuse,
-        reads: &[".rs"],
-        finds: Finds::InChange,
-    }];
+    pub const ALL: &[Lint] = &[
+        Lint {
+            name: FREE_FUNCTION,
+            question: "Why is this no method of its first parameter's type?",
+            starts: LintMode::Refuse,
+            reads: &[".rs"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: LOOSENED_CHECK,
+            question: "This setter changes what that check read. Does the check still hold, and where?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: CONTRACT_HOLE,
+            question: "What keeps somebody from using this against the contract or its users?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: UNTESTED_GUARD,
+            question: "Without this guard every test passes. Which test do you add, or why can the guard go?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InChange,
+        },
+    ];
 
     /// The lint called `name`; none where there is none, as of a later version.
     fn called(name: &str) -> Option<&'static Lint> {
@@ -89,6 +118,11 @@ impl Lint {
         let reads = |lint: &&&Lint| files.clone().any(|file| lint.reads(file));
         let names: Vec<&str> = lints.iter().filter(reads).map(|lint| lint.name).collect();
         (!names.is_empty()).then(|| names.join(", "))
+    }
+
+    /// Whether it needs nothing but the texts of the changed files.
+    fn needs_text_alone(&self) -> bool {
+        self.name == FREE_FUNCTION || matches!(self.finds, Finds::InFile(_))
     }
 
     /// Whether it reads the file at `path`.
@@ -184,20 +218,16 @@ impl LintRules {
 
     /// The lints that are not off and need nothing but the texts of the changed files.
     pub fn by_text(&self) -> BTreeSet<LintName> {
-        let by_text = |lint: &&Lint| {
-            lint.name == FREE_FUNCTION || matches!(lint.finds, Finds::InFile(_))
-        };
-        let on = Lint::ALL.iter().filter(by_text);
+        let on = Lint::ALL.iter().filter(|lint| lint.needs_text_alone());
         on.filter(|lint| self.of_lint(lint) != LintMode::Off)
             .map(|lint| LintName::fixed(lint.name))
             .collect()
     }
 
-    /// Whether a lint that is not off reads the file at `path`.
+    /// Whether a lint that is not off, and needs nothing but texts, reads the file at `path`.
     pub fn read(&self, path: &str) -> bool {
-        Lint::ALL
-            .iter()
-            .any(|lint| lint.reads(path) && self.of_lint(lint) != LintMode::Off)
+        let mut by_text = Lint::ALL.iter().filter(|lint| lint.needs_text_alone());
+        by_text.any(|lint| lint.reads(path) && self.of_lint(lint) != LintMode::Off)
     }
 
     /// Whether an approve may have to wait for answers.

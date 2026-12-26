@@ -12,6 +12,7 @@ mod callersindex;
 mod calls;
 mod checks;
 mod conflicts;
+mod contracts;
 mod costs;
 mod crowded;
 mod daemoncost;

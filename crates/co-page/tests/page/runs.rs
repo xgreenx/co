@@ -143,6 +143,7 @@ fn run(
         server: None,
         public: false,
         part: None,
+        in_turn: None,
     };
     let entry = Entry {
         v: 1,

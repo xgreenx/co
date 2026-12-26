@@ -27,6 +27,7 @@ mod docker;
 mod done;
 mod duties;
 mod git;
+mod guards;
 mod heard;
 mod hearing;
 mod held_but;

@@ -95,6 +95,14 @@ pub struct Linted {
 }
 
 impl Linted {
+    /// It and what `other` lints say of the same change.
+    pub fn join(mut self, other: Linted) -> Linted {
+        self.read.extend(other.read);
+        self.finds.extend(other.finds);
+        self.unread.extend(other.unread);
+        self
+    }
+
     /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
     pub fn refused(&self, rules: &LintRules) -> Option<String> {
         let refused = self

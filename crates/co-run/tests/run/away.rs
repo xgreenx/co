@@ -5,7 +5,10 @@ use std::{
     error::Error,
     fs,
     io::Write,
-    os::unix::fs::symlink,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
     path::{
         Path,
         PathBuf,
@@ -35,7 +38,9 @@ use co_run::{
     Away,
     Files,
     Goes,
+    Heard,
     Hosted,
+    InTurn,
     Job,
     Lane,
     Lanes,
@@ -264,6 +269,7 @@ impl Bench {
             server: None,
             public: false,
             part: None,
+            in_turn: None,
         })
     }
 
@@ -1161,6 +1167,73 @@ fn a_run_of_a_folder_goes_with_it() -> Outcome {
     for folder in ["../other", "a b"] {
         bench.stays("not the folder", &within(folder)?)?;
     }
+    Ok(())
+}
+
+/// The forge of a project with one test that fails anyway: guard 1 has a test, guard 2 none, and without guard 3 nothing
+/// ends as it should.
+const FORGE: &str = r#"#!/bin/sh
+for last in "$@"; do :; done
+case $last in
+  0 | 2) echo '[PASS] pays() (gas: 1)' ;;
+  1) echo '[FAIL: went [so] far] pays() (gas: 1)' ;;
+  *) echo 'error: broke'; exit 1 ;;
+esac
+echo '[FAIL: known] old() (gas: 2)'
+echo '1 tests passed, 1 failed, 0 skipped'
+echo 'in turn: 9'
+exit 1
+"#;
+
+/// Breaks: send the commit's own files; name the commit GitHub shows, whose files it is not; read what a test prints as
+/// the end; count a test that fails anyway as one that noticed; or take a run without an end for a test that noticed.
+#[test]
+fn a_run_in_turn_lays_its_files_and_tells_which_words_no_test_noticed() -> Outcome {
+    let bench = Bench::open()?;
+    let run = bench.run(&["forge", "test"])?;
+    let laid = [("forge".to_owned(), FORGE.to_owned())].into();
+    let (tree, laid) =
+        InTurn::trees(&System::default(), &bench.clone, &bench.head()?, &laid)?;
+    assert_eq!(Some(tree), run.tree);
+    let turn = InTurn {
+        tree: laid,
+        option: "--word".to_owned(),
+        first: "0".to_owned(),
+        words: ["1", "2", "3"].map(str::to_owned).into(),
+    };
+    let command = |job: &Job| job.command.join(" ");
+    let run = What {
+        in_turn: Some(turn.clone()),
+        ..run
+    };
+    let job = bench.job(&run)?;
+    assert_eq!(job.shown, None);
+    assert!(command(&job).ends_with("in-turn --word 0 1 2 3 -- forge test"));
+    let forge = format!("{}:forge", job.commit);
+    assert_eq!(bench.git(&["show", &forge])?, FORGE.trim());
+
+    let folder = tempfile::tempdir()?;
+    let forge = folder.path().join("forge");
+    fs::write(&forge, FORGE)?;
+    fs::set_permissions(&forge, fs::Permissions::from_mode(0o755))?;
+    let (program, words) = job.command.split_first().ok_or("a command")?;
+    let path = format!("{}:/usr/bin:/bin", folder.path().display());
+    let ran = Command::new(program)
+        .args(words)
+        .env("PATH", path)
+        .output()?;
+    let heard = turn.heard(&String::from_utf8(ran.stdout)?);
+    assert_eq!(
+        heard,
+        Some(vec![Heard::Noticed, Heard::Missed, Heard::Unsure])
+    );
+    assert_eq!(turn.heard("error: it does not build"), None);
+
+    let within = What {
+        folder: "solidity".into(),
+        ..run
+    };
+    assert!(command(&bench.job(&within)?).starts_with("env -C solidity bash -c "));
     Ok(())
 }
 
