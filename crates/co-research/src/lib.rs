@@ -14,7 +14,6 @@
     clippy::unwrap_used
 )]
 
-mod agreed;
 mod code;
 mod config;
 mod drawn;
@@ -29,7 +28,6 @@ mod score;
 mod seal;
 mod table;
 
-pub use agreed::Agreed;
 pub use config::ResearchToml;
 pub use drawn::{
     Drawn,
@@ -65,12 +63,15 @@ pub use plan::{
 };
 pub use round::{
     Ask,
+    Dollars,
+    NoDollars,
     NoRound,
     Over,
     Part,
     Past,
     Price,
     Round,
+    Shares,
 };
 pub use run::{
     ROUND,

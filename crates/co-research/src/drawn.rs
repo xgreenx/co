@@ -133,6 +133,11 @@ impl Research {
         }
     }
 
+    /// The number of its next round.
+    pub fn next_number(&self) -> Result<usize, ResearchError> {
+        Ok(self.rounds()?.len() + 1)
+    }
+
     fn round(&self, number: usize) -> RoundFolder {
         RoundFolder(self.folder().join(format!("round-{number}")))
     }
