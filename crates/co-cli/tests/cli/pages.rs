@@ -17,7 +17,7 @@ use co_messages::messages::room::Room;
 use co_store::task::TaskFile;
 use co_sys::Used;
 use co_watch::placeline::PlaceLine;
-use co_watch::stages::StageReads;
+use co_watch::stages::{LastTold, StageReads};
 use co_watch::standings::OpenRequests;
 
 /// The daemon's answers over the tasks of `folder` and an empty mailroom in `mail`, before it read GitHub.
@@ -41,6 +41,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         program: None,
         held: Mutex::default(),
         line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE), Arc::clone(&room)).expect("a line")),
+        last: LastTold::open(mail.join(LastTold::FILE)),
         clock: Arc::new(SystemClock),
     };
     Arc::new(KeptPages {
@@ -63,13 +64,19 @@ fn a_page_and_an_order_do_not_wait_for_github() {
     let id = task.parse().expect("a task");
     let page = TellsPages(Arc::clone(&kept)).serve(id).expect("a page");
     assert!(page.starts_with(&task), "{page}");
-    assert!(page.contains("how far they are is not told yet"), "{page}");
+    assert!(
+        page.contains("; of some it is not known: GitHub is still being read"),
+        "{page}"
+    );
 
     let orders = TellsOrders(kept);
     let tasks = orders.serve(Which::Tasks).expect("the tasks");
     assert!(tasks.text.contains(&task) && tasks.untold.is_none(), "{tasks:?}");
     let rows = orders.serve(Which::AllRows).expect("the rows");
-    assert_eq!(rows.untold.as_deref(), Some("GitHub is still being read"));
+    assert_eq!(
+        rows.untold.as_deref(),
+        Some("how far some rows are is not known: GitHub is still being read")
+    );
 }
 
 /// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members, and the route names no caller.
@@ -99,5 +106,6 @@ fn a_page_stands_while_its_log_is_written() {
     let before = Used::so_far().looks;
     let page = TellsPages(kept).serve(task.parse().expect("a task"));
     assert!(page.expect("a page").starts_with(&task));
-    assert_eq!(Used::so_far().looks - before, 1);
+    // One of the page, and one of how far its rows are.
+    assert_eq!(Used::so_far().looks - before, 2);
 }

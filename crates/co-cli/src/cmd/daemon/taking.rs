@@ -4,6 +4,7 @@ use co_core::daemon::Serves;
 use co_core::{Build, Refusal};
 use co_store::settings::{Settings, SettingsSet};
 use co_watch::calls::CallNews;
+use co_watch::watched::{LiveRows, TookRows, WatchedRows};
 
 use crate::cmd::update::{TakeSettingsRoute, Took};
 
@@ -13,6 +14,8 @@ pub struct Taking {
     pub build: Build,
     /// What each part goes by.
     pub settings: Settings,
+    /// What the watches of workflow runs and main branches go by.
+    pub watched: LiveRows,
     /// Wakes the calls of reviewers: another route may ask for other reviews.
     pub calls: CallNews,
 }
@@ -31,9 +34,16 @@ impl Serves for Taking {
         {
             return Ok(Took::NeedsStart);
         }
-        match set.and_then(|set| self.settings.take(set)) {
-            Ok(files) if files.is_empty() => Ok(Took::Nothing),
-            Ok(files) => {
+        // Both are read before either is taken: a file that does not read leaves all as it was.
+        let taken =
+            WatchedRows::of(&self.build).and_then(|rows| Ok((self.settings.take(set?)?, self.watched.take(rows))));
+        match taken {
+            Ok((_, TookRows::NeedsStart)) => Ok(Took::NeedsStart),
+            Ok((files, TookRows::Same)) if files.is_empty() => Ok(Took::Nothing),
+            Ok((mut files, rows)) => {
+                if rows == TookRows::New {
+                    files.push(WatchedRows::FILE);
+                }
                 tracing::info!(
                     files = files.join(", "),
                     "co daemon: goes by the settings as they stand now"

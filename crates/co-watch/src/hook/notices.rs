@@ -46,9 +46,10 @@ use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
 use crate::mergelooks::HearsComplete;
 use crate::prs::Hears;
+use crate::watched::LiveRows;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, Home, PrState, PullRequestRef, Refusal, Repo};
-use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, MainRow, Settlement};
+use co_github::{Activity, Carry, GitHub, GitHubError, KeptCarry, Settlement};
 use co_messages::members::KeptStaff;
 use co_store::index::Index;
 use co_store::settings::Settings;
@@ -164,7 +165,7 @@ pub struct Unlinked {
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
     /// The main branches whose checks are watched.
-    pub mains: Vec<MainRow>,
+    pub mains: LiveRows,
 }
 
 impl Notices {
@@ -236,6 +237,7 @@ impl Notices {
                         }
                         teller.trunk.overdue(&mut teller.log, teller.reads.clock.now());
                         teller.waited();
+                        teller.mains();
                     });
                     queue.told(teller.untold());
                 }
@@ -351,9 +353,9 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// Reads the checks on each watched main branch.
+    /// Reads the checks on each main branch watched since the last call.
     fn mains(&mut self) {
-        for repo in self.trunk.repos() {
+        for repo in self.trunk.begins() {
             self.heard(Item::Main(repo));
         }
     }

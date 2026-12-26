@@ -170,6 +170,7 @@ impl Firm {
         let address = format!("https://github.com/{REPO}.git");
         clone.run(&["remote", "add", "origin", &address]);
         clone.run(&["remote", "add", "public", "https://github.com/ada/co.git"]);
+        fs::write(clone.join("Cargo.toml"), "[workspace]\n").expect("a file");
         let mail = ["AUTHOR", "COMMITTER"].map(|who| (format!("GIT_{who}_EMAIL"), "ada@users.noreply.github.com"));
         let commits = ["one\n", "two\n"].map(|text| {
             fs::write(clone.join("a.txt"), text).expect("a file");
@@ -181,6 +182,8 @@ impl Firm {
             clone.head()
         });
         clone.run(&["update-ref", "refs/remotes/origin/main", &commits[0]]);
+        let [head, main] = ["HEAD", "main"].map(|name| format!("refs/remotes/origin/{name}"));
+        clone.run(&["symbolic-ref", &head, &main]);
         commits
     }
 

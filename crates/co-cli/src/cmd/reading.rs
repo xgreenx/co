@@ -7,6 +7,7 @@ use co_command::ghapp::{Age, AppConfig, Mint};
 use co_core::Build;
 use co_github::{Gh, MainRow, ReadTokens};
 use co_watch::ownlogin::Refused;
+use co_watch::watched::LiveRows;
 
 /// The tokens of the App `app.toml` of this build names, read at each ask; none in a company without an App.
 pub struct AppReads {
@@ -25,7 +26,14 @@ impl AppReads {
         let mains = MainRow::all(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co: GitHub's rules alone say which checks test a change"))
             .unwrap_or_default();
-        Gh::new(gh).testing_by(mains).reading_with(self)
+        Gh::new(gh).testing_by(move || mains.clone()).reading_with(self)
+    }
+
+    /// The same for a daemon, whose heads count as tested by the jobs that `watched` names at each look.
+    pub fn github_as_it_runs(self, gh: PathBuf, watched: LiveRows) -> Gh {
+        Gh::new(gh)
+            .testing_by(move || watched.now().mains.clone())
+            .reading_with(self)
     }
 }
 
