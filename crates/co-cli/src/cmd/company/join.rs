@@ -67,6 +67,11 @@ impl Command for JoinArgs {
                 "{url} takes nothing in: no open task of a member that goes on with it links it"
             )));
         };
+        if !into.takes_in() {
+            return Err(Refusal::new(format!(
+                "{url} takes nothing in: it is large, or its text says why it stands alone"
+            )));
+        }
         let branch = here.git(&["branch", "--show-current"])?;
         if branch == into.branch {
             return Err(Refusal::new(format!(

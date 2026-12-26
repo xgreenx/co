@@ -17,6 +17,10 @@ pub const ALONE: &str = "Alone:";
 /// How long nobody pushed to a draft whose checks passed before it counts as finished.
 const RESTS: SignedDuration = SignedDuration::from_mins(10);
 
+/// From how many changed lines on a pull request takes no other in. The time from ready to merged grows up to about there,
+/// to three times that of a small one: a join would hold both up.
+const LARGE: u64 = 500;
+
 /// A change that is to be reviewed.
 #[derive(Clone, Copy, Debug)]
 pub struct Change<'a> {
@@ -90,6 +94,11 @@ impl OpenPull {
     pub fn done(&self, now: Timestamp) -> bool {
         let rested = At::from(now - RESTS);
         !self.draft || self.passed.is_some_and(|since| since <= rested)
+    }
+
+    /// Whether it may take another in, by itself: not one of a fork, a large one, or one that stands alone.
+    pub fn takes_in(&self) -> bool {
+        !self.fork && self.lines < LARGE && !self.change().alone()
     }
 
     /// It as a change.

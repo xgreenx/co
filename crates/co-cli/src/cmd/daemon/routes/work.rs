@@ -6,6 +6,7 @@ use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
 use co_review::state::StateRoute;
 use co_watch::conflicts::given::{GivenRoute, Givens};
+use co_watch::crowded::CrowdRoute;
 use co_watch::duty::Records;
 use co_watch::next::{NextRoute, Nexts};
 
@@ -85,6 +86,7 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
+            Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),
