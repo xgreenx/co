@@ -112,12 +112,7 @@ impl Process {
     /// compressed part too. None when no process runs at this pid or it is another user's.
     #[cfg(target_os = "macos")]
     pub fn memory(self) -> Option<u64> {
-        // SAFETY: `rusage_info_v4` is plain C data, for which all-zero bytes are a value.
-        let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
-        // SAFETY: `info` is the `repr(C)` struct of the flavor asked for and outlives the call; proc_pid_rusage writes
-        // that struct alone and returns 0 once it has.
-        let failed = unsafe { libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast()) };
-        (failed == 0).then_some(info.ri_phys_footprint)
+        self.usage().map(|usage| usage.ri_phys_footprint)
     }
 
     /// The memory the process holds, in bytes: what is its own, the swapped part too. None when no process runs at this
@@ -132,18 +127,22 @@ impl Process {
         Some((kib("RssAnon:")? + kib("VmSwap:")?) * 1024)
     }
 
-    /// What the process has used, also once it exited, until its parent waits on it. None when no process has this pid or
-    /// it is another user's.
+    /// What the kernel counts of the process, also once it exited, until its parent waits on it.
     #[cfg(target_os = "macos")]
-    pub fn spent(self) -> Option<Spent> {
+    fn usage(self) -> Option<libc::rusage_info_v4> {
         // SAFETY: `rusage_info_v4` is plain C data, for which all-zero bytes are a value.
         let mut info: libc::rusage_info_v4 = unsafe { std::mem::zeroed() };
         // SAFETY: `info` is the `repr(C)` struct of the flavor asked for and outlives the call; proc_pid_rusage writes
         // that struct alone and returns 0 once it has.
         let failed = unsafe { libc::proc_pid_rusage(self.0, libc::RUSAGE_INFO_V4, (&raw mut info).cast()) };
-        if failed != 0 {
-            return None;
-        }
+        (failed == 0).then_some(info)
+    }
+
+    /// What the process has used, also once it exited, until its parent waits on it. None when no process has this pid or
+    /// it is another user's.
+    #[cfg(target_os = "macos")]
+    pub fn spent(self) -> Option<Spent> {
+        let info = self.usage()?;
         Some(Spent {
             own: Ticks(info.ri_user_time + info.ri_system_time).time()?,
             children: Ticks(info.ri_child_user_time + info.ri_child_system_time).time()?,
