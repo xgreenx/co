@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, MemberName, OneLine as _, Realpath, System, pattern};
+use co_core::{
+    Command, CommandRunner, Done, Env, IfThere as _, MemberName, OneLine as _, OthersClone, Realpath, System, pattern,
+};
 use co_store::roster::RosterError;
 use co_store::store::StoreError;
 use percent_encoding::percent_decode_str;
@@ -241,17 +243,26 @@ impl Repo {
     }
 
     /// The files git would commit or lists as untracked; what it ignores is not work.
-    fn changed(&self) -> Result<Vec<String>, WorkError> {
+    fn changed(&self, runner: &dyn CommandRunner) -> Result<Vec<String>, WorkError> {
         if !self.files {
             return Ok(Vec::new());
         }
-        let out = self.git(&[
+        let status = [
             "status",
             "--porcelain",
             "--untracked-files=normal",
             "--ignore-submodules=none",
-        ])?;
-        Ok(out.lines().map(str::to_owned).collect())
+        ];
+        let done = OthersClone::at(&self.path, runner, LOCAL).git(&status);
+        let done = done.and_then(Done::checked).map_err(|error| WorkError::Git {
+            cwd: self.path.clone(),
+            command: "status".to_owned(),
+            stderr: error.to_string().one_line(),
+        })?;
+        Ok(String::from_utf8_lossy(&done.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
     }
 
     fn stashes(&self) -> Result<u64, WorkError> {
@@ -433,22 +444,37 @@ impl Found {
     }
 }
 
-/// One session's work folder.
-#[derive(Clone, Debug)]
-pub struct Folder {
-    path: PathBuf,
+/// The folder in which each member has its work folder, and what starts the git that lists the changed files there.
+#[derive(Clone)]
+pub struct Folders<'a> {
+    /// The folder.
+    pub work: PathBuf,
+    /// What starts git.
+    pub runner: &'a dyn CommandRunner,
 }
 
-impl Folder {
-    /// The work folder of member `name` under `work`, or why it is refused.
-    pub fn new(name: &MemberName, work: &Path) -> Result<Folder, WorkError> {
-        let path = work.join(name.as_str());
+impl<'a> Folders<'a> {
+    /// The work folder of member `name`, or why it is refused.
+    pub fn of(&self, name: &MemberName) -> Result<Folder<'a>, WorkError> {
+        let path = self.work.join(name.as_str());
         if path.is_symlink() {
             return Err(WorkError::Link(path));
         }
-        Ok(Folder { path })
+        Ok(Folder {
+            path,
+            runner: self.runner,
+        })
     }
+}
 
+/// One session's work folder.
+#[derive(Clone)]
+pub struct Folder<'a> {
+    path: PathBuf,
+    runner: &'a dyn CommandRunner,
+}
+
+impl Folder<'_> {
     /// Removes the folder, each linked worktree of a repository outside it through that repository; none when there is
     /// no folder. Refuses, removing nothing, while it holds unsaved work.
     pub fn remove(&self) -> Result<Option<PathBuf>, WorkError> {
@@ -524,7 +550,7 @@ impl Folder {
 
 /// One check of a folder's repositories, with the ref lists each remote answered.
 struct Audit<'a> {
-    folder: &'a Folder,
+    folder: &'a Folder<'a>,
     /// The shas a remote's refs name, by url, or none when it did not answer.
     tips: HashMap<String, Option<HashSet<String>>>,
 }
@@ -533,7 +559,7 @@ impl Audit<'_> {
     /// What removing `repo` loses; `first`: no earlier repository shares its refs.
     fn lost(&mut self, repo: &Repo, first: bool) -> Result<Vec<String>, WorkError> {
         let mut lost = Vec::new();
-        let changed = repo.changed()?;
+        let changed = repo.changed(self.folder.runner)?;
         if let Some(line) = changed.first() {
             lost.push(format!("{} changed or untracked: {line}", changed.len()));
         }

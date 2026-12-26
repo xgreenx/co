@@ -18,6 +18,7 @@ mod launchd;
 mod launcher;
 mod named;
 mod noted;
+mod others;
 mod pr_state;
 mod process;
 mod realpath;

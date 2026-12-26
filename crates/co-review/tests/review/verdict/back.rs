@@ -38,20 +38,20 @@ impl Bench {
     }
 }
 
-/// Breaks: record an approve that names none, ask it of a request whose reviewers co does not call, drop the globs from
+/// Breaks: refuse an approve that names none where co has none to offer, ask it of a request whose reviewers co does not call, drop the globs from
 /// the verdict, or leave them out of the thread.
 #[test]
 fn an_approve_names_the_files_that_bring_the_request_back() -> Outcome {
     let mut bench = called(&["developer"])?;
-    let asked = bench.asked_back("peer")?;
-    assert!(asked.contains("co has none to offer"), "{asked}");
-    assert!(bench.load()?.on_pr().is_empty());
+    let task = bench.reviews_as("peer", &Doc::of("approve", &[]))??;
+    assert_eq!(task.on_pr().last().map(|last| last.back.len()), Some(0));
     let doc = Doc {
         back: vec!["web/**", TASK],
         ..Doc::of("approve", &[])
     };
     let task = bench.reviews_as("peer", &doc)??;
-    let [verdict] = task.on_pr().try_into().map_err(|_| "one verdict")?;
+    let on_pr = task.on_pr();
+    let verdict = on_pr.last().ok_or("a verdict")?;
     assert_eq!(verdict.back, ["web/**", TASK]);
     let line = format!("Back to me when one of these changes: `web/**`, `{TASK}`");
     assert!(bench.thread().contains(&line), "{}", bench.thread());
