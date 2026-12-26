@@ -443,11 +443,12 @@ impl StepRow {
         }
     }
 
-    /// Whether it is the mark `standing` gives, at a row of another name.
-    pub fn repeats(&self, standing: &StepRow) -> bool {
+    /// Whether it is the mark `standing`, which stands at the row `was`.
+    pub fn repeats(&self, standing: &StepRow, was: &Subtask) -> bool {
         let marks =
             matches!(self.body, StepBody::Done { .. } | StepBody::Reopened { .. });
         marks
+            && standing.row == was.row
             && (self.at, &self.session, &self.body)
                 == (standing.at, &standing.session, &standing.body)
     }

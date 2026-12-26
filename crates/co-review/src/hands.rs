@@ -13,9 +13,8 @@ use co_core::{
     Event,
     MANAGER,
     RoleKey,
+    RoleNames,
     TEAM_LEAD,
-    WATCHER,
-    company::OWNER_WORD,
     daemon::Route,
 };
 use co_messages::answer::Asking;
@@ -288,7 +287,7 @@ impl Giver<'_> {
             return self.may_event(path, line);
         }
         if name == TaskFile::Steps.name() {
-            return self.may_step(handed, folder, path, line);
+            return self.may_step(handed, path, line);
         }
         if name.starts_with(OWN_FILES) {
             return self.may_answer(folder, path, line);
@@ -316,13 +315,7 @@ impl Giver<'_> {
     }
 
     /// A line of a task's steps. A row under a new name takes over the marks that others set, each as it stands.
-    fn may_step(
-        &self,
-        handed: &Handed,
-        task: &str,
-        path: &str,
-        line: &str,
-    ) -> Result<(), NotHanded> {
+    fn may_step(&self, handed: &Handed, path: &str, line: &str) -> Result<(), NotHanded> {
         let unread = |error: serde_json::Error| NotHanded::unread(path, error);
         let row: StepRow = serde_json::from_str(line).map_err(unread)?;
         if !row.is_known() {
@@ -331,15 +324,15 @@ impl Giver<'_> {
         let Err(another) = self.is(path, row.session()) else {
             return Ok(());
         };
-        let mut from = BTreeSet::from([task.to_owned()]);
+        let mut from = BTreeSet::new();
         for (_, line) in handed.lines().filter(|(at, _)| *at == path) {
             let beside: StepRow = serde_json::from_str(line).map_err(unread)?;
-            from.extend(beside.was().iter().map(|row| row.task.to_string()));
+            from.extend(beside.was().iter().cloned());
         }
-        for task in from {
-            let standing = StepRow::all(self.store, &task)
+        for was in from {
+            let standing = StepRow::all(self.store, was.task.as_str())
                 .map_err(|error| NotHanded::unread(path, error))?;
-            if standing.iter().any(|standing| row.repeats(standing)) {
+            if standing.iter().any(|mark| row.repeats(mark, &was)) {
                 return Ok(());
             }
         }
@@ -402,7 +395,7 @@ impl Giver<'_> {
         if by == member.as_str() || by == session.as_str() || *by == name.to_string() {
             return Ok(());
         }
-        let others = [OWNER_WORD, WATCHER].contains(&by)
+        let others = RoleNames::is_kept(by)
             || self.directory.names.contains_key(by)
             || self.directory.names.values().any(|named| named == by)
             || self.directory.aliases.contains_key(by)

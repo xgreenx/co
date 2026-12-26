@@ -6,9 +6,17 @@ use co_core::{
     At,
     Body,
     Event,
+    PANEL,
     PushLetGo,
     PushRef,
     Verdict,
+    WATCHER,
+    company::{
+        OWNER,
+        OWNER_LOGIN,
+        OWNER_NAME_WORD,
+        OWNER_WORD,
+    },
 };
 use co_fixtures::tasks::{
     AT,
@@ -226,6 +234,22 @@ fn a_line_of_another_log_names_nobody_else() -> Outcome {
         let taken = case.adds(key, &format!("{folder}/events.jsonl"), line)?;
         assert_eq!(taken.is_ok(), may, "{key}, {folder}, {line}: {taken:?}");
     }
+    let names: [&str; 6] = [
+        OWNER_WORD,
+        &OWNER,
+        &OWNER_NAME_WORD,
+        &OWNER_LOGIN,
+        &PANEL,
+        WATCHER,
+    ];
+    for by in names {
+        let line = format!(r#"{{"kind":"again","by":"{by}"}}"#);
+        let taken = case.adds("developer", "gripes/events.jsonl", &line)?;
+        assert!(
+            matches!(taken, Err(NotHanded::Another { .. })),
+            "{by}: {taken:?}"
+        );
+    }
     Ok(())
 }
 
@@ -308,14 +332,20 @@ fn a_line_of_another_member_goes_along_as_it_stands() -> Outcome {
             r#"{{"at":"{at}","session":"local_aud-9","row":"{row}","kind":"done","step":"Build it"}}"#
         )
     };
-    let taken_over = format!(
-        r#"{{"at":"{AT}","session":"local_developer","row":"New","kind":"written","steps":["Build it"],"was":["{task}/Old"]}}"#
-    );
+    let taken_over = |from: &str| {
+        format!(
+            r#"{{"at":"{AT}","session":"local_developer","row":"New","kind":"written","steps":["Build it"],"was":["{task}/{from}"]}}"#
+        )
+    };
     fs::write(case.desk.path("steps.jsonl"), mark("Old", AT) + "\n")?;
-    for (at, may) in [(AT, true), ("2026-12-01T10:00:00+00:00", false)] {
-        let lines = format!("{taken_over}\n{}", mark("New", at));
+    for (from, at, may) in [
+        ("Old", AT, true),
+        ("Old", "2026-12-01T10:00:00+00:00", false),
+        ("Other", AT, false),
+    ] {
+        let lines = format!("{}\n{}", taken_over(from), mark("New", at));
         let taken = case.adds("developer", &format!("{task}/steps.jsonl"), &lines)?;
-        assert_eq!(taken.is_ok(), may, "{at}: {taken:?}");
+        assert_eq!(taken.is_ok(), may, "{from}, {at}: {taken:?}");
     }
 
     let answer = |sha: &str| {

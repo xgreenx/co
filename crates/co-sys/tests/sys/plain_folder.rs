@@ -110,12 +110,18 @@ fn a_held_folder_is_written_through_no_link() {
 
     assert!(held.append(link, b"x").is_err());
     assert!(held.cut(link, 0).is_err());
+    let second = OsStr::new("second");
+    fs::hard_link(&outside, moved.join(second)).expect("a second name");
+    assert!(held.append(second, b"x").is_err());
+    assert!(held.cut(second, 0).is_err());
+    held.replace(second, ".spare-", b"own")
+        .expect("the name is another file's");
     held.replace(link, ".spare-", b"own")
         .expect("the link goes");
     assert_eq!(fs::read_to_string(&outside).expect("it stands"), "theirs");
     let mut names = held.names().expect("the names");
     names.sort();
-    assert_eq!(names, ["link", "one"]);
+    assert_eq!(names, ["link", "one", "second"]);
     assert_eq!(fs::read_dir(&path).expect("it stands").count(), 0);
 
     symlink(&moved, root.path().join("led")).expect("a link");

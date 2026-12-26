@@ -25,6 +25,7 @@ use std::{
             ffi::OsStringExt as _,
             fs::{
                 DirBuilderExt as _,
+                MetadataExt as _,
                 PermissionsExt as _,
             },
         },
@@ -155,13 +156,13 @@ impl PlainFolder {
     }
 
     /// Adds `data` to the end of its file `name`, by one system call where the system takes it whole; a missing one is made
-    /// for everybody to read. A link is an error, and no pipe is waited on.
+    /// for everybody to read. A link is an error, a second name of a file as well, and no pipe is waited on.
     pub fn append(&self, name: &OsStr, data: &[u8]) -> io::Result<()> {
         let end = PlainFolder::WRITTEN
             .union(OFlags::APPEND)
             .union(OFlags::CREATE);
         let file = openat(&self.0, name, end, PlainFolder::SHARED)?;
-        File::from(file).write_all(data)
+        PlainFolder::alone(file)?.write_all(data)
     }
 
     /// Puts `data` in the place of its file `name`, whole and for everybody to read whatever the umask, by a file beside it
@@ -189,10 +190,22 @@ impl PlainFolder {
         written
     }
 
-    /// Cuts its file `name` to `length` bytes. A link is an error.
+    /// Cuts its file `name` to `length` bytes. A link is an error, and a second name of a file as well.
     pub fn cut(&self, name: &OsStr, length: u64) -> io::Result<()> {
         let file = openat(&self.0, name, PlainFolder::WRITTEN, Mode::empty())?;
-        File::from(file).set_len(length)
+        PlainFolder::alone(file)?.set_len(length)
+    }
+
+    /// The file `opened`, refused where it has another name too: a write would change what stands there.
+    fn alone(opened: OwnedFd) -> io::Result<File> {
+        let file = File::from(opened);
+        match file.metadata()?.nlink() {
+            0 | 1 => Ok(file),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the file has another name too",
+            )),
+        }
     }
 
     /// Deletes the folder `name` in it, where that is empty; whether it was.
