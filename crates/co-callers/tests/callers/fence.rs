@@ -469,6 +469,15 @@ fn a_build_that_starts_program_after_program_is_ended() -> Outcome {
 /// Breaks: let rust-analyzer build the project's build script, or start the compiler that the project names.
 #[test]
 fn a_project_that_does_not_compile_is_read_as_text() -> Outcome {
+    // The toolchain of this repository goes without it.
+    let added = Command::new("rustup")
+        .args(["component", "add", "rust-analyzer"])
+        .output()?;
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
     let broken = "pub fn told() -> u8 {\n    calls()\n}\nfn calls() -> u8 {\n    \"no number\"\n}\n";
     let names = ("tools/leaves", LEAVES);
     let compiler =
