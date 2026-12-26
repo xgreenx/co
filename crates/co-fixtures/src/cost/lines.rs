@@ -198,12 +198,206 @@ const LINES: &[Line] = &[
             why: "breach: each plan is read again though none changed",
         }],
     },
+    Line {
+        of: "calls",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Calls,
+                each: 3,
+                why: "breach: the base, the parents of the head and the files of each request are asked for by a call each",
+            },
+            Grows {
+                what: What::Asked,
+                each: 4,
+                why: "the head, its parents, the base and the files of each request",
+            },
+        ],
+        again: &[],
+    },
+    Line {
+        of: "overtime",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            STAMP,
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            STAMP,
+        ],
+    },
+    Line {
+        of: "published",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+    },
+    Line {
+        of: "runs-over",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+    },
+    Line {
+        of: "still-needed",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            STAMP,
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            STAMP,
+        ],
+    },
+    Line {
+        of: "resolved",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            STAMP,
+        ],
+    },
+    Line {
+        of: "rowfree",
+        first: &[
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log and plan once",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+        again: &[
+            Grows {
+                what: What::Files,
+                each: 1,
+                why: "breach: each plan is read again though none changed",
+            },
+            Grows {
+                what: What::Looks,
+                each: 2,
+                why: "breach: a turn asks twice for the time of each task's log",
+            },
+        ],
+    },
+    Line {
+        of: "gripes",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "unjudged-notes",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "store-link",
+        first: &[],
+        again: &[],
+    },
+    Line {
+        of: "unbegun",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "run-ends",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "left-approvals",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "weekly",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
 ];
 
 /// The duties without a line: one that gets its line leaves, and none comes in.
 const UNMEASURED: &[&str] = &[
     "alerts",
-    "calls",
     "closed places",
     "company-checks",
     "conflicts",
@@ -214,37 +408,24 @@ const UNMEASURED: &[&str] = &[
     "disk-space",
     "drill",
     "github-calls",
-    "gripes",
-    "left-approvals",
     "left-free",
     "locked sessions",
     "lost-page-entries",
     "note-sources",
     "offers",
     "old-rehearsals",
-    "overtime",
     "own-login",
     "passed-keys",
     "power",
-    "published",
-    "resolved",
-    "rowfree",
-    "run-ends",
     "runs",
-    "runs-over",
     "safeguards",
     "selfmerge",
     "slow-builds",
     "starts",
-    "still-needed",
-    "store-link",
     "stuck",
     "toolless",
     "train",
-    "unbegun",
-    "unjudged-notes",
     "unmerged",
-    "weekly",
     "weekly-pace",
 ];
 
