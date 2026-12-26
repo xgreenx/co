@@ -25,7 +25,7 @@ use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
-use crate::place::{Number, Part, Place};
+use crate::place::{Number, PartOf, Place};
 use crate::reader::Reader;
 use pieces::{Logged, Piece, Pieces, Recorded};
 
@@ -40,7 +40,7 @@ impl TalkRoute {
 impl Route for TalkRoute {
     const NAME: &'static str = "page.talk";
     type Ask = Ask;
-    type Answer = Part<Entry>;
+    type Answer = PartOf<Entry>;
     const WRITES: bool = false;
 }
 
@@ -239,7 +239,7 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
     /// A part of the talk. An entry with any text that names what the page never shows is in `hidden` alone, and a task
     /// the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, row, before }: Ask) -> Result<Part<Entry>, Refusal> {
+    fn serve(&self, Ask { task, row, before }: Ask) -> Result<PartOf<Entry>, Refusal> {
         if task.is_none() && row.is_some() {
             return Err(Refusal::new("a row is asked for with its task"));
         }

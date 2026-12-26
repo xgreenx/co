@@ -25,7 +25,7 @@ use co_messages::question::About;
 use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Company as WordCompany, Form, Word, WordMail, Worded, Words, WorkNotices};
 use co_page::mail::{Mail as Signs, Unread};
-use co_page::place::Part;
+use co_page::place::PartOf;
 use co_page::seen::Seen;
 use co_page::talk::{Ask, Entry, TaskTalk};
 
@@ -259,7 +259,7 @@ pub(crate) fn mail() -> Outcome<Signs> {
 }
 
 /// `page.talk`: the talk of the first task.
-pub(crate) fn sample() -> Outcome<Part<Entry>> {
+pub(crate) fn sample() -> Outcome<PartOf<Entry>> {
     let ask = Ask {
         task: Some("T-0001".parse()?),
         row: None,

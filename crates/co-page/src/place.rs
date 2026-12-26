@@ -49,7 +49,7 @@ const NOTE: &str = "note-";
 
 /// A part of a talk or of a task's history.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Part<E> {
+pub struct PartOf<E> {
     /// Its entries, the newest first.
     pub entries: Vec<E>,
     /// The `before` of the ask that goes on where this part ends; none at the first entry.
@@ -98,9 +98,9 @@ impl Place {
         before: Option<&Place>,
         most: usize,
         mut show: impl FnMut(&Place, T) -> Result<Option<E>, Refusal>,
-    ) -> Result<Part<E>, Refusal> {
+    ) -> Result<PartOf<E>, Refusal> {
         let below = |place: &Place| before.is_none_or(|before| place < before);
-        let mut part = Part {
+        let mut part = PartOf {
             entries: Vec::new(),
             next: None,
             hidden: 0,

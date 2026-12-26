@@ -36,7 +36,7 @@ use co_page::history::{self, HistoryRoute};
 use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
-use co_page::place::Part;
+use co_page::place::PartOf;
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{Rows, RowsRoute};
 use co_page::steps::{StepsRoute, Walked};
@@ -1074,7 +1074,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         stopped: day.next,
         quiet: Some(Quiet { since: None }),
     };
-    let talk = Part {
+    let talk = PartOf {
         entries: Vec::new(),
         next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
@@ -1083,7 +1083,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         rows: Vec::new(),
         spec: None,
     };
-    let past = Part {
+    let past = PartOf {
         entries: Vec::new(),
         next: Some(
             "2026-05-04T09:30:00/https://github.com/acme/shop/pull/7"
@@ -1150,7 +1150,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
 
     let answer = page.get("/answers/page.talk?task=T-0001&before=2026-05-04T09%3A30%3A00%2FW-0001");
     assert_eq!(
-        serde_json::from_str::<Part<talk::Entry>>(&answer.body).expect("the answer"),
+        serde_json::from_str::<PartOf<talk::Entry>>(&answer.body).expect("the answer"),
         talk
     );
     let ask = talk::Ask {
@@ -1168,7 +1168,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let place = "2026-05-04T09%3A30%3A00%2Fhttps%3A%2F%2Fgithub.com%2Facme%2Fshop%2Fpull%2F7";
     let answer = page.get(&format!("/answers/page.history?task=T-0001&before={place}"));
     assert_eq!(
-        serde_json::from_str::<Part<history::Done>>(&answer.body).expect("the answer"),
+        serde_json::from_str::<PartOf<history::Done>>(&answer.body).expect("the answer"),
         past
     );
     let ask = history::Ask {

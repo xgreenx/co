@@ -18,7 +18,7 @@ use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
-use crate::place::{Number, Part, Place};
+use crate::place::{Number, PartOf, Place};
 use crate::reader::{Links as _, Reader};
 
 /// `page.history`: what was done in a task, the newest first.
@@ -32,7 +32,7 @@ impl HistoryRoute {
 impl Route for HistoryRoute {
     const NAME: &'static str = "page.history";
     type Ask = Ask;
-    type Answer = Part<Done>;
+    type Answer = PartOf<Done>;
     const WRITES: bool = false;
 }
 
@@ -147,7 +147,7 @@ impl Serves for TaskHistory {
 
     /// A part of the history. An entry with any text that names what the page never shows is in `hidden` alone, and a
     /// task the page never shows is refused in the words of one that does not exist.
-    fn serve(&self, Ask { task, before }: Ask) -> Result<Part<Done>, Refusal> {
+    fn serve(&self, Ask { task, before }: Ask) -> Result<PartOf<Done>, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {

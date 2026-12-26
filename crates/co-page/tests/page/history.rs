@@ -12,7 +12,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedRunDone, Ending, Record, RunEnding};
 use co_messages::messages::room::Room;
 use co_page::history::{Ask, Done, HistoryRoute, TaskHistory, What};
-use co_page::place::Part;
+use co_page::place::PartOf;
 use co_store::store::ReadStore;
 
 use crate::button::HEAD;
@@ -27,12 +27,12 @@ fn pull(number: usize) -> String {
 }
 
 impl Page {
-    fn history(&self, ask: Ask) -> Result<Part<Done>, Refusal> {
+    fn history(&self, ask: Ask) -> Result<PartOf<Done>, Refusal> {
         self.history_with(Vec::new(), ask)
     }
 
     /// The history where the mailroom's log holds `records`.
-    fn history_with(&self, records: Vec<Record>, ask: Ask) -> Result<Part<Done>, Refusal> {
+    fn history_with(&self, records: Vec<Record>, ask: Ask) -> Result<PartOf<Done>, Refusal> {
         let folder = tempfile::tempdir().expect("a folder");
         let log = History {
             tasks: "0f1e2d".into(),
@@ -53,7 +53,7 @@ impl Page {
     }
 
     /// The newest part of the history of `task`.
-    fn past(&self, task: &str) -> Part<Done> {
+    fn past(&self, task: &str) -> PartOf<Done> {
         let task = task.parse().expect("a task");
         self.history(Ask { task, before: None }).expect("a history")
     }
@@ -66,7 +66,7 @@ impl Page {
 }
 
 /// Each entry in short: a merge's link, or a decision's id with the one that replaced it.
-fn told(past: &Part<Done>) -> Vec<String> {
+fn told(past: &PartOf<Done>) -> Vec<String> {
     let entries = past.entries.iter().map(|done| match &done.what {
         What::Merged { pr } => pr.to_string(),
         What::Decided { id, replaced_by, .. } => match replaced_by {
