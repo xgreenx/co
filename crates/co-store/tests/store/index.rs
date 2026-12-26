@@ -211,6 +211,11 @@ fn a_log_in_parts_reads_as_the_whole_one() -> Outcome {
     fs::write(folder.join("events-9999.jsonl"), lines[..3].concat())?;
     fs::write(folder.join("events.jsonl"), lines[3..].concat())?;
     read("one part")?;
+    // The reader has `events.jsonl` from before a write and the cut that followed it.
+    fs::write(folder.join("events-10000.jsonl"), lines[3..].concat())?;
+    fs::write(folder.join("events.jsonl"), lines[3..4].concat())?;
+    read("a part that holds more than the file read before it")?;
+    fs::write(folder.join("events.jsonl"), lines[3..].concat())?;
     fs::write(folder.join("events-10000.jsonl"), lines[3..5].concat())?;
     read("a cut that has written its part")?;
     fs::write(folder.join("events.jsonl"), lines[3..5].concat())?;
