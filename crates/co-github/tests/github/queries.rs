@@ -249,7 +249,7 @@ fn a_look_reads_a_pr_from_one_answer() {
         );
         let script = ScriptedGh::new(&[Answer::ok(raw)]);
         let pr = reference(READABLE);
-        let mut looks = script.gh().looks(&[pr.clone()]).expect("the answer");
+        let mut looks = script.gh().looks(slice::from_ref(&pr)).expect("the answer");
         assert_eq!(script.calls().len(), 1);
         looks.remove(&pr)
     };

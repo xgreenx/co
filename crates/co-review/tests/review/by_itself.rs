@@ -287,9 +287,11 @@ fn judged_at_once(size: usize) -> Outcome<Cost> {
         let found = prs.iter().map(|pr| co.by_itself(&request.github, &by, pr));
         Ok(found.collect::<Result<_, _>>()?)
     });
-    let alone = co.by_itself(&request.github, &request.judging(), &pull(pr!(100)))?;
-    for found in found? {
-        assert_eq!(found.leaves, alone.leaves);
+    let first = pr!(100);
+    let alone = Complete::told(&co.by_itself(&request.github, &request.judging(), &pull(first))?);
+    for (found, pr) in found?.iter().zip(&prs) {
+        let own: Vec<String> = alone.iter().map(|why| why.replace(first, &pr.to_string())).collect();
+        assert_eq!(Complete::told(found), own);
     }
     Ok(cost)
 }
