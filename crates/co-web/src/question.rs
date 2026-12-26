@@ -114,7 +114,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 25] = [
+pub(crate) const QUESTIONS: [Question; 26] = [
     Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
     Question::whole::<TableRoute>(Holds::Nothing, include_str!("../answers/page.table.json")),
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
