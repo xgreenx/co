@@ -109,8 +109,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         })
     }
 
-    /// Why `pr` stays a draft: no open task links it, or its author has questions at its head to answer. None once each
-    /// is answered, and for an author outside the staff; those past the limit hold nothing back.
+    /// Why `pr` stays a draft: no open task links it, its author has questions at its head to answer, or nobody can tell
+    /// how to see one of its rows live. None once each is answered, and for an author outside the staff; those past the
+    /// limit hold nothing back.
     pub fn stays_draft(
         &self,
         github: &impl GitHub,
@@ -142,7 +143,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| !head.is_later(question))
         };
-        Ok(head.filter(waits).map(|head| {
+        let untold = self.lacks_words(task, link)?;
+        let asked = head.filter(waits).map(|head| {
             let asked = AskedOfAuthor {
                 unindexed: None,
                 uses: None,
@@ -153,6 +155,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 all: false,
             };
             format!("its author answers these first.\n{asked}")
-        }))
+        });
+        Ok(match (asked, untold) {
+            (Some(asked), Some(untold)) => Some(format!("{asked}{untold}")),
+            (asked, untold) => asked.or(untold.map(|untold| untold.to_string())),
+        })
     }
 }
