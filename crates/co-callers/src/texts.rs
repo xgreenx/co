@@ -30,16 +30,27 @@ pub struct Files<'c> {
 }
 
 impl Files<'_> {
-    /// The path of each, one a line; a path with a line's end in it is in quotes.
-    pub fn paths(&self) -> Result<String, RunError> {
+    /// The path of each, as it stands: git ends each with a zero byte, so that it quotes none.
+    pub fn paths(&self) -> Result<Vec<String>, RunError> {
         let command = Command::git(
-            ["ls-tree", "-r", "--name-only", &self.commit.to_string()],
+            [
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                &self.commit.to_string(),
+            ],
             GIT,
         )
         .cwd(self.clone)
         .env(Env::current().real().for_repo());
         let listed = self.runner.run(&command)?.checked()?.stdout;
-        Ok(String::from_utf8_lossy(&listed).into_owned())
+        let paths = listed
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty());
+        Ok(paths
+            .map(|path| String::from_utf8_lossy(path).into_owned())
+            .collect())
     }
 
     /// What `git cat-file` with `batch` says of each of `files`, in their order.

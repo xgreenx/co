@@ -181,6 +181,29 @@ fn each_way_to_use_a_name_counts() {
     assert_eq!(unused(&[], &files), Vec::<String>::new());
 }
 
+/// Breaks: take a file that an alias of a folder names, by `@/` or `~/`, with or without its ending, or by its folder's
+/// `index`, for one that no entry leads to.
+#[test]
+fn a_file_that_an_alias_names_is_used() {
+    let files = [
+        (
+            "main.ts",
+            "import { used } from '@/lib/used';\nimport '~/lib/late.js';\nimport { kit } from '@/kit';\nexport const main = used(kit);",
+        ),
+        (
+            "src/lib/used.ts",
+            "export const used = (kit: number) => kit;",
+        ),
+        ("src/lib/late.ts", "console.log('late');"),
+        ("src/kit/index.ts", "export const kit = 1;"),
+        ("src/lib/left.ts", "export const left = [];"),
+    ];
+    assert_eq!(
+        unused(&[], &files),
+        ["src/lib/left.ts:1 no entry file leads to this file"]
+    );
+}
+
 /// Breaks: ask about what nobody used before the change either; or miss what the change leaves behind in a file that it does
 /// not touch, and a file that no entry leads to any more.
 #[test]

@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{
     GateName,
+    InScope,
     PrState,
     Refusal,
     RoleKey,
@@ -49,7 +50,6 @@ use crate::{
         CompanyError,
     },
     outside::QuestionName,
-    scope::InScope,
     sets::Questions,
     verdict::Judgment,
 };
@@ -235,7 +235,7 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.files(questions)? {
+        if let Some(files) = texts.files(|path| questions.reads(path))? {
             let files: Vec<String> = files
                 .iter()
                 .flat_map(FileDiff::paths)

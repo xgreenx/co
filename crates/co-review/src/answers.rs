@@ -15,8 +15,10 @@ use std::{
 
 use co_core::{
     At,
+    InScope,
     PullRequestRef,
     RoleKey,
+    ScopeName,
     Sha,
     checked_text,
 };
@@ -44,10 +46,6 @@ use crate::{
         OutsideCall,
         QuestionName,
     },
-    scope::{
-        InScope,
-        ScopeName,
-    },
 };
 
 mod asking;
@@ -61,6 +59,7 @@ mod ways;
 pub use asking::{
     AskedAt,
     AskedTask,
+    ByContent,
     Ring,
     Weighed,
 };

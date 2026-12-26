@@ -670,12 +670,15 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
         names.iter().map(|name| vec![(*name).to_owned()]).collect()
     };
     assert_eq!(required, groups(&["developer", "security-auditor"]));
-    let refusal = desk.co("team-lead").untag(&other, "performance").refused();
+    let refusal = desk
+        .co("team-lead")
+        .untag(&other, "performance", None)
+        .refused();
     assert_eq!(
         refusal,
         format!("{OTHER} carries no tag 'performance'; its tags: security.")
     );
-    let task = desk.co("team-lead").untag(&other, "security")?;
+    let task = desk.co("team-lead").untag(&other, "security", None)?;
     let required = task.required_at(
         &subject(OTHER),
         &task.thread(&subject(OTHER)),
@@ -686,7 +689,10 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
         Vec::<String>::new()
     );
     assert_eq!(required, groups(&["developer"]));
-    let refusal = desk.co("team-lead").untag(&other, "security").refused();
+    let refusal = desk
+        .co("team-lead")
+        .untag(&other, "security", None)
+        .refused();
     assert_eq!(
         refusal,
         format!("{OTHER} carries no tag 'security'; its tags: none.")

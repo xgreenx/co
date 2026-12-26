@@ -728,6 +728,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
                 url: pull(URL),
                 importance: "security".to_owned(),
                 groups: Vec::new(),
+                holds: co_core::ScopePlaces::default(),
             };
             request.desk.write_as("team-lead", tag)
         }),
