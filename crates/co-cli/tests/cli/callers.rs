@@ -503,6 +503,7 @@ fn this_program_compiles_the_index_of_a_commit() -> Outcome {
         home: Home::at(world.folder.path()),
         build: Build::at(world.folder.path().join("build")),
         env,
+        fenced: false,
     };
     let repo = "acme/station".parse()?;
     let index = compiler.index(&repo, &clone, &good)?;

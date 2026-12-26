@@ -88,6 +88,7 @@ pub use quiet::Quiet;
 pub use room::RoomError;
 pub use runs::{
     GRACE,
+    HostedEnd,
     Over,
     Place,
     Runs,

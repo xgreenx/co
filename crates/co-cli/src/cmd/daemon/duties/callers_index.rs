@@ -40,6 +40,7 @@ impl Starting<'_> {
                 home: daemon.home.clone(),
                 build: daemon.build.clone(),
                 env: Env::current(),
+                fenced: true,
             }),
             state,
             mirrors: daemon.mirrors(CopyUse::Callers),

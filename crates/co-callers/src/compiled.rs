@@ -4,6 +4,14 @@
 use crate::{
     BuildError,
     Index,
+    fence::Bounds,
+    fenced::{
+        Fenced,
+        FencedError,
+        Fencing,
+        Step,
+        Written as _,
+    },
     lists::{
         COMPILER,
         ENDING,
@@ -33,7 +41,10 @@ use std::{
         Path,
         PathBuf,
     },
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// How long the whole build may take.
@@ -60,6 +71,9 @@ pub enum CompileError {
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
+    /// The code compiles in a fence alone, and there it does not.
+    #[error(transparent)]
+    Fenced(#[from] FencedError),
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -174,6 +188,43 @@ pub struct Compiled {
     pub(crate) no_tests: BTreeMap<String, String>,
     /// Why nothing was read of a workspace, by its folder.
     pub(crate) unread: BTreeMap<String, String>,
+    /// Whether other people wrote all of this.
+    pub(crate) others: bool,
+}
+
+/// A build under way.
+struct SoFar {
+    /// When it began.
+    began: Instant,
+    /// The workspaces that are compiled, each by its folder.
+    done: BTreeSet<PathBuf>,
+    /// What they gave.
+    compiled: Compiled,
+}
+
+/// Whose code is compiled, and where: its build scripts and macros run with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// That of a repository whose changes are reviewed: it runs as any `cargo check` of it does.
+    Ours,
+    /// The same in a fence of the system, within these bounds.
+    Fenced(Bounds),
+    /// Other people's, in the same fence: what they wrote is told by our own words, and their names are cut.
+    Others(Bounds),
+}
+
+impl Whose {
+    /// The bounds of its fence; none where it needs none.
+    fn bounds(self) -> Option<Bounds> {
+        match self {
+            Whose::Ours => None,
+            Whose::Fenced(bounds) | Whose::Others(bounds) => Some(bounds),
+        }
+    }
+
+    fn is_others(self) -> bool {
+        matches!(self, Whose::Others(_))
+    }
 }
 
 /// A clone and the folder that its build is kept in, beside a checkout of its own: the clone stays as it is, with its
@@ -187,6 +238,8 @@ pub struct Build<'b> {
     pub folder: &'b Path,
     /// The program that writes the lists: `co-callers` itself.
     pub program: &'b Path,
+    /// Whose code the clone holds.
+    pub whose: Whose,
 }
 
 impl Build<'_> {
@@ -199,17 +252,31 @@ impl Build<'_> {
         let lists = self.lists();
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
-        let mut compiled = Compiled::default();
-        let mut done = BTreeSet::new();
+        let mut so_far = SoFar {
+            began: Instant::now(),
+            done: BTreeSet::new(),
+            compiled: Compiled {
+                others: self.whose.is_others(),
+                ..Compiled::default()
+            },
+        };
         for folder in self.workspaces(commit, runner)? {
+            if let Some(bounds) = self.whose.bounds()
+                && so_far.began.elapsed() >= bounds.time
+            {
+                let over = "the time for all of it was over".to_owned();
+                so_far.compiled.unread.insert(folder, over);
+                continue;
+            }
             // The outermost must compile. A later one that does not is told as missing.
-            match self.compile(&folder, &mut done, &mut compiled, runner) {
-                Err(CompileError::Run(refused)) if !done.is_empty() => {
-                    compiled.unread.insert(folder, refused.first_error());
+            match self.compile(&folder, &mut so_far, runner) {
+                Err(CompileError::Run(refused)) if !so_far.done.is_empty() => {
+                    so_far.compiled.unread.insert(folder, refused.first_error());
                 }
                 other => other?,
             }
         }
+        let mut compiled = so_far.compiled;
         // What is outside of one workspace may be a member of another.
         let lists = &compiled.lists;
         compiled.outside.retain(|folder, package| {
@@ -264,18 +331,30 @@ impl Build<'_> {
         Ok(folders)
     }
 
-    /// Compiles the workspace of `folder` into `compiled`; nothing where it is one of `done`.
+    /// Compiles the workspace of `folder` too; nothing where it is one of those done.
     fn compile(
         &self,
         folder: &str,
-        done: &mut BTreeSet<PathBuf>,
-        compiled: &mut Compiled,
+        so_far: &mut SoFar,
         runner: &dyn CommandRunner,
     ) -> Result<(), CompileError> {
         let (at, lists) = (self.code().join(folder), self.lists());
-        let env = self.env(&at, &lists, runner)?;
+        let fenced = self.fenced(folder, so_far.began, runner)?;
+        let outer = runner;
+        let compiles = fenced
+            .as_ref()
+            .map(|fenced| fenced.step(Step::Compile, outer));
+        let runner = compiles
+            .as_ref()
+            .map_or(outer, |steps| steps as &dyn CommandRunner);
+        let env = self.env(&at, &lists, fenced.as_ref(), runner)?;
+        if let Some(fenced) = &fenced {
+            let words = ["cargo", "fetch", "--locked"].map(str::to_owned);
+            let fetch = Command::new(words, BUILD).cwd(&at).env(env.clone());
+            fenced.step(Step::Fetch, outer).run(&fetch)?.checked()?;
+        }
         let workspace = self.workspace(&at, &env, runner)?;
-        if done.contains(&workspace.folder) {
+        if so_far.done.contains(&workspace.folder) {
             return Ok(());
         }
         let mut targets = TARGETS.to_vec();
@@ -284,7 +363,8 @@ impl Build<'_> {
             Ok(said) => said,
             Err(refused) => {
                 let said = workspace.check(&[], &env, runner)?;
-                compiled
+                so_far
+                    .compiled
                     .no_tests
                     .insert(folder.to_owned(), refused.first_error());
                 said
@@ -294,9 +374,9 @@ impl Build<'_> {
             .lines()
             .filter_map(|line| serde_json::from_str::<Message>(line).ok())
         {
-            self.take(message, &workspace, &lists, compiled)?;
+            self.take(message, &workspace, &lists, &mut so_far.compiled)?;
         }
-        done.insert(workspace.folder);
+        so_far.done.insert(workspace.folder);
         Ok(())
     }
 
@@ -338,14 +418,16 @@ impl Build<'_> {
                 .unwrap_or(stem)
         });
         let file = lists.join(format!("{}{ENDING}", stem.unwrap_or(&name)));
-        let text = fs::read_to_string(&file)
-            .ok()
-            .filter(|text| List::read(text).is_some());
+        let text = file.text().filter(|text| List::read(text).is_some());
         let Some(text) = text else {
             for folder in [lists, &self.target()] {
                 fs::remove_dir_all(folder).map_err(io_at(folder))?;
             }
-            return Err(CompileError::NoList(file));
+            // The file is named by what the build says of itself.
+            return Err(CompileError::NoList(match self.whose.is_others() {
+                true => lists.to_owned(),
+                false => file,
+            }));
         };
         let target = Target {
             package,
@@ -370,20 +452,43 @@ impl Build<'_> {
         self.folder.join("target")
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler.
+    /// The fence around the build of the workspace in `folder`; none where it needs none.
+    fn fenced(
+        &self,
+        folder: &str,
+        began: Instant,
+        runner: &dyn CommandRunner,
+    ) -> Result<Option<Fenced>, FencedError> {
+        let code = self.code();
+        let fencing = self.whose.bounds().map(|bounds| Fencing {
+            folder: self.folder,
+            code: &code,
+            workspace: folder,
+            built: [self.target(), self.lists()],
+            program: self.program,
+            others: self.whose.is_others(),
+            bounds,
+            began,
+        });
+        fencing.map(|fencing| fencing.stand(runner)).transpose()
+    }
+
+    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where nothing is `fenced`.
     fn env(
         &self,
         at: &Path,
         lists: &Path,
+        fenced: Option<&Fenced>,
         runner: &dyn CommandRunner,
     ) -> Result<Env, CompileError> {
-        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(at);
+        let mut env = fenced.map_or_else(|| Env::current().for_repo(), Fenced::env);
+        let words = ["rustc", "-vV"].map(str::to_owned);
+        let asked = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
         let compiler = told
             .lines()
             .find_map(|line| line.strip_prefix("commit-hash: "));
-        let mut env = Env::current().for_repo();
         for (name, value) in [
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
@@ -436,6 +541,11 @@ impl Build<'_> {
         fs::create_dir_all(&code).map_err(io_at(&code))?;
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
+        let env = match self.whose.is_others() {
+            false => env,
+            // The files of others name filters, of which only this user's settings could make programs.
+            true => env.own_git(),
+        };
         let git = |args: &[&str], at: &Path| {
             runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()))
         };

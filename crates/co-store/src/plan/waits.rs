@@ -660,7 +660,7 @@ impl Waits {
     fn linked(task: &Task) -> BTreeMap<String, Vec<PullRequestRef>> {
         let mut linked: BTreeMap<String, Vec<PullRequestRef>> = BTreeMap::new();
         for pr in task.awaited() {
-            for row in task.rows_of(pr) {
+            for row in task.work_in(pr) {
                 linked.entry(row.clone()).or_default().push(pr.clone());
             }
         }

@@ -71,6 +71,8 @@ pub struct OwnCompiler {
     pub build: Build,
     /// The environment of this program.
     pub env: Env,
+    /// Whether the code compiles in a sandbox, which macOS alone has.
+    pub fenced: bool,
 }
 
 impl Compiles for OwnCompiler {
@@ -129,6 +131,7 @@ impl OwnCompiler {
             commit.to_string(),
             file.display().to_string(),
         ]);
+        let words = words.chain(self.fenced.then(|| "--fenced".to_owned()));
         let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
         let done = System::default().run(&command)?;
         if !done.succeeded() {

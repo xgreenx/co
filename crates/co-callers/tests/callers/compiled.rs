@@ -14,11 +14,20 @@ use std::{
 
 use co_callers::{
     Asked,
+    Bounds,
+    Build,
     Changed,
     Index,
     Reaches,
+    Whose,
 };
-use co_core::System;
+use co_core::{
+    CommandRunner,
+    Done,
+    RunError,
+    SANDBOX,
+    System,
+};
 use co_fixtures::github::Repo as _;
 use tempfile::TempDir;
 
@@ -1313,5 +1322,42 @@ fn a_call_that_another_change_took_away_is_told_as_gone() -> Outcome {
     assert_eq!(lines(&[without])?, (Vec::new(), vec![gone.to_owned()]));
     let whole = ("shop/src/lib.rs", SHOP, "");
     assert_eq!(lines(&[whole])?, (Vec::new(), vec![gone.to_owned()]));
+    Ok(())
+}
+
+/// Runs what the system runs, but for the program that starts a sandbox: there is none.
+struct NoSandbox;
+
+impl CommandRunner for NoSandbox {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let command = command.clone();
+        let words: Vec<String> = command
+            .argv()
+            .iter()
+            .map(|word| word.replace(SANDBOX, "/nothing"))
+            .collect();
+        System::default().run(&command.with_argv(words))
+    }
+}
+
+/// Break: compile in the open where the sandbox does not start.
+#[test]
+fn without_a_sandbox_nothing_compiles_that_belongs_in_a_fence() -> Outcome {
+    let program = Program::new()?;
+    program.write("lend/build.rs", "fn main() {}\n")?;
+    let commit = program.clone.path().commit_all("the program").parse()?;
+    let kept = program.kept.path().canonicalize()?;
+    for whose in [Whose::Fenced, Whose::Others] {
+        let build = Build {
+            clone: program.clone.path(),
+            folder: &kept,
+            program: env!("CARGO_BIN_EXE_co-callers").as_ref(),
+            whose: whose(Bounds::default()),
+        };
+        let refused = build.run(&commit, &NoSandbox).map(drop);
+        let refused = refused.expect_err("no lists").to_string();
+        assert!(refused.contains("starts no sandbox here"), "{refused}");
+        assert_eq!(fs::read_dir(kept.join("target"))?.count(), 0);
+    }
     Ok(())
 }

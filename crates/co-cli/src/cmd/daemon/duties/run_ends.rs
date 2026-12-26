@@ -6,6 +6,7 @@ use co_core::{
 };
 use co_run::Runs as Queue;
 use co_watch::{
+    hostedends::HostedEnds,
     leftbranches::LeftBranches,
     runends::RunEnds,
     runsover::RunsOver,
@@ -15,12 +16,13 @@ use super::Starting;
 use crate::cmd::daemon::common::Common;
 
 impl Starting<'_> {
-    /// Starts [`RunsOver`], [`LeftBranches`] and [`RunEnds`].
+    /// Starts [`RunsOver`], [`LeftBranches`], [`HostedEnds`] and [`RunEnds`].
     pub(crate) fn run_ends(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
             room,
             staff,
+            hosted_heard,
             ..
         } = self.common;
         let runs = Queue::home(&daemon.home).map(Some);
@@ -42,6 +44,14 @@ impl Starting<'_> {
                 checkout: daemon.main.clone(),
                 runner: Arc::new(System::default()),
             })?;
+            if let Some(heard) = hosted_heard {
+                self.start(HostedEnds {
+                    github: daemon.github(),
+                    build: daemon.build.clone(),
+                    runs: runs.clone(),
+                    heard: heard.clone(),
+                })?;
+            }
             let room = Arc::clone(room);
             self.start(RunEnds {
                 runs,
