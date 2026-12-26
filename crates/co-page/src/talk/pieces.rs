@@ -4,9 +4,9 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
 use co_core::{At, PullRequestRef, TaskId, Told, WordId};
-use co_ledger::decisions::{Decision, Said as Moment, Saying};
+use co_ledger::decisions::{Decision, RowName, Said as Moment, Saying};
 use co_messages::messages::record::{Awaited, Sent};
-use co_messages::word::Said;
+use co_messages::word::{Said, Word};
 use co_store::task::Task;
 
 use crate::place::{Number, Place};
@@ -54,6 +54,20 @@ impl<'p> Piece<'p> {
             | Piece::Question(_)
             | Piece::Merged(_) => None,
         }
+    }
+
+    /// The row that it is said at: that of the owner's word, or of the word it answers.
+    pub(crate) fn row(&self) -> Option<&'p RowName> {
+        let said = match self {
+            Piece::Word { said, .. } => said,
+            Piece::Answer { to, .. } => to,
+            Piece::Saying { .. }
+            | Piece::Decided { .. }
+            | Piece::Note { .. }
+            | Piece::Question(_)
+            | Piece::Merged(_) => return None,
+        };
+        said.word.as_ref().and_then(Word::at_row)
     }
 
     fn recorded(&mut self) -> Option<&mut Vec<Recorded<'p>>> {

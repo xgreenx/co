@@ -7,12 +7,13 @@ use std::mem;
 use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{fs, thread};
 
 use co_core::{Clock, Exited, Pid, Refusal, Refuses};
+use jiff::SignedDuration;
 use rustix::process::{Signal, getpgrp, kill_process_group};
 use signal_hook::consts::SIGTERM;
 use signal_hook::iterator::Signals;
@@ -30,6 +31,9 @@ pub(crate) const NOT_NOW: i32 = 75;
 
 /// The exit code by which the script of another machine says that this run may never go there: sysexits' `EX_NOPERM`.
 pub(crate) const NEVER: i32 = 77;
+
+/// How often a run's output is looked at in the time it may say nothing.
+const LOOKS: u32 = 10;
 
 /// The variable that tells a repository's script which of its lane's places the run has.
 const PLACE: &str = "CO_RUN_PLACE";
@@ -134,6 +138,8 @@ pub struct Turn {
     /// left behind.
     build: Option<File>,
     quiet: Quiet,
+    /// How long its command may say nothing.
+    silence: Option<SignedDuration>,
 }
 
 impl Turn {
@@ -150,6 +156,7 @@ impl Turn {
             lock,
             build: None,
             quiet: Quiet::default(),
+            silence: None,
         };
         turn.runs.write(&turn.entry)?;
         Ok(turn)
@@ -158,6 +165,11 @@ impl Turn {
     /// The same, going quietly where `quiet` holds when its turn comes.
     pub fn heeding(self, quiet: Quiet) -> Turn {
         Turn { quiet, ..self }
+    }
+
+    /// The same, ended once its command says nothing for `silence`. A quiet run is not: it works slowly.
+    pub fn ended_after(self, silence: Option<SignedDuration>) -> Turn {
+        Turn { silence, ..self }
     }
 
     /// The lane it takes its turn in.
@@ -247,7 +259,12 @@ impl Turn {
             }
             _ => {}
         }
-        let forced = matches!(end, End::Over(_)) && !self.cut();
+        // Whoever took it out tells its whole group to end, and its command may hear that before this process does. An end
+        // written here would free its place under what the command left behind.
+        if self.runs.taken_out(self.entry.id)?.is_some() {
+            return Ok(None);
+        }
+        let forced = matches!(end, End::Over(_) | End::Silent(_)) && !self.cut();
         self.end(end, clock)?;
         if forced {
             // It ends this process too, so nothing comes after it.
@@ -302,6 +319,37 @@ impl Turn {
     fn part(&self) -> Option<Duration> {
         let part = self.entry.what.part?;
         Some(part.try_into().unwrap_or_default())
+    }
+
+    /// Waits for `child`, and says why it has to end before it does by itself: its part is over, or it says nothing for
+    /// too long. None once it is gone, or where nothing limits it.
+    fn outlasted(&self, child: &Child) -> Option<End> {
+        let silence = self.silence.filter(|_| !self.entry.quiet);
+        let (part, still) = (self.part(), silence.map(|time| time.try_into().unwrap_or_default()));
+        let (log, waits) = (self.runs.log(self.entry.id), self.runs.waits(self.entry.id));
+        // One that does not read has said nothing new.
+        let said = || fs::metadata(&log).map_or(0, |log| log.len());
+        let mut exit = Exited::watch(child);
+        let (mut begun, mut spoke, mut known) = (Instant::now(), Instant::now(), said());
+        loop {
+            let left = part.map(|part: Duration| part.saturating_sub(begun.elapsed()));
+            let look = still.map(|still: Duration| still / LOOKS);
+            exit = exit.within(left.into_iter().chain(look).min()?).err()?;
+            // A script that still waits for a lock of its own has run nothing yet: its time begins anew.
+            if waits.exists() {
+                (begun, spoke) = (Instant::now(), Instant::now());
+                continue;
+            }
+            if part.is_some_and(|part| begun.elapsed() >= part) {
+                return self.entry.what.part.map(End::Over);
+            }
+            let now = said();
+            if now != known {
+                (known, spoke) = (now, Instant::now());
+            } else if still.is_some_and(|still| spoke.elapsed() >= still) {
+                return silence.map(End::Silent);
+            }
+        }
     }
 
     /// Ends all that the run started. False when some of it lives on after [`GRACE`].
@@ -405,16 +453,8 @@ impl Turn {
             // Read while it builds: cargo waits once nobody takes its words.
             thread::spawn(move || runs.keep_programs(&entry, said))
         });
-        if let (Some(part), Some(longest)) = (what.part, self.part()) {
-            let waits = self.runs.waits(self.entry.id);
-            let mut exit = Exited::watch(&child);
-            // A script that still waits for a lock of its own has run nothing yet: its part begins anew.
-            while let Err(goes) = exit.within(longest) {
-                if !waits.exists() {
-                    return End::Over(part);
-                }
-                exit = goes;
-            }
+        if let Some(cut) = self.outlasted(&child) {
+            return cut;
         }
         let ended = child.wait();
         if let Some(said) = said {

@@ -11,6 +11,7 @@ pub mod moving;
 mod needing;
 pub mod news;
 pub mod now;
+mod open_files;
 pub mod own_runs;
 pub mod parts;
 pub mod passing;
@@ -137,6 +138,7 @@ use hearing::StoreHearing;
 use locked::LockedSessions;
 use needing::Needing;
 use now::Now;
+use open_files::OpenFiles;
 use parts::Parts;
 use present::{AtLimits, Present};
 use pressing::Tended;
@@ -549,6 +551,9 @@ impl Daemon {
     /// replace its socket.
     pub fn start(&self) -> Result<Started, Refusal> {
         let began = Instant::now();
+        if let Err(error) = OpenFiles::raise() {
+            tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
+        }
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let tally = Arc::new(Tally::new(Places::of(
@@ -1292,7 +1297,17 @@ impl Daemon {
             };
             running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
-            running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
+            running
+                .start(
+                    &duties,
+                    RunEnds {
+                        runs,
+                        staff,
+                        room,
+                        due: None,
+                    },
+                )
+                .map_err(started)?;
         }
         running.start(&duties, starts).map_err(started)?;
         running

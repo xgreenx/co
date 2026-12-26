@@ -65,6 +65,17 @@ impl Prompted {
         self.person && self.words == Words(words).folded()
     }
 
+    /// Whether the person wrote `words` in it, from a word's start to a word's end, however their spaces fall. What the
+    /// app marks as pasted is not theirs.
+    pub fn quotes(&self, words: &str) -> bool {
+        let (own, words) = (self.own(), Words(words).folded());
+        let ends = |at: usize| {
+            let (before, after) = (&own[..at], &own[at + words.len()..]);
+            !before.ends_with(char::is_alphanumeric) && !after.starts_with(char::is_alphanumeric)
+        };
+        self.person && !words.is_empty() && own.match_indices(&words).any(|(at, _)| ends(at))
+    }
+
     /// The words the person wrote: all but the blocks the app marks as pasted.
     pub fn own(&self) -> String {
         Words(&PASTED.replace_all(&self.words, " ")).folded()

@@ -66,6 +66,16 @@ impl Epic {
         epic
     }
 
+    /// The author did `step` of `Oven`.
+    fn does(&self, step: &str) {
+        let at = AT.parse().expect("a moment");
+        let row = StepRow::done(at, AUTHOR, "Oven", &step.parse().expect("a step"));
+        let path = self.folder.root().join(&self.task).join(TaskFile::Steps.to_string());
+        let held = fs::read_to_string(&path).expect("the steps");
+        let line = serde_json::to_string(&row).expect("a line");
+        fs::write(path, format!("{held}{line}\n")).expect("the steps");
+    }
+
     /// The plan is `plan`, and points give a time.
     fn timed(&self, plan: &str) {
         fs::write(self.folder.root().join(&self.task).join("plan.md"), plan).expect("a plan");
@@ -313,6 +323,7 @@ fn a_merge_of_the_program_waits_for_its_version() {
         epic.closes(URL);
         epic.links(&program);
         epic.merges(&program);
+        epic.does("Print it");
         let mut github = github();
         let of = merge(&mut github, &program, holds);
         let reads = epic.reads(github);
@@ -331,8 +342,28 @@ fn a_merge_of_the_program_waits_for_its_version() {
 fn a_merge_of_another_repository_is_not_called_live() {
     let epic = Epic::open();
     epic.merges(URL);
+    epic.does("Print it");
     let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
     assert_eq!(stage(&stages, "Oven"), Some(Stage::Merged), "{stages:#?}");
+}
+
+/// What merged so far serves, and a step before the last one is open: its member builds on. Breaks: pass over the steps;
+/// count the last step, which is the look, among them.
+#[test]
+fn a_row_with_a_step_to_build_is_worked_on() {
+    let told = |did: &[&str]| {
+        let epic = Epic::open();
+        epic.merges(URL);
+        for step in did {
+            epic.does(step);
+        }
+        let stages = epic.reads(github()).serve(Ask::default()).expect("the store reads");
+        let oven = stages.rows.into_iter().find(|(key, _)| key.row == "Oven");
+        oven.map(|(_, row)| (row.stage, row.next)).expect("the row")
+    };
+    let next = "its member's next step: Print it".to_owned();
+    assert_eq!(told(&[]), (Stage::Working, next));
+    assert_eq!(told(&["Print it"]).0, Stage::Merged);
 }
 
 /// A merge that GitHub did not tell of is asked for again five minutes later, whatever changes in the store until then.

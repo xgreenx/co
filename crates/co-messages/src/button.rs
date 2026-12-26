@@ -9,6 +9,7 @@ use std::{fmt, iter};
 use co_core::{At, TaskId};
 use co_docker::Wish;
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
+use co_ledger::decisions::RowName;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -338,10 +339,13 @@ pub enum Sent {
         /// Which of the two.
         switch: SelfMergeSwitch,
     },
-    /// The talk of a task was shown up to an entry.
+    /// The talk of a task, or that at one row of its plan, was shown up to an entry.
     Seen {
         /// The task.
         task: TaskId,
+        /// The row; none for the whole talk.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        row: Option<RowName>,
         /// The place of the newest entry shown, as `page.talk` names it.
         place: String,
     },

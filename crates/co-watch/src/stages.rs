@@ -170,9 +170,9 @@ impl<G> StageReads<G> {
             let Some(reviewed) = reviewed else { continue };
             let left = reviewed.left(&ci.head, &self.config, standing, &mut kept.carried());
             let lacks = match left {
-                Ok(Left::Changes(_)) => Lacks::Changes,
-                Ok(Left::Reviews(groups)) => Lacks::Approves(groups.unwrap_or_default()),
-                Ok(Left::Line(_) | Left::Ready) => Lacks::Nothing,
+                Ok(Left::Changes) => Lacks::Changes,
+                Ok(Left::Reviews(groups)) => Lacks::Approves(groups),
+                Ok(Left::Line(_)) => Lacks::Nothing,
                 Err(error) => {
                     told.fails(&format!("{pr}: {error}"));
                     continue;
@@ -351,12 +351,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                     continue;
                 }
             };
-            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, moved(task, row, &prs));
+            let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
+            let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, &prs));
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
                 stood.next = Next::stopped(stood.next);
             }
             if let Ok(id) = task.id.parse() {
-                let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
                 let key = Subtask {
                     task: id,
                     row: row.id().to_owned(),

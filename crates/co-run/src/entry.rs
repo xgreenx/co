@@ -120,6 +120,8 @@ pub enum End {
     Released,
     /// It went alone and took longer than this, so it was ended.
     Over(SignedDuration),
+    /// It said nothing for this long, so it was ended.
+    Silent(SignedDuration),
 }
 
 impl fmt::Display for End {
@@ -137,6 +139,7 @@ impl fmt::Display for End {
                 f,
                 "ended after {part:#}, the longest that a run may go alone: split it, and others run between the parts"
             ),
+            End::Silent(after) => write!(f, "ended: it said nothing for {after:#}"),
         }
     }
 }

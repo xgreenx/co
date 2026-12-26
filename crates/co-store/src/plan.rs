@@ -130,6 +130,16 @@ impl Row {
         Row::id_of(self.label.split_whitespace().next().unwrap_or("—"))
     }
 
+    /// Whether it changes a program, by the first of the marks `[build]` and `[no build]` in its label: a later one is a word
+    /// of its text. None for a row that bears neither.
+    pub fn builds(&self) -> Option<bool> {
+        let marks = [("[build]", true), ("[no build]", false)].into_iter();
+        let first = marks
+            .filter_map(|(mark, builds)| Some((self.label.find(mark)?, builds)))
+            .min();
+        first.map(|(_, builds)| builds)
+    }
+
     /// The sentences of its text, as a reader takes them in.
     pub fn sentences(&self) -> Vec<String> {
         label::sentences(&self.label)

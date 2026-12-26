@@ -454,6 +454,14 @@ impl Steps {
         self.list.len()
     }
 
+    /// The first open step that builds something: neither the last one, which says how one sees that it works, nor one
+    /// that such a look marks.
+    pub fn to_build(&self) -> Option<&StepText> {
+        let (_, before) = self.list.split_last()?;
+        let mut open = before.iter().filter(|step| step.mark.is_none()).map(|step| &step.text);
+        open.find(|text| text.sight() != Some(Sight::Live))
+    }
+
     /// The steps that are done and that `now` does not have, so that their marks go with them.
     pub fn undone_by(&self, now: &Steps) -> impl Iterator<Item = &RowStep> {
         let done = self.list.iter().filter(|step| step.mark.is_some());

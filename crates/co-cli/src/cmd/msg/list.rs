@@ -58,18 +58,18 @@ impl List {
             since: self.since.map(|Since(since)| since),
             limit: self.limit,
         };
-        let FoundMail { all, newest } = ask::<FindRoute>(mail.daemon, &asked, ANSWER)?;
+        let FoundMail { more, newest } = ask::<FindRoute>(mail.daemon, &asked, ANSWER)?;
         let words: Vec<String> = asked.words.iter().map(|word| word.fold()).collect();
         let mut shown: String = newest
             .iter()
             .map(|message| Line { message, words: &words }.to_string())
             .collect();
-        shown.push_str(&match (all, newest.len()) {
-            (0, _) => "no message of yours matches\n".to_owned(),
-            (all, listed) if all > listed => {
-                format!("the newest {listed} of {all}; `--limit {all}` prints all, `co msg show <id>` a whole text\n")
+        shown.push_str(&match (newest.len(), more) {
+            (listed, true) => {
+                format!("the newest {listed}; a greater `--limit` prints older ones, `co msg show <id>` a whole text\n")
             }
-            (all, _) => format!("{all} found; `co msg show <id>` prints a whole text\n"),
+            (0, false) => "no message of yours matches\n".to_owned(),
+            (all, false) => format!("{all} found; `co msg show <id>` prints a whole text\n"),
         });
         mail.out.print(shown)?;
         Ok(ExitCode::SUCCESS)
