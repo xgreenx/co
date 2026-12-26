@@ -1058,6 +1058,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "settings acts folder",
                 "settings check folder",
                 "settings lay folder",
+                "settings project folder",
                 "settings web folder",
                 "lock check",
                 "lock off",

@@ -8,6 +8,7 @@ mod expected;
 pub mod follow;
 pub mod head;
 pub mod kept;
+mod project;
 pub mod staff;
 
 use std::collections::BTreeMap;
@@ -25,7 +26,7 @@ use co_command::laid::{Installed, Laid, Places, Unlike};
 use co_command::lock::LockFolder;
 use co_command::names::NamesFile;
 use co_core::company::claude_env;
-use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader};
+use co_core::{Acts, Approvals, Build, Config, Refusal, SettingsReader, System};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::{Runnable as _, SecondLook};
@@ -56,6 +57,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use self::check::Found;
+use self::project::RustProject;
 use self::staff::StaffRoll;
 use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
@@ -100,6 +102,13 @@ enum Alone {
         /// with 1 where something that the table closes can still be read, and names it.
         #[arg(long, conflicts_with = "hooks")]
         lock: bool,
+    },
+    /// Set up a Rust repository for co: lay the workflow that makes its index of who calls whom, and say what it has of the
+    /// checks, the traces and the questions; it ends with 3 where something is missing.
+    Project {
+        /// A clone of the repository; without it the one it is run in.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
     },
     /// Read the owner's page from a folder, whole, as `co page` does at its start, and compare the answers it was built
     /// for with this program's.
@@ -202,6 +211,18 @@ impl Command for SettingsArgs {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         match self.alone {
+            Some(Alone::Project { folder }) => {
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings project: {e}"));
+                let set_up = RustProject::at(&folder, &System::default())
+                    .map_err(|e| refused(&e))?
+                    .set_up(&build)
+                    .map_err(|e| refused(&e))?;
+                ctx.out.print(&set_up)?;
+                return Ok(match set_up.whole() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::from(NO),
+                });
+            }
             Some(Alone::Acts { folder }) => {
                 let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
                 let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;

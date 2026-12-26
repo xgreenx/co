@@ -239,6 +239,8 @@ pub(super) const TYPED: &[Typed] = &[
     )]),
     typed("developer", "commands"),
     typed("developer", "settings acts ."),
+    // It ends with 3: the sample's settings ask nothing about the ways to a change.
+    typed("developer", "settings project || [ $? = 3 ]"),
     typed("developer", "github"),
     typed("developer", "take T-0003 Bar").may(&[PLANS, STAMPS]),
     typed(
