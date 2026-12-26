@@ -1,0 +1,1 @@
+- **A merge by itself that GitHub refuses starts once more** where a new look finds nothing missing, as when `main` moved in that moment. A second refusal is told to the managers and to the line's sender.

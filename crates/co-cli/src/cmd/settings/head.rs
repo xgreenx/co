@@ -10,6 +10,7 @@ use co_github::Merging;
 use co_review::merge::{Files, HeadFiles, MergeRequest};
 
 use super::check::Found;
+use crate::provenance::Provenance;
 
 /// How long fetching and laying a tree may take, each step.
 const LAY: Duration = Duration::from_secs(120);
@@ -50,22 +51,21 @@ impl HeadFiles for HeadCheck<'_> {
             return Ok(Files::Pass(None));
         }
         let before = self.found(&format!("{main}^{{tree}}")).map_err(unchecked)?;
-        let listed = |faults: &[&str]| faults.iter().map(|fault| format!("\n- {fault}")).collect::<String>();
-        let had: Vec<&str> = before.wrong().iter().map(String::as_str).collect();
-        let had = listed(&had);
+        let had = before.listed(before.wrong());
         let new = merged.beyond(&before);
         if new.is_empty() {
             return Ok(Files::Pass(Some(format!(
                 "`co settings check` finds at main {main}, and nothing more at the merge:{had}"
             ))));
         }
-        let new = listed(&new);
+        let new = merged.listed(new);
         let had = match before.wrong().is_empty() {
             true => String::new(),
             false => format!("\nMain has these already, which stop no merge:{had}"),
         };
         Ok(Files::Faulty(format!(
-            "`co settings check` finds at the merge of {pr} with main {main}:{new}{had}"
+            "`co settings check` of {}, which runs here, finds at the merge of {pr} with main:{new}{had}",
+            Provenance::here()
         )))
     }
 }
