@@ -13,7 +13,6 @@ mod crowded;
 mod days;
 mod deploys;
 mod disk_space;
-mod drill;
 mod follow_main;
 mod github_calls;
 mod gripes;
@@ -109,7 +108,6 @@ impl<'c> Starting<'c> {
         starting.days()?;
         starting.deploys()?;
         starting.disk_space()?;
-        starting.drill()?;
         starting.follow_main()?;
         starting.github_calls()?;
         starting.gripes()?;
