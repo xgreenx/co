@@ -526,6 +526,7 @@ pub(crate) fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome
         id,
         workflow: workflow.to_owned(),
         head: OLDER.parse()?,
+        head_repo: REPO.to_owned(),
         url: format!("https://github.com/{REPO}/actions/runs/{id}"),
         started: BEFORE.parse()?,
         changed: MADE.parse()?,

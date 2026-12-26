@@ -185,6 +185,7 @@ impl Branch {
             id: *n,
             workflow: "ci.yml".into(),
             head: commit(*n),
+            head_repo: REPO.to_owned(),
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
             changed: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
