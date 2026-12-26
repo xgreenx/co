@@ -29,12 +29,13 @@ const MOST: u64 = 64 * 1024 * 1024;
 
 /// Tells the requests under review.
 pub trait Reviewed: Send + Sync {
-    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own.
-    fn heads(&self, repo: &Repo) -> BTreeSet<Sha>;
+    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own; none while they
+    /// are not known.
+    fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>>;
 }
 
 impl Reviewed for OpenRequests {
-    fn heads(&self, repo: &Repo) -> BTreeSet<Sha> {
+    fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>> {
         self.told().heads(repo)
     }
 }
@@ -112,9 +113,12 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
 
     /// One index that does not come keeps none of the others back.
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
-        self.shelf.keep_branches(&self.reviewed.heads(&self.repo))?;
         let mut kept = self.keep_main();
-        let missing = self.missing()?;
+        let Some(heads) = self.reviewed.heads(&self.repo) else {
+            return kept.map(|()| Vec::new());
+        };
+        self.shelf.keep_branches(&heads)?;
+        let missing = self.missing(heads)?;
         if !missing.is_empty() {
             for run in self.passed("pull_request", None)? {
                 if missing.contains(&run.head) && !self.shelf.holds(&run.head)? {
@@ -140,10 +144,10 @@ impl<G: GitHub> CallersIndex<G> {
         Ok(self.shelf.keep_branch(&self.index(run)?)?)
     }
 
-    /// The heads under review that have no index yet.
-    fn missing(&self) -> Result<BTreeSet<Sha>, ShelfError> {
+    /// Those of `heads` that have no index yet.
+    fn missing(&self, heads: BTreeSet<Sha>) -> Result<BTreeSet<Sha>, ShelfError> {
         let mut missing = BTreeSet::new();
-        for head in self.reviewed.heads(&self.repo) {
+        for head in heads {
             if !self.shelf.holds(&head)? {
                 missing.insert(head);
             }

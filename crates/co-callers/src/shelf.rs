@@ -1,5 +1,6 @@
 //! The indexes on disk, packed, one file for each commit: the last few of main, and one for each branch under review.
 
+use crate::index::FORM;
 use crate::{Answer, Asked, Index};
 use co_core::{Command, CommandRunner, IfThere as _, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
@@ -19,8 +20,8 @@ const KEPT: usize = 5;
 const BEHIND: &str = "--max-count=400";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
-/// The ending of an index's file.
-const ENDING: &str = "gz";
+/// The ending of every index's file, whatever its form.
+const ENDING: &str = ".gz";
 
 /// The folder of a repository's indexes.
 #[derive(Clone, Debug)]
@@ -76,6 +77,7 @@ impl Shelf {
     /// Keeps `index`, one of main, and lets go of the oldest beyond the last few.
     pub fn keep(&self, index: &Index) -> Result<(), ShelfError> {
         self.put(index)?;
+        self.drop_other_forms()?;
         let mut kept: Vec<(SystemTime, PathBuf)> = self.kept()?.into_values().collect();
         kept.sort_unstable();
         for (_, old) in kept.iter().rev().skip(KEPT) {
@@ -91,6 +93,7 @@ impl Shelf {
 
     /// Lets go of the index of each branch whose head is none of `heads`.
     pub fn keep_branches(&self, heads: &BTreeSet<Sha>) -> Result<(), ShelfError> {
+        self.branches().drop_other_forms()?;
         for (commit, (_, path)) in self.branches().kept()? {
             if !heads.contains(&commit) {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
@@ -160,19 +163,45 @@ impl Shelf {
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {
-        self.0.join(commit.as_str()).with_extension(ENDING)
+        self.0.join(format!("{commit}{}", Shelf::ending()))
+    }
+
+    /// The ending of a file that this program reads.
+    fn ending() -> String {
+        format!(".{FORM}{ENDING}")
+    }
+
+    /// Lets go of the files that a program with another form of the index wrote.
+    fn drop_other_forms(&self) -> Result<(), ShelfError> {
+        for (name, path) in self.files()? {
+            if name.ends_with(ENDING) && !name.ends_with(&Shelf::ending()) {
+                fs::remove_file(&path).if_there().map_err(failed(&path))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What the folder holds, each with its name.
+    fn files(&self) -> Result<Vec<(String, PathBuf)>, ShelfError> {
+        let Some(files) = fs::read_dir(&self.0).if_there().map_err(failed(&self.0))? else {
+            return Ok(Vec::new());
+        };
+        files
+            .map(|file| {
+                let file = file.map_err(failed(&self.0))?;
+                Ok((file.file_name().to_string_lossy().into_owned(), file.path()))
+            })
+            .collect()
     }
 
     /// The files of the indexes by their commits, each with when it was written.
     fn kept(&self) -> Result<BTreeMap<Sha, (SystemTime, PathBuf)>, ShelfError> {
         let mut kept = BTreeMap::new();
-        let Some(files) = fs::read_dir(&self.0).if_there().map_err(failed(&self.0))? else {
-            return Ok(kept);
-        };
-        for file in files {
-            let path = file.map_err(failed(&self.0))?.path();
-            let commit = path.file_stem().and_then(|stem| stem.to_str()?.parse::<Sha>().ok());
-            if let Some(commit) = commit.filter(|_| path.extension().is_some_and(|ending| ending == ENDING))
+        for (name, path) in self.files()? {
+            let commit = name
+                .strip_suffix(&Shelf::ending())
+                .and_then(|commit| commit.parse::<Sha>().ok());
+            if let Some(commit) = commit
                 && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
             {
                 let written = about.modified().map_err(failed(&path))?;

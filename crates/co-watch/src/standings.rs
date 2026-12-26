@@ -301,15 +301,15 @@ impl Told {
         (now.duration_since(since).unsigned_abs() < PERIOD).then_some((standing, since))
     }
 
-    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own.
-    pub(crate) fn heads(&self, repo: &Repo) -> BTreeSet<Sha> {
+    /// The head of each open request of `repo` that is no draft and whose branch is the repository's own; none while one
+    /// of them is not read yet.
+    pub(crate) fn heads(&self, repo: &Repo) -> Option<BTreeSet<Sha>> {
+        self.at?;
         let open = |one: &Standing| one.told().is_none_or(|(state, _)| state.state == PrState::Open);
         let requests = self.requests.iter().filter(|(pr, one)| pr.repo == *repo && open(one));
-        requests
-            .filter_map(|(_, one)| one.ci.as_ref())
-            .filter(|ci| !ci.draft && !ci.cross)
-            .map(|ci| ci.head.clone())
-            .collect()
+        let read: Option<Vec<_>> = requests.map(|(_, one)| one.ci.as_ref()).collect();
+        let own = read?.into_iter().filter(|ci| !ci.draft && !ci.cross);
+        Some(own.map(|ci| ci.head.clone()).collect())
     }
 
     /// Whether an open task links `pr`, so that [`Told::carried`] tells of its verdicts.
