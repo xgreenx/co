@@ -303,7 +303,7 @@ impl<'c> Starting<'c> {
         let clock = Arc::new(SystemClock);
         let duties = Duties {
             store: Arc::clone(daemon.store.reading()),
-            sends: daemon.sends(room, staff, clock.clone())?,
+            sends: daemon.sends(room, staff, clock.clone()),
             records: Records::of(&daemon.home, &daemon.id),
             clock,
         };

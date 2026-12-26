@@ -99,6 +99,10 @@ impl Common<'_> {
         };
         let tokens = self.daemon.tokens(identify.clone());
         let sessions = self.daemon.aws_sessions(identify.clone());
+        let reads = self.daemon.owners_reads(
+            identify.clone(),
+            self.daemon.sends(&self.room, &self.staff, Arc::clone(&self.clock)),
+        );
         vec![
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
@@ -112,6 +116,7 @@ impl Common<'_> {
             Arc::new(news),
             Arc::new(tokens),
             Arc::new(sessions),
+            Arc::new(reads),
         ]
     }
 }
