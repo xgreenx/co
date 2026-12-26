@@ -21,13 +21,17 @@ use co_store::Stage;
 use co_store::order::Subtask;
 use co_store::steps::StepRow;
 use co_store::task::{KeptFiles, TaskFile};
+use co_watch::event::GitHubEvent;
+use co_watch::hook::Kind;
 use co_watch::placeline::{Finished, PlaceLine, Tip};
 use co_watch::program::Program;
+use co_watch::prs::Hears as _;
 use co_watch::stages::{LastTold, Learned, StageReads};
 use co_watch::standings::{OpenRequests, RequestSources};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
+use crate::crowded::event;
 use crate::moves::room;
 use crate::program::Holding;
 
@@ -299,9 +303,14 @@ fn a_change_of_who_waits_for_a_place_is_told() {
     );
 
     reads.line.join(finished(None, HEAD));
+    let pushed = GitHubEvent {
+        branch: Some("oven".to_owned()),
+        head: Some(commit_id(MERGE)),
+        ..event(Kind::Push, None)
+    };
     let before = reads.room.moves(Part::Line);
     for _ in 0..2 {
-        reads.line.leave(&pull(URL).repo, "oven");
+        reads.line.hear(&pushed);
     }
     assert_eq!(reads.room.moves(Part::Line), before + 1, "it leaves once");
 }

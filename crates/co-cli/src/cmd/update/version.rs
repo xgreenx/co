@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha,
+    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha,
     ShortSha as _, System, SystemClock,
 };
 use co_github::Commit;
@@ -151,8 +151,6 @@ pub(crate) enum Stage {
     Merge,
     Install,
     Look,
-    /// The day's number is cut, beside the way itself.
-    Number,
 }
 
 impl fmt::Display for Stage {
@@ -167,7 +165,6 @@ impl fmt::Display for Stage {
             Stage::Merge => "merge",
             Stage::Install => "install",
             Stage::Look => "look",
-            Stage::Number => "number",
         })
     }
 }
@@ -177,7 +174,7 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look | Stage::Number => false,
+            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => false,
         }
     }
 }
@@ -245,9 +242,6 @@ pub struct Trials {
 pub struct ByDaemon {
     /// The row of a task that each request is for.
     pub row: Subtask,
-    /// Whether it also gives `co`'s own releases a number, once a day: for the company that `co` is made in.
-    #[serde(default)]
-    pub numbers: bool,
 }
 
 /// The log that a look reads.
@@ -318,8 +312,6 @@ pub struct Way<'a> {
     pub work: &'a Path,
     /// How long the restarted services may take to pass a look.
     pub up_within: Duration,
-    /// What tells the day of a number.
-    pub clock: &'a dyn Clock,
 }
 
 impl CliCommand for VersionArgs {
@@ -357,7 +349,6 @@ impl CliCommand for VersionArgs {
             trial: &trial,
             work: &work,
             up_within: UP_WITHIN,
-            clock: &SystemClock,
         };
         if self.by_itself {
             way.reports(&self, ctx.out)?;
@@ -495,7 +486,7 @@ impl Way<'_> {
             match next.made {
                 Made::Release(_) => self.proofs().sound(&next.commit, &open.head_sha),
                 // It brings what has served.
-                Made::Merge(_) => next.commit.prove(self.update.github).map(drop).map_err(Refusal::from),
+                Made::Merge(_) => next.commit.prove(self.update.github).map_err(Refusal::from),
             }
             .at(Stage::Merge)?;
             self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
@@ -778,8 +769,8 @@ impl Way<'_> {
         Ok(())
     }
 
-    /// Takes away the `checkout` of a trial or of a number.
-    pub(crate) fn leave(&self, checkout: &Path) -> Result<(), Refusal> {
+    /// Takes away the `checkout` of a trial.
+    fn leave(&self, checkout: &Path) -> Result<(), Refusal> {
         let gone = fs::remove_dir_all(checkout).if_there();
         gone.map(drop)
             .map_err(|e| Refusal::new(format!("{}: {e}", checkout.display())))
@@ -891,7 +882,7 @@ impl Way<'_> {
     }
 
     /// Runs `command` in `folder` with `vars`; its words where it fails.
-    pub(crate) fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+    fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real().with_cargo();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());

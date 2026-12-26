@@ -254,7 +254,7 @@ fn tip(name: &str, letter: &str) -> Option<Tip> {
 }
 
 /// An event of the repository.
-fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
+pub(crate) fn event(kind: Kind, change: Option<PrChange>) -> GitHubEvent {
     GitHubEvent {
         delivery: None,
         kind,
@@ -594,8 +594,8 @@ fn a_push_after_the_call_keeps_the_place_for_its_time() {
     assert_eq!(refused(&crowding, "sign", "a"), None, "its time is over");
 }
 
-/// Breaks: let the place go once its draft is open, which does not count yet; keep it for a draft past its time; or for a
-/// request that is ready, which counts itself.
+/// Breaks: let the place go once its draft is open, which does not count yet, or once that may be made ready, which GitHub
+/// shows a moment later; keep it for a draft past its time; or for a request that is ready, which counts itself.
 #[test]
 fn a_place_stays_with_its_change_until_the_draft_is_ready() {
     let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
@@ -618,9 +618,59 @@ fn a_place_stays_with_its_change_until_the_draft_is_ready() {
     assert_eq!(crowding.told(), [], "the place is not free");
     assert!(refused(&crowding, None, "door"));
     assert!(!refused(&crowding, Some(URL), "change-9"), "it is made ready");
+    assert_eq!(crowding.told(), [], "GitHub shows a draft still");
+    assert!(refused(&crowding, None, "door"));
 
     crowding.has(vec![open(9, "c.rs")]);
     assert!(crowding.told()[0].1.contains("`door`"), "one place for one request");
+}
+
+/// Breaks: let a second change in while GitHub shows the first, which never waited, as a draft still; or keep the place of
+/// a request that was ready and then merged.
+#[test]
+fn one_that_goes_in_at_once_has_its_place_before_github_shows_it() {
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), draft]);
+    let refused = |crowding: &Crowding, own, branch| {
+        crowding
+            .judge
+            .refused_at(own, &["c.rs"], "", tip(branch, "a"))
+            .is_some()
+    };
+    assert!(!refused(&crowding, Some(URL), "change-9"));
+    assert!(refused(&crowding, None, "door"), "both places are taken");
+
+    let ready = GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    };
+    crowding.judge.0.line.hear(&ready);
+    crowding.has(vec![open(5, "a.rs")]);
+    assert!(!refused(&crowding, None, "door"), "it merged");
+}
+
+/// Break: leave a branch that waited before it had a request without the one that it goes in by: the event that this is
+/// ready does not find it, and it counts twice.
+#[test]
+fn a_branch_that_waited_without_a_request_counts_once_when_that_is_ready() {
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), draft]);
+    crowding.judge.0.line.join(waits(None, "change-9"));
+    let refused = |crowding: &Crowding, own, branch| crowding.judge.refused_at(own, &["c.rs"], "", tip(branch, "a"));
+    assert_eq!(refused(&crowding, Some(URL), "change-9"), None);
+
+    crowding.judge.0.line.hear(&GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    });
+    crowding.has(vec![open(9, "c.rs")]);
+    assert_eq!(refused(&crowding, None, "door"), None, "one of two places is taken");
 }
 
 /// Break: keep a row where its author has two that it may be.
@@ -762,8 +812,8 @@ fn a_team_lead_puts_a_change_first_in_line() {
 #[test]
 fn a_push_keeps_the_word_that_put_a_branch_first() {
     let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
-    for branch in ["oven", "door", "sign"] {
-        crowding.judge.0.line.join(waits(None, branch));
+    for (own, branch) in [(Some(URL), "oven"), (None, "door"), (None, "sign")] {
+        crowding.judge.0.line.join(waits(own, branch));
     }
     let first = First {
         by: "dry-team-lead".to_owned(),
@@ -782,16 +832,19 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
     assert_eq!(in_line(&crowding), ["roof", "oven", "door", "sign"]);
     crowding.judge.0.line.hear(&push("b"));
     assert_eq!(in_line(&crowding), ["oven", "door", "sign"]);
-    crowding.has(vec![open(5, "a.rs")]);
+    let draft = OpenPull {
+        draft: true,
+        ..open(9, "c.rs")
+    };
+    crowding.has(vec![open(5, "a.rs"), draft]);
     let told = crowding.told();
-    assert!(told.len() == 1 && told[0].1.contains("`oven`"), "{told:?}");
+    assert!(told.len() == 1 && told[0].1.contains(URL), "{told:?}");
 
-    crowding.has(vec![open(5, "a.rs"), open(12, "b.rs")]);
-    crowding
-        .judge
-        .0
-        .line
-        .leave(&REPO.parse().expect("a repository"), "oven");
+    crowding.has(vec![open(5, "a.rs"), open(9, "c.rs")]);
+    crowding.judge.0.line.hear(&GitHubEvent {
+        number: Some(9),
+        ..event(Kind::PullRequest, Some(PrChange::Ready))
+    });
     let asks = |crowding: &Crowding, letter| crowding.judge.refused_at(None, &["c.rs"], "", tip("roof", letter));
     let why = asks(&crowding, "b").expect("both places are taken");
     assert!(why.contains("0 before it"), "{why}");

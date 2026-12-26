@@ -224,7 +224,7 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             rev: to,
         };
         match commit.prove(self.github) {
-            Ok(_) => {}
+            Ok(()) => {}
             Err(CommitError::Unread { error, .. }) => return Err(*error),
             Err(why) => return Ok(Pin::Unproven(why.to_string())),
         }

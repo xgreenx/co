@@ -143,11 +143,9 @@ impl Pin {
             .map(|release| release.lay(&self.source, github, env, to))
     }
 
-    /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
-    /// Answers what its checks on macOS say where they have not passed.
-    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<Option<String>, PinError> {
-        let runs = self.source.prove(github)?;
-        Ok(self.source.on_macos(&runs, github))
+    /// Refused unless GitHub says that the commit is on its repository's main and that its checks passed.
+    pub(crate) fn prove(&self, github: &dyn GitHub) -> Result<(), PinError> {
+        Ok(self.source.prove(github)?)
     }
 }
 
