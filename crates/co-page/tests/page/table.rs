@@ -102,6 +102,7 @@ pub(crate) fn standing(stage: Stage, next: &str, requests: &[&str]) -> Standing 
         steps: Some(StepsDone { done: 1, all: 3 }),
         time: None,
         next: next.to_owned(),
+        looker: None,
         for_owner: None,
         late: None,
         merged: 0,

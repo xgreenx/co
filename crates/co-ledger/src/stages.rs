@@ -23,6 +23,7 @@ use co_store::{
     task::{
         Clock,
         Goes,
+        Task,
         Turned,
     },
 };
@@ -86,9 +87,11 @@ pub struct ShownAt<'s> {
 }
 
 impl<'s> Shown<'s> {
-    /// Its stage alone: `in review`, or `as last known: in review`.
+    /// Its stage alone: `in review`, `as last known: in review` or `live, last look by rel-1`.
     pub fn stage(&self) -> String {
-        format!("{}{}", self.mark(), self.standing.stage)
+        let looker = self.standing.looker.as_ref();
+        let by = looker.map_or(String::new(), |name| format!(" by {name}"));
+        format!("{}{}{by}", self.mark(), self.standing.stage)
     }
 
     /// How it reads at `now`.
@@ -151,6 +154,9 @@ pub struct Standing {
     pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
+    /// The session name of who has its last look; none in the answer of an older daemon.
+    #[serde(default)]
+    pub looker: Option<String>,
     /// What the owner reads of it; none in the answer of an older daemon.
     #[serde(default)]
     pub for_owner: Option<OwnerWords>,
@@ -209,6 +215,7 @@ impl Standing {
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
+            looker: None,
             for_owner: Some(stood.next.for_owner()),
             late: None,
             merged: stood.merged,
@@ -216,6 +223,21 @@ impl Standing {
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
             moved: stood.moved,
         }
+    }
+
+    /// This, with what the last look at `row` of `task` came to so far.
+    #[must_use]
+    pub fn with_look(mut self, task: &Task, row: &str) -> Standing {
+        let Some(tells) = task.look_tells(row) else {
+            return self;
+        };
+        let look = task.open_look(row);
+        self.next = match look {
+            Some(_) => tells,
+            None => format!("{tells}; {}", self.next),
+        };
+        self.looker = look.and_then(|look| Some(look.holder.as_ref()?.name.clone()));
+        self
     }
 }
 

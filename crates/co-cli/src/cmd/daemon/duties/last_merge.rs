@@ -13,14 +13,15 @@ impl Starting<'_> {
             daemon,
             staff,
             program,
+            room,
             ..
         } = self.common;
         let last = LastMerge::new(
             Arc::clone(staff),
-            Arc::clone(daemon.store.reading()),
             self.duties.sends.clone(),
             daemon.github(),
             program.clone(),
+            daemon.offers(room, staff),
         );
         self.start(last)
     }

@@ -4,6 +4,7 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     fmt,
+    fs,
     io::{
         self,
         Write as _,
@@ -49,6 +50,7 @@ use co_core::{
     TaskId,
     company::PUBLIC_REPOSITORIES,
 };
+use co_github::GitHub;
 use co_messages::{
     msg::order::OnRun,
     queue::QueueCheck,
@@ -62,6 +64,8 @@ use co_run::{
     GITHUB,
     GRACE,
     Goes,
+    Hosted,
+    Job,
     Lane,
     Lanes,
     Look,
@@ -80,6 +84,7 @@ use co_run::{
     State,
     Stays,
     Stop,
+    Tests,
     Turn,
     What,
 };
@@ -102,6 +107,7 @@ use co_watch::{
         Asked,
         Said,
     },
+    watcher::Input,
 };
 use jiff::{
     SignedDuration,
@@ -123,6 +129,12 @@ pub(crate) mod stopped;
 use hand::HandArgs;
 use order::OrderArgs;
 use stopped::Stopped;
+
+/// Why a run waits for GitHub's macOS machines alone.
+const SANDBOXED: &str =
+    "a test of it starts a sandbox, which macOS refuses inside a member's";
+/// How long GitHub's machines have for a run. Three jobs wait 15 minutes each for a machine.
+const HOSTED: SignedDuration = SignedDuration::from_mins(75);
 
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
@@ -180,6 +192,10 @@ pub struct AddArgs {
     /// A clone in the work folder of a member of another harness than Claude Code has this by itself.
     #[arg(long, value_name = "WHY", conflicts_with = "mac")]
     server: Option<String>,
+    /// Everybody may read its files while it runs: for a test that starts a sandbox, which GitHub's Mac runs from a public
+    /// branch, on files that GitHub does not show yet.
+    #[arg(long, conflicts_with = "mac")]
+    public: bool,
     /// The command, after `--`: its program and words, read by no shell.
     #[arg(last = true, required = true)]
     command: Vec<String>,
@@ -414,6 +430,19 @@ impl<'c, 'e> Queue<'c, 'e> {
             .map(drop)
     }
 
+    /// Whether GitHub's macOS machines run it, since a test that it picks starts a sandbox.
+    fn hosted(&self, what: &What, lanes: &Lanes) -> Result<bool, Refusal> {
+        if what.mac.is_some() {
+            return Ok(false);
+        }
+        match self.starts(what.repo.as_ref(), Lane::Away, lanes)? {
+            Starts::There(sends) => sends
+                .hosts(what)
+                .map_err(|why| Refusal::new(format!("not queued: {why}"))),
+            Starts::Folder | Starts::Copy(_) | Starts::Script(_) => Ok(false),
+        }
+    }
+
     /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
     /// result is this machine's time.
     fn github(&self, what: &What, lanes: &Lanes) -> Result<Option<Said>, Refusal> {
@@ -426,6 +455,10 @@ impl<'c, 'e> Queue<'c, 'e> {
         let Some(ci) = lanes.ci(repo, &what.command) else {
             return Ok(None);
         };
+        // Linux has no such test, whatever else the words pick there.
+        if self.hosted(what, lanes)? {
+            return Ok(None);
+        }
         let Some(commit) = what.committed()? else {
             return Ok(Some(Said::Unseen));
         };
@@ -523,6 +556,7 @@ impl<'c, 'e> Queue<'c, 'e> {
                 search: self,
                 runner: Arc::new(System::default()),
                 machine,
+                tests: self,
             })));
         }
         if let Some(copies) = repo.and_then(|repo| lanes.copies(repo, lane, &self.runs)) {
@@ -583,6 +617,104 @@ impl Search for Queue<'_, '_> {
             .push(clone, "away", &push)
             .map_err(|error| error.to_string())?;
         Ok((!finds.is_empty()).then(|| finds.to_string()))
+    }
+}
+
+impl Tests for Queue<'_, '_> {
+    fn ended(
+        &self,
+        hosted: &Hosted,
+        (id, job): (u64, &Job),
+        log: &mut dyn io::Write,
+        push: &dyn Fn() -> Result<(), Stays>,
+    ) -> Result<i32, Stays> {
+        let shut = |why: &dyn fmt::Display| Stays::Shut(why.to_string());
+        let github = self.company.github().map_err(|error| shut(&error))?;
+        let news = self
+            .runs
+            .hears_of(&job.commit, id)
+            .map_err(|error| shut(&error))?;
+        let pushed = Pushed {
+            hosted,
+            job,
+            github: &github,
+            news: &news,
+        };
+        let ended = pushed.ended(log, push);
+        if let Err(error) = fs::remove_file(&news) {
+            tracing::warn!(%error, "co run: the file by which GitHub's word came stays");
+        }
+        ended
+    }
+}
+
+/// A commit that a run pushed, and what tells of GitHub's word on it.
+struct Pushed<'a> {
+    hosted: &'a Hosted,
+    job: &'a Job,
+    github: &'a dyn GitHub,
+    /// The file that is written each time GitHub ended a workflow run of the commit.
+    news: &'a Path,
+}
+
+impl Pushed<'_> {
+    /// [`Tests::ended`].
+    fn ended(
+        &self,
+        log: &mut dyn io::Write,
+        push: &dyn Fn() -> Result<(), Stays>,
+    ) -> Result<i32, Stays> {
+        let Pushed {
+            hosted,
+            job,
+            github,
+            news,
+        } = *self;
+        let deaf = |why: &dyn fmt::Display| {
+            Stays::Shut(format!("nothing tells of GitHub's answer: {why}"))
+        };
+        let (inputs, heard) = mpsc::channel();
+        let kernel = Kernel::start(inputs).map_err(|error| deaf(&error))?;
+        kernel.follow(news).map_err(|error| deaf(&error))?;
+        let until: Timestamp = SystemClock.now() + HOSTED;
+        kernel.wake_at(Some(until)).map_err(|error| deaf(&error))?;
+        push()?;
+        let mut says = |line: fmt::Arguments<'_>| {
+            writeln!(log, "{line}")
+                .map_err(|error| Stays::Shut(format!("the run's log: {error}")))
+        };
+        says(format_args!("on GitHub's Mac, commit {}", job.commit))?;
+        loop {
+            let last = match heard.recv().map_err(|error| deaf(&error))? {
+                Input::Due => true,
+                Input::Stopped(what) => return Err(deaf(&what)),
+                _ => false,
+            };
+            match Said::of_pushed(hosted, job, github) {
+                Ok(Said::Answered(answer)) => {
+                    says(format_args!("on GitHub's Mac, {}", answer.ended()))?;
+                    return Ok(i32::from(!answer.passed()));
+                }
+                Ok(Said::Red { run, .. } | Said::Silent(run)) => {
+                    says(format_args!(
+                        "on GitHub's Mac the tests gave no result: {run}"
+                    ))?;
+                    return Ok(1);
+                }
+                Ok(Said::Going(_) | Said::Unseen) if !last => {}
+                Ok(Said::Going(_) | Said::Unseen) => {
+                    return Err(Stays::Here(format!(
+                        "GitHub's Mac gave no answer in {HOSTED:#}"
+                    )));
+                }
+                Err(error) if last => {
+                    return Err(Stays::Here(format!("GitHub did not answer: {error}")))
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "co run: GitHub's answer did not read");
+                }
+            }
+        }
     }
 }
 
@@ -682,10 +814,14 @@ impl AddArgs {
             alone: front.is_some_and(|front| front.alone),
             mac: self.mac,
             server,
+            public: self.public,
             part: front
                 .filter(|front| front.alone)
                 .and_then(|front| front.part),
         };
+        if what.server.is_none() && queue.hosted(&what, &lanes)? {
+            what.server = Some(SANDBOXED.to_owned());
+        }
         if lanes.leaves(&what) {
             what.lane = Lane::Away;
         } else if let Some(why) = &what.server {
@@ -969,6 +1105,7 @@ impl HoldArgs {
             alone: true,
             mac: None,
             server: None,
+            public: false,
             part: self.span.or(longest),
         })?;
         Ok(format!(
