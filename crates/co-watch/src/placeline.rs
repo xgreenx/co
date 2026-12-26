@@ -77,6 +77,9 @@ pub use group::{
 /// How long a free place is kept for whoever heard of it, and after each move of its draft.
 pub(crate) const KEPT: SignedDuration = SignedDuration::from_mins(15);
 
+/// How long a place is kept at most, whatever moves its draft.
+const MOST_KEPT: SignedDuration = SignedDuration::from_hours(2);
+
 /// How long before the end of a place its author hears that it runs out.
 const WARNED: SignedDuration = SignedDuration::from_mins(5);
 
@@ -317,16 +320,19 @@ impl Finished {
     /// Its branch moved at `now`, so a place that its author has is kept from then on.
     fn moves(&mut self, now: At) {
         if self.told.is_some() && self.moved.is_none_or(|moved| moved < now) {
+            let ends = self.place_ends();
             self.moved = Some(now);
-            self.warned = false;
+            // The author heard of an end that stays where it is.
+            self.warned &= self.place_ends() == ends;
         }
     }
 
     /// When the place that its author heard of ends; none where they heard of none. Moves count once it has a draft.
     fn place_ends(&self) -> Option<Timestamp> {
-        let told = self.told?;
+        let told = Timestamp::from(self.told?);
         let moved = self.moved.filter(|_| self.own.is_some());
-        Some(Timestamp::from(moved.map_or(told, |moved| moved.max(told))) + KEPT)
+        let last = moved.map_or(told, |moved| told.max(moved.into()));
+        Some((last + KEPT).min(told + MOST_KEPT))
     }
 
     /// The places of `repo` in `line` that ended by `now` are free: each change goes before all that wait their turn as it
@@ -361,10 +367,11 @@ impl Finished {
             let (what, how) = one.goes_in_by();
             let text = format!(
                 "**Your place in {repo} for {what} runs out within {} minutes:** {how} until then. A push to its draft, a \
-                 join or a run at its last commit keeps it for {} minutes more. After that the next in line hears of it, \
-                 and yours stands first again once you ask with `gh pr ready`.",
+                 join or a run at its last commit keeps it for {} minutes more, up to {} hours in all. After that the next \
+                 in line hears of it, and yours stands first again once you ask with `gh pr ready`.",
                 WARNED.as_mins(),
-                KEPT.as_mins()
+                KEPT.as_mins(),
+                MOST_KEPT.as_hours()
             );
             Tell::notice(one.member.clone(), text, Wake::Now)
         });

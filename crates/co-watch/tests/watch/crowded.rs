@@ -906,9 +906,14 @@ impl Crowding {
 
     /// Somebody pushes to `branch`.
     fn pushes(&self, branch: &str) {
+        self.pushes_commit(branch, "c");
+    }
+
+    /// The same with the commit of forty `letter`s.
+    fn pushes_commit(&self, branch: &str, letter: &str) {
         self.judge.0.line.hear(&GitHubEvent {
             branch: Some(branch.to_owned()),
-            head: Some("c".repeat(40).parse::<Sha>().expect("a commit")),
+            head: Some(letter.repeat(40).parse::<Sha>().expect("a commit")),
             ..event(Kind::Push, None)
         });
     }
@@ -927,6 +932,30 @@ fn a_place_is_kept_for_as_long_as_its_draft_is_pushed_to() {
     assert_eq!(crowding.who_hears("10:16"), [""; 0]);
     assert_eq!(crowding.who_hears("10:22"), ["change-9 runs out"]);
     assert_eq!(crowding.who_hears("10:27"), ["late has one"]);
+}
+
+/// Breaks: keep a place without end for a draft that somebody pushes to in a loop; or say anew at each push that it ends at the
+/// moment that its author heard of.
+#[test]
+fn a_place_ends_after_two_hours_whatever_moves_its_draft() {
+    let mut crowding = Crowding::with_a_place();
+    for (at, commit) in [
+        ("10:14", "c"),
+        ("10:28", "d"),
+        ("10:42", "e"),
+        ("10:56", "f"),
+        ("11:10", "1"),
+        ("11:24", "2"),
+        ("11:38", "3"),
+        ("11:52", "4"),
+    ] {
+        crowding.who_hears(at);
+        crowding.pushes_commit("change-9", commit);
+    }
+    assert_eq!(crowding.who_hears("11:55"), ["change-9 runs out"]);
+    crowding.pushes_commit("change-9", "5");
+    assert_eq!(crowding.who_hears("11:56"), [""; 0]);
+    assert_eq!(crowding.who_hears("12:00"), ["late has one"]);
 }
 
 /// Break: count the pushes to a branch that has no draft, and somebody who opens none keeps the place.
