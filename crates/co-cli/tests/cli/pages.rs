@@ -1,6 +1,7 @@
 //! What the daemon answers `co task show` and `co order`, asked of its handlers over a store in a folder.
 
 use std::{
+    collections::BTreeSet,
     fs::OpenOptions,
     io::Write as _,
     path::Path,
@@ -17,7 +18,11 @@ use co_cli::cmd::pages::{
     Which,
 };
 use co_core::{
+    Body,
     Build,
+    Found,
+    LookEnded,
+    LookOpened,
     StaffLimits,
     SystemClock,
     daemon::Serves as _,
@@ -165,4 +170,36 @@ fn a_page_stands_while_its_log_is_written() {
     assert!(page.expect("a page").starts_with(&task));
     // One of the page, and one of how far its rows are.
     assert_eq!(Used::so_far().looks - before, 2);
+}
+
+/// Break: leave out the looks that closed a row, or name one that found it broken among them.
+#[test]
+fn a_task_s_page_says_what_the_looks_that_closed_its_rows_saw() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    let looked = |row: &str, found: Found| {
+        let opened = LookOpened {
+            row: row.to_owned(),
+            requests: BTreeSet::new(),
+        };
+        let ended = LookEnded {
+            row: row.to_owned(),
+            found,
+        };
+        for body in [Body::from(opened), Body::from(ended)] {
+            let written = folder.append(&task, &session("local_other"), body, None);
+            written.expect("a line");
+        }
+    };
+    looked("Oven", Found::Works("it bakes".to_owned()));
+    looked("Door", Found::Fails("it sticks".to_owned()));
+    let mail = tempfile::tempdir().expect("a folder");
+    let pages = TellsPages(folder.kept(mail.path()));
+    let page = pages.serve(task.parse().expect("a task")).expect("a page");
+    let (_, closed) = page
+        .split_once("Last looks that closed a row:\n  Oven: somebody saw at ")
+        .unwrap_or_else(|| panic!("{page}"));
+    let (oven, rest) = closed.split_once('\n').expect("a line");
+    assert!(oven.ends_with(" that it works: it bakes"), "{oven}");
+    assert!(!rest.contains("it sticks"), "{rest}");
 }
