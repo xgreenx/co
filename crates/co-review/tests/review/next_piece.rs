@@ -67,6 +67,22 @@ fn desk() -> Outcome<Desk> {
     Ok(desk.naming(ForWhom::Every(Every::All)))
 }
 
+/// The same with two rows free to take, A and F, where dev-row has the last look at A.
+fn looking() -> Outcome<Desk> {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let opened = LookOpened {
+        row: "A".to_owned(),
+        requests: BTreeSet::from([pull(pr!(21))]),
+    };
+    desk.write_as("dev-two", opened)?;
+    desk.co("dev-row").take_look(desk.id(), "A")?;
+    Ok(desk)
+}
+
 /// What beside the plan tells a member's next piece.
 #[derive(Default)]
 struct Beside {
@@ -113,17 +129,7 @@ impl Desk {
 /// Break: name a piece to a member that has a last look.
 #[test]
 fn who_has_a_last_look_hears_of_no_next_piece() -> Outcome {
-    let desk = desk()?;
-    desk.plan(&[
-        ("A", "free (developer)", "any", "open"),
-        ("F", "free (developer)", "any", "open"),
-    ])?;
-    let opened = LookOpened {
-        row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21))]),
-    };
-    desk.write_as("dev-two", opened)?;
-    desk.co("dev-row").take_look(desk.id(), "A")?;
+    let desk = looking()?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     let waits = LookWaits {
         row: "A".to_owned(),
@@ -659,17 +665,7 @@ fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
 /// Break: let a look that the owner's stop holds keep its member from the rows that the stop leaves out.
 #[test]
 fn a_look_under_the_hold_keeps_nobody_from_a_row_it_leaves_out() -> Outcome {
-    let desk = desk()?;
-    desk.plan(&[
-        ("A", "free (developer)", "any", "open"),
-        ("F", "free (developer)", "any", "open"),
-    ])?;
-    let opened = LookOpened {
-        row: "A".to_owned(),
-        requests: BTreeSet::from([pull(pr!(21))]),
-    };
-    desk.write_as("dev-two", opened)?;
-    desk.co("dev-row").take_look(desk.id(), "A")?;
+    let desk = looking()?;
     desk.staff(Change::Held {
         at: "2026-12-17T10:00:00+00:00".parse()?,
         entry: "P-1".to_owned(),
