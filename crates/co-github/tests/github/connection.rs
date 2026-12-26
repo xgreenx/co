@@ -257,6 +257,27 @@ fn the_app_s_reads_share_one_connection() {
     assert!(script.calls().is_empty());
 }
 
+/// Two answers of GitHub's own, one of a public repository and one of none, as
+/// `curl --http1.1 --raw -i -H 'X-GitHub-Api-Version: 2022-11-28' https://api.github.com/repos/<owner>/<name>` wrote them.
+/// Break: leave a byte of an answer on the connection, or read its status or its body otherwise than GitHub gives them.
+#[test]
+fn github_s_own_answers_read() {
+    let real = [
+        include_str!("fixtures/repository.http"),
+        include_str!("fixtures/no-repository.http"),
+        include_str!("fixtures/repository.http"),
+    ];
+    let server = Server::new(real.map(|answer| Does::Says(answer.to_owned())));
+    let script = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "trunk"}"#)]);
+    let gh = server.gh(&script);
+    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    // GitHub shows the App no such repository, so the other login is asked.
+    assert_eq!(main_of(&gh).expect("an answer"), "trunk");
+    assert_eq!(main_of(&gh).expect("an answer"), "main");
+    assert_eq!(server.on(), [0, 0, 0]);
+    assert_eq!(script.calls().len(), 1);
+}
+
 /// Break: ask for every read over the connection, and the login `gh` holds has no token there.
 #[test]
 fn a_read_on_the_other_login_stays_with_gh() {
