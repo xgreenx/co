@@ -1,0 +1,165 @@
+"""A made-up repository of `co` with an origin beside it, whose next number is cut. A stand-in for `gh` plays GitHub.
+
+python3 -I changes/number_test.py
+"""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+# `changes.py` refuses a folder beside it.
+sys.dont_write_bytecode = True
+import number  # noqa: E402
+
+# It answers from the files beside it and keeps the arguments of the request that it opens.
+GH = """#!/bin/sh
+case "$1 $2" in
+"release list") cat "$0.releases" ;;
+"pr list") cat "$0.open" ;;
+"pr create") printf '%s\\n' "$@" > "$0.opened"; echo https://github.com/acme/co/pull/8 ;;
+*) exit 1 ;;
+esac
+"""
+
+
+class Numbers(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.origin, self.clone, self.gh = folder / "origin.git", folder / "clone", folder / "bin" / "gh"
+        self.gh.parent.mkdir()
+        self.gh.write_text(GH)
+        self.gh.chmod(0o755)
+        self.answers("open", [])
+        people = {f"GIT_{who}_{what}": "t@t" for who in ("AUTHOR", "COMMITTER") for what in ("NAME", "EMAIL")}
+        alone = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        path = f"{self.gh.parent}{os.pathsep}{os.environ['PATH']}"
+        self.enterContext(mock.patch.dict(os.environ, {**people, **alone, "PATH": path}))
+        self.enterContext(mock.patch.object(number, "HERE", self.clone / "changes"))
+        self.git("init", "--quiet", "--bare", "--initial-branch=main", str(self.origin), at=folder)
+        self.git("clone", "--quiet", str(self.origin), str(self.clone), at=folder)
+        self.write("CHANGELOG.md", "# Changes\n\n## 0.3.0\n\n**Changed**\n\n- One.\n")
+        self.write("crates/co-cli/Cargo.toml", '[package]\nname = "co-cli"\nversion = "0.3.0"\n')
+        self.write("Cargo.lock", '[[package]]\nname = "a"\nversion = "0.3.0"\n\n[[package]]\nname = "co-cli"\nversion = "0.3.0"\n')
+        for script in ("changes.py", "number.py"):
+            self.write(f"changes/{script}", (HERE / script).read_text())
+        self.state()
+        self.git("tag", "0.3.0")
+        self.git("push", "--quiet", "origin", "0.3.0")
+
+    def git(self, *args: str, at: Path | None = None) -> str:
+        done = subprocess.run(("git", *args), cwd=at or self.clone, check=True, capture_output=True, text=True)
+        return done.stdout.strip()
+
+    def write(self, file: str, text: str) -> None:
+        path = self.clone / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def state(self) -> str:
+        """Pushes the files as a state of main and answers its commit."""
+        self.git("add", ".")
+        self.git("commit", "--quiet", "-m", "a state")
+        self.git("push", "--quiet", "origin", "HEAD:main")
+        return self.git("rev-parse", "HEAD")
+
+    def answers(self, name: str, answer: list[dict[str, object]]) -> None:
+        self.gh.with_name(f"gh.{name}").write_text(json.dumps(answer))
+
+    def released(self, *states: tuple[str, bool]) -> None:
+        """GitHub's releases, the newest first: each tag, and whether it is a pre-release."""
+        self.answers("releases", [{"tagName": tag, "isPrerelease": pre, "isDraft": False} for tag, pre in states])
+
+    def noted(self, note: str) -> str:
+        """A state of main with `note`, which served."""
+        self.write(f"changes/{note}", "- Two.\n")
+        commit = self.state()
+        self.released((f"main-{commit[:8]}", False), ("0.3.0", False))
+        return commit
+
+    def cut(self) -> str:
+        """What the script prints."""
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            number.main()
+        return said.getvalue().strip()
+
+    def not_due(self) -> str:
+        with self.assertRaises(number.NotDue) as why:
+            number.main()
+        self.assertEqual(self.git("branch", "--list", "version-*", at=self.origin), "")
+        self.assertFalse(self.gh.with_name("gh.opened").exists())
+        return str(why.exception)
+
+    def test_a_note_brings_the_next_number(self) -> None:
+        """Breaks: grow the last number for a note that asks something; move the number of another package too."""
+        for note, following in (("a.changed.md", "0.3.1"), ("a.do.md", "0.4.0")):
+            with self.subTest(note):
+                self.noted(note)
+
+                self.assertEqual(self.cut(), "https://github.com/acme/co/pull/8")
+
+                branch = f"version-{following}"
+                self.assertEqual(
+                    self.git("diff", "--name-only", f"main...{branch}", at=self.origin).splitlines(),
+                    ["CHANGELOG.md", "Cargo.lock", f"changes/{note}", "crates/co-cli/Cargo.toml"],
+                )
+                self.assertIn(f"## {following}\n", self.git("show", f"{branch}:CHANGELOG.md", at=self.origin))
+                self.assertIn("- Two.", self.git("show", f"{branch}:CHANGELOG.md", at=self.origin))
+                lock = self.git("show", f"{branch}:Cargo.lock", at=self.origin)
+                self.assertIn('name = "a"\nversion = "0.3.0"', lock)
+                self.assertIn(f'name = "co-cli"\nversion = "{following}"', lock)
+                message = self.git("log", "-1", "--format=%B", branch, at=self.origin)
+                self.assertTrue(message.startswith(f"chore: version {following}\n"), message)
+                self.assertIn("Signed-off-by: ", message)
+                opened = self.gh.with_name("gh.opened").read_text().splitlines()
+                self.assertIn("--draft", opened)
+                self.assertEqual(self.git("worktree", "list").count("\n"), 0, "its checkout is gone")
+                (self.clone / "changes" / note).unlink()
+
+    def test_the_newest_state_that_served_is_numbered(self) -> None:
+        """Break: cut the number from the newest state, which nobody has tried."""
+        served = self.noted("a.changed.md")
+        self.write("changes/b.changed.md", "- Three.\n")
+        untried = self.state()
+        self.released((f"main-{untried[:8]}", True), (f"main-{served[:8]}", False), ("0.3.0", False))
+
+        self.cut()
+
+        self.assertEqual(self.git("rev-parse", "version-0.3.1^", at=self.origin), served)
+
+    def test_nothing_is_cut_without_a_reason(self) -> None:
+        with self.subTest("no state served"):
+            self.released(("0.3.0", False))
+            self.assertIn("no state of main has served", self.not_due())
+        with self.subTest("no note"):
+            commit = self.git("rev-parse", "HEAD")
+            self.released((f"main-{commit[:8]}", False))
+            self.assertIn("has no note", self.not_due())
+        with self.subTest("an open request"):
+            self.noted("a.changed.md")
+            self.answers("open", [{"url": "https://github.com/acme/co/pull/7"}])
+            self.assertIn("the request of 0.3.1 is open", self.not_due())
+            self.answers("open", [])
+        with self.subTest("a number on its way"):
+            self.write("crates/co-cli/Cargo.toml", '[package]\nname = "co-cli"\nversion = "0.3.1"\n')
+            self.state()
+            self.assertIn("0.3.1 is on its way", self.not_due())
+
+    def test_a_number_that_is_not_published_yet_waits(self) -> None:
+        self.noted("a.changed.md")
+        self.git("push", "--quiet", "--delete", "origin", "0.3.0")
+        self.git("tag", "--delete", "0.3.0")
+
+        self.assertIn("0.3.0 is not published yet", self.not_due())
+
+
+if __name__ == "__main__":
+    unittest.main()
