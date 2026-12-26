@@ -1,4 +1,4 @@
-//! A version's first full hour against that of the version before.
+//! A version's first full eight minutes against those of the versions before.
 
 use std::{
     collections::BTreeMap,
@@ -18,7 +18,7 @@ use co_messages::{
 use super::{
     Cost,
     CostsError,
-    Hour,
+    Stretch,
 };
 use crate::{
     duty::Tell,
@@ -27,18 +27,18 @@ use crate::{
 
 /// How many times as much is clearly more.
 const TIMES: f64 = 1.5;
-/// How often a command has to have run in both hours for its middle time to say something.
+/// How often a command has to have run in a stretch for its middle time to say something.
 const RUNS: usize = 20;
-/// What is measured, each with how much more of it in an hour is worth a word.
+/// What is measured, each with how much more of it in eight minutes is worth a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Measure {
-    /// Processor time, its programs' too, in microseconds: worth a word from one hundredth of a core.
+    /// Processor time, its programs' too, in microseconds: worth a word from 36 s, a thirteenth of a core.
     Core,
-    /// Bytes read from a disk.
+    /// Bytes read from a disk: worth a word from 200 MB.
     Read,
-    /// Programs started.
+    /// Programs started: worth a word from 200.
     Programs,
-    /// A command's middle time, in milliseconds.
+    /// A command's middle time, in milliseconds: worth a word from 100.
     Middle,
 }
 
@@ -114,15 +114,16 @@ impl fmt::Display for Costed {
     }
 }
 
-/// What costs clearly more than in the version before.
+/// What costs clearly more than in each version before.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Costlier {
     /// What does.
     pub what: Costed,
     measure: Measure,
+    /// The most of the versions before.
     before: f64,
     now: f64,
-    /// The same for each command that ran in the hour; none for a command's own time.
+    /// The same for each command that ran in the stretch; none for a command's own time.
     each: Option<(f64, f64)>,
 }
 
@@ -144,54 +145,62 @@ impl fmt::Display for Costlier {
     }
 }
 
-/// Two versions' first full hours.
+/// The first full stretches of a version and of those before it.
 pub struct Compared {
-    /// The version's before.
-    pub before: Hour,
+    /// Those of the versions before, the last one first; never empty.
+    pub before: Vec<Stretch>,
     /// The version's.
-    pub now: Hour,
+    pub now: Stretch,
 }
 
 impl Compared {
-    /// What costs clearly more, the most times as much first: an hour of it, and that hour's share for each command that
+    /// What costs clearly more, the most times as much first: a stretch of it, and that stretch's share for each command that
     /// ran, so neither more commands nor fewer make a part costlier.
     pub fn costlier(&self) -> Vec<Costlier> {
-        let nothing = Cost::default();
-        let parts = self.now.parts.iter().map(|(part, now)| {
-            let before = self.before.parts.get(part).unwrap_or(&nothing);
-            (Costed::Part(part.clone()), before, now)
-        });
-        let whole = (Costed::Whole, &self.before.whole, &self.now.whole);
+        let parts = self.now.parts.keys().cloned().map(Costed::Part);
         let mut found = Vec::new();
-        for (what, before, now) in parts.chain([whole]) {
+        for what in parts.chain([Costed::Whole]) {
             found.extend(Measure::OF_A_PART.iter().filter_map(|&measure| {
-                let runs = |hour: &Hour| hour.runs().max(1) as f64 * hour.times();
-                let before = measure.of(before) * self.before.times();
-                let now = measure.of(now) * self.now.times();
-                let each = (before / runs(&self.before), now / runs(&self.now));
-                let more = now - before >= measure.worth()
-                    && now >= before * TIMES
-                    && each.1 >= each.0 * TIMES;
+                let pace = |stretch: &Stretch| {
+                    let cost = measure.of(&stretch.cost_of(&what));
+                    (cost * stretch.times(), cost / stretch.runs().max(1) as f64)
+                };
+                let now = pace(&self.now);
+                let before = self
+                    .before
+                    .iter()
+                    .map(pace)
+                    .fold((0.0, 0.0), |most: (f64, f64), one| {
+                        (most.0.max(one.0), most.1.max(one.1))
+                    });
+                let more = now.0 - before.0 >= measure.worth()
+                    && now.0 >= before.0 * TIMES
+                    && now.1 >= before.1 * TIMES;
                 more.then(|| Costlier {
                     what: what.clone(),
                     measure,
-                    before,
-                    now,
-                    each: (before > 0.0).then_some(each),
+                    before: before.0,
+                    now: now.0,
+                    each: (before.0 > 0.0).then_some((before.1, now.1)),
                 })
             }));
         }
         for (command, times) in &self.now.commands {
-            let Some(earlier) = self.before.commands.get(command) else {
-                continue;
-            };
-            if times.len().min(earlier.len()) < RUNS {
+            if times.len() < RUNS {
                 continue;
             }
-            let (before, now) = (
-                f64::from(Middle::of(earlier).middle),
-                f64::from(Middle::of(times).middle),
-            );
+            let earlier = self
+                .before
+                .iter()
+                .filter_map(|stretch| stretch.commands.get(command));
+            let Some(before) = earlier
+                .filter(|times| times.len() >= RUNS)
+                .map(|times| Middle::of(times).middle)
+                .max()
+            else {
+                continue;
+            };
+            let (before, now) = (f64::from(before), f64::from(Middle::of(times).middle));
             if now - before >= Measure::Middle.worth() && now >= before * TIMES {
                 found.push(Costlier {
                     what: Costed::Command(command.clone()),
@@ -207,13 +216,23 @@ impl Compared {
         found
     }
 
-    /// The requests since the version before with their files, as `program` tells; none where either is a development
-    /// build.
+    /// The versions before, by name.
+    pub fn earlier(&self) -> String {
+        let names = self.before.iter().map(|stretch| stretch.version.as_str());
+        names.collect::<Vec<_>>().join(", ")
+    }
+
+    /// The requests since the last version before with their files, as `program` tells; none where either is a development
+    /// build. Those of a version that served for no full stretch are among them.
     pub(crate) fn brought(
         &self,
         program: Option<&dyn Program>,
     ) -> Result<Vec<Brought>, GitHubError> {
-        match (program, &self.before.commit) {
+        let last = self
+            .before
+            .first()
+            .and_then(|stretch| stretch.commit.as_ref());
+        match (program, last) {
             (Some(program), Some(before)) => program.brought(before),
             _ => Ok(Vec::new()),
         }
@@ -258,10 +277,10 @@ impl Compared {
         }
         let tell = |(address, lines): (String, Vec<String>)| {
             let text = format!(
-                "co {} costs clearly more than {}, by the pace of the first full hour that each \
-                 served:\n{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
+                "co {} costs clearly more than each version before it ({}), in the first eight minutes that \
+                 each served:\n{}\nFind out why, and mend it or answer why it is worth that. `co costs` shows all of it.",
                 self.now.version,
-                self.before.version,
+                self.earlier(),
                 lines.join("\n")
             );
             Tell::ask(address, text, Wake::Now)

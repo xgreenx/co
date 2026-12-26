@@ -101,7 +101,8 @@ struct CheckedNode {
 struct CheckedCommit {
     oid: Sha,
     status_check_rollup: Option<Rollup>,
-    check_suites: Option<Nodes<Started>>,
+    /// GitHub leaves one empty that it can't tell of yet, as right after a push.
+    check_suites: Option<Nodes<Option<Started>>>,
 }
 
 /// A suite of the commit, by the workflow that runs it; none for another app's, which may never run a check.
@@ -137,7 +138,8 @@ impl CheckedCommit {
             .map(Rollup::newest)
             .unwrap_or_default();
         let mut newest = IndexMap::new();
-        for suite in self.check_suites.iter().flat_map(|suites| &suites.nodes) {
+        let suites = self.check_suites.iter().flat_map(|suites| &suites.nodes);
+        for suite in suites.flatten() {
             let Some(run) = &suite.workflow_run else {
                 continue
             };
@@ -174,6 +176,16 @@ impl CheckedCommit {
 }
 
 impl ChecksRaw {
+    /// Whether GitHub tells of each suite of its head: one it leaves empty may be a workflow that goes on.
+    pub(crate) fn tells_all(&self) -> bool {
+        let suites = self
+            .head
+            .nodes
+            .iter()
+            .flat_map(|node| &node.commit.check_suites);
+        suites.flat_map(|suites| &suites.nodes).all(Option::is_some)
+    }
+
     /// The id of each check run of its head that failed and that no later run took over.
     pub(crate) fn failed_runs(&self) -> impl Iterator<Item = &str> {
         let rollups = self

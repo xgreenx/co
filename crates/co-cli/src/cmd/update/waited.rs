@@ -56,7 +56,7 @@ impl Way<'_> {
     /// How long the changes of `version` waited that the last version that passed its look had not; none where it passed
     /// one before, or where nothing came with it.
     pub(crate) fn waited(&self, version: &Commit) -> Result<Option<Waited>, Refusal> {
-        if self.passed(version)? {
+        if self.proofs().looked(version)? {
             return Ok(None);
         }
         let Some(before) = self.last_live(version)? else {

@@ -65,13 +65,13 @@ use crate::{
     cmd::{
         hook::{
             closed::SETTINGS,
-            repaired::{
-                FILE as SHELL,
-                ShellToml,
-            },
             settings::{
                 Printed,
                 Standings,
+            },
+            shelltoml::{
+                FILE as SHELL,
+                ShellToml,
             },
         },
         update::{
