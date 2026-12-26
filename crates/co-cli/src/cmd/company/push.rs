@@ -307,14 +307,13 @@ impl Pushing {
         let folder = folder
             .to_str()
             .ok_or_else(|| Refusal::new("the clone's path is not UTF-8"))?;
-        self.git(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--",
-            folder,
-            &format!("refs/heads/{branch}"),
-        ])?;
+        self.fetch_from(folder, branch)
+    }
+
+    /// The commit that `refs/heads/<branch>` of the repository at `address` holds, fetched here.
+    fn fetch_from(&self, address: &str, branch: &str) -> Result<Sha, Refusal> {
+        let branch = format!("refs/heads/{branch}");
+        self.git(&["fetch", "--quiet", "--no-tags", "--", address, &branch])?;
         self.commit("FETCH_HEAD")
     }
 
@@ -330,14 +329,14 @@ impl Pushing {
                 ))),
             };
         }
-        let main = self
-            .tip(trunk)?
-            .ok_or_else(|| Refusal::new(format!("{} has no {trunk}.", self.address)))?;
+        // The author's branch holds the trunk only as it stood where the branch was made.
+        let main = self.fetch_from(&self.address, trunk)?;
         let base = self.run(&["merge-base", &main.to_string(), &sha.to_string()])?;
         match base.succeeded() {
             true => self.commit(String::from_utf8_lossy(&base.stdout).trim()),
             false => Err(Refusal::new(format!(
-                "the author's clone lacks {main}, where {trunk} stands: fetch it there first."
+                "{sha} shares no commit with {trunk} of {}.",
+                self.address
             ))),
         }
     }
