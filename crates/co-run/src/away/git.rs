@@ -116,7 +116,7 @@ impl Git<'_> {
             .collect())
     }
 
-    fn id(text: &str) -> Result<Sha, Stays> {
+    pub(crate) fn id(text: &str) -> Result<Sha, Stays> {
         let id = text.trim().parse();
         id.map_err(|error| Stays::Here(format!("git does not read the commit: {error}")))
     }
@@ -336,14 +336,26 @@ impl Git<'_> {
         if left.is_empty() {
             return Ok(tree.clone());
         }
+        let paths: String = left.iter().map(|path| format!("{path}\0")).collect();
+        self.indexed(tree, &["--force-remove", "-z", "--stdin"], &paths)
+    }
+
+    /// `tree` with the file `path`, which holds `text`.
+    pub(crate) fn with(&self, tree: &Sha, path: &str, text: &str) -> Result<Sha, Stays> {
+        let blob = Git::id(&self.told(&["hash-object", "-w", "--stdin"], text)?)?;
+        let file = format!("{},{blob},{path}", super::TEXT[0]);
+        self.indexed(tree, &["--add", "--cacheinfo", &file], "")
+    }
+
+    /// `tree` once `git update-index` did `words` with `input` to it, in an index of its own.
+    fn indexed(&self, tree: &Sha, words: &[&str], input: &str) -> Result<Sha, Stays> {
         let folder = tempfile::tempdir()
             .map_err(|error| Stays::Here(format!("no index for the files: {error}")))?;
         let index = folder.path().join("index");
         let index = Some(("GIT_INDEX_FILE", index.as_os_str()));
-        let paths: String = left.iter().map(|path| format!("{path}\0")).collect();
         let on = |words: &[&str], input: &str| Git::text(self.run(words, input, index)?);
         on(&["read-tree", tree.as_str()], "")?;
-        on(&["update-index", "--force-remove", "-z", "--stdin"], &paths)?;
+        on(&[&["update-index"], words].concat(), input)?;
         Git::id(&on(&["write-tree"], "")?)
     }
 

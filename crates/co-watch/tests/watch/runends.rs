@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use co_core::At;
+use co_core::{
+    At,
+    Build,
+};
 use co_messages::{
     members::KeptStaff,
     messages::{
@@ -36,6 +39,7 @@ use co_watch::{
         Passed,
     },
     runends::RunEnds,
+    runners::Runners,
 };
 use jiff::{
     SignedDuration,
@@ -94,6 +98,7 @@ impl Case {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         }
     }
@@ -133,6 +138,7 @@ impl Case {
         let due = None;
         let mut duty = RunEnds {
             runs,
+            build: Build::compiled(),
             staff,
             room,
             due,
@@ -167,6 +173,9 @@ impl Case {
         vec![("local_ada".to_owned(), text)]
     }
 }
+
+/// How a run of `cargo test` ended that printed nothing.
+const UNCOUNTED: &str = "passed, its output does not tell how many tests ran";
 
 fn now() -> At {
     NOW.parse().expect("a moment")
@@ -207,7 +216,7 @@ fn ends_within_a_minute_are_one_message_while_others_are_open() {
     case.end_at("2026-12-18T00:02:05+00:00", last, End::Passed);
     assert_eq!(
         pass("2026-12-18T00:02:05+00:00").0,
-        texts(&[(3, failed), (4, "passed")])
+        texts(&[(3, failed), (4, UNCOUNTED)])
     );
 }
 
@@ -232,12 +241,12 @@ fn passed_runs_of_a_clone_are_told_with_the_last_end_or_the_first_that_failed() 
     case.end(second, End::Failed(Some(101)));
     assert_eq!(
         case.told(),
-        texts(&[(1, "passed"), (2, "failed, exit code 101")])
+        texts(&[(1, UNCOUNTED), (2, "failed, exit code 101")])
     );
     case.end(third, End::Passed);
     assert_eq!(case.told(), []);
     case.end(fourth, End::Passed);
-    assert_eq!(case.told(), texts(&[(3, "passed"), (4, "passed")]));
+    assert_eq!(case.told(), texts(&[(3, UNCOUNTED), (4, UNCOUNTED)]));
     assert_eq!(case.told(), []);
     drop(other);
 }
@@ -280,7 +289,7 @@ fn the_runs_of_a_member_that_ended_by_one_pass_are_one_message() {
     }
     let [(ada, text)] = case.told().try_into().expect("one message");
     let each = [
-        case.notice(1, "passed"),
+        case.notice(1, UNCOUNTED),
         case.notice(2, "failed, exit code 101"),
     ]
     .concat();
@@ -306,7 +315,7 @@ fn a_member_hears_once_how_its_run_ended() {
     // One that came and went between two passes.
     let quick = case.add(ADA);
     case.end(quick, End::Passed);
-    assert_eq!(case.told(), case.notice(3, "passed"));
+    assert_eq!(case.told(), case.notice(3, UNCOUNTED));
 }
 
 #[test]
@@ -639,7 +648,10 @@ fn a_passed_run_says_how_many_tests_ran() {
             "  1 flaky\n  49 passed (52.9s)\n".to_owned(),
             ", 50 tests ran",
         ),
-        ("    Finished `dev` profile\n".to_owned(), ""),
+        (
+            "    Finished `dev` profile\n".to_owned(),
+            ", its output does not tell how many tests ran",
+        ),
     ] {
         let text =
             case.told_of(Case::what(ADA, &["cargo", "test"]), &output, End::Passed);
@@ -648,6 +660,114 @@ fn a_passed_run_says_how_many_tests_ran() {
             end.starts_with(&format!("{ran}:** `cargo test`; its output: ")),
             "{text}"
         );
+    }
+}
+
+/// The logs are what each program printed over a few small tests, or over none. Breaks: count a skipped test or a test's own
+/// parts; read a run of none as one that tells nothing; or let a run pass without a word that its tests are not counted.
+#[test]
+fn the_settings_tell_how_other_runners_count() {
+    let case = Case::new();
+    let untold = ", its output does not tell how many tests ran";
+    for (command, output, ran) in [
+        ("pytest", include_str!("logs/pytest.log"), ", 2 tests ran"),
+        (
+            "pytest -q",
+            include_str!("logs/pytest-q.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "pytest -k nothing",
+            include_str!("logs/pytest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "pytest",
+            include_str!("logs/pytest-empty.log"),
+            ", no test ran",
+        ),
+        (
+            "python3 -m unittest",
+            include_str!("logs/unittest.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "python3 -m unittest",
+            include_str!("logs/unittest-none.log"),
+            ", no test ran",
+        ),
+        ("npm test", include_str!("logs/jest.log"), ", 2 tests ran"),
+        (
+            "npx jest nothing",
+            include_str!("logs/jest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "go test -v ./...",
+            include_str!("logs/go.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "pnpm test",
+            include_str!("logs/vitest.log"),
+            ", 2 tests ran",
+        ),
+        (
+            "vitest run lid --passWithNoTests",
+            include_str!("logs/vitest-none.log"),
+            ", no test ran",
+        ),
+        (
+            "pnpm -r test",
+            "packages/door test:       Tests  26 passed (26)\n\
+             packages/oven test:       Tests  1 failed | 15 passed | 6 skipped (22)\n",
+            ", 42 tests ran",
+        ),
+        (
+            "forge test",
+            include_str!("logs/forge.log"),
+            ", 3 tests ran",
+        ),
+        (
+            "forge test --match-contract Lid",
+            include_str!("logs/forge-none.log"),
+            ", no test ran",
+        ),
+        ("go test ./...", "ok  \texample.com/oven\t0.671s\n", untold),
+        ("node_modules/.bin/jest", "", untold),
+        ("cargo test --no-run", "", ""),
+        ("cargo check", "", ""),
+    ] {
+        let words: Vec<&str> = command.split(' ').collect();
+        let text = case.told_of(Case::what(ADA, &words), output, End::Passed);
+        let (_, end) = text.split_once(" passed").expect("it passed");
+        assert!(
+            end.starts_with(&format!("{ran}:** `{command}`; ")),
+            "{text}"
+        );
+    }
+    let failed = End::Failed(Some(1));
+    let text = case.told_of(Case::what(ADA, &["go", "test"]), "", failed);
+    assert!(text.contains("failed, exit code 1:**"), "{text}");
+}
+
+/// Break: take a row that says both ways or neither, or a `number` that holds none.
+#[test]
+fn a_runner_says_one_way_in_which_it_counts() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(Runners::of(&build).is_ok(), "no file");
+    for (row, why) in [
+        ("", "needs either"),
+        ("summary = 'a'", "needs either"),
+        ("summary = 'a'\nnumber = '(b)'\neach = 'c'", "needs either"),
+        ("summary = 'a'\nnumber = 'b'", "has no group"),
+        ("each = '('", "regex parse error"),
+    ] {
+        let text = format!("[[runner]]\nname = \"oven\"\n{row}\n");
+        fs::write(folder.path().join("tests.toml"), text).expect("the settings");
+        let error = Runners::of(&build).expect_err(row).to_string();
+        assert!(error.contains(why), "{row}: {error}");
     }
 }
 

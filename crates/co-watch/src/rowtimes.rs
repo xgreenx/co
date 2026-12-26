@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     fmt,
     ops::Range,
+    sync::Arc,
 };
 
 use co_ledger::{
@@ -21,6 +22,7 @@ use co_store::{
     task::{
         Beside,
         Clock,
+        Helped,
         Task,
         Tasks as _,
     },
@@ -98,9 +100,12 @@ impl RowTimes {
             let takes = ended.iter().filter_map(|row| task.row_takes.get(row.row));
             takes.map(|take| take.at)
         });
-        let entries = match takes.min() {
-            Some(first) => runs.added_since(first)?,
-            None => Vec::new(),
+        let (entries, helped) = match takes.min() {
+            Some(first) => {
+                let every = tasks.iter().map(Arc::as_ref);
+                (runs.added_since(first)?, Helped::of(every, first.into()))
+            }
+            None => Default::default(),
         };
         for (task, ended) in ended {
             let plan = store.plan(&task.id)?.rows();
@@ -111,6 +116,7 @@ impl RowTimes {
                         .filter_map(|entry| entry.turn(task, row.row))
                         .collect(),
                     held: roster.held_times(&task.id, row.row),
+                    helped: helped.beside(task, row.row),
                 };
                 let clock = task.clock(row.row, &(row.took..row.merged), &beside);
                 let points = plan

@@ -18,6 +18,7 @@ use std::{
 
 use co_core::{
     At,
+    Build,
     Refusal,
     TEAM_LEAD,
 };
@@ -56,6 +57,7 @@ use crate::{
         Tell,
     },
     listed::FirstFew,
+    runners::Runners,
     runwatch::JobLog,
 };
 
@@ -77,6 +79,8 @@ const NAMED: usize = 5;
 pub struct RunEnds {
     /// The queue.
     pub runs: Runs,
+    /// The settings, which name the runners of tests.
+    pub build: Build,
     /// The staff, whose members are told.
     pub staff: Arc<KeptStaff>,
     /// Told at each pass, which comes when the queue's folder changed.
@@ -111,8 +115,8 @@ pub struct RunEndsTold {
 /// What a run's output says of its end.
 #[derive(Default)]
 struct Said {
-    /// How many tests ended; none where no runner summed them up.
-    ran: Option<u64>,
+    /// How many tests ended, as the message says it; nothing where that isn't known and none is missed.
+    ran: String,
     /// What failed, or what it did last, as the message says it.
     failed: Option<String>,
 }
@@ -135,12 +139,30 @@ impl RunEnds {
         };
         let log = JobLog(&log);
         Said {
-            ran: log.tests_run(),
+            ran: self.ran(&seen.entry, end, &log),
             failed: match end {
                 End::Failed(_) => RunEnds::failed(&seen.entry, &log),
                 End::Silent(_) => RunEnds::last(&seen.entry, &log),
                 _ => None,
             },
+        }
+    }
+
+    /// How many tests the run tells of in its `log`. One that passed and should have told it says that it did not, since it
+    /// may have run none.
+    fn ran(&self, entry: &Entry, end: &End, log: &JobLog<'_>) -> String {
+        let runners = Runners::of(&self.build).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co_watch::runends::RunEnds::ran: the runners of tests do not read");
+            Runners::default()
+        });
+        match log.tests_run(&runners) {
+            Some(0) => ", no test ran".to_owned(),
+            Some(1) => ", 1 test ran".to_owned(),
+            Some(tests) => format!(", {tests} tests ran"),
+            None if *end == End::Passed && runners.run_by(&entry.what.command) => {
+                ", its output does not tell how many tests ran".to_owned()
+            }
+            None => String::new(),
         }
     }
 
@@ -332,12 +354,6 @@ impl RunEnds {
             _ => {}
         }
         let Said { ran, failed } = self.said(seen);
-        let ran = match ran {
-            None => String::new(),
-            Some(0) => ", no test ran".to_owned(),
-            Some(1) => ", 1 test ran".to_owned(),
-            Some(tests) => format!(", {tests} tests ran"),
-        };
         let ended = format!("**Run {} {}{ran}", entry.id, seen.state);
         let failed = failed
             .map(|failed| format!("{failed}; "))

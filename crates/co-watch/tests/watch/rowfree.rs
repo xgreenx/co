@@ -355,6 +355,7 @@ impl Case {
             alone: false,
             mac: None,
             server: None,
+            public: false,
             part: None,
         };
         let runs = Runs::at(self.queue.path()).unwrap();

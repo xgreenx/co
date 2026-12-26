@@ -135,7 +135,9 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let installed = |account: &str| accounts.contains_key(account);
         // A copy holds a repository's whole history, so only those of the App's accounts are copied.
         let copies = match read {
-            Read::Copied { repo, .. } => Some(repo.owner()),
+            Read::Copied { repo, .. } | Read::CopiedTexts { repo, .. } => {
+                Some(repo.owner())
+            }
             _ => None,
         };
         let allowed =
@@ -159,14 +161,20 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
             Read::Copied { repo, base, head } => {
                 Told::of(self.compares.compare(repo, (base, head)))
             }
+            Read::CopiedTexts { repo, paths, at } => {
+                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+                Told::of(self.compares.texts(repo, at, &paths))
+            }
             read => read.of(&self.github),
         });
         drop(running);
         tracing::info!(asker = %name, ?read, whole = matches!(told, Told::Read(_)), "co daemon: a read of co's own");
         match told {
-            Told::Read(answer) if answer.get().len() > LONGEST => Err(Refusal::new(
-                format!("the answer is longer than the {LONGEST} bytes the daemon gives"),
-            )),
+            Told::Read(answer) if answer.get().len() > LONGEST => Ok(Told::TooLong {
+                what: "the answer's words".to_owned(),
+                bytes: answer.get().len() as u64,
+                most: LONGEST as u64,
+            }),
             told => Ok(told),
         }
     }

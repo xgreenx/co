@@ -218,7 +218,15 @@ use co_store::{
     },
 };
 use co_watch::{
-    calls::HearRoute,
+    alsochanged::{
+        AlsoChanged,
+        AlsoChangedRoute,
+        NamedFiles,
+    },
+    calls::{
+        HearRoute,
+        ReadingRoute,
+    },
     duty::{
         Duty,
         Tell,
@@ -304,6 +312,9 @@ struct Queue {
     news: Option<GivenNews>,
     /// The open review that the caller hears of.
     review: Option<String>,
+    /// The files that a take asked about, and who changes their functions.
+    begun: Option<NamedFiles>,
+    also: AlsoChanged,
 }
 
 /// The line of a next piece.
@@ -338,6 +349,7 @@ enum Written {
     Files(Vec<Picked>),
     Laid(LaidName),
     Question(Box<Asking>),
+    Begun(NamedFiles),
 }
 
 impl Post {
@@ -488,6 +500,8 @@ impl Drop for Session {
     }
 }
 
+/// Since when each caller has a review, as the daemon tells it.
+const READ_SINCE: &str = "2026-12-17T10:00:00+00:00";
 /// What `co finish` takes for the proof of a row.
 const LEFT: [&str; 6] = [
     "--result",
@@ -547,6 +561,12 @@ impl Case {
                     taken.1.lock().expect("the queue").decided = true;
                     Answer::of(&None::<String>)
                 }
+                (AlsoChangedRoute::NAME, Some(Written::Begun(begun)), _) => {
+                    let mut queue = taken.1.lock().expect("the queue");
+                    queue.begun = Some(begun);
+                    Answer::of(&queue.also)
+                }
+                (ReadingRoute::NAME, ..) => Answer::of(&READ_SINCE),
                 (HearRoute::NAME, ..) => Answer::of(&taken.1.lock().expect("the queue").review),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::Ended)), _) => Answer::of(&Some(piece())),
                 (PieceRoute::NAME, Some(Written::Piece(PieceAsk::KeptGoing)), _) => Answer::of(&None::<GivenPiece>),
@@ -1070,6 +1090,13 @@ impl Desk {
     /// Writes `text` as that plan, past the command.
     pub(crate) fn plans(&self, text: &str) {
         fs::write(self.case.path("plan.md"), text).expect("a plan");
+    }
+
+    /// Opens tasks up to `id`, whose plan is then `text`.
+    pub(crate) fn beside(&self, id: &str, text: &str) {
+        let folder = &self.case.folder;
+        folder.create_up_to(id, "Another", &session("local_manager"));
+        fs::write(folder.root().join(id).join("plan.md"), text).expect("a plan");
     }
 
     /// Records the request `url` as one of `row` that merged, at the folder's clock, days before any command here.

@@ -165,6 +165,20 @@ pub enum How<'a> {
     Dropped(&'a str),
 }
 
+/// How a row ends, as it is written.
+pub(crate) struct RowEnd<'e> {
+    /// The row.
+    pub(crate) row: Row,
+    /// The name of who ends it.
+    pub(crate) by: &'e str,
+    /// What the task's log keeps of it.
+    pub(crate) finished: Finished,
+    /// What the rows waited for before.
+    pub(crate) before: &'e Waits,
+    /// The open questions, read before the write.
+    pub(crate) questions: TaskQuestions,
+}
+
 /// A row that ended.
 #[derive(Debug)]
 pub struct Closed {
@@ -316,11 +330,11 @@ impl Kept<'_> {
 }
 
 /// The pull requests of a task that may be a row's: those linked for it, and those its owner linked for no row.
-struct Requests<'t> {
-    task: &'t Task,
-    row: &'t Row,
+pub(crate) struct Requests<'t> {
+    pub(crate) task: &'t Task,
+    pub(crate) row: &'t Row,
     /// The owner's member id.
-    owner: &'t str,
+    pub(crate) owner: &'t str,
 }
 
 impl<'t> Requests<'t> {
@@ -334,7 +348,7 @@ impl<'t> Requests<'t> {
 
     /// Those the store has as open, less those that name no row where `rowless` is false. One that somebody outside the
     /// company opened holds a row only where it is linked for it: the owner linked it to review it.
-    fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
+    pub(crate) fn open(&self, rowless: bool) -> impl Iterator<Item = &'t PullRequestRef> {
         let open = self.task.unsettled_links().map(|(pr, _)| pr);
         open.filter(move |pr| {
             let rowless = rowless && self.task.self_reviewer(pr) == Some(self.owner);
@@ -491,10 +505,8 @@ impl Ending<'_> {
                 }
                 false => String::new(),
             };
-            return Err(Refusal::new(format!(
-                "row {row} of {id} has open pull requests. Each is merged or closed first:{}{or}",
-                listed(&open)
-            )));
+            let open = open_first(id, row, &open);
+            return Err(Refusal::new(format!("{open}{or}")));
         }
         let results: Vec<String> = match proofs.is_empty() {
             true => {
@@ -549,9 +561,12 @@ impl Ending<'_> {
     }
 }
 
-/// `prs`, one a line.
-fn listed(prs: &[PullRequestRef]) -> String {
-    prs.iter().map(|pr| format!("\n- {pr}")).collect()
+/// Why `row` of `task` does not end yet: its requests `open`, one a line.
+pub(crate) fn open_first(task: &str, row: &str, open: &[PullRequestRef]) -> String {
+    let open: String = open.iter().map(|pr| format!("\n- {pr}")).collect();
+    format!(
+        "row {row} of {task} has open pull requests. Each is merged or closed first:{open}"
+    )
 }
 
 impl Company<'_> {
@@ -626,6 +641,18 @@ impl Company<'_> {
                 });
                 return Ok(Finish::Over { row: Box::new(row), at });
             }
+            if let (How::Done(_), Some(look)) = (how, task.open_look(row.id())) {
+                let who = look.holder.as_ref().map_or_else(
+                    || "whoever takes the look".to_owned(),
+                    |holder| holder.name.clone(),
+                );
+                return Err(Refusal::new(format!(
+                    "row {0} of {task_id} is merged, and {who} says whether it works: `co look works {task_id} {0} \
+                     \"<what it showed>\"` ends it. Its builder has nothing left to do there.",
+                    row.id()
+                ))
+                .into());
+            }
             if row.state.is_none() {
                 return Err(Refusal::new(format!(
                     "the table of row {} in {task_id}'s plan.md has no `state` column, so nothing can say it is over: \
@@ -639,7 +666,7 @@ impl Company<'_> {
             let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
             let own = task.member_of(&self.session).unwrap_or(&self.session.id);
             let by = task.name_of(own, &staff).to_owned();
-            let (state, results, dropped, parts, beside, met) = match how {
+            let (results, dropped, parts, beside, met) = match how {
                 How::Done(done) => {
                     for proof in done.results {
                         self.holds(proof, &states)?;
@@ -670,14 +697,13 @@ impl Company<'_> {
                         self.said(write, &speaker, asked)?
                     };
                     self.count_waits(write, runs.waited)?;
-                    ("done", results, None, whole.parts, ending.beside(), met)
+                    (results, None, whole.parts, ending.beside(), met)
                 }
                 How::Dropped(because) => {
                     if because.trim().is_empty() {
                         return Err(Refusal::new("a row is given up for a reason: --because \"<why>\"").into());
                     }
                     (
-                        "dropped",
                         Vec::new(),
                         Some(because.trim().to_owned()),
                         Vec::new(),
@@ -693,53 +719,80 @@ impl Company<'_> {
             for text in results.iter().chain(&dropped).chain(&seen) {
                 self.clean(text)?;
             }
-            let (held, now) = self.write_state(write, task_id, &row, state)?;
-            self.end_built(write, task_id, &by, (&held, &now))?;
             let finished = Finished {
                 row: row.id().to_owned(),
-                results: results.clone(),
+                results,
                 dropped,
                 seen,
-                parts: parts.clone(),
+                parts,
                 met,
             };
-            let task = self.append(write, task_id.as_str(), finished.into(), None)?;
-            self.print_decisions(write, task_id.as_str())?;
-            let after = Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &told)?;
-            let kept = Kept {
-                task: task_id.as_str(),
-                row: &row,
+            let end = RowEnd {
+                row,
+                by: &by,
+                finished,
                 before: &before,
-                after: &after,
+                questions: told.clone(),
             };
-            let others = match how {
-                How::Done(_) => kept.opened(),
-                How::Dropped(_) => kept.left(),
-            };
-            let own: BTreeSet<&PullRequestRef> = task.prs.keys().collect();
+            let mut closed = self.end_row(write, task_id, end)?;
+            closed.beside = beside;
+            let own: BTreeSet<&PullRequestRef> = closed.task.prs.keys().collect();
             let mut named: Vec<PullRequestRef> = Vec::new();
-            for pr in PullRequestRef::linked(&row.line) {
+            for pr in PullRequestRef::linked(&closed.row.line) {
                 if states.of(&pr) == Some(PrState::Open) && !own.contains(&pr) && !named.contains(&pr) {
                     named.push(pr);
                 }
             }
-            Ok(Finish::Closed(Box::new(Closed {
-                planned: Planned {
-                    file: HandFile::Plan,
-                    before: held,
-                    after: now,
-                    owes: Vec::new(),
-                    lost: Vec::new(),
-                },
-                task,
-                row,
-                results,
-                parts,
-                beside,
-                others,
-                named,
-                questions: told.clone(),
-            })))
+            closed.named = named;
+            Ok(Finish::Closed(Box::new(closed)))
+        })
+    }
+
+    /// Writes that a row is over, `end`, into the plan and the task's log, and tells which others that opens.
+    pub(crate) fn end_row(
+        &mut self,
+        write: &mut Write<'_>,
+        task_id: &TaskId,
+        end: RowEnd<'_>,
+    ) -> Result<Closed, CompanyError> {
+        let RowEnd {
+            row,
+            by,
+            finished,
+            before,
+            questions,
+        } = end;
+        let given_up = finished.dropped.is_some();
+        let state = if given_up { "dropped" } else { "done" };
+        let (held, now) = self.write_state(write, task_id, &row, state)?;
+        self.end_built(write, task_id, by, (&held, &now))?;
+        let (results, parts) = (finished.results.clone(), finished.parts.clone());
+        let task = self.append(write, task_id.as_str(), finished.into(), None)?;
+        self.print_decisions(write, task_id.as_str())?;
+        let after = Waits::of(&write.tasks()?.tasks, |id| write.plan(id), &questions)?;
+        let kept = Kept {
+            task: task_id.as_str(),
+            row: &row,
+            before,
+            after: &after,
+        };
+        let others = if given_up { kept.left() } else { kept.opened() };
+        Ok(Closed {
+            planned: Planned {
+                file: HandFile::Plan,
+                before: held,
+                after: now,
+                owes: Vec::new(),
+                lost: Vec::new(),
+            },
+            task,
+            row,
+            results,
+            parts,
+            beside: Vec::new(),
+            others,
+            named: Vec::new(),
+            questions,
         })
     }
 

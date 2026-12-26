@@ -599,7 +599,8 @@ impl Orders {
     }
 
     /// The open rows of `tasks`, each task with its plan's rows, in the one order they are offered in: the tasks in
-    /// theirs, in each its rows in theirs, and each set row at its own place.
+    /// theirs, in each its rows in theirs, and each set row at its own place. Before all others stand those that a look
+    /// found not to work.
     pub fn placed_all<'t>(
         &self,
         tasks: impl IntoIterator<Item = (&'t Task, Vec<Row>)>,
@@ -607,11 +608,20 @@ impl Orders {
         let mut open: Vec<(&Task, Vec<Row>)> =
             tasks.into_iter().filter(|(task, _)| task.open()).collect();
         open.sort_by(|(one, _), (other, _)| self.by_task(one, other));
+        let mut failed = HashSet::new();
         let rows = open.into_iter().filter_map(|(task, rows)| {
-            let id = task.id.parse().ok()?;
+            let id: TaskId = task.id.parse().ok()?;
+            let broken = task.failed_rows().map(|row| Subtask {
+                task: id.clone(),
+                row: row.to_owned(),
+            });
+            failed.extend(broken);
             Some(self.placed_rows(task, &id, rows))
         });
-        self.set.weave(rows.flatten().collect())
+        let rows = rows.flatten().collect();
+        let mut placed = self.set.weave(rows);
+        placed.sort_by_key(|one| !failed.contains(&one.key));
+        placed
     }
 
     /// The place of each row of [`Orders::placed_all`].

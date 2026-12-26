@@ -121,7 +121,7 @@ pub struct OpenSeat {
 
 impl OpenSeat {
     /// Whether `member` may take it now.
-    fn free_for(&self, member: &str) -> bool {
+    pub(crate) fn free_for(&self, member: &str) -> bool {
         self.to.is_none() && self.able.contains(member)
     }
 }
@@ -133,8 +133,8 @@ pub struct Followed {
     pub author: String,
     /// Its open seats; none once every review is in.
     pub seats: Vec<OpenSeat>,
-    /// Whether a reviewer's changes stand at its newest commit, so that its author has to push.
-    pub changes: bool,
+    /// The reviewers whose changes stand at its newest commit, by name: its author has to push where there is one.
+    pub changes: Vec<String>,
 }
 
 /// The requests whose reviewers the duty calls, as its last pass left them.
@@ -149,7 +149,7 @@ pub struct CallBoard {
 
 impl CallBoard {
     /// Shows `followed` and `drafts` in place of what the pass before left.
-    pub(crate) fn show(
+    pub fn show(
         &self,
         followed: BTreeMap<PullRequestRef, Followed>,
         drafts: BTreeMap<PullRequestRef, String>,
@@ -388,6 +388,16 @@ impl Route for TakeRoute {
     type Answer = String;
 }
 
+/// `calls.reading`: since when the caller has a review seat of the request; none where it has none.
+pub struct ReadingRoute;
+
+impl Route for ReadingRoute {
+    const NAME: &'static str = "calls.reading";
+    type Ask = PullRequestRef;
+    type Answer = Option<At>;
+    const WRITES: bool = false;
+}
+
 /// `calls.hear`: what the caller hears of the seat that has waited longest of those it may take and did not hear of; none
 /// where there is none.
 pub struct HearRoute;
@@ -492,6 +502,14 @@ impl Answer<TakeRoute> for SeatTakes {
         pr: Option<PullRequestRef>,
     ) -> Result<String, Refusal> {
         Ok(self.take(asking.member.as_str(), asking.name.as_str(), pr.as_ref())?)
+    }
+}
+
+impl Answer<ReadingRoute> for SeatTakes {
+    fn answer(&self, asking: &Asking, pr: PullRequestRef) -> Result<Option<At>, Refusal> {
+        let seats = self.board.seats(&pr).unwrap_or_default().seats;
+        let own = |seat: &&OpenSeat| seat.to.as_deref() == Some(asking.member.as_str());
+        Ok(seats.iter().find(own).map(|seat| seat.since))
     }
 }
 

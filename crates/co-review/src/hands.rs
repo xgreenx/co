@@ -139,7 +139,8 @@ impl Hands {
             | Body::Granted(_)
             | Body::RunGranted(_)
             | Body::WindowGranted(_)
-            | Body::ActGranted(_) => Hands::Manager,
+            | Body::ActGranted(_)
+            | Body::PushLetGo(_) => Hands::Manager,
             Body::Titled(_)
             | Body::Released(_)
             | Body::PlanSplit(_)
@@ -153,7 +154,8 @@ impl Hands {
             | Body::Resumed(_)
             | Body::Unplaced(_)
             | Body::RowMoved(_)
-            | Body::RowCancelled(_) => Hands::Daemon,
+            | Body::RowCancelled(_)
+            | Body::LookOpened(_) => Hands::Daemon,
             Body::Created(_)
             | Body::Unassigned(_)
             | Body::Joined(_)
@@ -163,6 +165,7 @@ impl Hands {
             | Body::PrRow(_)
             | Body::PrRowLeft(_)
             | Body::PrMends(_)
+            | Body::PushCounts(_)
             | Body::PrLook(_)
             | Body::PrSettled(_)
             | Body::PrHeld(_)
@@ -178,6 +181,10 @@ impl Hands {
             | Body::Taken(_)
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)

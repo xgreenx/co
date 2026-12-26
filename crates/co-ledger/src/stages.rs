@@ -19,7 +19,10 @@ use co_store::{
     Stood,
     order::Subtask,
     steps::Steps,
-    task::Clock,
+    task::{
+        Clock,
+        Task,
+    },
 };
 use jiff::Timestamp;
 use serde::{
@@ -74,9 +77,11 @@ pub struct Shown<'s> {
 }
 
 impl Shown<'_> {
-    /// Its stage alone: `in review`, or `as last known: in review`.
+    /// Its stage alone: `in review`, `as last known: in review` or `live, last look by rel-1`.
     pub fn stage(&self) -> String {
-        format!("{}{}", self.mark(), self.standing.stage)
+        let looker = self.standing.looker.as_ref();
+        let by = looker.map_or(String::new(), |name| format!(" by {name}"));
+        format!("{}{}{by}", self.mark(), self.standing.stage)
     }
 
     fn mark(&self) -> &'static str {
@@ -108,6 +113,9 @@ pub struct Standing {
     pub time: Option<TimeUsed>,
     /// What comes next, and who does it.
     pub next: String,
+    /// The session name of who has its last look; none in the answer of an older daemon.
+    #[serde(default)]
+    pub looker: Option<String>,
     /// What the owner reads of it; none in the answer of an older daemon.
     #[serde(default)]
     pub for_owner: Option<OwnerWords>,
@@ -163,12 +171,28 @@ impl Standing {
             steps: steps.map(StepsDone::from),
             time,
             next: stood.next.to_string(),
+            looker: None,
             for_owner: Some(stood.next.for_owner()),
             merged: stood.merged,
             drafts: drafts.map(|one| one.pr.clone()).collect(),
             requests: requests.into_iter().map(|one| one.pr.clone()).collect(),
             moved: stood.moved,
         }
+    }
+
+    /// This, with what the last look at `row` of `task` came to so far.
+    #[must_use]
+    pub fn with_look(mut self, task: &Task, row: &str) -> Standing {
+        let Some(tells) = task.look_tells(row) else {
+            return self;
+        };
+        let look = task.open_look(row);
+        self.next = match look {
+            Some(_) => tells,
+            None => format!("{tells}; {}", self.next),
+        };
+        self.looker = look.and_then(|look| Some(look.holder.as_ref()?.name.clone()));
+        self
     }
 }
 

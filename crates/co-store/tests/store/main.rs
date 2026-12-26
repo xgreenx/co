@@ -17,6 +17,7 @@ mod hooks;
 mod index;
 mod journal;
 mod log;
+mod look;
 mod mark;
 mod orbit;
 mod order;

@@ -4,11 +4,14 @@ use co_core::{
     At,
     Body,
     Event,
+    PushLetGo,
+    PushRef,
     Verdict,
 };
 use co_fixtures::tasks::{
     AT,
     assigned,
+    commit_id,
     verdict_of,
 };
 use co_messages::answer::Asking;
@@ -126,9 +129,20 @@ fn a_kind_comes_from_the_roles_that_may_hand_it_in() -> Outcome {
         ("team-lead", false),
         ("manager", true),
     ] {
-        let line = case.event(key, assigned("developer", "local_x", "dev-x"))?;
-        let taken = case.adds(key, &case.log(), &line)?;
-        assert_eq!(taken.is_ok(), may, "{key}: {taken:?}");
+        let assigned = case.event(key, assigned("developer", "local_x", "dev-x"))?;
+        // Its reviews count on the request of the branch, so nobody else says that a push may go.
+        let gone = PushLetGo {
+            push: PushRef {
+                repo: "o/r".parse()?,
+                branch: "fix".to_owned(),
+            },
+            sha: commit_id("a"),
+            base: commit_id("b"),
+        };
+        for line in [assigned, case.event(key, gone)?] {
+            let taken = case.adds(key, &case.log(), &line)?;
+            assert_eq!(taken.is_ok(), may, "{key}: {taken:?}");
+        }
     }
     let refused = case.adds("manager", &case.log(), cancelled)?;
     assert!(refused.is_err(), "{refused:?}");

@@ -289,6 +289,70 @@ pub struct Finished {
     pub met: Vec<MetEnd>,
 }
 
+/// The work on a plan row is merged and its builder is done with it: somebody else looks whether it works.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookOpened {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests. The same ones open no second look.
+    pub requests: BTreeSet<PullRequestRef>,
+}
+
+/// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookLater {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests then.
+    pub requests: BTreeSet<PullRequestRef>,
+    /// What comes.
+    pub comes: String,
+}
+
+/// The member that wrote the line takes the look at a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookTaken {
+    /// The row's id.
+    pub row: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// What a look at a plan row has to see has not happened yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookWaits {
+    /// The row's id.
+    pub row: String,
+    /// What it waits for.
+    pub on: String,
+}
+
+/// The look at a plan row ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookEnded {
+    /// The row's id.
+    pub row: String,
+    /// What was seen.
+    pub found: Found,
+}
+
+/// What a look at something live found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    /// It works, and this was seen.
+    Works(String),
+    /// It does not: the finding.
+    Fails(String),
+}
+
+impl Found {
+    /// Whether it does not work.
+    pub fn fails(&self) -> bool {
+        matches!(self, Found::Fails(_))
+    }
+}
+
 /// One thing that went wrong in a member's work, and what the member said of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetEnd {
@@ -402,6 +466,9 @@ pub struct SplitWhy {
     pub beside: String,
     /// Who tests while others write.
     pub tests: String,
+    /// Which open row that is near a new one is extended, or what differs; none where no row was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
 }
 
 /// A member heard of the task's news up to this line's time, which it is to tell the owner.
@@ -636,6 +703,30 @@ pub struct PrLinked {
     pub author: String,
 }
 
+/// A reviewed push that nothing stopped any more, written ahead of it: the change that its reviews let go.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushLetGo {
+    /// The branch it lands on.
+    pub push: PushRef,
+    /// The commit it lands.
+    pub sha: Sha,
+    /// The commit the change was shown from.
+    pub base: Sha,
+}
+
+/// The verdicts on a push at one commit count on the PR opened from its branch at that commit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushCounts {
+    /// The PR's link.
+    pub url: PullRequestRef,
+    /// The push.
+    pub push: PushRef,
+    /// The commit.
+    pub sha: Sha,
+    /// The commit its reviewers read the change from.
+    pub base: Sha,
+}
+
 /// The plan rows a linked PR is for, in place of those named before.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrRow {
@@ -822,6 +913,9 @@ pub struct Verdict {
     /// names none, which any change brings back.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub back: Vec<String>,
+    /// Since when its writer had the review; none where nobody was called to it, or the daemon did not tell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken: Option<At>,
 }
 
 impl Verdict {
@@ -854,6 +948,14 @@ impl Verdict {
         match self.beside {
             Some(_) => ", beside the seats",
             None => "",
+        }
+    }
+
+    /// What stands behind it among the verdicts on a PR: the push it was given on, where it was not given on the PR.
+    pub fn given_on(&self) -> String {
+        match &self.subject {
+            Subject::Push(push) => format!(", given on {push}"),
+            _ => String::new(),
         }
     }
 
@@ -1116,6 +1218,7 @@ struct Named {
     subject: Option<String>,
     sha: Option<String>,
     base_sha: Option<String>,
+    base: Option<String>,
     since_base: Option<String>,
     since: Option<String>,
     commit: Option<String>,
@@ -1143,6 +1246,10 @@ impl Named {
             "pr-mends" => {
                 names_no::<PullRequestRef>(&named.url)
                     || names_no::<PullRequestRef>(&named.mends)
+            }
+            "push-let-go" | "push-counts" => {
+                names_no::<PullRequestRef>(&named.url)
+                    || [&named.sha, &named.base].into_iter().any(names_no::<Sha>)
             }
             "published" => names_no::<ReleaseRef>(&named.release),
             "act-granted" => names_no::<PullRequestRef>(&named.subject),
@@ -1233,6 +1340,8 @@ bodies! {
     PrRow => "pr-row",
     PrRowLeft => "pr-row-left",
     PrMends => "pr-mends",
+    PushLetGo => "push-let-go",
+    PushCounts => "push-counts",
     PrLook => "pr-look",
     PrOutside => "outside",
     PrSettled => "settled",
@@ -1273,6 +1382,11 @@ bodies! {
     Unplaced => "unplaced",
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
+    LookOpened => "look-opened",
+    LookLater => "look-later",
+    LookTaken => "look-taken",
+    LookWaits => "look-waits",
+    LookEnded => "look-ended",
     Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",

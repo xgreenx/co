@@ -54,6 +54,7 @@ use crate::github::{
         GitHubError,
     },
     gh::Gh,
+    held::in_parts,
     pull_request::{
         Activity,
         Ci,
@@ -84,6 +85,9 @@ use crate::github::{
 /// takes several calls of GitHub.
 const ANSWERS: Duration = Duration::from_secs(185);
 
+/// How many files are asked of the daemon's copy at once: its answer has a longest length.
+const TOGETHER: usize = 256;
+
 /// How long a read waits before it asks the daemon again for one of the member's places.
 pub const PLACE: Duration = Duration::from_millis(500);
 
@@ -113,6 +117,15 @@ pub enum Told {
         /// GitHub's cap.
         cap: usize,
     },
+    /// The files asked for are too long for one answer, as [`GitHubError::TooLong`] says.
+    TooLong {
+        /// The files.
+        what: String,
+        /// How many bytes they hold.
+        bytes: u64,
+        /// How many one answer gives.
+        most: u64,
+    },
     /// The read failed.
     Unread(Cause),
     /// As many of the member's reads run as may at once. The answer comes at once, so that who waits holds no connection.
@@ -124,6 +137,9 @@ impl From<GitHubError> for Told {
         match error {
             GitHubError::Capped { what, listed, cap } => {
                 Told::Capped { what, listed, cap }
+            }
+            GitHubError::TooLong { what, bytes, most } => {
+                Told::TooLong { what, bytes, most }
             }
             error => Told::Unread(Cause::from(&error)),
         }
@@ -253,6 +269,12 @@ pub enum Read {
         base: Sha,
         head: Sha,
     },
+    /// The texts of files at a commit in the daemon's copy of the repository.
+    CopiedTexts {
+        repo: Repo,
+        paths: Vec<String>,
+        at: Sha,
+    },
     PrCommits {
         pr: PullRequestRef,
     },
@@ -307,6 +329,7 @@ impl Read {
             Read::PullRequest { repo, .. }
             | Read::Compare { repo, .. }
             | Read::Copied { repo, .. }
+            | Read::CopiedTexts { repo, .. }
             | Read::RepoDefaultBranch { repo }
             | Read::Guarded { repo, .. }
             | Read::OpenPr { repo, .. }
@@ -380,12 +403,25 @@ impl Read {
             Read::Annotations { repo, check_run } => {
                 Told::whole(&github.annotations(repo, *check_run)?)
             }
+            Read::CopiedTexts { repo, paths, at } => {
+                Self::file_texts(github, repo, paths, at.as_str())
+            }
             Read::FileTexts { repo, paths, at } => {
-                let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-                Told::whole(&github.file_texts(repo, &paths, at.as_str())?)
+                Self::file_texts(github, repo, paths, at.as_str())
             }
             Read::IssueText { issue } => Told::whole(&github.issue_text(issue)?),
         }
+    }
+
+    /// The text of each of `paths` of `repo` at `at`.
+    fn file_texts(
+        github: &impl GitHub,
+        repo: &Repo,
+        paths: &[String],
+        at: &str,
+    ) -> Result<Told> {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        Told::whole(&github.file_texts(repo, &paths, at)?)
     }
 
     /// The paths at `head`. The request is read here: `github` may keep the list by its base, so no caller names that.
@@ -550,6 +586,43 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
         }
     }
 
+    /// The text of each of `paths` at the commit `at`, from the daemon's copy of `repo`.
+    fn copied_texts(
+        &self,
+        repo: &Repo,
+        paths: &[&str],
+        at: &Sha,
+    ) -> Result<HashMap<String, Option<String>>> {
+        let mut texts = HashMap::new();
+        for some in paths.chunks(TOGETHER) {
+            texts.extend(in_parts(some, |some| {
+                let ask = Read::CopiedTexts {
+                    repo: repo.clone(),
+                    paths: some.iter().map(|&path| path.to_owned()).collect(),
+                    at: at.clone(),
+                };
+                self.told(&ask)?.read()
+            })?);
+        }
+        Ok(texts)
+    }
+
+    /// What the daemon answers to `ask`, which it reads in its copy of the repository; `other` where it does not. Its
+    /// reason stands where that takes the owner's login, which this process does not use.
+    fn copied<T: DeserializeOwned>(
+        &self,
+        ask: &Read,
+        other: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        self.told(ask).and_then(Told::read).or_else(|why| {
+            tracing::debug!(%why, "co: read of GitHub");
+            match other() {
+                Err(error) if error.closed() => Err(why),
+                read => read,
+            }
+        })
+    }
+
     /// The daemon's answer to `ask`, or why it gave none.
     fn told(&self, ask: &Read) -> Result<Told> {
         let daemon = self.daemon.as_ref();
@@ -576,6 +649,9 @@ impl Told {
             )),
             Told::Capped { what, listed, cap } => {
                 Err(GitHubError::Capped { what, listed, cap })
+            }
+            Told::TooLong { what, bytes, most } => {
+                Err(GitHubError::TooLong { what, bytes, most })
             }
             Told::Unread(cause) => Err(GitHubError::Told(cause)),
         }
@@ -696,22 +772,16 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
-        self.read(
-            |github| github.changed_files(pr),
-            || {
-                Ok(Read::ChangedFiles {
-                    pr: pr.reference.clone(),
-                    head: pr.head_sha.clone(),
-                })
-            },
-        )
+        let ask = Read::ChangedFiles {
+            pr: pr.reference.clone(),
+            head: pr.head_sha.clone(),
+        };
+        self.copied(&ask, || self.alone(|github| github.changed_files(pr)))
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
-        self.read(
-            |github| github.pr_files(pr),
-            || Ok(Read::PrFiles { pr: pr.clone() }),
-        )
+        let ask = Read::PrFiles { pr: pr.clone() };
+        self.copied(&ask, || self.alone(|github| github.pr_files(pr)))
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
@@ -737,10 +807,7 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
             base: base.clone(),
             head: head.clone(),
         };
-        self.told(&ask).and_then(Told::read).or_else(|why| {
-            tracing::debug!(%why, "co: compared by GitHub");
-            self.compare(repo, base.as_str(), head.as_str())
-        })
+        self.copied(&ask, || self.compare(repo, base.as_str(), head.as_str()))
     }
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
@@ -756,10 +823,8 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>> {
-        self.read(
-            |github| github.pr_commits(pr),
-            || Ok(Read::PrCommits { pr: pr.clone() }),
-        )
+        let ask = Read::PrCommits { pr: pr.clone() };
+        self.copied(&ask, || self.alone(|github| github.pr_commits(pr)))
     }
 
     fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
@@ -913,6 +978,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         paths: &[&str],
         git_ref: &str,
     ) -> Result<HashMap<String, Option<String>>> {
+        // What a commit holds never changes, so the daemon's copy answers for GitHub.
+        if let Ok(at) = git_ref.parse() {
+            match self.copied_texts(repo, paths, &at) {
+                Ok(texts) => return Ok(texts),
+                Err(why) => tracing::debug!(%why, "co: files read by GitHub"),
+            }
+        }
         self.read(
             |github| github.file_texts(repo, paths, git_ref),
             || {

@@ -3,6 +3,7 @@
 use std::fmt;
 
 use co_core::{
+    Found,
     MANAGER,
     Refusal,
     ReminderId,
@@ -12,7 +13,6 @@ use co_ledger::{
     Reminders,
     gripes::Mend,
     reminders::{
-        Found,
         Line,
         Look,
         Reminder,

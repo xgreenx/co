@@ -1,5 +1,5 @@
-//! `page.merges`: who switched merging by itself last, and which holds stand; and `page.merge_titles`: what the listed
-//! requests are called.
+//! The topic `merges` of `page.stream`: who switched merging by itself last, and which holds stand; and
+//! `page.merge_titles`: what the listed requests are called.
 
 use std::{
     collections::BTreeMap,

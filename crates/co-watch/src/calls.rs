@@ -93,6 +93,7 @@ pub use board::{
     HearRoute,
     NotTaken,
     OpenSeat,
+    ReadingRoute,
     SeatTakes,
     TakeRoute,
 };
@@ -157,8 +158,8 @@ pub struct Calls<G, A> {
 struct Reviews {
     /// Its open seats.
     vacant: Vec<Vacant>,
-    /// Whether a reviewer's changes stand, so that its author has to push.
-    changes: bool,
+    /// Whose changes stand, by name, so that its author has to push.
+    changes: Vec<String>,
 }
 
 /// What a pass leaves for the next one.
@@ -300,9 +301,7 @@ impl Open {
             for (pr, author) in task.unsettled_links() {
                 let owner = index.task_of(&pr.into()).ok().flatten();
                 let ours = owner.is_some_and(|owner| owner.id == task.id)
-                    && task
-                        .linked_at(pr)
-                        .is_some_and(|at| set.config.routing.calls_reviewers(at));
+                    && task.calls_reviewers(pr, &set.config.routing);
                 if !ours || questions.blocks(task, pr) {
                     continue;
                 }
@@ -452,17 +451,24 @@ impl Words {
             }
         };
         let others = lifts(vacant.last.as_ref().map(|last| last.by.as_str()));
+        let old = vacant.last.as_ref().map(|last| {
+            format!(
+                " The verdict of {} there is of an older commit.",
+                members.directory.label(&last.by)
+            )
+        });
+        let old = old.unwrap_or_default();
         // Only a read of the whole change shows another's findings.
         let since = if others.is_empty() { " --since" } else { "" };
         Words {
-            first: ask("your review", "") + &lifts(None),
+            first: ask("your review", "") + &old + &lifts(None),
             again: ask(
                 "your review again, at a commit newer than your verdict",
                 since,
             ) + &others,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
-                 of that role who is free hears of it at once, and the first take gets it."
+                 of that role who is free hears of it at once, and the first take gets it.{old}"
             ),
             nobody: format!(
                 "Nobody can review {pr} as {positions}: each of them wrote it, works on it, is off or takes no such review. \
@@ -611,7 +617,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         groups.retain(|group| *group != [MANAGER]);
         let mut turns = task.turns(carry);
         let reviews = turns.reviews(pr, Some(&live.sha))?;
-        let changes = !turns.objectors(pr, Some(&live.sha), None)?.is_empty();
+        let objectors = turns.objectors(pr, Some(&live.sha), None)?;
+        let objecting: BTreeSet<&str> =
+            objectors.into_iter().map(|(member, _)| member).collect();
+        let changes = objecting
+            .into_iter()
+            .map(|member| task.names.get(member).map_or(member, String::as_str))
+            .map(str::to_owned)
+            .collect();
         let cast = Cast(reviews.into_values().collect());
         let answered = |group: &Group| {
             cast.0
@@ -1132,7 +1145,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 let followed = Followed {
                     author: one.author.clone(),
                     seats: Vec::new(),
-                    changes: *changes,
+                    changes: changes.clone(),
                 };
                 shown.insert(one.pr.clone(), followed);
                 continue;
@@ -1171,7 +1184,7 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 Followed {
                     author: one.author.clone(),
                     seats: seen,
-                    changes: *changes,
+                    changes: changes.clone(),
                 },
             );
             calls.insert(url, out);

@@ -33,13 +33,33 @@ use crate::github::{
 /// How long a fetch may take: whoever compares in that repository waits for it.
 const FETCH: Duration = Duration::from_secs(60);
 
-/// Who tells of two commits in place of the GitHub at hand.
+/// Who tells of commits in place of the GitHub at hand.
 pub trait TellsCompares: Debug + Send + Sync {
     /// The compare of the base and the head of `pair` in `repo`.
     fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
 
+    /// The same without the lines of any file.
+    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
+
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool>;
+
+    /// The commit that the two of `pair` share.
+    fn fork(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Sha>;
+
+    /// The parents of `commit`, first parent first.
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>>;
+
+    /// The commits that the head of `pair` holds and its base lacks, the oldest first.
+    fn commits(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Vec<Sha>>;
+
+    /// The text of each of `paths` of `repo` at `commit`; none for a file that is not there.
+    fn texts(
+        &self,
+        repo: &Repo,
+        commit: &Sha,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Option<String>>>;
 }
 
 /// The copies of the repositories that commits are compared in. A copy that lacks one fetches it, once.
@@ -62,7 +82,7 @@ impl Copies {
 
     /// The compare of the base and the head of `pair` in `repo`.
     pub fn compared(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
-        self.told(repo, [base, head], |copy| copy.compare(base, head))
+        self.told(repo, &[base, head], |copy| copy.compare(base, head))
     }
 
     /// What `read` makes of the copy of `repo`, by its git folder, the commit that the two of `pair` share and what the
@@ -73,7 +93,7 @@ impl Copies {
         (base, head): (&Sha, &Sha),
         read: impl Fn(&Path, &Sha, &Compare) -> T,
     ) -> Result<T> {
-        self.told(repo, [base, head], |copy| {
+        self.told(repo, &[base, head], |copy| {
             let Some(compare) = copy.compare(base, head)? else {
                 return Ok(None);
             };
@@ -90,7 +110,7 @@ impl Copies {
     fn told<T>(
         &self,
         repo: &Repo,
-        of: [&Sha; 2],
+        of: &[&Sha],
         tell: impl Fn(&Mirror<'_>) -> Result<Option<T>>,
     ) -> Result<T> {
         let turn = self.turns.enter().entry(repo.clone()).or_default().clone();
@@ -106,14 +126,17 @@ impl Copies {
         let brought = match tell(&copy)? {
             Some(told) => Some(told),
             None => {
-                copy.hold(&of)?;
+                copy.hold(of)?;
                 tell(&copy)?
             }
         };
         drop(fetching);
-        brought.ok_or_else(|| GitHubError::Shape {
-            what: format!("the copy of {repo} for {} and {}", of[0], of[1]),
-            answer: "it lacks one of them after a fetch of both".to_owned(),
+        brought.ok_or_else(|| {
+            let of: Vec<&str> = of.iter().map(|one| one.as_str()).collect();
+            GitHubError::Shape {
+                what: format!("the copy of {repo} for {}", of.join(" and ")),
+                answer: "it lacks one after a fetch of each".to_owned(),
+            }
         })
     }
 }
@@ -123,7 +146,32 @@ impl TellsCompares for Copies {
         self.compared(repo, pair)
     }
 
+    fn listed(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
+        self.told(repo, &[base, head], |copy| copy.listed(base, head))
+    }
+
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
-        self.told(repo, [newer, older], |copy| copy.holds(newer, older))
+        self.told(repo, &[newer, older], |copy| copy.holds(newer, older))
+    }
+
+    fn fork(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Sha> {
+        self.told(repo, &[base, head], |copy| copy.shared(base, head))
+    }
+
+    fn parents(&self, repo: &Repo, commit: &Sha) -> Result<Vec<Sha>> {
+        self.told(repo, &[commit], |copy| copy.parents(commit))
+    }
+
+    fn commits(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Vec<Sha>> {
+        self.told(repo, &[base, head], |copy| copy.commits(base, head))
+    }
+
+    fn texts(
+        &self,
+        repo: &Repo,
+        commit: &Sha,
+        paths: &[&str],
+    ) -> Result<HashMap<String, Option<String>>> {
+        self.told(repo, &[commit], |copy| copy.texts(commit, paths))
     }
 }

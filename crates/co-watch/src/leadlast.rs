@@ -303,9 +303,7 @@ impl Open {
                         .unwrap_or(MANAGER)
                         .to_owned(),
                     events,
-                    called: task
-                        .linked_at(pr)
-                        .is_some_and(|at| routing.calls_reviewers(at)),
+                    called: task.calls_reviewers(pr, routing),
                     task: (!same).then(|| Arc::clone(task)),
                 });
             }

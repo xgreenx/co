@@ -633,3 +633,19 @@ fn why_a_request_is_critical_goes_to_its_lead_with_the_approve() {
         "{told:?}"
     );
 }
+
+/// Breaks: print what others ask to change below what was recorded; print it to the author too; hold the approve back.
+#[test]
+fn what_others_ask_to_change_stands_above_the_approve_that_is_recorded() {
+    let desk = Desk::new();
+    desk.judge("team-lead", &["changes", "--note", "it drops the row"]);
+    let said = desk.judge("peer", &["approve"]);
+    let (above, below) = said
+        .split_once("recorded: developer approve")
+        .expect("the approve is recorded");
+    assert!(above.starts_with("others ask to change this."), "{said}");
+    assert!(above.contains("it drops the row"), "{said}");
+    assert!(!below.contains("it drops the row"), "{said}");
+    let own = desk.judge("developer", &["approve"]);
+    assert!(own.starts_with("recorded: developer approve"), "{own}");
+}

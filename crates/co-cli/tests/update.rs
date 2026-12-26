@@ -158,6 +158,7 @@ use co_core::{
 use co_fixtures::{
     Prepared,
     Program,
+    daemon::Played,
     github::{
         FakeGitHub,
         Repo,
@@ -2312,6 +2313,8 @@ fn the_daemon_that_serves_is_known_by_its_socket() -> io::Result<()> {
     assert_eq!(Serving::at(&path)?, Some(this));
 
     drop(listener);
+    fs::remove_file(&path)?;
+    Played::ended(&path);
     assert_eq!(Serving::at(&path)?, None);
     Ok(())
 }
@@ -2879,6 +2882,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "scopes.toml",
             "shell.toml",
             "slack.toml",
+            "tests.toml",
             "times.toml",
             "triggers.toml"
         ]

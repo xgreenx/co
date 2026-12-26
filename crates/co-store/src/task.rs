@@ -6,6 +6,7 @@ mod clock;
 mod file;
 mod judge;
 mod judged;
+mod last_look;
 mod missing;
 mod owners;
 mod pins;
@@ -43,6 +44,7 @@ use co_core::{
     PrSettled,
     PrState,
     PullRequestRef,
+    PushCounts,
     Refusal,
     Refuses,
     ReleaseRef,
@@ -50,6 +52,7 @@ use co_core::{
     Resolved,
     Route,
     RouteName,
+    Routing,
     RunRef,
     Sha,
     Subject,
@@ -85,6 +88,7 @@ pub use clock::{
     Clock,
     Ended,
     Goes,
+    Helped,
     Stretch,
 };
 pub use co_github::{
@@ -106,6 +110,13 @@ pub use judge::{
     Said,
 };
 pub(crate) use judged::Judged;
+pub use last_look::{
+    FailedLook,
+    LastLook,
+    Later,
+    Looker,
+    RowLook,
+};
 pub use missing::{
     ChangedPaths,
     MissingError,
@@ -373,6 +384,10 @@ pub struct Task {
     pub scopes: IndexMap<String, Vec<String>>,
     /// Each plan row's last take, by row id.
     pub row_takes: IndexMap<String, Take>,
+    /// The last look at each plan row whose work merged, by row id.
+    pub row_looks: BTreeMap<String, RowLook>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// How far its member came with each plan row it last let go, by row id.
     pub row_lefts: IndexMap<String, Left>,
     /// Each member that ever took a plan row, by row id: one that gave it back stays.
@@ -410,6 +425,8 @@ pub struct Task {
     pub last_rows: IndexMap<PullRequestRef, Vec<String>>,
     /// The merged PR that each linked PR mends.
     pub mends: IndexMap<PullRequestRef, PullRequestRef>,
+    /// The push whose verdicts at one commit count on each linked PR.
+    pub pushed: BTreeMap<PullRequestRef, PushCounts>,
     /// How to see each row live, by its id, where its builder said it with a linked PR.
     pub looks: BTreeMap<String, PrLook>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
@@ -660,6 +677,33 @@ impl Task {
             Body::PrMends(mend) => {
                 self.mends.insert(mend.url.clone(), mend.mends.clone());
             }
+            Body::PushCounts(counts) => {
+                let subject = Subject::Push(counts.push.clone());
+                let given: Vec<usize> = self
+                    .threads
+                    .get(&subject)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|&at| {
+                        self.events
+                            .get(at)
+                            .and_then(Entry::of)
+                            .is_some_and(|entry| {
+                                entry.verdict().is_some()
+                                    && entry.sha() == Some(&counts.sha)
+                                    && Some(self.member_id(&entry.event.session))
+                                        != self.requester(&subject)
+                            })
+                    })
+                    .collect();
+                let thread = self.threads.entry((&counts.url).into()).or_default();
+                // The last verdict of a member counts, and a second link of the PR brings them again.
+                thread.extend(given);
+                thread.sort_unstable();
+                thread.dedup();
+                self.pushed.insert(counts.url.clone(), (**counts).clone());
+            }
             Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
             }
@@ -788,8 +832,14 @@ impl Task {
             | Body::PrHeld(_)
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
+            | Body::LookOpened(_)
+            | Body::LookLater(_)
+            | Body::LookTaken(_)
+            | Body::LookWaits(_)
+            | Body::LookEnded(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
+            | Body::PushLetGo(_)
             | Body::PlanSplit(_)
             | Body::NewsNamed(_)
             | Body::FeatureSaid(_)
@@ -804,6 +854,8 @@ impl Task {
                 }
             }
         }
+        let member = self.member_id(&event.session).to_owned();
+        self.hears_of_look(&event, &member);
         let row = match &event.body {
             Body::Taken(taken) => Some(&taken.row),
             Body::Left(left) => Some(&left.row),
@@ -993,6 +1045,15 @@ impl Task {
             |event| matches!(&event.body, Body::PrLinked(linked) if linked.url == *pr),
         )?;
         Some(linked.at)
+    }
+
+    /// Whether `co` calls the reviewers of `pr`: one linked since `routing` says so, and any of someone outside the
+    /// company, who asks nobody by hand.
+    pub fn calls_reviewers(&self, pr: &PullRequestRef, routing: &Routing) -> bool {
+        self.outside.contains_key(pr)
+            || self
+                .linked_at(pr)
+                .is_some_and(|at| routing.calls_reviewers(at))
     }
 
     /// The rows whose linked requests are all settled and one at least merged since the row was last taken, each with

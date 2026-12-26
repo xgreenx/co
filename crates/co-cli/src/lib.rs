@@ -1098,12 +1098,17 @@ pub struct Timed {
 }
 
 impl Timed {
-    /// Adds how long it ran to the record. That it can't stops no command.
-    pub fn note(self) {
+    /// Adds how long it ran to the record, and whether it ended with `code` for a success. That it can't stops no command.
+    pub fn note(self, code: ExitCode) {
         let Some(name) = self.name else { return };
         let noted = Home::of_env().and_then(|home| {
             let version = Provenance::here().to_string();
-            Ran::of(&home).note(&version, &name, self.began.elapsed())
+            Ran::of(&home).note(
+                &version,
+                &name,
+                self.began.elapsed(),
+                code == ExitCode::SUCCESS,
+            )
         });
         if let Err(error) = noted {
             tracing::debug!(%error, "how long the command ran was not written down");

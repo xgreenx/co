@@ -27,6 +27,7 @@ use co_core::{
     Event,
     Joined,
     PrLinked,
+    PrOutside,
     Resolved,
     StepTaken,
     Verdict,
@@ -135,6 +136,7 @@ fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body 
         beside: None,
         lifts: BTreeMap::new(),
         back: Vec::new(),
+        taken: None,
     }
     .into()
 }
@@ -404,6 +406,36 @@ fn a_members_joined_sessions_keep_the_order_they_joined_in() {
         .map(|(c, m)| (c.as_str(), m.as_str()))
         .collect();
     assert_eq!(joined, [("c-zz", DEV), ("c-aa", DEV)]);
+}
+
+/// Breaks: say that who linked a request from outside the company wrote it; go by a closed task; or ask only about the first
+/// request that a text links.
+#[test]
+fn a_member_wrote_what_it_linked_in_an_open_task() {
+    let asks = format!("does {URL} hold beside https://github.com/ada/company/pull/8?");
+    let wrote = |tasks: &[&Task], text: &str| {
+        let directory = Directory::of(tasks.iter().copied(), &Roster::default());
+        directory.wrote(DEV, text).map(|pr| pr.to_string())
+    };
+    let open = task("T-0001", linked());
+    assert_eq!(wrote(&[&open], &asks).as_deref(), Some(URL));
+    let other_first = format!("https://github.com/ada/company/pull/8 and {URL}");
+    assert_eq!(wrote(&[&open], &other_first).as_deref(), Some(URL));
+    assert_eq!(
+        wrote(&[&open], "https://github.com/ada/company/pull/8"),
+        None
+    );
+    let outside = PrOutside {
+        url: pull(URL),
+        author: "ada".into(),
+    };
+    let theirs = task(
+        "T-0002",
+        linked().into_iter().chain([(DEV, Body::from(outside))]),
+    );
+    assert_eq!(wrote(&[&theirs], &asks), None, "somebody outside wrote it");
+    let closed = task("T-0003", linked().into_iter().chain([done()]));
+    assert_eq!(wrote(&[&closed], &asks), None, "its task is closed");
 }
 
 /// A standing member's name comes before a task's row holding that name as a session id, then a session id, a

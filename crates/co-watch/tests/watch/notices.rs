@@ -382,7 +382,6 @@ impl Settles for NoParks {
         pr: &PullRequestRef,
         _: Option<At>,
         _: Settling,
-        _: &BTreeSet<String>,
     ) -> Result<Vec<String>, Refusal> {
         Err(Refusal::new(format!("no ask waits on {pr}")))
     }
@@ -3837,6 +3836,13 @@ fn the_last_review_after_passed_ci_tells_the_author_once_that_every_review_is_in
     });
     watched.event(Kind::CheckSuite, Some(9));
     watched.approve();
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(
+        watched.next(),
+        watched.commented("bo", 3),
+        "the first approve was read, and told nobody"
+    );
     watched
         .folder
         .decided(&watched.task, LEAD, Decision::Approve);
@@ -4580,10 +4586,9 @@ fn a_merge_that_answered_its_linkers_merge_line_is_not_told_again() {
     assert_eq!(watched.next(), watched.merged());
 }
 
-/// Breaks: ask nobody's plan before the merge is told, and the member reads of it beside the ask to end its row, from the
-/// merge line's notice or the linker's; take any row of a merged PR for asked, and one held by a person hears nothing.
+/// Break: leave the merge out for the member whose row it is, and nobody else tells them of it.
 #[test]
-fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
+fn the_builder_of_a_merged_row_hears_of_the_merge_once() {
     let row = |state: &'static str| {
         move |folder: &TaskFolder, task: &Task| {
             folder.link(&task.id, &pr(12));
@@ -4616,13 +4621,9 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
         }
     };
     let lines = merge_line(&pr(12), HEAD);
-    for (state, records, told) in [
-        ("open", &lines[..], 0),
-        ("open", &[][..], 0),
-        ("held", &lines[..], 1),
-    ] {
+    for state in ["open", "held"] {
         let folder = tempfile::tempdir().expect("a folder");
-        let room = folder.room(records);
+        let room = folder.room(&lines);
         let settles = Arc::new(RoomNotices {
             room: Arc::clone(&room),
             clock: Arc::new(Stopped),
@@ -4652,7 +4653,7 @@ fn a_merge_that_asks_its_member_to_end_the_row_is_told_by_that_ask_alone() {
             .into_iter()
             .filter(|sent| sent.sender == WATCHER)
             .count();
-        assert_eq!(notices, told, "{state}, {} records", records.len());
+        assert_eq!(notices, 1, "{state}");
     }
 }
 

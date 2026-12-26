@@ -19,6 +19,7 @@ use co_review::{
     state::StateRoute,
 };
 use co_watch::{
+    alsochanged::AlsoChangedRoute,
     conflicts::given::{
         GivenRoute,
         Givens,
@@ -42,7 +43,10 @@ use crate::cmd::{
         common::Common,
         copies::CopyUse,
         early::KeptEarly,
-        free::Free,
+        free::{
+            AlsoChanges,
+            Free,
+        },
         fresh::Freshness,
         moving::Moving,
         news::News,
@@ -85,6 +89,11 @@ impl Common<'_> {
             on_the_way: Mutex::default(),
         };
         let free = Free { looks: looks() };
+        let also = AlsoChanges {
+            looks: looks(),
+            standings: Arc::clone(&self.standings),
+            state: home.state_dir(id),
+        };
         let early = KeptEarly(EarlyWords::of(&home.state_dir(id)));
         let states = States {
             looks: looks(),
@@ -147,6 +156,7 @@ impl Common<'_> {
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
             Arc::new(Served::<FreeRoute, _>::of(free, identify.clone())),
+            Arc::new(Served::<AlsoChangedRoute, _>::of(also, identify.clone())),
             Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
