@@ -126,10 +126,7 @@ impl Index {
             item.off = joined.not_compiled.contains(&(item.at.file.clone(), item.at.line));
         }
         index.gaps = joined.gaps;
-        let outside = compiled.outside.iter();
-        index.gaps.extend(
-            outside.map(|package| format!("The code of `{package}` was not read: it is no member of the workspace.")),
-        );
+        index.outside = Some(compiled.outside.clone());
         let no_tests = compiled.no_tests.iter();
         index
             .gaps
@@ -153,6 +150,7 @@ impl Index {
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
             gaps: Vec::new(),
+            outside: None,
             source: Source::Run,
         }
     }

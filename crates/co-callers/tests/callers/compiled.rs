@@ -384,8 +384,6 @@ fn a_plain_one_is_told() {
 }
 ";
 
-/// What each index of the program misses.
-const NOT_OURS: &str = "The code of `axum` was not read: it is no member of the workspace.";
 /// A crate of another repository, by the name and the functions of the real one.
 const AXUM: &str = "pub struct Router;
 
@@ -784,7 +782,7 @@ fn a_variable_calls_no_function() -> Outcome {
 fn a_module_stands_beside_the_file_that_a_path_names() -> Outcome {
     let found = reaches("shop/src/other/below.rs", "    250\n", "    251\n")?;
     assert_eq!(callers(&found), ["asks"]);
-    assert_eq!(found.gaps, [NOT_OURS]);
+    assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
 }
 
@@ -798,7 +796,7 @@ fn a_second_call_stays_where_the_first_goes() -> Outcome {
     );
     let found = since(&[other], &[("shop/src/lib.rs", "one.min(130)", "one.min(131)")])?;
     assert_eq!(callers(&found), ["twice"]);
-    assert_eq!(found.gaps, [NOT_OURS]);
+    assert_eq!(found.gaps, Vec::<String>::new());
     Ok(())
 }
 
@@ -816,9 +814,9 @@ fn code_for_another_system_is_told_as_not_compiled() -> Outcome {
 
 /// Break: take another compiler. Read how it writes each kind of call, then name it in `lists::TRIED`.
 #[test]
-fn only_the_crate_of_others_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
+fn nothing_is_missing_from_the_index_of_a_program_that_compiles() -> Outcome {
     let gaps = reaches("shop/src/lib.rs", "    80\n", "    81\n")?.gaps;
-    assert_eq!(gaps, [NOT_OURS]);
+    assert_eq!(gaps, Vec::<String>::new());
     Ok(())
 }
 
@@ -956,18 +954,71 @@ impl Pot {
     Ok(())
 }
 
-/// Break: expect a list of each crate that lies in the repository.
+/// Breaks: expect a list of each crate that lies in the repository; tell of a crate that the change leaves alone; or tell
+/// nothing of one that no other uses, of a new file in one, or of lines that go; tell of a comment; or name the package
+/// around the one that holds the file.
 #[test]
-fn a_crate_outside_the_workspace_is_told_as_missing() -> Outcome {
+fn a_crate_outside_the_workspace_is_told_as_missing_to_a_change_in_it() -> Outcome {
     let program = Program::new()?;
     program.write(
         "Cargo.toml",
-        "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\"]\nresolver = \"3\"\n",
+        "[workspace]\nmembers = [\"shop\"]\nexclude = [\"lend\", \"alone\"]\nresolver = \"3\"\n",
     )?;
-    let index = String::from_utf8(program.indexed()?.written()?)?;
-    let gap = "The code of `lend` was not read: it is no member of the workspace.";
-    assert!(index.contains(gap), "{index}");
-    assert!(index.contains("shop/src/lib.rs"), "{index}");
+    program.write("alone/src/lib.rs", "pub fn alone() {\n    drop(1);\n}\n")?;
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n");
+    let lend = format!("{}[dependencies]\nspoon = {{ path = \"spoon\" }}\n", package("lend"));
+    program.write("lend/Cargo.toml", &lend)?;
+    program.write("lend/spoon/Cargo.toml", &package("spoon"))?;
+    program.write("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(1);\n}\n")?;
+    program.lock()?;
+    let index = program.indexed()?;
+    let after = |base: &str, file: &str, text: &str| -> Outcome<Vec<String>> {
+        let before = fs::read_to_string(program.clone.path().join(file)).ok();
+        program.write(file, text)?;
+        let head = program.clone.path().commit_all("a change");
+        let asked = Asked {
+            clone: program.clone.path(),
+            base: base.parse()?,
+            head: head.parse()?,
+        };
+        let gaps = index.reaches(&asked, &System::default())?.gaps;
+        match before {
+            Some(text) => program.write(file, &text)?,
+            None => fs::remove_file(program.clone.path().join(file))?,
+        }
+        Ok(gaps)
+    };
+    let made = index.commit().to_string();
+    let gaps = |file: &str, text: &str| after(&made, file, text);
+    let outside = ["The code of `lend` was not read: it is no member of the workspace."];
+    let inner = INNER.replace("self.0 + 20", "self.0 + 21");
+    assert_eq!(gaps("lend/src/inner.rs", &inner)?, outside);
+    assert_eq!(gaps("lend/src/new.rs", "pub fn new() {}\n")?, outside);
+    assert_eq!(
+        gaps("lend/spoon/src/lib.rs", "pub fn stir() {\n    drop(2);\n}\n")?,
+        ["The code of `spoon` was not read: it is no member of the workspace."]
+    );
+    let shorter: String = INNER
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("self.0 + 20"))
+        .collect();
+    assert_eq!(gaps("lend/src/inner.rs", &shorter)?, outside);
+    let comment = format!("{INNER}// A word.\n");
+    assert_eq!(gaps("lend/src/inner.rs", &comment)?, Vec::<String>::new());
+    assert_eq!(
+        gaps("alone/src/lib.rs", "pub fn alone() {\n    drop(2);\n}\n")?,
+        ["The code of `alone/src/lib.rs` was not read: it is in no crate that was compiled."]
+    );
+    let shop = SHOP.replace("drop(90)", "drop(91)");
+    assert_eq!(gaps("shop/src/lib.rs", &shop)?, Vec::<String>::new());
+    assert_eq!(gaps("shop/src/new.rs", "pub fn new() {}\n")?, Vec::<String>::new());
+    // Another change added the file since the index was made, and this one changes a line of it.
+    program.write("shop/src/later.rs", "pub fn later() {\n    drop(1);\n}\n")?;
+    let base = program.clone.path().commit_all("another change");
+    assert_eq!(
+        after(&base, "shop/src/later.rs", "pub fn later() {\n    drop(2);\n}\n")?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -1035,9 +1086,9 @@ fn sip_line() -> u32 {
 #[test]
 fn a_file_that_the_change_takes_away_is_no_gap() -> Outcome {
     let own = [SIP, ("shop/src/lib.rs", SHOP, "")];
-    assert_eq!(since(&[], &own)?.gaps, [NOT_OURS]);
+    assert_eq!(since(&[], &own)?.gaps, Vec::<String>::new());
     let other = ("lend/src/lib.rs", LEND, &*format!("// One.\n{LEND}"));
-    assert_eq!(since(&[other], &own)?.gaps, [NOT_OURS]);
+    assert_eq!(since(&[other], &own)?.gaps, Vec::<String>::new());
     Ok(())
 }
 
@@ -1066,14 +1117,8 @@ fn a_call_that_goes_elsewhere_among_new_lines_is_found_there() -> Outcome {
 fn a_call_that_another_change_took_away_is_told_as_gone() -> Outcome {
     let without = ("shop/src/lib.rs", "cup.sip() + more", "cup.0 + more");
     let gone = "1 call is gone since the index was made, such as that of `inner::Cup::sip` in `over_lines`.";
-    assert_eq!(
-        lines(&[without])?,
-        (Vec::new(), vec![NOT_OURS.to_owned(), gone.to_owned()])
-    );
+    assert_eq!(lines(&[without])?, (Vec::new(), vec![gone.to_owned()]));
     let whole = ("shop/src/lib.rs", SHOP, "");
-    assert_eq!(
-        lines(&[whole])?,
-        (Vec::new(), vec![NOT_OURS.to_owned(), gone.to_owned()])
-    );
+    assert_eq!(lines(&[whole])?, (Vec::new(), vec![gone.to_owned()]));
     Ok(())
 }

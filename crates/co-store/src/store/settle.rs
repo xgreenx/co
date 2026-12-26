@@ -5,6 +5,7 @@ use std::fs;
 
 use co_core::{Fold as _, IfThere as _, RunError};
 
+use super::mark::REFS;
 use super::{HEADS, ReadStore, Store, StoreError};
 use crate::task::TaskFile;
 
@@ -14,10 +15,25 @@ const UNSTAGED: [&str; 3] = [" M", "??", "!!"];
 /// A merge or a cherry-pick somebody left unfinished: git's next commit would take its parents or its author.
 const UNFINISHED: [&str; 2] = ["MERGE_HEAD", "CHERRY_PICK_HEAD"];
 
+/// What asks git for each file of the index with its flags.
+const FLAGS: [&str; 3] = ["ls-files", "-v", "-z"];
+/// What asks git for each path that is not as in the last commit.
+const STATUS: [&str; 6] = [
+    "status",
+    "--porcelain",
+    "-z",
+    "--untracked-files=all",
+    "--ignored=matching",
+    "--no-renames",
+];
+
 impl Store {
-    /// Brings the store to its last commit: an uncommitted change to a file only co writes is dropped, and the edits
-    /// people made to the others are committed, their folders named in the journal.
+    /// Measures the branch against the mark, then brings the store to its last commit: an uncommitted change to a file
+    /// only co writes is dropped, and the edits people made to the others are committed, their folders named in the
+    /// journal. Git is asked all it takes at once, and nothing is written before each answer is there.
     pub(crate) fn settle(&self) -> Result<(), StoreError> {
+        let [refs, flags, status] = self.ask_at_once([&REFS, &FLAGS, &STATUS]);
+        self.follow(&refs?)?;
         let head = self.git_folder()?.join("HEAD");
         if fs::read_to_string(&head).ok().as_deref() != Some(&format!("ref: {HEADS}\n")) {
             // An older git's HEAD may be a link to the branch's file.
@@ -34,7 +50,12 @@ impl Store {
                 });
             }
         }
-        let edits = self.drop_unwritten()?;
+        // A flag may hide a change from the status that was asked beside it.
+        let entries = match self.clear(&flags?)? {
+            true => self.status()?,
+            false => ReadStore::entries(&status?),
+        };
+        let edits = self.drop_unwritten(entries)?;
         if edits.is_empty() {
             return Ok(());
         }
@@ -60,13 +81,11 @@ impl Store {
         Ok(())
     }
 
-    /// Restores the files only co writes (events, status, threads) to their last commit; returns the other paths that
-    /// changed. co commits each write whole, so an uncommitted change to them is a write a crash cut short, or an edit
-    /// that did not come through co; neither is published. An edit hidden from git by an ignore rule, an index flag, a
-    /// link or another spelling of the name is one too.
-    fn drop_unwritten(&self) -> Result<Vec<String>, StoreError> {
-        self.unflag()?;
-        let mut entries = self.status()?;
+    /// Restores the files only co writes (events, status, threads) to their last commit, by the `entries` of the
+    /// status; returns the other paths that changed. co commits each write whole, so an uncommitted change to them is a
+    /// write a crash cut short, or an edit that did not come through co; neither is published. An edit hidden from git by
+    /// an ignore rule, an index flag, a link or another spelling of the name is one too.
+    fn drop_unwritten(&self, mut entries: Vec<(String, String)>) -> Result<Vec<String>, StoreError> {
         let git = self.git_folder()?;
         if entries.iter().any(|(state, _)| !UNSTAGED.contains(&state.as_str()))
             || UNFINISHED
@@ -142,22 +161,16 @@ impl Store {
 impl ReadStore {
     /// Each path that is not as in the last commit, after git's two letters: the index's state and the file's.
     fn status(&self) -> Result<Vec<(String, String)>, StoreError> {
-        let raw = self.run(
-            &[
-                "status",
-                "--porcelain",
-                "-z",
-                "--untracked-files=all",
-                "--ignored=matching",
-                "--no-renames",
-            ],
-            None,
-        )?;
-        let entries: Vec<&str> = raw.split('\0').collect();
-        Ok(entries[..entries.len().saturating_sub(1)]
+        Ok(ReadStore::entries(&self.run(&STATUS, None)?))
+    }
+
+    /// The same, of what [`STATUS`] answered.
+    fn entries(answer: &str) -> Vec<(String, String)> {
+        let entries: Vec<&str> = answer.split('\0').collect();
+        entries[..entries.len().saturating_sub(1)]
             .iter()
             .filter_map(|entry| Some((entry.get(..2)?.to_owned(), entry.get(3..)?.to_owned())))
-            .collect())
+            .collect()
     }
 }
 
@@ -198,21 +211,25 @@ impl ReadStore {
 impl Store {
     /// Clears the index flags that keep git from seeing a change to a file.
     pub(crate) fn unflag(&self) -> Result<(), StoreError> {
-        let listed = self.run(&["ls-files", "-v", "-z"], None)?;
+        self.clear(&self.run(&FLAGS, None)?).map(drop)
+    }
+
+    /// Clears those that [`FLAGS`] answered with; whether there was one.
+    fn clear(&self, listed: &str) -> Result<bool, StoreError> {
         let flagged: Vec<&str> = listed
             .split('\0')
             .filter(|entry| entry.starts_with('S') || entry.starts_with(|c: char| c.is_lowercase()))
             .filter_map(|entry| entry.get(2..))
             .collect();
         if flagged.is_empty() {
-            return Ok(());
+            return Ok(false);
         }
         for flag in ["--no-skip-worktree", "--no-assume-unchanged"] {
             let mut args = vec!["update-index", flag, "--"];
             args.extend(&flagged);
             self.run(&args, None)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Names the first line of an uncommitted change co is about to drop: a cut write or a forged edit.

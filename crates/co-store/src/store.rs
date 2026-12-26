@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -32,6 +33,7 @@ use co_core::{
     Clock, CommandRunner, Done, Env, FileStamp, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
     Whole as _,
 };
+use co_sys::Used;
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -810,16 +812,43 @@ impl ReadStore {
 
     /// git in the store's work tree, holding the store lock while this thread's write holds it.
     fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
-        let held = self
-            .writing()
-            .get(&thread::current().id())
-            .and_then(Option::as_ref)
-            .map(File::try_clone);
-        let held = held.transpose().map_err(|source| RunError::Spawn {
+        self.git_in(&self.root).holding(self.held()?).run(args, paths)
+    }
+
+    /// The answers to `questions`, each a git that only reads, all asked at the same time in the store's work tree: each
+    /// holds the store lock as [`ReadStore::run`]'s does, and all have ended once this returns.
+    fn ask_at_once<const N: usize>(&self, questions: [&[&str]; N]) -> [Result<String, RunError>; N] {
+        thread::scope(|scope| {
+            let asked = questions.map(|args| {
+                // A thread of its own has no write, so it finds no lock.
+                let held = self.held()?;
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let answer = self.git_in(&self.root).holding(held).run(args, None);
+                        (answer, Used::so_far())
+                    })
+                    .map_err(ReadStore::no_git)
+            });
+            asked.map(|asked| {
+                let (answer, used) = asked?.join().unwrap_or_else(|panic| resume_unwind(panic));
+                Used::takes_on(used);
+                answer
+            })
+        })
+    }
+
+    /// The store lock again, where this thread's write holds it.
+    fn held(&self) -> Result<Option<File>, RunError> {
+        let writing = self.writing();
+        let held = writing.get(&thread::current().id()).and_then(Option::as_ref);
+        held.map(File::try_clone).transpose().map_err(ReadStore::no_git)
+    }
+
+    fn no_git(source: io::Error) -> RunError {
+        RunError::Spawn {
             program: "git".to_owned(),
             source,
-        })?;
-        self.git_in(&self.root).holding(held).run(args, paths)
+        }
     }
 
     /// Each thread's write in progress; a thread that panicked mid-write left no write to keep.
