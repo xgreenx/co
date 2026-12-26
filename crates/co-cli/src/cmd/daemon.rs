@@ -561,8 +561,6 @@ impl Daemon {
         })
     }
 
-    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
-    /// `sources` and what is `released`, and takes `tasks`.
     /// The door to the other machine; none but in the company's own daemon.
     fn calls_door(&self, identify: Arc<dyn Identify>) -> Result<Option<(Calls, UnixListener)>, Refusal> {
         if self.serves != Serves::Company {
@@ -582,6 +580,8 @@ impl Daemon {
         Ok(Some((calls, listener)))
     }
 
+    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
+    /// `sources` and what is `released`, and takes `tasks`.
     fn slack_door(
         &self,
         sources: ShelfSources<Gh>,
