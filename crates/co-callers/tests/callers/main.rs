@@ -5,6 +5,7 @@ mod code;
 mod compiled;
 mod doors;
 mod lists;
+mod loaded;
 mod newcode;
 mod page;
 mod uncalled;

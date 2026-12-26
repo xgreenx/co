@@ -23,8 +23,10 @@ mod graph;
 mod index;
 mod join;
 pub mod lists;
+mod loaded;
 mod names;
 mod page;
+mod project;
 mod reaches;
 mod rules;
 mod scip;
@@ -46,6 +48,7 @@ pub use compiled::{
 };
 pub use index::Index;
 pub use names::NameKind;
+pub use project::Project;
 pub use reaches::{
     Answer,
     Asked,

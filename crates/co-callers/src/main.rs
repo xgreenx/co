@@ -1,12 +1,18 @@
 //! `co-callers <scip> <commit> <index>`: makes the index of a commit of the clone it stands in, out of what an indexer
 //! such as rust-analyzer wrote of it.
 //!
+//! `co-callers scripts <commit> <settings>`: writes the settings by which scip-typescript reads every script of a commit, in
+//! place of those that the repository's `tsconfig.json` names. The file belongs at the top of the clone, which is where
+//! `scip-typescript index <settings>` is then started.
+//!
 //! `co-callers compile <folder> <commit> <index>`: makes it out of the calls that the compiler lists. The folder keeps the
 //! build for the next commit. As cargo's `RUSTC_WORKSPACE_WRAPPER` it compiles a crate and lists its calls.
 
 use co_callers::{
     Build,
+    Files,
     Index,
+    Project,
     lists::{
         Compile,
         FOLDER,
@@ -33,12 +39,14 @@ fn main() -> ExitCode {
         return compile();
     }
     let made = match env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [word, commit, settings] if word == "scripts" => scripts(commit, settings),
         [scip, commit, index] => make(scip, commit, index),
         [word, folder, commit, index] if word == "compile" => {
             compiled(folder, commit, index)
         }
         _ => Err(Refusal::new(
-            "co-callers <scip> <commit> <index>, or co-callers compile <folder> <commit> <index>",
+            "co-callers <scip> <commit> <index>, co-callers scripts <commit> <settings>, or co-callers compile <folder> <commit> \
+             <index>",
         )),
     };
     match made {
@@ -77,6 +85,22 @@ fn make(scip: &str, commit: &str, index: &str) -> Result<(), Refusal> {
         .parse()
         .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
     Index::of(Path::new("."), commit, &bytes, &System::default())?.write_to(index)
+}
+
+/// Writes the settings to `settings` by which an indexer reads every script of `commit`.
+fn scripts(commit: &str, settings: &str) -> Result<(), Refusal> {
+    let commit: Sha = commit
+        .parse()
+        .map_err(|error| Refusal::new(format!("{commit}: {error}")))?;
+    let files = Files {
+        clone: Path::new("."),
+        commit: &commit,
+        runner: &System::default(),
+    };
+    let project = Project::of(&files).map_err(|error| Refusal::new(error.to_string()))?;
+    let refused = |error: io::Error| Refusal::new(format!("{settings}: {error}"));
+    let text = serde_json::to_vec(&project).map_err(|error| refused(error.into()))?;
+    fs::write(settings, text).map_err(refused)
 }
 
 /// Writes the index of `commit`, compiled in `folder`, to `index`.
