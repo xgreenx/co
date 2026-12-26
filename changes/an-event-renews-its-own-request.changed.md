@@ -1,2 +1,2 @@
-- **The daemon asks GitHub only about the request that moved:** the end of a check renews the request at its commit, a push
-  those into its branch. Each such event had it ask about every open request of the repository.
+- **The reviews of a task are read anew only once its request, or the branch that one merges into, moved:** each push and
+  each request that opened or changed had those of every task of the repository read.

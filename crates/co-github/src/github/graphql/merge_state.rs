@@ -92,7 +92,6 @@ impl From<MergeStateRaw> for MergeState {
         Self {
             stacked_on: raw.stacked_on(),
             into_default: raw.based_on_default(),
-            base: raw.base_ref_name,
             methods: MergeMethods::from(&raw.base_repository),
             status: raw.merge_state_status,
             decision: raw.review_decision,

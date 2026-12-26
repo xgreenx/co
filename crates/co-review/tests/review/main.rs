@@ -13,6 +13,7 @@ mod briefs;
 mod busy;
 mod by_itself;
 mod change;
+mod crowd;
 mod decided;
 mod features;
 mod fence;

@@ -246,7 +246,7 @@ impl KeptRequests for PressedRequests {
             return Ok(None);
         };
         let Some(files) = standing.whole_files() else {
-            // GitHub is asked for the files of a draft, and where it did not list them.
+            // GitHub is asked once more for the files it did not list.
             return match standing.lists_soon(store.now()) {
                 true => Ok(None),
                 false => self.looks.look(act).map(Some),
@@ -494,8 +494,8 @@ pub struct Tended {
 }
 
 impl Tended {
-    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press about no
-    /// pull request: an event may be lost, and a late act sends none.
+    /// How long what came from the page waits until it is gone on with again. GitHub is asked then only of a press
+    /// about no pull request: an event may be lost, and a late act sends none.
     const PERIOD: Duration = Duration::from_secs(60);
 
     /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads

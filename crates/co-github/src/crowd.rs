@@ -1,0 +1,123 @@
+//! Which open pull request of a repository a change is best joined with, and how many of them there may be.
+
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+use co_core::{At, PullRequestRef, Repo};
+use jiff::{SignedDuration, Timestamp};
+
+use crate::github::GitHub;
+use crate::github::error::GitHubError;
+use crate::github::pull_request::{Ci, OpenPull, Outcome};
+use crate::mains::MainRow;
+
+/// How the text of a pull request begins the line that says why it is joined with no other.
+pub const ALONE: &str = "Alone:";
+
+/// How long nobody pushed to a draft whose checks passed before it counts as finished.
+const RESTS: SignedDuration = SignedDuration::from_mins(10);
+
+/// A change that is to be reviewed.
+#[derive(Clone, Copy, Debug)]
+pub struct Change<'a> {
+    /// Its pull request, where one is open.
+    pub own: Option<&'a OpenPull>,
+    /// The paths it changes.
+    pub files: &'a [String],
+    /// The text of its pull request.
+    pub text: &'a str,
+}
+
+impl Change<'_> {
+    /// Whether its text says why it stands alone.
+    pub fn alone(&self) -> bool {
+        let why = |line: &str| {
+            line.trim()
+                .strip_prefix(ALONE)
+                .is_some_and(|why| !why.trim().is_empty())
+        };
+        self.text.lines().any(why)
+    }
+
+    /// The paths of `other` that it changes too.
+    pub fn shares<'o>(&self, other: &'o OpenPull) -> Vec<&'o str> {
+        let own = |path: &&String| self.files.contains(path);
+        other.files.iter().filter(own).map(String::as_str).collect()
+    }
+
+    /// How many of its folders `other` changes files in.
+    fn folders(&self, other: &OpenPull) -> usize {
+        let of = |files: &[String]| -> BTreeSet<String> {
+            let folder = |path: &String| path.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+            files.iter().filter_map(folder).collect()
+        };
+        of(self.files).intersection(&of(&other.files)).count()
+    }
+
+    /// The one of `others` that it is best joined with: the one that shares the most files, then the most folders, one
+    /// that is ready before a draft, the oldest first.
+    pub fn nearest<'o>(&self, others: &[&'o OpenPull]) -> Option<&'o OpenPull> {
+        others.iter().copied().max_by_key(|one| {
+            (
+                self.shares(one).len(),
+                self.folders(one),
+                !one.draft,
+                Reverse(one.opened),
+            )
+        })
+    }
+}
+
+impl OpenPull {
+    /// The open ones of `repo`, as [`GitHub::open_pulls`] tells them. Of a draft whose head shows no red check, the checks
+    /// that test it are read too: a workflow that leaves drafts out passes on one without a test.
+    pub fn of(github: &impl GitHub, repo: &Repo) -> Result<Vec<OpenPull>, GitHubError> {
+        let mut open = github.open_pulls(repo)?;
+        let passed = open.iter().filter(|one| one.draft && one.passed.is_some());
+        let drafts: Vec<PullRequestRef> = passed.map(|one| one.pr.clone()).collect();
+        if drafts.is_empty() {
+            return Ok(open);
+        }
+        let checks = github.checks(&drafts)?;
+        for one in open.iter_mut().filter(|one| one.draft) {
+            let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
+            one.passed.take_if(|_| !checks.get(&one.pr).is_some_and(tested));
+        }
+        Ok(open)
+    }
+
+    /// Whether it is ready, or a draft that is finished at `now`: its checks passed and nobody pushed to it for a while.
+    pub fn done(&self, now: Timestamp) -> bool {
+        let rested = At::from(now - RESTS);
+        !self.draft || self.passed.is_some_and(|since| since <= rested)
+    }
+
+    /// It as a change.
+    pub fn change(&self) -> Change<'_> {
+        Change {
+            own: Some(self),
+            files: &self.files,
+            text: &self.body,
+        }
+    }
+}
+
+/// How the ready pull requests of a repository are kept few.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Few {
+    /// The branch they merge into.
+    pub base: String,
+    /// How many of them are ready or finished drafts at most.
+    pub most: usize,
+}
+
+impl Few {
+    /// For the repository `repo`, by its row of `rows`.
+    pub fn of(rows: &[MainRow], repo: &str) -> Few {
+        let row = rows.iter().find(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+        Few {
+            base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
+            most: row.map_or(MainRow::most_ready(), |row| row.most_ready),
+        }
+    }
+}

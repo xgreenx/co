@@ -273,7 +273,8 @@ impl Pressing {
         self.stand_by(item, |act| self.look(act))
     }
 
-    /// The same by what the daemon keeps of the pull request that the button is about; none where that tells nothing yet.
+    /// The same by what the daemon keeps of the pull request that the button is about; none where that tells nothing
+    /// yet.
     pub(crate) fn kept_stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
         let Some(act) = &item.button else { return Ok(None) };
         match self.requests.look(act).map_err(NotPressed::Unread)? {

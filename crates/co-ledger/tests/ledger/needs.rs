@@ -197,7 +197,6 @@ impl Case {
             rebaseable: true,
             state: PrState::Open,
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
-            base: "main".to_owned(),
             into_default: stacked_on.is_none(),
             methods: ALL_METHODS,
             by_itself: false,

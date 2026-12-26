@@ -23,8 +23,8 @@ pub trait KeptRequests: Send + Sync {
     /// How `pr` stood when GitHub last told; none where it has not told all yet.
     fn stood(&self, pr: &PullRequestRef) -> Option<Stood>;
 
-    /// `act`, one on a pull request, as the owner reads it before a press, by what is kept of that; none where it does not
-    /// tell yet.
+    /// `act`, one on a pull request, as the owner reads it before a press, by what is kept of that; none where it does
+    /// not tell yet.
     fn look(&self, act: &Act) -> Result<Option<Look>, Refusal>;
 
     /// Has GitHub asked for `pr` once more soon.

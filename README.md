@@ -263,7 +263,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    bin/co staff hire <its session id> reviewer --name rev-1
    ```
 9. **The first merge:** a small change, from its branch to `main`. `gh` has to be signed in. In `approvals.toml`, the repository's `merger` has to be `company`; where it is `owner`, you press the button yourself. The members call `co` by its full path, since they work in clones of the repository.
-   1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it and opens the pull request. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
+   1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it, opens the pull request and marks it ready with `gh pr ready`, since nobody reviews a draft. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
       ```sh
       /path/to/company/bin/co pr link T-0001 <link>
       /path/to/company/bin/co verdict T-0001 <link> approve --sha <the head>
