@@ -1,10 +1,8 @@
 //! The free functions that a change adds, told by its own two sides: a repository needs no list for it.
 
 use crate::free::{Free, NotRust};
+use crate::standing::MEND;
 use std::fmt;
-
-/// What to do with a function that belongs on a type.
-const MEND: &str = "make it a method, or a trait's where the type is another crate's";
 
 /// A file that a change touches, as it was before and is after.
 #[derive(Clone, Copy, Debug)]
