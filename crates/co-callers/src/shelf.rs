@@ -1,4 +1,4 @@
-//! The indexes on disk, packed, one file for each commit: the last few of main, and one for each branch under review.
+//! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
 use crate::index::FORM;
 use crate::{Answer, Asked, Index, Traces};
@@ -13,17 +13,27 @@ use std::io::{self, BufReader, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-/// How many indexes of a repository stay.
-const KEPT: usize = 5;
+/// How long an index of main stays: a branch may be as old.
+const KEPT: Duration = Duration::from_secs(4 * 24 * 60 * 60);
+/// How many bytes they may take together; the newest stays whatever it takes.
+const MOST: u64 = 256 * 1024 * 1024;
 /// How many commits before a change's base an index may be. Later lines are told by git, but calls that were added
 /// since are missing.
-const BEHIND: &str = "--max-count=400";
+const BEHIND: &str = "--max-count=4000";
 /// How long git may take to list them.
 const GIT: Duration = Duration::from_secs(10);
 /// The ending of a file of traces.
 const TRACES: &str = ".json.gz";
 /// The ending of every index's file, whatever its form.
 const ENDING: &str = ".gz";
+
+/// The file of an index, in the order in which they were written.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Kept {
+    written: SystemTime,
+    bytes: u64,
+    path: PathBuf,
+}
 
 /// The folder of a repository's indexes.
 #[derive(Clone, Debug)]
@@ -76,14 +86,20 @@ impl Shelf {
         Ok(false)
     }
 
-    /// Keeps `index`, one of main, and lets go of the oldest beyond the last few.
+    /// Keeps `index`, one of main, and lets go of those that are too old or take too much room.
     pub fn keep(&self, index: &Index) -> Result<(), ShelfError> {
         self.put(index)?;
         self.drop_other_forms()?;
-        let mut kept: Vec<(SystemTime, PathBuf)> = self.kept()?.into_values().collect();
+        let mut kept: Vec<Kept> = self.kept()?.into_values().collect();
         kept.sort_unstable();
-        for (_, old) in kept.iter().rev().skip(KEPT) {
-            fs::remove_file(old).if_there().map_err(failed(old))?;
+        let since = SystemTime::now().checked_sub(KEPT);
+        let mut bytes = 0;
+        for one in kept.iter().rev() {
+            bytes += one.bytes;
+            let newest = bytes == one.bytes;
+            if !newest && (bytes > MOST || since.is_some_and(|since| one.written < since)) {
+                fs::remove_file(&one.path).if_there().map_err(failed(&one.path))?;
+            }
         }
         Ok(())
     }
@@ -96,7 +112,7 @@ impl Shelf {
     /// Lets go of the index of each branch whose head is none of `heads`.
     pub fn keep_branches(&self, heads: &BTreeSet<Sha>) -> Result<(), ShelfError> {
         self.branches().drop_other_forms()?;
-        for (commit, (_, path)) in self.branches().kept()? {
+        for (commit, Kept { path, .. }) in self.branches().kept()? {
             if !heads.contains(&commit) {
                 fs::remove_file(&path).if_there().map_err(failed(&path))?;
             }
@@ -175,8 +191,8 @@ impl Shelf {
         Ok(())
     }
 
-    /// The files of the indexes by their commits, each with when it was written.
-    fn kept(&self) -> Result<BTreeMap<Sha, (SystemTime, PathBuf)>, ShelfError> {
+    /// The files of the indexes by their commits.
+    fn kept(&self) -> Result<BTreeMap<Sha, Kept>, ShelfError> {
         let mut kept = BTreeMap::new();
         for (name, path) in self.0.files()? {
             let commit = name
@@ -185,8 +201,12 @@ impl Shelf {
             if let Some(commit) = commit
                 && let Some(about) = fs::metadata(&path).if_there().map_err(failed(&path))?
             {
-                let written = about.modified().map_err(failed(&path))?;
-                kept.insert(commit, (written, path));
+                let kept_one = Kept {
+                    written: about.modified().map_err(failed(&path))?,
+                    bytes: about.len(),
+                    path,
+                };
+                kept.insert(commit, kept_one);
             }
         }
         Ok(kept)

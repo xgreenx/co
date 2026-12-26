@@ -3,6 +3,7 @@
 use crate::{Kind, Place};
 use co_core::Sha;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
 pub(crate) const FORM: u32 = 1;
@@ -12,13 +13,15 @@ pub(crate) const FORM: u32 = 1;
 pub struct Index {
     /// The commit.
     pub(crate) commit: Sha,
-    /// Each function and constant, by its file and line.
+    /// Each function, constant and type, by its file and line.
     pub(crate) items: Vec<Item>,
     /// The traits whose types are entry points, with what they are: a change may add one.
     pub(crate) traits: Vec<(String, Kind)>,
+    /// The files of the modules that are compiled for tests alone, without their ending.
+    pub(crate) test_modules: BTreeSet<String>,
 }
 
-/// A function or a constant.
+/// A function, a constant or a type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Item {
     /// Its name below its package.
@@ -29,6 +32,8 @@ pub(crate) struct Item {
     pub(crate) first: u32,
     /// Its last line.
     pub(crate) last: u32,
+    /// Whether it is a type or a trait, so that whoever names it may meet the change.
+    pub(crate) is_type: bool,
     /// Whether it is a test, or serves tests alone.
     pub(crate) test: bool,
     /// What a person or a program knows it as.
@@ -59,7 +64,7 @@ pub(crate) enum How {
     Trait,
     /// By a word on a new line, which the index has not read.
     Word,
-    /// By its type alone: the trait is another repository's, whose code calls it.
+    /// By a type: that is what changed, or its trait is another repository's, whose code calls the function.
     Type,
 }
 

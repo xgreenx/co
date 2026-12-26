@@ -22,6 +22,7 @@ mod rules;
 mod scip;
 mod shelf;
 mod symbol;
+mod testcode;
 mod texts;
 mod traces;
 mod walk;

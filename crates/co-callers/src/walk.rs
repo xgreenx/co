@@ -268,6 +268,9 @@ impl<'d> Change<'d> {
                     // Its lines still move those below them.
                     hunk.removed.clear();
                     hunk.added.clear();
+                } else {
+                    let theirs = |line: &u32| !own.iter().any(|own| own.new.contains(line));
+                    hunk.others = hunk.new.clone().filter(theirs).collect();
                 }
             }
         }

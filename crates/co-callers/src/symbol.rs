@@ -100,6 +100,13 @@ impl<'s> Symbol<'s> {
         }
     }
 
+    /// Whether it is a type or a trait that stands by itself: a variant belongs to its enum, and what an `impl` calls a
+    /// type to that.
+    pub(crate) fn is_whole_type(&self) -> bool {
+        let around = self.parts.iter().rev().nth(1);
+        self.is_type() && around.is_none_or(|part| !matches!(part.kind, PartKind::Type | PartKind::Of))
+    }
+
     /// Whether it is a type, a trait or a variant.
     pub(crate) fn is_type(&self) -> bool {
         self.last().is_some_and(|part| part.kind == PartKind::Type)

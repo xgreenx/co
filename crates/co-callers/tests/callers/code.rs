@@ -151,7 +151,7 @@ calls = "toml::from_str"
 
 /// What the names on one line mean: a word of the line, the symbol, and the text on which its item begins where it is
 /// defined there.
-type Name = (&'static str, &'static str, Option<&'static str>);
+pub(crate) type Name = (&'static str, &'static str, Option<&'static str>);
 
 const NAMES: &[Name] = &[
     ("struct Cli", "Cli#", Some("#[derive(Parser)]")),
@@ -310,8 +310,13 @@ fn document(file: &str, text: &str, names: &[Name]) -> Vec<u8> {
 
 /// What an indexer writes of the program.
 pub(crate) fn scip() -> Vec<u8> {
+    scip_with(&[])
+}
+
+/// What it writes where `names` stand in the program too, on lines that `CODE` has.
+pub(crate) fn scip_with(names: &[Name]) -> Vec<u8> {
     let mut scip = field(1, b"");
-    scip.extend(field(2, &document(LIB, CODE, NAMES)));
+    scip.extend(field(2, &document(LIB, CODE, &[NAMES, names].concat())));
     scip.extend(field(2, &document(TESTS, TEST_CODE, TEST_NAMES)));
     scip
 }
@@ -358,6 +363,11 @@ impl Post {
     /// The program's text now.
     pub(crate) fn text(&self) -> String {
         std::fs::read_to_string(self.folder.path().join(LIB)).expect("the program")
+    }
+
+    /// Puts `text` into the file `file`, for the next commit.
+    pub(crate) fn write(&self, file: &str, text: &str) {
+        write(self.folder.path(), file, text);
     }
 
     /// A commit that puts `new` in the place of each `old` in the program.

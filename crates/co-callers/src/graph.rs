@@ -3,6 +3,7 @@
 use crate::added::{Added, defines};
 use crate::change::{Change, Hunk};
 use crate::index::{How, Index, Item};
+use crate::testcode::TestCode;
 use crate::texts::Texts;
 use crate::{Kind, Place};
 use co_core::Sha;
@@ -19,6 +20,8 @@ pub(crate) struct Graph<'i> {
     added: Vec<Added>,
     /// The changed items of the index, each with where it stands at the head.
     changed: BTreeMap<u32, Place>,
+    /// What serves tests alone at the head.
+    tests: TestCode<'i>,
     /// Who names an item on a new line.
     calls: HashMap<u32, Vec<Names>>,
 }
@@ -51,6 +54,7 @@ impl<'i> Graph<'i> {
                 .iter()
                 .map(|(file, text)| (file.as_str(), text.lines().collect()))
                 .collect(),
+            tests: TestCode::of(texts).with(&index.test_modules),
             added: Vec::new(),
             changed: BTreeMap::new(),
             calls: HashMap::new(),
@@ -160,7 +164,7 @@ impl<'i> Graph<'i> {
         let tested = self
             .texts
             .iter()
-            .any(|(file, text)| file.contains("tests/") && text.holds(of));
+            .any(|(file, text)| self.tests.is_file(file) && text.holds(of));
         Some((*kind, of, tested))
     }
 
@@ -224,10 +228,13 @@ impl<'i> Graph<'i> {
                 }
                 let begin = (hunk.new.start..).zip(&hunk.added);
                 let begin = begin.filter_map(|(line, text)| Some((*file, defines(text)?, line)));
-                new.extend(begin.filter(|(_, name, _)| !here.contains(name)));
+                new.extend(begin.filter(|(_, name, line)| !here.contains(name) && !hunk.others.contains(line)));
             }
         }
-        for (file, name, line) in new.into_iter().filter(|(file, ..)| !file.contains("tests/")) {
+        for (file, name, line) in new {
+            if self.tests.holds(file, line) {
+                continue;
+            }
             if let Some(number) = gone.get(name) {
                 let file = file.to_owned();
                 self.changed.entry(*number).or_insert(Place { file, line });
@@ -271,6 +278,7 @@ impl<'i> Graph<'i> {
             wanted.entry(name).or_default().push(Meant {
                 number,
                 of: self.type_of(number),
+                is_type: self.is_type(number),
                 file,
                 alone: true,
             });
@@ -281,12 +289,12 @@ impl<'i> Graph<'i> {
             }
         }
         let mut found = Vec::new();
-        for (file, hunks) in self.change.0.iter().filter(|(file, _)| !file.contains("tests/")) {
+        for (file, hunks) in self.change.0.iter().filter(|(file, _)| !self.tests.is_file(file)) {
             let items = touched.get(file).map_or(&[][..], Vec::as_slice);
             for hunk in &hunks.0 {
                 let code = (hunk.new.start..)
                     .zip(&hunk.added)
-                    .filter(|(_, text)| !text.trim_start().starts_with("//"));
+                    .filter(|(line, text)| !text.trim_start().starts_with("//") && !self.tests.holds(file, *line));
                 for (line, text) in code {
                     let named: Vec<(&str, &Meant<'_>)> = text
                         .words()
@@ -309,6 +317,13 @@ impl<'i> Graph<'i> {
         }
         for (number, caller) in found {
             self.calls.entry(number).or_default().push(caller);
+        }
+    }
+
+    fn is_type(&self, number: u32) -> bool {
+        match self.added(number) {
+            Some(added) => added.is_type,
+            None => self.item(number).is_some_and(|item| item.is_type),
         }
     }
 
@@ -340,6 +355,8 @@ struct Meant<'g> {
     number: u32,
     /// The type it belongs to.
     of: Option<&'g str>,
+    /// Whether it is a type itself.
+    is_type: bool,
     file: &'g str,
     /// Whether nothing else in the code has its name.
     alone: bool,
@@ -349,7 +366,11 @@ impl Meant<'_> {
     /// How its name after the text `before` means it, in `file` and there in code of the type `within`; none where that
     /// means another.
     fn named_after(&self, before: &str, file: &str, within: Option<&str>) -> Option<How> {
-        let likely = (self.alone || self.file == file).then_some(How::Word);
+        let near = self.alone || self.file == file;
+        if self.is_type {
+            return near.then_some(How::Type);
+        }
+        let likely = near.then_some(How::Word);
         if let Some(path) = before.strip_suffix("::") {
             let owner = path.trim_end_matches('>').words().last().map_or("", |(_, word)| word);
             let owner = if owner == "Self" { within } else { Some(owner) };

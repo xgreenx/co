@@ -120,7 +120,7 @@ impl Desk {
 
     /// The index of `commit` with `items`, as a file of a run holds it.
     fn index(commit: &Sha, items: &str) -> String {
-        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[]}}"#)
+        format!(r#"{{"commit":"{commit}","items":[{items}],"traits":[],"test_modules":[]}}"#)
     }
 
     fn traces_of(head: &Sha) -> Traces {
@@ -209,7 +209,7 @@ fn the_traces_of_a_request_are_kept_once_its_head_has_an_index() {
     assert_eq!(duty.pass(&mut (), Timestamp::UNIX_EPOCH).expect("a pass"), []);
     assert!(!desk.traces().holds(&head).expect("a look"));
 
-    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"test":false,
+    let size = r#"{"name":"size","at":{"file":"src/lib.rs","line":1},"first":1,"last":3,"is_type":false,"test":false,
         "entry":["command","fit"],"tested":true,"callers":[]}"#;
     let index = Index::read(Desk::index(&head, size).as_bytes()).expect("an index");
     let shelf = Shelf::of(desk.state.path(), &desk.repo);
