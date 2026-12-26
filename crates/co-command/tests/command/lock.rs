@@ -323,6 +323,7 @@ impl Attached {
         let said = String::from_utf8(done.stdout)?;
         let mut devices = said
             .lines()
+            .filter(|line| line.starts_with("/dev/"))
             .filter_map(|line| line.split_whitespace().next());
         let disk = devices.next().ok_or("no disk")?.to_owned();
         let volume = devices.next_back().unwrap_or(&disk).to_owned();
