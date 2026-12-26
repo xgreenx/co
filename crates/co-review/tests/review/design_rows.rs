@@ -211,9 +211,10 @@ fn a_later_request_adds_its_new_rows_alone() -> Outcome {
     let again = case.splits("team-lead", None).refused();
     assert!(again.contains("the plan has each row"), "{again}");
 
+    let beside = BESIDE.replace("\"nothing\"", "\"Print beside Page\"");
     let more = "| Print: on paper | free (developer) | q.rs | Page | 2 | open |\n";
     let rows = format!(
-        "{HEAD}{}{more}{BESIDE}{STEPS}",
+        "{HEAD}{}{more}{beside}{STEPS}",
         ROWS.replace("one list", "two lists")
     );
     let rows =
