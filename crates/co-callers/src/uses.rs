@@ -6,6 +6,7 @@ use std::{
         BTreeSet,
         VecDeque,
     },
+    ffi::OsStr,
     fmt,
     path::{
         Path,
@@ -94,7 +95,18 @@ pub struct Found {
     pub used: Vec<Used>,
     /// Those that are too many to look for.
     pub too_many: Option<TooManyNames>,
+    /// The files of Rust code that the change touches, tests aside: where the names were read.
+    pub read: Vec<String>,
+    /// The files of code in another language that the change touches, tests aside: what uses their names nobody can
+    /// tell.
+    pub unread: Vec<String>,
 }
+
+/// The endings of the files of code in other languages than Rust, whose names nobody reads.
+const OTHER_CODE: [&str; 20] = [
+    "c", "cc", "cpp", "cs", "go", "h", "hpp", "java", "js", "jsx", "kt", "mjs", "php",
+    "py", "rb", "scala", "sol", "swift", "ts", "tsx",
+];
 
 /// Names of a change that nobody looks for, since they are too many.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -120,6 +132,8 @@ impl Found {
     const NONE: Found = Found {
         used: Vec::new(),
         too_many: Some(TooManyNames::All),
+        read: Vec::new(),
+        unread: Vec::new(),
     };
 }
 
@@ -206,7 +220,13 @@ impl Uses<'_> {
             folder: self.clone,
             runner,
         };
-        let changed = self.changed(own)?;
+        let (changed, unread) = self.changed(own)?;
+        let read = changed.clone();
+        let files = |found: Found| Found {
+            read,
+            unread,
+            ..found
+        };
         let at = |commit| Files {
             clone: self.clone,
             commit,
@@ -261,7 +281,7 @@ impl Uses<'_> {
         let too_many = commands.is_err().then_some(TooManyNames::Commands);
         let plain: Vec<_> = plain.collect();
         if plain.iter().map(Sought::takes).sum::<usize>() > SOUGHT {
-            return Ok(Found::NONE);
+            return Ok(files(Found::NONE));
         }
         let mut sought: Vec<_> = commands
             .unwrap_or_default()
@@ -270,32 +290,43 @@ impl Uses<'_> {
             .collect();
         sought.sort_by_key(|one| one.name);
         let used = self.search(&sought, runner)?;
-        Ok(used.map_or(Found::NONE, |used| Found { used, too_many }))
+        Ok(files(used.map_or(Found::NONE, |used| Found {
+            used,
+            too_many,
+            ..Found::default()
+        })))
     }
 
-    /// The files of code that the change touches, tests aside.
-    fn changed(&self, own: Repository<'_>) -> Result<Vec<String>, RunError> {
+    /// The files of code that the change touches, tests aside: those in Rust, then those in another language.
+    fn changed(
+        &self,
+        own: Repository<'_>,
+    ) -> Result<(Vec<String>, Vec<String>), RunError> {
         let (base, head) = (self.base.as_str(), self.head.as_str());
-        let args = [
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            base,
-            head,
-            "--",
-            "*.rs",
-        ];
+        let args = ["diff", "--name-only", "--no-renames", "-z", base, head];
         let told = own.git(&args)?;
         let files = told.split('\0').filter(|file| !file.is_empty());
         let of_tests = |file: &str| {
             file.split('/')
                 .any(|part| matches!(part, "tests" | "benches" | "examples"))
         };
-        Ok(files
-            .filter(|file| !of_tests(file))
-            .map(str::to_owned)
-            .collect())
+        let ending = |file: &str| {
+            Path::new(file)
+                .extension()
+                .and_then(OsStr::to_str)
+                .map(str::to_owned)
+        };
+        let (mut rust, mut other) = (Vec::new(), Vec::new());
+        for file in files.filter(|file| !of_tests(file)) {
+            match ending(file).as_deref() {
+                Some("rs") => rust.push(file.to_owned()),
+                Some(ending) if OTHER_CODE.contains(&ending) => {
+                    other.push(file.to_owned())
+                }
+                _ => {}
+            }
+        }
+        Ok((rust, other))
     }
 
     /// The files of both commits that may declare a command or its arguments, each `<commit>:<file>` and a zero byte.

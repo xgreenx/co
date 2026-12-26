@@ -50,9 +50,12 @@ use co_store::{
     order::Subtask,
     store::Store,
 };
-use co_watch::train::{
-    End,
-    Opened,
+use co_watch::{
+    diskspace::Room,
+    train::{
+        End,
+        Opened,
+    },
 };
 use jiff::{
     SignedDuration,
@@ -68,7 +71,6 @@ use super::{
     BUILT,
     CURRENT,
     CompanyDaemon,
-    MIN_FREE,
     SETTINGS,
     Tree,
     Update,
@@ -420,7 +422,7 @@ impl CliCommand for VersionArgs {
                 env,
                 tell: &tell,
                 page: &tell,
-                min_free: MIN_FREE,
+                min_free: Room::in_build(ctx.company.build())?.update(),
             },
             requests: &CompanyRequests { main: &main, env },
             trial: &trial,

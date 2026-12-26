@@ -440,11 +440,12 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::write(clone.join("src/args.rs"), args("trial"))?;
     clone.commit_all("another name");
 
+    let read = "Read: the names in src/args.rs, the Rust code that the change touches, tests aside.\n";
     let own =
         "--dry-run of Send, src/args.rs:4: gone, 1 uses\n  send.sh:1: send --dry-run\n";
     let told = world.co(&["uses"])?;
     let untold = "Not looked in acme/site: the daemon has no copy of it yet.\n";
-    assert_eq!(told.stdout, format!("{own}{untold}"), "{told}");
+    assert_eq!(told.stdout, format!("{read}{own}{untold}"), "{told}");
 
     let copy = world.state()?.join("copies/names/acme/site.git");
     fs::create_dir_all(&copy)?;
@@ -457,7 +458,8 @@ fn a_name_taken_away_tells_who_uses_it_in_the_project_s_other_repository() -> Ou
     fs::remove_dir_all(&copy)?;
     fs::rename(&git, &copy)?;
     let told = world.co(&["uses", "--name", "--dry-run"])?;
-    let both = own.replace("1 uses", "2 uses")
+    let both = read.to_owned()
+        + &own.replace("1 uses", "2 uses")
         + "  acme/site night.sh:1 (not listed as public: tell the name alone): send --dry-run all\n";
     assert_eq!(told.stdout, both, "{told}");
     Ok(())

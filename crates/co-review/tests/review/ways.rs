@@ -290,7 +290,13 @@ fn a_change_without_an_index_is_followed_once_there_is_one() -> Outcome {
 fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     let case = Case::of_ways()?;
     case.set("questions.toml", USES)?;
-    let names = |used, too_many| Names(Found { used, too_many });
+    let names = |used, too_many| {
+        Names(Found {
+            used,
+            too_many,
+            ..Found::default()
+        })
+    };
     let all = names(
         vec![
             used("--all", 3, false, 1),
@@ -315,7 +321,8 @@ fn the_author_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     Ok(())
 }
 
-/// Breaks: tell the author alone; or tell a reviewer only where its role is asked something.
+/// Breaks: tell the author alone; tell a reviewer only where its role is asked something; or say nothing of names in
+/// another language than Rust.
 #[test]
 fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     let mut case = Case::by_role()?;
@@ -330,7 +337,7 @@ fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
     };
     let one = Found {
         used: vec![used("--foo", 9, true, 1)],
-        too_many: None,
+        ..Found::default()
     };
     let told = read(one)?.ok_or("told nothing")?;
     assert!(
@@ -338,6 +345,15 @@ fn a_reviewer_is_told_who_uses_a_name_outside_the_code() -> Outcome {
         "{told}"
     );
     assert_eq!(read(Found::default())?, None);
+    let unread = Found {
+        unread: vec!["tools/shelf.py".to_owned()],
+        ..Found::default()
+    };
+    let told = read(unread)?.ok_or("told nothing")?;
+    assert!(
+        told.contains("nobody can tell who uses the names of tools/shelf.py: co reads those of Rust alone."),
+        "{told}"
+    );
     Ok(())
 }
 

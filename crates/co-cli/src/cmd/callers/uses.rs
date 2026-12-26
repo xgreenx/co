@@ -110,16 +110,39 @@ impl UsesArgs {
         let past = Questions::of(ctx.company.build())?.map(|questions| questions.past());
         let neighbours =
             Neighbours::of(ctx.company.state_dir()?, ctx.company.build(), &here.repo)?;
-        let Found { mut used, too_many } =
-            neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
+        let Found {
+            mut used,
+            too_many,
+            read,
+            unread,
+        } = neighbours.uses(&here.clone, (&base, &head), &past.unwrap_or_default())?;
         used.retain(|used| self.name.is_empty() || self.name.contains(&used.name));
         let mut text = String::new();
+        match read.is_empty() {
+            true => text.push_str(
+                "Read: nothing, since the change touches no Rust code but tests.\n",
+            ),
+            false => {
+                let _ = writeln!(
+                    text,
+                    "Read: the names in {}, the Rust code that the change touches, tests aside.",
+                    read.join(", ")
+                );
+            }
+        }
+        if !unread.is_empty() {
+            let _ = writeln!(
+                text,
+                "Not read: {}. co reads the names of Rust alone, so it can't tell what uses those of these files.",
+                unread.join(", ")
+            );
+        }
         if let Some(names) = too_many {
             let _ = writeln!(
                 text,
                 "Not looked for: {names} of the change, which are too many."
             );
-        } else if used.is_empty() {
+        } else if used.is_empty() && !read.is_empty() {
             text.push_str(
                 "No script, workflow, text or settings file uses a name that the change takes away or alters.\n",
             );
