@@ -191,6 +191,7 @@ pub(crate) fn line(to: &str, text: &str) -> Word {
 fn about(task: &str, text: &str) -> Word {
     Word::About {
         task: task.parse().expect("a task"),
+        row: None,
         text: text.to_owned(),
     }
 }
@@ -305,6 +306,25 @@ fn a_sentence_about_a_task_asks_its_team_lead_or_else_the_managers() {
     let sent = post.say(2, about("T-0002", "is the oven off?"));
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!((sent[0].to.as_slice(), sent[0].notice), (boss.as_slice(), false));
+}
+
+/// Breaks: send it to the task's team lead, and the managers read along; or leave the row out of its sentence, and its
+/// reader does not know what it is about.
+#[test]
+fn a_comment_at_a_row_asks_the_managers() {
+    let post = Post::new();
+    let comment = Word::About {
+        task: "T-0001".parse().expect("a task"),
+        row: Some("Oven".parse().expect("a row")),
+        text: "is it off?".to_owned(),
+    };
+    let sent = post.say(1, comment);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].to.as_slice(), sent[0].notice),
+        ([BOSS.to_owned()].as_slice(), false)
+    );
+    assert_eq!(sent[0].text, "About T-0001/Oven: is it off?");
 }
 
 /// Break: tell the sentence alone, and its reader takes a yes from the internet for one from inside.
