@@ -1755,20 +1755,12 @@ fn an_approve_names_the_live_head() -> Outcome {
 #[test]
 fn without_github_no_approve_is_recorded() -> Outcome {
     let mut bench = Bench::seated(&[])?;
-    let pr_only = opened(pr(), HEAD);
-    bench.github.files.clear();
-    assert_eq!(
-        bench.live(&commit_id(HEAD)),
-        None,
-        "changed_files does not answer"
-    );
     bench.github.prs.clear();
     assert_eq!(
         bench.live(&commit_id(HEAD)),
         None,
         "pull_request does not answer"
     );
-    bench.github.prs.insert(URL.into(), pr_only);
     let done = bench.verdict(
         "peer",
         Judgment {
@@ -1779,6 +1771,40 @@ fn without_github_no_approve_is_recorded() -> Outcome {
     assert!(done.refused().starts_with(&format!(
         "GitHub did not answer, so the live head of {URL} is unknown: the approve is not recorded"
     )));
+    assert!(bench.load()?.on_pr().is_empty());
+    Ok(())
+}
+
+/// Break: an answer that gives no list of files told as no answer, and the reviewer tries again for good.
+#[test]
+fn a_verdict_at_the_head_whose_files_do_not_read_is_refused_with_the_reason() -> Outcome {
+    let mut bench = Bench::seated(&[])?;
+    bench.github.files.clear();
+    for (decision, start) in [
+        (
+            Decision::Approve,
+            format!(
+                "the approve is not recorded: {URL} is at {HEAD}, but the files it changes do not read: "
+            ),
+        ),
+        (
+            Decision::Changes,
+            format!(
+                "nothing is recorded at {HEAD}: the files that {URL} changes do not read: "
+            ),
+        ),
+    ] {
+        let done = bench.verdict(
+            "peer",
+            Judgment {
+                decision: Some(decision),
+                ..bench.ask()
+            },
+        );
+        let said = done.refused();
+        assert!(said.starts_with(&start), "{said}");
+        assert!(said.contains(&format!("no files of {URL}")), "{said}");
+    }
     assert!(bench.load()?.on_pr().is_empty());
     Ok(())
 }

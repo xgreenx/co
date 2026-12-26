@@ -52,6 +52,8 @@ pub enum Read {
     Head(AtHead),
     /// The PR's commits, for a record at another one than the head.
     Commits(BTreeSet<Sha>),
+    /// Why the files it changes do not read at its head, which the record names, though GitHub answered.
+    Unlisted(String),
 }
 
 /// A PR at its head.
@@ -105,15 +107,20 @@ impl Live {
             let read = if sha.is_some_and(|sha| *sha != got.head_sha) {
                 Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
-                let files = github.changed_files(&got)?;
-                let pinned = reads.pinned(&got, &files)?;
-                Read::Head(AtHead {
-                    required: pinned.unwrap_or_else(|| {
-                        config.required(&pr.repo, &files, GateName::Merge, &[])
+                let listed = github
+                    .changed_files(&got)
+                    .and_then(|files| Ok((reads.pinned(&got, &files)?, files)));
+                match listed {
+                    Ok((pinned, files)) => Read::Head(AtHead {
+                        required: pinned.unwrap_or_else(|| {
+                            config.required(&pr.repo, &files, GateName::Merge, &[])
+                        }),
+                        base_sha: got.base_sha,
+                        files,
                     }),
-                    base_sha: got.base_sha,
-                    files,
-                })
+                    Err(error) if error.answered() => Read::Unlisted(error.to_string()),
+                    Err(error) => return Err(error),
+                }
             };
             Ok(Live {
                 head: got.head_sha,
@@ -167,16 +174,24 @@ impl Live {
     pub fn commits(&self) -> Vec<&Sha> {
         let base = match &self.read {
             Read::Head(head) => head.base_sha.as_ref(),
-            Read::Commits(_) => None,
+            Read::Commits(_) | Read::Unlisted(_) => None,
         };
         [&self.head].into_iter().chain(base).collect()
     }
 
-    /// The PR at its head, for a record at `sha`; none when that is another commit.
+    /// The PR at its head, for a record at `sha`; none when that is another commit, or when its files do not read.
     pub fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {
             Read::Head(head) if self.head == *sha => Some(head),
-            Read::Head(_) | Read::Commits(_) => None,
+            Read::Head(_) | Read::Commits(_) | Read::Unlisted(_) => None,
+        }
+    }
+
+    /// Why the files that the PR changes at `sha`, its head, do not read.
+    fn unlisted(&self, sha: &Sha) -> Option<&str> {
+        match &self.read {
+            Read::Unlisted(why) if self.head == *sha => Some(why),
+            Read::Head(_) | Read::Commits(_) | Read::Unlisted(_) => None,
         }
     }
 
@@ -206,7 +221,7 @@ pub(crate) struct OnPr<'a> {
 
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
-    /// other commit, or when GitHub did not answer.
+    /// other commit, or when GitHub did not answer or gave no list of its files that holds.
     pub(crate) fn at_head(
         &self,
         sha: &Sha,
@@ -220,6 +235,13 @@ impl<'a> OnPr<'a> {
             ))
             .into());
         };
+        if let Some(why) = live.unlisted(sha) {
+            return Err(Refusal::new(format!(
+                "the {decision} is not recorded: {} is at {sha}, but the files it changes do not read: {why}",
+                self.url
+            ))
+            .into());
+        }
         live.at(sha).ok_or_else(|| {
             let noun = match decision {
                 Decision::Approve => "an approve",
@@ -254,10 +276,16 @@ impl<'a> OnPr<'a> {
         }
         let why = match self.live {
             None => "GitHub did not answer, and".to_owned(),
-            Some(live) => format!(
-                "it is no commit of {}, which is at {}, and",
-                self.url, live.head
-            ),
+            Some(live) => match live.unlisted(sha) {
+                Some(why) => format!(
+                    "the files that {} changes do not read: {why}; and",
+                    self.url
+                ),
+                None => format!(
+                    "it is no commit of {}, which is at {}, and",
+                    self.url, live.head
+                ),
+            },
         };
         Err(Refusal::new(format!(
             "nothing is recorded at {sha}: {why} the PR's thread holds no entry there."
