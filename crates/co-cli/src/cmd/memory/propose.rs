@@ -52,7 +52,7 @@ use co_session::{
     transcript::Transcript,
 };
 use co_store::store::Store;
-use co_usage::stamp::UtcDay as _;
+use co_store::stamp::UtcDay as _;
 use jiff::Timestamp;
 
 pub use answers::{
