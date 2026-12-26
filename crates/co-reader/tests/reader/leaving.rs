@@ -1,7 +1,15 @@
 //! Which texts may leave the company, and which links stand beside them.
 
-use co_core::{Approvals, Build, Config};
-use co_reader::{Leaving, Proof, Stays};
+use co_core::{
+    Approvals,
+    Build,
+    Config,
+};
+use co_reader::{
+    Leaving,
+    Proof,
+    Stays,
+};
 
 /// What the look-ups showed.
 const SHOWN: [&str; 2] = [
@@ -10,7 +18,9 @@ const SHOWN: [&str; 2] = [
 ];
 
 fn approvals() -> Approvals {
-    Config::load(&Build::compiled()).expect("the build files").approvals
+    Config::load(&Build::compiled())
+        .expect("the build files")
+        .approvals
 }
 
 /// Why `text` stays; none where it leaves.
@@ -112,11 +122,14 @@ fn a_link_and_a_secret_stay_also_when_shown() {
 /// Break: check the text as it came, and each of these characters parts the key in two short words.
 #[test]
 fn a_character_that_nobody_sees_hides_nothing_and_does_not_leave() {
-    for unseen in ['\u{200B}', '\u{34F}', '\u{FE0F}', '\u{115F}', '\u{3164}', '\u{2800}'] {
+    for unseen in [
+        '\u{200B}', '\u{34F}', '\u{FE0F}', '\u{115F}', '\u{3164}', '\u{2800}',
+    ] {
         let key = format!("The key is 4Nd1mBQtrM{unseen}JVYVfKf2PJ.");
         assert_eq!(stays(&key), Some(Stays::Unshown), "{unseen:?}");
         let plain = format!("It is {unseen}so.");
-        let leaving = Leaving::of(&plain, Vec::new(), SHOWN, &approvals()).expect("it leaves");
+        let leaving =
+            Leaving::of(&plain, Vec::new(), SHOWN, &approvals()).expect("it leaves");
         assert_eq!(leaving.text(), "It is so.", "{unseen:?}");
     }
 }
@@ -142,8 +155,15 @@ fn a_link_is_built_from_the_place_and_leads_nowhere_else() {
     );
     assert_eq!(file.to_string(), link);
     let request = "https://github.com/ada/shop/pull/7";
-    assert_eq!(Proof::Request(request.parse().expect("a request")).to_string(), request);
+    assert_eq!(
+        Proof::Request(request.parse().expect("a request")).to_string(),
+        request
+    );
 
-    let leaving = Leaving::of("It is so.", vec![file.clone()], SHOWN, &approvals()).expect("it leaves");
-    assert_eq!((leaving.text(), leaving.proofs()), ("It is so.", &[file][..]));
+    let leaving = Leaving::of("It is so.", vec![file.clone()], SHOWN, &approvals())
+        .expect("it leaves");
+    assert_eq!(
+        (leaving.text(), leaving.proofs()),
+        ("It is so.", &[file][..])
+    );
 }

@@ -14,7 +14,8 @@ const MADE_UP: [&str; 10] = [
 /// The curves P-256, P-384 and P-521 are no decisions.
 const CURVES: [&str; 3] = ["256", "384", "521"];
 
-static ID: LazyLock<Regex> = pattern!(r"(?:^|[^\p{L}\p{N}])([PDTMRN]-\d{3,})(?:[^\p{L}\p{N}]|$)");
+static ID: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\p{L}\p{N}])([PDTMRN]-\d{3,})(?:[^\p{L}\p{N}]|$)");
 static LOOSE_ID: LazyLock<Regex> = pattern!(
     r"(?i)(?:^|[^\p{L}\p{N}])((?:[pdtmrn][-_]?|(?:task|decision|message|note)[-_ ]?#?)\d{3,})(?:[^\p{L}\p{N}]|$)"
 );

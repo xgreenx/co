@@ -1,24 +1,62 @@
 //! The ringer, `co msg ring`: it rings each member that has daemon messages it was not yet rung for, and resumes a
 //! down member's session headless through a [`Waker`], in the Claude conversation it keeps as that member's last.
 
-use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::io;
-use std::ops::Not;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::{
+    cell::OnceCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    ops::Not,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::company::OWNER;
-use co_core::daemon::Daemon;
-use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions, SessionsError, Whole as _};
-use co_messages::envelope::{Due, MessageId, UnheardAsk};
-use co_messages::messages::Ring;
+use co_core::{
+    At,
+    Clock,
+    CompanySession,
+    Home,
+    MemberName,
+    SessionRecord,
+    Sessions,
+    SessionsError,
+    Whole as _,
+    company::OWNER,
+    daemon::Daemon,
+};
+use co_messages::{
+    envelope::{
+        Due,
+        MessageId,
+        UnheardAsk,
+    },
+    messages::Ring,
+};
 use co_session::session::SessionId;
 use co_store::roster::Directory;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::state::{StateError, StateFile};
+use crate::state::{
+    StateError,
+    StateFile,
+};
 
 mod notices;
 
@@ -33,7 +71,8 @@ pub const WAKE_LIMIT: SignedDuration = SignedDuration::from_secs(4 * 3600);
 
 /// How long after its last failure a reason why wakes fail is over: a member that still fails for it does so again
 /// within a wake's whole time and the wait before it.
-pub const OVER: SignedDuration = SignedDuration::from_secs(WAKE_LIMIT.as_secs() + 2 * RETRY.as_secs());
+pub const OVER: SignedDuration =
+    SignedDuration::from_secs(WAKE_LIMIT.as_secs() + 2 * RETRY.as_secs());
 
 /// How many wakes run at once; the next tick takes the rest, the one whose oldest message waits longest first.
 pub const WAKES_AT_ONCE: usize = 4;
@@ -62,7 +101,11 @@ pub trait Staffed {
     fn off(&self, session: &CompanySession) -> bool;
     /// The conversation that `session` goes on in, `last` being the one its live process or its last wake ran in: that
     /// one, unless the member left it for an empty one.
-    fn current(&self, session: &CompanySession, last: Option<&SessionId>) -> Option<SessionId>;
+    fn current(
+        &self,
+        session: &CompanySession,
+        last: Option<&SessionId>,
+    ) -> Option<SessionId>;
     /// Whether `session`'s member begins an empty conversation before anything new.
     fn begins_empty(&self, session: &CompanySession) -> bool;
     /// Whether the owner's hold stands; none when the roster did not read, which the ringer takes for neither.
@@ -298,7 +341,9 @@ impl Rung {
             return Rung::first(ids, now, heard);
         }
         let (at, step, told) = match self.step {
-            Step::Told if self.ids.len() < ids.len() => (Some(now), Step::Again, self.ids),
+            Step::Told if self.ids.len() < ids.len() => {
+                (Some(now), Step::Again, self.ids)
+            }
             step if self.missed && heard => (Some(now), step, self.told),
             step => (self.at, step, self.told),
         };
@@ -336,7 +381,8 @@ struct Idle {
 impl Idle {
     /// Whether it has been idle for [`IDLE_LIMIT`] at `now`.
     fn too_long(&self, now: Timestamp) -> bool {
-        self.since.is_some_and(|since| now.duration_since(since) >= IDLE_LIMIT)
+        self.since
+            .is_some_and(|since| now.duration_since(since) >= IDLE_LIMIT)
     }
 }
 
@@ -361,13 +407,20 @@ impl RingState {
 
     /// The state saved at `path`; none where no ringer saved one yet.
     pub fn read(path: &Path) -> Result<RingState, StateError> {
-        Ok(StateFile::<RingState>::open(path.to_owned())?.state().clone())
+        Ok(StateFile::<RingState>::open(path.to_owned())?
+            .state()
+            .clone())
     }
 
     /// `member`'s current Claude conversation, where a stop of it is judged and its next wake continues, as
     /// [`Sessions::of`] names it: the one this state keeps as its last, else its newest record's in `records`, else
     /// the one `directory` says it joined with.
-    pub fn current(&self, records: &Sessions, directory: &Directory, member: &str) -> Option<SessionId> {
+    pub fn current(
+        &self,
+        records: &Sessions,
+        directory: &Directory,
+        member: &str,
+    ) -> Option<SessionId> {
         let resumed = member
             .parse::<CompanySession>()
             .ok()
@@ -379,7 +432,11 @@ impl RingState {
             .rev()
             .find(|(_, one)| one.as_str() == member)
             .map(|(claude, _)| claude.as_str());
-        records.of(member, resumed.as_deref(), joined).1?.parse().ok()
+        records
+            .of(member, resumed.as_deref(), joined)
+            .1?
+            .parse()
+            .ok()
     }
 
     /// Notes each Claude member's conversation its newest live record in `records` names, `alive` telling which
@@ -392,18 +449,21 @@ impl RingState {
     ) {
         let mut newest: BTreeMap<CompanySession, &SessionRecord> = BTreeMap::new();
         for record in records.0.iter().filter(|record| alive(record)) {
-            let Some(member) = record.session().and_then(|session| session.parse().ok()) else {
+            let Some(member) = record.session().and_then(|session| session.parse().ok())
+            else {
                 continue;
             };
-            let newer = newest
-                .get(&member)
-                .is_none_or(|kept| kept.updated_at.unwrap_or(0) < record.updated_at.unwrap_or(0));
+            let newer = newest.get(&member).is_none_or(|kept| {
+                kept.updated_at.unwrap_or(0) < record.updated_at.unwrap_or(0)
+            });
             if newer && claude(&member) {
                 newest.insert(member, record);
             }
         }
         for (member, record) in newest {
-            if let Some(conversation) = record.session_id.as_deref().and_then(|id| id.parse().ok()) {
+            if let Some(conversation) =
+                record.session_id.as_deref().and_then(|id| id.parse().ok())
+            {
                 self.resumed.insert(member, conversation);
             }
         }
@@ -566,7 +626,9 @@ impl Ringer {
             let last = kept.state.resumed.get(&member).cloned();
             let resumed = staff.current(&member, last.as_ref());
             // One without a transcript has no folder yet, which its wakes take from the last one's until it has.
-            let has_folder = |current: &SessionId| resumed != last && self.processes.folder(current).is_some();
+            let has_folder = |current: &SessionId| {
+                resumed != last && self.processes.folder(current).is_some()
+            };
             if let Some(current) = resumed.clone().filter(has_folder) {
                 kept.state.resumed.insert(member.clone(), current);
             }
@@ -585,8 +647,16 @@ impl Ringer {
                 self.ring(&mut kept, &mut tick, call);
                 continue;
             }
-            let woken: BTreeSet<MessageId> = kept.state.woken.get(&member).into_iter().flatten().copied().collect();
-            let fresh: Vec<MessageId> = ids.into_iter().filter(|id| !woken.contains(id)).collect();
+            let woken: BTreeSet<MessageId> = kept
+                .state
+                .woken
+                .get(&member)
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+            let fresh: Vec<MessageId> =
+                ids.into_iter().filter(|id| !woken.contains(id)).collect();
             let failed = kept.failed.get(&member);
             if fresh.is_empty()
                 || cuts.get_or_init(|| self.processes.cuts()).cut(&member)
@@ -678,7 +748,9 @@ impl Ringer {
         let rung = kept.state.rung.get_mut(member)?;
         let untold = |id: &&MessageId| rung.ids.contains(id) && !rung.told.contains(id);
         let waiting: Vec<MessageId> = ids.iter().filter(untold).copied().collect();
-        if waiting.is_empty() || now.duration_since(Timestamp::from(rung.at?)) < IDLE_LIMIT {
+        if waiting.is_empty()
+            || now.duration_since(Timestamp::from(rung.at?)) < IDLE_LIMIT
+        {
             return None;
         }
         match rung.step {
@@ -711,7 +783,8 @@ impl Ringer {
         records: &Sessions,
         due: &[Due],
     ) -> Vec<(CompanySession, Timestamp)> {
-        let owed: BTreeSet<&CompanySession> = due.iter().map(|due| &due.session).collect();
+        let owed: BTreeSet<&CompanySession> =
+            due.iter().map(|due| &due.session).collect();
         kept.state
             .resumed
             .iter()
@@ -723,8 +796,11 @@ impl Ringer {
             })
             .filter_map(|(member, conversation)| {
                 let idle = self.idle(records, member, Some(conversation))?;
-                let since = idle.since.filter(|since| kept.resumed.get(member) != Some(since))?;
-                (idle.too_long(self.clock.now()) && self.limited(&idle)).then(|| (member.clone(), since))
+                let since = idle
+                    .since
+                    .filter(|since| kept.resumed.get(member) != Some(since))?;
+                (idle.too_long(self.clock.now()) && self.limited(&idle))
+                    .then(|| (member.clone(), since))
             })
             .collect()
     }
@@ -757,7 +833,12 @@ impl Ringer {
             Ok(())
         };
         let ended = self.waker.launch(wake, &mut launched);
-        let since = self.kept().state.wakes.get(&wake.member).and_then(|waking| waking.at);
+        let since = self
+            .kept()
+            .state
+            .wakes
+            .get(&wake.member)
+            .and_then(|waking| waking.at);
         self.ended(wake, since, ended)
     }
 
@@ -775,7 +856,9 @@ impl Ringer {
         let (held, now) = (kept.held(&wake.member), self.clock.now());
         let ran = kept.end(wake, ended, now);
         let news = match &ran {
-            Ran::Ended(WakeEnd::Failed(why)) if !held && kept.tells(why, now) => Some(why.clone()),
+            Ran::Ended(WakeEnd::Failed(why)) if !held && kept.tells(why, now) => {
+                Some(why.clone())
+            }
             _ => None,
         };
         let saved = kept.save();
@@ -795,17 +878,18 @@ impl Ringer {
     pub fn next(&self) -> Option<Timestamp> {
         let (ticked, timed): (Option<Timestamp>, Vec<Timestamp>) = {
             let kept = self.kept();
-            let retries = kept.failed.values().filter_map(|at| at.checked_add(RETRY).ok());
-            let limits = kept
-                .state
-                .wakes
+            let retries = kept
+                .failed
                 .values()
-                .filter_map(|waking| Timestamp::from(waking.at?).checked_add(WAKE_LIMIT).ok());
-            let kills = kept
-                .state
-                .wakes
-                .values()
-                .filter_map(|waking| Timestamp::from(waking.held_at?).checked_add(HOLD_GRACE).ok());
+                .filter_map(|at| at.checked_add(RETRY).ok());
+            let limits = kept.state.wakes.values().filter_map(|waking| {
+                Timestamp::from(waking.at?).checked_add(WAKE_LIMIT).ok()
+            });
+            let kills = kept.state.wakes.values().filter_map(|waking| {
+                Timestamp::from(waking.held_at?)
+                    .checked_add(HOLD_GRACE)
+                    .ok()
+            });
             (kept.ticked, retries.chain(limits).chain(kills).collect())
         };
         timed
@@ -821,7 +905,9 @@ impl Ringer {
         kept.state
             .wakes
             .iter()
-            .filter(|(member, waking)| kept.inherited.contains(*member) && self.runs(waking))
+            .filter(|(member, waking)| {
+                kept.inherited.contains(*member) && self.runs(waking)
+            })
             .filter_map(|(_, waking)| Some((waking.pid?, waking.proc_start.clone()?)))
             .collect()
     }
@@ -845,7 +931,11 @@ impl Ringer {
             let member = wake.member.as_str();
             // Saved here, as the tick may end before its own save.
             match self.ended(&wake, waking.at, ended) {
-                Ok(ran) => tracing::info!(member, ?ran, "co_watch::ring: an earlier ringer's wake ended"),
+                Ok(ran) => tracing::info!(
+                    member,
+                    ?ran,
+                    "co_watch::ring: an earlier ringer's wake ended"
+                ),
                 Err(error) => {
                     tracing::warn!(member, %error, "co_watch::ring: the earlier wake's end was not saved");
                 }
@@ -897,7 +987,8 @@ impl Ringer {
 
     /// Whether `waking`'s claude runs: its pid is alive and started when the wake recorded.
     fn runs(&self, waking: &Waking) -> bool {
-        let (Some(pid), Some(started)) = (waking.pid, waking.proc_start.as_deref()) else {
+        let (Some(pid), Some(started)) = (waking.pid, waking.proc_start.as_deref())
+        else {
             return false;
         };
         self.processes.started(pid).as_deref() == Some(started)
@@ -906,7 +997,9 @@ impl Ringer {
     /// Why a claimed wake must launch nothing now, if it must not.
     fn left(&self, wake: &Wake) -> Option<&'static str> {
         match self.processes.records() {
-            Ok(records) if self.live(&records, &wake.member, Some(&wake.claude)) => return Some(LIVE),
+            Ok(records) if self.live(&records, &wake.member, Some(&wake.claude)) => {
+                return Some(LIVE)
+            }
             Ok(_) => {}
             Err(error) => {
                 tracing::warn!(member = wake.member.as_str(), %error, "co_watch::ring: the wake launches nothing");
@@ -964,7 +1057,9 @@ impl Ringer {
             return;
         }
         let last = kept.state.rung.get(member).filter(|_| !again);
-        if last.is_some_and(|rung| !rung.missed && ids.iter().all(|id| rung.ids.contains(id))) {
+        if last.is_some_and(|rung| {
+            !rung.missed && ids.iter().all(|id| rung.ids.contains(id))
+        }) {
             return;
         }
         if again {
@@ -986,7 +1081,12 @@ impl Ringer {
     }
 
     /// `member`'s live session between turns; none while one of its live processes runs a turn, or none lives.
-    fn idle(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> Option<Idle> {
+    fn idle(
+        &self,
+        records: &Sessions,
+        member: &CompanySession,
+        resumed: Option<&SessionId>,
+    ) -> Option<Idle> {
         let live = self.living(records, member, resumed);
         if live.is_empty() || live.iter().any(|record| record.busy()) {
             return None;
@@ -1012,7 +1112,12 @@ impl Ringer {
     }
 
     /// Whether a live process runs `member`'s session.
-    fn live(&self, records: &Sessions, member: &CompanySession, resumed: Option<&SessionId>) -> bool {
+    fn live(
+        &self,
+        records: &Sessions,
+        member: &CompanySession,
+        resumed: Option<&SessionId>,
+    ) -> bool {
         !self.living(records, member, resumed).is_empty()
     }
 
@@ -1056,7 +1161,10 @@ impl Kept {
 
     /// Whether the owner's hold asked the member's wake to end.
     fn held(&self, member: &CompanySession) -> bool {
-        self.state.wakes.get(member).is_some_and(|waking| waking.held)
+        self.state
+            .wakes
+            .get(member)
+            .is_some_and(|waking| waking.held)
     }
 
     /// Whether a wake that failed at `now` because of `why` is news to the leads: the first one, or the first after
@@ -1068,7 +1176,12 @@ impl Kept {
 
     /// Records how `wake` ended and drops its claim. One that answered counts its messages woken; one that ended
     /// otherwise forgets them, and its member waits [`RETRY`] after a failure the owner's hold did not cause.
-    fn end(&mut self, wake: &Wake, ended: Result<Option<SessionId>, WakeEnd>, now: Timestamp) -> Ran {
+    fn end(
+        &mut self,
+        wake: &Wake,
+        ended: Result<Option<SessionId>, WakeEnd>,
+        now: Timestamp,
+    ) -> Ran {
         let held = self.held(&wake.member);
         let ran = match ended {
             Ok(continued) => {

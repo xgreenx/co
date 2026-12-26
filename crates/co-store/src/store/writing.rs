@@ -1,28 +1,68 @@
 //! The store open to write.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::collections::hash_map::Entry;
-use std::fmt;
-use std::fs::{self, File};
-use std::ops::Deref;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
-use std::time::Instant;
+use std::{
+    cell::Cell,
+    collections::{
+        BTreeMap,
+        hash_map::Entry,
+    },
+    fmt,
+    fs::{
+        self,
+        File,
+    },
+    ops::Deref,
+    os::unix::fs::MetadataExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+    thread,
+    time::Instant,
+};
 
-use co_core::{Approvals, Clock, CommandRunner, Fold as _, RunError};
+use co_core::{
+    Approvals,
+    Clock,
+    CommandRunner,
+    Fold as _,
+    RunError,
+};
 use co_sys::FileLock;
 
-use super::files::{Blob, OnDisk};
-use super::logs::Number;
-use super::turn::{LOCK, Turn};
 use super::{
-    BRANCH, CURRENT, HEADS, HELD, LiveStore, MESSAGES, ROTATE_AT, ReadStore, Remake, SEEN, StoreError, Write, Writers,
+    BRANCH,
+    CURRENT,
+    HEADS,
+    HELD,
+    LiveStore,
+    MESSAGES,
+    ROTATE_AT,
+    ReadStore,
+    Remake,
+    SEEN,
+    StoreError,
+    Write,
+    Writers,
+    files::{
+        Blob,
+        OnDisk,
+    },
+    logs::Number,
+    turn::{
+        LOCK,
+        Turn,
+    },
 };
-use crate::publish::{Held, Spawn, UNPUBLISHED};
-use crate::task::TaskFile;
+use crate::{
+    publish::{
+        Held,
+        Spawn,
+        UNPUBLISHED,
+    },
+    task::TaskFile,
+};
 
 /// How co changes a file only it writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,13 +145,19 @@ impl<'s> Writing<'s> {
 
     /// Holds the store lock until [`Writing::release`]: each git the write runs in the store holds it too.
     fn hold(&self, lock: File, turn: Turn) {
-        self.store.writing().insert(thread::current().id(), Some(lock));
+        self.store
+            .writing()
+            .insert(thread::current().id(), Some(lock));
         self.held.set(Some((Instant::now(), turn)));
     }
 
     /// Lets the store lock go, the store whole. A write that ends without this leaves the next one to settle the store.
     fn release(&self) {
-        let lock = self.store.writing().insert(thread::current().id(), None).flatten();
+        let lock = self
+            .store
+            .writing()
+            .insert(thread::current().id(), None)
+            .flatten();
         if let (Some((_, turn)), Some(lock)) = (self.held.get(), lock)
             && let Err(error) = turn.end(&lock)
         {
@@ -173,7 +219,11 @@ impl Store {
     }
 
     /// The company's store, `.tasks/` in the main checkout `main`, written from the checkout the approvals name.
-    pub fn company(main: &Path, approvals: &Approvals, process: impl CommandRunner + Send + Sync + 'static) -> Store {
+    pub fn company(
+        main: &Path,
+        approvals: &Approvals,
+        process: impl CommandRunner + Send + Sync + 'static,
+    ) -> Store {
         Store::branch(
             Store::company_folder(main),
             Writers::Only(approvals.writer.clone()),
@@ -237,7 +287,8 @@ impl Store {
         let parts = segments(&folded);
         OWNED.iter().find_map(|(pattern, kept)| {
             let pattern: Vec<&str> = pattern.split('/').collect();
-            let fits = pattern.len() == parts.len() && pattern.iter().zip(&parts).all(|(p, part)| matches(p, part));
+            let fits = pattern.len() == parts.len()
+                && pattern.iter().zip(&parts).all(|(p, part)| matches(p, part));
             fits.then_some(*kept)
         })
     }
@@ -246,7 +297,10 @@ impl Store {
     /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
     /// `decide` writes nothing. Whether anything is to settle first is asked before the lock, and again under it where
     /// another write came in between; the commit is then the one git that starts under it.
-    pub fn write<T, E: From<StoreError>>(&self, decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>) -> Result<T, E> {
+    pub fn write<T, E: From<StoreError>>(
+        &self,
+        decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
         let writing = Writing::enter(self)?;
         self.may_write()?;
         self.start()?;
@@ -260,12 +314,15 @@ impl Store {
             false => None,
         };
         let path = self.root.join(LOCK);
-        let (lock, before, turn) = Turn::take(&path).map_err(|source| StoreError::Io { path, source })?;
+        let (lock, before, turn) =
+            Turn::take(&path).map_err(|source| StoreError::Io { path, source })?;
         writing.hold(lock, turn);
         let tip = match look {
             None => String::new(),
             // A write by a co that does not count its turns shows in the branch.
-            Some(Some(look)) if Some(look.turn) == before && self.tip()? == look.tip => look.tip,
+            Some(Some(look)) if Some(look.turn) == before && self.tip()? == look.tip => {
+                look.tip
+            }
             Some(_) => {
                 self.settle()?;
                 self.tip()?
@@ -321,7 +378,10 @@ impl Store {
     }
 
     /// Whether the last commit holds each of these files as given; an error where git can't say.
-    pub(crate) fn committed(&self, files: &[(String, Vec<u8>)]) -> Result<bool, StoreError> {
+    pub(crate) fn committed(
+        &self,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<bool, StoreError> {
         if !self.git || files.is_empty() {
             return Ok(false);
         }
@@ -331,7 +391,9 @@ impl Store {
         let held: BTreeMap<&str, Blob> = listed
             .split('\0')
             .filter_map(|entry| entry.split_once('\t'))
-            .filter_map(|(meta, path)| Some((path, Blob::from(meta.split_whitespace().nth(2)?))))
+            .filter_map(|(meta, path)| {
+                Some((path, Blob::from(meta.split_whitespace().nth(2)?)))
+            })
             .collect();
         Ok(files
             .iter()
@@ -400,7 +462,9 @@ impl Store {
                 tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
             }
             Ok(Some(_)) => {}
-            Err(error) => tracing::warn!(%error, "co-store: what waits for co publish is unknown"),
+            Err(error) => {
+                tracing::warn!(%error, "co-store: what waits for co publish is unknown")
+            }
         }
         let Some(publish) = &self.publish else {
             return;
@@ -474,8 +538,10 @@ impl Store {
         let first = self.first_commit(&main)?;
         self.exclude()?;
         let root = self.root.display().to_string();
-        self.git_in(&main)
-            .run(&["worktree", "add", "-q", "-b", BRANCH, &root, &first], None)?;
+        self.git_in(&main).run(
+            &["worktree", "add", "-q", "-b", BRANCH, &root, &first],
+            None,
+        )?;
         Ok(())
     }
 
@@ -522,7 +588,9 @@ impl Store {
         }
         let followed = (|| {
             let path = self.index_lock_file()?;
-            let Some(lock) = FileLock::try_open(&path).map_err(|source| StoreError::Io { path, source })? else {
+            let Some(lock) = FileLock::try_open(&path)
+                .map_err(|source| StoreError::Io { path, source })?
+            else {
                 return Ok(());
             };
             // A `git reset` of these paths looks at every file of the index again, and costs as much as a status.
@@ -539,7 +607,9 @@ impl Store {
 
     /// Appends to a file of the store.
     pub(crate) fn append_bytes(&self, path: &str, data: &[u8]) -> Result<(), StoreError> {
-        OnDisk(&self.writable(path)?).append(data).map_err(|e| self.io(path, e))
+        OnDisk(&self.writable(path)?)
+            .append(data)
+            .map_err(|e| self.io(path, e))
     }
 
     /// Writes a file of the store whole.
@@ -570,6 +640,10 @@ fn segments(path: &str) -> Vec<&str> {
 fn matches(pattern: &str, part: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == part,
-        Some((head, tail)) => part.len() >= head.len() + tail.len() && part.starts_with(head) && part.ends_with(tail),
+        Some((head, tail)) => {
+            part.len() >= head.len() + tail.len()
+                && part.starts_with(head)
+                && part.ends_with(tail)
+        }
     }
 }

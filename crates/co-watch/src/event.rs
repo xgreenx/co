@@ -1,10 +1,24 @@
 //! News of GitHub, as the webhook's listener or a co command hands it to the daemon.
 
-use crate::hook::{Delivery, Kind};
-use co_core::daemon::Route;
-use co_core::{PullRequestRef, Repo, Sha};
-use co_github::{Base, PostId, WrittenBy};
-use serde::{Deserialize, Serialize};
+use crate::hook::{
+    Delivery,
+    Kind,
+};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+    daemon::Route,
+};
+use co_github::{
+    Base,
+    PostId,
+    WrittenBy,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::ops::Not;
 
 /// News of GitHub: what the webhook listener keeps from a signed delivery, or what a co command that changed a pull
@@ -102,7 +116,9 @@ impl GitHubEvent {
     /// Whether it is a push that deleted a branch: GitHub names forty zeros as the new commit.
     pub fn deletes_branch(&self) -> bool {
         let zeros = |head: &Sha| head.as_str().bytes().all(|digit| digit == b'0');
-        self.kind == Kind::Push && self.branch.is_some() && self.head.as_ref().is_some_and(zeros)
+        self.kind == Kind::Push
+            && self.branch.is_some()
+            && self.head.as_ref().is_some_and(zeros)
     }
 
     /// The news that `pr` merged at `head`, from the command that merged it.

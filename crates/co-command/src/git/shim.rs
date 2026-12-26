@@ -5,21 +5,51 @@
 //! - The company's checkout, its worktrees and the task store share one address and one file of settings: a push from
 //!   there reaches the company's repository alone, and no command changes either.
 
-use std::ffi::{OsStr, OsString};
-use std::io;
-use std::os::unix::fs::MetadataExt as _;
-use std::os::unix::process::CommandExt as _;
-use std::path::{Path, PathBuf};
-use std::process;
-use std::time::Duration;
-use std::{fs, iter, str};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    io,
+    iter,
+    os::unix::{
+        fs::MetadataExt as _,
+        process::CommandExt as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process,
+    str,
+    time::Duration,
+};
 
-use co_core::company::{BOT_LOGIN, OWNER, REPOSITORY};
-use co_core::{Command, CommandRunner as _, Done, Env, GitDir, Refuses, RunError, System};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Done,
+    Env,
+    GitDir,
+    Refuses,
+    RunError,
+    System,
+    company::{
+        BOT_LOGIN,
+        OWNER,
+        REPOSITORY,
+    },
+};
 use thiserror::Error;
 
-use super::GitSettings;
-use super::call::{GitCall, Kind};
+use super::{
+    GitSettings,
+    call::{
+        GitCall,
+        Kind,
+    },
+};
 
 /// The transports git may use, as `GIT_ALLOW_PROTOCOL` takes them: it wins over each setting.
 const TRANSPORTS: (&str, &str) = ("GIT_ALLOW_PROTOCOL", "https:file");
@@ -53,7 +83,9 @@ pub enum GitShimError {
         command: String,
     },
     /// It pushes from there past the check of the address.
-    #[error("a push from this checkout is checked for its address: run it without `--no-verify`. Nothing was sent.")]
+    #[error(
+        "a push from this checkout is checked for its address: run it without `--no-verify`. Nothing was sent."
+    )]
     Unchecked,
     /// An alias, or a command that runs no hook, there.
     #[error(
@@ -123,9 +155,11 @@ impl GitShim<'_> {
         };
         // What an alias runs shows in no one place: it may name another one, quote its words, or start a shell, whose git
         // is no shim.
-        let hookless = kind == Kind::Pusher || kind == Kind::Other && self.is_alias(&call)?;
+        let hookless =
+            kind == Kind::Pusher || kind == Kind::Other && self.is_alias(&call)?;
         // git may take a mistyped command for a push.
-        let skips = hookless || matches!(kind, Kind::Push | Kind::Other) && call.skips_hooks();
+        let skips =
+            hookless || matches!(kind, Kind::Push | Kind::Other) && call.skips_hooks();
         let search = match skips || kind == Kind::Push {
             true => self.search(&call)?,
             false => None,
@@ -133,7 +167,11 @@ impl GitShim<'_> {
         if skips && search.is_some() {
             return Err(GitShimError::Unsearched);
         }
-        let command = call.command().unwrap_or_default().to_string_lossy().into_owned();
+        let command = call
+            .command()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let refused = match kind {
             Kind::Push => skips.then_some(GitShimError::Unchecked),
             _ if hookless => Some(GitShimError::MayPush { command }),
@@ -168,15 +206,20 @@ impl GitShim<'_> {
     /// those say.
     fn search(&self, call: &GitCall) -> Result<Option<PathBuf>, GitShimError> {
         let mut env = self.env.clone();
-        env.0.retain(|name, _| !name.as_encoded_bytes().starts_with(SETTINGS));
+        env.0
+            .retain(|name, _| !name.as_encoded_bytes().starts_with(SETTINGS));
         let session = GitSettings::SESSION.env().into_iter();
-        env.0.extend(session.map(|(name, value)| (name.into(), value.into())));
+        env.0
+            .extend(session.map(|(name, value)| (name.into(), value.into())));
         let session = GitShim { env: &env, ..*self };
         for (git, call) in [(&session, &call.placed()), (self, call)] {
-            let told = git.ask(call, &["config", "--type=path", "--get", "core.hooksPath"])?;
+            let told =
+                git.ask(call, &["config", "--type=path", "--get", "core.hooksPath"])?;
             let hooks = PathBuf::from(String::from_utf8_lossy(&told.stdout).trim_end());
             let hooks = fs::canonicalize(hooks).ok().filter(|_| told.succeeded());
-            if let Some(hooks) = hooks.filter(|hooks| hooks.ends_with("build/git-hooks/program")) {
+            if let Some(hooks) =
+                hooks.filter(|hooks| hooks.ends_with("build/git-hooks/program"))
+            {
                 return Ok(Some(hooks));
             }
         }
@@ -188,10 +231,13 @@ impl GitShim<'_> {
         let Some(command) = call.command() else {
             return Ok(false);
         };
-        let command = command
-            .to_str()
-            .ok_or_else(|| GitShimError::NoText(command.to_string_lossy().into_owned()))?;
-        for key in [format!("alias.{command}"), format!("alias.{command}.command")] {
+        let command = command.to_str().ok_or_else(|| {
+            GitShimError::NoText(command.to_string_lossy().into_owned())
+        })?;
+        for key in [
+            format!("alias.{command}"),
+            format!("alias.{command}.command"),
+        ] {
             if self.ask(call, &["config", "--get", &key])?.succeeded() {
                 return Ok(true);
             }
@@ -207,8 +253,14 @@ impl GitShim<'_> {
             .ok()
             .map(|folder| Path::new(folder.trim_end_matches('\n')));
         let here = GitDir::shared(self.checkout, &System::default())?;
-        let file = |folder: &Path| fs::metadata(folder).ok().map(|folder| (folder.dev(), folder.ino()));
-        Ok(there.and_then(file).is_some_and(|there| file(&here) == Some(there)))
+        let file = |folder: &Path| {
+            fs::metadata(folder)
+                .ok()
+                .map(|folder| (folder.dev(), folder.ino()))
+        };
+        Ok(there
+            .and_then(file)
+            .is_some_and(|there| file(&here) == Some(there)))
     }
 
     /// The environment git runs with.
@@ -223,10 +275,12 @@ impl GitShim<'_> {
     /// What git ends with for `question`, with the options of `call`, on the settings that `call` runs with.
     fn ask(&self, call: &GitCall, question: &[&str]) -> Result<Done, GitShimError> {
         let mut words = Vec::new();
-        for word in iter::once(self.real.as_os_str()).chain(call.own().iter().map(OsString::as_os_str)) {
-            let text = word
-                .to_str()
-                .ok_or_else(|| GitShimError::NoText(word.to_string_lossy().into_owned()))?;
+        for word in iter::once(self.real.as_os_str())
+            .chain(call.own().iter().map(OsString::as_os_str))
+        {
+            let text = word.to_str().ok_or_else(|| {
+                GitShimError::NoText(word.to_string_lossy().into_owned())
+            })?;
             words.push(text.to_owned());
         }
         words.extend(question.iter().map(|word| (*word).to_owned()));

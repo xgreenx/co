@@ -1,25 +1,66 @@
 //! What the owner's page never shows, as the company's store stands: the judge its routes ask, and the duty that tells
 //! the manager of an entry the store holds nothing for.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Display;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::Display,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, MANAGER, Refusal, TaskId, Whole as _};
+use co_core::{
+    Build,
+    MANAGER,
+    Refusal,
+    TaskId,
+    Whole as _,
+};
 use co_ledger::decisions::KeptLedger;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
-use co_shown::{PageList, PageScreen, Screens, Stored, Unnamed};
-use co_store::settings::{Settings, SettingsSet};
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::Wake,
+        room::{
+            Part,
+            Room,
+        },
+    },
+};
+use co_shown::{
+    PageList,
+    PageScreen,
+    Screens,
+    Stored,
+    Unnamed,
+};
+use co_store::{
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    store::ReadStore,
+    task::Tasks as _,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{
+    Duty,
+    Tell,
+};
 
 /// How long after a pass the next one looks, where no change of the list brings it sooner.
 const EVERY: Duration = Duration::from_secs(300);
@@ -68,14 +109,20 @@ impl StoreScreens {
 
     /// What the store holds of each task `list` names.
     fn stored(&self, list: &PageList) -> Result<BTreeMap<TaskId, Stored>, Refusal> {
-        let listed: BTreeSet<&TaskId> = list.entries().iter().filter_map(Unnamed::task).collect();
+        let listed: BTreeSet<&TaskId> =
+            list.entries().iter().filter_map(Unnamed::task).collect();
         if listed.is_empty() {
             return Ok(BTreeMap::new());
         }
         let read = self.staff.read(|index, _| {
             // A log that does not read may link pull requests nobody would hide.
-            if let Some(id) = listed.iter().find(|id| index.broken().contains_key(id.as_str())) {
-                return Err(StoreScreens::unread(format!("the log of {id} does not read")));
+            if let Some(id) = listed
+                .iter()
+                .find(|id| index.broken().contains_key(id.as_str()))
+            {
+                return Err(StoreScreens::unread(format!(
+                    "the log of {id} does not read"
+                )));
             }
             let held = index.tasks().filter_map(|task| {
                 let id = listed.iter().find(|id| id.as_str() == task.id)?;
@@ -103,7 +150,8 @@ impl StoreScreens {
         let ledger = self.ledger.read().map_err(StoreScreens::unread)?.ledger;
         for (task, id) in decisions {
             let stands = ledger.recorded(id).is_some_and(|decision| {
-                [decision.task.as_deref(), decision.reaches_only()].contains(&Some(task.as_str()))
+                [decision.task.as_deref(), decision.reaches_only()]
+                    .contains(&Some(task.as_str()))
             });
             if let Some(held) = stored.get_mut(task).filter(|_| stands) {
                 held.decisions.insert(id);
@@ -115,7 +163,9 @@ impl StoreScreens {
     /// The refusal of whatever does not read. The error may quote an entry, so it goes to the daemon's log alone.
     fn unread(error: impl Display) -> Refusal {
         tracing::error!(%error, "what the page never shows is not known");
-        Refusal::new("what the page never shows is not known, so it gets no answer: the daemon's log says why")
+        Refusal::new(
+            "what the page never shows is not known, so it gets no answer: the daemon's log says why",
+        )
     }
 }
 
@@ -128,7 +178,9 @@ impl Screens for StoreScreens {
         let list = PageList::of(&self.build).map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
         let by = self.settings.now();
-        let same = |kept: &&Kept| kept.list == list && kept.stored == stored && Arc::ptr_eq(&kept.by, &by);
+        let same = |kept: &&Kept| {
+            kept.list == list && kept.stored == stored && Arc::ptr_eq(&kept.by, &by)
+        };
         if let Some(kept) = kept.as_ref().filter(same) {
             return Ok(Arc::clone(&kept.screen));
         }
@@ -182,7 +234,11 @@ impl Duty for LostEntries {
         paths.filter(|path| path.exists()).collect()
     }
 
-    fn pass(&mut self, told: &mut LostEntriesTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut LostEntriesTold,
+        _: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         if !self.list.exists() {
             told.lost.clear();
             return Ok(Vec::new());

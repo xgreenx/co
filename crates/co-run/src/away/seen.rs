@@ -1,15 +1,32 @@
 //! What GitHub shows to a stranger.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    path::Path,
+    sync::Arc,
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, Env, Repo, Sha};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Repo,
+    Sha,
+};
 
-use super::Stays;
-use super::git::Git;
+use super::{
+    Stays,
+    git::Git,
+};
 
 /// How long GitHub has to name its branches, and to hand out a commit.
 const NAMES: Duration = Duration::from_secs(20);
@@ -60,7 +77,12 @@ impl Look {
 impl GitHub<'_> {
     /// Runs git in `folder` with no helper, no settings and no question, so it has no sign-in to offer. It goes by the
     /// address's scheme alone, which is https for GitHub.
-    fn ask(&self, folder: &Path, words: &[&str], deadline: Duration) -> Result<Done, Stays> {
+    fn ask(
+        &self,
+        folder: &Path,
+        words: &[&str],
+        deadline: Duration,
+    ) -> Result<Done, Stays> {
         let scheme = self.address.split(':').next().unwrap_or_default();
         let env = [
             ("PATH", "/usr/bin:/bin"),
@@ -75,7 +97,9 @@ impl GitHub<'_> {
             .map(|(name, value)| (name.into(), value.into()))
             .into_iter()
             .collect());
-        let argv = ["/usr/bin/git", "-c", "credential.helper="].iter().chain(words);
+        let argv = ["/usr/bin/git", "-c", "credential.helper="]
+            .iter()
+            .chain(words);
         let command = Command::new(argv.map(|word| (*word).to_owned()), deadline);
         let done = self.runner.run(&command.cwd(folder).env(env));
         done.map_err(|error| {

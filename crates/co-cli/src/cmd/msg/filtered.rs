@@ -1,9 +1,17 @@
 //! Whether a command's output reaches the session that ran it.
 
-use std::fs::File;
-use std::io::{IsTerminal, Stderr, Stdout};
-use std::os::fd::AsFd;
-use std::os::unix::fs::FileTypeExt as _;
+use std::{
+    fs::File,
+    io::{
+        IsTerminal,
+        Stderr,
+        Stdout,
+    },
+    os::{
+        fd::AsFd,
+        unix::fs::FileTypeExt as _,
+    },
+};
 
 /// Whether what a stream carries may not reach the caller.
 pub(crate) trait Filtered {
@@ -47,6 +55,8 @@ impl<S: Stream> Filtered for S {
             .try_clone_to_owned()
             .and_then(|fd| File::from(fd).metadata())
             .map(|meta| meta.file_type());
-        kind.is_ok_and(|kind| kind.is_fifo() || kind.is_char_device() && !self.is_terminal())
+        kind.is_ok_and(|kind| {
+            kind.is_fifo() || kind.is_char_device() && !self.is_terminal()
+        })
     }
 }

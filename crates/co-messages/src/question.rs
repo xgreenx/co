@@ -1,16 +1,42 @@
 //! A question of a task on the wire: a member asks it, the next role up its chain answers it or passes it on, and its
 //! task stays open until it ends.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::daemon::Route;
-use co_core::details::{Choice, Draft, Hold, Say};
-use co_core::{At, DecisionId, MemberName, QuestionId, REVIEWER, TaskId, WordId};
-use co_ledger::decisions::{RowName, RowNameError};
-use co_store::called::{called, names};
-use co_store::raised::TaskQuestions;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    DecisionId,
+    MemberName,
+    QuestionId,
+    REVIEWER,
+    TaskId,
+    WordId,
+    daemon::Route,
+    details::{
+        Choice,
+        Draft,
+        Hold,
+        Say,
+    },
+};
+use co_ledger::decisions::{
+    RowName,
+    RowNameError,
+};
+use co_store::{
+    called::{
+        called,
+        names,
+    },
+    raised::TaskQuestions,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::messages::record::MessageId;
 

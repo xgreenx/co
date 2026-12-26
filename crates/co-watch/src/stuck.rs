@@ -3,24 +3,53 @@
 //! member's open rows and the manager hear of it, once for each question, with the known programs the call names and no
 //! other word of it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, MANAGER, Minute, Presence, Refusal, StaffRow};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Part, Room};
+use co_core::{
+    At,
+    MANAGER,
+    Minute,
+    Presence,
+    Refusal,
+    StaffRow,
+};
+use co_messages::messages::{
+    mailroom::Mailroom,
+    record::Wake,
+    room::{
+        Part,
+        Room,
+    },
+};
 use co_session::call::Call;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::news::CountNews;
-use crate::duty::{Duty, News, Tell};
-use crate::safeguards::Staffed;
-use crate::unbegun::Attendance;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::CountNews,
+    },
+    safeguards::Staffed,
+    unbegun::Attendance,
+};
 
 /// How long a question stands before anybody hears of it: a person at the window answers most within that.
 pub const LONG: SignedDuration = SignedDuration::from_mins(5);
@@ -115,7 +144,11 @@ pub struct StuckTold(BTreeMap<String, Option<At>>);
 impl<A: Attendance, S: Staffed> Stuck<A, S> {
     /// What `member`'s transcript says of the call that waits; none where it does not read or no call is open.
     fn call(&self, member: &str) -> Option<Call> {
-        let (_, transcript) = self.staff.transcripts().into_iter().find(|(name, _)| name == member)?;
+        let (_, transcript) = self
+            .staff
+            .transcripts()
+            .into_iter()
+            .find(|(name, _)| name == member)?;
         transcript
             .open_call()
             .inspect_err(|error| tracing::warn!(%error, %member, "co daemon: a stuck member's call does not read"))
@@ -160,10 +193,12 @@ impl fmt::Display for Named<'_> {
         let Named(Call { tool, command }) = self;
         write!(f, "a call of {tool}")?;
         let words = command.as_deref().unwrap_or_default();
-        let words = words.split(|c: char| c.is_whitespace() || ";|&()<>'\"`$/".contains(c));
+        let words =
+            words.split(|c: char| c.is_whitespace() || ";|&()<>'\"`$/".contains(c));
         let mut named: Vec<&str> = Vec::new();
         for program in words {
-            if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program) {
+            if named.len() < MOST && KNOWN.contains(&program) && !named.contains(&program)
+            {
                 named.push(program);
             }
         }
@@ -192,7 +227,11 @@ impl<A: Attendance, S: Staffed + Send + 'static> Duty for Stuck<A, S> {
     }
 
     /// A question whose record says no moment counts as one that stood long.
-    fn pass(&mut self, told: &mut StuckTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut StuckTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         let mut stuck = self.attendance.rows()?;
         // While another session of a member runs a turn the member is at work, and its question may stand on. One without a
         // moment can't be told from the next, so it is forgotten there.

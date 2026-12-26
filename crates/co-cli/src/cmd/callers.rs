@@ -1,31 +1,76 @@
 //! `co callers`: who calls what a change changes, up to the commands, hooks, duties, routes and files that reach it.
 
-use std::env;
-use std::fmt::{self, Write as _};
-use std::fs;
-use std::iter;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    env,
+    fmt::{
+        self,
+        Write as _,
+    },
+    fs,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    time::Duration,
+};
 
-use clap::{Args, Subcommand};
-use co_callers::{Answer, Asked, Caller, Changed, Found, Index, Kind, Reaches, Shelf, Source, Step, Trace, Way};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_callers::{
+    Answer,
+    Asked,
+    Caller,
+    Changed,
+    Found,
+    Index,
+    Kind,
+    Reaches,
+    Shelf,
+    Source,
+    Step,
+    Trace,
+    Way,
+};
 use co_core::{
-    Build, Command as Run, CommandRunner as _, GitDir, Globs, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, Sha,
-    ShortSha as _, System,
+    Build,
+    Command as Run,
+    CommandRunner as _,
+    GitDir,
+    Globs,
+    ORIGIN_MAIN,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    ShortSha as _,
+    System,
 };
 use co_github::PullRequest;
 use co_messages::queue::QueueCheck;
-use co_review::answers::Callers;
-use co_review::change::Checkout;
+use co_review::{
+    answers::Callers,
+    change::Checkout,
+};
 
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+};
 
 mod traces;
 mod uses;
 
 use traces::TracesArgs;
-use uses::{Neighbours, UsesArgs};
+use uses::{
+    Neighbours,
+    UsesArgs,
+};
 
 /// How long git may take to name a commit.
 const GIT: Duration = Duration::from_secs(10);
@@ -125,7 +170,9 @@ impl InClone {
     /// Where the change that ends at `head` starts.
     fn start(&self, head: &Sha) -> Result<Sha, Refusal> {
         match &self.base {
-            Some(base) => self.here.commit(&["merge-base", base.as_str(), head.as_str()]),
+            Some(base) => self
+                .here
+                .commit(&["merge-base", base.as_str(), head.as_str()]),
             None => self.here.base(head),
         }
     }
@@ -157,7 +204,8 @@ impl Callers for InClone {
             return None;
         }
         let used = self.start(head).and_then(|base| {
-            let neighbours = Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
+            let neighbours =
+                Neighbours::of(self.state.clone(), &self.build, &self.here.repo)?;
             neighbours.uses(&self.here.clone, (&base, head), past)
         });
         used.inspect_err(|error| tracing::warn!(%pr, %error, "co callers: who uses its names is not looked for"))
@@ -174,14 +222,18 @@ struct Here {
 
 impl Here {
     fn now() -> Result<Here, Refusal> {
-        Here::of(&env::current_dir().map_err(|error| Refusal::new(format!("co callers: {error}")))?)
+        Here::of(
+            &env::current_dir()
+                .map_err(|error| Refusal::new(format!("co callers: {error}")))?,
+        )
     }
 
     fn of(folder: &Path) -> Result<Here, Refusal> {
-        let git = GitDir::of(folder).ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
-        let repo = git
-            .origin()
-            .ok_or_else(|| Refusal::new("co callers: this clone's origin is no repository of GitHub"))?;
+        let git = GitDir::of(folder)
+            .ok_or_else(|| Refusal::new("co callers: run it in a clone"))?;
+        let repo = git.origin().ok_or_else(|| {
+            Refusal::new("co callers: this clone's origin is no repository of GitHub")
+        })?;
         Ok(Here {
             clone: git.checkout().to_owned(),
             repo,
@@ -236,7 +288,9 @@ impl Here {
         String::from_utf8_lossy(&done.stdout)
             .trim()
             .parse()
-            .map_err(|error| Refusal::new(format!("co callers: git {}: {error}", args.join(" "))))
+            .map_err(|error| {
+                Refusal::new(format!("co callers: git {}: {error}", args.join(" ")))
+            })
     }
 }
 
@@ -250,7 +304,8 @@ impl OfArgs {
             head,
         };
         for shelf in here.shelves(ctx)? {
-            let Answer::Reaches(reaches) = shelf.reaches(&asked, &System::default())? else {
+            let Answer::Reaches(reaches) = shelf.reaches(&asked, &System::default())?
+            else {
                 continue;
             };
             return Ok(Told {
@@ -269,9 +324,11 @@ impl OfArgs {
 impl KeepArgs {
     fn keep(&self, ctx: &Context<'_>) -> Result<String, Refusal> {
         let here = Here::now()?;
-        let scip = fs::read(&self.scip)
-            .map_err(|error| Refusal::new(format!("co callers: {}: {error}", self.scip.display())))?;
-        let index = Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
+        let scip = fs::read(&self.scip).map_err(|error| {
+            Refusal::new(format!("co callers: {}: {error}", self.scip.display()))
+        })?;
+        let index =
+            Index::of(&here.clone, self.commit.clone(), &scip, &System::default())?;
         here.own(ctx)?.keep(&index)?;
         Ok(format!(
             "The index of {} is kept for you alone.\n",
@@ -285,10 +342,16 @@ impl Command for CallersArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let text = match self {
             CallersArgs::Of(of) => of.text(ctx)?,
-            CallersArgs::Traces(traces) => return traces.tell(ctx).map(|()| ExitCode::SUCCESS),
+            CallersArgs::Traces(traces) => {
+                return traces.tell(ctx).map(|()| ExitCode::SUCCESS)
+            }
             CallersArgs::Uses(uses) => uses.text(ctx)?,
             CallersArgs::Keep(keep) => keep.keep(ctx)?,
         };
@@ -311,10 +374,14 @@ struct Told<'r> {
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.reaches.changed.is_empty() {
-            return f.write_str("It changes no function, no constant and no type outside tests.\n");
+            return f.write_str(
+                "It changes no function, no constant and no type outside tests.\n",
+            );
         }
         if self.names {
-            let told = |changed: &&Changed| self.only.is_empty() || self.only.contains(&changed.name);
+            let told = |changed: &&Changed| {
+                self.only.is_empty() || self.only.contains(&changed.name)
+            };
             for changed in self.reaches.changed.iter().filter(told) {
                 writeln!(f, "{}, {}", changed.name, changed.at)?;
                 self.callers(changed, f)?;
@@ -348,7 +415,9 @@ impl fmt::Display for By<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let index = match self.source {
             Source::Run => self.index.short_sha().to_string(),
-            Source::Member => format!("{} that a member made by hand", self.index.short_sha()),
+            Source::Member => {
+                format!("{} that a member made by hand", self.index.short_sha())
+            }
         };
         match self.behind {
             0 => writeln!(f, "By the index of {index}."),
@@ -381,7 +450,13 @@ impl Told<'_> {
                     .count();
                 for (depth, step) in steps.iter().enumerate().skip(shared) {
                     let unsure = if step.unsure { ", unsure" } else { "" };
-                    writeln!(f, "{}{}, {}{unsure}", "  ".repeat(depth + 1), step.name, step.at)?;
+                    writeln!(
+                        f,
+                        "{}{}, {}{unsure}",
+                        "  ".repeat(depth + 1),
+                        step.name,
+                        step.at
+                    )?;
                 }
                 let what = if to.new { "new" } else { "changed" };
                 let indent = "  ".repeat(steps.len() + 1);
@@ -406,10 +481,16 @@ impl Told<'_> {
         if left > 0 {
             writeln!(f, "{left} more entry points.")?;
         }
-        let unreached = self.reaches.changed.iter().filter(|changed| changed.ways.is_empty());
-        let (off, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached.partition(|changed| changed.off);
-        let (open, unreached): (Vec<&Changed>, Vec<&Changed>) =
-            unreached.into_iter().partition(|changed| changed.open_end.is_some());
+        let unreached = self
+            .reaches
+            .changed
+            .iter()
+            .filter(|changed| changed.ways.is_empty());
+        let (off, unreached): (Vec<&Changed>, Vec<&Changed>) =
+            unreached.partition(|changed| changed.off);
+        let (open, unreached): (Vec<&Changed>, Vec<&Changed>) = unreached
+            .into_iter()
+            .partition(|changed| changed.open_end.is_some());
         for (what, changed) in [
             ("No entry point known for", unreached),
             (
@@ -417,7 +498,10 @@ impl Told<'_> {
                 off,
             ),
         ] {
-            let names: Vec<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+            let names: Vec<&str> = changed
+                .iter()
+                .map(|changed| changed.name.as_str())
+                .collect();
             if !names.is_empty() {
                 writeln!(f, "{what} {}: {}.", names.len(), names.join(", "))?;
             }
@@ -433,13 +517,17 @@ impl Told<'_> {
         match (changed.callers.len(), changed.above) {
             (0, _) => return Ok(()),
             (1, above) => writeln!(f, "  one caller, {above} above in all:")?,
-            (callers, above) => writeln!(f, "  {callers} callers, {above} above in all:")?,
+            (callers, above) => {
+                writeln!(f, "  {callers} callers, {above} above in all:")?
+            }
         }
         for Caller { step, way } in &changed.callers {
             let unsure = if step.unsure { ", unsure" } else { "" };
-            let leads = way.as_ref().map_or("no entry point known".to_owned(), |way| {
-                format!("{} `{}`", name(way.entry.kind), way.entry.name)
-            });
+            let leads = way
+                .as_ref()
+                .map_or("no entry point known".to_owned(), |way| {
+                    format!("{} `{}`", name(way.entry.kind), way.entry.name)
+                });
             writeln!(f, "  - {}, {}{unsure}: {leads}", step.name, step.at)?;
         }
         if !changed.ways.is_empty() {
@@ -473,7 +561,10 @@ impl Told<'_> {
             (1..=way.through.len())
                 .filter_map(|length| {
                     let begins = way.through.get(..length)?;
-                    changed.ways.iter().position(|other| other.through.starts_with(begins))
+                    changed
+                        .ways
+                        .iter()
+                        .position(|other| other.through.starts_with(begins))
                 })
                 .collect()
         };
@@ -487,7 +578,13 @@ impl Told<'_> {
                 .count();
             for (depth, step) in way.through.iter().enumerate().skip(shared) {
                 let unsure = if step.unsure { ", unsure" } else { "" };
-                writeln!(f, "{}{}, {}{unsure}", "  ".repeat(depth + 1), step.name, step.at)?;
+                writeln!(
+                    f,
+                    "{}{}, {}{unsure}",
+                    "  ".repeat(depth + 1),
+                    step.name,
+                    step.at
+                )?;
             }
             let mut entry = "  ".repeat(way.through.len() + 1);
             write!(entry, "= {} `{}`", name(way.entry.kind), way.entry.name)?;
@@ -524,9 +621,9 @@ impl fmt::Display for NoWay<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.open_end {
             None => f.write_str("no entry point known"),
-            Some(name) if name == self.name => {
-                f.write_str("newer than the index, and no call of it was found in the changed files")
-            }
+            Some(name) if name == self.name => f.write_str(
+                "newer than the index, and no call of it was found in the changed files",
+            ),
             Some(name) => write!(
                 f,
                 "no entry point known, since `{name}` above it is newer than the index and no call of that was found in \

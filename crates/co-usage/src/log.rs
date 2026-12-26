@@ -1,21 +1,36 @@
 //! One log the tally reads: its kind by where it lies, how far it is read, and what its reads added.
 
-use std::borrow::Cow;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::job::JobSpend;
-use crate::json::object;
-use crate::lines::Reader;
-use crate::mail::MessageNumber;
-use crate::refs::Words;
-use crate::spend::Spend;
-use crate::transcript::{AgentMeta, AgentRead, SessionGrowth, SessionRead};
-use crate::turn::ClosedTurn;
-use crate::wire::WireRead;
+use crate::{
+    job::JobSpend,
+    json::object,
+    lines::Reader,
+    mail::MessageNumber,
+    refs::Words,
+    spend::Spend,
+    transcript::{
+        AgentMeta,
+        AgentRead,
+        SessionGrowth,
+        SessionRead,
+    },
+    turn::ClosedTurn,
+    wire::WireRead,
+};
 
 /// How far a log is read, and what its reader keeps for the lines after: a session's last turn and its sends awaiting
 /// output, a subagent's totals, a Kimi Code log's last turn; a launcher's records and the jobs' keep nothing.
@@ -138,7 +153,10 @@ impl Cursor {
         let mut cursor = self.clone();
         let mut entries = Vec::new();
         match &mut cursor {
-            Cursor::Session { offset, read: state } => {
+            Cursor::Session {
+                offset,
+                read: state,
+            } => {
                 let mut grown = SessionGrowth::default();
                 for line in read.each() {
                     state.take(line, &mut grown);
@@ -152,16 +170,25 @@ impl Cursor {
                 }
                 *offset = read.end;
             }
-            Cursor::Agent { offset, read: state } => {
+            Cursor::Agent {
+                offset,
+                read: state,
+            } => {
                 for line in read.each() {
                     state.take(line);
                 }
                 *offset = read.end;
                 if done {
-                    state.meta = AgentMeta::of(&fs::read(AgentFiles::of_transcript(path).meta).unwrap_or_default());
+                    state.meta = AgentMeta::of(
+                        &fs::read(AgentFiles::of_transcript(path).meta)
+                            .unwrap_or_default(),
+                    );
                 }
             }
-            Cursor::Wire { offset, read: state } => {
+            Cursor::Wire {
+                offset,
+                read: state,
+            } => {
                 let mut closed = Vec::new();
                 for line in read.each() {
                     state.take(line, &mut closed);
@@ -178,7 +205,11 @@ impl Cursor {
                 *offset = read.end;
             }
         }
-        Grown { cursor, entries, done }
+        Grown {
+            cursor,
+            entries,
+            done,
+        }
     }
 }
 

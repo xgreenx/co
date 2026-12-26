@@ -55,13 +55,25 @@ mod weekly;
 
 use std::sync::Arc;
 
-use co_core::{Refusal, SystemClock};
+use co_core::{
+    Refusal,
+    SystemClock,
+};
 use co_run::Runs;
-use co_watch::duty::{Duties, Duty, Records, Running};
-use co_watch::tried::Starts;
+use co_watch::{
+    duty::{
+        Duties,
+        Duty,
+        Records,
+        Running,
+    },
+    tried::Starts,
+};
 
-use super::common::Common;
-use super::present::Present;
+use super::{
+    common::Common,
+    present::Present,
+};
 
 /// What one start function starts.
 struct Timed {
@@ -305,7 +317,10 @@ impl<'c> Starting<'c> {
     /// says why, and a team lead hears of it.
     pub(crate) fn over(common: &'c Common<'c>) -> Result<Option<Running>, Refusal> {
         let Common {
-            daemon, room, staff, ..
+            daemon,
+            room,
+            staff,
+            ..
         } = common;
         if daemon.is_copy() {
             return Ok(None);
@@ -346,7 +361,10 @@ impl<'c> Starting<'c> {
     /// Starts `duty` on its thread; one that [`names`] does not name is refused.
     fn start<D: Duty>(&mut self, duty: D) -> Result<(), Refusal> {
         if !names().any(|name| name == D::NAME) {
-            return Err(Refusal::new(format!("co daemon: no list names the duty `{}`", D::NAME)));
+            return Err(Refusal::new(format!(
+                "co daemon: no list names the duty `{}`",
+                D::NAME
+            )));
         }
         let started = self.running.start(&self.duties, duty);
         started.map_err(|e| Refusal::new(format!("co daemon: a duty's thread: {e}")))

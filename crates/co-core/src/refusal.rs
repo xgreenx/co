@@ -1,7 +1,9 @@
 //! A command the company refuses, with the reason it tells the member.
 
-use std::error::Error;
-use std::fmt;
+use std::{
+    error::Error,
+    fmt,
+};
 
 /// A refused command: its reason is what the member reads.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

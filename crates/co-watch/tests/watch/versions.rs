@@ -1,18 +1,40 @@
 //! `versions.read`: which run's report is read and when, what is answered when GitHub or the report
 //! fails, and what of it the page never shows.
 
-use std::fs;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{At, Build};
-use co_fixtures::clock::Hands;
-use co_fixtures::github::{Asked, FakeGitHub};
-use co_fixtures::tasks::AT;
-use co_github::{Conclusion, WorkflowRun};
+use co_core::{
+    At,
+    Build,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    clock::Hands,
+    github::{
+        Asked,
+        FakeGitHub,
+    },
+    tasks::AT,
+};
+use co_github::{
+    Conclusion,
+    WorkflowRun,
+};
 use co_shown::Line;
-use co_watch::versions::{Document, Failed, Gap, PERIOD, Versions};
+use co_watch::versions::{
+    Document,
+    Failed,
+    Gap,
+    PERIOD,
+    Versions,
+};
 use tempfile::TempDir;
 
 use crate::judge::Judge;
@@ -34,28 +56,52 @@ struct Desk {
 }
 
 impl Desk {
-    fn open(pushed: Vec<WorkflowRun>, scheduled: Vec<WorkflowRun>, files: &[(u64, &str)]) -> Desk {
+    fn open(
+        pushed: Vec<WorkflowRun>,
+        scheduled: Vec<WorkflowRun>,
+        files: &[(u64, &str)],
+    ) -> Desk {
         Desk::over(Build::compiled(), pushed, scheduled, files)
     }
 
     /// The route whose one run kept `report`.
     fn keeping(report: &str) -> Desk {
-        Desk::open(vec![run(5, Some(Conclusion::Success))], Vec::new(), &[(5, report)])
+        Desk::open(
+            vec![run(5, Some(Conclusion::Success))],
+            Vec::new(),
+            &[(5, report)],
+        )
     }
 
-    fn over(build: Build, pushed: Vec<WorkflowRun>, scheduled: Vec<WorkflowRun>, files: &[(u64, &str)]) -> Desk {
+    fn over(
+        build: Build,
+        pushed: Vec<WorkflowRun>,
+        scheduled: Vec<WorkflowRun>,
+        files: &[(u64, &str)],
+    ) -> Desk {
         let files = files
             .iter()
             .map(|&(id, text)| ((id, ARTIFACT.to_owned()), text.to_owned()));
         let github = Arc::new(FakeGitHub {
-            workflow_runs: Mutex::new([(started_by("push"), pushed), (started_by("schedule"), scheduled)].into()),
+            workflow_runs: Mutex::new(
+                [
+                    (started_by("push"), pushed),
+                    (started_by("schedule"), scheduled),
+                ]
+                .into(),
+            ),
             run_files: files.collect(),
             ..FakeGitHub::default()
         });
         let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
         let judge = Arc::new(Judge::sample());
         Desk {
-            versions: Versions::of(build, Arc::clone(&github), judge.clone(), clock.clone()),
+            versions: Versions::of(
+                build,
+                Arc::clone(&github),
+                judge.clone(),
+                clock.clone(),
+            ),
             github,
             judge,
             clock,
@@ -124,16 +170,25 @@ fn the_newest_run_that_ended_is_read() {
     let [engine, postgres] = report.images.as_slice() else {
         panic!("two images: {:?}", report.images);
     };
-    assert_eq!((engine.name.as_str(), engine.state), ("engine", Gap::FirstAhead));
+    assert_eq!(
+        (engine.name.as_str(), engine.state),
+        ("engine", Gap::FirstAhead)
+    );
     assert_eq!(engine.first.as_ref().map(Line::as_str), Some("1.9.31"));
     assert_eq!(engine.second.as_ref().map(Line::as_str), Some("1.9.30"));
     let hold = engine.hold.as_ref().expect("the leave");
     assert_eq!(
-        (hold.owner.as_ref().map(Line::as_str), hold.expires.to_string()),
+        (
+            hold.owner.as_ref().map(Line::as_str),
+            hold.expires.to_string()
+        ),
         (Some("ada"), "2026-12-31".into())
     );
     let link = hold.pr.as_ref().map(ToString::to_string);
-    assert_eq!(link.as_deref(), Some("https://github.com/acme-labs/deployment/pull/7"));
+    assert_eq!(
+        link.as_deref(),
+        Some("https://github.com/acme-labs/deployment/pull/7")
+    );
     assert_eq!(engine.releases[0].as_str(), "engine-v1.9.31");
     assert_eq!((postgres.state, &postgres.hold), (Gap::Same, &None));
 }
@@ -145,7 +200,9 @@ fn a_report_in_words_names_each_image_with_both_versions() {
     let mut lines = told.lines();
     assert_eq!(
         lines.next(),
-        Some(&*format!("The versions on testnet and mainnet, as of {AT}."))
+        Some(&*format!(
+            "The versions on testnet and mainnet, as of {AT}."
+        ))
     );
     assert_eq!(lines.next(), Some("engine: testnet 1.9.31, mainnet 1.9.30"));
     assert_eq!(lines.count(), 1);
@@ -169,22 +226,33 @@ fn a_repository_with_other_places_names_them_in_the_settings() {
         Desk::over(Build::at(folder.path()), runs, Vec::new(), &[(5, report)])
     };
     let folder = places(r#"["staging", "production"]"#);
-    let report = REPORT.replace("testnet", "staging").replace("mainnet", "production");
+    let report = REPORT
+        .replace("testnet", "staging")
+        .replace("mainnet", "production");
     let document = over(&folder, &report).read();
     let told = document.told().expect("a report");
     assert!(
         told.starts_with("The versions on staging and production, as of "),
         "{told}"
     );
-    assert!(told.contains("engine: staging 1.9.31, production 1.9.30\n"), "{told}");
+    assert!(
+        told.contains("engine: staging 1.9.31, production 1.9.30\n"),
+        "{told}"
+    );
     let images = document.report.expect("a report").images;
     assert_eq!(images[0].state, Gap::FirstAhead);
 
-    let failed = over(&folder, REPORT).read().failed.and_then(|failed| failed.why);
+    let failed = over(&folder, REPORT)
+        .read()
+        .failed
+        .and_then(|failed| failed.why);
     let failed = failed.expect("a reason");
     assert!(failed.as_str().contains("unknown state"), "{failed}");
     let one = places(r#"["staging", "staging"]"#);
-    let refusal = over(&one, &report).versions.serve(()).expect_err("a refusal");
+    let refusal = over(&one, &report)
+        .versions
+        .serve(())
+        .expect_err("a refusal");
     assert!(refusal.to_string().contains("not two places"), "{refusal}");
 }
 
@@ -211,7 +279,10 @@ fn a_look_that_fails_says_why() {
         let desk = Desk::keeping(text);
         let document = desk.read();
         assert_eq!(document.report, None);
-        let failed = document.failed.and_then(|failed| failed.why).expect("a reason");
+        let failed = document
+            .failed
+            .and_then(|failed| failed.why)
+            .expect("a reason");
         assert!(failed.as_str().contains(why), "{failed}");
         desk.read();
         assert_eq!(desk.fetched(5), 1);
@@ -236,11 +307,19 @@ fn a_failed_look_leaves_the_last_report() {
 /// A rerun keeps its run's id and page and reports anew. Break: tell reports apart by the page alone.
 #[test]
 fn a_rerun_s_report_is_fetched() {
-    let desk = Desk::open(vec![run(5, Some(Conclusion::Failure))], Vec::new(), &[(5, REPORT)]);
+    let desk = Desk::open(
+        vec![run(5, Some(Conclusion::Failure))],
+        Vec::new(),
+        &[(5, REPORT)],
+    );
     desk.read();
     desk.pushes(WorkflowRun {
-        started: "2026-12-31T10:00:00+00:00".parse().expect("co's form of a time"),
-        changed: "2026-12-31T10:00:00+00:00".parse().expect("co's form of a time"),
+        started: "2026-12-31T10:00:00+00:00"
+            .parse()
+            .expect("co's form of a time"),
+        changed: "2026-12-31T10:00:00+00:00"
+            .parse()
+            .expect("co's form of a time"),
         attempt: 2,
         ..run(5, Some(Conclusion::Success))
     });
@@ -264,7 +343,11 @@ fn an_image_that_names_the_unnamed_is_left_out() {
     ] {
         let report = REPORT.replace(field, hidden);
         assert_ne!(report, REPORT, "{field}");
-        let shown = Desk::keeping(&report).read().report.expect("a report").images;
+        let shown = Desk::keeping(&report)
+            .read()
+            .report
+            .expect("a report")
+            .images;
         let names: Vec<&str> = shown.iter().map(|image| image.name.as_str()).collect();
         assert_eq!(names, ["postgres"], "{hidden}");
     }
@@ -274,16 +357,26 @@ fn an_image_that_names_the_unnamed_is_left_out() {
 #[test]
 fn a_text_of_the_report_is_one_plain_line() {
     let report = REPORT.replace("Mainnet follows", r"<b>Mainnet\u202e</b>\nfollows");
-    let shown = Desk::keeping(&report).read().report.expect("a report").images;
+    let shown = Desk::keeping(&report)
+        .read()
+        .report
+        .expect("a report")
+        .images;
     let hold = shown[0].hold.as_ref().expect("the leave");
-    assert_eq!(hold.reason.as_ref().map(Line::as_str), Some("<b>Mainnet</b> follows"));
+    assert_eq!(
+        hold.reason.as_ref().map(Line::as_str),
+        Some("<b>Mainnet</b> follows")
+    );
 }
 
 /// A failure whose reason names what the page never shows is told without it. Break: hand GitHub's words on.
 #[test]
 fn a_reason_that_names_the_unnamed_is_held_back() {
     let report = REPORT.replace(r#""state": "same""#, r#""state": "T-0008""#);
-    assert_eq!(Desk::keeping(&report).read().failed, Some(Failed { why: None }));
+    assert_eq!(
+        Desk::keeping(&report).read().failed,
+        Some(Failed { why: None })
+    );
 }
 
 /// Without the page's list nothing goes out, and GitHub is not asked. Break: answer unjudged.

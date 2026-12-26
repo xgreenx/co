@@ -1,17 +1,43 @@
 //! The ways from what a change changes up to where a person or a program comes in: which of them its author answers for,
 //! and what its reviewers read of them.
 
-use std::collections::HashSet;
-use std::fmt;
+use std::{
+    collections::HashSet,
+    fmt,
+};
 
-use co_callers::{Answer, Changed, Found, Kind, Reaches, Way};
-use co_core::{Globs, PullRequestRef, Sha};
-use serde::{Deserialize, Serialize};
+use co_callers::{
+    Answer,
+    Changed,
+    Found,
+    Kind,
+    Reaches,
+    Way,
+};
+use co_core::{
+    Globs,
+    PullRequestRef,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::traces::Reached;
-use super::{AskedLine, AskedPlace, AskedPoint, SetName};
-use crate::outside::{CallId, CallKind};
-use crate::sets::WaysAsked;
+use super::{
+    AskedLine,
+    AskedPlace,
+    AskedPoint,
+    SetName,
+    traces::Reached,
+};
+use crate::{
+    outside::{
+        CallId,
+        CallKind,
+    },
+    sets::WaysAsked,
+};
 
 /// How many callers of a way are named; those next to its two ends stand.
 const NAMED: usize = 4;
@@ -59,8 +85,13 @@ impl AskedWay {
     fn of(changed: &Changed, way: &Way) -> AskedWay {
         let kind = CallKind::entry(way.entry.kind);
         // The last step is the entry point itself, which has a place of its own.
-        let callers = way.through.split_last().map_or(&[][..], |(_, callers)| callers);
-        let through = [&changed.name].into_iter().chain(callers.iter().map(|step| &step.name));
+        let callers = way
+            .through
+            .split_last()
+            .map_or(&[][..], |(_, callers)| callers);
+        let through = [&changed.name]
+            .into_iter()
+            .chain(callers.iter().map(|step| &step.name));
         let unsure = way.through.iter().find(|step| step.unsure);
         AskedWay {
             entry: AskedLine {
@@ -88,14 +119,20 @@ impl fmt::Display for AskedWay {
         let AskedLine { id, of, line } = &self.entry;
         let (first, last) = self.through.split_at(self.through.len().min(NAMED) / 2);
         let last_named = &last[last.len().saturating_sub(NAMED / 2)..];
-        let mut names: Vec<String> = first.iter().map(|name| format!("`{name}`")).collect();
+        let mut names: Vec<String> =
+            first.iter().map(|name| format!("`{name}`")).collect();
         match last.len() - last_named.len() {
             0 => {}
             more => names.push(format!("{more} more")),
         }
         names.extend(last_named.iter().map(|name| format!("`{name}`")));
         let name = id.text.split(" from ").next().unwrap_or(&id.text);
-        write!(f, "{} → {of} `{name}` at {}:{line}", names.join(" → "), id.file)?;
+        write!(
+            f,
+            "{} → {of} `{name}` at {}:{line}",
+            names.join(" → "),
+            id.file
+        )?;
         match &self.unsure {
             Some(at) => write!(f, " (unsure at {at})"),
             None => Ok(()),
@@ -157,14 +194,22 @@ pub(crate) struct Followed {
 impl Followed {
     /// What `reaches` asks of the change's author by the settings `asked`, and what it leaves. A way that two changed names
     /// share is asked about once, with the name nearest to its entry point.
-    pub(crate) fn of(reaches: &Reaches, asked: Option<&WaysAsked>) -> (Vec<AskedPoint>, Followed) {
+    pub(crate) fn of(
+        reaches: &Reaches,
+        asked: Option<&WaysAsked>,
+    ) -> (Vec<AskedPoint>, Followed) {
         let most = asked.map_or(0, |asked| asked.most);
         let all = reaches.changed.iter();
-        let mut ways: Vec<(&Changed, &Way)> = all.flat_map(|one| one.ways.iter().map(move |way| (one, way))).collect();
+        let mut ways: Vec<(&Changed, &Way)> = all
+            .flat_map(|one| one.ways.iter().map(move |way| (one, way)))
+            .collect();
         ways.sort_by_key(|(_, way)| way.through.len());
         let mut entries = HashSet::new();
-        ways.retain(|(_, way)| entries.insert((way.entry.kind, &way.entry.name, &way.entry.at.file)));
-        let (tested, open): (Vec<_>, Vec<_>) = ways.into_iter().partition(|(_, way)| way.tested);
+        ways.retain(|(_, way)| {
+            entries.insert((way.entry.kind, &way.entry.name, &way.entry.at.file))
+        });
+        let (tested, open): (Vec<_>, Vec<_>) =
+            ways.into_iter().partition(|(_, way)| way.tested);
         let points = open.iter().take(most).zip(asked.into_iter().cycle());
         let points = points.map(|((changed, way), asked)| AskedPoint {
             set: SetName::ways(),

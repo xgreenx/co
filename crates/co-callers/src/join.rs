@@ -1,15 +1,37 @@
 //! The compiler's lists and the source joined: what an indexer would write of the same code.
 
-use crate::Place;
-use crate::lists::{self, Body, List};
-use crate::scip::{Document, Occurrence};
-use crate::source::{Defined, Impl, Meant, Source, Target};
-use crate::texts::Texts;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::iter;
-use std::ops::RangeInclusive;
-use std::slice;
+use crate::{
+    Place,
+    lists::{
+        self,
+        Body,
+        List,
+    },
+    scip::{
+        Document,
+        Occurrence,
+    },
+    source::{
+        Defined,
+        Impl,
+        Meant,
+        Source,
+        Target,
+    },
+    texts::Texts,
+};
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    iter,
+    ops::RangeInclusive,
+    slice,
+};
 
 /// The names of each file, in the form of an indexer's.
 #[derive(Debug, Default)]
@@ -32,18 +54,30 @@ struct Name {
 
 impl Joined {
     /// The code of `crates`, each with the lists of it: one, or a second one with its own tests.
-    pub(crate) fn of(crates: &[(Target, Vec<List<'_>>)], packages: &BTreeMap<String, String>, texts: &Texts) -> Joined {
+    pub(crate) fn of(
+        crates: &[(Target, Vec<List<'_>>)],
+        packages: &BTreeMap<String, String>,
+        texts: &Texts,
+    ) -> Joined {
         let mut code = Crates {
             targets: crates.iter().map(|(target, _)| target).collect(),
-            sources: crates.iter().map(|(target, _)| Source::of(target, texts)).collect(),
+            sources: crates
+                .iter()
+                .map(|(target, _)| Source::of(target, texts))
+                .collect(),
             packages,
             impls: HashMap::new(),
             known: RefCell::new(HashMap::new()),
         };
         code.join_impls();
         let mut joined = Joined::default();
-        let compilers = crates.iter().flat_map(|(_, lists)| lists).map(|list| list.compiler);
-        let untried: BTreeSet<&str> = compilers.filter(|compiler| *compiler != lists::TRIED).collect();
+        let compilers = crates
+            .iter()
+            .flat_map(|(_, lists)| lists)
+            .map(|list| list.compiler);
+        let untried: BTreeSet<&str> = compilers
+            .filter(|compiler| *compiler != lists::TRIED)
+            .collect();
         joined.gaps.extend(untried.into_iter().map(|compiler| {
             format!("Calls may be missing: nobody has tried how the compiler {compiler} writes them.")
         }));
@@ -51,7 +85,8 @@ impl Joined {
         // What a build script writes stands in no file of the repository.
         let mut nowhere = BTreeSet::new();
         for (number, (_, lists)) in crates.iter().enumerate() {
-            let bodies: BTreeSet<&Body<'_>> = lists.iter().flat_map(|list| &list.bodies).collect();
+            let bodies: BTreeSet<&Body<'_>> =
+                lists.iter().flat_map(|list| &list.bodies).collect();
             let mut inner = Vec::new();
             let mut named: HashMap<&str, Holder> = HashMap::new();
             for body in bodies {
@@ -65,7 +100,10 @@ impl Joined {
             }
             for body in inner {
                 // A closure or constant in what a package's macro adds belongs to the function around it.
-                let mut around = iter::successors(code.around(number, body.name), |name| code.around(number, name));
+                let mut around =
+                    iter::successors(code.around(number, body.name), |name| {
+                        code.around(number, name)
+                    });
                 let holder = around.find_map(|name| named.get(name).cloned());
                 match holder.or_else(|| code.of_macro(body)) {
                     Some(holder) => {
@@ -87,7 +125,10 @@ impl Joined {
         }));
         // A macro has made names above, so what was looked up before them may be wrong.
         code.known.take();
-        let lowered: HashSet<&str> = held.iter().map(|(_, holder, _)| holder.symbol.as_str()).collect();
+        let lowered: HashSet<&str> = held
+            .iter()
+            .map(|(_, holder, _)| holder.symbol.as_str())
+            .collect();
         for source in &code.sources {
             joined.take_source(source, &lowered);
         }
@@ -130,14 +171,18 @@ impl Joined {
 
     fn take_source(&mut self, source: &Source, lowered: &HashSet<&str>) {
         for item in &source.defined {
-            self.files.entry(item.at.file.clone()).or_default().insert(Name {
-                line: item.at.line,
-                symbol: item.symbol.clone(),
-                defines: Some((*item.lines.start(), *item.lines.end())),
-                sure: true,
-            });
+            self.files
+                .entry(item.at.file.clone())
+                .or_default()
+                .insert(Name {
+                    line: item.at.line,
+                    symbol: item.symbol.clone(),
+                    defines: Some((*item.lines.start(), *item.lines.end())),
+                    sure: true,
+                });
             if item.body && !lowered.contains(item.symbol.as_str()) {
-                self.not_compiled.insert((item.at.file.clone(), item.at.line));
+                self.not_compiled
+                    .insert((item.at.file.clone(), item.at.line));
             }
         }
         let unread = source.unread.iter();
@@ -148,8 +193,14 @@ impl Joined {
     /// Joins the paths that the source alone tells of.
     fn join_written(&mut self, code: &Crates<'_>, number: usize, source: &Source) {
         for made in &source.made {
-            let derived = code.sources.iter().filter_map(|source| source.derived.get(&made.by));
-            for name in derived.flatten().filter(|name| CLAP.contains(&name.as_str())) {
+            let derived = code
+                .sources
+                .iter()
+                .filter_map(|source| source.derived.get(&made.by));
+            for name in derived
+                .flatten()
+                .filter(|name| CLAP.contains(&name.as_str()))
+            {
                 for at in &made.types {
                     self.name(at, derive_of(name), true);
                 }
@@ -164,17 +215,29 @@ impl Joined {
                 }
                 continue;
             }
-            let meant = code.items(number, &written.module, &written.path).into_iter();
+            let meant = code
+                .items(number, &written.module, &written.path)
+                .into_iter();
             // A bare name in a pattern may be a new one, which a function or a macro only shares its name with.
-            for symbol in meant.filter(|symbol| symbol.ends_with('!') == written.called && !symbol.ends_with("().")) {
+            for symbol in meant.filter(|symbol| {
+                symbol.ends_with('!') == written.called && !symbol.ends_with("().")
+            }) {
                 self.name(&written.at, symbol, true);
             }
         }
     }
 
     /// Joins what a body names. What stands in a macro's text has the place of the function that called it.
-    fn join_body(&mut self, code: &Crates<'_>, number: usize, holder: &Holder, body: &Body<'_>) {
-        let within = |at: lists::At<'_>| at.file == holder.at.file && holder.lines.contains(&at.line);
+    fn join_body(
+        &mut self,
+        code: &Crates<'_>,
+        number: usize,
+        holder: &Holder,
+        body: &Body<'_>,
+    ) {
+        let within = |at: lists::At<'_>| {
+            at.file == holder.at.file && holder.lines.contains(&at.line)
+        };
         let place = |at: lists::At<'_>| match within(at) {
             true => Place {
                 file: at.file.to_owned(),
@@ -192,10 +255,9 @@ impl Joined {
                 self.name(&place(*at), symbol, sure);
             }
             if !within(*at)
-                && let Some(expanded) = code
-                    .sources
-                    .iter()
-                    .find_map(|source| innermost(source, *at, |item| item.symbol.ends_with('!')))
+                && let Some(expanded) = code.sources.iter().find_map(|source| {
+                    innermost(source, *at, |item| item.symbol.ends_with('!'))
+                })
             {
                 self.name(&holder.at, expanded.symbol.clone(), true);
             }
@@ -213,7 +275,8 @@ fn derive_of(name: &str) -> String {
 
 /// The name of what the code `name` stands in.
 fn outer(name: &str) -> Option<&str> {
-    let ends = plain(name).filter(|(at, _)| name.get(*at..).is_some_and(|rest| rest.starts_with("::")));
+    let ends = plain(name)
+        .filter(|(at, _)| name.get(*at..).is_some_and(|rest| rest.starts_with("::")));
     name.get(..ends.last()?.0)
 }
 
@@ -236,11 +299,14 @@ impl From<&Defined> for Holder {
 }
 
 /// The smallest item of `source` that `fits` and holds the place `at`.
-fn innermost<'s>(source: &'s Source, at: lists::At<'_>, fits: impl Fn(&Defined) -> bool) -> Option<&'s Defined> {
-    let around = source
-        .defined
-        .iter()
-        .filter(|item| item.at.file == at.file && item.lines.contains(&at.line) && fits(item));
+fn innermost<'s>(
+    source: &'s Source,
+    at: lists::At<'_>,
+    fits: impl Fn(&Defined) -> bool,
+) -> Option<&'s Defined> {
+    let around = source.defined.iter().filter(|item| {
+        item.at.file == at.file && item.lines.contains(&at.line) && fits(item)
+    });
     around.min_by_key(|item| item.lines.end() - item.lines.start())
 }
 
@@ -374,7 +440,8 @@ fn plain(text: &str) -> impl Iterator<Item = (usize, char)> {
 
 /// `<type> as <trait>` in its two parts.
 fn split_as(text: &str) -> Option<(&str, &str)> {
-    let (at, _) = plain(text).find(|(at, _)| text.get(*at..).is_some_and(|rest| rest.starts_with(" as ")))?;
+    let (at, _) = plain(text)
+        .find(|(at, _)| text.get(*at..).is_some_and(|rest| rest.starts_with(" as ")))?;
     Some((text.get(..at)?, text.get(at + " as ".len()..)?))
 }
 
@@ -398,7 +465,10 @@ fn arguments(text: &str) -> Vec<&str> {
 fn segments(path: &str) -> Vec<String> {
     let names: String = plain(path).map(|(_, letter)| letter).collect();
     let names = names.split("::").map(str::trim);
-    names.filter(|name| !name.is_empty()).map(str::to_owned).collect()
+    names
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The path of a type, behind its borrows; empty for one that has none.
@@ -519,14 +589,22 @@ impl Crates<'_> {
         let above = match first.as_str() {
             "crate" => Some(Vec::new()),
             "self" => Some(module.clone()),
-            "super" => Some(module.split_last().map(|(_, above)| above.to_vec()).unwrap_or_default()),
+            "super" => Some(
+                module
+                    .split_last()
+                    .map(|(_, above)| above.to_vec())
+                    .unwrap_or_default(),
+            ),
             _ => None,
         };
         if let Some(above) = above {
             return self.follow((number, above, rest.to_vec()), seen, found);
         }
         let known = found.len();
-        let here = self.sources.get(number).and_then(|source| source.modules.get(&module));
+        let here = self
+            .sources
+            .get(number)
+            .and_then(|source| source.modules.get(&module));
         let names = here.and_then(|here| here.names.get(first));
         for (at, meant) in names.into_iter().flatten().enumerate() {
             match meant {
@@ -580,7 +658,8 @@ impl Crates<'_> {
 
     /// Whether `name` is the crate of another repository.
     fn is_outside(&self, name: &str) -> bool {
-        lists::STANDARD.contains(&name) || self.packages.contains_key(name) && self.library(name).is_none()
+        lists::STANDARD.contains(&name)
+            || self.packages.contains_key(name) && self.library(name).is_none()
     }
 
     /// The library of the repository that code names `name`.
@@ -608,7 +687,9 @@ impl Crates<'_> {
     /// The items of a type's name in a list, each with whether it is sure.
     fn of_type(&self, number: usize, name: &str) -> Vec<(String, bool)> {
         let path = segments(name);
-        let types = |symbols: Vec<String>| symbols.into_iter().filter(|symbol| symbol.ends_with('#'));
+        let types = |symbols: Vec<String>| {
+            symbols.into_iter().filter(|symbol| symbol.ends_with('#'))
+        };
         let found: Vec<String> = types(self.items(number, &[], &path)).collect();
         if !found.is_empty() {
             return found.into_iter().map(|symbol| (symbol, true)).collect();
@@ -620,7 +701,9 @@ impl Crates<'_> {
 
     /// The items that a list's call names, each with whether it is sure.
     fn called(&self, number: usize, name: &str) -> Vec<(String, bool)> {
-        let sure = |symbols: Vec<String>| symbols.into_iter().map(|symbol| (symbol, true)).collect();
+        let sure = |symbols: Vec<String>| {
+            symbols.into_iter().map(|symbol| (symbol, true)).collect()
+        };
         match Written::read(name) {
             None => Vec::new(),
             Some(Written::At(file, line, item)) => {
@@ -630,7 +713,11 @@ impl Crates<'_> {
                         && one.symbol.contains("impl#")
                         && last(&one.symbol) == item
                 };
-                let items = self.sources.get(number).into_iter().flat_map(|source| &source.defined);
+                let items = self
+                    .sources
+                    .get(number)
+                    .into_iter()
+                    .flat_map(|source| &source.defined);
                 let first = items.filter(of_impl).min_by_key(|one| one.at.line);
                 sure(first.map(|one| one.symbol.clone()).into_iter().collect())
             }
@@ -641,11 +728,17 @@ impl Crates<'_> {
                     return sure(found);
                 }
                 // Cargo names no package for the standard library.
-                let standard = path.first().filter(|first| lists::STANDARD.contains(&first.as_str()));
-                if let ([first, .., last], None) = (path.as_slice(), self.here(number, path.first()))
+                let standard = path
+                    .first()
+                    .filter(|first| lists::STANDARD.contains(&first.as_str()));
+                if let ([first, .., last], None) =
+                    (path.as_slice(), self.here(number, path.first()))
                     && let Some(package) = self.packages.get(first).or(standard)
                 {
-                    return vec![(format!("rust-analyzer cargo {package} . {last}()."), true)];
+                    return vec![(
+                        format!("rust-analyzer cargo {package} . {last}()."),
+                        true,
+                    )];
                 }
                 let by_word = self.by_word(number, &path).into_iter();
                 by_word.map(|symbol| (symbol, false)).collect()
@@ -662,15 +755,24 @@ impl Crates<'_> {
             .modules
             .get(&[][..])
             .is_some_and(|root| root.names.contains_key(first));
-        if own { Some(number) } else { self.library(first) }
+        if own {
+            Some(number)
+        } else {
+            self.library(first)
+        }
     }
 
     /// Each item whose last name is that of `path`, in the crate that the path begins in.
     fn by_word(&self, number: usize, path: &[String]) -> Vec<String> {
-        let (Some(name), Some(here)) = (path.last(), self.here(number, path.first())) else {
+        let (Some(name), Some(here)) = (path.last(), self.here(number, path.first()))
+        else {
             return Vec::new();
         };
-        let items = self.sources.get(here).into_iter().flat_map(|source| &source.defined);
+        let items = self
+            .sources
+            .get(here)
+            .into_iter()
+            .flat_map(|source| &source.defined);
         let named = items.filter(|one| last(&one.symbol) == name);
         named.map(|one| one.symbol.clone()).collect()
     }
@@ -687,9 +789,15 @@ impl Crates<'_> {
             over,
             item,
         } = call;
-        let sure = |symbols: Vec<String>| symbols.into_iter().map(|symbol| (symbol, true)).collect();
+        let sure = |symbols: Vec<String>| {
+            symbols.into_iter().map(|symbol| (symbol, true)).collect()
+        };
         let Some(name) = implemented.last() else {
-            return sure(self.items(number, &[], &[&of[..], slice::from_ref(item)].concat()));
+            return sure(self.items(
+                number,
+                &[],
+                &[&of[..], slice::from_ref(item)].concat(),
+            ));
         };
         let fits = |one: &&Impl| {
             one.implemented
@@ -697,32 +805,53 @@ impl Crates<'_> {
                 .is_some_and(|(implemented, _)| implemented == name)
         };
         let types = self.items(number, &[], of);
-        let mut on: Vec<&Impl> = types.iter().flat_map(|of| self.impls_of(of)).filter(fits).collect();
+        let mut on: Vec<&Impl> = types
+            .iter()
+            .flat_map(|of| self.impls_of(of))
+            .filter(fits)
+            .collect();
         if on.is_empty() && !of.is_empty() && types.is_empty() {
             // The type is another repository's.
-            let same = |one: &&Impl| one.of.as_ref().and_then(|written| written.last()) == of.last();
+            let same = |one: &&Impl| {
+                one.of.as_ref().and_then(|written| written.last()) == of.last()
+            };
             on = self.all_impls().filter(fits).filter(same).collect();
         }
         // Of several, those for what the trait is generic over here; by itself that is the type.
         let over: Vec<&str> = match over.as_slice() {
             [] => vec![of.last().map_or("", String::as_str)],
-            over => over.iter().map(|over| self.bare_type(number, over)).collect(),
+            over => over
+                .iter()
+                .map(|over| self.bare_type(number, over))
+                .collect(),
         };
         on.retain(|one| {
-            let own = one.of.as_ref().and_then(|of| of.last()).map_or("", String::as_str);
-            let written: Vec<&str> = match one.implemented.as_ref().map(|(_, over)| over.as_slice()) {
-                None | Some([]) => vec![own],
-                Some(over) => over.iter().map(String::as_str).collect(),
-            };
+            let own = one
+                .of
+                .as_ref()
+                .and_then(|of| of.last())
+                .map_or("", String::as_str);
+            let written: Vec<&str> =
+                match one.implemented.as_ref().map(|(_, over)| over.as_slice()) {
+                    None | Some([]) => vec![own],
+                    Some(over) => over.iter().map(String::as_str).collect(),
+                };
             let mut pairs = written.iter().zip(&over);
             pairs.all(|(one, other)| one == other || one.is_empty() || other.is_empty())
         });
-        let own: Vec<String> = on.iter().filter_map(|one| one.items.get(item).cloned()).collect();
+        let own: Vec<String> = on
+            .iter()
+            .filter_map(|one| one.items.get(item).cloned())
+            .collect();
         if !own.is_empty() {
             let known = own.len() == 1 || !over.contains(&"");
             return own.into_iter().map(|symbol| (symbol, known)).collect();
         }
-        let of_trait = self.items(number, &[], &[&implemented[..], slice::from_ref(item)].concat());
+        let of_trait = self.items(
+            number,
+            &[],
+            &[&implemented[..], slice::from_ref(item)].concat(),
+        );
         // A trait of ours that one type alone has means that one, by whatever name the type goes.
         if let (false, [one]) = (
             of_trait.is_empty(),
@@ -737,7 +866,12 @@ impl Crates<'_> {
     /// The bare name of a type that a trait is generic over; empty for a parameter of the code around the call.
     fn bare_type<'p>(&self, number: usize, path: &'p [String]) -> &'p str {
         match path {
-            [one] if one.starts_with(char::is_uppercase) && self.items(number, &[], path).is_empty() => "",
+            [one]
+                if one.starts_with(char::is_uppercase)
+                    && self.items(number, &[], path).is_empty() =>
+            {
+                ""
+            }
             path => path.last().map_or("", String::as_str),
         }
     }
@@ -745,7 +879,9 @@ impl Crates<'_> {
     /// The macro of any crate here in whose text `body` stands.
     fn of_macro(&self, body: &Body<'_>) -> Option<Holder> {
         let mut sources = self.sources.iter();
-        let own = sources.find_map(|source| innermost(source, body.at, |item| item.symbol.ends_with('!')))?;
+        let own = sources.find_map(|source| {
+            innermost(source, body.at, |item| item.symbol.ends_with('!'))
+        })?;
         Some(own.into())
     }
 
@@ -753,7 +889,9 @@ impl Crates<'_> {
     /// beside it, and what it holds is not the function's.
     fn around<'n>(&self, number: usize, name: &'n str) -> Option<&'n str> {
         let around = outer(name)?;
-        let unnamed = name.get(around.len()..).is_some_and(|rest| rest.starts_with("::{"));
+        let unnamed = name
+            .get(around.len()..)
+            .is_some_and(|rest| rest.starts_with("::{"));
         let source = self.sources.get(number)?;
         // A method's path holds its type's place too, a module's only names.
         let path = segments(around);
@@ -770,7 +908,11 @@ impl Crates<'_> {
         let path: Vec<String> = match body.name.starts_with('<') {
             true => Vec::new(),
             // A closure belongs to what it stands in.
-            false => segments(body.name.split_once("::{").map_or(body.name, |(before, _)| before)),
+            false => segments(
+                body.name
+                    .split_once("::{")
+                    .map_or(body.name, |(before, _)| before),
+            ),
         };
         let Some((name, module)) = path.split_last() else {
             // What a type derives.
@@ -791,7 +933,8 @@ impl Crates<'_> {
             .iter()
             .find(|made| made.module == module && made.words.contains(name));
         if let Some(made) = made {
-            let modules: String = module.iter().map(|module| format!("{module}/")).collect();
+            let modules: String =
+                module.iter().map(|module| format!("{module}/")).collect();
             let target = self.targets.get(number)?;
             let ends = if body.is_function { "()." } else { "." };
             let symbol = format!(
@@ -807,7 +950,10 @@ impl Crates<'_> {
             let holder = Holder::from(&item);
             source.defined.push(item);
             let names = &mut source.modules.entry(module.to_vec()).or_default().names;
-            names.entry(name.clone()).or_default().push(Meant::Item(symbol));
+            names
+                .entry(name.clone())
+                .or_default()
+                .push(Meant::Item(symbol));
             self.known.take();
             return Some(holder);
         }
@@ -818,5 +964,8 @@ impl Crates<'_> {
 /// The last name in a symbol.
 fn last(symbol: &str) -> &str {
     let symbol = symbol.trim_end_matches(['(', ')', '.', '#', '!']);
-    symbol.rsplit(['/', '#', ']', ' ', '`']).next().unwrap_or(symbol)
+    symbol
+        .rsplit(['/', '#', ']', ' ', '`'])
+        .next()
+        .unwrap_or(symbol)
 }

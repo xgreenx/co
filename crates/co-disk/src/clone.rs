@@ -1,16 +1,41 @@
 //! The clones that build folders and packages stand in: whose they are, and what git keeps of them.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::{self, Read as _};
-use std::path::{Component, Path, PathBuf};
-use std::rc::Rc;
-use std::str;
-use std::time::Duration;
+use std::{
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io::{
+        self,
+        Read as _,
+    },
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    rc::Rc,
+    str,
+    time::Duration,
+};
 
-use co_core::{CommandRunner, GitDir, IfThere as _, Repo, RunError, Sha};
-use co_run::{LentError, LentRepo};
+use co_core::{
+    CommandRunner,
+    GitDir,
+    IfThere as _,
+    Repo,
+    RunError,
+    Sha,
+};
+use co_run::{
+    LentError,
+    LentRepo,
+};
 use co_sys::PlainFile as _;
 
 use crate::look::PACKAGES;
@@ -19,7 +44,12 @@ use crate::look::PACKAGES;
 const DEADLINE: Duration = Duration::from_secs(60);
 
 /// The files by which a package manager installs the same packages again.
-const LOCKFILES: [&str; 4] = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock"];
+const LOCKFILES: [&str; 4] = [
+    "pnpm-lock.yaml",
+    "package-lock.json",
+    "yarn.lock",
+    "bun.lock",
+];
 
 /// Why a clone did not answer.
 #[derive(Debug, thiserror::Error)]
@@ -83,7 +113,9 @@ impl<'a> Clones<'a> {
             }
         };
         let kept = Rc::new(Kept::of(empty, top)?);
-        self.kept.borrow_mut().insert(top.to_owned(), Rc::clone(&kept));
+        self.kept
+            .borrow_mut()
+            .insert(top.to_owned(), Rc::clone(&kept));
         Ok(kept)
     }
 }
@@ -103,7 +135,10 @@ impl<'a> Kept<'a> {
         asked.extend(globs.iter().map(String::as_str));
         // `<mode> <blob> <stage>`, a tab and the path.
         for (words, path) in Kept::entries(&kept.printed(&asked, "")?) {
-            if path.components().all(|part| matches!(part, Component::Normal(_))) {
+            if path
+                .components()
+                .all(|part| matches!(part, Component::Normal(_)))
+            {
                 let blob = match &words[..] {
                     [_, blob, stage] if stage == "0" => Some(blob.clone()),
                     _ => None,
@@ -121,7 +156,9 @@ impl<'a> Kept<'a> {
             .split_terminator('\0')
             .filter_map(|entry| entry.split_once('\t'));
         entries
-            .map(|(words, path)| (words.split(' ').map(str::to_owned).collect(), path.into()))
+            .map(|(words, path)| {
+                (words.split(' ').map(str::to_owned).collect(), path.into())
+            })
             .collect()
     }
 
@@ -129,12 +166,17 @@ impl<'a> Kept<'a> {
     pub(crate) fn tracks(&self, folder: &Path) -> Result<bool, CloneError> {
         let within = folder.strip_prefix(&self.top).unwrap_or(folder);
         let folder = format!(":(literal){}", within.display());
-        Ok(!self.printed(&["ls-files", "-z", "--", &folder], "")?.is_empty())
+        Ok(!self
+            .printed(&["ls-files", "-z", "--", &folder], "")?
+            .is_empty())
     }
 
     /// The folders in which git tracks a lockfile, from its top on.
     pub(crate) fn installs(&self) -> BTreeSet<&Path> {
-        self.staged.keys().filter_map(|lockfile| lockfile.parent()).collect()
+        self.staged
+            .keys()
+            .filter_map(|lockfile| lockfile.parent())
+            .collect()
     }
 
     /// Whether git tracks a lockfile in `folder`, and each one stands there as committed.
@@ -166,10 +208,11 @@ impl<'a> Kept<'a> {
         let mut asked = vec!["ls-tree", "-z", "--full-tree", head.as_str(), "--"];
         asked.extend(paths.iter().map(String::as_str));
         // `<mode> blob <blob>`, a tab and the path.
-        let committed: BTreeMap<PathBuf, String> = Kept::entries(&self.printed(&asked, "")?)
-            .into_iter()
-            .filter_map(|(mut words, path)| Some((path, words.pop()?)))
-            .collect();
+        let committed: BTreeMap<PathBuf, String> =
+            Kept::entries(&self.printed(&asked, "")?)
+                .into_iter()
+                .filter_map(|(mut words, path)| Some((path, words.pop()?)))
+                .collect();
         let held = self.blobs(committed.values().cloned().collect())?;
         let mut again = BTreeSet::new();
         for folder in folders {
@@ -180,11 +223,15 @@ impl<'a> Kept<'a> {
                     (Some(Some(staged)), Some(committed)) if staged == committed => self
                         .bytes(&path)
                         .is_some_and(|bytes| held.get(committed) == Some(&bytes)),
-                    (None, None) => fs::symlink_metadata(self.top.join(&path)).if_there()?.is_none(),
+                    (None, None) => fs::symlink_metadata(self.top.join(&path))
+                        .if_there()?
+                        .is_none(),
                     _ => false,
                 })
             });
-            if stands.try_fold(true, |all, stands: io::Result<bool>| Ok::<_, io::Error>(all && stands?))? {
+            if stands.try_fold(true, |all, stands: io::Result<bool>| {
+                Ok::<_, io::Error>(all && stands?)
+            })? {
                 again.insert(folder.to_owned());
             }
         }
@@ -200,18 +247,26 @@ impl<'a> Kept<'a> {
     }
 
     /// The bytes of each of `blobs`, by its id.
-    fn blobs(&self, blobs: BTreeSet<String>) -> Result<BTreeMap<String, Vec<u8>>, CloneError> {
+    fn blobs(
+        &self,
+        blobs: BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Vec<u8>>, CloneError> {
         let input: String = blobs.iter().map(|blob| format!("{blob}\n")).collect();
         let printed = self.printed(&["cat-file", "--batch"], &input)?;
         let mut held = BTreeMap::new();
         let mut rest = &printed[..];
         // `<blob> blob <size>`, a line's end, the bytes and one more line's end; `<blob> missing` for one it lacks.
         while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
-            let (told, after) = (str::from_utf8(&rest[..end]).unwrap_or_default(), &rest[end + 1..]);
+            let (told, after) = (
+                str::from_utf8(&rest[..end]).unwrap_or_default(),
+                &rest[end + 1..],
+            );
             let mut words = told.split(' ');
             let blob = words.next().unwrap_or_default().to_owned();
             let size = words.nth(1).and_then(|size| size.parse::<usize>().ok());
-            rest = match size.and_then(|size| Some((after.get(..size)?, after.get(size + 1..)?))) {
+            rest = match size
+                .and_then(|size| Some((after.get(..size)?, after.get(size + 1..)?)))
+            {
                 Some((bytes, next)) => {
                     held.insert(blob, bytes.to_vec());
                     next

@@ -1,23 +1,48 @@
 //! The main checkout moved to main: forward alone, and only to settings that the program which runs here reads as well as
 //! those it has.
 
-use std::fs;
-use std::io;
-use std::os::unix::process::CommandExt as _;
-use std::path::PathBuf;
-use std::process::{Command as Process, Stdio};
-use std::sync::Arc;
+use std::{
+    fs,
+    io,
+    os::unix::process::CommandExt as _,
+    path::PathBuf,
+    process::{
+        Command as Process,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_core::{Build, Env, Home, ORIGIN_MAIN, Refusal, Sha};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    ORIGIN_MAIN,
+    Refusal,
+    Sha,
+};
 use co_github::FetchesMain as _;
-use co_watch::followmain::{Comes, Followed, Follows};
+use co_watch::followmain::{
+    Comes,
+    Followed,
+    Follows,
+};
 
-use super::expected::{Expected, FILE};
-use super::head::HeadCheck;
-use super::staff::RollCall;
-use crate::cmd::update::turn::Turn;
-use crate::cmd::update::version::UNDER_WAY;
-use crate::provenance::Provenance;
+use super::{
+    expected::{
+        Expected,
+        FILE,
+    },
+    head::HeadCheck,
+    staff::RollCall,
+};
+use crate::{
+    cmd::update::{
+        turn::Turn,
+        version::UNDER_WAY,
+    },
+    provenance::Provenance,
+};
 
 /// How a line of a commit's message begins that keeps the checkout from it.
 const NOT_YET: &str = "Not yet:";
@@ -51,9 +76,13 @@ impl<C: Comes> Follows for MainCheckout<C> {
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
         let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
-        self.folder
-            .fetches_main(|| git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop))?;
-        let (here, main) = (git(&["rev-parse", "HEAD"])?, git(&["rev-parse", ORIGIN_MAIN])?);
+        self.folder.fetches_main(|| {
+            git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop)
+        })?;
+        let (here, main) = (
+            git(&["rev-parse", "HEAD"])?,
+            git(&["rev-parse", ORIGIN_MAIN])?,
+        );
         if here == main {
             return Ok(Followed::AtMain);
         }
@@ -71,7 +100,8 @@ impl<C: Comes> Follows for MainCheckout<C> {
             return held(format!("Files were changed there by hand:\n{by_hand}"));
         }
         let new = format!("{here}..{main}");
-        let not_yet = git(&["log", "--format=%h %s", &format!("--grep=^{NOT_YET}"), &new])?;
+        let not_yet =
+            git(&["log", "--format=%h %s", &format!("--grep=^{NOT_YET}"), &new])?;
         if !not_yet.is_empty() {
             return held(format!(
                 "A merge says `{NOT_YET}`, so somebody pulls it by hand:\n{not_yet}"
@@ -90,8 +120,12 @@ impl<C: Comes> Follows for MainCheckout<C> {
         // Held until the move is over, so that no version begins in between.
         let at = |e: io::Error| Refusal::new(format!("{}: {e}", self.versions.display()));
         let Some(turn) = Turn::of_a_move(&self.versions).map_err(at)? else {
-            let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
-            return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
+            let which =
+                fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
+            return Ok(Followed::Waits(format!(
+                "`co version {}` is under way.",
+                which.trim()
+            )));
         };
         // Its text names no commit of main: each merge would make it another cause, which never stands at two looks.
         if let Some(faults) = check.new_between(&here, &main).map_err(Refusal::new)? {
@@ -131,6 +165,9 @@ impl<C> MainCheckout<C> {
             return Ok(Followed::AtMain);
         }
         let why = String::from_utf8_lossy(&moved.stderr);
-        Ok(Followed::Held(format!("git does not move it: {}", why.trim())))
+        Ok(Followed::Held(format!(
+            "git does not move it: {}",
+            why.trim()
+        )))
     }
 }

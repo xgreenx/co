@@ -1,7 +1,15 @@
 //! A call of git by its words: its own options, its command, and the words after it.
 
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// git's own options that take the next word as their value.
 const VALUED: [&str; 8] = [
@@ -59,7 +67,8 @@ const CONFIG_JOINED: [&str; 4] = ["--file=", "--blob=", "--type=", "--default="]
 const CONFIG_VALUED: [&str; 5] = ["-f", "--file", "--blob", "--type", "--default"];
 
 /// What of `git remote` changes a remote.
-const REMOTE_WRITES: [&str; 6] = ["add", "rename", "remove", "rm", "set-branches", "set-url"];
+const REMOTE_WRITES: [&str; 6] =
+    ["add", "rename", "remove", "rm", "set-branches", "set-url"];
 
 /// The commands that no alias takes the place of, but `push` and [`PUSHERS`]: git runs its own command first.
 const OWN: [&str; 47] = [
@@ -184,8 +193,14 @@ impl GitCall {
         while let Some(option) = options.next() {
             let valued = VALUED.iter().any(|valued| option == *valued);
             let value = valued.then(|| options.next()).flatten();
-            let joined = |place: &&str| option.as_encoded_bytes().starts_with(format!("{place}=").as_bytes());
-            if option == "--bare" || PLACES.iter().any(|place| option == *place || joined(place)) {
+            let joined = |place: &&str| {
+                option
+                    .as_encoded_bytes()
+                    .starts_with(format!("{place}=").as_bytes())
+            };
+            if option == "--bare"
+                || PLACES.iter().any(|place| option == *place || joined(place))
+            {
                 own.push(option.clone());
                 own.extend(value.cloned());
             }
@@ -249,7 +264,10 @@ impl GitCall {
     }
 
     fn writes_remote(&self) -> bool {
-        let first = self.rest.iter().find(|word| !word.as_encoded_bytes().starts_with(b"-"));
+        let first = self
+            .rest
+            .iter()
+            .find(|word| !word.as_encoded_bytes().starts_with(b"-"));
         first.is_some_and(|first| REMOTE_WRITES.iter().any(|write| first == *write))
     }
 
@@ -269,7 +287,9 @@ impl GitCall {
             } else if among(&CONFIG_VALUED) {
                 words.next();
             } else if bytes.starts_with(b"-") {
-                let joined = CONFIG_JOINED.iter().any(|option| bytes.starts_with(option.as_bytes()));
+                let joined = CONFIG_JOINED
+                    .iter()
+                    .any(|option| bytes.starts_with(option.as_bytes()));
                 if !joined && !among(&CONFIG_WAYS) {
                     return true;
                 }

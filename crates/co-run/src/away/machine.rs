@@ -1,25 +1,70 @@
 //! The call that hands a job to another machine and reads what comes back: text alone, a log and an exit code.
 
-use std::collections::VecDeque;
-use std::fs;
-use std::io::{self, BufRead as _, BufReader, Read, Write};
-use std::net::{IpAddr, Shutdown};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Read,
+        Write,
+    },
+    net::{
+        IpAddr,
+        Shutdown,
+    },
+    os::unix::net::UnixStream,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        ChildStdin,
+        Command,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::{RESTART, Restart};
-use co_core::{AsSeen as _, Repo, Sha, Whole as _, pattern};
+use co_core::{
+    AsSeen as _,
+    Repo,
+    Sha,
+    Whole as _,
+    daemon::{
+        RESTART,
+        Restart,
+    },
+    pattern,
+};
 use regex::Regex;
 use serde::Serialize;
 
-use super::door::{JOB, Pieces, REFUSED, Relayed, Side, relay};
-use super::{Job, Stays};
+use super::{
+    Job,
+    Stays,
+    door::{
+        JOB,
+        Pieces,
+        REFUSED,
+        Relayed,
+        Side,
+        relay,
+    },
+};
 
 /// What the machine says while every place is taken: how many calls came earlier.
 static WAITS: LazyLock<Regex> = pattern!(r"^waits ([0-9]{1,4})$");
@@ -31,7 +76,8 @@ static BASE: LazyLock<Regex> = pattern!(r"^base (?:([0-9a-f]{40})|none)$");
 static ENDED: LazyLock<Regex> = pattern!(r"^ended ([0-9a-f]{32}) ([0-9]{1,3}) [0-9]+$");
 
 /// What the machine says, before anything of the job runs, of a difference that its files do not take.
-const UNAPPLIED: &str = "the difference does not apply to the main of the build server's image";
+const UNAPPLIED: &str =
+    "the difference does not apply to the main of the build server's image";
 
 /// How each test runner tells what it ran: every number of a match counts.
 static RESULTS: [LazyLock<Regex>; 6] = [
@@ -129,7 +175,9 @@ impl Machine {
             "ControlMaster=no",
             "ControlPath=none",
         ];
-        let mut call: Vec<String> = ["/usr/bin/ssh", "-F", "none", "-T", "-i"].map(str::to_owned).into();
+        let mut call: Vec<String> = ["/usr/bin/ssh", "-F", "none", "-T", "-i"]
+            .map(str::to_owned)
+            .into();
         call.push(format!("{folder}/job-key"));
         call.extend(
             options
@@ -218,10 +266,13 @@ impl Machine {
                 false => "tar",
             },
         };
-        let mut sent =
-            serde_json::to_vec(&asked).map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
+        let mut sent = serde_json::to_vec(&asked)
+            .map_err(|error| Stays::Here(format!("the job is not written: {error}")))?;
         sent.push(b'\n');
-        let (mut call, mut to, lines) = self.call.start().map_err(|error| self.call.unstarted(&error))?;
+        let (mut call, mut to, lines) = self
+            .call
+            .start()
+            .map_err(|error| self.call.unstarted(&error))?;
         let mut heard = Heard {
             job,
             said: Said {
@@ -239,7 +290,9 @@ impl Machine {
                     .ok()
                     .and_then(|()| heard.place(waits))
                     .ok_or_else(|| call.closed())?;
-                let base = BASE.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
+                let base = BASE
+                    .captures(&first)
+                    .ok_or_else(|| Machine::untaken(&first))?;
                 let base = base.get(1).and_then(|base| base.as_str().parse().ok());
                 files(base.as_ref())?
             }
@@ -266,7 +319,10 @@ impl Machine {
     /// Why `line` in the place of a job's start sends the run elsewhere: a job that is refused is refused again.
     fn untaken(line: &str) -> Stays {
         match line.strip_prefix("refused: ") {
-            Some(why) => Stays::Here(format!("the other machine refuses the job: {}", why.shown())),
+            Some(why) => Stays::Here(format!(
+                "the other machine refuses the job: {}",
+                why.shown()
+            )),
             None => Machine::closed(),
         }
     }
@@ -289,7 +345,9 @@ impl Reach {
                 Some(restart) => restart.wait(),
                 // Watched from the first miss, then tried again at once: a start between the two is not missed.
                 None => {
-                    restart = socket.parent().and_then(|folder| Restart::of(folder, RESTART).ok());
+                    restart = socket
+                        .parent()
+                        .and_then(|folder| Restart::of(folder, RESTART).ok());
                     restart.is_some()
                 }
             };
@@ -318,7 +376,9 @@ impl Reach {
                     .stdout(Stdio::piped())
                     .stderr(Stdio::null());
                 let mut child = command.spawn()?;
-                let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+                let (Some(input), Some(output)) =
+                    (child.stdin.take(), child.stdout.take())
+                else {
                     return Err(io::Error::other("the call has no input or output"));
                 };
                 let lines = Call::lines(output);
@@ -412,7 +472,9 @@ impl Call {
                 .read_until(b'\n', &mut line)
                 .is_ok_and(|read| read > 0)
             {
-                let text = String::from_utf8_lossy(line.strip_suffix(b"\n").unwrap_or(&line)).into_owned();
+                let text =
+                    String::from_utf8_lossy(line.strip_suffix(b"\n").unwrap_or(&line))
+                        .into_owned();
                 line.clear();
                 if told.send(text).is_err() {
                     return;
@@ -501,10 +563,14 @@ impl<W: Write> Heard<'_, W> {
     /// The exit code of the job. None where its files went as a difference that the machine did not take.
     fn end(mut self, call: &mut Call, waits: &Path) -> Result<Option<i32>, Stays> {
         let first = self.place(waits).ok_or_else(|| call.closed())?;
-        let started = STARTED.captures(&first).ok_or_else(|| Machine::untaken(&first))?;
+        let started = STARTED
+            .captures(&first)
+            .ok_or_else(|| Machine::untaken(&first))?;
         let word = &started[1];
-        self.log
-            .say(&format!("away: on the other machine, commit {}", self.job.commit));
+        self.log.say(&format!(
+            "away: on the other machine, commit {}",
+            self.job.commit
+        ));
         let mut ran = Ran::default();
         // The machine's own end is its last line, which is no part of the log.
         let mut held: Option<String> = None;
@@ -539,10 +605,14 @@ impl<W: Write> Heard<'_, W> {
         if tests == 0 {
             // A test may print the same words, once what it needs is there.
             if code != 0 && ran.lacks {
-                return Err(Stays::here("the other machine lacks a dependency of this commit"));
+                return Err(Stays::here(
+                    "the other machine lacks a dependency of this commit",
+                ));
             }
             if code != 0 && self.job.runs("playwright") {
-                return Err(Stays::here("the browser tests did not start on the other machine"));
+                return Err(Stays::here(
+                    "the browser tests did not start on the other machine",
+                ));
             }
             if ran.tests.is_some() {
                 return Err(Stays::here("no test ran on the other machine's Linux"));
@@ -572,7 +642,9 @@ impl Ran {
     fn read(&mut self, line: &str, job: &Job) {
         for found in RESULTS.iter().flat_map(|result| result.captures_iter(line)) {
             let numbers = found.iter().skip(1).flatten();
-            let ran: u64 = numbers.filter_map(|number| number.as_str().parse::<u64>().ok()).sum();
+            let ran: u64 = numbers
+                .filter_map(|number| number.as_str().parse::<u64>().ok())
+                .sum();
             self.tests = Some(self.tests.unwrap_or(0).saturating_add(ran));
         }
         let missing = match job.runs("cargo") {

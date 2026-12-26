@@ -2,66 +2,184 @@
 //!
 //! [`line`] gives what each may ask for.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    fs,
+    sync::Arc,
+};
 
 use co_core::{
-    At, Body, Build, Config, Decision, Doer, Left, PrRow, PrSettled, PrState, Presence, PullRequestRef, QuestionId,
-    Refusal, Sha, StaffLimits, StaffRow, Subject, TakeSaid, Taken, TaskId, Verdict,
+    At,
+    Body,
+    Build,
+    Config,
+    Decision,
+    Doer,
+    Left,
+    PrRow,
+    PrSettled,
+    PrState,
+    Presence,
+    PullRequestRef,
+    QuestionId,
+    Refusal,
+    Sha,
+    StaffLimits,
+    StaffRow,
+    Subject,
+    TakeSaid,
+    Taken,
+    TaskId,
+    Verdict,
 };
-use co_fixtures::AnySystem;
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::cost::{Cost, FEW, HoldsCosts as _, MANY, line};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
-use co_fixtures::pr;
-use co_fixtures::settings::{configured, settings};
-use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
+use co_fixtures::{
+    AnySystem,
+    clock::StoppedAt,
+    cost::{
+        Cost,
+        FEW,
+        HoldsCosts as _,
+        MANY,
+        line,
+    },
+    github::{
+        ALL_METHODS,
+        FakeGitHub,
+        app,
+        ci_at,
+    },
+    pr,
+    settings::{
+        configured,
+        settings,
+    },
+    tasks::{
+        HEAD,
+        REPO,
+        URL,
+        commit_id,
+        linked,
+        pull,
+        session,
+        step,
+        verdict_of,
+    },
+};
 use co_github::{
-    Act, ActError, Acting, Activity, Before, GitHub as _, Head, HeldBack, Known, MergeState, MergeStatus, OpenPull,
-    RollupState, Seen,
+    Act,
+    ActError,
+    Acting,
+    Activity,
+    Before,
+    GitHub as _,
+    Head,
+    HeldBack,
+    Known,
+    MergeState,
+    MergeStatus,
+    OpenPull,
+    RollupState,
+    Seen,
 };
-use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{MergeLine, Record};
-use co_messages::msg::begun::Begun;
-use co_messages::msg::merge::Whose;
-use co_messages::question::Asking;
-use co_messages::send::Sending;
+use co_messages::{
+    doubles::{
+        NoSecret,
+        OpenPrs,
+        Unasked,
+    },
+    members::KeptStaff,
+    messages::record::{
+        MergeLine,
+        Record,
+    },
+    msg::{
+        begun::Begun,
+        merge::Whose,
+    },
+    question::Asking,
+    send::Sending,
+};
 use co_run::Runs;
-use co_store::task::{KeptFiles, NoCarry, Step, Tasks as _};
-use co_watch::approved::Approved;
-use co_watch::authorless::Authorless;
-use co_watch::calls::{CallBoard, CallNews, Calls, Looked as CallsLooked};
-use co_watch::crowded::Crowded;
-use co_watch::duty::{Duty, Passed};
-use co_watch::event::GitHubEvent;
-use co_watch::gripes::TopGripes;
-use co_watch::hook::Kind;
-use co_watch::lastmerge::LastMerge;
-use co_watch::leadlast::{LeadLast, Looked};
-use co_watch::leadless::Leadless;
-use co_watch::leftapprovals::LeftApprovalsDuty;
-use co_watch::leftrows::LeftRows;
-use co_watch::offers::{Judges, OfferNews, Offers};
-use co_watch::openers::Openers;
-use co_watch::overtime::Overtime;
-use co_watch::published::Releases;
-use co_watch::recalls::Pushes;
-use co_watch::reminders::DueReminders;
-use co_watch::resolved::{Offer, Offering, Resolved, Vacancy};
-use co_watch::rowfree::{Limits, Rowfree, TakesBack};
-use co_watch::runends::RunEnds;
-use co_watch::runsover::RunsOver;
-use co_watch::standings::{MovedRepos, Outside, Told};
-use co_watch::stillneeded::{Owner, StillNeeded};
-use co_watch::storelink::StoreLink;
-use co_watch::unbegun::{Attendance, Clocks, Unbegun};
-use co_watch::unjudged::Unjudged;
-use co_watch::weekly::WeeklyRuns;
+use co_store::task::{
+    KeptFiles,
+    NoCarry,
+    Step,
+    Tasks as _,
+};
+use co_watch::{
+    approved::Approved,
+    authorless::Authorless,
+    calls::{
+        CallBoard,
+        CallNews,
+        Calls,
+        Looked as CallsLooked,
+    },
+    crowded::Crowded,
+    duty::{
+        Duty,
+        Passed,
+    },
+    event::GitHubEvent,
+    gripes::TopGripes,
+    hook::Kind,
+    lastmerge::LastMerge,
+    leadlast::{
+        LeadLast,
+        Looked,
+    },
+    leadless::Leadless,
+    leftapprovals::LeftApprovalsDuty,
+    leftrows::LeftRows,
+    offers::{
+        Judges,
+        OfferNews,
+        Offers,
+    },
+    openers::Openers,
+    overtime::Overtime,
+    published::Releases,
+    recalls::Pushes,
+    reminders::DueReminders,
+    resolved::{
+        Offer,
+        Offering,
+        Resolved,
+        Vacancy,
+    },
+    rowfree::{
+        Limits,
+        Rowfree,
+        TakesBack,
+    },
+    runends::RunEnds,
+    runsover::RunsOver,
+    standings::{
+        MovedRepos,
+        Outside,
+        Told,
+    },
+    stillneeded::{
+        Owner,
+        StillNeeded,
+    },
+    storelink::StoreLink,
+    unbegun::{
+        Attendance,
+        Clocks,
+        Unbegun,
+    },
+    unjudged::Unjudged,
+    weekly::WeeklyRuns,
+};
 
-use crate::crowded::{self, Judge};
-use crate::duties::Desk;
+use crate::{
+    crowded::{
+        self,
+        Judge,
+    },
+    duties::Desk,
+};
 
 const NOW: &str = "2026-12-17T10:05:00Z";
 const MEMBER: &str = "local_peer";
@@ -236,9 +354,20 @@ impl Company {
                 row: "Menu".to_owned(),
                 beside: Vec::new(),
             };
-            let mut bodies: Vec<Body> = vec![step(Step::Execution, ""), taken.into(), linked(&url), row.into()];
+            let mut bodies: Vec<Body> = vec![
+                step(Step::Execution, ""),
+                taken.into(),
+                linked(&url),
+                row.into(),
+            ];
             if state != PrState::Open {
-                bodies.push(PrSettled { url: pull(&url), state }.into());
+                bodies.push(
+                    PrSettled {
+                        url: pull(&url),
+                        state,
+                    }
+                    .into(),
+                );
             }
             for body in bodies {
                 desk.tasks.append(&task, &member, body, None).unwrap();
@@ -256,7 +385,10 @@ impl Company {
 
     /// Each request has the approves it requires, at its head.
     fn approves(&self) {
-        self.approved_by(&[("local_second", "developer"), ("local_team-lead", "team-lead")]);
+        self.approved_by(&[
+            ("local_second", "developer"),
+            ("local_team-lead", "team-lead"),
+        ]);
     }
 
     /// Each request has its author's approve and its reviewer's at its head, and waits for its lead.
@@ -276,7 +408,11 @@ impl Company {
                     let verdict = Verdict {
                         subject: Subject::PullRequest(pr.clone()),
                         sha: Some(open.sha.clone()),
-                        required: vec![vec!["developer".to_owned()], vec!["team-lead".to_owned()]].into(),
+                        required: vec![
+                            vec!["developer".to_owned()],
+                            vec!["team-lead".to_owned()],
+                        ]
+                        .into(),
                         ..verdict_of(role, Decision::Approve)
                     };
                     self.desk
@@ -333,7 +469,8 @@ impl Company {
     fn lead_last(&self) -> LeadLast<FakeGitHub> {
         let mut config = Config::load(&Build::compiled()).unwrap();
         // The reviewers' calls ask the leads.
-        config.routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().unwrap());
+        config.routing.reviewers_called =
+            Some("2026-12-01T00:00:00+00:00".parse().unwrap());
         LeadLast {
             staff: self.staff(),
             sends: self.desk.duties.sends.clone(),
@@ -470,7 +607,8 @@ impl Company {
 
     fn calls(&self) -> Calls<FakeGitHub, AtRest> {
         let mut config = Config::load(&Build::compiled()).unwrap();
-        config.routing.reviewers_called = Some("2026-12-01T00:00:00+00:00".parse().unwrap());
+        config.routing.reviewers_called =
+            Some("2026-12-01T00:00:00+00:00".parse().unwrap());
         Calls {
             staff: self.staff(),
             store: Arc::clone(self.desk.store.reading()),
@@ -481,7 +619,13 @@ impl Company {
             attendance: self.at_rest(),
             news: CallNews::of(Arc::clone(&self.desk.room)),
             board: CallBoard::default(),
-            pushes: Pushes(self.desk.tasks.root().with_file_name("told").join(Pushes::FILE)),
+            pushes: Pushes(
+                self.desk
+                    .tasks
+                    .root()
+                    .with_file_name("told")
+                    .join(Pushes::FILE),
+            ),
             looked: CallsLooked::default(),
         }
     }
@@ -549,7 +693,13 @@ impl Company {
             settings: settings(StaffLimits::default()),
         };
         let news = OfferNews::of(Arc::clone(&self.desk.room));
-        Offers::of(self.staff(), sending, Arc::clone(&self.github), OfTheCompany, news)
+        Offers::of(
+            self.staff(),
+            sending,
+            Arc::clone(&self.github),
+            OfTheCompany,
+            news,
+        )
     }
 
     fn left_approvals(&self) -> LeftApprovalsDuty<NothingLeft> {
@@ -571,13 +721,20 @@ impl Company {
         )
         .unwrap();
         let store = self.desk.store.reading();
-        WeeklyRuns::of(&Build::at(build), self.staff(), Arc::clone(store), self.runs()).unwrap()
+        WeeklyRuns::of(
+            &Build::at(build),
+            self.staff(),
+            Arc::clone(store),
+            self.runs(),
+        )
+        .unwrap()
     }
 
     /// What each of two turns of `duty` in a row asks for.
     fn turns<D: Duty>(&self, mut duty: D) -> [Cost; 2] {
         [(), ()].map(|()| {
-            let (passed, cost) = Cost::of(&self.github, || self.desk.duties.turn(&mut duty));
+            let (passed, cost) =
+                Cost::of(&self.github, || self.desk.duties.turn(&mut duty));
             assert!(matches!(passed, Passed::Told(_)), "{}: {passed:?}", D::NAME);
             cost
         })

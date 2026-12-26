@@ -1,27 +1,67 @@
 //! The owner's stop on a push, as `co git` asks it: a push of a request or of a member's one row that the owner's
 //! stop holds is refused; one it lets go on, one it cannot place, and every other git command go.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::PathBuf,
+    process::{
+        Command,
+        Output,
+    },
+};
 
-use co_command::ghapp::handed::{Handed, Secret, Wanted};
-use co_core::daemon::{Request, Route as _};
-use co_core::{At, PrMends, PrRow};
-use co_fixtures::Program as _;
-use co_fixtures::github::Repo;
-use co_fixtures::tasks::{TaskFolder, linked, pull, session};
-use co_github::{Cause, GitHubReadRoute, Told};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::{StoreError, Write};
-use co_store::task::TaskFile;
+use co_command::ghapp::handed::{
+    Handed,
+    Secret,
+    Wanted,
+};
+use co_core::{
+    At,
+    PrMends,
+    PrRow,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    Program as _,
+    github::Repo,
+    tasks::{
+        TaskFolder,
+        linked,
+        pull,
+        session,
+    },
+};
+use co_github::{
+    Cause,
+    GitHubReadRoute,
+    Told,
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::{
+        StoreError,
+        Write,
+    },
+    task::TaskFile,
+};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
-use crate::ran::short_home;
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    ran::short_home,
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// The request of the branch `lights`.
 const REQUEST: &str = "https://github.com/ada/engine/pull/7";
@@ -94,7 +134,12 @@ impl Case {
         }
         let clone = case.path("clone");
         clone.init("lights");
-        clone.run(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+        clone.run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/ada/engine.git",
+        ]);
         let gh = format!(
             "#!/bin/sh\ncase \"$*\" in\n*pulls*head=ada%3Alights*) echo '[{{\"html_url\":\"{REQUEST}\"}}]' ;;\n\
              *pulls*head=ada%3Aspare*) echo '[{{\"html_url\":\"{SPARE}\"}}]' ;;\n\
@@ -130,13 +175,20 @@ impl Case {
             };
             Ok(plan.lines().map(line).collect())
         };
-        let write = |write: &mut Write<'_>| write.replace(&self.task, TaskFile::Plan, done, "plan");
+        let write = |write: &mut Write<'_>| {
+            write.replace(&self.task, TaskFile::Plan, done, "plan")
+        };
         self.folder.store().write(write).expect("a plan");
     }
 
     /// The owner stops all work but the rows `except` of the task.
     fn holds_but(&self, except: &[&str]) {
-        self.holds(except.iter().map(|row| format!("{}/{row}", self.task)).collect());
+        self.holds(
+            except
+                .iter()
+                .map(|row| format!("{}/{row}", self.task))
+                .collect(),
+        );
     }
 
     /// The owner stops all work but `except`.
@@ -216,12 +268,16 @@ fn a_push_of_a_request_whose_rows_the_stop_holds_is_refused() {
 fn a_push_is_refused_while_gh_s_login_is_closed() {
     let case = Case::new();
     case.holds_but(&["Brakes"]);
-    case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
+    case.path("bin/gh")
+        .login_closes(case.home.path())
+        .expect("it closes");
     let stand_in = StandIn {
         home: case.home.path(),
         tasks: case.folder.root(),
     };
-    stand_in.serve(|_: Request<Wanted>| Answer::of(&Handed::Token(Secret("a-token".to_owned()))));
+    stand_in.serve(|_: Request<Wanted>| {
+        Answer::of(&Handed::Token(Secret("a-token".to_owned())))
+    });
     let refused = case.refused("grace", &["push", "origin", "lights"]);
     assert!(refused.contains("nothing was sent"), "{refused}");
 }
@@ -233,7 +289,12 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     case.holds_but(&["Brakes"]);
     let clone = case.path("clone");
     let engine = "https://github.com/ada/engine.git";
-    clone.run(&["remote", "set-url", "origin", "https://github.com/ada/shed.git"]);
+    clone.run(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/ada/shed.git",
+    ]);
     clone.run(&["remote", "add", "engine", engine]);
     clone.run(&["remote", "add", "split", "https://github.com/ada/shed.git"]);
     clone.run(&["remote", "set-url", "--push", "split", engine]);
@@ -268,7 +329,10 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     for remote in ["origin", "split", "both", "team/engine"] {
         clone.run(&["remote", "remove", remote]);
     }
-    assert!(case.refused("ada", &["push"]).contains(ends), "the only remote");
+    assert!(
+        case.refused("ada", &["push"]).contains(ends),
+        "the only remote"
+    );
     clone.run(&["config", "remote.engine.url", shed]);
     clone.run(&["config", "branch.lights.remote", engine]);
     assert!(
@@ -276,11 +340,15 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
         "an address in place of a remote"
     );
     let told = case.goes("ada", &["push", "nowhere", "lights"]);
-    assert!(told.contains("its remote is no GitHub repository co knows"), "{told}");
+    assert!(
+        told.contains("its remote is no GitHub repository co knows"),
+        "{told}"
+    );
 }
 
 /// A gh that fails, and leaves the file `asked` beside itself.
-const FAILS: &str = "#!/bin/sh\ntouch \"$0.asked\"\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
+const FAILS: &str =
+    "#!/bin/sh\ntouch \"$0.asked\"\necho 'gh: Server Error (HTTP 500)' >&2\nexit 1\n";
 
 /// Breaks: let it go where a request of the pusher is held, or its one row; or refuse whoever has neither.
 #[test]
@@ -291,7 +359,10 @@ fn an_error_of_github_refuses_the_push_of_a_member_whose_own_work_is_held() {
     let push = ["push", "origin", "lights"];
     let row = format!("your one open row, Lights of {}", case.task);
     let said = case.goes("ada", &push);
-    assert!(said.contains("the stop is not asked, so the push goes"), "{said}");
+    assert!(
+        said.contains("the stop is not asked, so the push goes"),
+        "{said}"
+    );
     case.folder
         .append(&case.task, &session("local_ada"), linked(OWN), None)
         .expect("a link");
@@ -330,7 +401,9 @@ fn a_push_goes_where_the_answer_takes_too_long() {
         .append(&case.task, &grace, linked(OWN), None)
         .expect("a link");
     case.holds_but(&["Brakes"]);
-    case.path("bin/gh").login_closes(case.home.path()).expect("it closes");
+    case.path("bin/gh")
+        .login_closes(case.home.path())
+        .expect("it closes");
     let stand_in = StandIn {
         home: case.home.path(),
         tasks: case.folder.root(),
@@ -345,7 +418,10 @@ fn a_push_goes_where_the_answer_takes_too_long() {
         _ => Answer::refused("not this one"),
     });
     let said = case.goes("grace", &["push", "origin", "lights"]);
-    assert!(said.contains("the stop is not asked, so the push goes"), "{said}");
+    assert!(
+        said.contains("the stop is not asked, so the push goes"),
+        "{said}"
+    );
 }
 
 /// Break: answer none for a stop of every row.
@@ -366,7 +442,10 @@ fn a_held_branch_is_refused_beside_one_the_stop_cannot_place() {
     let case = Case::new();
     case.holds_but(&["Brakes"]);
     let refused = case.refused("ada", &["push", "origin", "other", "lights"]);
-    assert!(refused.contains(&format!("{REQUEST} is for rows Lights")), "{refused}");
+    assert!(
+        refused.contains(&format!("{REQUEST} is for rows Lights")),
+        "{refused}"
+    );
 }
 
 /// Break: leave the way out off the refusal.
@@ -445,7 +524,9 @@ fn a_push_of_a_repair_goes_where_the_ended_row_that_it_repairs_goes_on() {
             mends: pull(REQUEST),
         };
         for body in [linked(BRAKES), row.into(), mends.into()] {
-            case.folder.append(&case.task, &ada, body, None).expect("the repair");
+            case.folder
+                .append(&case.task, &ada, body, None)
+                .expect("the repair");
         }
         case.holds_but(&[goes_on]);
         let push = ["push", "origin", "brakes"];
@@ -453,7 +534,10 @@ fn a_push_of_a_repair_goes_where_the_ended_row_that_it_repairs_goes_on() {
             assert_eq!(case.goes("ada", &push), "");
         } else {
             let refused = case.refused("ada", &push);
-            assert!(refused.contains(&format!("{BRAKES} is for rows Lights")), "{refused}");
+            assert!(
+                refused.contains(&format!("{BRAKES} is for rows Lights")),
+                "{refused}"
+            );
         }
     }
 }
@@ -469,7 +553,10 @@ fn a_push_of_the_pusher_s_one_held_row_is_refused_and_one_of_several_rows_is_tol
         "{refused}"
     );
     let told = case.goes("ada", &["push", "origin", "other"]);
-    assert!(told.contains("the stop could not place this push"), "{told}");
+    assert!(
+        told.contains("the stop could not place this push"),
+        "{told}"
+    );
 }
 
 #[test]
@@ -478,6 +565,9 @@ fn a_commit_a_deletion_and_a_push_without_a_stop_go() {
     assert_eq!(case.goes("grace", &["push", "origin", "lights"]), "");
     case.holds_but(&["Brakes"]);
     assert_eq!(case.goes("grace", &["commit", "-m", "lights"]), "");
-    assert_eq!(case.goes("grace", &["push", "origin", "--delete", "lights"]), "");
+    assert_eq!(
+        case.goes("grace", &["push", "origin", "--delete", "lights"]),
+        ""
+    );
     assert_eq!(case.goes("grace", &["push", "origin", "refs/tags/v1"]), "");
 }

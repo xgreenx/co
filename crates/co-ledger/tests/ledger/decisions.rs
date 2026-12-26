@@ -2,27 +2,80 @@
 //! test writes. The owner's earlier words print first for each of seven re-asks; each test names the
 //! break that turns it red.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::error::Error;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
-use std::sync::Arc;
-
-use co_core::company::OWNER;
-use co_core::{Approvals, At, Build, Config, DecisionId};
-use co_fixtures::Suite;
-use co_ledger::decisions::{
-    Asker, Decision, Draft, Ends, Hold, KeptLedger, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError,
-    Sorting, Source, SourceError, Unit, WORDS_DECIDE, Wanted,
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+        Permissions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    sync::Arc,
 };
-use co_ledger::{LogError, Projects, Signature};
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, Store, StoreError};
-use co_store::task::{Task, TaskFile, Tasks};
-use jiff::civil::date;
-use jiff::{SignedDuration, Timestamp};
+
+use co_core::{
+    Approvals,
+    At,
+    Build,
+    Config,
+    DecisionId,
+    company::OWNER,
+};
+use co_fixtures::Suite;
+use co_ledger::{
+    LogError,
+    Projects,
+    Signature,
+    decisions::{
+        Asker,
+        Decision,
+        Draft,
+        Ends,
+        Hold,
+        KeptLedger,
+        Ledger,
+        Level,
+        Moment,
+        Over,
+        Reach,
+        Recall,
+        Said,
+        SaidError,
+        Sorting,
+        Source,
+        SourceError,
+        Unit,
+        WORDS_DECIDE,
+        Wanted,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        Store,
+        StoreError,
+    },
+    task::{
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::date,
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -164,7 +217,8 @@ impl Disk {
     /// The decision `row` adds, its line appended to the store's log.
     fn add(&self, row: Row) -> Result<Decision, Box<dyn Error>> {
         let checked = row.draft()?.checked(&self.approvals, &self.store)?;
-        let (decision, line) = Ledger::of(&self.store)?.add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
+        let (decision, line) = Ledger::of(&self.store)?
+            .add(checked, "2026-12-17T10:00:00+00:00".parse::<At>()?)?;
         let folder = self.root().join("decisions");
         fs::create_dir_all(&folder)?;
         let mut log = OpenOptions::new()
@@ -253,16 +307,25 @@ impl Records {
     }
 
     /// Decision `id` said at `said`, corrected; the correction's line appended to the log.
-    fn correct(&mut self, id: DecisionId, said: &str) -> Result<Decision, Box<dyn Error>> {
-        let (decision, line) = self
-            .ledger()?
-            .correct(id, said.parse()?, "2026-12-19T00:30:00+00:00".parse::<At>()?)?;
+    fn correct(
+        &mut self,
+        id: DecisionId,
+        said: &str,
+    ) -> Result<Decision, Box<dyn Error>> {
+        let (decision, line) = self.ledger()?.correct(
+            id,
+            said.parse()?,
+            "2026-12-19T00:30:00+00:00".parse::<At>()?,
+        )?;
         self.log.push_str(&format!("{}\n", line.line()?));
         Ok(decision)
     }
 
     fn title(&self, task: &str) -> String {
-        let status = self.tasks.get(task).and_then(|files| files.get("status.md"));
+        let status = self
+            .tasks
+            .get(task)
+            .and_then(|files| files.get("status.md"));
         let first = status.and_then(|text| text.lines().next());
         let title = first.and_then(|line| line.strip_prefix(&format!("# {task} ")));
         title.unwrap_or_default().to_owned()
@@ -280,9 +343,14 @@ impl Records {
                     names
                         .iter()
                         .filter_map(|&file| {
-                            files
-                                .get(file.name())
-                                .map(|text| Unit::of_file(&task.parse().expect("a task id"), &title, file, text))
+                            files.get(file.name()).map(|text| {
+                                Unit::of_file(
+                                    &task.parse().expect("a task id"),
+                                    &title,
+                                    file,
+                                    text,
+                                )
+                            })
                         })
                         .flatten()
                         .collect::<Vec<_>>()
@@ -295,7 +363,11 @@ impl Records {
             for (task, files) in &self.tasks {
                 for (name, text) in files {
                     if let Some(thread) = name.strip_prefix("threads/") {
-                        units.extend(Unit::of_thread(&task.parse().expect("a task id"), thread, text));
+                        units.extend(Unit::of_thread(
+                            &task.parse().expect("a task id"),
+                            thread,
+                            text,
+                        ));
                     }
                 }
             }
@@ -312,7 +384,12 @@ impl Records {
     }
 
     /// The first `limit` hits for a member on the task T-0001 of `acme/site`.
-    fn best(&self, limit: usize, terms: &[&str], everything: bool) -> Result<String, Box<dyn Error>> {
+    fn best(
+        &self,
+        limit: usize,
+        terms: &[&str],
+        everything: bool,
+    ) -> Result<String, Box<dyn Error>> {
         let mine = Task {
             id: "T-0001".to_owned(),
             repos: vec!["acme/site".to_owned()],
@@ -321,7 +398,12 @@ impl Records {
         let projects = Projects::of(&Build::compiled())?;
         let asker = Asker::of(Moment::at(self, date(2026, 12, 22)), [&mine], &projects);
         let units = self.units(everything);
-        let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, &asker, limit);
+        let hits = Recall::new(terms.iter().copied())?.search(
+            &self.ledger()?,
+            &units,
+            &asker,
+            limit,
+        );
         Ok(hits.to_string())
     }
 }
@@ -381,7 +463,11 @@ fn the_worked_row_prints_its_words_first() -> Outcome {
             .is_some_and(|line| line.contains("(.tasks/T-0014/intake.md:12)"))
     );
     // The intake's own copy of the same quote prints once, under the ledger's row.
-    assert_eq!(printed.matches("both may open for 2h please").count(), 1, "{printed}");
+    assert_eq!(
+        printed.matches("both may open for 2h please").count(),
+        1,
+        "{printed}"
+    );
     Ok(())
 }
 
@@ -406,7 +492,8 @@ fn an_answer_is_found_by_the_words_of_its_question() -> Outcome {
         )],
     );
 
-    let printed = records.recalled(&["should the courier pay for the porter's new list"])?;
+    let printed =
+        records.recalled(&["should the courier pay for the porter's new list"])?;
 
     assert_eq!(
         first(&printed),
@@ -482,7 +569,9 @@ fn a_decision_from_a_chat_before_tasks_prints_first() -> Outcome {
     let printed = records.recalled(&["who pays for the colour cartridge"])?;
 
     assert!(
-        printed.starts_with("P-0001 2026-10-14 09:12 - \"use colour where we can't use plain\""),
+        printed.starts_with(
+            "P-0001 2026-10-14 09:12 - \"use colour where we can't use plain\""
+        ),
         "{printed}"
     );
     assert!(printed.contains("ask bo"), "{printed}");
@@ -513,11 +602,15 @@ fn a_relayed_quote_prints_once_under_the_ledger() -> Outcome {
     let printed = records.search(&["feeder", "add paper", "tray"], true)?;
 
     assert!(
-        printed.starts_with("P-0001 2026-10-14 11:05 - \"You can fill them from the big box...\""),
+        printed.starts_with(
+            "P-0001 2026-10-14 11:05 - \"You can fill them from the big box...\""
+        ),
         "{printed}"
     );
     assert_eq!(
-        printed.matches("You can fill them from the big box").count(),
+        printed
+            .matches("You can fill them from the big box")
+            .count(),
         1,
         "{printed}"
     );
@@ -548,7 +641,8 @@ fn a_superseded_decision_prints_under_the_one_that_replaced_it() -> Outcome {
         .supersedes(old.id),
     )?;
 
-    let printed = records.recalled(&["parcel added in a box", "next morning", "new neighbour"])?;
+    let printed =
+        records.recalled(&["parcel added in a box", "next morning", "new neighbour"])?;
 
     assert_eq!(
         printed.lines().take(2).collect::<Vec<_>>(),
@@ -591,7 +685,9 @@ fn the_most_local_decision_prints_first_and_what_is_over_last() -> Outcome {
             _ => format!("may {n} restart it"),
         };
         let words = format!("answer {n}");
-        let added = records.add(row("2026-12-20", source, &settles, &words).reach(Reach::of(level, ends)?))?;
+        let added = records.add(
+            row("2026-12-20", source, &settles, &words).reach(Reach::of(level, ends)?),
+        )?;
         lines.push(format!("{} [{named}]", added.line()));
     }
     let [elsewhere, over, company, project, repository, task] = &lines[..] else {
@@ -600,16 +696,24 @@ fn the_most_local_decision_prints_first_and_what_is_over_last() -> Outcome {
     let some = " [1 of 2 words]";
 
     let printed = records.best(9, &[asked], false)?;
-    let best_first = [task, repository, project, company, elsewhere].map(|line| format!("{line}{some}\n"));
+    let best_first = [task, repository, project, company, elsewhere]
+        .map(|line| format!("{line}{some}\n"));
     assert_eq!(
         printed,
-        format!("{}\n{}{over} [exact phrase]\n", *WORDS_DECIDE, best_first.concat())
+        format!(
+            "{}\n{}{over} [exact phrase]\n",
+            *WORDS_DECIDE,
+            best_first.concat()
+        )
     );
 
     let cut = records.best(1, &[asked], false)?;
     assert_eq!(
         cut,
-        format!("{}\n{task}{some}\nover, and matching as well: P-0002\n", *WORDS_DECIDE)
+        format!(
+            "{}\n{task}{some}\nover, and matching as well: P-0002\n",
+            *WORDS_DECIDE
+        )
     );
 
     let named = records.recalled(&["P-0002"])?;
@@ -633,7 +737,9 @@ fn a_source_in_the_store_must_quote_the_words() -> Outcome {
         &[("questions.md", questions)],
     );
     let words = "Give it to bo and cy. They know the drawers; di steps in when both are out, but only then, ok?";
-    let refused = records.add(row("2026-11-25", ".tasks/T-0074/questions.md:4", "s", words).task("T-0074"));
+    let refused = records.add(
+        row("2026-11-25", ".tasks/T-0074/questions.md:4", "s", words).task("T-0074"),
+    );
     assert_eq!(
         refused.map(|_| ()).map_err(|e| e.to_string()),
         Err(format!(
@@ -673,7 +779,9 @@ fn owns_its_quotes() -> Result<(Records, Decision), Box<dyn Error>> {
         "Manual",
         &[(
             "intake.md",
-            &format!("- DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\".\n"),
+            &format!(
+                "- DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\".\n"
+            ),
         )],
     );
     let added = records.add(
@@ -700,11 +808,17 @@ fn a_copy_that_matches_more_terms_prints_as_the_ledger_row() -> Outcome {
         printed.lines().collect::<Vec<_>>(),
         [
             "T-0158 Manual (intake.md) [2 of 3 terms, 4 of 6 words]",
-            &format!("    :1 - DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\"."),
+            &format!(
+                "    :1 - DOC-PRNT-14, previous: {OWNER}, 2026-11-30: \"manual should match\"."
+            ),
             format!("{} [2 of 3 terms, 4 of 6 words]", added.line()).as_str(),
         ]
     );
-    assert_eq!(printed.matches("both may open for 2h please").count(), 1, "{printed}");
+    assert_eq!(
+        printed.matches("both may open for 2h please").count(),
+        1,
+        "{printed}"
+    );
     Ok(())
 }
 
@@ -747,10 +861,15 @@ fn a_superseded_rows_settles_is_searched() -> Outcome {
         "paper trays kept by a Clerk",
         "move to a clerk",
     ))?;
-    let new = records.add(row("2026-11-20", "chat:3", "rota 2 of 3", "2 of 3").supersedes(old.id))?;
+    let new = records
+        .add(row("2026-11-20", "chat:3", "rota 2 of 3", "2 of 3").supersedes(old.id))?;
     assert_eq!(
         records.recalled(&["paper trays"])?,
-        format!("{} [exact phrase]\n    supersedes {}\n", new.line(), old.line())
+        format!(
+            "{} [exact phrase]\n    supersedes {}\n",
+            new.line(),
+            old.line()
+        )
     );
     Ok(())
 }
@@ -798,7 +917,13 @@ fn a_quote_no_row_records_prints_once() -> Outcome {
             &format!("- manual: {OWNER}, 2026-11-30: \"manual should match\".\n"),
         )],
     );
-    assert_eq!(records.recalled(&["manual"])?.matches("manual should match").count(), 1);
+    assert_eq!(
+        records
+            .recalled(&["manual"])?
+            .matches("manual should match")
+            .count(),
+        1
+    );
     Ok(())
 }
 
@@ -822,7 +947,8 @@ fn a_decision_counts_as_said_lately_by_its_time_or_its_whole_day() -> Outcome {
 
 /// Breaks: end a minute or a day at its first moment; or pass the moment the ledger recorded it.
 #[test]
-fn a_decision_was_said_before_its_minute_or_its_day_ended_and_before_its_line() -> Outcome {
+fn a_decision_was_said_before_its_minute_or_its_day_ended_and_before_its_line() -> Outcome
+{
     let mut records = Records::new();
     let mut before = |said: &str| -> Result<Timestamp, Box<dyn Error>> {
         let decision = records.add(row(said, "chat:1", said, said))?;
@@ -833,8 +959,14 @@ fn a_decision_was_said_before_its_minute_or_its_day_ended_and_before_its_line() 
         .said_before())
     };
 
-    assert_eq!(before("2026-12-17T23:40:07Z")?, "2026-12-17T23:40:08Z".parse()?);
-    assert_eq!(before("2026-12-17T23:40Z")?, "2026-12-17T23:41:00Z".parse()?);
+    assert_eq!(
+        before("2026-12-17T23:40:07Z")?,
+        "2026-12-17T23:40:08Z".parse()?
+    );
+    assert_eq!(
+        before("2026-12-17T23:40Z")?,
+        "2026-12-17T23:41:00Z".parse()?
+    );
     assert_eq!(before("2026-12-17")?, "2026-12-18T00:00:00Z".parse()?);
     assert_eq!(before("2026-12-18")?, "2026-12-18T12:00:00Z".parse()?);
     Ok(())
@@ -848,11 +980,15 @@ fn a_decision_was_said_before_its_minute_or_its_day_ended_and_before_its_line() 
 fn a_corrected_time_is_read_over_the_row_that_stays_as_written() -> Outcome {
     let mut records = Records::new();
     let old = records.add(row("2026-11-01", "chat:1", "old", "old"))?;
-    let late = records.add(row("2026-12-18T22:40Z", "chat:2", "late", "late").supersedes(old.id))?;
+    let late = records
+        .add(row("2026-12-18T22:40Z", "chat:2", "late", "late").supersedes(old.id))?;
     let added = records.log.clone();
     let fixed = records.correct(late.id, "2026-12-18T22:05Z")?;
     records.correct(old.id, "2026-10-31")?;
-    assert!(records.log.starts_with(&added), "the added rows stay as written");
+    assert!(
+        records.log.starts_with(&added),
+        "the added rows stay as written"
+    );
     assert_eq!(
         records.log.lines().skip(2).collect::<Vec<_>>(),
         [
@@ -887,14 +1023,19 @@ fn a_later_versions_rows_leave_the_decisions_readable() -> Outcome {
     .join("\n");
     let wanted = |log: &str| -> Result<Option<Wanted>, Box<dyn Error>> {
         let ledger: Ledger = log.parse()?;
-        let decision = ledger.recorded("P-0001".parse()?).ok_or("no such decision")?;
+        let decision = ledger
+            .recorded("P-0001".parse()?)
+            .ok_or("no such decision")?;
         Ok(decision.wanted.clone())
     };
     assert_eq!(wanted(&log)?, Some(Wanted::Unsaid));
 
     let said = r#"{"v": 1, "kind": "wanted", "id": "P-0001", "wanted": {"features": ["T-0002/Files"]}, "by": "ada", "at": "2026-12-17T12:00:00+00:00"}"#;
     let files = "T-0002/Files".into();
-    assert_eq!(wanted(&format!("{log}\n{said}"))?, Some(Wanted::Features(vec![files])));
+    assert_eq!(
+        wanted(&format!("{log}\n{said}"))?,
+        Some(Wanted::Features(vec![files]))
+    );
 
     let torn = said.replace("\"by\": \"ada\", ", "");
     assert!(
@@ -925,8 +1066,7 @@ fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
         Err("P-0001 already reads said 2026-12-18T22:40Z".to_owned())
     );
     assert_eq!(records.log.lines().count(), 1);
-    let orphan =
-        r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0009", "said": "2026-12-18"}"#;
+    let orphan = r#"{"v": 1, "kind": "corrected", "at": "2026-12-19T00:30:00+00:00", "id": "P-0009", "said": "2026-12-18"}"#;
     let read = format!("{}{orphan}\n", records.log).parse::<Ledger>()?;
     assert_eq!(read.newest(), [&first]);
     Ok(())
@@ -939,7 +1079,8 @@ fn a_correction_of_no_decision_or_of_its_own_time_is_refused() -> Outcome {
 fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
     let mut records = Records::new();
     records.task("T-0001", "Chat", &[]);
-    let page = |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").page_said();
+    let page =
+        |n: &'static str| row("2026-12-18", "chat:1", n, n).task("T-0001").page_said();
     let worked = records.add(page("worked"))?;
     let replaced = records.add(page("replaced"))?;
     let ended = records.add(page("ended"))?;
@@ -960,7 +1101,11 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
     )?;
     records.log.push_str(&format!("{}\n", line.line()?));
     let unsaid = |records: &Records| -> Result<Vec<DecisionId>, LogError> {
-        Ok(records.ledger()?.unsaid("T-0001").map(|decision| decision.id).collect())
+        Ok(records
+            .ledger()?
+            .unsaid("T-0001")
+            .map(|decision| decision.id)
+            .collect())
     };
     assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
 
@@ -968,7 +1113,9 @@ fn a_page_decision_waits_until_somebody_says_what_it_asks() -> Outcome {
     assert_eq!(unsaid(&records)?, [waits.id]);
     records.want(worked.id, Wanted::Unsaid)?;
     assert_eq!(unsaid(&records)?, [worked.id, waits.id]);
-    let again = records.want(worked.id, Wanted::Unsaid).map_err(|e| e.to_string());
+    let again = records
+        .want(worked.id, Wanted::Unsaid)
+        .map_err(|e| e.to_string());
     assert_eq!(again, Err(format!("{} says so already", worked.id)));
     Ok(())
 }
@@ -992,9 +1139,10 @@ fn a_row_of_another_version_is_refused() {
 /// Break: read the row through a map, where the later of two ids wins.
 #[test]
 fn a_row_that_names_its_id_twice_is_refused() {
-    let refused = "{\"v\": 1, \"kind\": \"added\", \"id\": \"P-0001\", \"id\": \"P-0002\"}\n"
-        .parse::<Ledger>()
-        .map(|_| ());
+    let refused =
+        "{\"v\": 1, \"kind\": \"added\", \"id\": \"P-0001\", \"id\": \"P-0002\"}\n"
+            .parse::<Ledger>()
+            .map(|_| ());
     assert!(
         matches!(&refused, Err(LogError::Unread { line: 1, source, .. }) if source.to_string().contains("duplicate field `id`")),
         "{refused:?}"
@@ -1093,12 +1241,17 @@ fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     let refusal = |cited: &str| {
         let source = format!(".tasks/{cited}:1");
         let refused = disk.add(row("2026-11-26", &source, "s", TRUSTED));
-        (cited.to_owned(), refused.map(|_| ()).map_err(|e| e.to_string()))
+        (
+            cited.to_owned(),
+            refused.map(|_| ()).map_err(|e| e.to_string()),
+        )
     };
     let unlisted = |cited: &str| {
         (
             cited.to_owned(),
-            Err(format!(".tasks/{cited}:1: the store holds no file spelt {cited}")),
+            Err(format!(
+                ".tasks/{cited}:1: the store holds no file spelt {cited}"
+            )),
         )
     };
     for cited in [
@@ -1126,7 +1279,10 @@ fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     // Root lists a folder whatever its mode.
     if !listed {
         let unreadable = unreadable.1.err().unwrap_or_default();
-        assert!(unreadable.starts_with(&shut.display().to_string()), "{unreadable}");
+        assert!(
+            unreadable.starts_with(&shut.display().to_string()),
+            "{unreadable}"
+        );
     }
     let added = disk.add(row("2026-11-26", ".tasks/T-0014/intake.md:1", "s", TRUSTED))?;
     assert_eq!(added.id.to_string(), "P-0001");
@@ -1169,11 +1325,19 @@ fn a_credential_a_bad_date_and_an_unknown_supersedes_are_refused() -> Outcome {
             .map(|_| ())
             .map_err(|e| e.to_string());
         assert!(
-            refused.as_ref().is_err_and(|e| e.contains("holds a credential")),
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("holds a credential")),
             "{refused:?}"
         );
     }
-    for said in ["yesterday", "20261126", "2026-W48-1", "2026-11-26 23:40", "2026-13-01"] {
+    for said in [
+        "yesterday",
+        "20261126",
+        "2026-W48-1",
+        "2026-11-26 23:40",
+        "2026-13-01",
+    ] {
         let refused = records.add(row(said, "chat:1", "s", "w"));
         assert!(refused.is_err_and(|e| e.is::<SaidError>()), "{said}");
     }
@@ -1196,7 +1360,8 @@ fn a_credential_a_bad_date_and_an_unknown_supersedes_are_refused() -> Outcome {
 fn ids_count_every_row_and_each_row_keeps_its_fields() -> Outcome {
     let mut records = Records::new();
     let first = records.add(row("2026-11-26", "chat:1", "s", "w"))?;
-    let second = records.add(row("2026-11-27", "chat:2", "t", "v").supersedes(first.id))?;
+    let second =
+        records.add(row("2026-11-27", "chat:2", "t", "v").supersedes(first.id))?;
     let third = records.add(row("2026-11-28", "chat:3", "u", "x"))?;
     assert_eq!(
         [first.id, second.id, third.id].map(|id| id.to_string()),
@@ -1310,8 +1475,11 @@ fn a_bare_id_prints_its_decision_first_and_whole() -> Outcome {
         "paper trays kept by a Clerk",
         "move to a clerk\nwith two helpers",
     ))?;
-    let second = records.add(row("2026-11-10", "chat:2", "rota 2 of 3", "2 of 3").supersedes(first.id))?;
-    let third = records.add(row("2026-11-20", "chat:3", "rota 3 of 5", "3 of 5").supersedes(second.id))?;
+    let second = records
+        .add(row("2026-11-10", "chat:2", "rota 2 of 3", "2 of 3").supersedes(first.id))?;
+    let third = records.add(
+        row("2026-11-20", "chat:3", "rota 3 of 5", "3 of 5").supersedes(second.id),
+    )?;
 
     assert_eq!(
         records.recalled(&["P-0002"])?,
@@ -1375,7 +1543,9 @@ fn a_bare_entry_id_prints_its_entry_first_and_whole() -> Outcome {
         "{printed}"
     );
     assert_eq!(
-        printed.matches("D-006 Leftovers go back (docs/decisions.md)").count(),
+        printed
+            .matches("D-006 Leftovers go back (docs/decisions.md)")
+            .count(),
         1,
         "{printed}"
     );
@@ -1386,7 +1556,8 @@ fn a_bare_entry_id_prints_its_entry_first_and_whole() -> Outcome {
 /// Red when a quoted phrase matches only whole: nothing holds "stamp questions parcels bo"; when words
 /// outrank an exact phrase: T-0303 holds four of the words, T-0302 two and the phrase; and when stop words count.
 #[test]
-fn a_quoted_phrase_also_matches_by_its_words_and_an_exact_phrase_ranks_first() -> Outcome {
+fn a_quoted_phrase_also_matches_by_its_words_and_an_exact_phrase_ranks_first() -> Outcome
+{
     let mut records = Records::new();
     records.task(
         "T-0301",
@@ -1446,10 +1617,18 @@ fn each_hit_says_how_much_of_the_search_it_holds() -> Outcome {
         "move to a clerk",
     ))?;
     let head = |terms: &[&str]| -> Result<String, Box<dyn Error>> {
-        Ok(records.recalled(terms)?.lines().next().unwrap_or_default().to_owned())
+        Ok(records
+            .recalled(terms)?
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned())
     };
 
-    assert_eq!(head(&["paper trays"])?, format!("{} [exact phrase]", row.line()));
+    assert_eq!(
+        head(&["paper trays"])?,
+        format!("{} [exact phrase]", row.line())
+    );
     assert_eq!(
         head(&["spare trays cleaning"])?,
         format!("{} [1 of 3 words]", row.line())
@@ -1471,8 +1650,10 @@ fn each_hit_says_how_much_of_the_search_it_holds() -> Outcome {
 #[test]
 fn a_whole_question_finds_the_decision_among_long_files() -> Outcome {
     let mut records = Records::new();
-    let chat = "- the night clerks asked which shop should clean a cup before opening\n".repeat(40);
-    let intake = format!("{chat}- **Source:** {OWNER}, 2026-11-02: \"clean every shop\".\n");
+    let chat = "- the night clerks asked which shop should clean a cup before opening\n"
+        .repeat(40);
+    let intake =
+        format!("{chat}- **Source:** {OWNER}, 2026-11-02: \"clean every shop\".\n");
     for task in ["T-0002", "T-0003", "T-0004", "T-0005", "T-0006", "T-0007"] {
         records.task(task, "Shops", &[("intake.md", &intake)]);
         records.add(row(
@@ -1482,8 +1663,14 @@ fn a_whole_question_finds_the_decision_among_long_files() -> Outcome {
             "open early",
         ))?;
     }
-    let cups = records.add(row("2026-11-01", "chat:2", "clerks use the blue cup", "the blue one"))?;
-    let printed = records.recalled(&["Which cup should the night clerks use before opening?"])?;
+    let cups = records.add(row(
+        "2026-11-01",
+        "chat:2",
+        "clerks use the blue cup",
+        "the blue one",
+    ))?;
+    let printed =
+        records.recalled(&["Which cup should the night clerks use before opening?"])?;
     assert_eq!(
         printed.lines().next(),
         Some(format!("{} [3 of 5 words]", cups.line()).as_str()),
@@ -1506,13 +1693,22 @@ fn the_fifth_record_is_one_without_the_owners_words() -> Outcome {
         let printed = records.best(limit, &["lift"], false)?;
         let heads = printed.lines().filter(|line| line.starts_with("T-0003"));
         Ok(heads
-            .map(|head| if head.contains("plan.md") { "plan" } else { "said" }.to_owned())
+            .map(|head| {
+                if head.contains("plan.md") {
+                    "plan"
+                } else {
+                    "said"
+                }
+                .to_owned()
+            })
             .collect())
     };
     assert_eq!(files(5)?, ["said", "said", "said", "said", "plan"]);
     assert_eq!(
         files(8)?,
-        ["said", "said", "said", "said", "plan", "said", "said", "plan"]
+        [
+            "said", "said", "said", "said", "plan", "said", "said", "plan"
+        ]
     );
     Ok(())
 }
@@ -1528,7 +1724,10 @@ fn a_word_is_found_in_any_of_its_forms() -> Outcome {
     );
     for asked in ["stopping", "stops", "delivery", "clerks"] {
         let printed = records.recalled(&[asked])?;
-        assert!(printed.starts_with("T-0004 Rota (plan.md)"), "{asked}: {printed}");
+        assert!(
+            printed.starts_with("T-0004 Rota (plan.md)"),
+            "{asked}: {printed}"
+        );
     }
     Ok(())
 }
@@ -1537,7 +1736,8 @@ fn a_word_is_found_in_any_of_its_forms() -> Outcome {
 #[test]
 fn a_code_block_ends_the_table_above_it() -> Outcome {
     let mut records = Records::new();
-    let plan = "| Ladder | open |\n```sh\nclimb the ladder\n\n# up\n```\n| Rung | open |\n";
+    let plan =
+        "| Ladder | open |\n```sh\nclimb the ladder\n\n# up\n```\n| Rung | open |\n";
     records.task("T-0006", "Shed", &[("plan.md", plan)]);
     let printed = records.recalled(&["ladder"])?;
     assert!(printed.contains("    :1 | Ladder | open |\n"), "{printed}");
@@ -1577,7 +1777,10 @@ fn a_long_record_is_cut_and_wrapped() -> Outcome {
         ]
     );
     assert_eq!(lines[2], "T-0005 Shed (plan.md) [exact phrase]");
-    assert!(lines.iter().all(|line| line.chars().count() <= 400), "{printed}");
+    assert!(
+        lines.iter().all(|line| line.chars().count() <= 400),
+        "{printed}"
+    );
     let text: usize = lines[3..lines.len() - 1]
         .iter()
         .map(|line| line.trim().chars().count())
@@ -1644,7 +1847,8 @@ fn an_unsorted_decision_is_its_tasks_alone() -> Outcome {
     let mut records = Records::new();
     records.task("T-0002", "Shed", &[]);
     let source = "~/acme/app/reports/restarts.md:41";
-    records.add(row("2026-12-20", source, "the key", "behind the clock").task("T-0002"))?;
+    records
+        .add(row("2026-12-20", source, "the key", "behind the clock").task("T-0002"))?;
     let door = row("2026-12-20", source, "the door", "lock it").task("T-0002");
     records.add(door.reach(Reach::of("company".parse()?, Ends::Replaced)?))?;
     records.add(row("2026-12-20", source, "the lamp", "leave it on"))?;
@@ -1665,7 +1869,8 @@ fn a_decision_stays_over_when_its_successor_is_left_out() -> Outcome {
     let mut records = Records::new();
     records.task("T-0002", "Shed", &[]);
     let company = Reach::of("company".parse()?, Ends::Replaced)?;
-    let old = records.add(row("2026-12-19", "chat:1", "the key", "under the mat").reach(company))?;
+    let old = records
+        .add(row("2026-12-19", "chat:1", "the key", "under the mat").reach(company))?;
     let source = "~/acme/app/reports/restarts.md:41";
     let clock = row("2026-12-20", source, "the key", "behind the clock").task("T-0002");
     let new = records.add(clock.supersedes(old.id))?;
@@ -1680,7 +1885,9 @@ fn a_decision_stays_over_when_its_successor_is_left_out() -> Outcome {
 #[test]
 fn recall_needs_a_term() {
     assert_eq!(
-        Recall::new([" ", ""]).map(|_| ()).map_err(|r| r.to_string()),
+        Recall::new([" ", ""])
+            .map(|_| ())
+            .map_err(|r| r.to_string()),
         Err("recall needs a term".to_owned())
     );
 }
@@ -1696,7 +1903,10 @@ fn each_said_form_writes_back_as_read() -> Outcome {
         ("2026-11-26T23:40:12", "2026-11-26 23:40"),
     ] {
         let read: Said = said.parse()?;
-        assert_eq!((read.to_string(), read.short()), (said.to_owned(), short.to_owned()));
+        assert_eq!(
+            (read.to_string(), read.short()),
+            (said.to_owned(), short.to_owned())
+        );
     }
     for said in [
         "2026-11-26T23",

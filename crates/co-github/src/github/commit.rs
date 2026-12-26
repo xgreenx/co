@@ -1,16 +1,31 @@
 //! A commit of a repository on GitHub, and GitHub's word that it is on that repository's main and that its files passed
 //! the checks.
 
-use std::cmp::Reverse;
-use std::fmt;
+use std::{
+    cmp::Reverse,
+    fmt,
+};
 
-use co_core::{Refuses, Repo, Sha};
+use co_core::{
+    Refuses,
+    Repo,
+    Sha,
+};
 use thiserror::Error;
 
-use super::GitHub;
-use super::actions::{ActionsRun, RunEvent};
-use super::error::GitHubError;
-use super::gate::{Gate, NO_MACHINE, Tested};
+use super::{
+    GitHub,
+    actions::{
+        ActionsRun,
+        RunEvent,
+    },
+    error::GitHubError,
+    gate::{
+        Gate,
+        NO_MACHINE,
+        Tested,
+    },
+};
 
 /// The branch the commit is on.
 pub(crate) const MAIN: &str = "main";
@@ -24,7 +39,9 @@ const CHECKS: Checks = Checks {
 #[derive(Debug, Error)]
 pub enum CommitError {
     /// GitHub did not answer.
-    #[error("GitHub did not say whether {commit} is on main with its checks passed: {error}")]
+    #[error(
+        "GitHub did not say whether {commit} is on main with its checks passed: {error}"
+    )]
     Unread {
         /// The commit asked about.
         commit: Commit,
@@ -84,7 +101,10 @@ impl Commit {
             commit: self.clone(),
             error: Box::new(error),
         };
-        if !github.contains(&self.repo, &self.rev, MAIN).map_err(unread)? {
+        if !github
+            .contains(&self.repo, &self.rev, MAIN)
+            .map_err(unread)?
+        {
             return Err(CommitError::OffMain(self.clone()));
         }
         let runs = github.head_runs(&self.repo, &self.rev).map_err(unread)?;
@@ -97,7 +117,11 @@ impl Commit {
 
     /// What [`CHECKS`] say of this commit's files, from the newest of their `runs` on main back: the first that passed or
     /// has a red job tells.
-    fn outcome(&self, runs: &[ActionsRun], github: &(impl GitHub + ?Sized)) -> Result<Outcome, GitHubError> {
+    fn outcome(
+        &self,
+        runs: &[ActionsRun],
+        github: &(impl GitHub + ?Sized),
+    ) -> Result<Outcome, GitHubError> {
         let mut newest = None;
         for run in CHECKS.among(runs, self) {
             let attempts = github.job_attempts(&self.repo, run.id)?;
@@ -118,7 +142,11 @@ impl Checks {
     fn among<'a>(&self, runs: &'a [ActionsRun], commit: &Commit) -> Vec<&'a ActionsRun> {
         let mut found: Vec<_> = runs
             .iter()
-            .filter(|run| run.path == self.path && run.head_repo == commit.repo.as_str() && run.head_sha == commit.rev)
+            .filter(|run| {
+                run.path == self.path
+                    && run.head_repo == commit.repo.as_str()
+                    && run.head_sha == commit.rev
+            })
             .filter(|run| run.head_branch == MAIN && run.event != RunEvent::PullRequest)
             .collect();
         found.sort_by_key(|run| Reverse(run.id));

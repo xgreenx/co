@@ -1,10 +1,22 @@
 //! A task's pin is read from origin's main branch, never from a tag or a local branch named like it.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use co_fixtures::github::Repo;
-use co_fixtures::{Prepared, Program as _, Suite};
-use co_github::{Git, GitHubError, GitReads, PinState};
+use co_fixtures::{
+    Prepared,
+    Program as _,
+    Suite,
+    github::Repo,
+};
+use co_github::{
+    Git,
+    GitHubError,
+    GitReads,
+    PinState,
+};
 
 use crate::sha;
 
@@ -76,7 +88,12 @@ fn a_commit_is_merged_by_the_branch_alone() {
 fn a_tag_named_main_on_origin_keeps_no_merged_commit_from_being_one() {
     let pin = MergedPin::new();
     let other = pin.dir.join("other");
-    other.run(&["push", "-q", "origin", &format!("{}:refs/tags/main", pin.merged)]);
+    other.run(&[
+        "push",
+        "-q",
+        "origin",
+        &format!("{}:refs/tags/main", pin.merged),
+    ]);
     let merge = || {
         let later = pin.commit(&other, "later");
         other.run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
@@ -102,7 +119,9 @@ fn a_pin_is_read_where_another_fetch_moved_main_under_its_own() {
     )
     .expect("a git");
 
-    let state = Git::new(&git).pin_state(&pin.clone, &sha(&later)).expect("a pin state");
+    let state = Git::new(&git)
+        .pin_state(&pin.clone, &sha(&later))
+        .expect("a pin state");
 
     assert_eq!(state, PinState::Merged);
     assert!(pin.dir.join("met").exists());

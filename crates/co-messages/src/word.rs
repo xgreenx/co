@@ -1,20 +1,49 @@
 //! The owner's word from the page: each form makes one sentence, and the sentence is the word. The daemon writes it down
 //! once, under a number, with the browser it came from; that number, looked up in the daemon's own log, is its proof.
 
-use std::fmt;
-use std::num::NonZeroUsize;
+use std::{
+    fmt,
+    num::NonZeroUsize,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refuses, TaskId, Way, WordId};
+use co_core::{
+    At,
+    Hex as _,
+    Lenient,
+    MANAGER,
+    MemberName,
+    Orbit,
+    Refuses,
+    TaskId,
+    Way,
+    WordId,
+    daemon::Route,
+};
 use co_ledger::decisions::RowName;
-use co_store::called::called;
-use co_store::order::Base;
-use serde::{Deserialize, Deserializer, Serialize};
+use co_store::{
+    called::called,
+    order::Base,
+};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::button::Mark;
-use crate::door::{Pass, Through};
-use crate::files::{Attached, LaidName, Picked, Stored};
+use crate::{
+    button::Mark,
+    door::{
+        Pass,
+        Through,
+    },
+    files::{
+        Attached,
+        LaidName,
+        Picked,
+        Stored,
+    },
+};
 
 mod change;
 mod log;
@@ -24,10 +53,24 @@ mod tell;
 
 use change::Thing;
 
-pub use change::{Applied, Changes, NotChanged};
+pub use change::{
+    Applied,
+    Changes,
+    NotChanged,
+};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Speakers, TakesFiles, Words};
+pub use said::{
+    Answered,
+    Came,
+    Company,
+    FileRooms,
+    LONGEST,
+    NotSaid,
+    Speakers,
+    TakesFiles,
+    Words,
+};
 pub use tell::WorkNotices;
 
 /// What the owner says with a form of the page.
@@ -213,7 +256,9 @@ enum Altered<'w> {
 impl Word {
     /// The word a stored field holds; none for a form this `co` does not know, which a later one wrote: its line keeps
     /// its number and its sentence. It is for `deserialize_with`.
-    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Word>, D::Error> {
+    fn known<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Word>, D::Error> {
         Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
 
@@ -248,7 +293,9 @@ impl Word {
             | Word::Task { text: typed }
             | Word::Line { text: typed, .. } => text(typed),
             Word::About {
-                task: id, text: typed, ..
+                task: id,
+                text: typed,
+                ..
             } => Parts {
                 task: Some(id),
                 ..text(typed)
@@ -314,25 +361,49 @@ impl Word {
         let written = |text| Written { text, files };
         match self {
             Word::Answer { text, .. } => format!("“{about}”: {}", written(text)),
-            Word::AskBack { text, .. } => format!("“{about}”, asks back: {}", written(text)),
+            Word::AskBack { text, .. } => {
+                format!("“{about}”, asks back: {}", written(text))
+            }
             Word::Task { text } => format!("A new task: {}", written(text)),
-            Word::Line { to, text } => format!("To {}: {}", called(to.as_str()), written(text)),
-            Word::About { task, row: None, text } => format!("About {task}: {}", written(text)),
+            Word::Line { to, text } => {
+                format!("To {}: {}", called(to.as_str()), written(text))
+            }
+            Word::About {
+                task,
+                row: None,
+                text,
+            } => format!("About {task}: {}", written(text)),
             Word::About {
                 task,
                 row: Some(row),
                 text,
             } => format!("About {task}/{row}: {}", written(text)),
-            Word::Staff { role, more: true } => format!("One more {:#}.", called(role.as_str())),
-            Word::Staff { role, more: false } => format!("Remove one {:#}.", called(role.as_str())),
-            Word::Assign { member, task } => format!("Move {} to {task}.", called(member.as_str())),
-            Word::Free { task, on: true } => format!("In {task}, ask me only about critical pull requests."),
-            Word::Free { task, on: false } => format!("In {task}, ask me before every merge."),
+            Word::Staff { role, more: true } => {
+                format!("One more {:#}.", called(role.as_str()))
+            }
+            Word::Staff { role, more: false } => {
+                format!("Remove one {:#}.", called(role.as_str()))
+            }
+            Word::Assign { member, task } => {
+                format!("Move {} to {task}.", called(member.as_str()))
+            }
+            Word::Free { task, on: true } => {
+                format!("In {task}, ask me only about critical pull requests.")
+            }
+            Word::Free { task, on: false } => {
+                format!("In {task}, ask me before every merge.")
+            }
             Word::Orbit { task, to } => format!("Move {task} to {}.", Place(*to)),
-            Word::RowOrbit { task, row, to } => format!("Move {row} of {task} to {}.", Place(*to)),
+            Word::RowOrbit { task, row, to } => {
+                format!("Move {row} of {task} to {}.", Place(*to))
+            }
             Word::Cancel { task, row } => format!("Cancel {row} of {task}."),
-            Word::PlaceTask { task, at, .. } => format!("Put {task} at place {at} of all tasks."),
-            Word::PlaceRow { task, row, at, .. } => format!("Put {row} at place {at} in {task}."),
+            Word::PlaceTask { task, at, .. } => {
+                format!("Put {task} at place {at} of all tasks.")
+            }
+            Word::PlaceRow { task, row, at, .. } => {
+                format!("Put {row} at place {at} in {task}.")
+            }
             Word::SetRow { task, row, at, .. } => {
                 format!("Set {row} of {task} to place {at} of all subtasks.")
             }
@@ -347,9 +418,13 @@ impl Word {
                     until.civil().strftime("%-d %B %Y at %H:%M")
                 )
             }
-            Word::Pause { task, on: true } => format!("Nobody starts anything new in {task}."),
+            Word::Pause { task, on: true } => {
+                format!("Nobody starts anything new in {task}.")
+            }
             Word::Pause { task, on: false } => format!("Continue {task}."),
-            Word::Quiet { on: true } => "This Mac builds one thing at a time, slowly.".to_owned(),
+            Word::Quiet { on: true } => {
+                "This Mac builds one thing at a time, slowly.".to_owned()
+            }
             Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
             Word::Undo { .. } => format!("Undo: {about}"),
         }
@@ -513,7 +588,11 @@ pub struct Asked {
 
 impl Asked {
     /// `sentence`, which `word` makes with `files`.
-    fn of(word: &Word, files: &[Picked], sentence: String) -> Result<Asked, serde_json::Error> {
+    fn of(
+        word: &Word,
+        files: &[Picked],
+        sentence: String,
+    ) -> Result<Asked, serde_json::Error> {
         let mark = Mark::of(&(word, files, &sentence))?;
         Ok(Asked { sentence, mark })
     }

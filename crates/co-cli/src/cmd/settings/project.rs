@@ -1,15 +1,34 @@
 //! `settings project`: what a Rust repository needs for co's checks, traces and questions.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_command::ghapp::{AppConfig, AppError};
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{Build, Command, CommandRunner, GitDir, IfThere as _, Repo, RunError};
-use co_review::sets::{Questions, QuestionsError};
+use co_command::ghapp::{
+    AppConfig,
+    AppError,
+};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    GitDir,
+    IfThere as _,
+    Repo,
+    RunError,
+    company::PROGRAM_REPOSITORY,
+};
+use co_review::sets::{
+    Questions,
+    QuestionsError,
+};
 use co_store::hooks::ReplaceAs as _;
 use thiserror::Error;
 
@@ -38,7 +57,9 @@ pub(crate) enum ProjectError {
     #[error("git knows no Cargo.toml in {}, so there is no Rust to set up", .0.display())]
     NoRust(PathBuf),
     /// The clone does not say which branch is the main one.
-    #[error("the clone does not say which branch is the main one: run `git remote set-head origin --auto` in it")]
+    #[error(
+        "the clone does not say which branch is the main one: run `git remote set-head origin --auto` in it"
+    )]
     NoMain,
     /// git gave no answer.
     #[error(transparent)]
@@ -79,17 +100,23 @@ pub(crate) struct SetUp {
 
 impl RustProject {
     /// The clone that holds `folder`.
-    pub(crate) fn at(folder: &Path, git: &impl CommandRunner) -> Result<RustProject, ProjectError> {
+    pub(crate) fn at(
+        folder: &Path,
+        git: &impl CommandRunner,
+    ) -> Result<RustProject, ProjectError> {
         let no_clone = || ProjectError::NoClone(folder.to_owned());
         let folder = fs::canonicalize(folder)?;
         let dir = GitDir::of(&folder).ok_or_else(no_clone)?;
         let repo = dir.origin().ok_or_else(no_clone)?;
         let clone = dir.checkout().to_owned();
-        let crates = Command::git(["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], GIT).cwd(&clone);
+        let crates =
+            Command::git(["ls-files", "-z", "--", "Cargo.toml", "*/Cargo.toml"], GIT)
+                .cwd(&clone);
         if git.run(&crates)?.checked()?.stdout.is_empty() {
             return Err(ProjectError::NoRust(clone));
         }
-        let named = git.run(&Command::git(["symbolic-ref", "--quiet", MAIN], GIT).cwd(&clone))?;
+        let named =
+            git.run(&Command::git(["symbolic-ref", "--quiet", MAIN], GIT).cwd(&clone))?;
         let main = String::from_utf8_lossy(&named.stdout)
             .trim()
             .strip_prefix("refs/remotes/origin/")
@@ -166,13 +193,19 @@ impl fmt::Display for SetUp {
             )?,
         }
         match (self.asks, self.asks_ways) {
-            (true, true) => writeln!(f, "- questions: those of the company's build/questions.toml")?,
+            (true, true) => writeln!(
+                f,
+                "- questions: those of the company's build/questions.toml"
+            )?,
             (true, false) => writeln!(
                 f,
                 "- questions, missing: build/questions.toml of the company has no `[ways]` and no `[traces]`, so nobody is \
                  asked about the traces"
             )?,
-            (false, _) => writeln!(f, "- questions, missing: the company has no build/questions.toml")?,
+            (false, _) => writeln!(
+                f,
+                "- questions, missing: the company has no build/questions.toml"
+            )?,
         }
         if !self.reached {
             writeln!(

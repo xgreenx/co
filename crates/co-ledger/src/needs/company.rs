@@ -1,18 +1,51 @@
 //! The company's open PRs beside its tasks, and what each section of the board takes from them.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 
-use co_core::company::BOARD_FIXTURES;
-use co_core::{At, PrState, PullRequestRef};
-use co_github::{Activity, Answers, ByPr, GitHubError, MergeState};
-use co_store::roster::Roster;
-use co_store::task::{Listing, NoCarry, Said, Task, Who};
+use co_core::{
+    At,
+    PrState,
+    PullRequestRef,
+    company::BOARD_FIXTURES,
+};
+use co_github::{
+    Activity,
+    Answers,
+    ByPr,
+    GitHubError,
+    MergeState,
+};
+use co_store::{
+    roster::Roster,
+    task::{
+        Listing,
+        NoCarry,
+        Said,
+        Task,
+        Who,
+    },
+};
 use indexmap::IndexMap;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use super::item::{Asked, Blocked, Item, Owner};
-use super::store::Approved;
-use super::{NeedsError, Prs, Reads};
+use super::{
+    NeedsError,
+    Prs,
+    Reads,
+    item::{
+        Asked,
+        Blocked,
+        Item,
+        Owner,
+    },
+    store::Approved,
+};
 
 /// A PR with its approvals in waits on its team lead this long after its last verdict or message.
 const LEAD: SignedDuration = SignedDuration::from_mins(30);
@@ -40,7 +73,11 @@ impl<'t> Company<'t> {
     ///
     /// The company's PRs open from the App or the owner's account, so its searches hold every open one: a merge turn
     /// whose PR is not among them is merged or closed, whatever the store says.
-    pub(crate) fn of(now: At, found: impl Iterator<Item = (PullRequestRef, Item)>, every: &'t Listing) -> Company<'t> {
+    pub(crate) fn of(
+        now: At,
+        found: impl Iterator<Item = (PullRequestRef, Item)>,
+        every: &'t Listing,
+    ) -> Company<'t> {
         let mut ours = IndexMap::new();
         ours.extend(found.filter(|(pr, _)| !Company::fixture(pr)));
         let links: Vec<(&PullRequestRef, &Task)> = every
@@ -88,7 +125,9 @@ impl<'t> Company<'t> {
 
     /// Its PRs that are neither a draft nor parked.
     pub(crate) fn ready(&self) -> impl Iterator<Item = (&PullRequestRef, &Item)> {
-        self.ours.iter().filter(|(_, item)| !item.draft && !item.parked())
+        self.ours
+            .iter()
+            .filter(|(_, item)| !item.draft && !item.parked())
     }
 
     /// Its PRs at their merge turn.
@@ -128,7 +167,12 @@ impl<'t> Company<'t> {
             .collect();
         found
             .into_iter()
-            .filter(|(pr, item)| !item.draft && !item.parked() && !in_tasks.contains(pr) && !Company::fixture(pr))
+            .filter(|(pr, item)| {
+                !item.draft
+                    && !item.parked()
+                    && !in_tasks.contains(pr)
+                    && !Company::fixture(pr)
+            })
             .map(|(pr, item)| {
                 let item = self.owned(&pr, item);
                 (pr, item)
@@ -149,10 +193,16 @@ impl<'t> Company<'t> {
         let parked = |pr: &PullRequestRef| self.ours.get(pr).is_some_and(Item::parked);
         let mut unmerged: Vec<Approved> = Approved::listed(&self.tasks(), &roster)
             .into_iter()
-            .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && self.age(&done.since) >= LEAD)
+            .filter(|done| {
+                !waiting.contains(&done.pr)
+                    && !parked(&done.pr)
+                    && self.age(&done.since) >= LEAD
+            })
             .collect();
-        let listed: Vec<PullRequestRef> = unmerged.iter().map(|done| done.pr.clone()).collect();
-        let (open, untold) = Answers::past_limit(reads.github.pr_states(&listed), &listed)?.apart();
+        let listed: Vec<PullRequestRef> =
+            unmerged.iter().map(|done| done.pr.clone()).collect();
+        let (open, untold) =
+            Answers::past_limit(reads.github.pr_states(&listed), &listed)?.apart();
         unread.extend(untold.prs().cloned());
         unmerged.retain(|done| open.get(&done.pr) == Some(&PrState::Open));
         Ok(unmerged)
@@ -171,13 +221,19 @@ impl<'t> Company<'t> {
                 Some((pr.clone(), asking))
             })
             .collect();
-        answer.sort_by_key(|(_, item)| (item.rank().0, item.asked.as_ref().map(|asked| asked.at)));
+        answer.sort_by_key(|(_, item)| {
+            (item.rank().0, item.asked.as_ref().map(|asked| asked.at))
+        });
         answer
     }
 
     /// Those of `found`, the PRs that request the owner's review, that are not `waiting` already: the ones to review,
     /// then the old ones.
-    pub(crate) fn review(&self, found: Prs, waiting: &BTreeSet<&PullRequestRef>) -> (Vec<Item>, Vec<Item>) {
+    pub(crate) fn review(
+        &self,
+        found: Prs,
+        waiting: &BTreeSet<&PullRequestRef>,
+    ) -> (Vec<Item>, Vec<Item>) {
         found
             .into_iter()
             .filter(|(pr, item)| !waiting.contains(pr) && !item.parked())
@@ -190,7 +246,9 @@ impl<'t> Company<'t> {
         let mut stale: Vec<Item> = self
             .ours
             .iter()
-            .filter(|(pr, item)| !shown.contains(pr) && !item.parked() && self.age(&item.updated) >= STALE)
+            .filter(|(pr, item)| {
+                !shown.contains(pr) && !item.parked() && self.age(&item.updated) >= STALE
+            })
             .map(|(pr, item)| self.owned(pr, item.clone()))
             .collect();
         stale.sort_by_key(|item| (item.rank().0, item.updated));
@@ -216,13 +274,17 @@ impl AtMerge {
         owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
         unread: &mut BTreeSet<PullRequestRef>,
     ) -> Result<Prs, NeedsError> {
-        let stacked = |pr: &PullRequestRef| states.get(pr).and_then(|state| state.stacked_on.as_ref());
+        let stacked = |pr: &PullRequestRef| {
+            states.get(pr).and_then(|state| state.stacked_on.as_ref())
+        };
         let mut gated = Vec::new();
         for one in self.prs.iter().filter(|(pr, _)| stacked(pr).is_none()) {
             match owner_merges(&one.0, &self.said.remove(&one.0).unwrap_or_default()) {
                 Ok(true) => gated.push(one),
                 Ok(false) => {}
-                Err(error) if error.limited() || matches!(error, GitHubError::Unasked) => {
+                Err(error)
+                    if error.limited() || matches!(error, GitHubError::Unasked) =>
+                {
                     unread.insert(one.0.clone());
                 }
                 Err(error) => return Err(error.into()),
@@ -249,7 +311,8 @@ impl AtMerge {
             let Some(base) = stacked(pr) else {
                 continue;
             };
-            let Some(mut at) = merge.iter().position(|(waiting, _)| waiting == base) else {
+            let Some(mut at) = merge.iter().position(|(waiting, _)| waiting == base)
+            else {
                 continue;
             };
             while merge

@@ -2,29 +2,69 @@
 //! what holds the row up, beside what `co` saw itself. An ask has the time of one point, from its first read or the end of its
 //! park, and its member is asked once at the end of it.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Build, TaskId};
-use co_ledger::gripes::Minutes;
-use co_ledger::times::Times;
-use co_messages::messages::record::{MessageId, Wake};
-use co_messages::messages::room::Room;
+use co_core::{
+    Build,
+    TaskId,
+};
+use co_ledger::{
+    gripes::Minutes,
+    times::Times,
+};
+use co_messages::messages::{
+    record::{
+        MessageId,
+        Wake,
+    },
+    room::Room,
+};
 use co_run::Runs;
-use co_store::order::Subtask;
-use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
-use co_store::roster::Roster;
-use co_store::store::ReadStore;
-use co_store::task::{Clock, Task, Tasks as _};
-use co_store::{OwnerCell, Points, Row, Waits};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    OwnerCell,
+    Points,
+    Row,
+    Waits,
+    order::Subtask,
+    raised::{
+        Stands,
+        TaskQuestions,
+        TellsQuestions as _,
+    },
+    roster::Roster,
+    store::ReadStore,
+    task::{
+        Clock,
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, PassError, Tell};
-use crate::rowtimes::RowTurns as _;
-use crate::taken::Taken;
+use crate::{
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+    rowtimes::RowTurns as _,
+    taken::Taken,
+};
 
 /// How often the duty looks: often enough beside the least time that points give.
 const PACE: Duration = Duration::from_secs(5 * 60);
@@ -85,7 +125,11 @@ impl fmt::Display for Used {
         let Some(row) = rows.first() else {
             return Ok(());
         };
-        let names = rows.iter().map(Subtask::to_string).collect::<Vec<_>>().join(", ");
+        let names = rows
+            .iter()
+            .map(Subtask::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
         let used = Minutes::from(clock.used());
         match gone {
             Gone::Half => write!(
@@ -150,7 +194,9 @@ impl Look {
     /// nobody has answered, and no merged request that waits to be seen live.
     fn in_hands(&self, task: &Task, row: &Row) -> bool {
         let taker = match row.cell() {
-            Some(OwnerCell::Took { by, .. }) => task.names.iter().find(|(_, name)| *name == by),
+            Some(OwnerCell::Took { by, .. }) => {
+                task.names.iter().find(|(_, name)| *name == by)
+            }
             _ => None,
         };
         let Some((session, _)) = taker else {
@@ -160,8 +206,12 @@ impl Look {
         let held = hold.is_some_and(|hold| hold.holds(&task.id, row.id()));
         let waits = self.waits.wait(&task.id, row).is_some();
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if asker == session);
-        let asks = self.questions.asked(&task.id).any(|raised| asks(&raised.stands));
-        let merged = task.merged_rows(None).contains_key(row.id()) && !Look::open_request(task, row);
+        let asks = self
+            .questions
+            .asked(&task.id)
+            .any(|raised| asks(&raised.stands));
+        let merged = task.merged_rows(None).contains_key(row.id())
+            && !Look::open_request(task, row);
         task.paused.is_none() && !(held || waits || asks || merged)
     }
 
@@ -178,13 +228,20 @@ impl Duty for Overtime {
     type Told = OvertimeTold;
     type Error = PassError;
 
-    fn pass(&mut self, told: &mut OvertimeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut OvertimeTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let Some(times) = Times::of(&self.build)? else {
             return Ok(Vec::new());
         };
         let all = self.store.tasks()?.tasks;
         let open: Vec<&Arc<Task>> = all.iter().filter(|task| task.open()).collect();
-        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let ids: Vec<TaskId> = open
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
         let questions = self.room.of(&ids)?;
         let waits = Waits::of(&all, |id| self.store.plan(id), &questions)?;
         let look = Look {
@@ -203,16 +260,24 @@ impl Duty for Overtime {
             // Rows taken together have one time, and one question.
             let mut takes: BTreeMap<Vec<&str>, Vec<&Row>> = BTreeMap::new();
             for row in rows.iter().filter(|row| row.unfinished()) {
-                takes.entry(task.taken_with(row.id())).or_default().push(row);
+                takes
+                    .entry(task.taken_with(row.id()))
+                    .or_default()
+                    .push(row);
             }
             for (together, mut own) in takes {
-                let Some(taken) = together.iter().find_map(|row| Taken::of(task, row)) else {
+                let Some(taken) = together.iter().find_map(|row| Taken::of(task, row))
+                else {
                     continue;
                 };
                 let take = taken.take;
                 // Whoever takes them next has a time of their own.
                 let key = format!("{id} {} {}", take.at, together.join(","));
-                let last = told.asked.as_ref().and_then(|asked| asked.get(&key)).copied();
+                let last = told
+                    .asked
+                    .as_ref()
+                    .and_then(|asked| asked.get(&key))
+                    .copied();
                 // A mark outlasts a wait of its rows.
                 asked.extend(last.map(|gone| (key.clone(), gone)));
                 own.retain(|row| look.in_hands(task, row));
@@ -228,7 +293,9 @@ impl Duty for Overtime {
                 };
                 let gone = if used >= whole {
                     Gone::All
-                } else if used + used >= whole && !own.iter().any(|row| Look::open_request(task, row)) {
+                } else if used + used >= whole
+                    && !own.iter().any(|row| Look::open_request(task, row))
+                {
                     Gone::Half
                 } else {
                     continue;
@@ -251,11 +318,19 @@ impl Duty for Overtime {
                     clock: clock(longest, self.runs.turns(task, longest.id())?),
                     gone,
                 };
-                tells.push(Tell::notice(take.name.clone(), used.to_string(), Wake::Ride));
+                tells.push(Tell::notice(
+                    take.name.clone(),
+                    used.to_string(),
+                    Wake::Ride,
+                ));
             }
         }
         told.asked = Some(asked);
-        let stopped = look.roster.hold.as_ref().is_some_and(|hold| hold.except.is_empty());
+        let stopped = look
+            .roster
+            .hold
+            .as_ref()
+            .is_some_and(|hold| hold.except.is_empty());
         if let Some(given) = times.time(Points::ONE).filter(|_| !stopped) {
             tells.extend(self.late(&mut told.asks, &look.roster, given, now));
         }
@@ -276,7 +351,9 @@ impl Overtime {
         let mut late: BTreeMap<String, Vec<Late>> = BTreeMap::new();
         self.room.read(|mailroom| {
             let staff = |member: &str| roster.by_session(member).is_some();
-            for (member, sent, since) in mailroom.in_hands().filter(|(member, ..)| staff(member)) {
+            for (member, sent, since) in
+                mailroom.in_hands().filter(|(member, ..)| staff(member))
+            {
                 let used = now.duration_since(since.into());
                 if used >= whole {
                     late.entry(member.to_owned()).or_default().push(Late {
@@ -295,7 +372,13 @@ impl Overtime {
         late.values_mut()
             .for_each(|asks| asks.retain(|one| !before.contains(&one.ask)));
         let asks = late.into_iter().filter(|(_, late)| !late.is_empty());
-        asks.map(|(member, late)| Tell::notice(member, AsksOver { late: &late, given }.to_string(), Wake::Ride))
-            .collect()
+        asks.map(|(member, late)| {
+            Tell::notice(
+                member,
+                AsksOver { late: &late, given }.to_string(),
+                Wake::Ride,
+            )
+        })
+        .collect()
     }
 }

@@ -1,40 +1,68 @@
 //! What a member does next, and how its requests stand.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
 use co_core::company::REPOSITORY;
 use co_ledger::decisions::KeptLedger;
 use co_messages::answer::Served;
-use co_review::early::{EarlyRoute, EarlyWords};
-use co_review::free::FreeRoute;
-use co_review::merge::FilesRoute;
-use co_review::settled::SettledStates;
-use co_review::state::StateRoute;
-use co_watch::conflicts::given::{GivenRoute, Givens};
-use co_watch::crowded::{CrowdRoute, FirstRoute};
-use co_watch::duty::Records;
-use co_watch::next::{NextRoute, Nexts};
+use co_review::{
+    early::{
+        EarlyRoute,
+        EarlyWords,
+    },
+    free::FreeRoute,
+    merge::FilesRoute,
+    settled::SettledStates,
+    state::StateRoute,
+};
+use co_watch::{
+    conflicts::given::{
+        GivenRoute,
+        Givens,
+    },
+    crowded::{
+        CrowdRoute,
+        FirstRoute,
+    },
+    duty::Records,
+    next::{
+        NextRoute,
+        Nexts,
+    },
+};
 
 use super::Handlers;
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::copies::CopyUse;
-use crate::cmd::daemon::early::KeptEarly;
-use crate::cmd::daemon::free::Free;
-use crate::cmd::daemon::fresh::Freshness;
-use crate::cmd::daemon::moving::Moving;
-use crate::cmd::daemon::news::News;
-use crate::cmd::daemon::own_runs::OwnRuns;
-use crate::cmd::daemon::pieces::Pieces;
-use crate::cmd::daemon::rests::Rests;
-use crate::cmd::daemon::states::{FilesAtMerge, States};
-use crate::cmd::settings::kept::KeptChecks;
+use crate::cmd::{
+    daemon::{
+        Daemon,
+        common::Common,
+        copies::CopyUse,
+        early::KeptEarly,
+        free::Free,
+        fresh::Freshness,
+        moving::Moving,
+        news::News,
+        own_runs::OwnRuns,
+        pieces::Pieces,
+        rests::Rests,
+        states::{
+            FilesAtMerge,
+            States,
+        },
+    },
+    settings::kept::KeptChecks,
+};
 
 impl Common<'_> {
     /// The handlers of a member's next piece, its rest and its news, of where a request stands, and of the
     /// App's tokens for its calls.
     pub fn work(&self) -> Handlers {
-        let Daemon { home, store, id, .. } = self.daemon;
+        let Daemon {
+            home, store, id, ..
+        } = self.daemon;
         let identify = &self.identify;
         let sending = self.sending();
         let reading = self.reading();
@@ -120,9 +148,15 @@ impl Common<'_> {
             Arc::new(Served::<EarlyRoute, _>::of(early, identify.clone())),
             Arc::new(Served::<StateRoute, _>::of(states, identify.clone())),
             Arc::new(Served::<FilesRoute, _>::of(files, identify.clone())),
-            Arc::new(Served::<CrowdRoute, _>::of(self.crowd.clone(), identify.clone())),
+            Arc::new(Served::<CrowdRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
             Arc::new(self.daemon.linter.clone()),
-            Arc::new(Served::<FirstRoute, _>::of(self.crowd.clone(), identify.clone())),
+            Arc::new(Served::<FirstRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
             Arc::new(rests),
             Arc::new(freshness),
             Arc::new(pieces),

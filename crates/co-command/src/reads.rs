@@ -1,21 +1,45 @@
 //! A member's reads on the owner's login: gh's words taken apart, checked and put together again, and the gh that the
 //! daemon runs them with, so the login never leaves it.
 
-use std::collections::HashMap;
-use std::iter;
-use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    iter,
+    path::PathBuf,
+    sync::{
+        LazyLock,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::daemon::Route;
-use co_core::{Clock, Command, CommandRunner, Env, Refuses, Repo, RunError, Whole as _, pattern};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Clock,
+    Command,
+    CommandRunner,
+    Env,
+    Refuses,
+    Repo,
+    RunError,
+    Whole as _,
+    daemon::Route,
+    pattern,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::shim::{GhCall, ShimEnv as _};
+use crate::shim::{
+    GhCall,
+    ShimEnv as _,
+};
 
 /// How long one read may take, all its pages included.
 pub const DEADLINE: Duration = Duration::from_secs(60);
@@ -43,14 +67,16 @@ const FOLDER: &str = "/";
 const PATH: &str = "/usr/bin:/bin";
 
 /// A link to a pull request or an issue on GitHub, whole.
-static NUMBER_LINK: LazyLock<Regex> =
-    pattern!(r"(?i)^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)(?:[/?#].*)?$");
+static NUMBER_LINK: LazyLock<Regex> = pattern!(
+    r"(?i)^https?://(?:www\.)?github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues)/(\d+)(?:[/?#].*)?$"
+);
 
 /// The number of a pull request or an issue, whole.
 pub(crate) static NUMBER: LazyLock<Regex> = pattern!(r"^#?\d+$");
 
 /// GitHub's link to the next page among the heads of an answer, its query alone.
-static NEXT: LazyLock<Regex> = pattern!(r#"(?im)^link:.*?<https://api\.github\.com/[^>?]*\?([^>]*)>; rel="next""#);
+static NEXT: LazyLock<Regex> =
+    pattern!(r#"(?im)^link:.*?<https://api\.github\.com/[^>?]*\?([^>]*)>; rel="next""#);
 
 /// A place in a route that gh fills in from its folder, which the daemon's gh has none of.
 static FILLED: LazyLock<Regex> = pattern!(r"\{|:(?:owner|repo|branch)(?:[^a-z]|$)");
@@ -73,7 +99,8 @@ static ACCOUNT: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9-]*$");
 
 /// What in a filter leads a search out of its repository: GitHub reads the filters of a list as one search, in which
 /// each of these adds places or an alternative.
-static LEAVES: LazyLock<Regex> = pattern!(r"(?i)[()]|\bOR\b|\b(?:repo|org|user|owner|enterprise)\s*:");
+static LEAVES: LazyLock<Regex> =
+    pattern!(r"(?i)[()]|\bOR\b|\b(?:repo|org|user|owner|enterprise)\s*:");
 
 /// The headers a read may send: the form of the answer and the version of the API.
 const HEADERS: [&str; 2] = ["accept", "x-github-api-version"];
@@ -156,7 +183,9 @@ pub trait Here {
             return Ok(route);
         }
         let repo = self.repo().ok_or(NoRead::NoRepo)?;
-        Ok(route.replace("{owner}", repo.owner()).replace("{repo}", repo.name()))
+        Ok(route
+            .replace("{owner}", repo.owner())
+            .replace("{repo}", repo.name()))
     }
 }
 
@@ -350,12 +379,19 @@ impl Form {
         let prints = PRINTS
             .iter()
             .filter(|(_, long, _)| self.names != Names::Route || *long != "json");
-        self.flags.iter().chain(prints).copied().find(|flag| named(flag))
+        self.flags
+            .iter()
+            .chain(prints)
+            .copied()
+            .find(|flag| named(flag))
     }
 
     /// Whether `-R` names its repository.
     fn takes_repo(&self) -> bool {
-        matches!(self.names, Names::None | Names::Pull | Names::Issue | Names::Release)
+        matches!(
+            self.names,
+            Names::None | Names::Pull | Names::Issue | Names::Release
+        )
     }
 }
 
@@ -389,7 +425,11 @@ impl Steps<'_> {
 
     /// Whether they are a name in git, as a branch or a tag has it. It holds no `:`, so gh reads no address in it.
     fn name_a_ref(&self) -> bool {
-        let part = |part: &str| !part.starts_with('.') && !part.ends_with(['.', ' ']) && !part.ends_with(".lock");
+        let part = |part: &str| {
+            !part.starts_with('.')
+                && !part.ends_with(['.', ' '])
+                && !part.ends_with(".lock")
+        };
         self.stay()
             && self.0.split('/').all(part)
             && !self.0.contains([' ', '~', '^', ':', '*', '[', '%'])
@@ -416,14 +456,20 @@ impl Of {
         let mut steps = path.split('/');
         match (steps.next(), steps.next(), steps.next(), steps.next()) {
             (Some("repos"), Some(owner), Some(name), part) => {
-                let part = part.map(|first| iter::once(first).chain(steps).collect::<Vec<_>>().join("/"));
+                let part = part.map(|first| {
+                    iter::once(first).chain(steps).collect::<Vec<_>>().join("/")
+                });
                 if part.is_some_and(|part| !PARTS.is_match(&part)) {
                     return Err(strange());
                 }
-                Ok(Of::Repo(format!("{owner}/{name}").parse().map_err(|_| strange())?))
+                Ok(Of::Repo(
+                    format!("{owner}/{name}").parse().map_err(|_| strange())?,
+                ))
             }
             // What else stands below an account can show what the login alone may see elsewhere, such as its events.
-            (Some("orgs" | "users"), Some(account), None | Some("repos"), None) if ACCOUNT.is_match(account) => {
+            (Some("orgs" | "users"), Some(account), None | Some("repos"), None)
+                if ACCOUNT.is_match(account) =>
+            {
                 Ok(Of::Account(account.to_lowercase()))
             }
             (Some("rate_limit"), None, None, None) => Ok(Of::Nobody),
@@ -474,7 +520,8 @@ impl Read {
             Names::Pull | Names::Issue => match word {
                 Some(word) => match NUMBER_LINK.captures(&word) {
                     Some(link) => {
-                        let repo = link[1].parse().map_err(|_| NoRead::Strange(word.clone()))?;
+                        let repo =
+                            link[1].parse().map_err(|_| NoRead::Strange(word.clone()))?;
                         (Of::Repo(repo), Some(link[2].to_owned()))
                     }
                     None => (
@@ -496,7 +543,9 @@ impl Read {
                 (Of::Repo(named.map_or_else(folder, Ok)?), None)
             }
             Names::Account => match word {
-                Some(account) if ACCOUNT.is_match(&account) => (Of::Account(account.to_lowercase()), None),
+                Some(account) if ACCOUNT.is_match(&account) => {
+                    (Of::Account(account.to_lowercase()), None)
+                }
                 Some(other) => return Err(NoRead::Strange(other)),
                 None => return Err(NoRead::Subject("account")),
             },
@@ -505,7 +554,12 @@ impl Read {
                 (Of::route(&route)?, Some(route))
             }
         };
-        Ok(Read { form, of, flags, word })
+        Ok(Read {
+            form,
+            of,
+            flags,
+            word,
+        })
     }
 
     /// Whose data it shows.
@@ -531,7 +585,9 @@ impl Read {
         });
         let query = next.map_or_else(
             || {
-                let own = query.split('&').filter(|field| !field.is_empty() && !sized(field));
+                let own = query
+                    .split('&')
+                    .filter(|field| !field.is_empty() && !sized(field));
                 own.map(str::to_owned)
                     .chain([format!("per_page={PAGE}")])
                     .collect::<Vec<_>>()
@@ -563,7 +619,9 @@ impl Read {
         }));
         let word = match (&self.word, &self.of) {
             (Some(word), _) => Some(word.clone()),
-            (None, Of::Repo(repo)) if self.form.names == Names::Repo => Some(repo.to_string()),
+            (None, Of::Repo(repo)) if self.form.names == Names::Repo => {
+                Some(repo.to_string())
+            }
             (None, Of::Account(account)) => Some(account.clone()),
             (None, _) => None,
         };
@@ -620,7 +678,8 @@ impl Words {
                 .find(|form| of_command(form) && form.verb == lead.get(1).copied())
             {
                 Some(form) => break form,
-                None if lead.len() == 1 && FORMS.iter().any(|form| of_command(&form)) => {}
+                None if lead.len() == 1 && FORMS.iter().any(|form| of_command(&form)) => {
+                }
                 None => return Err(NoRead::Command(lead.join(" "))),
             }
         };
@@ -665,7 +724,9 @@ impl Words {
         if arg == "-R" || arg == "--repo" {
             return Some(None);
         }
-        let value = arg.strip_prefix("--repo=").or_else(|| arg.strip_prefix("-R"))?;
+        let value = arg
+            .strip_prefix("--repo=")
+            .or_else(|| arg.strip_prefix("-R"))?;
         Some(Some(value.strip_prefix('=').unwrap_or(value).to_owned()))
     }
 
@@ -689,7 +750,11 @@ impl Words {
 
     /// Takes the flag `arg`, its value from `rest` where none is attached. Short flags in a run are refused, but for one
     /// with its value attached.
-    fn flag<'a>(&mut self, arg: &str, rest: &mut impl Iterator<Item = &'a String>) -> Result<(), NoRead> {
+    fn flag<'a>(
+        &mut self,
+        arg: &str,
+        rest: &mut impl Iterator<Item = &'a String>,
+    ) -> Result<(), NoRead> {
         let (flag, attached) = match arg.strip_prefix("--") {
             Some(long) => {
                 let (name, value) = long
@@ -704,7 +769,11 @@ impl Words {
                 let value = value
                     .strip_prefix('=')
                     .or(Some(value).filter(|value| !value.is_empty()));
-                (self.form.flag(|(name, ..)| name.is_some() && *name == short), value)
+                (
+                    self.form
+                        .flag(|(name, ..)| name.is_some() && *name == short),
+                    value,
+                )
             }
         };
         let (_, name, takes) = flag.ok_or_else(|| self.no_flag(arg))?;
@@ -735,13 +804,17 @@ impl Takes {
             Takes::Text => true,
             Takes::Filter => !LEAVES.is_match(value),
             Takes::Header => {
-                let name = value.split_once(':').map(|(name, _)| name.trim().to_ascii_lowercase());
+                let name = value
+                    .split_once(':')
+                    .map(|(name, _)| name.trim().to_ascii_lowercase());
                 name.is_some_and(|name| HEADERS.contains(&name.as_str()))
                     && !value.contains(char::is_control)
                     && !value.to_ascii_lowercase().contains("octet-stream")
             }
             Takes::Method => value == "GET",
-            Takes::Limit => value.parse::<usize>().is_ok_and(|limit| (1..=MOST).contains(&limit)),
+            Takes::Limit => value
+                .parse::<usize>()
+                .is_ok_and(|limit| (1..=MOST).contains(&limit)),
             Takes::Branch => Steps(value).name_a_ref(),
         }
     }
@@ -757,7 +830,9 @@ pub enum ReadError {
     #[error("{0} is no public repository, and the company's App is not on its account")]
     Private(Repo),
     /// GitHub did not say whether the repository is public.
-    #[error("whether {0} is a public repository is not known, so another try may bring it: {1}")]
+    #[error(
+        "whether {0} is a public repository is not known, so another try may bring it: {1}"
+    )]
     Unseen(Repo, String),
     /// The company's App is not on the account.
     #[error("the company's App is not on the account {0}")]
@@ -771,7 +846,9 @@ pub enum ReadError {
     #[error(transparent)]
     Run(#[from] RunError),
     /// gh printed something else than text, or too much.
-    #[error("the answer is no text of at most {LONGEST} bytes, and the daemon gives nothing else")]
+    #[error(
+        "the answer is no text of at most {LONGEST} bytes, and the daemon gives nothing else"
+    )]
     NoText,
 }
 
@@ -799,9 +876,14 @@ impl<'a> Page<'a> {
             .split_once("\r\n\r\n")
             .filter(|(heads, _)| heads.starts_with("HTTP/"))
         else {
-            return Page { body: out, next: None };
+            return Page {
+                body: out,
+                next: None,
+            };
         };
-        let next = NEXT.captures(heads).and_then(|link| Some(link.get(1)?.as_str()));
+        let next = NEXT
+            .captures(heads)
+            .and_then(|link| Some(link.get(1)?.as_str()));
         Page { body, next }
     }
 
@@ -811,12 +893,19 @@ impl<'a> Page<'a> {
         if read.has("slurp") {
             return format!("[{}]", parts.join(","));
         }
-        let lists = parts
-            .iter()
-            .map(|part| part.trim().strip_prefix('[')?.strip_suffix(']').map(str::trim));
-        match lists.collect::<Option<Vec<_>>>().filter(|_| !read.has("jq")) {
+        let lists = parts.iter().map(|part| {
+            part.trim()
+                .strip_prefix('[')?
+                .strip_suffix(']')
+                .map(str::trim)
+        });
+        match lists
+            .collect::<Option<Vec<_>>>()
+            .filter(|_| !read.has("jq"))
+        {
             Some(lists) => {
-                let filled: Vec<_> = lists.into_iter().filter(|list| !list.is_empty()).collect();
+                let filled: Vec<_> =
+                    lists.into_iter().filter(|list| !list.is_empty()).collect();
                 format!("[{}]", filled.join(","))
             }
             None => parts.concat(),
@@ -866,7 +955,11 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// What gh prints for `read`; `installed` tells whether the company's App is on an account.
-    pub fn read(&self, read: &Read, installed: impl Fn(&str) -> bool) -> Result<Shown, ReadError> {
+    pub fn read(
+        &self,
+        read: &Read,
+        installed: impl Fn(&str) -> bool,
+    ) -> Result<Shown, ReadError> {
         let running = self.begin()?;
         match read.whose() {
             Of::Nobody => {}
@@ -884,7 +977,11 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
 
     /// Lets a read that shows `repos` run until the answer is dropped, where [`OwnersGh::read`] would read
     /// each of them.
-    pub fn allow(&self, repos: &[&Repo], installed: impl Fn(&str) -> bool) -> Result<Running<'_>, ReadError> {
+    pub fn allow(
+        &self,
+        repos: &[&Repo],
+        installed: impl Fn(&str) -> bool,
+    ) -> Result<Running<'_>, ReadError> {
         let running = self.begin()?;
         for repo in repos {
             self.shows(repo, &installed)?;
@@ -893,7 +990,11 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     }
 
     /// An error unless a member may read `repo`: the App is on its account, or everybody may.
-    fn shows(&self, repo: &Repo, installed: &impl Fn(&str) -> bool) -> Result<(), ReadError> {
+    fn shows(
+        &self,
+        repo: &Repo,
+        installed: &impl Fn(&str) -> bool,
+    ) -> Result<(), ReadError> {
         match installed(repo.owner()) || self.is_public(repo)? {
             true => Ok(()),
             false => Err(ReadError::Private(repo.clone())),
@@ -902,7 +1003,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
 
     /// All pages of `read`, a route, as gh puts them together.
     fn pages(&self, read: &Read) -> Result<Shown, ReadError> {
-        let ends = self.clock.now() + SignedDuration::from_secs(DEADLINE.as_secs().cast_signed());
+        let ends = self.clock.now()
+            + SignedDuration::from_secs(DEADLINE.as_secs().cast_signed());
         let mut parts = Vec::new();
         let mut next: Option<String> = None;
         loop {
@@ -946,7 +1048,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
             return Ok(true);
         }
         let route = format!("repos/{repo}");
-        let ask = ["api", "--method=GET", "--jq=.visibility", "--", &route].map(str::to_owned);
+        let ask =
+            ["api", "--method=GET", "--jq=.visibility", "--", &route].map(str::to_owned);
         let told = self.run(ask.into(), LOOK)?;
         let public = match told.code {
             0 => told.out.trim() == "public",
@@ -964,16 +1067,24 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
     /// What gh prints for `args` within `longest`.
     fn run(&self, args: Vec<String>, longest: Duration) -> Result<Shown, ReadError> {
         let argv = iter::once(self.gh.display().to_string()).chain(args);
-        let command = Command::new(argv, longest).cwd(FOLDER).env(self.env()).guest(LONGEST);
+        let command = Command::new(argv, longest)
+            .cwd(FOLDER)
+            .env(self.env())
+            .guest(LONGEST);
         let done = self.runner.run(&command)?;
         let text = |bytes: Vec<u8>| match u64::try_from(bytes.len()) {
-            Ok(length) if length < LONGEST => String::from_utf8(bytes).map_err(|_| ReadError::NoText),
+            Ok(length) if length < LONGEST => {
+                String::from_utf8(bytes).map_err(|_| ReadError::NoText)
+            }
             _ => Err(ReadError::NoText),
         };
         Ok(Shown {
             out: text(done.stdout)?,
             err: text(done.stderr)?,
-            code: done.code.and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
+            code: done
+                .code
+                .and_then(|code| u8::try_from(code).ok())
+                .unwrap_or(1),
         })
     }
 
@@ -984,7 +1095,8 @@ impl<R: CommandRunner, C: Clock> OwnersGh<R, C> {
         let own = Env([("HOME".into(), home), ("PATH".into(), PATH.into())].into());
         let mut env = own.for_gh(None);
         let fixed = [("GH_HOST", "github.com"), ("GH_NO_UPDATE_NOTIFIER", "1")];
-        env.0.extend(fixed.map(|(name, value)| (name.into(), value.into())));
+        env.0
+            .extend(fixed.map(|(name, value)| (name.into(), value.into())));
         env
     }
 }

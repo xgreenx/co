@@ -1,15 +1,33 @@
 //! The news waiting for the worker, and the file that holds it over a restart.
 
-use crate::event::OutsidePost;
-use crate::hook::delivery::Kind;
-use crate::state::StateFile;
-use co_core::{PullRequestRef, Repo, Sha, Whole as _};
-use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::{Condvar, Mutex};
-use std::time::{Duration, Instant};
+use crate::{
+    event::OutsidePost,
+    hook::delivery::Kind,
+    state::StateFile,
+};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+    Whole as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::PathBuf,
+    sync::{
+        Condvar,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 /// The most news waiting for the worker; past it an event is refused, and GitHub lists the delivery as failed.
 const WAITING: usize = 1024;
@@ -43,7 +61,9 @@ impl News {
     pub(crate) fn of(kind: Kind) -> Option<News> {
         match kind {
             Kind::PullRequest => Some(News::Moved),
-            Kind::PullRequestReview | Kind::PullRequestReviewComment => Some(News::Review),
+            Kind::PullRequestReview | Kind::PullRequestReviewComment => {
+                Some(News::Review)
+            }
             Kind::IssueComment => Some(News::Comment),
             Kind::CheckSuite | Kind::CheckRun => Some(News::Ci),
             Kind::WorkflowRun | Kind::Issues | Kind::Push => None,

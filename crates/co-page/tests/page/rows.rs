@@ -1,23 +1,63 @@
 //! `page.rows`: how far each row of a plan is, what it comes after, and what stays off the page.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::sync::Arc;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{FeatureSaid, Finished, Orbit, PrRow, RowMoved};
-use co_fixtures::tasks::{linked, step};
-use co_page::OneTask;
-use co_page::features::{FeatureCounts, Told, Unread};
-use co_page::plans::Progress;
-use co_page::rows::{PlanRow, Rows, TaskPlan};
+use co_core::{
+    FeatureSaid,
+    Finished,
+    Orbit,
+    PrRow,
+    RowMoved,
+    daemon::Serves as _,
+};
+use co_fixtures::tasks::{
+    linked,
+    step,
+};
+use co_page::{
+    OneTask,
+    features::{
+        FeatureCounts,
+        Told,
+        Unread,
+    },
+    plans::Progress,
+    rows::{
+        PlanRow,
+        Rows,
+        TaskPlan,
+    },
+};
 use co_shown::Line;
-use co_store::raised::{Raised, RaisedId, Stands};
-use co_store::spec::FeatureState;
-use co_store::task::Step;
+use co_store::{
+    raised::{
+        Raised,
+        RaisedId,
+        Stands,
+    },
+    spec::FeatureState,
+    task::Step,
+};
 
-use crate::day::{Page, at, created, taken};
-use crate::tasks::{plan, texts};
+use crate::{
+    day::{
+        Page,
+        at,
+        created,
+        taken,
+    },
+    tasks::{
+        plan,
+        texts,
+    },
+};
 
 /// A plan of `rows`, each `task | owner | after | state`.
 fn ordered(rows: &[&str]) -> String {
@@ -74,13 +114,24 @@ fn each_row_says_how_far_it_is_and_which_come_first() {
 
     assert_eq!(
         texts(rows.iter().map(|row| &row.id)),
-        ["Core", "Cart", "Till", "Cart~2", "Sign", "Attic", "Porch", "Gate"]
+        [
+            "Core", "Cart", "Till", "Cart~2", "Sign", "Attic", "Porch", "Gate"
+        ]
     );
     let states: Vec<Progress> = rows.iter().map(|row| row.state).collect();
     let (done, held, waiting) = (Progress::Done, Progress::Held, Progress::Waiting);
     assert_eq!(
         states,
-        [done, done, held, waiting, held, Progress::Dropped, waiting, waiting]
+        [
+            done,
+            done,
+            held,
+            waiting,
+            held,
+            Progress::Dropped,
+            waiting,
+            waiting
+        ]
     );
     let after: Vec<String> = rows.iter().map(|row| words(&row.after)).collect();
     assert_eq!(after, ["", "", "", "Core Till", "", "", "", ""]);
@@ -100,7 +151,8 @@ fn each_row_says_how_much_work_it_is_where_its_plan_does() {
     page.write("T-0001", "plan.md", plan);
 
     let rows = page.rows("T-0001").expect("the rows");
-    let points: Vec<Option<u8>> = rows.iter().map(|row| row.points.map(u8::from)).collect();
+    let points: Vec<Option<u8>> =
+        rows.iter().map(|row| row.points.map(u8::from)).collect();
     assert_eq!(points, [Some(0), Some(13), None, None]);
 }
 
@@ -146,10 +198,18 @@ fn a_row_whose_words_hold_a_secret_shows_none_of_them() {
     let page = Page::open();
     let secret = format!("npm_{}", "a1B2c3D4e5F6".repeat(3));
     let rows = [
-        format!("R1 **The cart reads {secret}.** It keeps its goods. | free (developer) | any | open"),
-        format!("R2 **The till counts them.** It reads {secret}. | free (developer) | any | open"),
+        format!(
+            "R1 **The cart reads {secret}.** It keeps its goods. | free (developer) | any | open"
+        ),
+        format!(
+            "R2 **The till counts them.** It reads {secret}. | free (developer) | any | open"
+        ),
     ];
-    page.write("T-0001", "plan.md", &ordered(&rows.each_ref().map(String::as_str)));
+    page.write(
+        "T-0001",
+        "plan.md",
+        &ordered(&rows.each_ref().map(String::as_str)),
+    );
 
     let rows = page.rows("T-0001").expect("the rows");
 
@@ -207,7 +267,13 @@ fn a_row_of_another_task_comes_first_where_the_after_cell_names_it() {
 
     let elsewhere = |row: &PlanRow| {
         let first = row.elsewhere.iter();
-        let first = first.map(|first| (first.task.to_string(), first.row.as_str().to_owned(), first.state));
+        let first = first.map(|first| {
+            (
+                first.task.to_string(),
+                first.row.as_str().to_owned(),
+                first.state,
+            )
+        });
         first.collect::<Vec<_>>()
     };
     let ink = ("T-0004".to_owned(), "Ink".to_owned(), Progress::Done);
@@ -217,7 +283,13 @@ fn a_row_of_another_task_comes_first_where_the_after_cell_names_it() {
     let first: Vec<_> = rows[1..].iter().map(elsewhere).collect();
     assert_eq!(
         first,
-        [vec![brush], vec![pen.clone()], vec![ink, pen], vec![quill], vec![]]
+        [
+            vec![brush],
+            vec![pen.clone()],
+            vec![ink, pen],
+            vec![quill],
+            vec![]
+        ]
     );
     assert_eq!(words(&rows[5].words), "T-0004 Paint");
 }
@@ -258,7 +330,8 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     page.log("T-0004", 0, "local_manager", created());
     page.write("T-0004", "plan.md", &plan(&["Ink | dev-1 | done"]));
     let shut = page.home.path().join("tasks/T-0004/plan.md");
-    fs::set_permissions(&shut, Permissions::from_mode(0o000)).expect("a plan that cannot be read");
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))
+        .expect("a plan that cannot be read");
     let taken = "dev-1 (took; was free (developer))";
     let rows = [
         format!("Cart | {taken} | Q-0012 | open"),
@@ -271,7 +344,12 @@ fn a_row_is_begun_once_all_it_waits_for_has_come() {
     let table = format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}");
     page.write("T-0001", "plan.md", &format!("# Plan\n\n{table}"));
     page.log("T-0002", 0, "local_manager", created());
-    page.log("T-0002", 1, "local_manager", step(Step::Done, "all is live"));
+    page.log(
+        "T-0002",
+        1,
+        "local_manager",
+        step(Step::Done, "all is live"),
+    );
     page.write("T-0002", "plan.md", &format!("# Plan\n\n{table}"));
     let states = |task| {
         let rows = page.rows(task).expect("the rows");
@@ -292,7 +370,11 @@ fn a_row_says_on_which_orbit_it_was_placed() {
     page.write(
         "T-0001",
         "plan.md",
-        &plan(&["Cart | dev-1 | open", "Till | dev-1 | open", "Sign | dev-1 | done"]),
+        &plan(&[
+            "Cart | dev-1 | open",
+            "Till | dev-1 | open",
+            "Sign | dev-1 | done",
+        ]),
     );
     for row in ["Till", "Sign"] {
         let moved = RowMoved {
@@ -322,7 +404,10 @@ fn what_the_list_holds_looks_like_nothing() {
     page.write(
         "T-0001",
         "plan.md",
-        &ordered(&["Cart | dev-1 | after #71 | open", "Till | dev-1 | any | open"]),
+        &ordered(&[
+            "Cart | dev-1 | after #71 | open",
+            "Till | dev-1 | any | open",
+        ]),
     );
 
     let told = |task: &str| page.rows(task).map(|rows| rows.len());
@@ -331,7 +416,10 @@ fn what_the_list_holds_looks_like_nothing() {
         let rows = page.rows(task).expect("the rows");
         texts(rows.iter().map(|row| &row.id)).join(" ")
     };
-    assert_eq!((ids("T-0001"), ids("T-0004")), ("Till".into(), "Ink".into()));
+    assert_eq!(
+        (ids("T-0001"), ids("T-0004")),
+        ("Till".into(), "Ink".into())
+    );
     let refused = |task: &str| told(task).expect_err("no task").replace(task, "it");
     assert_eq!(refused("T-0008"), refused("T-0999"));
 }
@@ -355,7 +443,10 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
     page.write(
         "T-0001",
         "plan.md",
-        &serving(&["Cart | dev-1 | Talk, Said | done", "Till | dev-1 | Files | open"]),
+        &serving(&[
+            "Cart | dev-1 | Talk, Said | done",
+            "Till | dev-1 | Files | open",
+        ]),
     );
     page.write(
         "T-0002",
@@ -383,9 +474,18 @@ fn each_feature_says_how_far_it_is_and_the_counts_agree() {
     };
     let states: Vec<(&str, FeatureState)> = features
         .iter()
-        .map(|feature| (feature.name.as_ref().map_or("-", Line::as_str), feature.state))
+        .map(|feature| {
+            (
+                feature.name.as_ref().map_or("-", Line::as_str),
+                feature.state,
+            )
+        })
         .collect();
-    let (done, building, missing) = (FeatureState::Done, FeatureState::Building, FeatureState::Missing);
+    let (done, building, missing) = (
+        FeatureState::Done,
+        FeatureState::Building,
+        FeatureState::Missing,
+    );
     assert_eq!(
         states,
         [
@@ -424,5 +524,8 @@ fn a_feature_file_that_cannot_be_read_says_so_and_keeps_the_rows() {
     let answer = page.plan_of("T-0001").expect("the rows");
     assert_eq!(answer.rows.len(), 1);
     assert_eq!(answer.spec, Some(Told::Unread(Unread::Unread)));
-    assert_eq!(page.standing().remove(0).more.spec, Some(Told::Unread(Unread::Unread)));
+    assert_eq!(
+        page.standing().remove(0).more.spec,
+        Some(Told::Unread(Unread::Unread))
+    );
 }

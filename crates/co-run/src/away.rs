@@ -2,15 +2,30 @@
 //! commit's with changes of text that the search before a push passes, and its command is one that text answers, in plain
 //! words. The files go there with the words, so what nobody released yet stays.
 
-use std::collections::BTreeSet;
-use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    num::NonZeroUsize,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{At, CommandRunner, Repo, Sha};
+use co_core::{
+    At,
+    CommandRunner,
+    Repo,
+    Sha,
+};
 use serde::Deserialize;
 
-use crate::entry::What;
-use crate::lanes::{NamedTests, Program};
+use crate::{
+    entry::What,
+    lanes::{
+        NamedTests,
+        Program,
+    },
+};
 
 mod door;
 mod git;
@@ -19,12 +34,25 @@ mod macos;
 mod seen;
 mod sends;
 
-pub use door::{JOB, Relayed};
-use git::{Change, Git};
-pub use machine::{Machine, Parcel, Reach};
+pub use door::{
+    JOB,
+    Relayed,
+};
+use git::{
+    Change,
+    Git,
+};
+pub use machine::{
+    Machine,
+    Parcel,
+    Reach,
+};
 use macos::MacCode;
 pub use seen::Look;
-use seen::{GitHub, Shown};
+use seen::{
+    GitHub,
+    Shown,
+};
 pub use sends::Sends;
 
 /// Where GitHub shows its repositories.
@@ -75,7 +103,11 @@ impl Leaves {
 
     /// Whether nobody outside may see `branch` yet.
     fn hides(&self, branch: &str) -> bool {
-        let hidden = |part: &str| self.unseen.iter().any(|begins| part.starts_with(begins.as_str()));
+        let hidden = |part: &str| {
+            self.unseen
+                .iter()
+                .any(|begins| part.starts_with(begins.as_str()))
+        };
         branch.split('/').any(hidden)
     }
 }
@@ -141,7 +173,11 @@ pub struct Job {
 
 impl Job {
     /// The files of `clone` in which it changes code that macOS alone compiles, which the other machine does not build.
-    pub fn unbuilt(&self, clone: &Path, runner: &dyn CommandRunner) -> Result<BTreeSet<String>, Stays> {
+    pub fn unbuilt(
+        &self,
+        clone: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<BTreeSet<String>, Stays> {
         MacCode::unbuilt(&Git { clone, runner }, &self.commit)
     }
 }
@@ -150,7 +186,12 @@ impl Job {
 pub trait Search {
     /// What it finds in the changes of `commit` on `base`, in `clone`; none where it finds nothing. An error where it did
     /// not search.
-    fn finds(&self, clone: &Path, base: &Sha, commit: &Sha) -> Result<Option<String>, String>;
+    fn finds(
+        &self,
+        clone: &Path,
+        base: &Sha,
+        commit: &Sha,
+    ) -> Result<Option<String>, String>;
 }
 
 /// The files of a run, beside what GitHub shows of their repository.
@@ -188,13 +229,19 @@ impl Away<'_> {
         if what.mac.is_some() {
             return Err(Stays::here("it is for this machine"));
         }
-        if let Some(front) = what.front.as_ref().filter(|front| !self.leaves.front.contains(*front)) {
+        if let Some(front) = what
+            .front
+            .as_ref()
+            .filter(|front| !self.leaves.front.contains(*front))
+        {
             return Err(Stays::Here(format!(
                 "a run in front for its {front} needs this machine"
             )));
         }
         let command = self.command(what)?;
-        let (Some(repo), Some(commit), Some(tree)) = (&what.repo, &what.commit, &what.tree) else {
+        let (Some(repo), Some(commit), Some(tree)) =
+            (&what.repo, &what.commit, &what.tree)
+        else {
             return Err(Stays::here("it is of no commit"));
         };
         let git = Git {
@@ -259,11 +306,18 @@ impl Away<'_> {
         {
             let why = format!("the other machine takes plain words alone, not {odd:?}");
             return Err(match odd.contains(' ') {
-                true => Stays::Amiss(format!("{why}: write each word by itself, without quotes around them")),
+                true => Stays::Amiss(format!(
+                    "{why}: write each word by itself, without quotes around them"
+                )),
                 false => Stays::Here(why),
             });
         }
-        if !self.leaves.programs.iter().any(|program| program.starts(command)) {
+        if !self
+            .leaves
+            .programs
+            .iter()
+            .any(|program| program.starts(command))
+        {
             let asked: Vec<&str> = command.iter().take(3).map(String::as_str).collect();
             return Err(Stays::Here(format!(
                 "text from another machine does not answer `{}`",
@@ -272,7 +326,11 @@ impl Away<'_> {
         }
         let threads = self.leaves.threads;
         if browser
-            && Word::workers(command).any(|asked| asked.parse().map_or(true, |asked: usize| asked > threads.get()))
+            && Word::workers(command).any(|asked| {
+                asked
+                    .parse()
+                    .map_or(true, |asked: usize| asked > threads.get())
+            })
         {
             return Err(Stays::Amiss(format!(
                 "one place on the other machine has {threads} threads: write --workers={threads} or fewer, or leave it out"
@@ -293,12 +351,19 @@ impl Away<'_> {
 
     /// Refuses tests that macOS alone runs, picked by their names.
     fn for_mac(git: &Git<'_>, commit: &Sha, command: &[String]) -> Result<(), Stays> {
-        let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty()) else {
+        let Some(tests) = NamedTests::of(command).filter(|tests| !tests.names.is_empty())
+        else {
             return Ok(());
         };
         let code = MacCode::of(git, commit)?;
-        match tests.names.iter().find(|name| code.runs(&tests.suites, name)) {
-            Some(name) => Err(Stays::Here(format!("`{name}` picks tests for macOS alone"))),
+        match tests
+            .names
+            .iter()
+            .find(|name| code.runs(&tests.suites, name))
+        {
+            Some(name) => {
+                Err(Stays::Here(format!("`{name}` picks tests for macOS alone")))
+            }
             None => Ok(()),
         }
     }
@@ -322,7 +387,11 @@ impl Away<'_> {
     /// of theirs that is one of such a branch's own.
     fn unseen(&self, files: &Files<'_>) -> Result<(), Stays> {
         let Files {
-            git, commit, tree, own, ..
+            git,
+            commit,
+            tree,
+            own,
+            ..
         } = files;
         let branches = ["refs/heads", "refs/remotes"];
         let refs = git.read(&[
@@ -331,10 +400,19 @@ impl Away<'_> {
             branches[0],
             branches[1],
         ])?;
-        let refs: Vec<(&str, &str)> = refs.lines().filter_map(|line| line.split_once(' ')).collect();
+        let refs: Vec<(&str, &str)> = refs
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .collect();
         // A look for the branches behind which it lies walks their commits: most runs are of a branch's last one.
         if own.contains(commit) && !refs.iter().any(|(tip, _)| *tip == commit.as_str()) {
-            let holding = git.read(&["for-each-ref", "--contains", commit.as_str(), branches[0], branches[1]])?;
+            let holding = git.read(&[
+                "for-each-ref",
+                "--contains",
+                commit.as_str(),
+                branches[0],
+                branches[1],
+            ])?;
             if holding.is_empty() {
                 return Err(Stays::Amiss(
                     "GitHub does not show its commit, and no branch holds it: --mac unpublished for work on a finding \
@@ -345,10 +423,13 @@ impl Away<'_> {
         }
         let stood = git.stood(files.since, own)?;
         if let Some(branch) = stood.iter().find(|branch| self.leaves.hides(branch)) {
-            return Err(Stays::Here(format!("nobody outside may see the branch {branch} yet")));
+            return Err(Stays::Here(format!(
+                "nobody outside may see the branch {branch} yet"
+            )));
         }
         let names = refs.into_iter().map(|(_, name)| name);
-        let hidden: Vec<&str> = names.filter(|branch| self.leaves.hides(branch)).collect();
+        let hidden: Vec<&str> =
+            names.filter(|branch| self.leaves.hides(branch)).collect();
         if hidden.is_empty() {
             return Ok(());
         }
@@ -382,15 +463,25 @@ impl Away<'_> {
     /// over it. What browser tests left behind stays out, but for the files of it that git knows: by its index, or by the
     /// run's commit where the clone stands on another one by now.
     fn changes(&self, files: &Files<'_>, base: &Sha) -> Result<Sha, Stays> {
-        let Files { git, commit, tree, .. } = files;
+        let Files {
+            git, commit, tree, ..
+        } = files;
         let mut known = git.names(&["ls-files", "-z"])?;
         if git.sha("HEAD")? != **commit {
-            known.extend(git.names(&["ls-tree", "-r", "-z", "--name-only", commit.as_str()])?);
+            known.extend(git.names(&[
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                commit.as_str(),
+            ])?);
         }
         let left: Vec<String> = git
             .names(&["ls-tree", "-r", "-z", "--name-only", tree.as_str()])?
             .into_iter()
-            .filter(|path| path.split('/').any(|part| part == LEFT_BEHIND) && !known.contains(path))
+            .filter(|path| {
+                path.split('/').any(|part| part == LEFT_BEHIND) && !known.contains(path)
+            })
             .collect();
         let tree = git.without(tree, &left)?;
         let mut changed = git.changed(base, &tree)?;
@@ -401,25 +492,37 @@ impl Away<'_> {
                 "it changes {path}, which the search before a push does not read"
             ))
         };
-        if let Some(change) = changed.iter().find(|change| !TEXT.contains(&change.mode.as_str())) {
+        if let Some(change) = changed
+            .iter()
+            .find(|change| !TEXT.contains(&change.mode.as_str()))
+        {
             return Err(unread(change));
         }
         let held = git.held(changed.iter().map(|change| change.blob.as_str()))?;
-        let is_text = |held: &[u8]| !held.contains(&0) && std::str::from_utf8(held).is_ok();
-        if let Some((change, _)) = changed.iter().zip(&held).find(|(_, held)| !is_text(held)) {
+        let is_text =
+            |held: &[u8]| !held.contains(&0) && std::str::from_utf8(held).is_ok();
+        if let Some((change, _)) =
+            changed.iter().zip(&held).find(|(_, held)| !is_text(held))
+        {
             return Err(unread(change));
         }
         let made = git.commit(base, &tree)?;
         match self.search.finds(git.clone, base, &made) {
             Ok(None) => Ok(made),
             Ok(Some(found)) => {
-                let found: Vec<&str> = found.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+                let found: Vec<&str> = found
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .collect();
                 let found: String = found.join("; ").chars().take(300).collect();
                 Err(Stays::Here(format!(
                     "the search before a push stops its changes: {found}"
                 )))
             }
-            Err(why) => Err(Stays::Shut(format!("the search before a push did not run: {why}"))),
+            Err(why) => Err(Stays::Shut(format!(
+                "the search before a push did not run: {why}"
+            ))),
         }
     }
 }
@@ -433,7 +536,13 @@ impl Files<'_> {
         }
         let mut nearest: Option<(usize, Sha)> = None;
         for held in self.git.below(&self.own)? {
-            let changed = ["diff-tree", "-r", "--name-only", held.as_str(), self.tree.as_str()];
+            let changed = [
+                "diff-tree",
+                "-r",
+                "--name-only",
+                held.as_str(),
+                self.tree.as_str(),
+            ];
             let changed = self.git.read(&changed)?.lines().count();
             if nearest.as_ref().is_none_or(|(fewest, _)| changed < *fewest) {
                 nearest = Some((changed, held));
@@ -455,7 +564,9 @@ impl<'w> Word<'w> {
             return self.names();
         }
         match self.0.split_once('=') {
-            Some((option, name)) if browser && NAMING.contains(&option) => Word(name).names(),
+            Some((option, name)) if browser && NAMING.contains(&option) => {
+                Word(name).names()
+            }
             _ => self.plain(),
         }
     }
@@ -470,18 +581,18 @@ impl<'w> Word<'w> {
             && word.chars().all(known)
             && !word.contains("..")
             && !(letter && word.contains('/'))
-            && self
-                .before(&['/'])
-                .all(|before| before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c)))
+            && self.before(&['/']).all(|before| {
+                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+            })
     }
 
     /// Whether it is a name of tests, in one line, that holds no place on this machine.
     fn names(&self) -> bool {
         !self.0.is_empty()
             && self.0.chars().all(|c| matches!(c, ' '..='~'))
-            && self
-                .before(&['/', '~'])
-                .all(|before| before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.".contains(c)))
+            && self.before(&['/', '~']).all(|before| {
+                before.is_some_and(|c| c.is_ascii_alphanumeric() || "_.".contains(c))
+            })
     }
 
     /// What stands before each of `signs` in it; none at its start.
@@ -493,11 +604,14 @@ impl<'w> Word<'w> {
 
     /// How many workers `command` asks for, each time it says so.
     fn workers(command: &[String]) -> impl Iterator<Item = &str> {
-        let number = |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
+        let number =
+            |word: &str| !word.is_empty() && word.bytes().all(|b| b.is_ascii_digit());
         command.iter().enumerate().filter_map(move |(at, word)| {
             let asked = match word.as_str() {
                 "--workers" | "-j" => command.get(at + 1)?.as_str(),
-                word => word.strip_prefix("--workers=").or_else(|| word.strip_prefix("-j"))?,
+                word => word
+                    .strip_prefix("--workers=")
+                    .or_else(|| word.strip_prefix("-j"))?,
             };
             number(asked).then_some(asked)
         })

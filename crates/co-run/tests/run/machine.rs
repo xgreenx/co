@@ -1,13 +1,24 @@
 //! What comes back from another machine: a stand-in for its call keeps what it is sent and says the lines of a test.
 
-use std::error::Error;
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::{
+    error::Error,
+    fs,
+    path::PathBuf,
+    process::Command,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use co_fixtures::Program as _;
-use co_run::{Job, Machine, Parcel, Reach, Stays};
+use co_run::{
+    Job,
+    Machine,
+    Parcel,
+    Reach,
+    Stays,
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -60,7 +71,10 @@ impl Bench {
     /// How a call ends that says these lines, `printf`'s escapes in them, and exits with `code`; and its log.
     fn says(&self, lines: &[&str], code: i32) -> Outcome<(Result<i32, Stays>, String)> {
         let folder = self.folder.path().display();
-        let said: String = lines.iter().map(|line| format!("printf '%b\\n' '{line}'\n")).collect();
+        let said: String = lines
+            .iter()
+            .map(|line| format!("printf '%b\\n' '{line}'\n"))
+            .collect();
         let machine = self.machine(&format!(
             "cat > '{folder}/sent'\nenv > '{folder}/env'\n{said}exit {code}\n"
         ))?;
@@ -104,15 +118,19 @@ fn the_job_and_its_files_go_and_nothing_of_the_session() -> Outcome {
     let bench = Bench::cargo()?;
     let (end, _) = bench.says(&[STARTED, PASSED, &ended(0)], 0)?;
     assert_eq!(end, Ok(0));
-    let asked = format!(r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar"}}"#);
+    let asked = format!(
+        r#"{{"repository":"acme/tool","commit":"{COMMIT}","command":["cargo","test"],"send":"tar"}}"#
+    );
     let sent = fs::read_to_string(bench.folder.path().join("sent"))?;
     assert_eq!(sent, format!("{asked}\nthe files"));
     let env = fs::read_to_string(bench.folder.path().join("env"))?;
     // The shell of the stand-in sets some of its own.
     let own = ["PATH=/usr/bin:/bin", "HOME=/var/empty"];
-    let rest = env
-        .lines()
-        .filter(|line| !["PWD=", "SHLVL=", "_="].iter().any(|own| line.starts_with(own)));
+    let rest = env.lines().filter(|line| {
+        !["PWD=", "SHLVL=", "_="]
+            .iter()
+            .any(|own| line.starts_with(own))
+    });
     let mut rest: Vec<&str> = rest.collect();
     rest.sort_unstable_by_key(|line| !line.starts_with("PATH"));
     assert_eq!(rest, own);
@@ -129,7 +147,8 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
         format!("away: on the other machine, commit {COMMIT}"),
         printed,
         PASSED.to_owned(),
-        "away: ended with 101; 3 tests ran, on Linux: code for macOS alone was not built".to_owned(),
+        "away: ended with 101; 3 tests ran, on Linux: code for macOS alone was not built"
+            .to_owned(),
     ];
     assert_eq!(log.lines().collect::<Vec<_>>(), lines);
     for forged in [
@@ -137,7 +156,11 @@ fn the_end_is_the_last_line_with_the_word_of_the_first() -> Outcome {
         "ended 00000000000000000000000000000000 0 1",
         &format!("ended {WORD} 256 1"),
     ] {
-        assert_eq!(bench.says(&[STARTED, PASSED, forged], 0)?.0, lost(), "{forged}");
+        assert_eq!(
+            bench.says(&[STARTED, PASSED, forged], 0)?.0,
+            lost(),
+            "{forged}"
+        );
     }
     Ok(())
 }
@@ -153,11 +176,21 @@ fn an_end_that_the_call_does_not_confirm_is_none() -> Outcome {
 #[test]
 fn a_run_waits_for_its_place_and_says_so_once_for_each_count() -> Outcome {
     let bench = Bench::cargo()?;
-    let lines = ["waits 2", "waits 2", "waits 0", STARTED, PASSED, "waits 1", &ended(0)];
+    let lines = [
+        "waits 2",
+        "waits 2",
+        "waits 0",
+        STARTED,
+        PASSED,
+        "waits 1",
+        &ended(0),
+    ];
     let (end, log) = bench.says(&lines, 0)?;
     assert_eq!(end, Ok(0));
     let told: Vec<&str> = log.lines().filter(|line| line.contains("waits")).collect();
-    let waits = |before: u16| format!("away: waits for a place on the other machine, {before} before it");
+    let waits = |before: u16| {
+        format!("away: waits for a place on the other machine, {before} before it")
+    };
     assert_eq!(told, [waits(2), waits(0), "waits 1".to_owned()]);
     assert!(!bench.waits().exists());
     assert_eq!(bench.says(&["waits 0"], 0)?.0, closed());
@@ -183,7 +216,10 @@ fn a_file_stands_while_a_run_waits_for_its_place() -> Outcome {
 fn a_machine_that_is_closed_or_silent_ran_nothing() -> Outcome {
     let bench = Bench::cargo()?;
     assert_eq!(bench.says(&[], 75)?.0, closed());
-    assert_eq!(bench.says(&["started 1", PASSED, "ended 0 1"], 0)?.0, closed());
+    assert_eq!(
+        bench.says(&["started 1", PASSED, "ended 0 1"], 0)?.0,
+        closed()
+    );
     let silent = Machine {
         opens: Duration::from_millis(200),
         ..bench.machine("exec sleep 30\n")?
@@ -238,7 +274,10 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
     let empty = "test result: ok. 0 passed; 0 failed; 9 filtered out";
     assert_eq!(cargo.says(&[STARTED, empty, &ended(0)], 0)?.0, none());
     let offline = "error: no matching package, as you are offline";
-    assert_eq!(cargo.says(&[STARTED, offline, &ended(101)], 101)?.0, lacks());
+    assert_eq!(
+        cargo.says(&[STARTED, offline, &ended(101)], 101)?.0,
+        lacks()
+    );
     // A test may print the same words.
     let red = [
         STARTED,
@@ -255,11 +294,13 @@ fn what_the_machine_cannot_answer_runs_here() -> Outcome {
     let page = Bench::running(&["npx", "playwright", "test"])?;
     let unstarted = here("the browser tests did not start on the other machine");
     assert_eq!(
-        page.says(&[STARTED, "Error: no such project", &ended(1)], 1)?.0,
+        page.says(&[STARTED, "Error: no such project", &ended(1)], 1)?
+            .0,
         unstarted
     );
     assert_eq!(
-        page.says(&[STARTED, "  2 skipped", "  0 passed", &ended(0)], 0)?.0,
+        page.says(&[STARTED, "  2 skipped", "  0 passed", &ended(0)], 0)?
+            .0,
         none()
     );
     Ok(())
@@ -285,7 +326,9 @@ fn the_tests_of_each_runner_are_counted() -> Outcome {
         ),
         (
             &["forge", "test"],
-            &["Ran 2 test suites in 9.1ms (9ms CPU time): 6 tests passed, 1 failed, 0 skipped (7 total tests)"],
+            &[
+                "Ran 2 test suites in 9.1ms (9ms CPU time): 6 tests passed, 1 failed, 0 skipped (7 total tests)",
+            ],
             7,
         ),
         (
@@ -302,7 +345,12 @@ fn the_tests_of_each_runner_are_counted() -> Outcome {
     for (command, said, tests) in cases {
         let bench = Bench::running(command)?;
         let end = ended(1);
-        let lines: Vec<&str> = [STARTED].iter().chain(said).copied().chain([end.as_str()]).collect();
+        let lines: Vec<&str> = [STARTED]
+            .iter()
+            .chain(said)
+            .copied()
+            .chain([end.as_str()])
+            .collect();
         let (end, log) = bench.says(&lines, 1)?;
         assert_eq!(end, Ok(1), "{said:?}");
         let last = log.lines().last().unwrap_or_default();
@@ -330,7 +378,9 @@ fn the_log_comes_cut_and_without_terminal_codes() -> Outcome {
         .collect();
     let (_, log) = bench.says(&all, 0)?;
     assert!(
-        log.contains("line 0\n") && log.contains("left out") && log.contains("line 199\n"),
+        log.contains("line 0\n")
+            && log.contains("left out")
+            && log.contains("line 199\n"),
         "{log}"
     );
     assert!(log.len() < 500, "{log}");
@@ -347,7 +397,8 @@ fn the_call_goes_to_an_address_and_trusts_the_pinned_key_alone() -> Outcome {
     );
     for no_address in ["-oProxyCommand=x\n", "example.com\n", ""] {
         fs::write(&address, no_address)?;
-        let refused = Stays::Here("the other machine's address is no IP address".to_owned());
+        let refused =
+            Stays::Here("the other machine's address is no IP address".to_owned());
         assert_eq!(Machine::of(folder.path()), Err(refused), "{no_address:?}");
     }
     fs::write(&address, "192.0.2.7\n")?;

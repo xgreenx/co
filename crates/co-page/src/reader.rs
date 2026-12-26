@@ -1,15 +1,35 @@
 //! How a record of the store goes out to the page.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::{At, Build, MemberName, PrState, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{
+    At,
+    Build,
+    MemberName,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+};
 use co_ledger::Projects;
-use co_messages::members::{KeptStaff, Members};
-use co_shown::{Line, PageScreen, Screens};
-use co_store::index::Index;
-use co_store::roster::Directory;
-use co_store::task::Task;
+use co_messages::members::{
+    KeptStaff,
+    Members,
+};
+use co_shown::{
+    Line,
+    PageScreen,
+    Screens,
+};
+use co_store::{
+    index::Index,
+    roster::Directory,
+    task::Task,
+};
 
 use crate::decisions::Places;
 
@@ -23,7 +43,10 @@ pub(crate) struct Reader {
 
 impl Reader {
     /// A reader of what `staff` keeps, under the list as it stands now.
-    pub(crate) fn of(staff: &KeptStaff, screens: &dyn Screens) -> Result<Reader, Refusal> {
+    pub(crate) fn of(
+        staff: &KeptStaff,
+        screens: &dyn Screens,
+    ) -> Result<Reader, Refusal> {
         let Members { directory, .. } = staff.members()?;
         // Outside a read of the staff, which the judge itself reads.
         let screen = screens.screen()?;
@@ -46,8 +69,14 @@ impl Reader {
     }
 
     /// Those of `merges`, of a task with the repositories `repos`, that the page may name.
-    pub(crate) fn shown_merges(&self, merges: Vec<(PullRequestRef, At)>, repos: &[Repo]) -> Vec<(PullRequestRef, At)> {
-        let shown = |(pr, _): &(PullRequestRef, At)| !self.screen.names([pr.to_string().as_str()], repos);
+    pub(crate) fn shown_merges(
+        &self,
+        merges: Vec<(PullRequestRef, At)>,
+        repos: &[Repo],
+    ) -> Vec<(PullRequestRef, At)> {
+        let shown = |(pr, _): &(PullRequestRef, At)| {
+            !self.screen.names([pr.to_string().as_str()], repos)
+        };
         merges.into_iter().filter(shown).collect()
     }
 
@@ -60,7 +89,11 @@ impl Reader {
     /// The name of the member with session `session`, one that left too.
     pub(crate) fn member(&self, session: &str) -> Option<MemberName> {
         let Directory { names, former, .. } = &*self.directory;
-        names.get(session).or_else(|| former.get(session))?.parse().ok()
+        names
+            .get(session)
+            .or_else(|| former.get(session))?
+            .parse()
+            .ok()
     }
 
     /// The member that a record names `name`, or by the session of one.
@@ -80,16 +113,26 @@ impl Reader {
 }
 
 /// The open tasks that the page never shows, by their ids, under the list as it stands now.
-pub fn hidden_tasks(staff: &KeptStaff, screens: &dyn Screens, build: &Build) -> Result<BTreeSet<String>, Refusal> {
+pub fn hidden_tasks(
+    staff: &KeptStaff,
+    screens: &dyn Screens,
+    build: &Build,
+) -> Result<BTreeSet<String>, Refusal> {
     let reader = Reader::of(staff, screens)?;
     let projects = Projects::of(build)?;
     let hidden = staff.read(|index, _| {
         let places = Places::of(index, projects);
         let hides = |task: &&Task| {
             let repos = places.of_task(&task.id).unwrap_or_default();
-            reader.screen.names([task.id.as_str(), task.title.as_str()], repos)
+            reader
+                .screen
+                .names([task.id.as_str(), task.title.as_str()], repos)
         };
-        index.open().filter(hides).map(|task| task.id.clone()).collect()
+        index
+            .open()
+            .filter(hides)
+            .map(|task| task.id.clone())
+            .collect()
     })?;
     Ok(hidden)
 }
@@ -105,12 +148,17 @@ pub(crate) trait Links {
 
 impl Links for Task {
     fn repos(&self) -> Vec<Repo> {
-        self.repos.iter().filter_map(|repo| repo.parse().ok()).collect()
+        self.repos
+            .iter()
+            .filter_map(|repo| repo.parse().ok())
+            .collect()
     }
 
     fn merges(&self) -> Vec<(PullRequestRef, At)> {
         let settled = self.settled.values();
         let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
-        merged.map(|settled| (settled.body.url.clone(), settled.at)).collect()
+        merged
+            .map(|settled| (settled.body.url.clone(), settled.at))
+            .collect()
     }
 }

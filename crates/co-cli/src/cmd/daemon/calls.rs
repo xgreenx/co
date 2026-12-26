@@ -1,23 +1,54 @@
 //! The door through which a run's own process reaches the other machine: the daemon starts the call, which macOS's lock
 //! keeps from that process, and passes nothing itself.
 
-use std::io::{self, Read as _};
-use std::os::fd::OwnedFd;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::Duration;
+use std::{
+    io::{
+        self,
+        Read as _,
+    },
+    os::{
+        fd::OwnedFd,
+        unix::net::{
+            UnixListener,
+            UnixStream,
+        },
+    },
+    path::PathBuf,
+    process::{
+        Command,
+        ExitStatus,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::daemon::{Caller, StoreId};
-use co_core::{Home, Refusal, TEAM_LEAD};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_messages::server::Peer as _;
-use co_messages::unaccepted::Unaccepted;
-use co_run::{JOB, Relayed};
+use co_core::{
+    Home,
+    Refusal,
+    TEAM_LEAD,
+    daemon::{
+        Caller,
+        StoreId,
+    },
+};
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+    server::Peer as _,
+    unaccepted::Unaccepted,
+};
+use co_run::{
+    JOB,
+    Relayed,
+};
 use co_sys::NewSession as _;
 
 use super::installed::Installed;
@@ -105,7 +136,8 @@ impl Calls {
 
     /// Starts the call for the process behind `stream` and waits for its end.
     fn answer(&self, mut stream: UnixStream) -> Result<ExitStatus, Refusal> {
-        let lost = |error: io::Error| Refusal::new(format!("the caller is lost: {error}"));
+        let lost =
+            |error: io::Error| Refusal::new(format!("the caller is lost: {error}"));
         let caller = Caller::peer(&stream).map_err(lost)?;
         let asker = self.installed.asker(&caller)?;
         stream.set_read_timeout(Some(SAYS)).map_err(lost)?;

@@ -1,17 +1,35 @@
 //! A task's `spec.md`: what the task must be able to do, one line a feature, and how far each feature is.
 
-use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    borrow::Borrow,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{At, Body, TaskId};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Body,
+    TaskId,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::plan::{FEATURE, Plan, RowState};
-use crate::store::StoreError;
-use crate::task::Task;
+use crate::{
+    plan::{
+        FEATURE,
+        Plan,
+        RowState,
+    },
+    store::StoreError,
+    task::Task,
+};
 
 /// The columns of a table of features.
 pub const COLUMNS: [&str; 3] = [NAME, FEATURE, STATE];
@@ -39,8 +57,13 @@ impl FeatureName {
         if NONE.contains(&cell.to_lowercase().as_str()) {
             return Vec::new();
         }
-        let names = cell.split(',').map(|name| name.trim_matches([' ', '*', '`']));
-        names.filter(|name| !name.is_empty()).map(FeatureName::from).collect()
+        let names = cell
+            .split(',')
+            .map(|name| name.trim_matches([' ', '*', '`']));
+        names
+            .filter(|name| !name.is_empty())
+            .map(FeatureName::from)
+            .collect()
     }
 
     /// The task whose feature it is, where a row of the task `own` names it.
@@ -120,7 +143,9 @@ pub enum SpecError {
     #[error("{0}. Escape a `|` inside a cell as `\\|`")]
     Cells(String),
     /// A header of features without its `|---|` line, or inside a code fence.
-    #[error("a table of features reads as text: {0}. Put its `|---|` line under the header, outside a code fence")]
+    #[error(
+        "a table of features reads as text: {0}. Put its `|---|` line under the header, outside a code fence"
+    )]
     Text(String),
     /// A name that is not one word.
     #[error("the name `{0}` is not one word of letters, digits and `-`")]
@@ -132,7 +157,9 @@ pub enum SpecError {
     #[error("`{0}` says not what the feature is")]
     Silent(String),
     /// A state that is neither empty nor `done`.
-    #[error("the state of `{name}` is `{state}`: it is empty, or `{STOOD}` for a feature that stood before its rows")]
+    #[error(
+        "the state of `{name}` is `{state}`: it is empty, or `{STOOD}` for a feature that stood before its rows"
+    )]
     State {
         /// The feature.
         name: String,
@@ -308,7 +335,9 @@ impl Building {
     /// When each row that `task`'s log ended as done last ended.
     fn ended(task: &Task) -> BTreeMap<&str, At> {
         let ends = task.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(end) if end.dropped.is_none() => Some((end.row.as_str(), event.at)),
+            Body::Finished(end) if end.dropped.is_none() => {
+                Some((end.row.as_str(), event.at))
+            }
             _ => None,
         });
         ends.collect()
@@ -317,7 +346,9 @@ impl Building {
     /// When the sentence of each feature of `task` last changed.
     fn said(task: &Task) -> BTreeMap<String, At> {
         let said = task.events.iter().filter_map(|event| match &event.body {
-            Body::FeatureSaid(said) => Some(said.names.iter().map(move |name| (name.clone(), event.at))),
+            Body::FeatureSaid(said) => {
+                Some(said.names.iter().map(move |name| (name.clone(), event.at)))
+            }
             _ => None,
         });
         said.flatten().collect()
@@ -339,14 +370,15 @@ impl Building {
     /// did; no moment where no log says it.
     pub fn done(&self, task: &str, name: &str) -> Option<(&FeatureRow, Option<At>)> {
         let said = self.said_at(task, name);
-        let done = self
-            .rows_of(task, name)
-            .iter()
-            .filter_map(|(row, built)| match (built, said) {
+        let done = self.rows_of(task, name).iter().filter_map(|(row, built)| {
+            match (built, said) {
                 (Built::Done(at), None) => Some((row, *at)),
-                (Built::Done(Some(at)), Some(said)) if at > said => Some((row, Some(*at))),
+                (Built::Done(Some(at)), Some(said)) if at > said => {
+                    Some((row, Some(*at)))
+                }
                 _ => None,
-            });
+            }
+        });
         done.max_by_key(|(_, at)| *at)
     }
 
@@ -377,7 +409,8 @@ impl Building {
     /// The open rows that name the feature `name` of `task`.
     pub fn open(&self, task: &str, name: &str) -> impl Iterator<Item = &FeatureRow> {
         let rows = self.rows_of(task, name).iter();
-        rows.filter(|(_, built)| *built == Built::Open).map(|(row, _)| row)
+        rows.filter(|(_, built)| *built == Built::Open)
+            .map(|(row, _)| row)
     }
 
     fn rows_of(&self, task: &str, name: &str) -> &[(FeatureRow, Built)] {

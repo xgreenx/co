@@ -1,19 +1,27 @@
 //! The trial of a program on a store of its own: this build passes it, and a build that does one thing wrong fails at the
 //! step that does it.
 
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::process::Command as Process;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+    path::PathBuf,
+    process::Command as Process,
+};
 
 #[cfg(target_os = "macos")]
 use co_cli::cmd::update::trial::Passed;
-use co_cli::cmd::update::trial::{GITHUB, Trial, Tries as _};
+use co_cli::cmd::update::trial::{
+    GITHUB,
+    Trial,
+    Tries as _,
+};
 use co_core::Home;
 #[cfg(target_os = "macos")]
 use co_core::SANDBOX;
-use co_fixtures::Program as _;
-use co_fixtures::renamed::Renamed;
+use co_fixtures::{
+    Program as _,
+    renamed::Renamed,
+};
 use co_sys::FileLock;
 use tempfile::TempDir;
 
@@ -28,7 +36,8 @@ struct Tried {
 impl Tried {
     /// One whose program is this build.
     fn open() -> Tried {
-        let company = Renamed::serving(env!("CARGO_BIN_EXE_co").as_ref()).expect("a company");
+        let company =
+            Renamed::serving(env!("CARGO_BIN_EXE_co").as_ref()).expect("a company");
         Tried {
             company,
             home: short_home(),
@@ -44,9 +53,11 @@ impl Tried {
         symlink(at("build"), at("bin/build")).expect("the tables");
         fs::rename(at("bin/co"), at("bin/real/co")).expect("the program");
         // The daemon knows a member's session by a program of this name.
-        fs::hard_link(at("bin/real/co"), at("bin/real/claude")).expect("the member's program");
+        fs::hard_link(at("bin/real/co"), at("bin/real/claude"))
+            .expect("the member's program");
         for name in ["co", "claude"] {
-            fs::copy(at("bin/co.toml"), at(&format!("bin/real/{name}.toml"))).expect("its settings");
+            fs::copy(at("bin/co.toml"), at(&format!("bin/real/{name}.toml")))
+                .expect("its settings");
         }
         let script = format!(
             "#!/bin/sh\ncase \"$*\" in\n\"{call}\"*) {instead} ;;\n*) exec \"${{0%/*}}/real/${{0##*/}}\" \"$@\" ;;\nesac\n"
@@ -105,11 +116,16 @@ fn this_build_passes_its_trial_and_nothing_of_it_stays() {
     let said = String::from_utf8_lossy(&ran.stdout);
     let why = String::from_utf8_lossy(&ran.stderr);
     assert!(
-        said.ends_with("/bin/co passed its trial and read no record, for no version serves here\n"),
+        said.ends_with(
+            "/bin/co passed its trial and read no record, for no version serves here\n"
+        ),
         "{said}{why}"
     );
     assert!(!tried.folder().exists());
-    assert!(!tried.company.at("bin/claude").exists() && !tried.company.at("bin/claude.toml").exists());
+    assert!(
+        !tried.company.at("bin/claude").exists()
+            && !tried.company.at("bin/claude.toml").exists()
+    );
 
     assert!(!command("another").status.success());
 }
@@ -123,9 +139,14 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
     tried.serves();
 
     let trial = Trial::at(Home::at(tried.home.path()), &tried.company.at(""));
-    let passed = trial.run(&tried.company.at("bin/co")).map_err(|why| why.to_string());
+    let passed = trial
+        .run(&tried.company.at("bin/co"))
+        .map_err(|why| why.to_string());
 
-    assert!(matches!(passed, Ok(Passed::Read(records)) if records > 3), "{passed:?}");
+    assert!(
+        matches!(passed, Ok(Passed::Read(records)) if records > 3),
+        "{passed:?}"
+    );
     assert!(!tried.folder().exists());
 }
 
@@ -166,7 +187,10 @@ fn a_claude_beside_the_program_stays_as_it_is_and_refuses_the_trial() {
     let why = tried.run().expect_err("a name that is taken");
 
     assert!(why.contains("bin/claude stands there already"), "{why}");
-    assert_eq!(fs::read_to_string(&own).expect("their program"), "somebody's own");
+    assert_eq!(
+        fs::read_to_string(&own).expect("their program"),
+        "somebody's own"
+    );
 }
 
 /// Break: take no lock, or take the folder away before it.
@@ -175,7 +199,8 @@ fn a_second_trial_leaves_the_folder_of_the_first_alone() {
     let tried = Tried::open();
     let kept = tried.folder().join("store");
     fs::create_dir_all(&kept).expect("the first one's store");
-    let first = FileLock::try_open(&tried.folder().with_extension("lock")).expect("the lock");
+    let first =
+        FileLock::try_open(&tried.folder().with_extension("lock")).expect("the lock");
     assert!(first.is_some());
 
     let why = tried.run().expect_err("the first is under way");
@@ -235,16 +260,28 @@ fn a_verdict_that_leaves_no_line_fails_the_trial() {
 /// Break: start the ringer and wait for nothing.
 #[test]
 fn a_ringer_that_ends_fails_the_trial() {
-    fails("msg ring", "exit 0", "ringer: `co msg ring` ended before it said");
+    fails(
+        "msg ring",
+        "exit 0",
+        "ringer: `co msg ring` ended before it said",
+    );
 }
 
 /// Break: try the program with this version's own answers whatever is named.
 #[test]
 fn a_question_that_another_version_has_no_answer_to_fails_the_trial_by_its_words() {
-    let other = GITHUB.replace("\"api repos/trial/trial/compare/\"*)", "\"api another/form/\"*)");
+    let other = GITHUB.replace(
+        "\"api repos/trial/trial/compare/\"*)",
+        "\"api another/form/\"*)",
+    );
     assert_ne!(other, GITHUB);
 
-    let why = Tried::open().run_with(&other).expect_err("no answer to the compare");
+    let why = Tried::open()
+        .run_with(&other)
+        .expect_err("no answer to the compare");
 
-    assert!(why.contains("no answer to: api repos/trial/trial/compare/"), "{why}");
+    assert!(
+        why.contains("no answer to: api repos/trial/trial/compare/"),
+        "{why}"
+    );
 }

@@ -1,20 +1,39 @@
 //! One listing of the logs under the places: each log a regular file, and the folders and files the listing could not
 //! read, whose logs stand as last read.
 
-use std::collections::HashMap;
-use std::fs;
-use std::io::{self, ErrorKind};
-use std::mem;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    fs,
+    io::{
+        self,
+        ErrorKind,
+    },
+    mem,
+    os::unix::fs::MetadataExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::Arc,
+};
 
 use co_core::LastChange as _;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use super::Places;
-use crate::live::{Launcher, Meta};
-use crate::log::{AgentFiles, Kind};
+use crate::{
+    live::{
+        Launcher,
+        Meta,
+    },
+    log::{
+        AgentFiles,
+        Kind,
+    },
+};
 
 /// The errors a listing reads as a folder or file that is not there: its logs are gone.
 const ABSENT: [ErrorKind; 2] = [ErrorKind::NotFound, ErrorKind::NotADirectory];
@@ -45,7 +64,8 @@ impl Stands {
     /// How `folder` stands; none where its state does not read, so that listing it says why.
     fn of(folder: &Path) -> Option<Stands> {
         let meta = fs::metadata(folder).ok()?;
-        let changed = Timestamp::new(meta.ctime(), i32::try_from(meta.ctime_nsec()).ok()?).ok()?;
+        let changed =
+            Timestamp::new(meta.ctime(), i32::try_from(meta.ctime_nsec()).ok()?).ok()?;
         Some(Stands {
             folder: (meta.dev(), meta.ino()),
             changed,
@@ -121,14 +141,21 @@ impl Listing {
                     listing.log(entry.clone(), Kind::Session);
                     continue;
                 }
-                let Some(session) = entry.file_name().and_then(|name| name.to_str()).map(str::to_owned) else {
+                let Some(session) = entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+                else {
                     continue;
                 };
                 for file in listing.entries(&entry.join("subagents")).iter() {
                     if file.ends_in(".meta.json") {
                         let transcript = AgentFiles::of_meta(file).transcript;
                         // By its name a transcript comes right before its meta.
-                        let found = listing.found.last().filter(|found| found.path == transcript);
+                        let found = listing
+                            .found
+                            .last()
+                            .filter(|found| found.path == transcript);
                         let changed = match found {
                             Some(found) => Ok(found.changed),
                             None => fs::metadata(&transcript)
@@ -136,10 +163,12 @@ impl Listing {
                                 .map(|meta| meta.changed()),
                         };
                         if let Ok(changed) = changed {
-                            listing.metas.entry(session.clone()).or_default().push(Meta {
-                                path: file.clone(),
-                                changed,
-                            });
+                            listing.metas.entry(session.clone()).or_default().push(
+                                Meta {
+                                    path: file.clone(),
+                                    changed,
+                                },
+                            );
                         }
                     } else if file.ends_in(".jsonl") {
                         listing.log(file.clone(), Kind::Agent);
@@ -189,7 +218,9 @@ impl Listing {
             && self.at.duration_since(stands.changed) > SETTLED
         {
             let entries = Arc::clone(&entries);
-            self.listed.0.insert(folder.to_owned(), Folder { stands, entries });
+            self.listed
+                .0
+                .insert(folder.to_owned(), Folder { stands, entries });
         }
         entries
     }

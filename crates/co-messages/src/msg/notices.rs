@@ -3,31 +3,98 @@
 //! daemon checks, and the daemon writes the text, so a caller posts nothing of its own as `co-watch`. Beside them, the
 //! watcher's own messages, which the daemon's timed duties send in its process (messages.py's `from_watcher`).
 
-use std::collections::{BTreeMap, HashSet};
-use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::{
+    collections::{
+        BTreeMap,
+        HashSet,
+    },
+    fmt,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+    },
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, TEAM_LEAD, WATCHER, Whole as _};
-use co_store::called::called;
-use co_store::publish::{LATE, Logs, Stall};
-use co_store::settings::Settings;
-use co_store::store::{ReadStore, StoreError, Unpublished};
+use co_core::{
+    At,
+    Clock,
+    CompanyRoles,
+    CompanySession,
+    MANAGER,
+    Refusal,
+    Refuses,
+    TEAM_LEAD,
+    WATCHER,
+    Whole as _,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_store::{
+    called::called,
+    publish::{
+        LATE,
+        Logs,
+        Stall,
+    },
+    settings::Settings,
+    store::{
+        ReadStore,
+        StoreError,
+        Unpublished,
+    },
+};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use crate::envelope::{
-    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MergeAsk, Recipient, SentTo,
-    SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, UnwokenAsk, UnwokenRoute,
-    WOKEN_LIMIT,
+use crate::{
+    envelope::{
+        COMPACT_WINDOW,
+        HandedOver,
+        HandoverAsk,
+        HandoverRoute,
+        LimitedAsk,
+        LimitedRoute,
+        MergeAsk,
+        Recipient,
+        SentTo,
+        SizedAsk,
+        SizedRoute,
+        UnheardAsk,
+        UnheardRoute,
+        UnpublishedAsk,
+        UnpublishedRoute,
+        UnwokenAsk,
+        UnwokenRoute,
+        WOKEN_LIMIT,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        WatcherNotice,
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::{
+            MergeLine,
+            MessageId,
+            Record,
+            Sent,
+            Wake,
+            What,
+        },
+        room::Room,
+    },
+    send::Dispatched,
 };
-use crate::members::{Reach, Staff};
-use crate::messages::WatcherNotice;
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MergeLine, MessageId, Record, Sent, Wake, What};
-use crate::messages::room::Room;
-use crate::send::Dispatched;
 use co_store::roster::Directory;
 
 /// The ringer's notices over the daemon's mailroom, served to any peer of the daemon's socket: the ringer runs as no
@@ -106,7 +173,9 @@ pub enum NoticeError {
     #[error("the task store did not read: {0}")]
     Store(#[from] StoreError),
     /// The context is no more than a compacted wake reads.
-    #[error("{tokens} tokens is no large context: the notice is for more than {COMPACT_WINDOW}")]
+    #[error(
+        "{tokens} tokens is no large context: the notice is for more than {COMPACT_WINDOW}"
+    )]
     Small {
         /// The tokens asked.
         tokens: u64,
@@ -128,14 +197,18 @@ impl WakeNotices {
     pub fn handover(&self, ask: HandoverAsk) -> Result<HandedOver, NoticeError> {
         let now: At = self.clock.now().into();
         if ask.since > now {
-            return Err(NoticeError::Ahead { since: ask.since, now });
+            return Err(NoticeError::Ahead {
+                since: ask.since,
+                now,
+            });
         }
         WakeNotices::bounded(&ask.woken)?;
         let reach = self.member(&ask.member)?;
         let member = ask.member.as_str();
         let sent = self.room.read(|mailroom| {
             let traffic = mailroom.traffic();
-            if let Some(&id) = ask.woken.iter().find(|&&id| !traffic.received(member, id)) {
+            if let Some(&id) = ask.woken.iter().find(|&&id| !traffic.received(member, id))
+            {
                 return Err(NoticeError::NotTo {
                     id,
                     member: ask.member.clone(),
@@ -155,7 +228,10 @@ impl WakeNotices {
         }
         .to_string();
         // The restarted session is waiting on it: what it missed is its next step.
-        let notice = self.post(&reach, WatcherNotice::to_member(member, text, now, Wake::Now))?;
+        let notice = self.post(
+            &reach,
+            WatcherNotice::to_member(member, text, now, Wake::Now),
+        )?;
         Ok(HandedOver { notice, sent })
     }
 
@@ -224,8 +300,15 @@ impl WakeNotices {
         let asked: HashSet<MessageId> = ask.ids.into_iter().collect();
         let mut waiting: BTreeMap<String, Vec<MessageId>> = BTreeMap::new();
         self.room.read(|mailroom| {
-            for sent in mailroom.inbox(member).unread().filter(|sent| asked.contains(&sent.id)) {
-                waiting.entry(sent.sender.clone()).or_default().push(sent.id);
+            for sent in mailroom
+                .inbox(member)
+                .unread()
+                .filter(|sent| asked.contains(&sent.id))
+            {
+                waiting
+                    .entry(sent.sender.clone())
+                    .or_default()
+                    .push(sent.id);
             }
         });
         waiting
@@ -237,7 +320,10 @@ impl WakeNotices {
                     ids: &ids,
                 }
                 .to_string();
-                self.post(&reach, WatcherNotice::to_member(&sender, text, now, Wake::Now))
+                self.post(
+                    &reach,
+                    WatcherNotice::to_member(&sender, text, now, Wake::Now),
+                )
             })
             .collect()
     }
@@ -306,7 +392,9 @@ impl Handler for WakeNotices {
             UnwokenRoute::NAME => UnwokenRoute::reply(ask, |ask| self.unwoken(ask)),
             LimitedRoute::NAME => LimitedRoute::reply(ask, |ask| self.limited(ask)),
             UnheardRoute::NAME => UnheardRoute::reply(ask, |ask| self.unheard(ask)),
-            UnpublishedRoute::NAME => UnpublishedRoute::reply(ask, |ask| self.unpublished(ask)),
+            UnpublishedRoute::NAME => {
+                UnpublishedRoute::reply(ask, |ask| self.unpublished(ask))
+            }
             other => Reply::Refused(format!("no route {other}")),
         }
     }
@@ -330,13 +418,24 @@ pub struct WatcherSends {
 impl WatcherSends {
     /// Logs `text` to `address` from the watcher, a notice when `notice` and otherwise a message that waits on an
     /// answer, reaching its recipients as `wake` says, and answers its id.
-    pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
+    pub fn send(
+        &self,
+        address: &str,
+        text: &str,
+        notice: bool,
+        wake: Wake,
+    ) -> Result<MessageId, NoticeError> {
         self.log(address, text, wake, |sent| (Sent { notice, ..sent }, None))
     }
 
     /// As [`WatcherSends::send`], an ask that stays in its recipient's queue until they answer it or the watcher takes it
     /// back.
-    pub fn ask(&self, address: &str, text: &str, wake: Wake) -> Result<MessageId, NoticeError> {
+    pub fn ask(
+        &self,
+        address: &str,
+        text: &str,
+        wake: Wake,
+    ) -> Result<MessageId, NoticeError> {
         self.log(address, text, wake, |sent| {
             let ask = Sent {
                 notice: false,
@@ -430,9 +529,13 @@ impl WatcherSends {
                 wake,
             };
             let (draft, more) = shaped(notice.sent(mailroom.next_id()));
-            let Dispatched { to, .. } = reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
+            let Dispatched { to, .. } =
+                reach.recipients(&draft, to.clone(), mailroom, &set.limits)?;
             let sent = Sent { to, ..draft };
-            let records = [Record::Sent(sent.clone())].into_iter().chain(more).collect();
+            let records = [Record::Sent(sent.clone())]
+                .into_iter()
+                .chain(more)
+                .collect();
             Ok::<_, NoticeError>((records, sent.id))
         };
         self.room
@@ -445,14 +548,18 @@ impl WatcherNotice {
     /// Logs it in `room`'s mailroom, and says who got it by `directory`'s names. A watcher's notice prompts its
     /// recipients, so the ringer rings or wakes each as for any message due, and a recipient's parked wait counts as
     /// rung.
-    pub(crate) fn post(self, room: &Room, directory: &Directory) -> Result<SentTo, NoticeError> {
+    pub(crate) fn post(
+        self,
+        room: &Room,
+        directory: &Directory,
+    ) -> Result<SentTo, NoticeError> {
         let sessions: Vec<CompanySession> = self
             .to
             .iter()
             .map(|member| {
-                member
-                    .parse()
-                    .map_err(|e| Refusal::new(format!("recipient {member} has no session id: {e}")))
+                member.parse().map_err(|e| {
+                    Refusal::new(format!("recipient {member} has no session id: {e}"))
+                })
             })
             .collect::<Result<_, Refusal>>()?;
         room.append(
@@ -503,9 +610,16 @@ impl fmt::Display for Handover<'_> {
         if self.sent.is_empty() {
             write!(f, "it sent no message")?;
         } else {
-            write!(f, "it sent {} (`co msg inbox --all | tail -60`)", Ids(self.sent))?;
+            write!(
+                f,
+                "it sent {} (`co msg inbox --all | tail -60`)",
+                Ids(self.sent)
+            )?;
         }
-        write!(f, ". Read your threads and branches before you redo or continue it.")
+        write!(
+            f,
+            ". Read your threads and branches before you redo or continue it."
+        )
     }
 }
 

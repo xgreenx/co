@@ -1,25 +1,37 @@
 //! The prompts and cut markers of a transcript: who sent each prompt, when, and the words a person typed.
 
-use std::fmt;
-use std::fs::File;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-use std::time::SystemTime;
+use std::{
+    fmt,
+    fs::File,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+    time::SystemTime,
+};
 
 use co_core::pattern;
 use jiff::Timestamp;
 use memchr::memmem;
-use regex::Regex;
-use regex::bytes::Regex as BytesRegex;
-use serde::{Deserialize, Serialize};
+use regex::{
+    Regex,
+    bytes::Regex as BytesRegex,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::backwards::Backwards;
-use crate::content::Content;
-use crate::loose::JsonLine;
-use crate::summon::Summon;
-use crate::transcript::Transcript;
-use crate::turns::By;
+use crate::{
+    backwards::Backwards,
+    content::Content,
+    loose::JsonLine,
+    summon::Summon,
+    transcript::Transcript,
+    turns::By,
+};
 
 /// The texts Claude Code writes as the one block of a turn that was interrupted, by the app or by a person.
 const INTERRUPTED: [&str; 2] = [
@@ -34,13 +46,17 @@ const HUMAN: &str = "human";
 const COMMAND: &str = "<command-";
 
 /// The app's notes inside a prompt: from the first opening tag to the last closing one, or to the end.
-static REMINDER: LazyLock<Regex> = pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
+static REMINDER: LazyLock<Regex> =
+    pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
 /// A block the app marks as pasted, closed or running to the end.
-static PASTED: LazyLock<Regex> = pattern!(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)");
+static PASTED: LazyLock<Regex> =
+    pattern!(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)");
 /// An entry's own id and time pair, as Claude Code writes them next to each other.
-static OWN_TIMESTAMP: LazyLock<BytesRegex> = pattern!(bytes r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#);
+static OWN_TIMESTAMP: LazyLock<BytesRegex> =
+    pattern!(bytes r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#);
 /// A JSON text, or a bracket that opens or closes an object or a list.
-static NESTING: LazyLock<BytesRegex> = pattern!(bytes r#"(?-u)"(?:[^"\\]|\\.)*"|[{}\[\]]"#);
+static NESTING: LazyLock<BytesRegex> =
+    pattern!(bytes r#"(?-u)"(?:[^"\\]|\\.)*"|[{}\[\]]"#);
 
 /// A prompt that started a turn or was queued into one: its id, when it was sent, whether a person typed it, and then
 /// its words, all its text outside the app's `<system-reminder>` blocks with white space folded; empty for an app's
@@ -71,9 +87,12 @@ impl Prompted {
         let (own, words) = (self.own(), Words(words).folded());
         let ends = |at: usize| {
             let (before, after) = (&own[..at], &own[at + words.len()..]);
-            !before.ends_with(char::is_alphanumeric) && !after.starts_with(char::is_alphanumeric)
+            !before.ends_with(char::is_alphanumeric)
+                && !after.starts_with(char::is_alphanumeric)
         };
-        self.person && !words.is_empty() && own.match_indices(&words).any(|(at, _)| ends(at))
+        self.person
+            && !words.is_empty()
+            && own.match_indices(&words).any(|(at, _)| ends(at))
     }
 
     /// The words the person wrote: all but the blocks the app marks as pasted.
@@ -160,7 +179,11 @@ impl Unparsed {
         if self.own.is_some() {
             return Ok(());
         }
-        for dated in Backwards::<Dated>::before(transcript.try_clone()?, self.offset, &[br#""timestamp""#])? {
+        for dated in Backwards::<Dated>::before(
+            transcript.try_clone()?,
+            self.offset,
+            &[br#""timestamp""#],
+        )? {
             if let Some(at) = dated?.timestamp.as_deref().and_then(Transcript::time) {
                 self.at = self.at.max(at);
                 break;
@@ -270,7 +293,9 @@ impl Content<Block> {
     fn marks(&self) -> bool {
         match self {
             Self::Blocks(blocks) => match blocks.as_slice() {
-                [Block::Text { text }] => INTERRUPTED.contains(&text.trim_matches(Words::spaced)),
+                [Block::Text { text }] => {
+                    INTERRUPTED.contains(&text.trim_matches(Words::spaced))
+                }
                 _ => false,
             },
             Self::Text(_) => false,
@@ -301,7 +326,9 @@ impl Content<Block> {
             Self::Blocks(blocks) => blocks
                 .iter()
                 .filter_map(|block| match block {
-                    Block::Text { text } => Some(REMINDER.replace_all(text, "").into_owned()),
+                    Block::Text { text } => {
+                        Some(REMINDER.replace_all(text, "").into_owned())
+                    }
                     Block::Other => None,
                 })
                 .collect::<Vec<_>>()
@@ -336,8 +363,14 @@ impl Line {
                 prompt_source: user.prompt_source.is_some(),
                 meta: user.is_meta == Some(true),
                 compact: user.is_compact_summary == Some(true),
-                origin: user.origin.as_ref().and_then(|origin| origin.kind.as_deref()),
-                content: user.message.as_ref().and_then(|message| message.content.as_ref()),
+                origin: user
+                    .origin
+                    .as_ref()
+                    .and_then(|origin| origin.kind.as_deref()),
+                content: user
+                    .message
+                    .as_ref()
+                    .and_then(|message| message.content.as_ref()),
             }),
             Self::Attachment(Attached {
                 uuid,
@@ -353,7 +386,10 @@ impl Line {
                 prompt_source: false,
                 meta: queued.is_meta == Some(true),
                 compact: queued.is_compact_summary == Some(true),
-                origin: queued.origin.as_ref().and_then(|origin| origin.kind.as_deref()),
+                origin: queued
+                    .origin
+                    .as_ref()
+                    .and_then(|origin| origin.kind.as_deref()),
                 content: queued.prompt.as_ref(),
             }),
             _ => None,
@@ -364,7 +400,12 @@ impl Line {
     pub(crate) fn spoken(&self) -> Option<(String, Timestamp, By, String)> {
         let of = |uuid: &str, at: &str, by, content: &Content<Block>| {
             let text = content.text();
-            (!text.trim().is_empty()).then_some((uuid.to_owned(), at.parse().ok()?, by, text))
+            (!text.trim().is_empty()).then_some((
+                uuid.to_owned(),
+                at.parse().ok()?,
+                by,
+                text,
+            ))
         };
         if let Self::Assistant(answer) = self {
             let content = answer.message.as_ref()?.content.as_ref()?;
@@ -383,7 +424,9 @@ impl Line {
         let asked = self.asked()?;
         // Whatever the watcher's wake says, no person typed it, so its command's path does not matter here.
         match asked.said("") {
-            Ok(Some(Said::Prompted(prompt))) if prompt.person && !prompt.words.is_empty() => {
+            Ok(Some(Said::Prompted(prompt)))
+                if prompt.person && !prompt.words.is_empty() =>
+            {
                 of(asked.uuid?, asked.timestamp?, By::Person, asked.content?)
             }
             _ => None,
@@ -395,16 +438,26 @@ impl Asked<'_> {
     /// The marker or the prompt the fields are; none for the app's context, the company's and the app's own prompts and
     /// the watcher's wake. A marker or a prompt without its id or time is no entry.
     fn said(&self, co: &str) -> Result<Option<Said>, Why> {
-        if self.meta || self.compact || self.origin.is_some_and(|kind| PASSED.contains(&kind)) {
+        if self.meta
+            || self.compact
+            || self.origin.is_some_and(|kind| PASSED.contains(&kind))
+        {
             return Ok(None);
         }
         let person = self.origin == Some(HUMAN);
         if !person && self.content.is_some_and(|content| content.summons(co)) {
             return Ok(None);
         }
-        let at = self.timestamp.and_then(Transcript::time).ok_or(Why::NoEntry)?;
+        let at = self
+            .timestamp
+            .and_then(Transcript::time)
+            .ok_or(Why::NoEntry)?;
         let uuid = self.uuid.ok_or(Why::NoEntry)?.to_owned();
-        if self.own && self.origin.is_none() && !self.prompt_source && self.content.is_some_and(Content::marks) {
+        if self.own
+            && self.origin.is_none()
+            && !self.prompt_source
+            && self.content.is_some_and(Content::marks)
+        {
             return Ok(Some(Said::Cut(Cut { uuid, at })));
         }
         let words = match self.content {
@@ -428,7 +481,12 @@ impl Asked<'_> {
 impl Said {
     /// What a transcript line that may prompt is; `Unparsed` for one that is no JSON, a user or attachment entry of a
     /// shape Claude Code does not write, or a marker or prompt without its id or time.
-    pub(crate) fn of(line: &[u8], co: &str, path: &Path, offset: u64) -> Result<Option<Self>, Unparsed> {
+    pub(crate) fn of(
+        line: &[u8],
+        co: &str,
+        path: &Path,
+        offset: u64,
+    ) -> Result<Option<Self>, Unparsed> {
         let unparsed = |why| {
             let own = Unparsed::own_time(line);
             Unparsed {
@@ -461,7 +519,8 @@ impl Said {
     /// Whether a line may be a marker or a prompt: a user entry that holds no tool's result, or a queued command.
     pub(crate) fn may_be(line: &[u8]) -> bool {
         let holds = |text: &[u8]| memmem::find(line, text).is_some();
-        holds(br#""type":"user""#) && !holds(br#""tool_result""#) || holds(br#""queued_command""#)
+        holds(br#""type":"user""#) && !holds(br#""tool_result""#)
+            || holds(br#""queued_command""#)
     }
 }
 

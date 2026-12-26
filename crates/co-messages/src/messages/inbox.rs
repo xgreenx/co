@@ -1,10 +1,22 @@
 //! One member's part of the messages log: its unread messages, its queue of asks and its last message's place.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+    VecDeque,
+};
 
-use co_core::{At, PullRequestRef, WATCHER};
+use co_core::{
+    At,
+    PullRequestRef,
+    WATCHER,
+};
 
-use super::record::{MessageId, Sent, Until};
+use super::record::{
+    MessageId,
+    Sent,
+    Until,
+};
 use crate::envelope::Prompting;
 
 /// How many of the messages a member read last are kept with when.
@@ -150,7 +162,9 @@ impl Inbox {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
             ask.parked = match until {
                 Until::Past(_) => None,
-                Until::Answer(_) | Until::Settled(_) | Until::Need(_) => Some(until.clone()),
+                Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
+                    Some(until.clone())
+                }
             };
             ask.kept = true;
         }
@@ -189,14 +203,24 @@ impl Inbox {
     }
 
     /// Its asks parked until `event`, in the order logged.
-    pub(crate) fn until<'i>(&'i self, event: &'i Until) -> impl Iterator<Item = MessageId> + 'i {
-        let parked = self.asks.iter().filter(|a| a.parked.as_ref() == Some(event));
+    pub(crate) fn until<'i>(
+        &'i self,
+        event: &'i Until,
+    ) -> impl Iterator<Item = MessageId> + 'i {
+        let parked = self
+            .asks
+            .iter()
+            .filter(|a| a.parked.as_ref() == Some(event));
         parked.map(|a| a.sent.id)
     }
 
     /// Returns each ask parked until `event` to the queue: the event came at `at`.
     pub(crate) fn returned(&mut self, event: &Until, at: At) {
-        for ask in self.asks.iter_mut().filter(|a| a.parked.as_ref() == Some(event)) {
+        for ask in self
+            .asks
+            .iter_mut()
+            .filter(|a| a.parked.as_ref() == Some(event))
+        {
             ask.parked = None;
             ask.came = Some(at);
         }
@@ -209,10 +233,12 @@ impl Inbox {
 
     /// Its unread messages that prompt it now, in the order logged.
     pub fn prompting(&self) -> impl Iterator<Item = Prompting> + '_ {
-        self.unread().filter(|sent| sent.prompts()).map(|sent| Prompting {
-            id: sent.id,
-            summons: sent.summons(),
-        })
+        self.unread()
+            .filter(|sent| sent.prompts())
+            .map(|sent| Prompting {
+                id: sent.id,
+                summons: sent.summons(),
+            })
     }
 
     /// The member's queue: its asks it has not answered, handed on or parked, and each parked one
@@ -240,6 +266,7 @@ impl Inbox {
     /// a notice that rides is no work until the member's next wake.
     pub fn load(&self) -> usize {
         let read = |a: &&Ask| self.unread_place(a.sent.id).is_none();
-        self.unread().filter(|m| m.prompts()).count() + self.asks.iter().filter(read).filter(|a| a.queued()).count()
+        self.unread().filter(|m| m.prompts()).count()
+            + self.asks.iter().filter(read).filter(|a| a.queued()).count()
     }
 }

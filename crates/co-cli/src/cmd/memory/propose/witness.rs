@@ -1,18 +1,37 @@
 //! The writer's own session, where the lines a note rests on stand.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::OneLine as _;
-use co_ledger::notes::{Event, Place, Quotation, Shown};
+use co_ledger::notes::{
+    Event,
+    Place,
+    Quotation,
+    Shown,
+};
 use co_reader::Screen;
-use co_session::session::SessionId;
-use co_session::transcript::Transcript;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+};
 
-use super::answers::{Field, When, Wrong};
-use crate::cmd::hook::heard::{Missed, Step};
+use super::answers::{
+    Field,
+    When,
+    Wrong,
+};
+use crate::cmd::hook::heard::{
+    Missed,
+    Step,
+};
 
 /// Stands in the command that proposes a note, whose text holds every line the note quotes.
 const PROPOSES: &str = "memory propose";
@@ -73,7 +92,8 @@ pub struct Around {
 impl<'s> Sought<'s> {
     /// Looks for `quote` too, best where `event` happens.
     pub fn line(&mut self, asked: Asked, quote: &str, event: Option<&'s Event>) {
-        self.0.push((asked, quote.to_owned(), Quotation::of(quote), event));
+        self.0
+            .push((asked, quote.to_owned(), Quotation::of(quote), event));
     }
 }
 
@@ -102,7 +122,8 @@ impl Stood {
         }
         let found = self.at(Asked::Seen)?;
         if let Some(missed) = &found.missed {
-            return Err(Field::Seen.wrong(format!("the event does not happen at this line: {missed}")));
+            return Err(Field::Seen
+                .wrong(format!("the event does not happen at this line: {missed}")));
         }
         Ok(Event {
             seen: Shown::At(found.place.clone()),
@@ -122,14 +143,19 @@ impl Witness {
         Step::each(&self.transcript, |step| {
             let at = steps;
             steps += 1;
-            if step.said.first().is_some_and(|called| called.contains(PROPOSES)) {
+            if step
+                .said
+                .first()
+                .is_some_and(|called| called.contains(PROPOSES))
+            {
                 return;
             }
             for (asked, quote, words, event) in &sought.0 {
                 if stood.get(asked).is_some_and(|found| found.missed.is_none()) {
                     continue;
                 }
-                let Some(told) = step.said.iter().rposition(|text| words.stands_in(text)) else {
+                let Some(told) = step.said.iter().rposition(|text| words.stands_in(text))
+                else {
                     continue;
                 };
                 let missed = event.and_then(|event| step.heard.missed(event));
@@ -157,7 +183,11 @@ impl Witness {
 
 impl Around {
     /// The step at `entry` of `session`, whose transcript is under `projects`; none when no such step is kept.
-    pub fn entry(projects: &Path, session: &str, entry: &str) -> io::Result<Option<Around>> {
+    pub fn entry(
+        projects: &Path,
+        session: &str,
+        entry: &str,
+    ) -> io::Result<Option<Around>> {
         let Ok(id) = session.parse::<SessionId>() else {
             return Ok(None);
         };
@@ -182,7 +212,9 @@ impl Around {
 
     /// It with the texts `screen` leaves out said so.
     pub fn shown(self, screen: &Screen<'_>) -> Around {
-        let shown = |texts: Vec<String>| texts.into_iter().map(|text| screen.shown(text)).collect();
+        let shown = |texts: Vec<String>| {
+            texts.into_iter().map(|text| screen.shown(text)).collect()
+        };
         Around {
             before: shown(self.before),
             step: shown(self.step),
@@ -205,9 +237,17 @@ impl Around {
 
 impl fmt::Display for Around {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (name, said) in [("before", &self.before), ("there", &self.step), ("after", &self.after)] {
+        for (name, said) in [
+            ("before", &self.before),
+            ("there", &self.step),
+            ("after", &self.after),
+        ] {
             for text in said {
-                writeln!(f, "[{name}] {}", text.chars().take(SHOWN).collect::<String>())?;
+                writeln!(
+                    f,
+                    "[{name}] {}",
+                    text.chars().take(SHOWN).collect::<String>()
+                )?;
             }
         }
         Ok(())

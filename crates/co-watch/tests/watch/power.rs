@@ -1,11 +1,31 @@
 //! The power duty: at which levels it tells and once each, and what `pmset` prints.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::{Command, CommandRunner, Done, MANAGER, RunError, TEAM_LEAD};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    MANAGER,
+    RunError,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
-use co_watch::duty::{Duty, Tell};
-use co_watch::power::{Outage, Pmset, Power, PowerTold};
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    power::{
+        Outage,
+        Pmset,
+        Power,
+        PowerTold,
+    },
+};
 use jiff::Timestamp;
 
 /// A `pmset` that prints the text it was last given.
@@ -34,7 +54,9 @@ struct Mac {
 impl Mac {
     fn new() -> Mac {
         let pmset = Printed::default();
-        let supply = Pmset { runner: pmset.clone() };
+        let supply = Pmset {
+            runner: pmset.clone(),
+        };
         Mac {
             pmset,
             duty: Power { supply },
@@ -45,14 +67,18 @@ impl Mac {
     /// A pass once `pmset` prints `text`.
     fn reads(&mut self, text: &str) -> Vec<Tell> {
         text.clone_into(&mut self.pmset.0.lock().expect("the text"));
-        self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass")
+        self.duty
+            .pass(&mut self.told, Timestamp::now())
+            .expect("a pass")
     }
 
     /// How many messages go out with `percent` left on `source`.
     fn tells(&mut self, source: &str, percent: u8) -> usize {
-        let battery =
-            format!(" -InternalBattery-0 (id=1234567)\t{percent}%; discharging; 0:40 remaining present: true\n");
-        self.reads(&format!("Now drawing from '{source}'\n{battery}")).len()
+        let battery = format!(
+            " -InternalBattery-0 (id=1234567)\t{percent}%; discharging; 0:40 remaining present: true\n"
+        );
+        self.reads(&format!("Now drawing from '{source}'\n{battery}"))
+            .len()
     }
 }
 
@@ -110,8 +136,16 @@ fn a_message_goes_to_the_manager_and_a_lead_with_what_is_left() {
     );
     let addresses: Vec<_> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(addresses, [MANAGER, TEAM_LEAD]);
-    assert!(tells.iter().all(|tell| tell.notice && tell.wake == Wake::Now));
-    assert!(tells[0].text.starts_with("**The Mac runs on its battery, 25% left.**"));
+    assert!(
+        tells
+            .iter()
+            .all(|tell| tell.notice && tell.wake == Wake::Now)
+    );
+    assert!(
+        tells[0]
+            .text
+            .starts_with("**The Mac runs on its battery, 25% left.**")
+    );
     let back = mac.reads(
         "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1234567)\t1%; charging; (no estimate) present: true\n",
     );
@@ -120,11 +154,16 @@ fn a_message_goes_to_the_manager_and_a_lead_with_what_is_left() {
 
 /// Break: take a missing percent for 0, and a UPS without one is told as nearly empty.
 #[test]
-fn a_mac_without_a_battery_tells_nothing_and_a_ups_without_a_percent_that_it_runs_on_it() {
+fn a_mac_without_a_battery_tells_nothing_and_a_ups_without_a_percent_that_it_runs_on_it()
+{
     let mut mac = Mac::new();
     assert_eq!(mac.reads("Now drawing from 'AC Power'\n"), []);
     let tells = mac.reads("Now drawing from 'UPS Power'\n");
-    assert!(tells[0].text.starts_with("**The Mac runs on its battery.**"));
+    assert!(
+        tells[0]
+            .text
+            .starts_with("**The Mac runs on its battery.**")
+    );
     let outage = mac.told.outage.expect("an outage");
     assert_eq!(outage.to_string(), "What is left is not known.");
 }
@@ -134,5 +173,8 @@ fn a_mac_without_a_battery_tells_nothing_and_a_ups_without_a_percent_that_it_run
 fn an_answer_that_names_no_source_fails_the_pass() {
     let mac = Mac::new();
     let mut duty = mac.duty;
-    assert!(duty.pass(&mut PowerTold::default(), Timestamp::now()).is_err());
+    assert!(
+        duty.pass(&mut PowerTold::default(), Timestamp::now())
+            .is_err()
+    );
 }

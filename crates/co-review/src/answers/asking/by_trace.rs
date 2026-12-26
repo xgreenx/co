@@ -2,19 +2,42 @@
 
 use std::fmt;
 
-use co_core::{Refusal, RoleKey};
+use co_core::{
+    Refusal,
+    RoleKey,
+};
 use co_github::GitHub;
 use co_store::store::Store;
 use indexmap::IndexMap;
 
-use super::reviewing::{Asker, Open, Part};
-use super::{AskedAt, HeadTexts};
-use crate::answers::traces::{Trace, TraceAnswered, Traced};
-use crate::answers::ways::Lacks;
-use crate::answers::{AddAnswers as _, AnswerLog, RowBody};
-use crate::company::{Company, CompanyError};
-use crate::sets::Questions;
-use crate::verdict::Judgment;
+use super::{
+    AskedAt,
+    HeadTexts,
+    reviewing::{
+        Asker,
+        Open,
+        Part,
+    },
+};
+use crate::{
+    answers::{
+        AddAnswers as _,
+        AnswerLog,
+        RowBody,
+        traces::{
+            Trace,
+            TraceAnswered,
+            Traced,
+        },
+        ways::Lacks,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    sets::Questions,
+    verdict::Judgment,
+};
 
 /// How the answers are written.
 const HOW: &str = r#"Answer each trace by its number in the findings file of your verdict: the line that shows it, or why it can't go wrong:
@@ -114,8 +137,18 @@ impl Company<'_, Store> {
     }
 
     /// The numbers of those of `traced` that this session answered at the head of `at`.
-    fn answered_traces(&self, log: &AnswerLog, at: AskedAt<'_>, traced: &Traced) -> Vec<usize> {
-        let here: Vec<_> = log.0.iter().filter(|row| row.sha == *at.sha).cloned().collect();
+    fn answered_traces(
+        &self,
+        log: &AnswerLog,
+        at: AskedAt<'_>,
+        traced: &Traced,
+    ) -> Vec<usize> {
+        let here: Vec<_> = log
+            .0
+            .iter()
+            .filter(|row| row.sha == *at.sha)
+            .cloned()
+            .collect();
         let answers = TraceAnswered::of(&here, &self.session.id);
         let numbered = (1..).zip(&traced.traces);
         numbered
@@ -135,7 +168,9 @@ impl Company<'_, Store> {
         let (at, mut part) = (texts.at, Part::default());
         let given = asked.typed.map_or(&[][..], |typed| typed.traces());
         let log = AnswerLog::of(self.store, at.task_id, at.pr)?;
-        let (Some(settings), Some(traced)) = (questions.traces(), log.traced(&self.session.id, at.sha)) else {
+        let (Some(settings), Some(traced)) =
+            (questions.traces(), log.traced(&self.session.id, at.sha))
+        else {
             if !given.is_empty() {
                 part.said = "no trace was put to you at this head, so no answer about one is recorded\n".to_owned();
             }
@@ -148,22 +183,32 @@ impl Company<'_, Store> {
                 let named = format!("trace {number}");
                 let trace = number.checked_sub(1).and_then(|at| traced.traces.get(at));
                 let answer = match (trace, given.finding) {
-                    (None, _) => Err(Refusal::new(format!("{named}: none of that number was put to you")).into()),
+                    (None, _) => Err(Refusal::new(format!(
+                        "{named}: none of that number was put to you"
+                    ))
+                    .into()),
                     (_, Some(finding)) if !(1..=findings).contains(&finding) => {
-                        Err(Refusal::new(format!("{named}: this review has no finding {finding}")).into())
+                        Err(Refusal::new(format!(
+                            "{named}: this review has no finding {finding}"
+                        ))
+                        .into())
                     }
-                    (Some(trace), finding) => texts.grounds(&named, &given.grounds).and_then(|grounds| {
-                        self.clean(&grounds.to_string())?;
-                        Ok(TraceAnswered {
-                            trace: trace.id.clone(),
-                            grounds,
-                            finding,
+                    (Some(trace), finding) => {
+                        texts.grounds(&named, &given.grounds).and_then(|grounds| {
+                            self.clean(&grounds.to_string())?;
+                            Ok(TraceAnswered {
+                                trace: trace.id.clone(),
+                                grounds,
+                                finding,
+                            })
                         })
-                    }),
+                    }
                 };
                 match answer {
                     Ok(answer) => drop(answers.insert(*number, answer)),
-                    Err(why) => part.said.push_str(&format!("your answer is not recorded: {why}\n")),
+                    Err(why) => part
+                        .said
+                        .push_str(&format!("your answer is not recorded: {why}\n")),
                 }
             }
         }
@@ -177,7 +222,8 @@ impl Company<'_, Store> {
             .collect();
         if !answers.is_empty() {
             let role = role.clone();
-            part.rows.push(self.row(at, RowBody::TracesAnswered { role, answers }));
+            part.rows
+                .push(self.row(at, RowBody::TracesAnswered { role, answers }));
         }
         let put = Put {
             answered,

@@ -1,13 +1,24 @@
 //! The names the company's crates share: roles, what a company calls them, and the members that are no role's.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 pub use crate::company::PANEL;
-use crate::company::{OWNER_LOGIN, OWNER_WORD};
+use crate::company::{
+    OWNER_LOGIN,
+    OWNER_WORD,
+};
 
 /// The role that runs the company for the owner.
 pub const MANAGER: &str = "manager";
@@ -122,7 +133,9 @@ impl CompanyRoles {
         for (role, brief) in briefed {
             roles.all.insert(role.to_owned());
             if !brief {
-                roles.reviewing.insert(CompanyRoles::position_of(role).to_owned());
+                roles
+                    .reviewing
+                    .insert(CompanyRoles::position_of(role).to_owned());
             }
         }
         roles
@@ -145,7 +158,9 @@ impl CompanyRoles {
 
     /// Whether a verdict of one of its roles can meet `group`.
     pub fn gives(&self, group: &[String]) -> bool {
-        group.iter().any(|position| self.reviewing.contains(position))
+        group
+            .iter()
+            .any(|position| self.reviewing.contains(position))
     }
 
     /// The role that has `role`'s duties here: itself, or for one of co's own that the company lacks the manager. A
@@ -168,17 +183,26 @@ pub struct RoleNames(BTreeMap<String, Option<String>>);
 
 impl RoleNames {
     /// The names of `roles`, what each is called by its key; refused where a name is not that of one role alone.
-    pub(crate) fn of(roles: BTreeMap<String, Option<String>>) -> Result<RoleNames, BadRoleName> {
+    pub(crate) fn of(
+        roles: BTreeMap<String, Option<String>>,
+    ) -> Result<RoleNames, BadRoleName> {
         for (key, called) in &roles {
             let Some(called) = called.as_ref().filter(|called| *called != key) else {
                 continue;
             };
             let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-            let names = |other: &str, its: &Option<String>| other == called || its.as_ref() == Some(called);
+            let names = |other: &str, its: &Option<String>| {
+                other == called || its.as_ref() == Some(called)
+            };
             let kept = [OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER];
-            let why = if !called.starts_with(spelt) || !called.chars().all(|c| spelt(c) || c == '-') {
+            let why = if !called.starts_with(spelt)
+                || !called.chars().all(|c| spelt(c) || c == '-')
+            {
                 Unfit::Form
-            } else if let Some((other, _)) = roles.iter().find(|(other, its)| *other != key && names(other, its)) {
+            } else if let Some((other, _)) = roles
+                .iter()
+                .find(|(other, its)| *other != key && names(other, its))
+            {
                 Unfit::Taken(other.clone())
             } else if KNOWN.iter().chain(&kept).any(|name| name == called) {
                 Unfit::Kept
@@ -193,7 +217,9 @@ impl RoleNames {
 
     /// The key of the role that `name` names, by its key or by what it is called; none where no role has it.
     pub fn key(&self, name: &str) -> Option<&str> {
-        let named = |(key, called): &(&String, &Option<String>)| *key == name || called.as_deref() == Some(name);
+        let named = |(key, called): &(&String, &Option<String>)| {
+            *key == name || called.as_deref() == Some(name)
+        };
         self.0.iter().find(named).map(|(key, _)| key.as_str())
     }
 

@@ -1,25 +1,61 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::path::Path;
-use std::sync::{Arc, Mutex, TryLockError};
-use std::time::Instant;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    path::Path,
+    sync::{
+        Arc,
+        Mutex,
+        TryLockError,
+    },
+    time::Instant,
+};
 
-use co_core::daemon::Caller;
-use co_core::{Build, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
-use co_store::index::Index;
-use co_store::roster::{Callers, Directory, Roster, Session};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks};
+use co_core::{
+    Build,
+    CompanySession,
+    FileStamp,
+    Pid,
+    Refusal,
+    Repo,
+    RoleNames,
+    TaskId,
+    Whole as _,
+    daemon::Caller,
+};
+use co_store::{
+    index::Index,
+    roster::{
+        Callers,
+        Directory,
+        Roster,
+        Session,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 use co_sys::Process;
 
-use crate::answer::{Asking, Identify};
-use crate::awaited::{BlockerRef, OwnersBlocker};
-use crate::msg::awaited::Blockers;
-use crate::msg::traffic::Works;
-use crate::queue::Owing;
+use crate::{
+    answer::{
+        Asking,
+        Identify,
+    },
+    awaited::{
+        BlockerRef,
+        OwnersBlocker,
+    },
+    msg::{
+        awaited::Blockers,
+        traffic::Works,
+    },
+    queue::Owing,
+};
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
 #[derive(Clone, Debug, Default)]
@@ -122,11 +158,15 @@ impl KeptStaff {
         };
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
-        let Kept { index, directory, .. } = &mut *kept;
+        let Kept {
+            index, directory, ..
+        } = &mut *kept;
         let directory = match directory.as_ref() {
             Some(members) => Arc::clone(members),
             None => {
-                let members = Arc::new(Directory::of(index.tasks(), &roster).calling(self.called.clone()));
+                let members = Arc::new(
+                    Directory::of(index.tasks(), &roster).calling(self.called.clone()),
+                );
                 *directory = Some(Arc::clone(&members));
                 members
             }
@@ -170,11 +210,16 @@ impl Blockers for KeptBlockers {
                     let words = told.then_some(&raised.body);
                     blockers.push(OwnersBlocker {
                         blocker: BlockerRef {
-                            task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                            task: task
+                                .id
+                                .parse()
+                                .map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
                             id: raised.body.id.clone(),
                         },
                         what: words.map(|body| body.what.clone()),
-                        recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
+                        recommend: words
+                            .map(|body| body.recommend.clone())
+                            .unwrap_or_default(),
                         since: raised.at,
                         details: words.and_then(|body| body.details.clone()),
                     });
@@ -220,7 +265,11 @@ impl Owing for KeptStaff {
         kept.refresh(&self.store)?;
         let owed = kept.index.tasks().filter(|task| task.left_owing(member));
         owed.map(|task| {
-            let unread = |error| Refusal::new(format!("the daemon cannot read a closed task's id: {error}"));
+            let unread = |error| {
+                Refusal::new(format!(
+                    "the daemon cannot read a closed task's id: {error}"
+                ))
+            };
             task.id.parse().map_err(unread)
         })
         .collect()
@@ -265,16 +314,15 @@ impl Reach {
                 |left| left.refusal(),
             )
         })?;
-        let member: CompanySession = member
-            .parse()
-            .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?;
+        let member: CompanySession = member.parse().map_err(|e| {
+            Refusal::new(format!("member {member} has no session id: {e}"))
+        })?;
         Ok(Asking {
             name: self.directory.name_of(&member),
             member,
-            session: session
-                .id
-                .parse()
-                .map_err(|e| Refusal::new(format!("session {} has no session id: {e}", session.id)))?,
+            session: session.id.parse().map_err(|e| {
+                Refusal::new(format!("session {} has no session id: {e}", session.id))
+            })?,
         })
     }
 }

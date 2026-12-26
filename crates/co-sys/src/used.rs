@@ -1,10 +1,15 @@
 //! What a thread, and the whole process, ask of the system: the programs they start and what those cost, and the files
 //! they read and look at; and how often they count the verdicts on a request, which can ask for all of these.
 
-use std::cell::Cell;
-use std::ops::{Add, Sub};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    ops::{
+        Add,
+        Sub,
+    },
+    sync::Mutex,
+    time::Duration,
+};
 
 use crate::process::Process;
 

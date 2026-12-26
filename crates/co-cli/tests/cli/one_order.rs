@@ -15,7 +15,8 @@ struct Case {
 }
 
 /// The head of a plan's rows.
-const HEAD: &str = "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n";
+const HEAD: &str =
+    "| task | owner | after | points | feature | state |\n|---|---|---|---|---|---|\n";
 
 /// A free row `key` of `points`.
 fn row(key: &str, points: &str) -> String {
@@ -46,9 +47,17 @@ impl Case {
     fn plans(&self, task: &str, rows: &str) -> Vec<String> {
         let base = self.file("base.md", &self.staffed.folder.file(task, "plan.md"));
         let body = self.file("plan.md", &format!("{HEAD}{rows}"));
-        ["plan", task, "plan.md", "--body-file", &body, "--base-file", &base]
-            .map(str::to_owned)
-            .to_vec()
+        [
+            "plan",
+            task,
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+        ]
+        .map(str::to_owned)
+        .to_vec()
     }
 
     /// The plan of `task` as `rows`, past the command: a row that ended, which `co finish` writes, or one of before.
@@ -137,7 +146,11 @@ fn the_manager_orders_the_tasks_and_the_rows_of_each() {
             let why = case.refused(member, &case.sets(of, list, "none"));
             assert!(why.contains("manager"), "{why}");
         }
-        assert_eq!(case.order(of), (base, before), "a refused order was written");
+        assert_eq!(
+            case.order(of),
+            (base, before),
+            "a refused order was written"
+        );
         case.co("manager", &case.sets(of, list, "none"));
         assert_eq!(case.order(of).1, list);
     }
@@ -152,7 +165,10 @@ fn an_order_read_before_another_of_its_list_was_set_is_refused() {
     let rows = case.ones(["Docs", "Fee", "Page"]);
     case.puts(&rows);
     let (base, _) = case.order(of);
-    let why = case.refused("manager", &case.sets(of, &case.ones(["Page", "Fee", "Docs"]), "none"));
+    let why = case.refused(
+        "manager",
+        &case.sets(of, &case.ones(["Page", "Fee", "Docs"]), "none"),
+    );
     assert!(why.contains(&base), "{why}");
     assert_eq!(case.order(of), (base, rows.to_vec()));
     let tasks = [case.second.clone(), case.first.clone()];
@@ -165,16 +181,27 @@ fn an_order_with_a_wrong_key_writes_nothing_and_names_each() {
     let case = Case::new();
     case.holds(
         &case.first,
-        &(row("Fee", "1") + &row("Page", "1") + &row("Docs", "1").replace("| open |", "| done |")),
+        &(row("Fee", "1")
+            + &row("Page", "1")
+            + &row("Docs", "1").replace("| open |", "| done |")),
     );
     let of = Some(case.first.as_str());
     let before = (case.order(None), case.order(of));
     let till = format!("{}/Till", case.second);
     // A row of no plan, a finished one, another task's and a whole task; on the board a row and a task of none.
-    let rows = [case.one("Menu"), case.one("Docs"), till.clone(), case.second.clone()];
+    let rows = [
+        case.one("Menu"),
+        case.one("Docs"),
+        till.clone(),
+        case.second.clone(),
+    ];
     let tasks = [till, "T-0009".to_owned()];
-    for (of, right, wrong) in [(of, case.one("Fee"), &rows[..]), (None, case.first.clone(), &tasks[..])] {
-        let list: Vec<String> = [right].into_iter().chain(wrong.iter().cloned()).collect();
+    for (of, right, wrong) in [
+        (of, case.one("Fee"), &rows[..]),
+        (None, case.first.clone(), &tasks[..]),
+    ] {
+        let list: Vec<String> =
+            [right].into_iter().chain(wrong.iter().cloned()).collect();
         let why = case.refused("manager", &case.sets(of, &list, "none"));
         for key in wrong {
             assert!(why.contains(key.as_str()), "{key} is not named: {why}");
@@ -204,8 +231,10 @@ fn what_a_list_leaves_out_stands_behind_it_as_it_stood_before() {
 fn a_new_row_or_task_stands_last_until_a_list_names_it_and_a_finished_row_goes() {
     let case = Case::new();
     case.puts(&case.ones(["Docs", "Fee", "Page"]));
-    let rows =
-        row("Menu", "3") + &row("Fee", "1").replace("| open |", "| done |") + &row("Page", "1") + &row("Docs", "1");
+    let rows = row("Menu", "3")
+        + &row("Fee", "1").replace("| open |", "| done |")
+        + &row("Page", "1")
+        + &row("Docs", "1");
     case.holds(&case.first, &rows);
     let new = format!("{} new", case.one("Menu"));
     assert_eq!(case.rows(), [case.one("Docs"), case.one("Page"), new]);
@@ -231,15 +260,25 @@ fn a_task_moves_on_the_board_and_a_row_in_its_task() {
     case.co("manager", &["task", "move", &case.one("Page"), "now"]);
     case.co("manager", &["task", "move", &case.one("Docs"), "later"]);
     let rows = case.ones(["Page", "Fee", "Docs"]);
-    assert_eq!((case.order(None).1, case.rows()), (tasks.to_vec(), rows.to_vec()));
+    assert_eq!(
+        (case.order(None).1, case.rows()),
+        (tasks.to_vec(), rows.to_vec())
+    );
 
     case.co("manager", &["task", "move", &case.first, "now"]);
-    assert_eq!(case.order(None).1, [case.first.clone(), case.second.clone()]);
+    assert_eq!(
+        case.order(None).1,
+        [case.first.clone(), case.second.clone()]
+    );
     case.co("manager", &["task", "move", &case.first, "later"]);
     for key in [&case.first, &rows[0]] {
-        case.staffed.misused("manager", &["task", "move", key, "next"]);
+        case.staffed
+            .misused("manager", &["task", "move", key, "next"]);
     }
-    assert_eq!((case.order(None).1, case.rows()), (tasks.to_vec(), rows.to_vec()));
+    assert_eq!(
+        (case.order(None).1, case.rows()),
+        (tasks.to_vec(), rows.to_vec())
+    );
 }
 
 /// [`Case`] with three rows in each task, `A1` to `A3` in the first and `B1` to `B3` in the second.
@@ -267,7 +306,8 @@ impl Global {
                 true => row(key, "1"),
                 false => row(key, "1").replace("| open |", "| done |"),
             };
-            self.0.holds(task, &keys.iter().map(line).collect::<String>());
+            self.0
+                .holds(task, &keys.iter().map(line).collect::<String>());
         }
     }
 
@@ -296,7 +336,10 @@ impl Global {
         let said = self.0.co("dev-1", &["order", "--all"]);
         let rows = said.lines().skip(1).map(|line| {
             let mut words = line.split_whitespace();
-            let (_, row) = words.next().and_then(|key| key.split_once('/')).expect("a row's key");
+            let (_, row) = words
+                .next()
+                .and_then(|key| key.split_once('/'))
+                .expect("a row's key");
             match words.next() {
                 Some("set") => format!("{row}*"),
                 _ => row.to_owned(),
@@ -323,9 +366,10 @@ fn a_row_is_set_to_a_place_among_all_and_taken_back() {
     );
     for row in ["A1", "B2"] {
         let (base, _) = global.0.order(Some("--all"));
-        global
-            .0
-            .co("manager", &["order", "unset", &global.key(row), "--base", &base]);
+        global.0.co(
+            "manager",
+            &["order", "unset", &global.key(row), "--base", &base],
+        );
     }
     assert_eq!(global.reads(), "A1 A2 A3 B1 B2 B3");
 }
@@ -341,7 +385,11 @@ fn a_set_row_moves_up_as_work_ahead_of_it_ends() {
     global.opens(&["A2", "B1", "B2", "B3"]);
     assert_eq!(global.reads(), "A2 B2* B1 B3");
     global.opens(&["A2", "A4", "B1", "B2", "B3"]);
-    assert_eq!(global.reads(), "A2 B2* A4 B1 B3", "a new row stands last in its task");
+    assert_eq!(
+        global.reads(),
+        "A2 B2* A4 B1 B3",
+        "a new row stands last in its task"
+    );
     global.opens(&["A2", "A4", "B1", "B3"]);
     assert_eq!(global.reads(), "A2 A4 B1 B3");
 }
@@ -351,10 +399,16 @@ fn a_set_row_moves_up_as_work_ahead_of_it_ends() {
 fn a_set_row_keeps_its_place_as_tasks_and_rows_move() {
     let global = Global::new();
     global.set("B2", "3");
-    global.0.co("manager", &["task", "move", &global.0.second, "now"]);
+    global
+        .0
+        .co("manager", &["task", "move", &global.0.second, "now"]);
     assert_eq!(global.reads(), "B1 B3 B2* A1 A2 A3");
-    global.0.co("manager", &["task", "move", &global.key("B2"), "now"]);
-    global.0.co("manager", &["task", "move", &global.key("A3"), "now"]);
+    global
+        .0
+        .co("manager", &["task", "move", &global.key("B2"), "now"]);
+    global
+        .0
+        .co("manager", &["task", "move", &global.key("A3"), "now"]);
     assert_eq!(global.reads(), "B1 B3 B2* A3 A1 A2");
 }
 

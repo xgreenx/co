@@ -1,18 +1,37 @@
 //! A member's spend stays in the total once its process is gone and its `co` rows name no Claude id.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
-use co_core::{FormerName, SessionRecord};
+use co_core::{
+    FormerName,
+    SessionRecord,
+};
 use co_store::board::Listed;
-use co_usage::Tokens;
-use co_usage::document::Ask;
-use co_usage::stamp::UtcDay;
-use co_usage::tokens::round4;
-use jiff::Timestamp;
-use jiff::civil::date;
+use co_usage::{
+    Tokens,
+    document::Ask,
+    stamp::UtcDay,
+    tokens::round4,
+};
+use jiff::{
+    Timestamp,
+    civil::date,
+};
 
-use crate::fixture::{Company, Counts, Line, Log, MODEL, Mail, carried, listed, seat};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    Log,
+    MODEL,
+    Mail,
+    carried,
+    listed,
+    seat,
+};
 
 /// Two developers on one task, and the message log: local_a sent a message, local_l sent one to both and both read it,
 /// local_b sent one, and one more went to each of them, which read it, local_a twice.
@@ -66,7 +85,12 @@ fn a_member_whose_transcript_sent_a_logged_message_keeps_its_spend() {
         "sent M-0100 to lead-1: lead-1\n",
         "2026-11-01T11:02:00Z",
     ));
-    other.extend(Line::send("s3", "bin/co msg read M-0101", "", "2026-11-01T11:03:00Z"));
+    other.extend(Line::send(
+        "s3",
+        "bin/co msg read M-0101",
+        "",
+        "2026-11-01T11:03:00Z",
+    ));
     company.transcript("cx").write(&other);
 
     let document = company.answer(&ask);
@@ -139,7 +163,8 @@ fn a_member_seen_running_once_keeps_its_spend_after_its_process_stops() {
     company.running("cb", "local_b", None);
     assert_eq!(company.answer(&ask).member_input("T-0001", "local_b"), 4);
 
-    fs::remove_file(company.places().sessions.0.join("1.json")).unwrap_or_else(|e| panic!("{e}"));
+    fs::remove_file(company.places().sessions.0.join("1.json"))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(company.answer(&ask).member_input("T-0001", "local_b"), 4);
 
     // The same app restarts under a new Claude session: both sessions' spend stays.
@@ -210,7 +235,8 @@ fn a_record_whose_process_it_does_not_prove_runs_nothing() {
 
 /// The board's All time is the days' sum, so an untied turn counts on its day.
 #[test]
-fn the_days_sum_to_the_tasks_and_the_untied_and_a_turn_after_midnight_utc_is_on_the_new_day() {
+fn the_days_sum_to_the_tasks_and_the_untied_and_a_turn_after_midnight_utc_is_on_the_new_day()
+ {
     let (company, ask) = company();
     let mut lines = vec![
         // A turn that names no task yet: untied, on its day all the same.
@@ -239,8 +265,16 @@ fn the_days_sum_to_the_tasks_and_the_untied_and_a_turn_after_midnight_utc_is_on_
         ])
     );
     let days: f64 = document.days.values().sum();
-    let counted: f64 = document.tasks.values().map(|task| task.total.usd).sum::<f64>()
-        + document.untied.values().map(|tokens| tokens.usd).sum::<f64>();
+    let counted: f64 = document
+        .tasks
+        .values()
+        .map(|task| task.total.usd)
+        .sum::<f64>()
+        + document
+            .untied
+            .values()
+            .map(|tokens| tokens.usd)
+            .sum::<f64>();
     assert!((days - counted).abs() < 1e-6, "{days} against {counted}");
 }
 
@@ -248,7 +282,10 @@ fn the_days_sum_to_the_tasks_and_the_untied_and_a_turn_after_midnight_utc_is_on_
 #[test]
 fn a_stamp_in_nanoseconds_or_an_offset_falls_on_its_utc_day() {
     let day = |stamp: &str| stamp.parse::<Timestamp>().ok().map(UtcDay::utc_day);
-    assert_eq!(day("2026-12-13T23:43:30.123456789Z"), Some(date(2026, 12, 13)));
+    assert_eq!(
+        day("2026-12-13T23:43:30.123456789Z"),
+        Some(date(2026, 12, 13))
+    );
     assert_eq!(day("2026-12-14T01:00:00+02:00"), Some(date(2026, 12, 13)));
     assert_eq!(day("not a time"), None);
 }

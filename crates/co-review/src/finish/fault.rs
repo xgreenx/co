@@ -2,17 +2,42 @@
 
 use std::sync::Arc;
 
-use co_core::{At, MetEnd, MetSaid, Refusal};
-use co_ledger::gripes::{End, GripeError, Gripes, Mend, Minutes, Named, Naming, Standing, Which};
-use co_ledger::notes::Notes;
-use co_store::order::Subtask;
-use co_store::roster::Directory;
-use co_store::store::Write;
-use co_store::task::Task;
+use co_core::{
+    At,
+    MetEnd,
+    MetSaid,
+    Refusal,
+};
+use co_ledger::{
+    gripes::{
+        End,
+        GripeError,
+        Gripes,
+        Mend,
+        Minutes,
+        Named,
+        Naming,
+        Standing,
+        Which,
+    },
+    notes::Notes,
+};
+use co_store::{
+    order::Subtask,
+    roster::Directory,
+    store::Write,
+    task::Task,
+};
 use jiff::SignedDuration;
 
-use super::met::{Asked, Saying};
-use crate::company::{Company, CompanyError};
+use super::met::{
+    Asked,
+    Saying,
+};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// Whom the list names for what `co` puts there.
 const CO: &str = "co";
@@ -133,7 +158,11 @@ impl Company<'_> {
 
     /// Counts the time that a row's runs `waited` for their turn, on the one gripe that `co` keeps of it. A no or a
     /// decision that ended it holds; after a mend that is done it opens again.
-    pub(crate) fn count_waits(&self, write: &mut Write<'_>, waited: SignedDuration) -> Result<(), CompanyError> {
+    pub(crate) fn count_waits(
+        &self,
+        write: &mut Write<'_>,
+        waited: SignedDuration,
+    ) -> Result<(), CompanyError> {
         let Some(minutes) = minutes(waited) else {
             return Ok(());
         };

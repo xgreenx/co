@@ -1,17 +1,32 @@
 //! A small agent's job, run against an `sh` script standing in for claude: the command it starts, the environment it
 //! signs in with, and the answer it reads back.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fs;
-use std::path::PathBuf;
-use std::slice;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    path::PathBuf,
+    slice,
+};
 
-use co_core::company::CHECKOUT;
-use co_core::{Env, Home, System};
+use co_core::{
+    Env,
+    Home,
+    System,
+    company::CHECKOUT,
+};
 use co_fixtures::Program;
-use co_staff::agent::{AgentError, Answer, Folders, Job, Model};
-use co_usage::{JobSpend, Tokens};
+use co_staff::agent::{
+    AgentError,
+    Answer,
+    Folders,
+    Job,
+    Model,
+};
+use co_usage::{
+    JobSpend,
+    Tokens,
+};
 use tempfile::TempDir;
 
 /// A claude that notes its arguments, environment, folder and standard input in its home, prints the home's
@@ -57,7 +72,11 @@ impl Desk {
     }
 
     fn folder(&self, name: &str) -> PathBuf {
-        self.root.path().join(name).canonicalize().expect("a folder")
+        self.root
+            .path()
+            .join(name)
+            .canonicalize()
+            .expect("a folder")
     }
 
     fn home(&self) -> Home {
@@ -95,7 +114,13 @@ impl Desk {
     }
 
     fn job(&self, text: &str) -> Job {
-        Job::of(text.to_owned(), Model::default(), false, self.folders(&["repo-a"])).expect("a job")
+        Job::of(
+            text.to_owned(),
+            Model::default(),
+            false,
+            self.folders(&["repo-a"]),
+        )
+        .expect("a job")
     }
 
     fn answer(&self, job: &Job) -> Result<Answer, AgentError> {
@@ -161,12 +186,17 @@ fn a_web_job_on_haiku_gets_the_web_tools_and_none_that_read_its_folders() {
     let argv = desk.argv();
     let tools = "WebSearch";
     assert!(
-        argv.windows(2).any(|pair| pair == ["--model", "claude-haiku-5-5"]),
+        argv.windows(2)
+            .any(|pair| pair == ["--model", "claude-haiku-5-5"]),
         "{argv:?}"
     );
-    assert!(argv.windows(2).any(|pair| pair == ["--tools", tools]), "{argv:?}");
     assert!(
-        argv.windows(2).any(|pair| pair == ["--allowedTools", "WebSearch"]),
+        argv.windows(2).any(|pair| pair == ["--tools", tools]),
+        "{argv:?}"
+    );
+    assert!(
+        argv.windows(2)
+            .any(|pair| pair == ["--allowedTools", "WebSearch"]),
         "{argv:?}"
     );
 }
@@ -184,14 +214,19 @@ fn a_job_reads_its_text_on_stdin_in_its_first_folder_with_the_others_added() {
 
     desk.answer(&job).expect("an answer");
 
-    assert_eq!(desk.noted("stdin"), "compare the two locks\nand say which one waits");
+    assert_eq!(
+        desk.noted("stdin"),
+        "compare the two locks\nand say which one waits"
+    );
     assert_eq!(
         desk.noted("cwd").trim_end(),
         desk.folder("repo-a").display().to_string()
     );
     let added = desk.folder("repo-b").display().to_string();
     assert!(
-        desk.argv().windows(2).any(|pair| pair == ["--add-dir", added.as_str()]),
+        desk.argv()
+            .windows(2)
+            .any(|pair| pair == ["--add-dir", added.as_str()]),
         "{:?}",
         desk.argv()
     );
@@ -268,7 +303,8 @@ fn a_folder_that_does_not_exist_is_refused_by_its_name() {
     let desk = Desk::new();
     let gone = desk.root.path().join("gone");
 
-    let refused = Folders::of(slice::from_ref(&gone), &desk.home()).expect_err("a refusal");
+    let refused =
+        Folders::of(slice::from_ref(&gone), &desk.home()).expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Folder { dir, .. } if *dir == gone),
@@ -286,7 +322,13 @@ fn a_folder_that_does_not_exist_is_refused_by_its_name() {
 fn an_empty_job_is_refused() {
     let desk = Desk::new();
 
-    let refused = Job::of(" \n".to_owned(), Model::default(), false, desk.folders(&["repo-a"])).expect_err("a refusal");
+    let refused = Job::of(
+        " \n".to_owned(),
+        Model::default(),
+        false,
+        desk.folders(&["repo-a"]),
+    )
+    .expect_err("a refusal");
 
     assert!(matches!(refused, AgentError::Empty), "{refused:?}");
 }
@@ -300,7 +342,9 @@ fn an_error_result_is_refused_with_claude_s_text() {
         1,
     );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Failed { said, .. } if said == "Failed to authenticate"),
@@ -311,9 +355,15 @@ fn an_error_result_is_refused_with_claude_s_text() {
 #[test]
 fn a_job_that_failed_says_what_it_spent_until_then() {
     let desk = Desk::new();
-    desk.prints(&ANSWERED.replace(r#""is_error":false"#, r#""is_error":true"#), "", 1);
+    desk.prints(
+        &ANSWERED.replace(r#""is_error":false"#, r#""is_error":true"#),
+        "",
+        1,
+    );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
     let spent = refused.spent().expect("what it spent");
 
     assert_eq!((spent.tokens.usd, spent.searches), (0.0216, 2));
@@ -349,7 +399,9 @@ fn an_error_with_no_result_says_so() {
         1,
     );
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert_eq!(refused.to_string(), "claude: an error with no result");
 }
@@ -359,7 +411,9 @@ fn a_claude_that_prints_no_result_is_refused_with_its_exit_and_what_it_said() {
     let desk = Desk::new();
     desk.prints("", "error: unknown option '--setting-sources'\n", 2);
 
-    let refused = desk.answer(&desk.job("find the lock")).expect_err("a refusal");
+    let refused = desk
+        .answer(&desk.job("find the lock"))
+        .expect_err("a refusal");
 
     assert!(
         matches!(&refused, AgentError::Unanswered { code: Some(2), said, .. } if said == "error: unknown option '--setting-sources'"),
@@ -385,7 +439,8 @@ fn the_home_folder_a_folder_that_holds_it_and_its_hidden_folders_are_refused() {
         desk.root.path().to_owned(),
         desk.folder("home").join(".aws/sso"),
     ] {
-        let refused = Folders::of(slice::from_ref(&dir), &desk.home()).expect_err("a refusal");
+        let refused =
+            Folders::of(slice::from_ref(&dir), &desk.home()).expect_err("a refusal");
 
         assert!(
             matches!(&refused, AgentError::Private(private) if *private == dir.canonicalize().expect("a folder")),

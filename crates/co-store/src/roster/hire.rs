@@ -1,10 +1,25 @@
 //! Members join the staff and leave it: each hire and fire checked against the roster as it stands.
 
-use co_core::company::{OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Build, MANAGER, PANEL, Refusal, WATCHER};
+use co_core::{
+    At,
+    Build,
+    MANAGER,
+    PANEL,
+    Refusal,
+    WATCHER,
+    company::{
+        OWNER_LOGIN,
+        OWNER_WORD,
+    },
+};
 use jiff::Timestamp;
 
-use super::{CLAUDE, Change, Roster, Session};
+use super::{
+    CLAUDE,
+    Change,
+    Roster,
+    Session,
+};
 
 /// A Claude Code session to put on the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,8 +36,17 @@ impl Roster {
     /// `hire`'s line at `now`, its role read in `build`. A message goes to a member's name before a role's, so a name
     /// that is a role's or the owner's is refused, and so is one co sends under; and the later hire of a name takes the
     /// place of the earlier, so a name on the staff is refused too.
-    pub fn hire(&self, hire: Hire<'_>, build: &Build, now: Timestamp) -> Result<Change, Refusal> {
-        let Hire { session, name, role } = hire;
+    pub fn hire(
+        &self,
+        hire: Hire<'_>,
+        build: &Build,
+        now: Timestamp,
+    ) -> Result<Change, Refusal> {
+        let Hire {
+            session,
+            name,
+            role,
+        } = hire;
         if !Session::is_id(session) {
             return Err(Refusal::new(format!(
                 "{session:?} is no session id: {}",
@@ -30,7 +54,10 @@ impl Roster {
             )));
         }
         if !Session::is_name(name) {
-            return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)));
+            return Err(Refusal::new(format!(
+                "session name {name:?}: {}",
+                Session::NAME_FORM
+            )));
         }
         let (roles, names) = (build.staff_roles()?, build.role_names()?);
         let Some(key) = names.key(role).filter(|key| roles.contains(*key)) else {
@@ -40,7 +67,9 @@ impl Roster {
                 roles.join(", ")
             )));
         };
-        if names.key(name).is_some() || [MANAGER, OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&name) {
+        if names.key(name).is_some()
+            || [MANAGER, OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&name)
+        {
             return Err(Refusal::new(format!(
                 "{name} is the name of a role, of the owner or of co itself: give the member another"
             )));

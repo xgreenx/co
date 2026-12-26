@@ -1,18 +1,28 @@
 //! routing.toml: triage, reviews by path and importance, and escalation.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::{
+    IndexMap,
+    IndexSet,
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::at::At;
-use crate::company::OWNER_WORD;
-use crate::event::RouteName;
-use crate::globs::Globs;
+use crate::{
+    at::At,
+    company::OWNER_WORD,
+    event::RouteName,
+    globs::Globs,
+};
 
-use super::{ConfigError, Group};
+use super::{
+    ConfigError,
+    Group,
+};
 
 /// A triage question.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -108,7 +118,8 @@ pub struct Routing {
 impl Routing {
     /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
     pub fn frees_named_rows(&self, now: Timestamp) -> bool {
-        self.named_rows_free.is_some_and(|from| Timestamp::from(from) <= now)
+        self.named_rows_free
+            .is_some_and(|from| Timestamp::from(from) <= now)
     }
 
     /// Whether `co` calls the reviewers of a pull request linked at `linked`.
@@ -161,7 +172,11 @@ impl Routing {
             .iter()
             .map(|q| (q.key.clone(), yes.contains(&q.key)))
             .collect();
-        let hit: Vec<&Question> = self.questions.iter().filter(|q| yes.contains(&q.key)).collect();
+        let hit: Vec<&Question> = self
+            .questions
+            .iter()
+            .filter(|q| yes.contains(&q.key))
+            .collect();
         let agree: IndexSet<&String> = hit
             .iter()
             .filter_map(|q| q.agree.as_ref())
@@ -187,12 +202,20 @@ impl Routing {
 
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
-        let groups: IndexSet<&Group> = self.always.iter().chain(self.path_groups(repo, files)).collect();
+        let groups: IndexSet<&Group> = self
+            .always
+            .iter()
+            .chain(self.path_groups(repo, files))
+            .collect();
         groups.into_iter().cloned().collect()
     }
 
     /// The review groups the path rules ask of a PR of `repo` changing `files`, in the table's order.
-    pub(crate) fn path_groups(&self, repo: &str, files: &[String]) -> impl Iterator<Item = &Group> {
+    pub(crate) fn path_groups(
+        &self,
+        repo: &str,
+        files: &[String],
+    ) -> impl Iterator<Item = &Group> {
         let rules = self
             .paths
             .iter()
@@ -201,7 +224,11 @@ impl Routing {
     }
 
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
-    pub fn escalate(&self, role: &str, topic: Option<&str>) -> Result<String, ConfigError> {
+    pub fn escalate(
+        &self,
+        role: &str,
+        topic: Option<&str>,
+    ) -> Result<String, ConfigError> {
         if let Some(topic) = topic {
             return self.topic.get(topic).cloned().ok_or_else(|| {
                 let mut topics: Vec<String> = self.topic.keys().cloned().collect();
@@ -213,7 +240,11 @@ impl Routing {
                 }
             });
         }
-        Ok(self.next.get(role).cloned().unwrap_or_else(|| OWNER_WORD.to_owned()))
+        Ok(self
+            .next
+            .get(role)
+            .cloned()
+            .unwrap_or_else(|| OWNER_WORD.to_owned()))
     }
 }
 

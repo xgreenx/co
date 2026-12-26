@@ -1,12 +1,21 @@
 //! A tool call with its output, and what the triggers read of it.
 
-use std::borrow::Cow;
-use std::iter;
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::triggers::event::Event;
-use crate::cmd::hook::triggers::exit::FailedText;
+use crate::cmd::hook::{
+    call::ToolCall,
+    triggers::{
+        event::Event,
+        exit::FailedText,
+    },
+};
 
 /// How a tool result opens in a transcript when its output went to a file.
 const PERSISTED: &str = "<persisted-output>";

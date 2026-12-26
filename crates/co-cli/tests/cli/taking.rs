@@ -1,21 +1,37 @@
 //! The daemon takes the settings that stand, as it runs.
 
-use std::fs;
-use std::slice;
-use std::sync::Arc;
+use std::{
+    fs,
+    slice,
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::taking::Taking;
-use co_cli::cmd::reading::AppReads;
-use co_cli::cmd::update::Took;
-use co_core::daemon::Serves as _;
-use co_core::{Build, PullRequestRef};
-use co_fixtures::github::{Answer, ScriptedGh};
+use co_cli::cmd::{
+    daemon::taking::Taking,
+    reading::AppReads,
+    update::Took,
+};
+use co_core::{
+    Build,
+    PullRequestRef,
+    daemon::Serves as _,
+};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
 use co_github::GitHub as _;
 use co_messages::messages::room::Room;
 use co_store::settings::Settings;
-use co_watch::calls::CallNews;
-use co_watch::ownlogin::Refused;
-use co_watch::watched::{LiveRows, RowsRead, WatchedRows};
+use co_watch::{
+    calls::CallNews,
+    ownlogin::Refused,
+    watched::{
+        LiveRows,
+        RowsRead,
+        WatchedRows,
+    },
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -29,7 +45,12 @@ struct Company {
 impl Company {
     fn open() -> Outcome<Company> {
         let folder = TempDir::new()?;
-        for name in ["approvals.toml", "limits.toml", "roles.toml", "routing.toml"] {
+        for name in [
+            "approvals.toml",
+            "limits.toml",
+            "roles.toml",
+            "routing.toml",
+        ] {
             fs::write(folder.path().join(name), Build::compiled().text(name)?)?;
         }
         let build = Build::at(folder.path());
@@ -78,8 +99,7 @@ fn a_file_that_does_not_read_is_refused_with_the_others() -> Outcome {
 }
 
 /// One workflow whose runs somebody hears of.
-const RUNS: &str =
-    "[[watch]]\nrepo = \"acme/site\"\nworkflows = [\"live.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
+const RUNS: &str = "[[watch]]\nrepo = \"acme/site\"\nworkflows = [\"live.yml\"]\nevent = \"schedule\"\nto = \"team-lead\"\n";
 
 /// Breaks: leave the rows of the start; name the file though its rows are the same; or leave out whose runs an order stops.
 #[test]
@@ -114,7 +134,9 @@ const CHECKS: &str = include_str!("../../../co-github/tests/checks/cancelled-try
 fn a_job_added_to_a_main_branch_tests_a_head_as_the_daemon_runs() -> Outcome {
     let company = Company::open()?;
     let main = |jobs: &str| {
-        format!("[[main]]\nrepo = \"acme/site\"\nbranch = \"main\"\nworkflows = {{ {jobs} }}\nrepair = \"30m\"\n")
+        format!(
+            "[[main]]\nrepo = \"acme/site\"\nbranch = \"main\"\nworkflows = {{ {jobs} }}\nrepair = \"30m\"\n"
+        )
     };
     company.takes("runs.toml", &main("\"ci.yml\" = \"whole\""))?;
     let script = ScriptedGh::new(&[
@@ -131,10 +153,17 @@ fn a_job_added_to_a_main_branch_tests_a_head_as_the_daemon_runs() -> Outcome {
     };
     let github = reads.github_as_it_runs(script.path(), company.taking.watched.clone());
     let pr: PullRequestRef = "https://github.com/acme/site/pull/31".parse()?;
-    let tests = || -> Outcome<Vec<String>> { Ok(github.checks(slice::from_ref(&pr))?.whole()?[&pr].tests.clone()) };
+    let tests = || -> Outcome<Vec<String>> {
+        Ok(github.checks(slice::from_ref(&pr))?.whole()?[&pr]
+            .tests
+            .clone())
+    };
     assert_eq!(tests()?, ["whole"]);
 
-    company.takes("runs.toml", &main("\"ci.yml\" = \"whole\", \"new.yml\" = \"added\""))?;
+    company.takes(
+        "runs.toml",
+        &main("\"ci.yml\" = \"whole\", \"new.yml\" = \"added\""),
+    )?;
     assert_eq!(tests()?, ["whole", "added"]);
     Ok(())
 }
@@ -148,7 +177,8 @@ fn watched_runs_that_do_not_read_are_refused_with_the_others() -> Outcome {
     let company = Company::open()?;
     let before = company.taking.settings.now();
     fs::write(company.folder.path().join("limits.toml"), "")?;
-    let filtered = format!("{RUNS}branch = \"main\"\n").replace("schedule", "workflow_run");
+    let filtered =
+        format!("{RUNS}branch = \"main\"\n").replace("schedule", "workflow_run");
     let took = company.takes("runs.toml", &filtered)?;
     assert!(
         matches!(&took, Took::Refused(why) if why.starts_with("runs.toml: ")),
@@ -189,8 +219,10 @@ fn a_daemon_that_watches_nothing_takes_the_other_files() -> Outcome {
 fn another_writer_of_the_store_needs_a_start() -> Outcome {
     let company = Company::open()?;
     let before = company.taking.settings.now();
-    let mut approvals: toml::Table = toml::from_str(&Build::compiled().text("approvals.toml")?)?;
-    let store = toml::Table::from_iter([("writer".to_owned(), toml::Value::from("/elsewhere"))]);
+    let mut approvals: toml::Table =
+        toml::from_str(&Build::compiled().text("approvals.toml")?)?;
+    let store =
+        toml::Table::from_iter([("writer".to_owned(), toml::Value::from("/elsewhere"))]);
     approvals.insert("store".to_owned(), store.into());
     assert_eq!(
         company.takes("approvals.toml", &toml::to_string(&approvals)?)?,

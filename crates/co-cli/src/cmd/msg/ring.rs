@@ -2,47 +2,136 @@
 //! mailroom appends, a change of the staff log, a wake's end.
 //! It rings each live member's socket or launcher and wakes each down member headless on a thread of its own.
 
-use std::cell::OnceCell;
-use std::collections::BTreeSet;
-use std::fmt::Display;
-use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read as _, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::{
+    cell::OnceCell,
+    collections::BTreeSet,
+    fmt::Display,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read as _,
+        Seek,
+        SeekFrom,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    sync::Arc,
+    time::SystemTime,
+};
 
 use clap::Args;
-use co_core::daemon::{Socket, StoreId, StoreKind, ask};
 use co_core::{
-    Build, Clock, CompanySession, Config, ForWhom, Home, IfThere as _, Pid, Presence, Refusal, SessionRecord,
-    SessionRecords, Sessions, SessionsError, StaffLimits, System, SystemClock, TaskId, Wakes,
+    Build,
+    Clock,
+    CompanySession,
+    Config,
+    ForWhom,
+    Home,
+    IfThere as _,
+    Pid,
+    Presence,
+    Refusal,
+    SessionRecord,
+    SessionRecords,
+    Sessions,
+    SessionsError,
+    StaffLimits,
+    System,
+    SystemClock,
+    TaskId,
+    Wakes,
+    daemon::{
+        Socket,
+        StoreId,
+        StoreKind,
+        ask,
+    },
 };
-use co_ledger::stages::{self, Stages, StagesRoute};
-use co_messages::members::{KeptStaff, Members};
-use co_messages::question::RaisedRoute;
-use co_review::fresh::{FreshStart, Tells};
-use co_review::fresh_reviews::FreshReviews;
-use co_review::holds::TellsStages;
-use co_session::conversation::Reads;
-use co_session::cuts;
-use co_session::session::SessionId;
-use co_staff::doorbell::Doorbell;
-use co_staff::servers::WakeServers;
-use co_staff::wake::{Resume, WAKE_DEADLINE};
-use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::roster::{self, Directory, Roster};
-use co_store::store::{CURRENT, ReadStore, Store};
+use co_ledger::stages::{
+    self,
+    Stages,
+    StagesRoute,
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Members,
+    },
+    question::RaisedRoute,
+};
+use co_review::{
+    fresh::{
+        FreshStart,
+        Tells,
+    },
+    fresh_reviews::FreshReviews,
+    holds::TellsStages,
+};
+use co_session::{
+    conversation::Reads,
+    cuts,
+    session::SessionId,
+};
+use co_staff::{
+    doorbell::Doorbell,
+    servers::WakeServers,
+    wake::{
+        Resume,
+        WAKE_DEADLINE,
+    },
+};
+use co_store::{
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+    roster::{
+        self,
+        Directory,
+        Roster,
+    },
+    store::{
+        CURRENT,
+        ReadStore,
+        Store,
+    },
+};
 use co_sys::FileLock;
-use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
-use co_watch::ringing::Ringing;
-use rustix::process::{Pid as RawPid, Signal, kill_process_group};
+use co_watch::{
+    ring::{
+        Cuts,
+        Ports,
+        Processes,
+        RingState,
+        Ringer,
+        Staff,
+        Staffed,
+    },
+    ringing::Ringing,
+};
+use rustix::process::{
+    Pid as RawPid,
+    Signal,
+    kill_process_group,
+};
 use serde::Deserialize;
 
-use crate::cmd::counted::Counted;
-use crate::cmd::msg::ANSWER;
-use crate::cmd::update::Job;
-use crate::wake::Resumer;
+use crate::{
+    cmd::{
+        counted::Counted,
+        msg::ANSWER,
+        update::Job,
+    },
+    wake::Resumer,
+};
 
 /// The file whose lock one ringer holds while it runs: a second ringer would take the first one's wakes for an
 /// earlier ringer's.
@@ -116,7 +205,8 @@ impl Ring {
             daemon: daemon.clone(),
         };
         let ringer = Ringer::open(&home, ports).map_err(|e| refused(&e))?;
-        let mut ringing = Ringing::start(Arc::new(ringer), daemon, clock, &follow).map_err(|e| refused(&e))?;
+        let mut ringing = Ringing::start(Arc::new(ringer), daemon, clock, &follow)
+            .map_err(|e| refused(&e))?;
         tracing::info!(
             store = %store.root().display(),
             "co msg ring: ringing for the store's daemon"
@@ -132,7 +222,8 @@ impl Ring {
             return Ok(Store::folder(tasks.clone()));
         }
         crate::Company::serves_one()?;
-        let config = Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
+        let config =
+            Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
         let main = crate::Company::main_checkout_of(build)?;
         Ok(Store::company(&main, &config.approvals, System::default()))
     }
@@ -140,7 +231,9 @@ impl Ring {
     /// `home`'s ring lock, held until the returned lock goes.
     fn lock(home: &Home) -> Result<FileLock, Refusal> {
         let path = home.watcher().join(LOCK);
-        let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {}: {e}", path.display()));
+        let refused = |e: &dyn Display| {
+            Refusal::new(format!("co msg ring: {}: {e}", path.display()))
+        };
         fs::create_dir_all(home.watcher()).map_err(|e| refused(&e))?;
         let lock = FileLock::try_open(&path).map_err(|e| refused(&e))?;
         lock.ok_or_else(|| refused(&"another `co msg ring` holds it"))
@@ -175,7 +268,9 @@ struct Asked(Arc<Socket>);
 impl TellsQuestions for Asked {
     fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
         let asked = ask::<RaisedRoute>(&*self.0, &tasks.to_vec(), ANSWER);
-        asked.map_err(|error| Refusal::new(format!("the open questions did not read: {error}")))
+        asked.map_err(|error| {
+            Refusal::new(format!("the open questions did not read: {error}"))
+        })
     }
 }
 
@@ -284,7 +379,11 @@ impl Staffed for Read<'_> {
             .is_some_and(|member| self.company.limits.off(&member.name).is_some())
     }
 
-    fn current(&self, session: &CompanySession, last: Option<&SessionId>) -> Option<SessionId> {
+    fn current(
+        &self,
+        session: &CompanySession,
+        last: Option<&SessionId>,
+    ) -> Option<SessionId> {
         let running = self
             .roster
             .as_ref()
@@ -297,11 +396,15 @@ impl Staffed for Read<'_> {
     }
 
     fn begins_empty(&self, session: &CompanySession) -> bool {
-        self.awaiting.get_or_init(|| self.awaiting()).contains(session.as_str())
+        self.awaiting
+            .get_or_init(|| self.awaiting())
+            .contains(session.as_str())
     }
 
     fn held(&self) -> Option<bool> {
-        self.roster.as_ref().map(|roster| roster.full_hold().is_some())
+        self.roster
+            .as_ref()
+            .map(|roster| roster.full_hold().is_some())
     }
 }
 
@@ -360,7 +463,11 @@ impl Entry {
 
 impl Machine {
     /// The machine `home` runs on, its cuts judged over the staff `kept` reads, at `clock`'s time.
-    pub fn of(home: Home, kept: Arc<KeptStaff>, clock: Arc<dyn Clock + Send + Sync>) -> Machine {
+    pub fn of(
+        home: Home,
+        kept: Arc<KeptStaff>,
+        clock: Arc<dyn Clock + Send + Sync>,
+    ) -> Machine {
         Machine {
             home,
             kept,
@@ -410,18 +517,29 @@ impl Machine {
     /// The cuts as they stand: over the standing members and the managers, as the ringer's kept staff last read them,
     /// each judged in its current conversation.
     fn kept_staff(&self) -> Result<cuts::Staff, Refusal> {
-        let unread = |e: &dyn Display| Refusal::new(format!("co msg ring: the cuts did not read: {e}"));
-        let Members { directory, roster } = self.kept.members().map_err(|e| unread(&e))?;
+        let unread = |e: &dyn Display| {
+            Refusal::new(format!("co msg ring: the cuts did not read: {e}"))
+        };
+        let Members { directory, roster } =
+            self.kept.members().map_err(|e| unread(&e))?;
         Self::staff(&self.home, &directory, &roster).map_err(|e| unread(&e))
     }
 
     /// The cuts of `directory`'s staff on the machine `home` runs on: counted over
     /// the standing members and the managers, each judged in its current conversation, with `roster`'s lifts.
-    pub fn staff(home: &Home, directory: &Directory, roster: &Roster) -> Result<cuts::Staff, Refusal> {
+    pub fn staff(
+        home: &Home,
+        directory: &Directory,
+        roster: &Roster,
+    ) -> Result<cuts::Staff, Refusal> {
         let state = RingState::read(&RingState::file(home))?;
         let records = SessionRecords(home.claude_sessions()).all()?;
         let counted = Counted::of(&state, &records, directory, &[]);
-        Ok(counted.staff(roster, home.claude_projects(), home.co().display().to_string()))
+        Ok(counted.staff(
+            roster,
+            home.claude_projects(),
+            home.co().display().to_string(),
+        ))
     }
 }
 
@@ -434,7 +552,10 @@ struct Judged<'a> {
 
 impl Cuts for Judged<'_> {
     fn cut(&self, session: &CompanySession) -> bool {
-        self.staff.at(self.now, self.reads).stopped(session.as_str()).is_some()
+        self.staff
+            .at(self.now, self.reads)
+            .stopped(session.as_str())
+            .is_some()
     }
 }
 

@@ -1,30 +1,61 @@
 //! What travels between co and its daemon about messages: a message and its envelope, and the routes that send and read
 //! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
 
-use std::collections::{BTreeSet, VecDeque};
-use std::fmt;
-use std::ops::Not;
-use std::path::PathBuf;
-use std::str::FromStr;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeSet,
+        VecDeque,
+    },
+    fmt,
+    ops::Not,
+    path::PathBuf,
+    str::FromStr,
+    sync::Mutex,
+    time::Duration,
+};
 
-use co_core::daemon::Route;
 use co_core::{
-    At, ChatTaskId, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef,
-    WATCHER, Whole as _, WordId,
+    At,
+    ChatTaskId,
+    CompanySession,
+    HookRoom,
+    MemberName,
+    PANEL,
+    PassedOver,
+    PullRequestRef,
+    QuestionId,
+    RunRef,
+    WATCHER,
+    Whole as _,
+    WordId,
+    daemon::Route,
 };
 use co_session::session::SessionId;
-use co_store::publish::Stall;
-use co_store::roster::Directory;
+use co_store::{
+    publish::Stall,
+    roster::Directory,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-pub use crate::messages::record::{ByItself, MessageId};
-use crate::messages::record::{MeetingId, Sent};
-use crate::msg::decisions::LogEnd;
-use crate::msg::shown::Shown;
+pub use crate::messages::record::{
+    ByItself,
+    MessageId,
+};
+use crate::{
+    messages::record::{
+        MeetingId,
+        Sent,
+    },
+    msg::{
+        decisions::LogEnd,
+        shown::Shown,
+    },
+};
 
 /// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
 /// the owner's word or of a chat's task.
@@ -46,7 +77,9 @@ pub enum Sender {
 /// A text that is no sender: neither a member's session, the watcher's name, the panel's nor the number of a word or a
 /// chat's task.
 #[derive(Debug, Error)]
-#[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
+#[error(
+    "{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}"
+)]
 pub struct SenderError(String);
 
 impl FromStr for Sender {
@@ -199,7 +232,9 @@ impl Received {
                 envelope: Envelope {
                     id: sent.id,
                     sender,
-                    name: sent.member().ok_or_else(|| SenderError(sent.sender.clone()))?,
+                    name: sent
+                        .member()
+                        .ok_or_else(|| SenderError(sent.sender.clone()))?,
                     to,
                     address: sent.address.clone(),
                     kind,
@@ -538,7 +573,19 @@ pub struct Posted {
 
 /// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so
 /// it moves whenever the due set can change.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
 #[serde(transparent)]
 pub struct Seq(pub u64);
 

@@ -2,13 +2,35 @@
 
 use std::sync::Arc;
 
-use co_core::company::OWNER_LOGIN;
-use co_core::{PrState, PullRequestRef, Refusal, Sha};
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
-use co_fixtures::tasks::commit_id;
-use co_github::{Ci, Landed, RollupState, Settlement, Title};
-use co_watch::followmain::Comes as _;
-use co_watch::ownmerges::{OwnMerges, Reviewed};
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Sha,
+    company::OWNER_LOGIN,
+};
+use co_fixtures::{
+    github::{
+        Batch,
+        FakeGitHub,
+        ci_at,
+    },
+    tasks::commit_id,
+};
+use co_github::{
+    Ci,
+    Landed,
+    RollupState,
+    Settlement,
+    Title,
+};
+use co_watch::{
+    followmain::Comes as _,
+    ownmerges::{
+        OwnMerges,
+        Reviewed,
+    },
+};
 
 const COMPANY: &str = "acme/company";
 const URL: &str = "https://github.com/acme/company/pull/9";
@@ -23,7 +45,9 @@ struct Lacks(Result<Option<&'static str>, &'static str>);
 impl Reviewed for Lacks {
     fn lacks(&self, pr: &PullRequestRef, head: &Sha) -> Result<Option<String>, Refusal> {
         assert_eq!((pr.to_string().as_str(), head), (URL, &commit_id(HEAD)));
-        self.0.map(|lacks| lacks.map(str::to_owned)).map_err(Refusal::new)
+        self.0
+            .map(|lacks| lacks.map(str::to_owned))
+            .map_err(Refusal::new)
     }
 }
 
@@ -37,7 +61,9 @@ impl Case {
     fn own() -> Case {
         let pr: PullRequestRef = URL.parse().expect("a pull request");
         let mut github = FakeGitHub::default();
-        github.ci.insert(URL.to_owned(), ci_at(HEAD, None, "menu", "main"));
+        github
+            .ci
+            .insert(URL.to_owned(), ci_at(HEAD, None, "menu", "main"));
         let landed = Landed {
             commit: commit_id(LANDED),
             pr: Some(pr),
@@ -97,7 +123,9 @@ fn a_reviewed_merge_is_the_companys_own() {
 /// The owner's login merged each. Breaks: take out any one of the conditions; let the login stand for them.
 #[test]
 fn every_other_commit_is_named_with_why() {
-    let merged_in = |case: &mut Case, landed: Vec<Landed>| case.github.merged_in.insert(COMPANY.to_owned(), landed);
+    let merged_in = |case: &mut Case, landed: Vec<Landed>| {
+        case.github.merged_in.insert(COMPANY.to_owned(), landed)
+    };
     let cases = [
         (
             Case::with(|case| {
@@ -142,7 +170,10 @@ fn every_other_commit_is_named_with_why() {
             "with checks none at this head",
         ),
         (
-            Case::with(|case| case.lacks = Lacks(Ok(Some("no approval of its newest version by developer")))),
+            Case::with(|case| {
+                case.lacks =
+                    Lacks(Ok(Some("no approval of its newest version by developer")))
+            }),
             "with no approval of its newest version by developer",
         ),
         (

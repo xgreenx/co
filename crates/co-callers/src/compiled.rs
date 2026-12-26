@@ -1,16 +1,38 @@
 //! A repository compiled so that each of its crates leaves the list of its calls, in a folder that is kept from one
 //! commit to the next: then only the crates that a change reaches compile again.
 
-use crate::lists::{COMPILER, ENDING, FOLDER, List};
-use crate::source::Target;
-use crate::texts::Files;
-use co_core::{Command, CommandRunner, Env, Refuses, RunError, Sha};
+use crate::{
+    lists::{
+        COMPILER,
+        ENDING,
+        FOLDER,
+        List,
+    },
+    source::Target,
+    texts::Files,
+};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    Refuses,
+    RunError,
+    Sha,
+};
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
 /// How long the whole build may take.
 const BUILD: Duration = Duration::from_secs(60 * 60);
@@ -103,7 +125,12 @@ impl Workspace {
     }
 
     /// What `cargo check` of the `targets` says of each crate.
-    fn check(&self, targets: &[&str], env: &Env, runner: &dyn CommandRunner) -> Result<String, RunError> {
+    fn check(
+        &self,
+        targets: &[&str],
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<String, RunError> {
         let words = [
             "cargo",
             "check",
@@ -148,7 +175,11 @@ pub struct Build<'b> {
 
 impl Build<'_> {
     /// Compiles `commit`, which the clone holds.
-    pub fn run(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<Compiled, CompileError> {
+    pub fn run(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Compiled, CompileError> {
         let lists = self.lists();
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
         self.check_out(commit, runner)?;
@@ -166,16 +197,20 @@ impl Build<'_> {
         // What is outside of one workspace may be a member of another.
         let lists = &compiled.lists;
         compiled.outside.retain(|folder, package| {
-            !lists
-                .keys()
-                .any(|target| target.package == *package && Path::new(&target.root).starts_with(folder))
+            !lists.keys().any(|target| {
+                target.package == *package && Path::new(&target.root).starts_with(folder)
+            })
         });
         Ok(compiled)
     }
 
     /// The folder of each workspace that `commit` holds, the outermost first: cargo keeps a `Cargo.lock` beside its
     /// `Cargo.toml`, and builds none without. The top where git names none.
-    fn workspaces(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<Vec<String>, RunError> {
+    fn workspaces(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<Vec<String>, RunError> {
         let files = Files {
             clone: self.clone,
             commit,
@@ -183,7 +218,9 @@ impl Build<'_> {
         };
         let paths = files.paths()?;
         let paths: BTreeSet<&str> = paths.lines().collect();
-        let locks = paths.iter().filter_map(|path| path.strip_suffix("Cargo.lock"));
+        let locks = paths
+            .iter()
+            .filter_map(|path| path.strip_suffix("Cargo.lock"));
         let mut folders: Vec<String> = locks
             .filter(|folder| folder.is_empty() || folder.ends_with('/'))
             .filter(|folder| paths.contains(format!("{folder}Cargo.toml").as_str()))
@@ -216,7 +253,9 @@ impl Build<'_> {
             Ok(said) => said,
             Err(refused) => {
                 let said = workspace.check(&[], &env, runner)?;
-                compiled.no_tests.insert(folder.to_owned(), first_error(&refused));
+                compiled
+                    .no_tests
+                    .insert(folder.to_owned(), first_error(&refused));
                 said
             }
         };
@@ -241,7 +280,9 @@ impl Build<'_> {
         let (Some(id), Some(built)) = (message.package_id, message.target) else {
             return Ok(());
         };
-        if message.reason != "compiler-artifact" || built.kind.iter().any(|kind| kind == "custom-build") {
+        if message.reason != "compiler-artifact"
+            || built.kind.iter().any(|kind| kind == "custom-build")
+        {
             return Ok(());
         }
         let (package, name) = (package(&id).to_owned(), built.name.replace('-', "_"));
@@ -256,14 +297,19 @@ impl Build<'_> {
             into.packages.insert(name, package);
             return Ok(());
         };
-        let stem = message.filenames.iter().find_map(|file| file.file_stem()?.to_str());
+        let stem = message
+            .filenames
+            .iter()
+            .find_map(|file| file.file_stem()?.to_str());
         let stem = stem.map(|stem| {
             stem.strip_prefix("lib")
                 .filter(|stem| stem.starts_with(&name))
                 .unwrap_or(stem)
         });
         let file = lists.join(format!("{}{ENDING}", stem.unwrap_or(&name)));
-        let text = fs::read_to_string(&file).ok().filter(|text| List::read(text).is_some());
+        let text = fs::read_to_string(&file)
+            .ok()
+            .filter(|text| List::read(text).is_some());
         let Some(text) = text else {
             for folder in [lists, &self.target()] {
                 fs::remove_dir_all(folder).map_err(io_at(folder))?;
@@ -294,17 +340,27 @@ impl Build<'_> {
     }
 
     /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler.
-    fn env(&self, at: &Path, lists: &Path, runner: &dyn CommandRunner) -> Result<Env, CompileError> {
+    fn env(
+        &self,
+        at: &Path,
+        lists: &Path,
+        runner: &dyn CommandRunner,
+    ) -> Result<Env, CompileError> {
         let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(at);
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
-        let compiler = told.lines().find_map(|line| line.strip_prefix("commit-hash: "));
+        let compiler = told
+            .lines()
+            .find_map(|line| line.strip_prefix("commit-hash: "));
         let mut env = Env::current().for_repo();
         for (name, value) in [
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
             ("CARGO_TARGET_DIR", self.target().into_os_string()),
-            ("RUSTC_WORKSPACE_WRAPPER", self.program.as_os_str().to_owned()),
+            (
+                "RUSTC_WORKSPACE_WRAPPER",
+                self.program.as_os_str().to_owned(),
+            ),
             // An incremental build looks at changed functions alone, and the others would be in no list.
             ("CARGO_INCREMENTAL", "0".into()),
             ("CARGO_PROFILE_DEV_DEBUG", "0".into()),
@@ -316,8 +372,14 @@ impl Build<'_> {
         Ok(env)
     }
 
-    fn workspace(&self, at: &Path, env: &Env, runner: &dyn CommandRunner) -> Result<Workspace, CompileError> {
-        let words = ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
+    fn workspace(
+        &self,
+        at: &Path,
+        env: &Env,
+        runner: &dyn CommandRunner,
+    ) -> Result<Workspace, CompileError> {
+        let words =
+            ["cargo", "metadata", "--no-deps", "--format-version=1"].map(str::to_owned);
         let command = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&command)?.checked()?.stdout;
         let told: Metadata = serde_json::from_slice(&told)?;
@@ -334,13 +396,24 @@ impl Build<'_> {
     }
 
     /// Brings the checkout to `commit`. It holds no commit itself: it reads them from the clone.
-    fn check_out(&self, commit: &Sha, runner: &dyn CommandRunner) -> Result<(), CompileError> {
+    fn check_out(
+        &self,
+        commit: &Sha,
+        runner: &dyn CommandRunner,
+    ) -> Result<(), CompileError> {
         let code = self.code();
         fs::create_dir_all(&code).map_err(io_at(&code))?;
         // A git hook hands on the names of its own repository, which would otherwise be the one written to.
         let env = Env::current().real().for_repo();
-        let git = |args: &[&str], at: &Path| runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()));
-        let objects = ["rev-parse", "--path-format=absolute", "--git-path", "objects"];
+        let git = |args: &[&str], at: &Path| {
+            runner.run(&Command::git(args, ASK).cwd(at).env(env.clone()))
+        };
+        let objects = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
         let objects = git(&objects, self.clone)?.checked()?.stdout;
         git(&["init", "--quiet"], &code)?.checked()?;
         let from = code.join(".git/objects/info/alternates");
@@ -373,7 +446,10 @@ fn first_error(refused: &RunError) -> String {
     let Some(error) = lines.next() else {
         return refused.to_string();
     };
-    match lines.next().and_then(|line| line.trim_start().strip_prefix("--> ")) {
+    match lines
+        .next()
+        .and_then(|line| line.trim_start().strip_prefix("--> "))
+    {
         Some(place) => format!("{error}, at {place}"),
         None => error.to_owned(),
     }

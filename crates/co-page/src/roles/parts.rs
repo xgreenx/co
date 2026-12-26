@@ -1,8 +1,18 @@
 //! A prompt cut at its headings, as the page shows it.
 
-use co_core::{Headed as _, Repo};
-use co_shown::{Line, PageScreen, Passage};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Headed as _,
+    Repo,
+};
+use co_shown::{
+    Line,
+    PageScreen,
+    Passage,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// One heading of a prompt with the text below it, up to the next heading of any level.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,11 +57,17 @@ impl<'p> Written<'p> {
             }
             code = match (code, fence) {
                 (None, fence) => fence,
-                (Some(open), Some(shut)) if shut.starts_with(open) && line.trim() == shut => None,
+                (Some(open), Some(shut))
+                    if shut.starts_with(open) && line.trim() == shut =>
+                {
+                    None
+                }
                 (open, _) => open,
             };
         }
-        parts.retain(|part| part.depth > 0 || part.text.iter().any(|line| !line.trim().is_empty()));
+        parts.retain(|part| {
+            part.depth > 0 || part.text.iter().any(|line| !line.trim().is_empty())
+        });
         parts
     }
 }
@@ -67,7 +83,10 @@ fn heading(line: &str) -> Option<(usize, &str)> {
 /// The marks by which `line` opens or shuts a block of code.
 fn fence(line: &str) -> Option<&str> {
     let line = line.trim_start();
-    let mark = line.chars().next().filter(|mark| matches!(mark, '`' | '~'))?;
+    let mark = line
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
     let end = line.find(|c| c != mark).unwrap_or(line.len());
     (end >= 3).then(|| &line[..end])
 }
@@ -75,23 +94,34 @@ fn fence(line: &str) -> Option<&str> {
 impl PromptPart {
     /// The parts of `prompt` past its file's head, each judged whole with its heading and those above it. One that names
     /// what the page never shows, or holds a credential, keeps its place alone.
-    pub(crate) fn all(prompt: &str, screen: &PageScreen, repos: &[Repo]) -> Vec<PromptPart> {
+    pub(crate) fn all(
+        prompt: &str,
+        screen: &PageScreen,
+        repos: &[Repo],
+    ) -> Vec<PromptPart> {
         let mut above: Vec<(usize, &str)> = Vec::new();
         let part = |Written { depth, title, text }| {
             above.retain(|(upper, _)| *upper < depth);
             above.push((depth, title));
             let titles: Vec<&str> = above.iter().map(|(_, title)| *title).collect();
-            let text = Passage::of(text.join("\n").trim_matches('\n'), &titles, screen, repos).ok();
+            let text =
+                Passage::of(text.join("\n").trim_matches('\n'), &titles, screen, repos)
+                    .ok();
             // A heading that holds a credential takes its text with it.
             let shown = title.is_empty() || Line::of(title, screen, repos).is_ok();
             let text = text.filter(|_| shown);
             PromptPart {
                 depth,
-                title: text.as_ref().and_then(|_| Line::of(title, screen, repos).ok()),
+                title: text
+                    .as_ref()
+                    .and_then(|_| Line::of(title, screen, repos).ok()),
                 text,
             }
         };
-        Written::all(prompt.past_head()).into_iter().map(part).collect()
+        Written::all(prompt.past_head())
+            .into_iter()
+            .map(part)
+            .collect()
     }
 
     /// This part, held back.
@@ -106,6 +136,8 @@ impl PromptPart {
     /// What a reader sees of it.
     pub(crate) fn texts(&self) -> impl Iterator<Item = &str> {
         let title = self.title.as_ref().map(Line::as_str);
-        title.into_iter().chain(self.text.as_ref().map(Passage::as_str))
+        title
+            .into_iter()
+            .chain(self.text.as_ref().map(Passage::as_str))
     }
 }

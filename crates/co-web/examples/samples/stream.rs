@@ -1,22 +1,59 @@
 //! `page.stream`: the first answer in both its forms, for what the samples of its topics' routes tell.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::daemon::Serves as _;
-use co_page::disk::{DiskRoute, DiskStands};
-use co_page::mail::MailRoute;
-use co_page::members::{Crew, MembersRoute};
-use co_page::merges::MergesRoute;
-use co_page::runs::RunsRoute;
-use co_page::stream::{Answer, OpenWork, Stream, Streams, Topic};
-use co_page::table::TableRoute;
-use co_page::tasks::{Standing, TasksRoute};
-use co_page::waits::{OnOwner, WaitsRoute};
+use co_page::{
+    disk::{
+        DiskRoute,
+        DiskStands,
+    },
+    mail::MailRoute,
+    members::{
+        Crew,
+        MembersRoute,
+    },
+    merges::MergesRoute,
+    runs::RunsRoute,
+    stream::{
+        Answer,
+        OpenWork,
+        Stream,
+        Streams,
+        Topic,
+    },
+    table::TableRoute,
+    tasks::{
+        Standing,
+        TasksRoute,
+    },
+    waits::{
+        OnOwner,
+        WaitsRoute,
+    },
+};
 
-use crate::{Company, Hand, MEMBERS, Outcome, Told, merges, runs, table, talk};
+use crate::{
+    Company,
+    Hand,
+    MEMBERS,
+    Outcome,
+    Told,
+    merges,
+    runs,
+    table,
+    talk,
+};
 
-pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStands) -> Outcome<[Answer; 2]> {
+pub(crate) fn sample(
+    crew: Crew,
+    open: Standing,
+    waits: OnOwner,
+    disk: DiskStands,
+) -> Outcome<[Answer; 2]> {
     let company = Company::of(&MEMBERS)?;
     let work = OpenWork {
         table: Arc::new(Told::<TableRoute>(table::sample()?)),

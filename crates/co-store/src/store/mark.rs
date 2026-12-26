@@ -7,14 +7,23 @@ use std::path::Path;
 
 use co_core::RunError;
 
-use super::writing::Kept;
-use super::{HEADS, Store, StoreError};
+use super::{
+    HEADS,
+    Store,
+    StoreError,
+    writing::Kept,
+};
 
 /// The ref that names co's last commit of the store.
 pub const MARK: &str = "refs/co/tasks";
 
 /// What asks git where the branch and the mark stand.
-pub(crate) const REFS: [&str; 4] = ["for-each-ref", "--format=%(refname) %(objectname)", MARK, HEADS];
+pub(crate) const REFS: [&str; 4] = [
+    "for-each-ref",
+    "--format=%(refname) %(objectname)",
+    MARK,
+    HEADS,
+];
 
 impl Store {
     /// Commits what is staged with `message`, by the user as their own settings name them, and moves the mark to it. A
@@ -36,7 +45,8 @@ impl Store {
             ["user.name", "user.email"]
                 .into_iter()
                 .filter_map(|key| {
-                    let value = self.run(&["config", "--global", "--get", key], None).ok()?;
+                    let value =
+                        self.run(&["config", "--global", "--get", key], None).ok()?;
                     let value = value.trim();
                     (!value.is_empty()).then(|| (key, value.to_owned()))
                 })
@@ -90,7 +100,8 @@ impl Store {
                 self.mark()
             }
             Some(path) => {
-                let author = self.run(&["log", "-1", "--format=%an <%ae>", &head], None)?;
+                let author =
+                    self.run(&["log", "-1", "--format=%an <%ae>", &head], None)?;
                 Err(StoreError::Foreign {
                     head,
                     author: author.trim().to_owned(),

@@ -1,23 +1,60 @@
 //! What the daemon keeps of GitHub for `co needs`: what a look reads, and when it reads it again.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::APP_LOGIN;
-use co_core::{Body, Build, Config, Decision, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
-use co_fixtures::pr;
-use co_fixtures::tasks::{AT, TaskFolder, commit_id, linked, pull, session, subject, verdict_of};
-use co_github::github::pull_request::Account;
-use co_github::{Association, Login, MergeState, MergeStatus, ReviewDecision, SearchHit, SearchKind};
+use co_core::{
+    Body,
+    Build,
+    Config,
+    Decision,
+    PrState,
+    Verdict,
+    company::APP_LOGIN,
+};
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        Batch,
+        FakeGitHub,
+    },
+    pr,
+    tasks::{
+        AT,
+        TaskFolder,
+        commit_id,
+        linked,
+        pull,
+        session,
+        subject,
+        verdict_of,
+    },
+};
+use co_github::{
+    Association,
+    Login,
+    MergeState,
+    MergeStatus,
+    ReviewDecision,
+    SearchHit,
+    SearchKind,
+    github::pull_request::Account,
+};
 use co_ledger::needs::NeedsError;
 use co_messages::messages::room::Room;
-use co_watch::event::GitHubEvent;
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
-use co_watch::standings::OpenRequests;
-use co_watch::waiting::{Outside, Waiting};
+use co_watch::{
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears as _,
+    standings::OpenRequests,
+    waiting::{
+        Outside,
+        Waiting,
+    },
+};
 use jiff::SignedDuration;
 
 /// A request of ours that GitHub reports approved and no task links.
@@ -37,7 +74,10 @@ impl Case {
         let folder = TaskFolder::open();
         let task = folder.staffed().id;
         let mut github = FakeGitHub::new();
-        for flag in [format!("--author={APP_LOGIN}"), "--review=approved".to_owned()] {
+        for flag in [
+            format!("--author={APP_LOGIN}"),
+            "--review=approved".to_owned(),
+        ] {
             let at = AT.parse().expect("a time");
             let hit = SearchHit {
                 url: APPROVED.to_owned(),
@@ -60,7 +100,11 @@ impl Case {
             task,
             config: Config::load(&Build::compiled()).expect("the build's tables"),
             github,
-            waiting: Waiting::of(&["ada"], Arc::clone(&room), Arc::new(OpenRequests::of(room))),
+            waiting: Waiting::of(
+                &["ada"],
+                Arc::clone(&room),
+                Arc::new(OpenRequests::of(room)),
+            ),
         }
     }
 
@@ -195,12 +239,19 @@ fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
     let account = pull(APPROVED).repo.owner().to_owned();
     case.github.paused.insert(account.clone());
     case.look();
-    let board = |case: &Case| case.waiting.needs(case.folder.store().reading()).expect("the board");
+    let board = |case: &Case| {
+        case.waiting
+            .needs(case.folder.store().reading())
+            .expect("the board")
+    };
     assert_eq!(board(&case).unread, [pull(APPROVED)].into());
     assert_eq!(case.calls(), BTreeMap::new());
 
     case.github.paused.remove(&account);
-    assert_eq!(case.look(), BTreeMap::from([("activity", 1), ("merge_states", 1)]));
+    assert_eq!(
+        case.look(),
+        BTreeMap::from([("activity", 1), ("merge_states", 1)])
+    );
     assert_eq!(board(&case).unread, [].into());
     assert_eq!(case.to_merge().expect("the board"), [APPROVED]);
 }
@@ -211,7 +262,9 @@ fn what_a_used_up_limit_left_unread_is_named_and_asked_for_again() {
 fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
     let mut case = Case::new();
     let conflicted = told(MergeStatus::Dirty);
-    case.github.merge_state.insert(APPROVED.to_owned(), conflicted);
+    case.github
+        .merge_state
+        .insert(APPROVED.to_owned(), conflicted);
     case.look();
     let merge = |case: &Case| {
         let needs = case.waiting.needs(case.folder.store().reading());
@@ -256,7 +309,9 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
         .insert(APPROVED.to_owned(), vec!["menu.md".to_owned()]);
     let write = |key: &str, body: Body, text| {
         let member = session(&format!("local_{key}"));
-        case.folder.append(&case.task, &member, body, text).expect("an entry");
+        case.folder
+            .append(&case.task, &member, body, text)
+            .expect("an entry");
     };
     write("developer", linked(APPROVED), None);
     case.look();
@@ -287,7 +342,11 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     case.look();
     assert_eq!(unread(), [].into());
 
-    approve("security-auditor", "security-auditor", vec!["not-critical".into()]);
+    approve(
+        "security-auditor",
+        "security-auditor",
+        vec!["not-critical".into()],
+    );
     assert_eq!(unread(), [pull(APPROVED)].into());
 
     // It waits for its team lead once that one had half an hour.

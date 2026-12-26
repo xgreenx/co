@@ -1,16 +1,38 @@
 //! The news of the tasks a member runs that the owner has not been told, named to it as its turn ends.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::daemon::Route;
-use co_core::{Body, Conclusion, MANAGER, NewsNamed};
-use co_store::roster::Member;
-use co_store::task::{Task, Tasks as _, Telling};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Body,
+    Conclusion,
+    MANAGER,
+    NewsNamed,
+    daemon::Route,
+};
+use co_store::{
+    roster::Member,
+    task::{
+        Task,
+        Tasks as _,
+        Telling,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
+use crate::company::{
+    Company,
+    CompanyError,
+};
 
 /// So long a piece of news stays news: what is older the owner reads on his page.
 const FRESH: SignedDuration = SignedDuration::from_hours(24);
@@ -79,11 +101,19 @@ impl TaskNews {
             title: task.title.clone(),
             ..TaskNews::default()
         };
-        for event in task.events.iter().filter(|event| Timestamp::from(event.at) > since) {
+        for event in task
+            .events
+            .iter()
+            .filter(|event| Timestamp::from(event.at) > since)
+        {
             let (items, item) = match &event.body {
                 Body::StepTaken(taken) => (&mut news.steps, &taken.step),
-                Body::Finished(finished) if finished.dropped.is_none() => (&mut news.rows, &finished.row),
-                Body::Deployed(deployed) if deployed.how == Conclusion::Success => (&mut news.live, &deployed.name),
+                Body::Finished(finished) if finished.dropped.is_none() => {
+                    (&mut news.rows, &finished.row)
+                }
+                Body::Deployed(deployed) if deployed.how == Conclusion::Success => {
+                    (&mut news.live, &deployed.name)
+                }
                 _ => continue,
             };
             // A step taken again, or a version deployed twice, is named once.
@@ -182,7 +212,11 @@ impl Company<'_> {
     /// news to: a task's team lead, else its manager; none of a task kept back from every chat or one the page never
     /// shows.
     pub fn untold(&self, looking: &Looking<'_>) -> Result<Option<News>, CompanyError> {
-        let Looking { member, hidden, now } = *looking;
+        let Looking {
+            member,
+            hidden,
+            now,
+        } = *looking;
         if !self.config.routing.news.serves(&member.name, &member.role) {
             return Ok(None);
         }
@@ -197,12 +231,17 @@ impl Company<'_> {
         let tasks: Vec<TaskNews> = listing
             .iter()
             .filter(|task| task.open())
-            .filter(|task| task.telling != Some(Telling::KeptBack) && !hidden.contains(&task.id))
+            .filter(|task| {
+                task.telling != Some(Telling::KeptBack) && !hidden.contains(&task.id)
+            })
             .filter(runs)
             .map(|task| TaskNews::of(task, &member.session, from))
             .filter(|news| !news.is_empty())
             .collect();
-        let last = listing.iter().filter_map(|task| task.heard(&member.session)).max();
+        let last = listing
+            .iter()
+            .filter_map(|task| task.heard(&member.session))
+            .max();
         let pausing = last.is_some_and(|last| now < last + PAUSE);
         let live = tasks.iter().any(|news| !news.live.is_empty());
         Ok((!tasks.is_empty() && (live || !pausing)).then_some(News { tasks }))
@@ -214,7 +253,9 @@ impl Company<'_> {
         let store = self.store;
         store.write(|write| {
             for task in &tasks {
-                let named = NewsNamed { member: member.clone() };
+                let named = NewsNamed {
+                    member: member.clone(),
+                };
                 self.append(write, task, named.into(), None)?;
             }
             Ok::<_, CompanyError>(())

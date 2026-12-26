@@ -1,20 +1,50 @@
 //! The doorbell: the line a ring writes on a session's socket, and each way a ring reaches no session.
 
-use std::fs;
-use std::io::Read;
-use std::os::fd::{AsRawFd, OwnedFd};
-use std::os::unix::net::UnixListener;
-use std::path::PathBuf;
-use std::sync::mpsc;
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::{
+    fs,
+    io::Read,
+    os::{
+        fd::{
+            AsRawFd,
+            OwnedFd,
+        },
+        unix::net::UnixListener,
+    },
+    path::PathBuf,
+    sync::mpsc,
+    thread::{
+        self,
+        JoinHandle,
+    },
+    time::Duration,
+};
 
-use co_fixtures::company_session;
-use co_fixtures::daemon::Played;
+use co_fixtures::{
+    company_session,
+    daemon::Played,
+};
 use co_messages::messages::Ring;
-use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
-use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-use nix::sys::socket::{AddressFamily, Backlog, SockFlag, SockType, UnixAddr, bind, listen, socket};
+use co_staff::doorbell::{
+    Doorbell,
+    RING_TIMEOUT,
+};
+use nix::{
+    fcntl::{
+        FcntlArg,
+        FdFlag,
+        fcntl,
+    },
+    sys::socket::{
+        AddressFamily,
+        Backlog,
+        SockFlag,
+        SockType,
+        UnixAddr,
+        bind,
+        listen,
+        socket,
+    },
+};
 use tempfile::TempDir;
 
 /// Within this a ring that gives up has come back on a loaded machine too; one that waits without bound has not.
@@ -69,10 +99,17 @@ impl Sockets {
 
     /// A session that listens and never accepts, its backlog one connection long.
     fn never_accepting(&self, session: &str) -> OwnedFd {
-        let listener = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
+        let listener = socket(
+            AddressFamily::Unix,
+            SockType::Stream,
+            SockFlag::empty(),
+            None,
+        )
+        .expect("a socket");
         let path = UnixAddr::new(&self.path(session)).expect("a socket path");
         bind(listener.as_raw_fd(), &path).expect("the socket binds");
-        listen(&listener, Backlog::new(1).expect("a backlog")).expect("the socket listens");
+        listen(&listener, Backlog::new(1).expect("a backlog"))
+            .expect("the socket listens");
         listener
     }
 }
@@ -92,8 +129,15 @@ fn a_ring_writes_the_line_python_writes_and_the_session_takes_it() {
 #[test]
 fn a_folder_with_nothing_listening_takes_no_ring() {
     let sockets = Sockets::new();
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
-    assert!(!Doorbell::at(sockets.0.path().join("missing"), RING_TIMEOUT).ring(&company_session("local_x-1")));
+    assert!(
+        !sockets
+            .doorbell(RING_TIMEOUT)
+            .ring(&company_session("local_x-1"))
+    );
+    assert!(
+        !Doorbell::at(sockets.0.path().join("missing"), RING_TIMEOUT)
+            .ring(&company_session("local_x-1"))
+    );
 }
 
 #[test]
@@ -101,14 +145,22 @@ fn a_socket_its_session_left_takes_no_ring() {
     let sockets = Sockets::new();
     Played::ended(&sockets.path("local_x-1"));
     assert!(sockets.path("local_x-1").exists());
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
+    assert!(
+        !sockets
+            .doorbell(RING_TIMEOUT)
+            .ring(&company_session("local_x-1"))
+    );
 }
 
 #[test]
 fn a_file_that_is_no_socket_takes_no_ring() {
     let sockets = Sockets::new();
     fs::write(sockets.path("local_x-1"), "").expect("a file");
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
+    assert!(
+        !sockets
+            .doorbell(RING_TIMEOUT)
+            .ring(&company_session("local_x-1"))
+    );
 }
 
 #[test]

@@ -1,20 +1,44 @@
 //! `co roles release` against a task store. Who still holds a task keeps its pin and its
 //! work folder.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-use std::path::PathBuf;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write,
+    path::PathBuf,
+};
 
-use co_core::{MemberName, RoleNames, Sha};
-use co_fixtures::AnySystem;
-use co_fixtures::github::Repo;
-use co_fixtures::tasks::{commit_id, session, step};
-use co_roles::roles::{Folders, Members, WorkError};
+use co_core::{
+    MemberName,
+    RoleNames,
+    Sha,
+};
+use co_fixtures::{
+    AnySystem,
+    github::Repo,
+    tasks::{
+        commit_id,
+        session,
+        step,
+    },
+};
+use co_roles::roles::{
+    Folders,
+    Members,
+    WorkError,
+};
 use co_store::task::Step;
 
-use super::fixture::Outcome;
-use super::pinned::Pinned;
-use super::staffed::{MANAGER, Staffed};
+use super::{
+    fixture::Outcome,
+    pinned::Pinned,
+    staffed::{
+        MANAGER,
+        Staffed,
+    },
+};
 
 /// A company whose pin `dev-9` and one task keep, a store, and `dev-9`'s work folder.
 struct Held {
@@ -51,8 +75,15 @@ impl Held {
     }
 
     /// `co roles release` with `--task` and `--work` as given.
-    fn release(&self, task: Option<&str>, name: Option<&str>) -> Result<Option<PathBuf>, WorkError> {
-        let catalog = self.company.catalog().map_err(|e| WorkError::Held(e.to_string()))?;
+    fn release(
+        &self,
+        task: Option<&str>,
+        name: Option<&str>,
+    ) -> Result<Option<PathBuf>, WorkError> {
+        let catalog = self
+            .company
+            .catalog()
+            .map_err(|e| WorkError::Held(e.to_string()))?;
         let members = Members {
             store: self.staffed.folder.store(),
             catalog: &catalog,
@@ -76,10 +107,14 @@ impl Held {
 
     /// Fails unless the keep list holds the pin for `dev-9` and that task alone.
     fn kept(&self) -> Outcome {
-        let kept: Vec<(Sha, Vec<String>)> = self.company.checkout().kept()?.into_iter().collect();
+        let kept: Vec<(Sha, Vec<String>)> =
+            self.company.checkout().kept()?.into_iter().collect();
         assert_eq!(
             kept,
-            [(self.pin.parse()?, vec!["dev-9".to_owned(), "T-0900".to_owned()])]
+            [(
+                self.pin.parse()?,
+                vec!["dev-9".to_owned(), "T-0900".to_owned()]
+            )]
         );
         Ok(())
     }
@@ -170,7 +205,12 @@ fn a_closed_task_holds_nobody() -> Outcome {
     let held = Held::open()?;
     let task = held.task("local_9", "dev-9")?;
     let done = step(Step::Done, "stopped: for the test");
-    held.staffed.folder.append(&task, &session(MANAGER), done, None)?;
-    assert_eq!(held.release(None, Some("dev-9"))?, Some(held.work().join("dev-9")));
+    held.staffed
+        .folder
+        .append(&task, &session(MANAGER), done, None)?;
+    assert_eq!(
+        held.release(None, Some("dev-9"))?,
+        Some(held.work().join("dev-9"))
+    );
     Ok(())
 }

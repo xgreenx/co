@@ -6,8 +6,13 @@ use clap::Args;
 use co_core::Refusal;
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::msg::Print,
+};
 
 /// End an old manager session's place on the open tasks a new one manages too (manager).
 #[derive(Debug, Args)]
@@ -23,7 +28,11 @@ impl Command for HandoverArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let HandoverArgs { old, new } = self;
         let place = &ctx.company;
         let store = place.store(&checked)?;
@@ -34,7 +43,12 @@ impl Command for HandoverArgs {
         let moved = co.handover(&old, &new, &Company::user_records()?)?;
         match moved.is_empty() {
             true => out.print(format_args!("{old} manages no open task\n"))?,
-            false => out.print(moved.iter().map(|line| format!("{line}\n")).collect::<String>())?,
+            false => out.print(
+                moved
+                    .iter()
+                    .map(|line| format!("{line}\n"))
+                    .collect::<String>(),
+            )?,
         }
         Ok(ExitCode::SUCCESS)
     }

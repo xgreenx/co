@@ -1,7 +1,12 @@
 //! The entry points of a page: its buttons, and what else the browser calls.
 
-use crate::code::{Name, Post};
-use crate::told;
+use crate::{
+    code::{
+        Name,
+        Post,
+    },
+    told,
+};
 
 const CARD: &str = r#"import { byId, button } from './dom.js'
 import { wide } from './wide.js'
@@ -50,10 +55,18 @@ const CARD_NAMES: &[Name] = &[
     ("  const again", "page/`dom.js`/button().", None),
     ("  const again", "page/`card.js`/redo.", None),
     ("  return [stop", "page/`card.js`/sorted().", None),
-    ("function halt", "page/`card.js`/halt().", Some("function halt")),
+    (
+        "function halt",
+        "page/`card.js`/halt().",
+        Some("function halt"),
+    ),
     ("const redo", "page/`card.js`/redo.", Some("const redo")),
     ("const redo", "page/`wide.js`/wide().", None),
-    ("function sorted", "page/`card.js`/sorted().", Some("function sorted")),
+    (
+        "function sorted",
+        "page/`card.js`/sorted().",
+        Some("function sorted"),
+    ),
     (
         "export function lists",
         "page/`card.js`/lists().",
@@ -88,8 +101,16 @@ export function button(words, press) {
 
 const DOM_NAMES: &[Name] = &[
     ("export const byId", "page/`dom.js`/", Some("")),
-    ("export const byId", "page/`dom.js`/byId.", Some("export const byId")),
-    ("function plain", "page/`dom.js`/plain().", Some("function plain")),
+    (
+        "export const byId",
+        "page/`dom.js`/byId.",
+        Some("export const byId"),
+    ),
+    (
+        "function plain",
+        "page/`dom.js`/plain().",
+        Some("function plain"),
+    ),
     (
         "function plain",
         "page/`dom.js`/plain().(press)",
@@ -100,7 +121,11 @@ const DOM_NAMES: &[Name] = &[
         "typescript lib/`lib.dom.d.ts`/HTMLElement#addEventListener().",
         None,
     ),
-    ("  made.addEventListener", "page/`dom.js`/plain().(press)", None),
+    (
+        "  made.addEventListener",
+        "page/`dom.js`/plain().(press)",
+        None,
+    ),
     (
         "export function button",
         "page/`dom.js`/button().",
@@ -126,8 +151,7 @@ const WIDE_NAMES: &[Name] = &[
     ),
 ];
 
-const SPEC: &str =
-    "test('it stops', async ({ page }) => {\n  await page.getByRole('button', { name: 'Stop it' }).click()\n})\n";
+const SPEC: &str = "test('it stops', async ({ page }) => {\n  await page.getByRole('button', { name: 'Stop it' }).click()\n})\n";
 
 /// The page whose first script is `file`.
 fn page(file: &str) -> Post {
@@ -136,7 +160,10 @@ fn page(file: &str) -> Post {
         ("page/dom.js", DOM, DOM_NAMES),
         ("page/wide.js", WIDE, WIDE_NAMES),
     ];
-    let at = scripts.iter().position(|(name, ..)| *name == file).expect("a script");
+    let at = scripts
+        .iter()
+        .position(|(name, ..)| *name == file)
+        .expect("a script");
     scripts.swap(0, at);
     Post::page(&scripts, SPEC)
 }
@@ -144,7 +171,9 @@ fn page(file: &str) -> Post {
 /// Each name that the change of `old` to `new` in `file` changes, with the ways up from it.
 fn ways(file: &str, old: &str, new: &str) -> Vec<(String, Vec<String>)> {
     let changed = page(file).changed(&[(old, new)]);
-    let told = |one: &co_callers::Changed| (one.name.clone(), one.ways.iter().map(told).collect());
+    let told = |one: &co_callers::Changed| {
+        (one.name.clone(), one.ways.iter().map(told).collect())
+    };
     changed.iter().map(told).collect()
 }
 
@@ -161,7 +190,11 @@ fn a_button_is_named_by_its_words() {
         )]
     );
     assert_eq!(
-        ways("page/card.js", "  return [stop, again,", "  return [again, stop,"),
+        ways(
+            "page/card.js",
+            "  return [stop, again,",
+            "  return [again, stop,"
+        ),
         [("page::card.js::card".to_owned(), vec![card])]
     );
 }
@@ -200,15 +233,23 @@ fn a_new_function_is_known_and_a_comment_changes_nothing() {
     let changed = ways("page/card.js", "const redo = () => wide(3)", with);
     let names: Vec<&str> = changed.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["page::card.js::redo", "page::card.js::fresh"]);
-    let up = "Button Stop it, Do it (again), Do it: page::card.js::redo < page::card.js::card";
+    let up =
+        "Button Stop it, Do it (again), Do it: page::card.js::redo < page::card.js::card";
     assert_eq!(changed[1].1, [up]);
 
     assert_eq!(
-        ways("page/card.js", "/** Shows `it's` card. */", "/** Shows a card. */"),
+        ways(
+            "page/card.js",
+            "/** Shows `it's` card. */",
+            "/** Shows a card. */"
+        ),
         []
     );
     let more = "import { wide } from './wide.js'\nimport { other } from './other.js'";
-    assert_eq!(ways("page/card.js", "import { wide } from './wide.js'", more), []);
+    assert_eq!(
+        ways("page/card.js", "import { wide } from './wide.js'", more),
+        []
+    );
 }
 
 /// Breaks: look for a changed line only in what has a definition, and what stands at the top of a script changes unseen; or
@@ -220,11 +261,16 @@ fn a_change_at_the_top_of_a_script_is_the_scripts_own() {
         "page::card.js".to_owned(),
         vec!["Button click in page::card.js, untested: ".to_owned()],
     )];
-    assert_eq!(ways("page/card.js", "  wide(1)\n})", "  wide(2)\n})"), script);
+    assert_eq!(
+        ways("page/card.js", "  wide(1)\n})", "  wide(2)\n})"),
+        script
+    );
 
     let with = "  wide(1)\n  fresh()\n})\n\nfunction fresh() {\n  const made = 1\n  return made\n}";
     let changed = ways("page/card.js", "  wide(1)\n})", with);
-    let fresh = changed.iter().find(|(name, _)| name == "page::card.js::fresh");
+    let fresh = changed
+        .iter()
+        .find(|(name, _)| name == "page::card.js::fresh");
     assert_eq!(
         fresh.map(|(_, ways)| ways.as_slice()),
         Some(&[own.to_owned()][..]),
@@ -236,10 +282,18 @@ fn a_change_at_the_top_of_a_script_is_the_scripts_own() {
 /// read so.
 #[test]
 fn an_index_of_scripts_says_what_scripts_lack() {
-    let gaps = |post: &Post, change: (&str, &str)| post.reaches(&post.base, post.change(&[change])).gaps;
+    let gaps = |post: &Post, change: (&str, &str)| {
+        post.reaches(&post.base, post.change(&[change])).gaps
+    };
     let scripts = "In JavaScript and TypeScript a call is missing where nothing says the type of what is called.";
-    assert_eq!(gaps(&page("page/dom.js"), ("detail < 2", "detail < 3")), [scripts]);
+    assert_eq!(
+        gaps(&page("page/dom.js"), ("detail < 2", "detail < 3")),
+        [scripts]
+    );
     let rust = Post::new();
     let unread = rust.reaches(&rust.base, rust.base.clone()).gaps;
-    assert_eq!(unread, ["Many calls are missing: the code was read, not compiled."]);
+    assert_eq!(
+        unread,
+        ["Many calls are missing: the code was read, not compiled."]
+    );
 }

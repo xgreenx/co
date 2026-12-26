@@ -3,12 +3,20 @@
 
 use co_core::At;
 #[cfg(target_os = "macos")]
-use co_core::{Command, CommandRunner as _, Env, System};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Env,
+    System,
+};
 #[cfg(target_os = "macos")]
 use co_sys::Process;
 #[cfg(target_os = "macos")]
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 #[cfg(target_os = "macos")]
 use crate::tree::DEADLINE;
@@ -60,11 +68,17 @@ impl CachePort {
     /// `port`, unless `listens` finds a cache's server in the background class there: then the next one where nobody
     /// listens, so that the run starts a server of its own, or where a cache's server outside that class does.
     pub fn from(port: u16, listens: impl Fn(u16) -> Option<Listener>) -> CachePort {
-        let Some(server) = listens(port).filter(|server| server.cache && server.background) else {
+        let Some(server) =
+            listens(port).filter(|server| server.cache && server.background)
+        else {
             return CachePort { port, slow: None };
         };
-        let fits = |next: &u16| listens(*next).is_none_or(|other| other.cache && !other.background);
-        let next = (1..PORTS).filter_map(|more| port.checked_add(more)).find(fits);
+        let fits = |next: &u16| {
+            listens(*next).is_none_or(|other| other.cache && !other.background)
+        };
+        let next = (1..PORTS)
+            .filter_map(|more| port.checked_add(more))
+            .find(fits);
         let taken = next.unwrap_or(port);
         CachePort {
             port: taken,
@@ -105,7 +119,9 @@ impl Listener {
         };
         // It exits 1 where nobody listens. A line begins with what it tells: `p` and the pid.
         let told = String::from_utf8_lossy(&told.stdout).into_owned();
-        let pid: i32 = told.lines().find_map(|line| line.strip_prefix('p')?.parse().ok())?;
+        let pid: i32 = told
+            .lines()
+            .find_map(|line| line.strip_prefix('p')?.parse().ok())?;
         let process = Process(pid);
         let entry = process.entry()?;
         Some(Listener {

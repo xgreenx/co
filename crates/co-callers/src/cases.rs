@@ -1,6 +1,12 @@
 //! How clap and serde write a name of the code for whoever types it.
 
-use heck::{ToKebabCase as _, ToLowerCamelCase as _, ToShoutySnakeCase as _, ToSnakeCase as _, ToUpperCamelCase as _};
+use heck::{
+    ToKebabCase as _,
+    ToLowerCamelCase as _,
+    ToShoutySnakeCase as _,
+    ToSnakeCase as _,
+    ToUpperCamelCase as _,
+};
 
 /// How clap writes the names of a type.
 #[derive(Clone, Copy, Debug, Default)]
@@ -92,7 +98,9 @@ impl SerdeCase {
                 .split('_')
                 .map(|word| with_first(word, char::to_ascii_uppercase))
                 .collect(),
-            SerdeCase::Camel => with_first(&SerdeCase::Pascal.field(name), char::to_ascii_lowercase),
+            SerdeCase::Camel => {
+                with_first(&SerdeCase::Pascal.field(name), char::to_ascii_lowercase)
+            }
             SerdeCase::Kebab => name.replace('_', "-"),
             SerdeCase::UpperKebab => name.to_ascii_uppercase().replace('_', "-"),
         }
@@ -117,7 +125,9 @@ impl SerdeCase {
             }
             SerdeCase::UpperSnake => SerdeCase::Snake.variant(name).to_ascii_uppercase(),
             SerdeCase::Kebab => SerdeCase::Snake.variant(name).replace('_', "-"),
-            SerdeCase::UpperKebab => SerdeCase::UpperSnake.variant(name).replace('_', "-"),
+            SerdeCase::UpperKebab => {
+                SerdeCase::UpperSnake.variant(name).replace('_', "-")
+            }
         }
     }
 }

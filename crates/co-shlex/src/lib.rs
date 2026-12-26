@@ -11,8 +11,10 @@
     clippy::unwrap_used
 )]
 
-use std::iter::FusedIterator;
-use std::str::Chars;
+use std::{
+    iter::FusedIterator,
+    str::Chars,
+};
 
 use thiserror::Error;
 
@@ -65,7 +67,11 @@ impl<'a> Lexer<'a> {
     }
 
     /// Words split at `whitespace`, with each run of `punctuation` characters a word of its own.
-    pub fn punctuated(text: &'a str, punctuation: &'a str, whitespace: &'a str) -> Lexer<'a> {
+    pub fn punctuated(
+        text: &'a str,
+        punctuation: &'a str,
+        whitespace: &'a str,
+    ) -> Lexer<'a> {
         Lexer {
             chars: text.chars(),
             pushback: None,
@@ -109,7 +115,9 @@ impl<'a> Lexer<'a> {
                         break;
                     }
                 }
-                (State::Between, Some('#')) if self.commented => self.state = State::Comment,
+                (State::Between, Some('#')) if self.commented => {
+                    self.state = State::Comment
+                }
                 (State::Comment, None) => self.state = State::End,
                 (State::Comment, Some('\n')) => self.state = State::Between,
                 (State::Comment, Some(_)) => {}
@@ -131,7 +139,9 @@ impl<'a> Lexer<'a> {
                     quoted = true;
                     match c {
                         _ if c == q => self.state = State::Word,
-                        '\\' if q == '"' => self.state = State::Escape(Resume::DoubleQuote),
+                        '\\' if q == '"' => {
+                            self.state = State::Escape(Resume::DoubleQuote)
+                        }
                         _ => token.push(c),
                     }
                 }
@@ -141,7 +151,11 @@ impl<'a> Lexer<'a> {
                 }
                 (State::Escape(resume), Some(c)) => {
                     // Inside double quotes a shell escapes only the quote and the backslash itself.
-                    if !self.commented && resume == Resume::DoubleQuote && c != '\\' && c != '"' {
+                    if !self.commented
+                        && resume == Resume::DoubleQuote
+                        && c != '\\'
+                        && c != '"'
+                    {
                         token.push('\\');
                     }
                     token.push(c);
@@ -150,7 +164,9 @@ impl<'a> Lexer<'a> {
                         Resume::DoubleQuote => State::Quote('"'),
                     };
                 }
-                (State::Word | State::Punctuation, Some(c)) if self.whitespace.contains(c) => {
+                (State::Word | State::Punctuation, Some(c))
+                    if self.whitespace.contains(c) =>
+                {
                     self.state = State::Between;
                     if !token.is_empty() || quoted {
                         break;

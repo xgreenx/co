@@ -1,23 +1,60 @@
 //! The page that the company's settings name, a commit of a repository of its own: fetched once GitHub says that it is
 //! checked, read by the program that will serve it, and laid beside that program as a link to its folder.
 
-use std::collections::HashSet;
-use std::fs;
-use std::io::{self, Write};
-use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::Duration;
+use std::{
+    collections::HashSet,
+    fs,
+    io::{
+        self,
+        Write,
+    },
+    os::unix::{
+        ffi::OsStrExt as _,
+        fs::symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner as _, Done, Env, IfThere as _, Refusal, Replace as _, Repo, Sha, System};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Done,
+    Env,
+    IfThere as _,
+    Refusal,
+    Replace as _,
+    Repo,
+    Sha,
+    System,
+};
 use co_github::Commit;
-use co_web::{Served, WebPage};
+use co_web::{
+    Served,
+    WebPage,
+};
 use serde::Deserialize;
 use toml::de::Error as TomlError;
 
-use super::beside::{CONTENT, Folder, Listed};
-use super::{CURRENT, Job, Sources, Step, Stop, Tree, Unfit, Update};
+use super::{
+    CURRENT,
+    Job,
+    Sources,
+    Step,
+    Stop,
+    Tree,
+    Unfit,
+    Update,
+    beside::{
+        CONTENT,
+        Folder,
+        Listed,
+    },
+};
 
 /// The settings that name the page.
 pub(crate) const WEB: &str = "build/web.toml";
@@ -66,9 +103,15 @@ impl From<Web> for Commit {
 impl Folder {
     /// The files of `page`, fetched into the empty folder `into`. They come from the commit's own objects and never from a
     /// checkout, so no filter and no hook of that repository runs.
-    pub(crate) fn of_page(page: &Commit, into: &Path, env: &Env) -> Result<Folder, String> {
+    pub(crate) fn of_page(
+        page: &Commit,
+        into: &Path,
+        env: &Env,
+    ) -> Result<Folder, String> {
         let told = |args: &[&str], input: &str| {
-            let command = Command::git(args, FETCH).cwd(into).env(env.clone().real().own_git());
+            let command = Command::git(args, FETCH)
+                .cwd(into)
+                .env(env.clone().real().own_git());
             let command = command.input(input.as_bytes());
             let done = System::default().run(&command).and_then(Done::checked);
             done.map(|done| done.stdout).map_err(|e| e.to_string())
@@ -76,7 +119,14 @@ impl Folder {
         let git = |args: &[&str]| told(args, "");
         git(&["init", "-q", "--bare"])?;
         // Checked, or git takes a tree whose entry is `..` or `.git`.
-        let checked = ["-c", "fetch.fsckObjects=true", "fetch", "-q", "--depth=1", "--no-tags"];
+        let checked = [
+            "-c",
+            "fetch.fsckObjects=true",
+            "fetch",
+            "-q",
+            "--depth=1",
+            "--no-tags",
+        ];
         git(&[&checked[..], &[&page.url(), page.rev.as_str()]].concat())?;
         let listed = git(&["ls-tree", "-r", "-z", page.rev.as_str(), "--", PAGE])?;
         let listed = Listed::below(&listed, PAGE).map_err(|e| e.to_string())?;
@@ -103,7 +153,10 @@ pub(crate) struct Laid {
 impl Update<'_> {
     /// The page that the settings of `commit` name; none without [`WEB`].
     pub(crate) fn page(&self, commit: &Sha) -> Result<Option<Commit>, Stop> {
-        if self.printed(&["ls-tree", commit.as_str(), "--", WEB])?.is_empty() {
+        if self
+            .printed(&["ls-tree", commit.as_str(), "--", WEB])?
+            .is_empty()
+        {
             return Ok(None);
         }
         let named = self.printed(&["show", &format!("{commit}:{WEB}")])?;
@@ -121,15 +174,31 @@ impl Update<'_> {
     /// name any more; the page's server restarts for either. A program that has no command for a page gets none. A page
     /// that was put back stays away until the settings name another: the one before stands beside `binary` instead.
     /// Answers the page it laid anew.
-    pub(crate) fn lay(&self, sources: &Sources, binary: &Path) -> Result<Option<Laid>, Stop> {
+    pub(crate) fn lay(
+        &self,
+        sources: &Sources,
+        binary: &Path,
+    ) -> Result<Option<Laid>, Stop> {
         let tree = &sources.tree;
         let link = WebPage::beside(binary);
         let unwritten = Stop::file(Some(tree), &link);
-        let unfit = |why: String| Stop::new(Some(tree), Step::Page, format!("{why}; {CURRENT} still serves"));
+        let unfit = |why: String| {
+            Stop::new(
+                Some(tree),
+                Step::Page,
+                format!("{why}; {CURRENT} still serves"),
+            )
+        };
         let bin = self.checkout.join("bin");
         let stands = fs::read_link(&link).if_there().map_err(unwritten)?;
         let page = match &sources.page {
-            Some(page) if self.lists(binary, &CHECK).map_err(|e| unfit(e.to_string()))? => page,
+            Some(page)
+                if self
+                    .lists(binary, &CHECK)
+                    .map_err(|e| unfit(e.to_string()))? =>
+            {
+                page
+            }
             _ => {
                 if stands.is_some() {
                     Update::mark(&bin, tree, &[Job::Page])?;
@@ -144,12 +213,17 @@ impl Update<'_> {
             (Some(before), _) => before.clone(),
             (None, Some(_)) => stands.clone(),
             (None, None) => {
-                let current = fs::canonicalize(bin.join(CURRENT)).if_there().map_err(unwritten)?;
-                let laid = current.map(|current| fs::read_link(WebPage::beside(&current)).if_there());
+                let current = fs::canonicalize(bin.join(CURRENT))
+                    .if_there()
+                    .map_err(unwritten)?;
+                let laid = current
+                    .map(|current| fs::read_link(WebPage::beside(&current)).if_there());
                 laid.transpose().map_err(unwritten)?.flatten()
             }
         };
-        let put_back = fs::read_to_string(bin.join(PUT_BACK)).if_there().map_err(unwritten)?;
+        let put_back = fs::read_to_string(bin.join(PUT_BACK))
+            .if_there()
+            .map_err(unwritten)?;
         let away = put_back.as_deref() == Some(page.rev.as_str());
         let name = match &before {
             Some(before) if away => before.clone(),
@@ -174,12 +248,19 @@ impl Update<'_> {
                 .map_err(|e| unfit(format!("{} {e} with the page {page}", tree.binary())))
         };
         // A folder of this name is whole: another program's update proved, fetched and renamed it.
-        if away || fs::symlink_metadata(&folder).if_there().map_err(unwritten)?.is_some() {
+        if away
+            || fs::symlink_metadata(&folder)
+                .if_there()
+                .map_err(unwritten)?
+                .is_some()
+        {
             read(&folder)?;
         } else {
             page.prove(self.github).map_err(|e| unfit(e.to_string()))?;
             let staged = bin.join(format!(".{}", name.display()));
-            self.fetch_page(page, tree)?.stage(&staged).map_err(unwritten)?;
+            self.fetch_page(page, tree)?
+                .stage(&staged)
+                .map_err(unwritten)?;
             if let Err(stop) = read(&staged) {
                 fs::remove_dir_all(&staged).map_err(unwritten)?;
                 return Err(stop);
@@ -189,7 +270,8 @@ impl Update<'_> {
         if !away {
             let before = before.unwrap_or_default();
             let file = bin.join(UNASKED);
-            file.replace_with(before.as_os_str().as_bytes()).map_err(unwritten)?;
+            file.replace_with(before.as_os_str().as_bytes())
+                .map_err(unwritten)?;
         }
         self.turn(tree, &link, &name)?;
         Ok((!away).then_some(laid))
@@ -229,11 +311,23 @@ impl Update<'_> {
     /// Asks the page's server, which started again, for the commit of `laid`. Where it answers with another or not at
     /// all, the page before stands again if `binary` reads it, and the server is marked for another restart. If it does
     /// not, the page that did not answer stays, and the next update asks again.
-    pub(crate) fn answered(&self, tree: &Tree, binary: &Path, laid: &Laid, err: &mut dyn Write) -> Result<(), Stop> {
-        let Laid { commit, link, before } = laid;
+    pub(crate) fn answered(
+        &self,
+        tree: &Tree,
+        binary: &Path,
+        laid: &Laid,
+        err: &mut dyn Write,
+    ) -> Result<(), Stop> {
+        let Laid {
+            commit,
+            link,
+            before,
+        } = laid;
         let bin = self.checkout.join("bin");
         let said = match self.page.serves(commit, ANSWERS) {
-            Ok(Served::Commit(serves)) if serves == *commit => return Update::settle_page(&bin, tree),
+            Ok(Served::Commit(serves)) if serves == *commit => {
+                return Update::settle_page(&bin, tree)
+            }
             Ok(Served::Unnamed) => {
                 writeln!(
                     err,
@@ -251,7 +345,11 @@ impl Update<'_> {
         let stands = match before {
             Some(before) => {
                 if let Err(e) = self.reads_page(binary, &bin.join(before)) {
-                    let why = format!("{said}; {} {e} with {}", tree.binary(), before.display());
+                    let why = format!(
+                        "{said}; {} {e} with {}",
+                        tree.binary(),
+                        before.display()
+                    );
                     return Err(Stop::new(Some(tree), Step::Unanswered, why));
                 }
                 self.turn(tree, link, before)?;
@@ -265,7 +363,8 @@ impl Update<'_> {
         };
         // After the turn: an update that ends in between finds the page before, and lays and asks anew.
         let file = bin.join(PUT_BACK);
-        file.replace_with(commit.as_str().as_bytes()).map_err(unwritten)?;
+        file.replace_with(commit.as_str().as_bytes())
+            .map_err(unwritten)?;
         Update::settle_page(&bin, tree)?;
         let why = format!("{said}; {stands}");
         Err(Stop::new(Some(tree), Step::PutBack, why))
@@ -274,7 +373,8 @@ impl Update<'_> {
     /// The files of `page`, out of its repository.
     fn fetch_page(&self, page: &Commit, tree: &Tree) -> Result<Folder, Stop> {
         let stopped = |why: String| {
-            let why = format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
+            let why =
+                format!("the page {page} was not fetched: {why}; {CURRENT} still serves");
             Stop::new(Some(tree), Step::Page, why)
         };
         let fetched = self.builds.join(FETCHED);
@@ -291,7 +391,8 @@ impl Update<'_> {
     pub(crate) fn prune_pages(bin: &Path) -> io::Result<()> {
         let mut folders = Vec::new();
         let before = Update::unasked(bin)?.flatten();
-        let mut linked: HashSet<_> = before.map(PathBuf::into_os_string).into_iter().collect();
+        let mut linked: HashSet<_> =
+            before.map(PathBuf::into_os_string).into_iter().collect();
         for entry in fs::read_dir(bin)? {
             let entry = entry?;
             let name = entry.file_name();

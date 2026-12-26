@@ -1,11 +1,21 @@
 //! How long a row took, and what that time went to, from the log of its task.
 
-use std::error::Error;
-use std::ops::Range;
+use std::{
+    error::Error,
+    ops::Range,
+};
 
 use co_core::Event;
-use co_store::task::{Beside, Clock, Ended, Task};
-use jiff::{SignedDuration, Timestamp};
+use co_store::task::{
+    Beside,
+    Clock,
+    Ended,
+    Task,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -18,18 +28,26 @@ fn at(clock: &str) -> Outcome<Timestamp> {
 
 /// A line of the log: its moment, its kind, its session and its other fields.
 fn line(clock: &str, kind: &str, who: &str, rest: &str) -> String {
-    format!(r#"{{"v":1,"at":"2026-12-17T{clock}:00+00:00","kind":"{kind}","session":"local_{who}",{rest}}}"#)
+    format!(
+        r#"{{"v":1,"at":"2026-12-17T{clock}:00+00:00","kind":"{kind}","session":"local_{who}",{rest}}}"#
+    )
 }
 
 fn takes(clock: &str) -> String {
-    let rest = r#""role":"developer","member":"local_ada","name":"ada","row":"Oven","repos":[]"#;
+    let rest =
+        r#""role":"developer","member":"local_ada","name":"ada","row":"Oven","repos":[]"#;
     line(clock, "taken", "ada", rest)
 }
 
 fn links(clock: &str) -> [String; 2] {
     [
         line(clock, "pr", "ada", &format!(r#""url":"{URL}","author":"""#)),
-        line(clock, "pr-row", "ada", &format!(r#""url":"{URL}","row":"Oven""#)),
+        line(
+            clock,
+            "pr-row",
+            "ada",
+            &format!(r#""url":"{URL}","row":"Oven""#),
+        ),
     ]
 }
 
@@ -43,7 +61,12 @@ fn judges(clock: &str, who: &str, role: &str, decision: &str, letter: &str) -> S
 }
 
 fn merges(clock: &str) -> String {
-    line(clock, "settled", "watch", &format!(r#""url":"{URL}","state":"merged""#))
+    line(
+        clock,
+        "settled",
+        "watch",
+        &format!(r#""url":"{URL}","state":"merged""#),
+    )
 }
 
 fn ends(clock: &str) -> String {
@@ -52,7 +75,12 @@ fn ends(clock: &str) -> String {
 
 /// The task whose log holds `lines` behind its first.
 fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
-    let created = line("09:00", "created", "lead", r#""title":"shop","repos":["acme/shop"]"#);
+    let created = line(
+        "09:00",
+        "created",
+        "lead",
+        r#""title":"shop","repos":["acme/shop"]"#,
+    );
     let mut events = Vec::new();
     for line in [created].into_iter().chain(lines) {
         events.push(Event::from_json(&line)?.ok_or("a kind nobody knows")?);
@@ -62,7 +90,8 @@ fn task(lines: impl IntoIterator<Item = String>) -> Outcome<Task> {
 
 /// The minutes of `clock`: work, reviews, queue, parked.
 fn minutes(clock: &Clock) -> [i64; 4] {
-    [clock.work, clock.reviews, clock.queue, clock.parked].map(|part: SignedDuration| part.as_mins())
+    [clock.work, clock.reviews, clock.queue, clock.parked]
+        .map(|part: SignedDuration| part.as_mins())
 }
 
 /// Two rounds of reviews: the first ends in changes.
@@ -101,7 +130,11 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
         at: at("11:30")?,
     };
     assert_eq!(task.ended_in(&week), [ended]);
-    assert_eq!(task.ended_in(&(at("10:00")?..at("11:30")?)), [], "it ended later");
+    assert_eq!(
+        task.ended_in(&(at("10:00")?..at("11:30")?)),
+        [],
+        "it ended later"
+    );
     Ok(())
 }
 
@@ -110,7 +143,11 @@ fn a_rows_time_is_told_apart_by_what_it_waited_for() -> Outcome {
 fn a_repair_leaves_the_time_of_the_row_that_ended() -> Outcome {
     let mut lines = rounds();
     let repair = [links("15:00").to_vec(), vec![merges("15:07")]].concat();
-    lines.extend(repair.iter().map(|line| line.replace("/pull/12", "/pull/13")));
+    lines.extend(
+        repair
+            .iter()
+            .map(|line| line.replace("/pull/12", "/pull/13")),
+    );
     let task = task(lines)?;
 
     let ended = task.ended_in(&(at("11:00")?..at("12:00")?));
@@ -135,7 +172,8 @@ fn a_review_begins_when_its_author_calls_for_it() -> Outcome {
         merges("10:55"),
     ]);
 
-    let clock = task(lines)?.clock("Oven", &(at("10:00")?..at("10:55")?), &Beside::default());
+    let clock =
+        task(lines)?.clock("Oven", &(at("10:00")?..at("10:55")?), &Beside::default());
 
     assert_eq!(minutes(&clock), [30, 20, 5, 0]);
     Ok(())
@@ -171,10 +209,15 @@ fn the_waits_of_runs_count_once_and_behind_the_reviews() -> Outcome {
 #[test]
 fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
     let left = r#""name":"ada","row":"Oven","waits":["Q-0001"],"done":"","left":"","tried":"","known":"","changes":"""#;
-    let task = task([takes("10:00"), line("10:15", "left", "ada", left), takes("11:00")])?;
+    let task = task([
+        takes("10:00"),
+        line("10:15", "left", "ada", left),
+        takes("11:00"),
+    ])?;
 
-    let clock =
-        |from, until| -> Outcome<Clock> { Ok(task.clock("Oven", &(at(from)?..at(until)?), &Beside::default())) };
+    let clock = |from, until| -> Outcome<Clock> {
+        Ok(task.clock("Oven", &(at(from)?..at(until)?), &Beside::default()))
+    };
 
     assert_eq!(minutes(&clock("10:00", "11:20")?), [35, 0, 0, 45]);
     assert_eq!(
@@ -182,7 +225,11 @@ fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
         [20, 0, 0, 0],
         "from its second take on"
     );
-    assert_eq!(minutes(&clock("10:00", "10:45")?), [15, 0, 0, 30], "still nobody's");
+    assert_eq!(
+        minutes(&clock("10:00", "10:45")?),
+        [15, 0, 0, 30],
+        "still nobody's"
+    );
     Ok(())
 }
 
@@ -191,7 +238,14 @@ fn a_row_that_was_let_go_stands_still_until_the_next_take() -> Outcome {
 #[test]
 fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
     let url = |n: u64| format!("https://github.com/acme/shop/pull/{n}");
-    let link = |who: &str, n| line("10:00", "pr", who, &format!(r#""url":"{}","author":"""#, url(n)));
+    let link = |who: &str, n| {
+        line(
+            "10:00",
+            "pr",
+            who,
+            &format!(r#""url":"{}","author":"""#, url(n)),
+        )
+    };
     let rows = |n, first: &str, beside: &str| {
         let rest = format!(r#""url":"{}","row":"{first}","beside":[{beside}]"#, url(n));
         line("10:01", "pr-row", "ada", &rest)
@@ -216,7 +270,11 @@ fn a_row_tells_its_requests_as_they_tell_their_rows() -> Outcome {
                 .iter()
                 .filter(|(_, rows)| rows.iter().any(|one| one == row));
             let named: Vec<_> = named.map(|(pr, _)| pr).collect();
-            assert_eq!(task.prs_of(row).iter().collect::<Vec<_>>(), named, "{row} of {task:#?}");
+            assert_eq!(
+                task.prs_of(row).iter().collect::<Vec<_>>(),
+                named,
+                "{row} of {task:#?}"
+            );
         }
     }
     Ok(())

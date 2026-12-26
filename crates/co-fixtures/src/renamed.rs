@@ -1,15 +1,22 @@
 //! The sample company with another name for each role.
 
-use std::env;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    env,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
 use tempfile::TempDir;
 
-use crate::Program as _;
-use crate::github::Repo as _;
+use crate::{
+    Program as _,
+    github::Repo as _,
+};
 
 /// Each role's key, and what this company calls it.
 pub const CALLED: [(&str, &str); 10] = [
@@ -61,7 +68,10 @@ impl Renamed {
         }
         fs::create_dir(company.at("bin"))?;
         let settings = fs::read_to_string(company.at("build/company.toml"))?;
-        fs::write(company.at("bin/co.toml"), settings.replacen("sample = true\n", "", 1))?;
+        fs::write(
+            company.at("bin/co.toml"),
+            settings.replacen("sample = true\n", "", 1),
+        )?;
         let mut roles = fs::read_to_string(company.at("build/roles.toml"))?;
         for (key, called) in CALLED {
             let row = format!("[role.{key}]\n");

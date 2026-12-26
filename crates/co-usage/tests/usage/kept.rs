@@ -2,11 +2,21 @@
 
 use std::path::Path;
 
-use co_usage::READS;
-use co_usage::lines::Reader;
-use co_usage::log::{Cursor, Entry, Kind, PIECE};
-use co_usage::tokens::PriceList;
-use serde::{Deserialize, Serialize};
+use co_usage::{
+    READS,
+    lines::Reader,
+    log::{
+        Cursor,
+        Entry,
+        Kind,
+        PIECE,
+    },
+    tokens::PriceList,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// What one log is kept as.
 #[derive(Serialize, Deserialize)]
@@ -18,7 +28,9 @@ struct Reads {
 impl Reads {
     /// The reads of the data file `log`, as one line of JSON.
     fn of(kind: Kind, log: &str) -> String {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/usage/data").join(log);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/usage/data")
+            .join(log);
         let grown = Cursor::of(kind).grow(&path, u64::MAX, PIECE, &mut Reader::default());
         let reads = Reads {
             cursor: grown.cursor,
@@ -29,7 +41,8 @@ impl Reads {
 
     /// The line `kept`, as this build writes it once it has read it back.
     fn again(kept: &str) -> String {
-        let reads: Reads = serde_json::from_str(kept).unwrap_or_else(|e| panic!("{e}: {kept}"));
+        let reads: Reads =
+            serde_json::from_str(kept).unwrap_or_else(|e| panic!("{e}: {kept}"));
         reads.written()
     }
 
@@ -55,7 +68,8 @@ fn a_log_is_read_to_what_its_name_says() {
     let kept = include_str!("data/kept-reads.txt");
     let (name, rest) = kept.split_once('\n').expect("a name");
     let mut rest = rest.splitn(logs.len() + 1, '\n');
-    let read_back: Vec<String> = rest.by_ref().take(logs.len()).map(Reads::again).collect();
+    let read_back: Vec<String> =
+        rest.by_ref().take(logs.len()).map(Reads::again).collect();
 
     assert_eq!(
         (name, read_back.as_slice(), rest.next()),

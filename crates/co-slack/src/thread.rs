@@ -1,13 +1,33 @@
 //! What stands in a channel or a thread already: the talk before a question, what was said while nobody listened, and
 //! the application's own answers.
 
-use co_core::{ChatMessage, SlackConversation, SlackPerson, SlackTime};
+use co_core::{
+    ChatMessage,
+    SlackConversation,
+    SlackPerson,
+    SlackTime,
+};
 use serde::Deserialize;
 
-use crate::call::{Slack, SlackCallError, SlackSelf};
-use crate::event::{Event, Heard, Mark, written};
-use crate::room::{PAGE, Page, Paging};
-use crate::say::Spot;
+use crate::{
+    call::{
+        Slack,
+        SlackCallError,
+        SlackSelf,
+    },
+    event::{
+        Event,
+        Heard,
+        Mark,
+        written,
+    },
+    room::{
+        PAGE,
+        Page,
+        Paging,
+    },
+    say::Spot,
+};
 
 /// Who said something in a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,14 +67,21 @@ impl Page for Messages {
 
 impl Slack {
     /// The talk in the thread of `heard` before it, the oldest first.
-    pub fn before(&self, heard: &Heard, own: &SlackSelf) -> Result<Vec<Remark>, SlackCallError> {
+    pub fn before(
+        &self,
+        heard: &Heard,
+        own: &SlackSelf,
+    ) -> Result<Vec<Remark>, SlackCallError> {
         let messages = self.replies(&heard.conversation, heard.thread, None)?;
         let before = messages
             .into_iter()
             .filter(|event| event.ts.is_some_and(|ts| ts < heard.time));
         let workspace = heard.conversation.workspace();
         let remarks = before.map(|event| {
-            let by = event.user.as_deref().map(|user| SlackPerson::of(workspace, user));
+            let by = event
+                .user
+                .as_deref()
+                .map(|user| SlackPerson::of(workspace, user));
             let by = match by {
                 Some(Ok(person)) if person == own.user => Speaker::Own,
                 Some(Ok(person)) => Speaker::Other(person),
@@ -67,14 +94,20 @@ impl Slack {
     }
 
     /// The application's own post at `spot`.
-    pub fn posted(&self, spot: &Spot, own: &SlackSelf) -> Result<Option<ChatMessage>, SlackCallError> {
+    pub fn posted(
+        &self,
+        spot: &Spot,
+        own: &SlackSelf,
+    ) -> Result<Option<ChatMessage>, SlackCallError> {
         let mark = Mark::of(&spot.mark);
         let messages = self.replies(&spot.conversation, spot.thread, None)?;
         let own = messages.iter().find(|event| event.is_marked(own, &mark));
-        Ok(own.and_then(|event| event.ts).map(|time| ChatMessage::Slack {
-            conversation: spot.conversation.clone(),
-            time,
-        }))
+        Ok(own
+            .and_then(|event| event.ts)
+            .map(|time| ChatMessage::Slack {
+                conversation: spot.conversation.clone(),
+                time,
+            }))
     }
 
     /// What was said to the application in `conversation` after `last`, outside its threads, the oldest first.
@@ -85,7 +118,11 @@ impl Slack {
         own: &SlackSelf,
     ) -> Result<Vec<Heard>, SlackCallError> {
         let last = last.to_string();
-        let asked = [("channel", conversation.id()), ("oldest", &last), ("limit", PAGE)];
+        let asked = [
+            ("channel", conversation.id()),
+            ("oldest", &last),
+            ("limit", PAGE),
+        ];
         let mut messages = self.messages("conversations.history", &asked)?;
         // Slack lists a channel the newest first.
         messages.reverse();
@@ -105,9 +142,17 @@ impl Slack {
         Ok(Slack::heard(messages, conversation, own))
     }
 
-    fn heard(messages: Vec<Event>, conversation: &SlackConversation, own: &SlackSelf) -> Vec<Heard> {
-        let to_us = messages.into_iter().filter(|event| event.is_to(own, conversation));
-        to_us.filter_map(|event| event.heard(conversation, own).ok()).collect()
+    fn heard(
+        messages: Vec<Event>,
+        conversation: &SlackConversation,
+        own: &SlackSelf,
+    ) -> Vec<Heard> {
+        let to_us = messages
+            .into_iter()
+            .filter(|event| event.is_to(own, conversation));
+        to_us
+            .filter_map(|event| event.heard(conversation, own).ok())
+            .collect()
     }
 
     fn replies(
@@ -127,7 +172,11 @@ impl Slack {
         self.messages("conversations.replies", &asked)
     }
 
-    fn messages(&self, method: &'static str, asked: &[(&str, &str)]) -> Result<Vec<Event>, SlackCallError> {
+    fn messages(
+        &self,
+        method: &'static str,
+        asked: &[(&str, &str)],
+    ) -> Result<Vec<Event>, SlackCallError> {
         self.all::<Messages>(method, asked)?
             .ok_or(SlackCallError::Endless { method })
     }

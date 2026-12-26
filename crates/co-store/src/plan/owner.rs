@@ -1,7 +1,9 @@
 //! A plan row's owner cell as a type: who may take the row, or who took it.
 
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use regex::Regex;
@@ -52,7 +54,14 @@ impl OwnPart for str {
         let mut cell = without_parens(self.to_owned());
         let end = cell
             .char_indices()
-            .find(|&(at, c)| c == ';' || c == ':' && cell[at + 1..].chars().next().is_none_or(char::is_whitespace))
+            .find(|&(at, c)| {
+                c == ';'
+                    || c == ':'
+                        && cell[at + 1..]
+                            .chars()
+                            .next()
+                            .is_none_or(char::is_whitespace)
+            })
             .map_or(cell.len(), |(at, _)| at);
         cell.truncate(end);
         cell
@@ -92,7 +101,9 @@ impl<'c> TryFrom<&'c str> for OwnerCell<'c> {
         };
         let names: Option<Vec<&str>> = BETWEEN.split(part).map(held).collect();
         let names = names.filter(|_| !cell.starts_with("free ("));
-        names.map(OwnerCell::Only).ok_or_else(|| NoOwner(cell.to_owned()))
+        names
+            .map(OwnerCell::Only)
+            .ok_or_else(|| NoOwner(cell.to_owned()))
     }
 }
 

@@ -1,14 +1,33 @@
 //! A local checkout of a repository, read through `git`: `Git` answers it live, a test double from maps.
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
-use co_core::{Command, CommandRunner, Done, GitDir, ORIGIN_MAIN, RunError, Sha};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    GitDir,
+    ORIGIN_MAIN,
+    RunError,
+    Sha,
+};
 
-use crate::github::Result;
-use crate::github::ancestry::{Ancestry, Holds};
-use crate::github::error::GitHubError;
-use crate::github::process::{Run, Tool};
-use crate::github::pull_request::PinState;
+use crate::github::{
+    Result,
+    ancestry::{
+        Ancestry,
+        Holds,
+    },
+    error::GitHubError,
+    process::{
+        Run,
+        Tool,
+    },
+    pull_request::PinState,
+};
 
 /// What `git` tells of the checkout a folder is in.
 pub trait GitReads {
@@ -52,7 +71,9 @@ pub struct Git {
 impl Git {
     /// The `git` at this path.
     pub fn new(git: impl Into<PathBuf>) -> Git {
-        Git { git: Tool::new(git) }
+        Git {
+            git: Tool::new(git),
+        }
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> Command<'_> {
@@ -67,7 +88,10 @@ impl Git {
             None => self.push_remote(cwd)?,
         };
         let told = self
-            .command(cwd, &["remote", "get-url", "--push", "--all", "--", &remote])
+            .command(
+                cwd,
+                &["remote", "get-url", "--push", "--all", "--", &remote],
+            )
             .within(&self.git.process)?;
         Ok(match told.ok() {
             true => told.stdout.lines().map(str::to_owned).collect(),
@@ -124,10 +148,13 @@ impl Ancestry for At<'_> {
 
 impl GitReads for Git {
     fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>> {
-        let named = At { git: self, cwd }.named(rev).map_err(|source| GitHubError::Run {
-            command: format!("git rev-parse {rev} in {}", cwd.display()),
-            source,
-        })?;
+        let named =
+            At { git: self, cwd }
+                .named(rev)
+                .map_err(|source| GitHubError::Run {
+                    command: format!("git rev-parse {rev} in {}", cwd.display()),
+                    source,
+                })?;
         let Some(printed) = named else {
             return Ok(None);
         };
@@ -151,7 +178,10 @@ impl GitReads for Git {
                 .within(&self.git.process)?;
             match fetched.ok() {
                 true => Ok(()),
-                false => Err(fetched.failed(format!("git fetch origin main in {}", cwd.display()))),
+                false => {
+                    Err(fetched
+                        .failed(format!("git fetch origin main in {}", cwd.display())))
+                }
             }
         })?;
         self.pin_once(cwd, commit)

@@ -1,37 +1,86 @@
 //! `co staff hold --except`: a hold of all work on the owner's word, with the rows it leaves out: who may say it, what
 //! every member reads of it, and that it ends nobody's turn.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
 use co_cli::cmd::msg::ring::Company;
-use co_core::daemon::{Request, Route as _};
-use co_core::{At, ForWhom, StaffLimits, Way, WordId};
-use co_fixtures::member_name;
-use co_fixtures::tasks::TaskFolder;
-use co_messages::envelope::{HeldRoute, StandsRoute, Told};
-use co_messages::members::KeptStaff;
-use co_messages::msg::decisions::DecisionsRoute;
-use co_messages::queue::Item;
-use co_messages::word::{NotSaid, Said, ShowRoute, Word};
-use co_review::holds::Untold;
-use co_review::next_piece::{GivenPiece, PieceRoute};
-use co_store::log::LogRow as _;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
+use co_core::{
+    At,
+    ForWhom,
+    StaffLimits,
+    Way,
+    WordId,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    member_name,
+    tasks::TaskFolder,
+};
+use co_messages::{
+    envelope::{
+        HeldRoute,
+        StandsRoute,
+        Told,
+    },
+    members::KeptStaff,
+    msg::decisions::DecisionsRoute,
+    queue::Item,
+    word::{
+        NotSaid,
+        Said,
+        ShowRoute,
+        Word,
+    },
+};
+use co_review::{
+    holds::Untold,
+    next_piece::{
+        GivenPiece,
+        PieceRoute,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::{
+        Store,
+        StoreError,
+    },
+};
 use co_watch::ring::Staff as _;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-use crate::member::Member;
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    member::Member,
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// The owner's words: a stop, and that it ends.
 const WORDS: [(&str, &str, &str); 2] = [
     ("W-0001", "2026-12-17T10:31:00+00:00", "Stop all tasks."),
-    ("W-0002", "2099-01-01T00:00:00+00:00", "Go on with everything."),
+    (
+        "W-0002",
+        "2099-01-01T00:00:00+00:00",
+        "Go on with everything.",
+    ),
 ];
 
 /// A task with three free rows, its lead, the manager and two developers.
@@ -67,7 +116,8 @@ impl Case {
         };
         stand_in.serve(|asked: Request<Box<RawValue>>| match asked.route.as_str() {
             ShowRoute::NAME => {
-                let id: WordId = serde_json::from_str(asked.ask.get()).expect("a word's number");
+                let id: WordId =
+                    serde_json::from_str(asked.ask.get()).expect("a word's number");
                 let said = WORDS
                     .iter()
                     .map(|(id, at, text)| said(id, at, text))
@@ -114,7 +164,13 @@ impl Case {
     #[track_caller]
     pub(crate) fn co(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
-        assert_eq!(ran.code, Some(0), "{name}: co {args:?}\n{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.code,
+            Some(0),
+            "{name}: co {args:?}\n{}{}",
+            ran.out,
+            ran.err
+        );
         ran.out
     }
 
@@ -122,7 +178,13 @@ impl Case {
     #[track_caller]
     pub(crate) fn refused(&self, name: &str, args: &[&str]) -> String {
         let ran = self.run(name, args);
-        assert_eq!(ran.code, Some(1), "{name}: co {args:?}\n{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.code,
+            Some(1),
+            "{name}: co {args:?}\n{}{}",
+            ran.out,
+            ran.err
+        );
         ran.err
     }
 
@@ -130,7 +192,13 @@ impl Case {
     #[track_caller]
     pub(crate) fn misused(&self, name: &str, args: &[&str]) {
         let ran = self.run(name, args);
-        assert_eq!(ran.code, Some(2), "{name}: co {args:?}\n{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.code,
+            Some(2),
+            "{name}: co {args:?}\n{}{}",
+            ran.out,
+            ran.err
+        );
     }
 
     /// Has the task's lead write its plan with the rows `Fee`, `Page` and `Docs`, each free.
@@ -215,10 +283,19 @@ fn a_hold_that_leaves_rows_out_is_the_managers_and_every_member_reads_it() {
     let case = Case::new();
     case.plans();
     let fee = case.named("Fee");
-    case.refused("dev-1", &["staff", "hold", "--word", "W-0001", "--except", &fee]);
-    case.refused("manager", &["staff", "hold", "--word", "W-0009", "--except", &fee]);
+    case.refused(
+        "dev-1",
+        &["staff", "hold", "--word", "W-0001", "--except", &fee],
+    );
+    case.refused(
+        "manager",
+        &["staff", "hold", "--word", "W-0009", "--except", &fee],
+    );
     let nowhere = case.named("Nowhere");
-    case.refused("manager", &["staff", "hold", "--word", "W-0001", "--except", &nowhere]);
+    case.refused(
+        "manager",
+        &["staff", "hold", "--word", "W-0001", "--except", &nowhere],
+    );
     assert!(!case.next("dev-1").contains("held"));
 
     case.holds(&["Fee", "Page"]);
@@ -246,7 +323,13 @@ fn a_row_written_into_a_task_that_goes_on_can_be_taken() {
     case.plans();
     case.co(
         "dev-1",
-        &["take", &case.task, "Docs", "--alone", "the page stands alone"],
+        &[
+            "take",
+            &case.task,
+            "Docs",
+            "--alone",
+            "the page stands alone",
+        ],
     );
 }
 
@@ -293,14 +376,26 @@ fn the_manager_lets_one_row_go_on_by_its_name() {
     }
     for row in [case.task.clone(), case.named("Nowhere"), case.named("Pag")] {
         let args = lets(&row);
-        case.refused("manager", &args.iter().map(String::as_str).collect::<Vec<_>>());
+        case.refused(
+            "manager",
+            &args.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
     }
     assert!(!case.next("dev-1").contains(&page));
     assert_eq!(case.co("manager", &args), format!("{page} goes on\n"));
     let next = case.next("dev-1");
-    assert!(next.contains(&page) && next.contains(&case.named("Fee")), "{next}");
+    assert!(
+        next.contains(&page) && next.contains(&case.named("Fee")),
+        "{next}"
+    );
     case.refused(
         "dev-1",
-        &["take", &case.task, "Docs", "--alone", "the page stands alone"],
+        &[
+            "take",
+            &case.task,
+            "Docs",
+            "--alone",
+            "the page stands alone",
+        ],
     );
 }

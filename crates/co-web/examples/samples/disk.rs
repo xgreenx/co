@@ -1,17 +1,43 @@
 //! `disk.look`: what a machine could delete, with the sizes of one that has been at work.
 
-use std::fs::{self, File};
-use std::path::Path;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    path::Path,
+    sync::Arc,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Command, CommandRunner, Done, RunError};
-use co_fixtures::AnySystem;
-use co_fixtures::github::Repo as _;
-use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    AnySystem,
+    github::Repo as _,
+};
+use co_page::disk::{
+    AskDisk,
+    DiskLooker,
+    DiskLooks,
+    DiskStands,
+};
 
-use crate::{Company, Hand, MEMBERS, NOW, Outcome};
+use crate::{
+    Company,
+    Hand,
+    MEMBERS,
+    NOW,
+    Outcome,
+};
 
 const RULES: &str = r#"
 repos = ["acme/site"]
@@ -20,7 +46,8 @@ clones = ["work"]
 path = "downloads/npm"
 "#;
 /// The clones whose build folder holds something, and how much, the biggest first.
-const BUILT: [(&str, usize); 3] = [("site", 40_000), ("timetable", 12_000), ("calendar", 8_000)];
+const BUILT: [(&str, usize); 3] =
+    [("site", 40_000), ("timetable", 12_000), ("calendar", 8_000)];
 /// The clone in which a build runs.
 const BUILDING: &str = "calendar";
 /// What the machine's disk has free.
@@ -80,7 +107,12 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
     for (name, bytes) in BUILT {
         let clone = home.join("work").join(name);
         clone.init("main");
-        clone.git(&["remote", "add", "origin", "https://github.com/acme/site.git"])?;
+        clone.git(&[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/site.git",
+        ])?;
         let target = clone.join("target");
         target.join("CACHEDIR.TAG").fill(1)?;
         target.join(".rustc_info.json").fill(1)?;
@@ -93,7 +125,11 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
     site.git(&["commit", "-qm", "The packages"])?;
     site.join("node_modules/paint/index.js").fill(1_000)?;
     home.join("downloads/npm/paint.tgz").fill(1_000)?;
-    let build = File::open(home.join("work").join(BUILDING).join("target/debug/.cargo-lock"))?;
+    let build = File::open(
+        home.join("work")
+            .join(BUILDING)
+            .join("target/debug/.cargo-lock"),
+    )?;
     build.lock()?;
 
     let room = company.room(Vec::new())?;

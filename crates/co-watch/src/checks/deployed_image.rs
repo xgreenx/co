@@ -1,17 +1,42 @@
 //! Whether the pods of a deployment run the newest image, and an image that keeps up with its base: Dependabot moves the
 //! base, a workflow builds the image and prints the version of the program that the base brings.
 
-use std::cmp::Reverse;
-use std::fmt;
-use std::sync::LazyLock;
-use std::time::{Duration, Instant};
+use std::{
+    cmp::Reverse,
+    fmt,
+    sync::LazyLock,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Command, CommandRunner, Conclusion, Env, PrState, Repo, RunError, Sha, pattern};
-use co_github::{GitHub, GitHubError, Opened, RunStatus};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Command,
+    CommandRunner,
+    Conclusion,
+    Env,
+    PrState,
+    Repo,
+    RunError,
+    Sha,
+    pattern,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    Opened,
+    RunStatus,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use regex::Regex;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::{
+    Deserialize,
+    de::DeserializeOwned,
+};
 
 /// How long all reads have together.
 const READS: Duration = Duration::from_secs(100);
@@ -91,7 +116,10 @@ impl TryFrom<String> for Printed {
     type Error = regex::Error;
 
     fn try_from(program: String) -> Result<Printed, regex::Error> {
-        let version = Regex::new(&format!(r"\b{} (\d{{1,9}}(?:\.\d{{1,9}})+)\b", regex::escape(&program)))?;
+        let version = Regex::new(&format!(
+            r"\b{} (\d{{1,9}}(?:\.\d{{1,9}})+)\b",
+            regex::escape(&program)
+        ))?;
         Ok(Printed { program, version })
     }
 }
@@ -263,12 +291,23 @@ impl Look<'_> {
     /// The time that is left.
     fn left(&self) -> Result<Duration, Unread> {
         let left = READS.saturating_sub(self.began.elapsed());
-        if left.is_zero() { Err(Unread::Late) } else { Ok(left) }
+        if left.is_zero() {
+            Err(Unread::Late)
+        } else {
+            Ok(left)
+        }
     }
 
     /// The JSON that `program` prints.
-    fn answer<T: DeserializeOwned>(&self, program: &'static str, words: &[&str]) -> Result<T, Unread> {
-        let argv = [program].into_iter().chain(words.iter().copied()).map(str::to_owned);
+    fn answer<T: DeserializeOwned>(
+        &self,
+        program: &'static str,
+        words: &[&str],
+    ) -> Result<T, Unread> {
+        let argv = [program]
+            .into_iter()
+            .chain(words.iter().copied())
+            .map(str::to_owned);
         let command = Command::new(argv, self.left()?).env(self.env.clone());
         let done = self.runner.run(&command)?.checked()?;
         serde_json::from_slice(&done.stdout).map_err(|error| Unread::Shape {
@@ -280,8 +319,19 @@ impl Look<'_> {
 
     /// The objects of a `kind` that the `owner` called `name` owns.
     fn owned(&self, kind: &str, owner: &str, name: &str) -> Result<Vec<Object>, Unread> {
-        let Pods { context, namespace, .. } = &self.of.pods;
-        let words = ["--context", context, "-n", namespace, "get", kind, "-o", "json"];
+        let Pods {
+            context, namespace, ..
+        } = &self.of.pods;
+        let words = [
+            "--context",
+            context,
+            "-n",
+            namespace,
+            "get",
+            kind,
+            "-o",
+            "json",
+        ];
         let Objects { mut items } = self.answer("kubectl", &words)?;
         items.retain(|item| {
             let mut owners = item.metadata.owner_references.iter();
@@ -294,7 +344,9 @@ impl Look<'_> {
     fn served(&self) -> Result<String, Unread> {
         let deployment = &self.of.pods.deployment;
         let sets = self.owned("replicasets", "Deployment", deployment)?;
-        let newest = sets.iter().max_by_key(|set| set.metadata.creation_timestamp);
+        let newest = sets
+            .iter()
+            .max_by_key(|set| set.metadata.creation_timestamp);
         let pods = match newest {
             Some(set) => self.owned("pods", "ReplicaSet", &set.metadata.name)?,
             None => Vec::new(),
@@ -304,7 +356,13 @@ impl Look<'_> {
         }
         let containers = pods.iter().flat_map(|pod| &pod.status.container_statuses);
         let mut digests: Vec<&str> = containers
-            .map(|container| container.image.rsplit('@').next().unwrap_or(&container.image))
+            .map(|container| {
+                container
+                    .image
+                    .rsplit('@')
+                    .next()
+                    .unwrap_or(&container.image)
+            })
             .collect();
         digests.sort_unstable();
         digests.dedup();
@@ -321,8 +379,20 @@ impl Look<'_> {
             profile,
             region,
         } = &self.of.ecr;
-        let words = ["ecr", "describe-images", "--profile", profile, "--region", region];
-        let which = ["--repository-name", repository, "--filter", "tagStatus=TAGGED"];
+        let words = [
+            "ecr",
+            "describe-images",
+            "--profile",
+            profile,
+            "--region",
+            region,
+        ];
+        let which = [
+            "--repository-name",
+            repository,
+            "--filter",
+            "tagStatus=TAGGED",
+        ];
         let words = [&words[..], &which, &["--output", "json"]].concat();
         let Pushed { mut image_details } = self.answer("aws", &words)?;
         image_details.sort_by_key(|image| Reverse(image.image_pushed_at));
@@ -337,7 +407,10 @@ impl Look<'_> {
         let cut = opened.len() >= Opened::MOST;
         opened.retain(|pr| pr.paths.contains(base));
         opened.sort_by_key(|pr| Reverse(pr.opened));
-        Ok(Bases { newest: opened, cut })
+        Ok(Bases {
+            newest: opened,
+            cut,
+        })
     }
 
     /// The version that the newest completed build at `commit` prints; none where it prints none.
@@ -393,11 +466,16 @@ impl Look<'_> {
             }
             // A newer push gives an older one no more time.
             if self.now >= image.image_pushed_at + self.of.within.roll {
-                let (digest, pushed) = (&image.image_digest, image.image_pushed_at.strftime(MINUTE));
-                return Some(format!("the pods run {served}; {digest} was pushed at {pushed}"));
+                let (digest, pushed) =
+                    (&image.image_digest, image.image_pushed_at.strftime(MINUTE));
+                return Some(format!(
+                    "the pods run {served}; {digest} was pushed at {pushed}"
+                ));
             }
         }
-        Some(format!("the pods run {served}, which the registry does not hold"))
+        Some(format!(
+            "the pods run {served}, which the registry does not hold"
+        ))
     }
 
     /// What is wrong with the pull requests that move the base.
@@ -415,7 +493,10 @@ impl Look<'_> {
     /// Whether the pods are to run by now what `base` brings.
     fn due(&self, base: &Opened) -> bool {
         let Within { merge, roll, .. } = self.of.within;
-        self.now >= base.merged.map_or(base.opened + merge, |merged| merged + roll)
+        self.now
+            >= base
+                .merged
+                .map_or(base.opened + merge, |merged| merged + roll)
     }
 
     /// What is wrong with the version that the pods run.
@@ -433,7 +514,8 @@ impl Look<'_> {
                 None => self.printed(&base.head)?,
                 Some(brought) => brought,
             };
-            let (served, images) = (served.clone()?, images.as_ref().map_err(Clone::clone)?);
+            let (served, images) =
+                (served.clone()?, images.as_ref().map_err(Clone::clone)?);
             let tags: Vec<&String> = images
                 .iter()
                 .filter(|image| image.image_digest == served)
@@ -450,7 +532,8 @@ impl Look<'_> {
             };
             let runs = self.printed(&commit)?;
             let behind = brought > runs;
-            return Ok(behind.then(|| format!("the pods run {runs}; {} brought {brought}", base.pr)));
+            return Ok(behind
+                .then(|| format!("the pods run {runs}; {} brought {brought}", base.pr)));
         }
         bases.or_unread(None)
     }
@@ -459,7 +542,13 @@ impl Look<'_> {
 impl DeployedImage {
     /// A line for each value that is not as it is to be, or does not read; empty where each is. A value that does not
     /// read leaves the others told.
-    pub(crate) fn wrong(&self, runner: &dyn CommandRunner, env: &Env, github: &dyn GitHub, now: Timestamp) -> String {
+    pub(crate) fn wrong(
+        &self,
+        runner: &dyn CommandRunner,
+        env: &Env,
+        github: &dyn GitHub,
+        now: Timestamp,
+    ) -> String {
         let look = Look {
             of: self,
             runner,
@@ -473,10 +562,17 @@ impl DeployedImage {
             (Ok(served), Ok(images)) => Ok(look.image(served, images)),
             (Err(error), _) | (_, Err(error)) => Err(error.clone()),
         };
-        let base = bases.as_ref().map_err(Clone::clone).and_then(|bases| look.base(bases));
+        let base = bases
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|bases| look.base(bases));
         let version = bases.and_then(|bases| look.version(&served, &images, &bases));
         let program = &self.build.program.program;
-        let values = [("image", image), ("base", base), (program.as_str(), version)];
+        let values = [
+            ("image", image),
+            ("base", base),
+            (program.as_str(), version),
+        ];
         let lines: Vec<String> = values
             .into_iter()
             .filter_map(|(name, value)| match value {

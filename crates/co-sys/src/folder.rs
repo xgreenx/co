@@ -1,15 +1,43 @@
 //! A folder that only its owner reads, and one held open, whose files are reached through no link.
 
-use std::ffi::{OsStr, OsString};
-use std::fs::{DirBuilder, File};
-use std::io;
-use std::os::fd::OwnedFd;
-use std::os::unix::ffi::OsStringExt as _;
-use std::os::unix::fs::DirBuilderExt as _;
-use std::path::{Component, Path};
-use std::time::{Duration, SystemTime};
+use std::{
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs::{
+        DirBuilder,
+        File,
+    },
+    io,
+    os::{
+        fd::OwnedFd,
+        unix::{
+            ffi::OsStringExt as _,
+            fs::DirBuilderExt as _,
+        },
+    },
+    path::{
+        Component,
+        Path,
+    },
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, open, openat, statat, unlinkat};
+use rustix::fs::{
+    AtFlags,
+    Dir,
+    FileType,
+    Mode,
+    OFlags,
+    open,
+    openat,
+    statat,
+    unlinkat,
+};
 
 /// A folder of this user's own.
 pub trait OwnFolder {
@@ -28,7 +56,9 @@ impl OwnFolder for Path {
 pub struct PlainFolder(OwnedFd);
 
 impl PlainFolder {
-    const FOLDER: OFlags = OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
+    const FOLDER: OFlags = OFlags::RDONLY
+        .union(OFlags::DIRECTORY)
+        .union(OFlags::CLOEXEC);
 
     /// The folder `below` the folder `base`, each part of `below` no link: one is an error, as a part that is no name.
     pub fn below(base: &Path, below: &Path) -> io::Result<PlainFolder> {
@@ -40,7 +70,12 @@ impl PlainFolder {
                     "a part of the path is no name",
                 ));
             };
-            folder = openat(&folder, name, PlainFolder::FOLDER | OFlags::NOFOLLOW, Mode::empty())?;
+            folder = openat(
+                &folder,
+                name,
+                PlainFolder::FOLDER | OFlags::NOFOLLOW,
+                Mode::empty(),
+            )?;
         }
         Ok(PlainFolder(folder))
     }
@@ -60,7 +95,8 @@ impl PlainFolder {
     /// Its file `name` opened to read; none where that is no regular file. A link is an error, `ELOOP`, and no pipe is
     /// waited on.
     pub fn open_plain(&self, name: &OsStr) -> io::Result<Option<File>> {
-        let plain = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let plain =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
         let file = File::from(openat(&self.0, name, plain, Mode::empty())?);
         Ok(file.metadata()?.is_file().then_some(file))
     }
@@ -69,8 +105,12 @@ impl PlainFolder {
     pub fn written(&self, name: &OsStr) -> io::Result<Option<SystemTime>> {
         let found = statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
         // A time before 1970 counts as the start of it.
-        let since = Duration::from_secs(u64::try_from(found.st_mtime).unwrap_or_default());
-        Ok((FileType::from_raw_mode(found.st_mode) != FileType::Directory).then_some(SystemTime::UNIX_EPOCH + since))
+        let since =
+            Duration::from_secs(u64::try_from(found.st_mtime).unwrap_or_default());
+        Ok(
+            (FileType::from_raw_mode(found.st_mode) != FileType::Directory)
+                .then_some(SystemTime::UNIX_EPOCH + since),
+        )
     }
 
     /// Deletes `name` in it, which is no folder.

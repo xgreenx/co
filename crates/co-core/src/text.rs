@@ -30,7 +30,9 @@ pub const LONGEST_TEXT: usize = 400;
 
 /// A text longer than [`LONGEST_TEXT`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("a text of {0} characters: the owner reads at most {LONGEST_TEXT} at once, so say it shorter")]
+#[error(
+    "a text of {0} characters: the owner reads at most {LONGEST_TEXT} at once, so say it shorter"
+)]
 pub struct TooLong(usize);
 
 impl Refuses for TooLong {}
@@ -122,14 +124,17 @@ impl Headed for str {
 /// English words too common to tell two texts apart, lowercase: the knowledge check's restatements and `co recall`'s
 /// words leave them out.
 pub const STOPWORDS: &[&str] = &[
-    "a", "an", "the", "and", "or", "but", "if", "then", "else", "of", "to", "in", "on", "at", "by", "for", "from",
-    "with", "as", "is", "are", "was", "were", "be", "been", "being", "it", "its", "this", "that", "these", "those",
-    "there", "here", "which", "who", "whom", "whose", "what", "when", "where", "why", "how", "all", "any", "each",
-    "every", "both", "either", "neither", "one", "only", "own", "same", "so", "than", "too", "very", "can", "will",
-    "just", "do", "does", "did", "done", "has", "have", "had", "having", "into", "onto", "over", "under", "per", "via",
-    "about", "after", "before", "between", "through", "during", "while", "until", "upon", "also", "more", "most",
-    "other", "such", "some", "our", "their", "them", "they", "we", "you", "he", "she", "his", "her", "i", "me", "my",
-    "must", "should", "may", "might", "would", "could", "shall",
+    "a", "an", "the", "and", "or", "but", "if", "then", "else", "of", "to", "in", "on",
+    "at", "by", "for", "from", "with", "as", "is", "are", "was", "were", "be", "been",
+    "being", "it", "its", "this", "that", "these", "those", "there", "here", "which",
+    "who", "whom", "whose", "what", "when", "where", "why", "how", "all", "any", "each",
+    "every", "both", "either", "neither", "one", "only", "own", "same", "so", "than",
+    "too", "very", "can", "will", "just", "do", "does", "did", "done", "has", "have",
+    "had", "having", "into", "onto", "over", "under", "per", "via", "about", "after",
+    "before", "between", "through", "during", "while", "until", "upon", "also", "more",
+    "most", "other", "such", "some", "our", "their", "them", "they", "we", "you", "he",
+    "she", "his", "her", "i", "me", "my", "must", "should", "may", "might", "would",
+    "could", "shall",
 ];
 
 /// Unicode's full case folding, so `ſ`, `ﬁ` and `ß` compare as `s`, `fi` and `ss`.

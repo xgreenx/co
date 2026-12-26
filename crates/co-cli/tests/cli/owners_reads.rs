@@ -1,19 +1,62 @@
 //! Whose reads on the owner's login the daemon runs, and what it says to the others.
 
-use std::fs;
-use std::io;
-use std::process::{self, Command as Program, Stdio};
-use std::sync::Arc;
+use std::{
+    fs,
+    io,
+    process::{
+        self,
+        Command as Program,
+        Stdio,
+    },
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::installed::Installed;
-use co_cli::cmd::daemon::reads::{Counting, OwnersReads};
-use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
-use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
-use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_fixtures::logs::Warnings;
-use co_github::{Counts, GitHubReadRoute, Payer, Read, Told};
-use co_messages::answer::{Asking, Identify};
+use co_cli::cmd::daemon::{
+    installed::Installed,
+    reads::{
+        Counting,
+        OwnersReads,
+    },
+};
+use co_command::reads::{
+    Answered,
+    OwnersGh,
+    ReadRoute,
+    Shown,
+};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Refusal,
+    RunError,
+    SystemClock,
+    daemon::{
+        Caller,
+        Handler as _,
+        Reply,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    github::{
+        Answer,
+        ScriptedGh,
+    },
+    logs::Warnings,
+};
+use co_github::{
+    Counts,
+    GitHubReadRoute,
+    Payer,
+    Read,
+    Told,
+};
+use co_messages::answer::{
+    Asking,
+    Identify,
+};
 use co_sys::Process;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -85,7 +128,12 @@ impl<R: CommandRunner + Send + Sync> Desk<R> {
         let github = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
         Desk {
             reads: OwnersReads {
-                gh: Some(OwnersGh::of(runner, SystemClock, "gh".into(), "/home/ada".into())),
+                gh: Some(OwnersGh::of(
+                    runner,
+                    SystemClock,
+                    "gh".into(),
+                    "/home/ada".into(),
+                )),
                 github: github.gh().counted_in(counts.clone()),
                 build: Build::at(build.path()),
                 installed: Installed {
@@ -106,7 +154,9 @@ impl<R: CommandRunner + Send + Sync> Desk<R> {
         };
         let ask = to_raw_value(words).expect("an ask");
         match self.reads.handle(&caller, ReadRoute::NAME, &ask) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).expect("an answer"))
+            }
             Reply::Refused(why) => Err(why),
         }
     }
@@ -121,7 +171,9 @@ impl<R: CommandRunner + Send + Sync> Desk<R> {
         };
         let ask = to_raw_value(read).expect("an ask");
         match self.reads.handle(&caller, GitHubReadRoute::NAME, &ask) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).expect("an answer"))
+            }
             Reply::Refused(why) => Err(why),
         }
     }
@@ -148,7 +200,9 @@ fn the_installed_co_alone_gets_a_read() {
     assert_eq!(desk.ask(process::id(), &VIEW), Ok(shown));
     let merge = desk.ask(process::id(), &["pr", "merge", "9", "-R", "ada/company"]);
     assert!(
-        merge.as_ref().is_err_and(|why| why.contains("no `gh pr merge`")),
+        merge
+            .as_ref()
+            .is_err_and(|why| why.contains("no `gh pr merge`")),
         "{merge:?}"
     );
 
@@ -194,12 +248,17 @@ fn each_call_is_counted_for_the_member() {
     let counted = desk.counts.take();
     let told: Vec<_> = counted
         .iter()
-        .map(|(asked, times)| (asked.part.to_string(), asked.route.to_string(), times.calls))
+        .map(|(asked, times)| {
+            (asked.part.to_string(), asked.route.to_string(), times.calls)
+        })
         .collect();
     let member = || "member without a session".to_owned();
     assert_eq!(
         told,
-        [(member(), "pr view".to_owned(), 2), (member(), "pulls/N".to_owned(), 1)]
+        [
+            (member(), "pr view".to_owned(), 2),
+            (member(), "pulls/N".to_owned(), 1)
+        ]
     );
     assert!(counted.keys().all(|asked| asked.payer == Payer::Holder));
 }
@@ -215,7 +274,9 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     assert_eq!(parts, ["member without a session"]);
     let outside = desk.own(process::id(), &trunk("eve/secret"));
     assert!(
-        outside.as_ref().is_err_and(|why| why.contains("eve/secret")),
+        outside
+            .as_ref()
+            .is_err_and(|why| why.contains("eve/secret")),
         "{outside:?}"
     );
     let links = [
@@ -224,7 +285,10 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     ];
     let prs = links.map(|link| link.parse().expect("a link")).into();
     let mixed = desk.own(process::id(), &Read::Checks { prs });
-    assert!(mixed.as_ref().is_err_and(|why| why.contains("eve/secret")), "{mixed:?}");
+    assert!(
+        mixed.as_ref().is_err_and(|why| why.contains("eve/secret")),
+        "{mixed:?}"
+    );
 
     let mut other = Program::new("/bin/cat")
         .stdin(Stdio::piped())
@@ -244,22 +308,32 @@ fn a_refused_read_is_a_word_in_the_log_and_a_failed_one_a_warning() {
     let desk = Desk::new();
     let link = "https://github.com/eve/secret/pull/1";
     let refused: [&dyn Fn() -> bool; 3] = [
-        &|| desk.ask(process::id(), &["repo", "list", "someone"]).is_err(),
+        &|| {
+            desk.ask(process::id(), &["repo", "list", "someone"])
+                .is_err()
+        },
         &|| desk.ask(process::id(), &["pr", "view", link]).is_err(),
         &|| desk.own(process::id(), &trunk("eve/secret")).is_err(),
     ];
     for ask in refused {
         let (refused, log) = Warnings::during(ask);
         assert!(refused && log.contains(" INFO "), "{log}");
-        assert!(log.contains("is refused") && !log.contains(" WARN "), "{log}");
+        assert!(
+            log.contains("is refused") && !log.contains(" WARN "),
+            "{log}"
+        );
     }
 
     let desk = Desk::over(NoGh);
-    let failed: [&dyn Fn() -> bool; 2] = [&|| desk.ask(process::id(), &VIEW).is_err(), &|| {
-        desk.own(process::id(), &trunk("eve/secret")).is_err()
-    }];
+    let failed: [&dyn Fn() -> bool; 2] =
+        [&|| desk.ask(process::id(), &VIEW).is_err(), &|| {
+            desk.own(process::id(), &trunk("eve/secret")).is_err()
+        }];
     for ask in failed {
         let (failed, log) = Warnings::during(ask);
-        assert!(failed && log.contains(" WARN ") && log.contains("failed"), "{log}");
+        assert!(
+            failed && log.contains(" WARN ") && log.contains("failed"),
+            "{log}"
+        );
     }
 }

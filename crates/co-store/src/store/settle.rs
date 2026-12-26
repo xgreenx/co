@@ -3,11 +3,23 @@
 
 use std::fs;
 
-use co_core::{Fold as _, IfThere as _, RunError};
+use co_core::{
+    Fold as _,
+    IfThere as _,
+    RunError,
+};
 
-use super::mark::REFS;
-use super::turn::{LOCK, Turn};
-use super::{HEADS, ReadStore, Store, StoreError};
+use super::{
+    HEADS,
+    ReadStore,
+    Store,
+    StoreError,
+    mark::REFS,
+    turn::{
+        LOCK,
+        Turn,
+    },
+};
 use crate::task::TaskFile;
 
 /// What `git status` says of a file the index holds as the last commit has it, or not at all: edited, untracked,
@@ -45,13 +57,16 @@ impl Store {
     pub(crate) fn look(&self) -> Result<Option<Look>, StoreError> {
         // A write that landed may still bring the index to the branch.
         drop(self.index_lock()?);
-        let Some(turn) = Turn::whole(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))? else {
+        let Some(turn) =
+            Turn::whole(&self.root.join(LOCK)).map_err(|e| self.io(LOCK, e))?
+        else {
             return Ok(None);
         };
         let status: Vec<&str> = [READ_ONLY].into_iter().chain(STATUS).collect();
         let [refs, flags, status] = self.ask_at_once([&REFS, &FLAGS, &status]);
         let git = self.git_folder()?;
-        let on_branch = fs::read_to_string(git.join("HEAD")).is_ok_and(|head| head == format!("ref: {HEADS}\n"));
+        let on_branch = fs::read_to_string(git.join("HEAD"))
+            .is_ok_and(|head| head == format!("ref: {HEADS}\n"));
         let clean = on_branch
             && self.untouched(&status?)?
             && !flags?.split('\0').any(ReadStore::flagged)
@@ -104,14 +119,20 @@ impl Store {
             Ok(_) => {}
         }
         let staged = self.staged()?;
-        let owned: Vec<String> = staged.keys().filter(|path| Store::owned(path)).cloned().collect();
+        let owned: Vec<String> = staged
+            .keys()
+            .filter(|path| Store::owned(path))
+            .cloned()
+            .collect();
         if !owned.is_empty() {
             self.run(&["reset", "-q"], Some(&owned))?;
         }
         if staged.len() > owned.len() {
             self.commit_staged("Edits to task files")?;
             let edited = staged.keys().filter(|path| !Store::owned(path));
-            let folders = edited.filter_map(|path| Store::folder_of(path)).map(str::to_owned);
+            let folders = edited
+                .filter_map(|path| Store::folder_of(path))
+                .map(str::to_owned);
             self.journal_folders(&folders.collect());
         }
         drop(index);
@@ -122,9 +143,14 @@ impl Store {
     /// status; returns the other paths that changed. co commits each write whole, so an uncommitted change to them is a
     /// write a crash cut short, or an edit that did not come through co; neither is published. An edit hidden from git by
     /// an ignore rule, an index flag, a link or another spelling of the name is one too.
-    fn drop_unwritten(&self, mut entries: Vec<(String, String)>) -> Result<Vec<String>, StoreError> {
+    fn drop_unwritten(
+        &self,
+        mut entries: Vec<(String, String)>,
+    ) -> Result<Vec<String>, StoreError> {
         let git = self.git_folder()?;
-        if entries.iter().any(|(state, _)| !UNSTAGED.contains(&state.as_str()))
+        if entries
+            .iter()
+            .any(|(state, _)| !UNSTAGED.contains(&state.as_str()))
             || UNFINISHED
                 .iter()
                 .any(|name| git.join(name).try_exists().unwrap_or(true))
@@ -160,7 +186,11 @@ impl Store {
         // A folder replaced by a link is restored whole.
         let replaced: Vec<String> = new
             .iter()
-            .filter(|link| entries.iter().any(|(_, path)| path.starts_with(&format!("{link}/"))))
+            .filter(|link| {
+                entries
+                    .iter()
+                    .any(|(_, path)| path.starts_with(&format!("{link}/")))
+            })
             .cloned()
             .collect();
         for path in &changed {
@@ -179,7 +209,11 @@ impl Store {
         self.drop_new(&parts)?;
         Ok(edits
             .into_iter()
-            .filter(|path| !replaced.iter().any(|link| path.starts_with(&format!("{link}/"))))
+            .filter(|path| {
+                !replaced
+                    .iter()
+                    .any(|link| path.starts_with(&format!("{link}/")))
+            })
             .collect())
     }
 
@@ -201,7 +235,9 @@ impl ReadStore {
         for (state, path) in ReadStore::entries(status) {
             let mut stand = Vec::new();
             match path.strip_suffix('/') {
-                Some(folder) if Store::holds_owned(folder) => self.inside(folder, &mut stand)?,
+                Some(folder) if Store::holds_owned(folder) => {
+                    self.inside(folder, &mut stand)?
+                }
                 None if self.stands_in(&path) => return Ok(false),
                 _ => {}
             }
@@ -227,7 +263,9 @@ impl ReadStore {
         let entries: Vec<&str> = answer.split('\0').collect();
         entries[..entries.len().saturating_sub(1)]
             .iter()
-            .filter_map(|entry| Some((entry.get(..2)?.to_owned(), entry.get(3..)?.to_owned())))
+            .filter_map(|entry| {
+                Some((entry.get(..2)?.to_owned(), entry.get(3..)?.to_owned()))
+            })
             .collect()
     }
 }
@@ -244,12 +282,14 @@ impl Store {
 impl ReadStore {
     /// Whether a reader takes `path` for what co wrote: it has an owned file's name, or is a link to a folder of them.
     fn stands_in(&self, path: &str) -> bool {
-        Store::owned(path) || self.root.join(path).is_symlink() && Store::holds_owned(path)
+        Store::owned(path)
+            || self.root.join(path).is_symlink() && Store::holds_owned(path)
     }
 
     /// The files that stand in for co's own in an ignored folder, which git lists as one entry.
     fn inside(&self, ignored: &str, found: &mut Vec<String>) -> Result<(), StoreError> {
-        let entries = fs::read_dir(self.root.join(ignored)).map_err(|e| self.io(ignored, e))?;
+        let entries =
+            fs::read_dir(self.root.join(ignored)).map_err(|e| self.io(ignored, e))?;
         for entry in entries {
             let entry = entry.map_err(|e| self.io(ignored, e))?;
             let path = format!("{ignored}/{}", entry.file_name().to_string_lossy());
@@ -293,10 +333,19 @@ impl Store {
     /// Names the first line of an uncommitted change co is about to drop: a cut write or a forged edit.
     fn report_dropped(&self, path: &str) -> Result<(), StoreError> {
         let mut line = 0;
-        for text in self.run(&["diff", "-U0", "HEAD", "--", path], None)?.lines() {
+        for text in self
+            .run(&["diff", "-U0", "HEAD", "--", path], None)?
+            .lines()
+        {
             if let Some(hunk) = text.strip_prefix("@@ -") {
-                let start = hunk.split_whitespace().nth(1).and_then(|added| added.strip_prefix('+'));
-                if let Some(number) = start.and_then(|s| s.split(',').next()).and_then(|n| n.parse().ok()) {
+                let start = hunk
+                    .split_whitespace()
+                    .nth(1)
+                    .and_then(|added| added.strip_prefix('+'));
+                if let Some(number) = start
+                    .and_then(|s| s.split(',').next())
+                    .and_then(|n| n.parse().ok())
+                {
                     line = number;
                 }
             } else if let Some(added) = text.strip_prefix('+')

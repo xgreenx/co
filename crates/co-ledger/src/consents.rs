@@ -2,10 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Build, ConfigError, MANAGER, PullRequestRef, Repo, Routing};
-use co_github::{GitHub, GitHubError};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    Build,
+    ConfigError,
+    MANAGER,
+    PullRequestRef,
+    Repo,
+    Routing,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use shlex::QuoteError;
 use toml::de::Error as TomlError;
 
@@ -84,7 +96,10 @@ pub enum ConsentError {
 impl Consent {
     /// Each list in `build`; none without the table.
     fn all(build: &Build) -> Result<Vec<Consent>, ConfigError> {
-        Ok(build.read_if_there::<ConsentsToml>(FILE)?.unwrap_or_default().file)
+        Ok(build
+            .read_if_there::<ConsentsToml>(FILE)?
+            .unwrap_or_default()
+            .file)
     }
 
     /// Whether the table in `build` reads and `routing` has an owner for each of its topics.
@@ -122,7 +137,11 @@ impl Consent {
     }
 
     /// The entries the list holds at the head of `pr` and not where it merges into.
-    fn added(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Vec<String>, ConsentError> {
+    fn added(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+    ) -> Result<Vec<String>, ConsentError> {
         let head = format!("refs/pull/{}/head", pr.number);
         let Some(mut entries) = self.entries(github, &head)? else {
             return Ok(Vec::new());
@@ -133,14 +152,19 @@ impl Consent {
     }
 
     /// The entries of the list at `at`; none where the file is not there.
-    fn entries(&self, github: &impl GitHub, at: &str) -> Result<Option<Vec<String>>, ConsentError> {
+    fn entries(
+        &self,
+        github: &impl GitHub,
+        at: &str,
+    ) -> Result<Option<Vec<String>>, ConsentError> {
         let Some(text) = github.file_text(&self.repo, &self.path, at)? else {
             return Ok(None);
         };
-        let mut file: BTreeMap<String, Value> = toml::from_str(&text).map_err(|source| ConsentError::Toml {
-            path: self.path.clone(),
-            source: Box::new(source),
-        })?;
+        let mut file: BTreeMap<String, Value> =
+            toml::from_str(&text).map_err(|source| ConsentError::Toml {
+                path: self.path.clone(),
+                source: Box::new(source),
+            })?;
         match file.remove(&self.list) {
             Some(Value::List(entries)) => Ok(Some(entries)),
             Some(Value::Other(_)) | None => Err(ConsentError::NoList {
@@ -151,7 +175,12 @@ impl Consent {
     }
 
     /// The question about `entries`, which `pr` adds, and the command that asks it for `task`.
-    fn question(&self, pr: &PullRequestRef, task: &str, entries: &str) -> Result<String, QuoteError> {
+    fn question(
+        &self,
+        pr: &PullRequestRef,
+        task: &str,
+        entries: &str,
+    ) -> Result<String, QuoteError> {
         let path = &self.path;
         let words = [
             "co",

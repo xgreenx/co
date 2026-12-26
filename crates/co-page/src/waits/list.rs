@@ -1,11 +1,25 @@
 //! Several buttons that were pressed at once, as the page shows how far they came.
 
 use co_core::At;
-use co_messages::button::list::{ListItem, ListStand};
-use co_messages::button::{Act, Stand};
-use co_messages::messages::lists::KeptList;
-use co_shown::{Held, Line};
-use serde::{Deserialize, Serialize};
+use co_messages::{
+    button::{
+        Act,
+        Stand,
+        list::{
+            ListItem,
+            ListStand,
+        },
+    },
+    messages::lists::KeptList,
+};
+use co_shown::{
+    Held,
+    Line,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use super::button::WaitingStand;
 use crate::reader::Reader;
@@ -45,11 +59,16 @@ impl Reader {
         let turn = |(listed, act): (&ListItem, &Act)| {
             let anew = match list.stand {
                 ListStand::Stopped { item, .. } if item == listed.item => now(item),
-                ListStand::Stopped { .. } | ListStand::Runs { .. } | ListStand::Ended { .. } => None,
+                ListStand::Stopped { .. }
+                | ListStand::Runs { .. }
+                | ListStand::Ended { .. } => None,
             };
             let stand = anew.unwrap_or(&listed.stand);
             let repos = [act.repo().clone()];
-            self.nameless([listed.words.as_str()].into_iter().chain(stand.texts()), &repos)?;
+            self.nameless(
+                [listed.words.as_str()].into_iter().chain(stand.texts()),
+                &repos,
+            )?;
             Ok(WaitingTurn {
                 item: listed.item,
                 words: self.shows(&listed.words, &repos)?,

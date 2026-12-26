@@ -1,25 +1,71 @@
 //! `co pr state`: the block it prints for a PR in each state, whose verdicts it names and whose notes it quotes.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::atomic::AtomicUsize;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    sync::atomic::AtomicUsize,
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{At, Decision, PrLinked, PrState, PullRequestRef, Sha, Verdict, Whole as _};
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, app, ci_at};
-use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
+use co_core::{
+    At,
+    Decision,
+    PrLinked,
+    PrState,
+    PullRequestRef,
+    Sha,
+    Verdict,
+    Whole as _,
+    company::OWNER,
+};
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        Batch,
+        FakeGitHub,
+        Read,
+        Together,
+        app,
+        ci_at,
+    },
+    pr,
+    tasks::{
+        HEAD,
+        URL,
+        commit_id,
+        verdict_of,
+    },
+};
 use co_github::{
-    Activity, Carries, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState, Settlement, Tips, Title,
+    Activity,
+    Carries,
+    Ci,
+    Login,
+    MergeState,
+    MergeStatus,
+    Note,
+    ReviewDecision,
+    RollupState,
+    Settlement,
+    Tips,
+    Title,
 };
 use co_messages::queue::HeldPr;
-use co_review::company::CompanyError;
-use co_review::settled::SettledStates;
-use co_review::state::Kept;
+use co_review::{
+    company::CompanyError,
+    settled::SettledStates,
+    state::Kept,
+};
 use co_store::task::NoCarry;
 
-use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, Told, approve};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    SECOND_REPO,
+    Told,
+    approve,
+};
 
 /// A PR no task links.
 const STRAY: &str = pr!(11);
@@ -59,7 +105,10 @@ impl Answers {
     /// What `co pr state` prints of `url` with these answers, asked by the developer.
     fn state(self, desk: &Desk, url: &str) -> Outcome<String> {
         let github = self.github(url)?;
-        Ok(desk.co("developer").state(&github, &url.parse()?)?.to_string())
+        Ok(desk
+            .co("developer")
+            .state(&github, &url.parse()?)?
+            .to_string())
     }
 
     /// The GitHub that gives these answers of `url`.
@@ -163,22 +212,34 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
         answers.merge.state = now;
         let mut github = answers.github(&url)?;
         github.files.insert(url.clone(), vec![path.to_owned()]);
-        Ok(desk.co("developer").stands(&github, &url.parse()?)?.to_string())
+        Ok(desk
+            .co("developer")
+            .stands(&github, &url.parse()?)?
+            .to_string())
     };
     let (live, waits) = (
         "live/shop.yaml",
         "a team-lead's approve at this head carries `--checks on-testnet`",
     );
-    desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead", "developer"]))?;
+    desk.write_as(
+        "team-lead",
+        approve(&url, "team-lead", &["team-lead", "developer"]),
+    )?;
     let printed = state(live, PrState::Open)?;
     let missing = format!(
         "\n- team-lead dry-team-lead: approve at this head\nmissing: no approval of its newest version by developer; \
          {live}: it is {OWNER}'s until {waits}\n"
     );
     assert!(printed.contains(&missing), "{printed}");
-    desk.write_as("peer", approve(&url, "developer", &["team-lead", "developer"]))?;
+    desk.write_as(
+        "peer",
+        approve(&url, "developer", &["team-lead", "developer"]),
+    )?;
     let printed = state(live, PrState::Open)?;
-    assert!(printed.contains(&format!("\nmissing: {live}: it is")), "{printed}");
+    assert!(
+        printed.contains(&format!("\nmissing: {live}: it is")),
+        "{printed}"
+    );
     for (path, now) in [("other/shop.yaml", PrState::Open), (live, PrState::Merged)] {
         let printed = state(path, now)?;
         assert!(!printed.contains("missing:"), "{path} {now:?}: {printed}");
@@ -190,13 +251,22 @@ fn a_verdict_shows_its_checks_and_a_path_that_waits_for_one_is_missing() -> Outc
     desk.write_as("team-lead", checked)?;
     let printed = state(live, PrState::Open)?;
     let said = "\n- team-lead dry-team-lead: approve at this head, checks on-testnet\n";
-    assert!(printed.contains(said) && !printed.contains("missing:"), "{printed}");
+    assert!(
+        printed.contains(said) && !printed.contains("missing:"),
+        "{printed}"
+    );
     // GitHub fails on the files alone: what else was read stays.
     let mut github = Answers::passing().github(&url)?;
     github.files.clear();
-    let printed = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
+    let printed = desk
+        .co("developer")
+        .stands(&github, &url.parse()?)?
+        .to_string();
     let unread = "\nmissing: a path may wait for a check, its files were not read: ";
-    assert!(printed.contains(said) && printed.contains(unread), "{printed}");
+    assert!(
+        printed.contains(said) && printed.contains(unread),
+        "{printed}"
+    );
     Ok(())
 }
 
@@ -210,7 +280,12 @@ impl Carries for Untold {
         Err(fmt::Error)
     }
 
-    fn kept(&mut self, _: &PullRequestRef, _: &Sha, _: &Verdict) -> Result<bool, fmt::Error> {
+    fn kept(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Sha,
+        _: &Verdict,
+    ) -> Result<bool, fmt::Error> {
         Err(fmt::Error)
     }
 
@@ -218,7 +293,12 @@ impl Carries for Untold {
         Err(fmt::Error)
     }
 
-    fn reads_on(&mut self, _: &PullRequestRef, _: &Verdict, _: &Verdict) -> Result<bool, fmt::Error> {
+    fn reads_on(
+        &mut self,
+        _: &PullRequestRef,
+        _: &Verdict,
+        _: &Verdict,
+    ) -> Result<bool, fmt::Error> {
         Err(fmt::Error)
     }
 
@@ -241,7 +321,10 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         author: "developer".to_owned(),
     };
     desk.write_as("developer", linked)?;
-    desk.write_as("team-lead", approve(&url, "team-lead", &["team-lead", "developer"]))?;
+    desk.write_as(
+        "team-lead",
+        approve(&url, "team-lead", &["team-lead", "developer"]),
+    )?;
     let (live, other) = ("live/shop.yaml", "other/shop.yaml");
     let github = |path: &str, now: PrState| -> Outcome<FakeGitHub> {
         let mut answers = Answers::passing();
@@ -251,7 +334,12 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         github.files.insert(url.clone(), vec![path.to_owned()]);
         Ok(github)
     };
-    fn remembered(desk: &Desk, github: &FakeGitHub, url: &str, carry: impl Carries) -> Outcome<Option<String>> {
+    fn remembered(
+        desk: &Desk,
+        github: &FakeGitHub,
+        url: &str,
+        carry: impl Carries,
+    ) -> Outcome<Option<String>> {
         let kept = Kept {
             ci: &github.ci[url],
             merge: &github.merge_state[url],
@@ -266,7 +354,10 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold_on(&url)?]);
     for (path, waits) in [(live, true), (other, false)] {
         let github = github(path, PrState::Open)?;
-        let answered = desk.co("developer").stands(&github, &url.parse()?)?.to_string();
+        let answered = desk
+            .co("developer")
+            .stands(&github, &url.parse()?)?
+            .to_string();
         assert_eq!(
             answered.contains(&format!("{live}: it is {OWNER}'s")),
             waits,
@@ -287,7 +378,12 @@ fn what_was_kept_prints_as_githubs_own_answer_or_not_at_all() -> Outcome {
         state.status = MergeStatus::Unknown;
     }
     assert_eq!(remembered(&desk, &working, &url, NoCarry)?, None);
-    let desk = desk.with_a_line_pinned(SECOND_REPO, "live/pin.yaml", "acme/web", &["team-lead"])?;
+    let desk = desk.with_a_line_pinned(
+        SECOND_REPO,
+        "live/pin.yaml",
+        "acme/web",
+        &["team-lead"],
+    )?;
     assert_eq!(remembered(&desk, &open, &url, NoCarry)?, None);
     Ok(())
 }
@@ -318,15 +414,18 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
     let folder = tempfile::tempdir()?;
     let kept = SettledStates(folder.path().join("merged"));
     let pr: PullRequestRef = URL.parse()?;
-    let github = |state: PrState, minutes: u64, running: &[&str]| -> Outcome<FakeGitHub> {
-        let mut answers = Answers::passing();
-        answers.ci.running = running.iter().map(|&name| name.to_owned()).collect();
-        answers.merge.state = state;
-        answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
-        let mut github = answers.github(URL)?;
-        github.settled.insert(URL.to_owned(), settled(&desk, state, minutes)?);
-        Ok(github)
-    };
+    let github =
+        |state: PrState, minutes: u64, running: &[&str]| -> Outcome<FakeGitHub> {
+            let mut answers = Answers::passing();
+            answers.ci.running = running.iter().map(|&name| name.to_owned()).collect();
+            answers.merge.state = state;
+            answers.notes = vec![note("2026-12-17T13:00:00+00:00", "Which shop?")?];
+            let mut github = answers.github(URL)?;
+            github
+                .settled
+                .insert(URL.to_owned(), settled(&desk, state, minutes)?);
+            Ok(github)
+        };
     let told = |github: &FakeGitHub| -> Outcome<Option<String>> {
         let settled = desk.co("developer").once_merged(github, &kept, &pr)?;
         Ok(settled.map(|settled| settled.text))
@@ -345,7 +444,9 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
     let merged = github(PrState::Merged, 90, &[])?;
     let own = |desk: &Desk| -> Outcome<_> {
         let whole = desk.co("developer").state(&merged, &pr)?.to_string();
-        let (before, people) = whole.split_once("people since").ok_or("it tells of people")?;
+        let (before, people) = whole
+            .split_once("people since")
+            .ok_or("it tells of people")?;
         assert!(people.contains("Which shop?"), "{people}");
         Ok(Some(format!(
             "{before}people: not looked up for a merged request, see {URL}\n"
@@ -356,7 +457,11 @@ fn a_merged_request_is_asked_about_once_from_an_hour_after_its_merge() -> Outcom
     desk.write_as("peer", verdict_of("developer", Decision::Approve))?;
     let after = told(&silent)?;
     assert_eq!(after, own(&desk)?);
-    assert!(after.is_some_and(|text| text.contains("- developer dry-peer: approve at this head")));
+    assert!(
+        after.is_some_and(
+            |text| text.contains("- developer dry-peer: approve at this head")
+        )
+    );
     Ok(())
 }
 
@@ -376,7 +481,8 @@ fn a_merged_request_that_no_task_links_is_neither_asked_about_nor_kept() -> Outc
             .settled
             .insert(url.to_owned(), settled(&desk, PrState::Merged, 90)?);
         assert_eq!(
-            desk.co("developer").once_merged(&github, &kept, &url.parse()?)?,
+            desk.co("developer")
+                .once_merged(&github, &kept, &url.parse()?)?,
             None,
             "{url}"
         );
@@ -396,7 +502,11 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
             None,
             "not known yet, GitHub is working it out: ask again",
         ),
-        (MergeStatus::Unstable, None, "yes, with a check failing or running"),
+        (
+            MergeStatus::Unstable,
+            None,
+            "yes, with a check failing or running",
+        ),
         (MergeStatus::Dirty, None, "no, conflicts (DIRTY)"),
         (
             MergeStatus::Blocked,
@@ -421,7 +531,10 @@ fn a_pr_that_does_not_merge_now_says_why() -> Outcome {
 fn a_block_that_the_required_checks_deny_is_told_as_one() -> Outcome {
     let desk = Desk::open()?;
     for (passed, says) in [
-        (true, "yes by its checks; GitHub tells whoever read this BLOCKED"),
+        (
+            true,
+            "yes by its checks; GitHub tells whoever read this BLOCKED",
+        ),
         (false, "no, a required check (BLOCKED)"),
     ] {
         let mut answers = Answers::passing();
@@ -430,7 +543,10 @@ fn a_block_that_the_required_checks_deny_is_told_as_one() -> Outcome {
         answers.ci.required = vec!["ci".to_owned()];
         answers.ci.passed = passed.then(|| "ci".to_owned()).into_iter().collect();
         let printed = answers.state(&desk, URL)?;
-        assert!(printed.contains(&format!("\nmergeable: {says}")), "{passed}: {printed}");
+        assert!(
+            printed.contains(&format!("\nmergeable: {says}")),
+            "{passed}: {printed}"
+        );
     }
     Ok(())
 }
@@ -462,7 +578,8 @@ fn a_held_pr_names_who_holds_it_and_says_when_nobody_tells() -> Outcome {
 
     desk.holds.0.replace(None);
     let printed = Answers::passing().state(&desk, URL)?;
-    let unknown = format!("\nheld: not known: nobody tells whether {URL} is held\nchecks: ");
+    let unknown =
+        format!("\nheld: not known: nobody tells whether {URL} is held\nchecks: ");
     assert!(printed.contains(&unknown), "{printed}");
     Ok(())
 }
@@ -473,7 +590,10 @@ fn a_merged_pr_says_nothing_of_merging() -> Outcome {
     let mut answers = Answers::passing();
     answers.merge.state = PrState::Merged;
     let printed = answers.state(&desk, URL)?;
-    assert!(printed.starts_with(&format!("{URL}: merged\n")), "{printed}");
+    assert!(
+        printed.starts_with(&format!("{URL}: merged\n")),
+        "{printed}"
+    );
     assert!(!printed.contains("mergeable"), "{printed}");
     Ok(())
 }
@@ -487,7 +607,10 @@ fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
     answers.ci.failing = vec!["lint".to_owned(), "e2e".to_owned()];
     answers.ci.refused = vec!["e2e".to_owned()];
     let printed = answers.state(&desk, URL)?;
-    assert!(printed.starts_with(&format!("{URL}: open, draft\n")), "{printed}");
+    assert!(
+        printed.starts_with(&format!("{URL}: open, draft\n")),
+        "{printed}"
+    );
     assert!(
         printed.contains("\nchecks: failed: lint; never started, billing: e2e\n"),
         "{printed}"
@@ -552,7 +675,10 @@ fn only_the_repos_people_since_the_last_push_are_quoted() -> Outcome {
 fn a_pr_of_no_task_prints_and_one_github_lacks_is_refused() -> Outcome {
     let desk = Desk::open()?;
     let printed = Answers::passing().state(&desk, STRAY)?;
-    assert!(printed.contains("\nverdicts: no task links it\n"), "{printed}");
+    assert!(
+        printed.contains("\nverdicts: no task links it\n"),
+        "{printed}"
+    );
     let refusal = desk
         .co("developer")
         .state(&FakeGitHub::default(), &STRAY.parse()?)
@@ -578,8 +704,14 @@ fn a_prs_checks_and_the_rest_of_it_are_asked_together() -> Outcome {
 fn the_files_of_a_state_to_read_are_asked_for_once_and_beside_its_checks() -> Outcome {
     let desk = Desk::open()?.approved(URL)?;
     let mut github = Answers::passing().github(URL)?;
-    github.files.insert(URL.to_owned(), vec!["shop.rs".to_owned()]);
-    let beside = [Read::Files, Read::Batch(Batch::Checks), Read::Batch(Batch::MergeStates)];
+    github
+        .files
+        .insert(URL.to_owned(), vec!["shop.rs".to_owned()]);
+    let beside = [
+        Read::Files,
+        Read::Batch(Batch::Checks),
+        Read::Batch(Batch::MergeStates),
+    ];
     github.together = vec![Together::new(beside.to_vec(), 3)];
     desk.co("developer").stands(&github, &URL.parse()?)?;
     assert_eq!(github.file_reads.into_inner(), 1);
@@ -595,15 +727,22 @@ fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
         let mut github = Answers::passing().github(URL)?;
         github.looked_heads = heads.iter().map(|head| commit_id(head)).collect();
         let printed = desk.co("developer").state(&github, &URL.parse()?);
-        let asked = [github.looks_asked, github.checks_asked].map(AtomicUsize::into_inner);
+        let asked =
+            [github.looks_asked, github.checks_asked].map(AtomicUsize::into_inner);
         Ok((printed, asked))
     };
     let (printed, asked) = looked(&[OLDER])?;
-    assert!(printed?.to_string().contains(&format!("\nhead: {HEAD} into main\n")));
+    assert!(
+        printed?
+            .to_string()
+            .contains(&format!("\nhead: {HEAD} into main\n"))
+    );
     assert_eq!(asked, [2, 2]);
 
     let (printed, asked) = looked(&[OLDER, OLDER, HEAD])?;
-    assert!(matches!(&printed, Err(CompanyError::Moved { heads, .. }) if *heads == [HEAD, OLDER].map(commit_id)));
+    assert!(
+        matches!(&printed, Err(CompanyError::Moved { heads, .. }) if *heads == [HEAD, OLDER].map(commit_id))
+    );
     assert_eq!(
         printed.refused(),
         format!("The head of {URL} moved while GitHub was asked. Run it again.")

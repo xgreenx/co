@@ -1,6 +1,9 @@
 //! The files that bring a request back to its reviewer: asked of each approve, offered by co, kept with the verdict.
 
-use co_core::{Globs, PathRule};
+use co_core::{
+    Globs,
+    PathRule,
+};
 use jiff::Timestamp;
 
 use super::*;
@@ -18,7 +21,11 @@ fn called(seats: &[&str]) -> Outcome<Bench> {
 
 impl Bench {
     /// `key`'s typed review of PR 9 at [`HEAD`].
-    fn reviews_as(&self, key: &str, doc: &Doc<'_>) -> Outcome<Result<Task, CompanyError>> {
+    fn reviews_as(
+        &self,
+        key: &str,
+        doc: &Doc<'_>,
+    ) -> Outcome<Result<Task, CompanyError>> {
         let typed = self.typed(doc)?;
         Ok(self.verdict(
             key,
@@ -87,7 +94,10 @@ fn co_offers_the_files_of_its_findings_and_of_its_role() -> Outcome {
     };
     bench.reviews_as("architect", &named)??;
     let asked = bench.asked_back("architect")?;
-    assert!(asked.contains(&offered(&["src/**", TASK, "web/**"])), "{asked}");
+    assert!(
+        asked.contains(&offered(&["src/**", TASK, "web/**"])),
+        "{asked}"
+    );
     let wide = Doc {
         back: vec!["build/**"],
         ..Doc::of("approve", &[])

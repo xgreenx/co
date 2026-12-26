@@ -1,9 +1,18 @@
 //! What cargo wrote into a build folder, told by cargo's own names; anything else in it stays.
 
-use std::ffi::OsStr;
-use std::fs::{self, DirEntry, File};
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    fs::{
+        self,
+        DirEntry,
+        File,
+    },
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::IfThere as _;
 use co_sys::FileLock;
@@ -70,7 +79,10 @@ impl Found {
     /// The folder `target` of another machine's kind: its profiles, or one thing that is not cargo's.
     fn target(&mut self, target: &Path) -> io::Result<()> {
         let entries = BuildFolder::entries(target)?;
-        if !entries.iter().any(|entry| BuildFolder::is_profile(&entry.path())) {
+        if !entries
+            .iter()
+            .any(|entry| BuildFolder::is_profile(&entry.path()))
+        {
             self.others.push(target.to_owned());
             return Ok(());
         }
@@ -109,7 +121,9 @@ impl Found {
     fn is_output(path: &Path) -> bool {
         match path.extension().and_then(OsStr::to_str) {
             Some("d") => true,
-            None | Some("rlib" | "rmeta" | "a" | "so" | "dylib" | "wasm") => path.with_extension("d").is_file(),
+            None | Some("rlib" | "rmeta" | "a" | "so" | "dylib" | "wasm") => {
+                path.with_extension("d").is_file()
+            }
             Some(_) => false,
         }
     }

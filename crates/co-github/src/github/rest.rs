@@ -1,15 +1,42 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Conclusion, PrState, PullRequestRef, Repo, Sha};
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use co_core::{
+    Conclusion,
+    PrState,
+    PullRequestRef,
+    Repo,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 
-use crate::github::actions::{ActionsRun, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
-use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
-use crate::github::stamp::Stamp;
-use crate::github::state::ReviewState;
+use crate::github::{
+    actions::{
+        ActionsRun,
+        Issue,
+        JobAttempt,
+        RunEvent,
+        RunStand,
+        RunStatus,
+        WorkflowRun,
+    },
+    graphql::{
+        Author,
+        Post,
+    },
+    pull_request::{
+        Compare,
+        FileDiff,
+        GitHubReview,
+        Note,
+        WrittenBy,
+    },
+    stamp::Stamp,
+    state::ReviewState,
+};
 
 /// A commit by its sha: a parent, a PR's head, a line of a PR's commits.
 #[derive(Debug, Deserialize)]
@@ -228,7 +255,10 @@ impl From<Review> for GitHubReview {
             state: review.state,
             bot,
             association: writer.association(),
-            author: writer.user.map(|user| user.login.to_string()).unwrap_or_default(),
+            author: writer
+                .user
+                .map(|user| user.login.to_string())
+                .unwrap_or_default(),
             id: review.id,
             at: review.submitted_at.map(|stamp| stamp.0),
         }
@@ -367,7 +397,8 @@ impl Run {
     /// The repo it came from, lowercase; empty once that is gone.
     fn head_repo(&self) -> String {
         let from = self.head_repository.as_ref();
-        from.map(|repo| repo.full_name.to_lowercase()).unwrap_or_default()
+        from.map(|repo| repo.full_name.to_lowercase())
+            .unwrap_or_default()
     }
 
     /// How it ended; none while its latest attempt goes on.
@@ -378,7 +409,11 @@ impl Run {
 
 impl RunStand {
     /// The run that `ended` so, and `waits` for an approval or not, with the `answers` given.
-    pub(crate) fn of(ended: Option<Conclusion>, waits: bool, answers: Vec<Approval>) -> RunStand {
+    pub(crate) fn of(
+        ended: Option<Conclusion>,
+        waits: bool,
+        answers: Vec<Approval>,
+    ) -> RunStand {
         let (mut approved, mut rejected) = (Vec::new(), Vec::new());
         for Approval { state, user, .. } in answers {
             let by = user.map(|user| user.login.to_string()).unwrap_or_default();

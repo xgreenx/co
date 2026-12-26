@@ -2,29 +2,59 @@
 //! time to make its run, once per due time. A run covers the time since the last one told, so the runs leave no gap
 //! however long the daemon was down.
 
-use std::collections::BTreeMap;
-use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    str::FromStr,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Body, Build, ConfigError, MANAGER, Minute, OneLine as _, Refusal, TakeSaid, Taken};
+use co_core::{
+    Body,
+    Build,
+    ConfigError,
+    MANAGER,
+    Minute,
+    OneLine as _,
+    Refusal,
+    TakeSaid,
+    Taken,
+};
 use co_ledger::times::Times;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Wake;
+use co_messages::{
+    members::KeptStaff,
+    messages::record::Wake,
+};
 use co_run::Runs;
-use co_store::called::called;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
+use co_store::{
+    called::called,
+    store::ReadStore,
+    task::Tasks as _,
+};
 use co_usage::stamp::UtcDay as _;
-use jiff::Timestamp;
-use jiff::civil::{Time, Weekday};
-use jiff::fmt::strtime::BrokenDownTime;
-use jiff::tz::TimeZone;
-use serde::{Deserialize, Serialize};
+use jiff::{
+    Timestamp,
+    civil::{
+        Time,
+        Weekday,
+    },
+    fmt::strtime::BrokenDownTime,
+    tz::TimeZone,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::{Duty, PassError, Tell};
-use crate::rowtimes::RowTimes;
+use crate::{
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+    rowtimes::RowTimes,
+};
 
 /// How `every` is written: a weekday's full name in any case, then the time.
 const EVERY: &str = "%A %H:%M";
@@ -40,7 +70,9 @@ pub enum WeeklyError {
     #[error(transparent)]
     Roles(#[from] ConfigError),
     /// An `every` is no weekly time.
-    #[error("every `{every}` is no weekday and UTC time, such as `tuesday 06:45`: {source}")]
+    #[error(
+        "every `{every}` is no weekday and UTC time, such as `tuesday 06:45`: {source}"
+    )]
     Every {
         /// The text.
         every: String,
@@ -88,8 +120,15 @@ impl Every {
     pub fn last(&self, now: Timestamp) -> Result<Timestamp, jiff::Error> {
         let today = now.utc_day();
         let day = today.tomorrow()?.nth_weekday(-1, self.weekday)?;
-        let due = day.to_datetime(self.at).to_zoned(TimeZone::UTC)?.timestamp();
-        if due <= now { Ok(due) } else { due.checked_sub(WEEK) }
+        let due = day
+            .to_datetime(self.at)
+            .to_zoned(TimeZone::UTC)?
+            .timestamp();
+        if due <= now {
+            Ok(due)
+        } else {
+            due.checked_sub(WEEK)
+        }
     }
 }
 
@@ -127,11 +166,18 @@ impl WeeklyRuns {
     /// The rows that ended from `since` until `due`, as a paragraph too.
     fn times(&self, since: Timestamp, due: Timestamp) -> String {
         let times = || -> Result<RowTimes, PassError> {
-            RowTimes::of(&self.store, &self.runs, Times::of(&self.build)?, &(since..due))
+            RowTimes::of(
+                &self.store,
+                &self.runs,
+                Times::of(&self.build)?,
+                &(since..due),
+            )
         };
         match times() {
             Ok(times) => times.to_string(),
-            Err(error) => format!("\n\nThe times of that time's rows do not read: {error}"),
+            Err(error) => {
+                format!("\n\nThe times of that time's rows do not read: {error}")
+            }
         }
     }
 
@@ -140,12 +186,16 @@ impl WeeklyRuns {
     fn takes(&self, since: Timestamp, due: Timestamp) -> String {
         let tasks = match self.store.tasks() {
             Ok(listing) => listing.tasks,
-            Err(error) => return format!("\n\nThe takes of that time do not read: {error}"),
+            Err(error) => {
+                return format!("\n\nThe takes of that time do not read: {error}")
+            }
         };
         let mut takes: Vec<(Timestamp, &str, &Taken)> = Vec::new();
         for task in &tasks {
             takes.extend(task.events.iter().filter_map(|event| match &event.body {
-                Body::Taken(taken) => Some((Timestamp::from(event.at), task.id.as_str(), &**taken)),
+                Body::Taken(taken) => {
+                    Some((Timestamp::from(event.at), task.id.as_str(), &**taken))
+                }
                 _ => None,
             }));
         }
@@ -158,8 +208,15 @@ impl WeeklyRuns {
             let said = takes
                 .iter()
                 .filter_map(|(_, task, taken)| Some((task, taken, of(&taken.said)?)));
-            said.map(|(task, taken, why)| format!("- {what}: {task} {}, {}: {}", taken.row, taken.name, why.one_line()))
-                .collect()
+            said.map(|(task, taken, why)| {
+                format!(
+                    "- {what}: {task} {}, {}: {}",
+                    taken.row,
+                    taken.name,
+                    why.one_line()
+                )
+            })
+            .collect()
         };
         let past = answers("past the aim", |said| said.because.as_deref());
         let alone = answers("alone", |said| said.alone.as_deref());
@@ -185,7 +242,9 @@ impl WeeklyRuns {
     /// When each role of `build` that names a weekly run is due.
     pub fn schedules(build: &Build) -> Result<BTreeMap<String, Every>, WeeklyError> {
         let schedules = build.schedules()?.into_iter();
-        schedules.map(|(role, every)| Ok((role, every.parse()?))).collect()
+        schedules
+            .map(|(role, every)| Ok((role, every.parse()?)))
+            .collect()
     }
 }
 
@@ -210,13 +269,21 @@ impl Duty for WeeklyRuns {
         self.schedules.values().filter_map(next).min()
     }
 
-    fn pass(&mut self, told: &mut WeeklyTold, now: Timestamp) -> Result<Vec<Tell>, WeeklyError> {
+    fn pass(
+        &mut self,
+        told: &mut WeeklyTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, WeeklyError> {
         let roster = self.staff.read(|_, roster| roster.clone())?;
         let mut tells = Vec::new();
         for (role, every) in &self.schedules {
             let due = every.last(now)?;
             let since = *told.due.entry(role.clone()).or_insert(due);
-            let holders: Vec<_> = roster.members().iter().filter(|member| member.role == *role).collect();
+            let holders: Vec<_> = roster
+                .members()
+                .iter()
+                .filter(|member| member.role == *role)
+                .collect();
             if since >= due || holders.is_empty() {
                 continue;
             }

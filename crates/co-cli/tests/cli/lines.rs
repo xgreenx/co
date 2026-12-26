@@ -1,23 +1,63 @@
 //! The lines the trigger rules say in a running conversation: what fires each kind of condition and what does not,
 //! once per conversation, and the line a reply to the owner owes when it names a pull request without its link.
 
-use std::convert::Infallible;
-use std::error::Error;
-use std::fs::{self, OpenOptions, Permissions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::{
+    convert::Infallible,
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+        Permissions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Command,
+        Stdio,
+    },
+};
 
-use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use co_cli::cmd::hook::lines::{Lines, LinesError};
-use co_cli::cmd::hook::post::Conversation;
-use co_cli::cmd::hook::triggers::Table;
-use co_core::daemon::StoreId;
-use co_core::{Build, Home, HookRoom, MANAGER};
-use co_watch::duty::{Duty, News, Records};
-use co_watch::power::Outage;
-use co_watch::power::{Charge, Power, PowerTold, Supply};
+use co_cli::cmd::hook::{
+    call::{
+        ToolCall,
+        ToolInput,
+        ToolResponse,
+    },
+    lines::{
+        Lines,
+        LinesError,
+    },
+    post::Conversation,
+    triggers::Table,
+};
+use co_core::{
+    Build,
+    Home,
+    HookRoom,
+    MANAGER,
+    daemon::StoreId,
+};
+use co_watch::{
+    duty::{
+        Duty,
+        News,
+        Records,
+    },
+    power::{
+        Charge,
+        Outage,
+        Power,
+        PowerTold,
+        Supply,
+    },
+};
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -58,10 +98,19 @@ impl Desk {
     }
 
     /// The line `call` adds to `conversation` in what is left of `room`.
-    fn take_in(&self, conversation: &Conversation, call: &ToolCall, mut room: HookRoom) -> Vec<String> {
+    fn take_in(
+        &self,
+        conversation: &Conversation,
+        call: &ToolCall,
+        mut room: HookRoom,
+    ) -> Vec<String> {
         let lines = self.lines();
         lines.read(&self.table, conversation, call);
-        let line = lines.take(conversation, self.table.said_on(call, self.home.path()), &mut room);
+        let line = lines.take(
+            conversation,
+            self.table.said_on(call, self.home.path()),
+            &mut room,
+        );
         line.into_iter().collect()
     }
 
@@ -132,10 +181,21 @@ fn table(when: &str, live: bool) -> Table {
 fn a_rule_says_its_line_once_a_conversation_and_again_after_a_compaction() {
     let desk = Desk::open(table(r#"{ sleep = "60" }"#, true));
     let sleep = shell("sleep 90; cat out.txt", "");
-    assert_eq!(desk.take(CONVERSATION, &shell("ls", "")), Vec::<String>::new());
+    assert_eq!(
+        desk.take(CONVERSATION, &shell("ls", "")),
+        Vec::<String>::new()
+    );
     assert_eq!(desk.take(CONVERSATION, &sleep), ["Mind it."]);
-    assert_eq!(desk.take(CONVERSATION, &sleep), Vec::<String>::new(), "once");
-    assert_eq!(desk.take("other", &sleep), ["Mind it."], "each conversation");
+    assert_eq!(
+        desk.take(CONVERSATION, &sleep),
+        Vec::<String>::new(),
+        "once"
+    );
+    assert_eq!(
+        desk.take("other", &sleep),
+        ["Mind it."],
+        "each conversation"
+    );
     desk.lines().renew(CONVERSATION, None).expect("renewed");
     assert_eq!(
         desk.take(CONVERSATION, &sleep),
@@ -148,7 +208,10 @@ fn a_rule_says_its_line_once_a_conversation_and_again_after_a_compaction() {
 #[test]
 fn a_rule_switched_off_says_nothing() {
     let desk = Desk::open(table(r#"{ sleep = "60" }"#, false));
-    assert_eq!(desk.take(CONVERSATION, &shell("sleep 90", "")), Vec::<String>::new());
+    assert_eq!(
+        desk.take(CONVERSATION, &shell("sleep 90", "")),
+        Vec::<String>::new()
+    );
 }
 
 /// Break: look for the word `sleep` anywhere in the command; the quoted one and the one searched for fire.
@@ -169,7 +232,11 @@ fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
         "# sleep 90 isn't needed\nls",
         "rg sleep 90",
     ] {
-        assert_eq!(fired(&shell(command, "")), Vec::<String>::new(), "{command}");
+        assert_eq!(
+            fired(&shell(command, "")),
+            Vec::<String>::new(),
+            "{command}"
+        );
     }
     let mut beside = shell("sleep 90", "");
     beside.tool_input.run_in_background = true;
@@ -180,12 +247,14 @@ fn a_sleep_that_holds_the_turn_for_a_minute_fires() {
 #[test]
 fn an_error_that_shows_a_cut_word_fires() {
     let show = "git show $R:crates/core/src/db.rs";
-    let cut =
-        "fatal: ambiguous argument '5e1f0a7rates/core/src/db.rs': unknown revision or path not in the working tree.";
+    let cut = "fatal: ambiguous argument '5e1f0a7rates/core/src/db.rs': unknown revision or path not in the working tree.";
     let whole = "fatal: path 'crates/core/src/db.rs' does not exist in '5e1f0a7'";
     assert_eq!(fired(&shell(show, cut)), ["cut-variable"]);
     assert_eq!(
-        fired(&shell("git show $R:src/a.tsx", "(eval):1: bad substitution")),
+        fired(&shell(
+            "git show $R:src/a.tsx",
+            "(eval):1: bad substitution"
+        )),
         ["cut-variable"]
     );
     let mut failed = shell(show, "");
@@ -209,24 +278,39 @@ fn an_error_that_shows_a_cut_word_fires() {
 /// Break: read a failed call's standard output alone; the merge that stopped fires nothing.
 #[test]
 fn an_output_pattern_finds_a_failed_call_s_text_without_its_exit_code() {
-    let rule = |pattern: &str| Desk::open(table(&format!("{{ output = '{pattern}' }}"), true));
+    let rule =
+        |pattern: &str| Desk::open(table(&format!("{{ output = '{pattern}' }}"), true));
     let mut merge = shell("git merge origin/main", "");
     merge.tool_response = None;
     merge.error = Some("Exit code 1\nAutomatic merge failed; fix conflicts".to_owned());
-    assert_eq!(rule(r"\AAutomatic merge").take(CONVERSATION, &merge), ["Mind it."]);
-    assert_eq!(rule("Exit code").take(CONVERSATION, &merge), Vec::<String>::new());
+    assert_eq!(
+        rule(r"\AAutomatic merge").take(CONVERSATION, &merge),
+        ["Mind it."]
+    );
+    assert_eq!(
+        rule("Exit code").take(CONVERSATION, &merge),
+        Vec::<String>::new()
+    );
     let mut silent = merge.clone();
     silent.error = Some("Exit code 1".to_owned());
-    assert_eq!(rule("Exit code").take(CONVERSATION, &silent), Vec::<String>::new());
+    assert_eq!(
+        rule("Exit code").take(CONVERSATION, &silent),
+        Vec::<String>::new()
+    );
     let mut read = merge;
     read.error = Some("File does not exist.".to_owned());
-    assert_eq!(rule(r"\AFile does not").take(CONVERSATION, &read), ["Mind it."]);
+    assert_eq!(
+        rule(r"\AFile does not").take(CONVERSATION, &read),
+        ["Mind it."]
+    );
 }
 
 /// A table of `rules`, each a name and what stands under it, saying that name.
 fn rules(rules: &[(&str, &str)]) -> Table {
     let rule = |(name, rest): &(&str, &str)| {
-        format!("[[rule]]\nname = \"{name}\"\n{rest}\nsay = {{ live = true, line = \"{name}\" }}\n")
+        format!(
+            "[[rule]]\nname = \"{name}\"\n{rest}\nsay = {{ live = true, line = \"{name}\" }}\n"
+        )
     };
     read(&rules.iter().map(rule).collect::<String>()).expect("a table")
 }
@@ -240,7 +324,11 @@ fn one_result_brings_one_line_the_first_not_said_yet() {
     ]));
     let sed = shell("sed -n 1p a", "refused: sed");
     assert_eq!(desk.take(CONVERSATION, &sed), ["narrow"]);
-    assert_eq!(desk.take(CONVERSATION, &sed), ["wide"], "the narrow one is said");
+    assert_eq!(
+        desk.take(CONVERSATION, &sed),
+        ["wide"],
+        "the narrow one is said"
+    );
     assert_eq!(desk.take(CONVERSATION, &sed), Vec::<String>::new());
 }
 
@@ -265,7 +353,9 @@ fn a_rule_says_a_file_whole_once_a_conversation_and_again_after_a_compaction() {
     let whole = ["The rules:\n\n- No `unwrap`.\n"];
     assert_eq!(desk.take(CONVERSATION, &cargo), whole);
     assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
-    desk.lines().renew(CONVERSATION, None).expect("it starts over");
+    desk.lines()
+        .renew(CONVERSATION, None)
+        .expect("it starts over");
     assert_eq!(desk.take(CONVERSATION, &cargo), whole);
 }
 
@@ -275,7 +365,10 @@ fn a_file_that_does_not_fit_waits_for_the_next_call() {
     let desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let cargo = shell("cargo check", "");
-    assert!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()).is_empty());
+    assert!(
+        desk.take_in(&conversation, &cargo, HookRoom::hook().half())
+            .is_empty()
+    );
     assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
 }
 
@@ -285,7 +378,10 @@ fn a_file_no_hook_can_hold_is_named() {
     let desk = with_file(&"x".repeat(HookRoom::KEPT));
     let file = desk.home.path().join("skills/rust/SKILL.md");
     let said = desk.take(CONVERSATION, &shell("cargo check", ""));
-    assert_eq!(said, [format!("The rules: Read it whole: {}", file.display())]);
+    assert_eq!(
+        said,
+        [format!("The rules: Read it whole: {}", file.display())]
+    );
 }
 
 /// Break: leave the rule unmarked where its file is missing; each call says so.
@@ -332,7 +428,10 @@ fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
     };
     for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
         assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
-        assert!(desk.take(conversation, &cargo).is_empty(), "after {itself:?}");
+        assert!(
+            desk.take(conversation, &cargo).is_empty(),
+            "after {itself:?}"
+        );
     }
 }
 
@@ -352,7 +451,10 @@ fn a_command_that_names_the_file_without_showing_it_is_no_read() {
     .enumerate()
     {
         let conversation = format!("a-{at}");
-        assert!(desk.take(&conversation, &shell(command, "")).is_empty(), "{command}");
+        assert!(
+            desk.take(&conversation, &shell(command, "")).is_empty(),
+            "{command}"
+        );
         assert_eq!(desk.take(&conversation, &cargo).len(), 1, "after {command}");
     }
     let mut long = shell("cat ~/skills/rust/SKILL.md", "");
@@ -409,12 +511,16 @@ fn a_file_outside_the_home_folder_or_never_said_is_refused() {
 #[test]
 fn a_file_that_waits_lets_the_next_rule_speak() {
     let mut desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
-    let table =
-        format!("{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n");
+    let table = format!(
+        "{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n"
+    );
     desk.table = read(&table).expect("a table");
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let cargo = shell("cargo check", "");
-    assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
+    assert_eq!(
+        desk.take_in(&conversation, &cargo, HookRoom::hook().half()),
+        ["next"]
+    );
 }
 
 /// Break: leave `also` or `unless` unread; the text without the second word, or the one with the barred word, fires.
@@ -436,7 +542,10 @@ fn a_pattern_holds_with_all_it_needs_and_none_of_what_it_bars() {
 /// Break: leave `tool` unread; the Read of the file fires.
 #[test]
 fn a_rule_for_a_tool_leaves_the_others_alone() {
-    let table = rules(&[("rule", "tool = [\"Write\"]\nwhen = [{ call = \"/tests/\" }]")]);
+    let table = rules(&[(
+        "rule",
+        "tool = [\"Write\"]\nwhen = [{ call = \"/tests/\" }]",
+    )]);
     let said = |tool: &str| {
         let mut call = shell("", "");
         call.tool_name = tool.to_owned();
@@ -468,7 +577,10 @@ fn a_program_pattern_finds_the_text_of_a_program() {
         r#"when = [{ program = { find = "import torch", unless = ["cuda"] } }]"#,
     )]);
     for (command, fires) in [
-        ("cat > /w/run.py <<'EOF'\nimport torch\nEOF\npython3 /w/run.py", true),
+        (
+            "cat > /w/run.py <<'EOF'\nimport torch\nEOF\npython3 /w/run.py",
+            true,
+        ),
         ("python3 - <<'EOF'\nimport torch\nEOF", true),
         ("python3 -c 'import torch'", true),
         (
@@ -494,7 +606,10 @@ fn a_program_pattern_finds_the_text_of_a_program() {
         };
         table.said_on(&call, Path::new("/")).count()
     };
-    assert_eq!((said("Write", "/w/run.py"), said("Edit", "/w/run.py")), (1, 1));
+    assert_eq!(
+        (said("Write", "/w/run.py"), said("Edit", "/w/run.py")),
+        (1, 1)
+    );
     assert_eq!(said("Write", "/w/notes.md"), 0);
 }
 
@@ -524,7 +639,9 @@ fn a_rule_for_a_role_speaks_to_it_alone() {
 fn a_message_fires_wherever_it_reaches_the_conversation() {
     let messages = "Company messages for you.\n\nM-7 from lead-2 to dev-13 (dev-13) at 2026-12-22T13:56:33+00:00\n\
                     > Look at pull/35\n> now.\n\nM-8 from rev-1 to dev-13 (dev-13) at 2026-12-22T13:57:33+00:00\n> Yes.";
-    let from = |pattern: &str| rules(&[("rule", &format!("when = [{{ message = '{pattern}' }}]"))]);
+    let from = |pattern: &str| {
+        rules(&[("rule", &format!("when = [{{ message = '{pattern}' }}]"))])
+    };
     for (pattern, fires) in [
         (r"(?s)\AM-7 from lead-2 .*\nLook at pull/35\nnow", true),
         (r"(?s)from lead-2.*Yes", false),
@@ -537,7 +654,9 @@ fn a_message_fires_wherever_it_reaches_the_conversation() {
         assert_eq!(said == 1, fires, "printed: {pattern}");
     }
     assert_eq!(
-        from("pull/35").said_on(&shell("ls", "pull/35"), Path::new("/")).count(),
+        from("pull/35")
+            .said_on(&shell("ls", "pull/35"), Path::new("/"))
+            .count(),
         0
     );
 }
@@ -551,9 +670,14 @@ fn a_message_s_line_waits_when_the_messages_fill_the_room() {
                    > https://github.com/acme/site/pull/35";
     let mut full = HookRoom::hook();
     assert!(full.take(&"x".repeat(HookRoom::KEPT - 20)));
-    let heard = |room| desk.lines().heard(&Build::compiled(), &conversation, message, room);
+    let heard = |room| {
+        desk.lines()
+            .heard(&Build::compiled(), &conversation, message, room)
+    };
     assert_eq!(heard(full), None);
-    assert!(heard(HookRoom::hook()).is_some_and(|line| line.contains("the manager alone")));
+    assert!(
+        heard(HookRoom::hook()).is_some_and(|line| line.contains("the manager alone"))
+    );
     assert_eq!(heard(HookRoom::hook()), None, "once");
 }
 
@@ -572,7 +696,11 @@ fn a_build_or_a_look_at_a_low_disk_fires() {
     .enumerate()
     {
         let conversation = format!("c-{n}");
-        assert_eq!(low.take(&conversation, &shell(command, "")), ["Mind it."], "{command}");
+        assert_eq!(
+            low.take(&conversation, &shell(command, "")),
+            ["Mind it."],
+            "{command}"
+        );
         assert_eq!(
             high.take(&conversation, &shell(command, "")),
             Vec::<String>::new(),
@@ -636,7 +764,11 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
         "echo 'cargo test | tail -1 && git push'",
         "python3 -I rows.py | head -3 && git status",
     ] {
-        assert_eq!(fired(&shell(command, "")), Vec::<String>::new(), "{command}");
+        assert_eq!(
+            fired(&shell(command, "")),
+            Vec::<String>::new(),
+            "{command}"
+        );
     }
 }
 
@@ -645,17 +777,29 @@ fn a_pipe_that_takes_the_exit_code_of_a_check_fires_when_the_line_goes_on() {
 fn a_reply_to_the_owner_that_names_a_number_without_its_link_owes_a_line_once() {
     let desk = Desk::open(Table::of(&Build::compiled()).expect("the build's table"));
     let bare = "PR 70 is the website docs.";
-    assert_eq!(desk.owed(bare), None, "a conversation the owner does not read");
-    desk.lines().renew(CONVERSATION, Some(MANAGER)).expect("renewed");
+    assert_eq!(
+        desk.owed(bare),
+        None,
+        "a conversation the owner does not read"
+    );
+    desk.lines()
+        .renew(CONVERSATION, Some(MANAGER))
+        .expect("renewed");
     for (reply, named) in [
         (bare, "PR 70"),
         ("Since #592 no upload passed.", "#592"),
         ("The two (PRs 336/337) wait.", "PRs 336"),
     ] {
-        let line = desk.owed(reply).unwrap_or_else(|| panic!("nothing owed for {reply}"));
+        let line = desk
+            .owed(reply)
+            .unwrap_or_else(|| panic!("nothing owed for {reply}"));
         assert!(line.ends_with(&format!(" It named: {named}.")), "{line}");
         let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
-        assert_eq!(desk.lines().owed(&conversation).expect("no line"), None, "taken once");
+        assert_eq!(
+            desk.lines().owed(&conversation).expect("no line"),
+            None,
+            "taken once"
+        );
     }
     for reply in [
         "https://github.com/o/r/pull/70 is merged.",
@@ -679,23 +823,40 @@ fn the_hooks_say_the_lines() -> Result<(), Box<dyn Error>> {
     };
     let slept = desk.hook(
         "post",
-        &call("PostToolUse", "sleep 60", r#""tool_response":{"stdout":""}"#),
+        &call(
+            "PostToolUse",
+            "sleep 60",
+            r#""tool_response":{"stdout":""}"#,
+        ),
     )?;
     assert!(slept.contains("That sleep held your turn."), "{slept}");
     let error = r#""error":"Exit code 128\nfatal: ambiguous argument 'v1rates/a.rs': unknown revision""#;
-    let cut = desk.hook("failed", &call("PostToolUseFailure", "git show $T:crates/a.rs", error))?;
+    let cut = desk.hook(
+        "failed",
+        &call("PostToolUseFailure", "git show $T:crates/a.rs", error),
+    )?;
     assert!(cut.contains("Write `${VAR}:` with braces."), "{cut}");
-    let refused = call("PostToolUseFailure", "git push", r#""error":"Exit code 1\nrefused""#);
+    let refused = call(
+        "PostToolUseFailure",
+        "git push",
+        r#""error":"Exit code 1\nrefused""#,
+    );
     for _ in 0..2 {
         assert_eq!(desk.hook("failed", &refused)?, "");
     }
     let pushed = desk.hook(
         "post",
-        &call("PostToolUse", "git push", r#""tool_response":{"stdout":""}"#),
+        &call(
+            "PostToolUse",
+            "git push",
+            r#""tool_response":{"stdout":""}"#,
+        ),
     )?;
     assert!(pushed.contains("`git push` kept failing"), "{pushed}");
     desk.lines().renew(CONVERSATION, Some(MANAGER))?;
-    let stop = format!(r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#);
+    let stop = format!(
+        r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#
+    );
     assert_eq!(desk.hook("stop", &stop)?, "", "the turn ends");
     let next = call("PostToolUse", "ls", r#""tool_response":{"stdout":""}"#);
     let told = desk.hook("post", &next)?;
@@ -742,26 +903,36 @@ impl Outages {
         self.passes += 60;
         Power { supply }.pass(&mut self.told, Timestamp::from_second(self.passes)?)?;
         let conversation = conversation.parse().map_err(|_| "no conversation")?;
-        Ok(self.desk.lines().power(&self.desk.table, &conversation, &self.told)?)
+        Ok(self
+            .desk
+            .lines()
+            .power(&self.desk.table, &conversation, &self.told)?)
     }
 }
 
 /// From 100% to 5% and back, each number read once more after the next lower one. Break: mark the percent for the step.
 #[test]
-fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -> Result<(), Box<dyn Error>> {
+fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back()
+-> Result<(), Box<dyn Error>> {
     let mut mac = Outages {
         desk: Desk::open(Table::of(&Build::compiled())?),
         told: PowerTold::default(),
         passes: 0,
     };
-    assert_eq!(mac.told(CONVERSATION, false, Some(100))?, None, "with power");
+    assert_eq!(
+        mac.told(CONVERSATION, false, Some(100))?,
+        None,
+        "with power"
+    );
     let mut heard = Vec::new();
     for percent in (5..=100).rev() {
         for read in [percent, percent + 1, percent] {
             heard.extend(mac.told(CONVERSATION, true, Some(read.min(100)))?);
         }
     }
-    let said = |line: &str, percent: u8| format!("The Mac runs on its battery{line} {percent}% is left.");
+    let said = |line: &str, percent: u8| {
+        format!("The Mac runs on its battery{line} {percent}% is left.")
+    };
     let low = ": push what is committed and stop.";
     let half = ": start no long run.";
     let steps = [
@@ -783,9 +954,16 @@ fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -
         "the step it is at, and none before it"
     );
     let back = "The Mac has power again: go on as before.";
-    assert_eq!(mac.told(CONVERSATION, false, Some(5))?.as_deref(), Some(back));
+    assert_eq!(
+        mac.told(CONVERSATION, false, Some(5))?.as_deref(),
+        Some(back)
+    );
     assert_eq!(mac.told(CONVERSATION, false, Some(6))?, None, "once");
-    assert_eq!(mac.told("unaware", false, Some(6))?, None, "never told of the battery");
+    assert_eq!(
+        mac.told("unaware", false, Some(6))?,
+        None,
+        "never told of the battery"
+    );
     assert_eq!(
         mac.told(CONVERSATION, true, Some(57))?,
         Some(said(half, 57)),
@@ -797,7 +975,8 @@ fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -
 /// A compacted conversation hears the step again, and that power is back even where that comes first. Break: let `renew`
 /// drop the battery's mark; a session told to stop is never told to go on.
 #[test]
-fn a_compacted_conversation_still_hears_that_power_is_back() -> Result<(), Box<dyn Error>> {
+fn a_compacted_conversation_still_hears_that_power_is_back() -> Result<(), Box<dyn Error>>
+{
     let mut mac = Outages {
         desk: Desk::open(Table::of(&Build::compiled())?),
         told: PowerTold::default(),
@@ -806,10 +985,17 @@ fn a_compacted_conversation_still_hears_that_power_is_back() -> Result<(), Box<d
     let low = "The Mac runs on its battery: push what is committed and stop. 9% is left.";
     assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low));
     mac.desk.lines().renew(CONVERSATION, None)?;
-    assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low), "again");
+    assert_eq!(
+        mac.told(CONVERSATION, true, Some(9))?.as_deref(),
+        Some(low),
+        "again"
+    );
     mac.desk.lines().renew(CONVERSATION, None)?;
     let back = "The Mac has power again: go on as before.";
-    assert_eq!(mac.told(CONVERSATION, false, Some(9))?.as_deref(), Some(back));
+    assert_eq!(
+        mac.told(CONVERSATION, false, Some(9))?.as_deref(),
+        Some(back)
+    );
     mac.desk.lines().renew(CONVERSATION, None)?;
     assert_eq!(mac.told(CONVERSATION, false, Some(9))?, None, "once");
     Ok(())
@@ -834,7 +1020,8 @@ fn a_battery_without_a_percent_is_told_once() -> Result<(), Box<dyn Error>> {
 #[test]
 fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error>> {
     let desk = Desk::open(Table::of(&Build::compiled())?);
-    let records = Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
+    let records =
+        Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
     fs::create_dir_all(&records.folder)?;
     let file = records.folder.join("power.json");
     let save = |outage| {
@@ -865,11 +1052,17 @@ fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error
         r#"{"told":{"outage":{"since":"2026-12-23T02:05:00Z","percent":57,"minutes":70}}}"#,
     )?;
     let told = desk.hook("post", &post)?;
-    assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
+    assert!(
+        told.contains("start no long run. 57% is left, about 1:10 h."),
+        "{told}"
+    );
     assert_eq!(desk.hook("post", &post)?, "", "once");
     save(Some(outage(29)))?;
     let told = desk.hook("failed", &failed)?;
-    assert!(told.contains("push what is committed and stop. 29% is left"), "{told}");
+    assert!(
+        told.contains("push what is committed and stop. 29% is left"),
+        "{told}"
+    );
     fs::write(&file, "{")?;
     assert_eq!(desk.hook("post", &post)?, "", "unread");
     save(None)?;
@@ -934,7 +1127,10 @@ impl Recorded {
 
     /// Appends `text`.
     fn write(&self, text: &str) -> io::Result<()> {
-        let mut transcript = OpenOptions::new().create(true).append(true).open(&self.transcript)?;
+        let mut transcript = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.transcript)?;
         transcript.write_all(text.as_bytes())
     }
 
@@ -966,10 +1162,16 @@ fn the_next_hook_says_the_line_of_a_refused_call() -> Result<(), Box<dyn Error>>
     assert_eq!(conversation.next()?, "", "half written");
     conversation.write(rest)?;
     let told = conversation.next()?;
-    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    assert!(
+        told.contains("Read the file with Read, `cat` or `tail`."),
+        "{told}"
+    );
     conversation.write(&sed)?;
     assert_eq!(conversation.next()?, "", "once");
-    conversation.write(&Recorded::answer("ls ~/.claude/skills; ls ~/.claude/plugins", true))?;
+    conversation.write(&Recorded::answer(
+        "ls ~/.claude/skills; ls ~/.claude/plugins",
+        true,
+    ))?;
     let told = conversation.next()?;
     assert!(told.contains("run the others as plain commands"), "{told}");
     Ok(())
@@ -977,7 +1179,8 @@ fn the_next_hook_says_the_line_of_a_refused_call() -> Result<(), Box<dyn Error>>
 
 /// Break: count a place that did not read as none; the read starts at the transcript's end, and the refusal is lost.
 #[test]
-fn a_refusal_waits_while_the_place_read_last_does_not_read() -> Result<(), Box<dyn Error>> {
+fn a_refusal_waits_while_the_place_read_last_does_not_read() -> Result<(), Box<dyn Error>>
+{
     let conversation = Recorded::open()?;
     conversation.write("{}\n")?;
     assert_eq!(conversation.next()?, "", "the first hook keeps the length");
@@ -989,7 +1192,10 @@ fn a_refusal_waits_while_the_place_read_last_does_not_read() -> Result<(), Box<d
     fs::set_permissions(&read, Permissions::from_mode(0o600))?;
     assert_eq!(fs::read(&read)?, kept, "the place stays");
     let told = conversation.next()?;
-    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    assert!(
+        told.contains("Read the file with Read, `cat` or `tail`."),
+        "{told}"
+    );
     Ok(())
 }
 
@@ -1001,7 +1207,10 @@ fn a_refused_first_call_is_told() -> Result<(), Box<dyn Error>> {
     assert_eq!(conversation.next()?, "", "no transcript yet");
     conversation.write(&Recorded::answer("sed -n 5p .tasks/T-0071/plan.md", true))?;
     let told = conversation.next()?;
-    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    assert!(
+        told.contains("Read the file with Read, `cat` or `tail`."),
+        "{told}"
+    );
     Ok(())
 }
 
@@ -1016,13 +1225,17 @@ fn a_call_refused_for_a_path_is_told_too() -> Result<(), Box<dyn Error>> {
     assert_eq!(conversation.next()?, "", "printed by a command that failed");
     conversation.write(&Recorded::failed(answer))?;
     let told = conversation.next()?;
-    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    assert!(
+        told.contains("Read the file with Read, `cat` or `tail`."),
+        "{told}"
+    );
     Ok(())
 }
 
 /// Breaks: ask at the first failure; keep the marks of a command that worked; ask each time; count a check.
 #[test]
-fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), Box<dyn Error>> {
+fn a_command_that_works_after_two_failures_asks_for_a_note_once()
+-> Result<(), Box<dyn Error>> {
     let desk = Desk::open(Table::of(&Build::compiled())?);
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let ran = |command: &str, passed: bool| {
@@ -1052,7 +1265,10 @@ fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), 
     ran("gh pr view 7", false)?;
     ran("cd /a && git push", false)?;
     let asked = ran(push, true)?.ok_or("no ask")?;
-    assert!(asked.starts_with("`git push` kept failing and now works."), "{asked}");
+    assert!(
+        asked.starts_with("`git push` kept failing and now works."),
+        "{asked}"
+    );
     for passed in [false, false, true] {
         assert_eq!(ran(push, passed)?, None, "once a conversation");
     }
@@ -1065,7 +1281,9 @@ fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), 
 fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
     let desk = Desk::open(Table::of(&Build::compiled())?);
     desk.lines().renew(CONVERSATION, Some(MANAGER))?;
-    let stop = format!(r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#);
+    let stop = format!(
+        r#"{{"session_id":"{CONVERSATION}","last_assistant_message":"PR 70 is merged."}}"#
+    );
     assert_eq!(desk.hook("stop", &stop)?, "", "the turn ends");
     let call = |tool: &str, id: &str| {
         format!(
@@ -1077,7 +1295,10 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
         "mcp__ccd_session_mgmt__get_session",
         "mcp__ccd_session_mgmt__set_session_title",
     ] {
-        let printed = desk.hook("post", &call(tool, "toolu_plugin_521c58264afd4a47bde66fe9b38486a0"))?;
+        let printed = desk.hook(
+            "post",
+            &call(tool, "toolu_plugin_521c58264afd4a47bde66fe9b38486a0"),
+        )?;
         assert_eq!(printed, "", "{tool}");
     }
     let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;

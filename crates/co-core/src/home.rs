@@ -1,12 +1,26 @@
 //! Where the company's files live: the user's home and what it holds.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use nix::unistd::{Uid, User};
+use nix::unistd::{
+    Uid,
+    User,
+};
 
-use crate::company::{CHECKOUT, CLAUDE_PROGRAM, WORK};
-use crate::daemon::StoreId;
+use crate::{
+    company::{
+        CHECKOUT,
+        CLAUDE_PROGRAM,
+        WORK,
+    },
+    daemon::StoreId,
+};
 
 /// A user's home folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
