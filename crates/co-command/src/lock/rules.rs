@@ -16,14 +16,17 @@ const FOLDER: &str = "/**";
 /// `permissions` of Claude Code's settings, the key read here.
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct ToolRules {
+    /// What it lets the tools do.
     #[serde(default)]
-    permissions: Permissions,
+    pub permissions: Permissions,
 }
 
+/// The part of `permissions` that denies.
 #[derive(Clone, Debug, Default, Deserialize)]
-struct Permissions {
+pub struct Permissions {
+    /// Its rules, each as it is spelled.
     #[serde(default)]
-    deny: Vec<String>,
+    pub deny: Vec<String>,
 }
 
 /// The tools that a rule with a path is written for.
