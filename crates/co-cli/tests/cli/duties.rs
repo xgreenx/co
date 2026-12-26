@@ -139,8 +139,9 @@ mod sandboxed {
 
     use co_cli::cmd::update::duties::{Company, Fault, PROFILE, Pace, Rehearsed, TellLead};
     use co_core::{Home, Refusal};
+    use co_fixtures::Program as _;
+    use co_fixtures::github::Repo as _;
     use co_fixtures::renamed::Renamed;
-    use co_fixtures::{Prepared as _, Program as _};
     use tempfile::TempDir;
 
     use crate::ran::short_home;
