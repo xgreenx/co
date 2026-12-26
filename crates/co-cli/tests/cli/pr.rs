@@ -207,7 +207,7 @@ impl Case {
                 base_ref_oid: base,
                 author: Author {
                     login: &APP_LOGIN,
-                    is_bot: true,
+                    is_bot: false,
                 },
                 changed_files: 1,
                 state: "OPEN",
