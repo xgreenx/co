@@ -5,6 +5,6 @@
 - **`co pr join <link>` puts the commits of your branch onto the branch of another request,** each with its author. The
   request's text lists the piece, its author is told, your own request is closed with a link and its rows go along. A
   conflict pushes nothing and names the files.
-- **One that has to stand alone says why** in a line of its text: `Alone: <why>`.
+- **One that has to stand alone says why** in a line of its text: `Alone: <why>`. It joins no other, and waits for a place like the rest.
 - **Where a repository has more already, the authors of the youngest hear which older one to join,** once for each request,
   with the command.
