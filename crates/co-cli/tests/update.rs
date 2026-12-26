@@ -3996,6 +3996,8 @@ impl Versions {
                     }
                 }
                 github.prs.insert(link.to_string(), request);
+            } else {
+                github.states.insert(Origin::link(at + 1).to_string(), PrState::Merged);
             }
         }
         for (at, (branch, _)) in self.numbers.lock().whole().iter().enumerate() {
