@@ -77,7 +77,16 @@ impl LiveStages {
 
 impl TellsStages for &LiveStages {
     fn stages(&self) -> Option<Stages> {
-        let told = self.0.get()?.serve(Ask { task: None });
+        ReadStages(self.0.get()?).stages()
+    }
+}
+
+/// How far the rows are, as the daemon's reads tell it.
+pub(crate) struct ReadStages<'r, G>(pub(crate) &'r StageReads<G>);
+
+impl<G: Send + Sync> TellsStages for ReadStages<'_, G> {
+    fn stages(&self) -> Option<Stages> {
+        let told = self.0.serve(Ask { task: None });
         told.inspect_err(|error| tracing::debug!(%error, "co daemon: the tasks' logs alone say who is at work"))
             .ok()
     }
