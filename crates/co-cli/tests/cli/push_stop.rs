@@ -238,6 +238,7 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     clone.run(&["remote", "add", "split", "https://github.com/ada/shed.git"]);
     clone.run(&["remote", "set-url", "--push", "split", engine]);
     let shed = "https://github.com/ada/shed.git";
+    clone.run(&["remote", "add", "team/engine", engine]);
     clone.run(&["remote", "add", "both", shed]);
     clone.run(&[
         "remote",
@@ -249,7 +250,7 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     ]);
     clone.run(&["remote", "set-url", "--add", "--push", "both", engine]);
     let ends = "is for rows Lights of";
-    for remote in ["engine", "split", "both"] {
+    for remote in ["engine", "split", "both", "team/engine", engine] {
         let refused = case.refused("ada", &["push", remote, "lights"]);
         assert!(refused.contains(ends), "{remote}: {refused}");
     }
@@ -264,7 +265,7 @@ fn a_push_is_placed_by_the_address_of_the_remote_it_goes_to() {
     clone.run(&["config", "remote.pushDefault", "engine"]);
     assert!(case.refused("ada", &["push"]).contains(ends));
     clone.run(&["config", "--unset", "remote.pushDefault"]);
-    for remote in ["origin", "split", "both"] {
+    for remote in ["origin", "split", "both", "team/engine"] {
         clone.run(&["remote", "remove", remote]);
     }
     assert!(case.refused("ada", &["push"]).contains(ends), "the only remote");

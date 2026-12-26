@@ -59,22 +59,20 @@ impl Git {
         self.git.command(args).cwd(cwd)
     }
 
-    /// Each address that a push from `cwd` goes to: those of the remote `named`, which may be an address itself, else of
-    /// the one that git chooses for the current branch. None without such a remote.
+    /// Each address that a push from `cwd` goes to: those of the remote `named`, else of the one that git chooses for the
+    /// current branch. A text that names no remote is the address itself.
     pub fn push_addresses(&self, cwd: &Path, named: Option<&str>) -> Result<Vec<String>> {
         let remote = match named {
             Some(remote) => remote.to_owned(),
             None => self.push_remote(cwd)?,
         };
-        if remote.contains([':', '/']) {
-            return Ok(vec![remote]);
-        }
         let told = self
             .command(cwd, &["remote", "get-url", "--push", "--all", "--", &remote])
             .within(&self.git.process)?;
         Ok(match told.ok() {
             true => told.stdout.lines().map(str::to_owned).collect(),
-            false => Vec::new(),
+            // Git takes the text as the address itself.
+            false => vec![remote],
         })
     }
 

@@ -217,7 +217,7 @@ impl Held {
             .iter()
             .filter_map(|address| Repo::of_remote(address))
             .collect();
-        let known = !repos.is_empty() && repos.len() == addresses.len();
+        let known = repos.len() == addresses.len();
         let unknown = || Held::Unplaced("its remote is no GitHub repository co knows".to_owned());
         let (mut told, mut failed) = ((!known).then(unknown), None);
         for repo in &repos {
