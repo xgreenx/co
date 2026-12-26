@@ -5,7 +5,7 @@
 use std::fmt::{self, Write as _};
 
 use co_core::company::OWNER;
-use co_core::{Decision, PullRequestRef, Refusal, RoleKey, ShortSha as _, Verdict};
+use co_core::{Decision, PullRequestRef, RoleKey, ShortSha as _, Verdict};
 use co_ledger::decisions::{RowName, WORDS_DECIDE};
 use co_store::called::called;
 use co_store::goal::Goal;
@@ -109,23 +109,17 @@ impl fmt::Display for Others<'_> {
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// What the reviewer that asks for a change reads before it; none for its author, and for who has no role in its task.
     pub fn handed(&self, asked: &DiffAsk<'_>) -> Result<Option<String>, CompanyError> {
-        let DiffAsk { pr, clone, .. } = *asked;
+        let DiffAsk { pr, whole, .. } = *asked;
         let Reviewer { task, member, role } = match self.reviewer(&pr.reference, asked.on_behalf) {
             Ok(reviewer) => reviewer,
             Err(CompanyError::Refused(_)) => return Ok(None),
             Err(other) => return Err(other),
         };
-        let Some(base) = &pr.base_sha else {
-            return Ok(None);
-        };
         if task.self_reviewer(&pr.reference) == Some(member.as_str()) {
             return Ok(None);
         }
-        let head = pr.head_sha.as_str();
-        let start = clone.merge_base(base.as_str(), head).map_err(Refusal::from)?;
-        let files = clone.files(&start, head).map_err(Refusal::from)?;
-        let files: Vec<&str> = files.lines().collect();
-        let size = Size::of(&clone.tree_diff(&start, head).map_err(Refusal::from)?);
+        let files: Vec<&str> = whole.files.lines().collect();
+        let size = Size::of(&whole.diff);
         let seat = self.seat(&pr.reference, &role, &files);
         let purpose = self.purpose(&task, &pr.reference, &files)?;
         let paths: Vec<String> = files.iter().copied().map(str::to_owned).collect();

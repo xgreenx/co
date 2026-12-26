@@ -116,7 +116,7 @@ impl Pages<'_> {
                 .map(|(key, row)| (key.row.clone(), row.to_string()))
                 .collect(),
         });
-        let page = Page::of(store, task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
+        let page = Page::of(store, &index, task, questions.as_ref().ok(), stages.as_ref()).map_err(|e| refused(&e))?;
         let projects = Projects::of(build).map_err(|e| refused(&e))?;
         let decided = store.whole_task(task, &projects).map_err(|e| refused(&e))?;
         let split = match task.last_split() {
@@ -215,7 +215,8 @@ impl crate::Company<'_> {
         }
         let store = self.reader()?;
         let held = store.load(task.as_str()).map_err(|e| refused(&e))?;
-        let staff = Directory::load(store).map_err(|e| refused(&e))?;
+        let roster = store.roster().map_err(|e| refused(&e))?;
+        let staff = Directory::of(std::iter::empty(), &roster);
         match staff.shows(&held, self.session()?, &closed) {
             true => self.pages()?.page(task),
             false => Err(refused(&format!("{task} stays with its members"))),

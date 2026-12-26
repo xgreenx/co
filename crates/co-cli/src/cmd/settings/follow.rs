@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::{Command as Process, Stdio};
 
 use co_core::{Env, Home, ORIGIN_MAIN, Refusal, Sha};
+use co_github::FetchesMain as _;
 use co_sys::FileLock;
 use co_watch::followmain::{Comes, Followed, Follows};
 
@@ -43,13 +44,9 @@ impl<C: Comes> Follows for MainCheckout<C> {
         };
         let git = |words: &[&str]| check.git(words, None).map_err(Refusal::new);
         let held = |why: String| Ok(Followed::Held(why));
-        git(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "origin",
-            &format!("+refs/heads/main:{ORIGIN_MAIN}"),
-        ])?;
+        let main = format!("+refs/heads/main:{ORIGIN_MAIN}");
+        self.folder
+            .fetches_main(|| git(&["fetch", "--quiet", "--no-tags", "origin", &main]).map(drop))?;
         let (here, main) = (git(&["rev-parse", "HEAD"])?, git(&["rev-parse", ORIGIN_MAIN])?);
         if here == main {
             return Ok(Followed::AtMain);
@@ -91,9 +88,10 @@ impl<C: Comes> Follows for MainCheckout<C> {
             let which = fs::read_to_string(self.versions.join(UNDER_WAY)).unwrap_or_default();
             return Ok(Followed::Waits(format!("`co version {}` is under way.", which.trim())));
         };
+        // Its text names no commit of main: each merge would make it another cause, which never stands at two looks.
         if let Some(faults) = check.new_between(&here, &main).map_err(Refusal::new)? {
             return held(format!(
-                "`co settings check` of {}, which runs here, finds at {main} what the checkout has not:{faults}",
+                "`co settings check` of {}, which runs here, finds on main what the checkout has not:{faults}",
                 Provenance::here()
             ));
         }

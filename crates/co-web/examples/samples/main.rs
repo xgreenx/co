@@ -8,12 +8,14 @@ mod decisions;
 mod deploys;
 mod disk;
 mod follow;
+mod gripes;
 mod history;
 mod look;
 mod merges;
 mod roles;
 mod runs;
 mod steps;
+mod stream;
 mod table;
 mod talk;
 mod traffic;
@@ -51,6 +53,7 @@ use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::follow::FollowRoute;
+use co_page::gripes::GripesRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::mail::MailRoute;
@@ -61,6 +64,7 @@ use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
+use co_page::stream::StreamRoute;
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
@@ -115,6 +119,7 @@ fn main() -> Outcome<ExitCode> {
         (MergesRoute::NAME, json(&merges::sample()?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (RunsRoute::NAME, json(&runs::sample()?)?),
+        (GripesRoute::NAME, json(&gripes::sample()?)?),
         (NotesRoute::NAME, json(&company.learned()?)?),
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
@@ -133,6 +138,7 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, json(&follow::sample()?)?),
         (StepsRoute::NAME, json(&steps::sample()?)?),
         (TableRoute::NAME, json(&table::sample()?)?),
+        (StreamRoute::NAME, json(&stream::sample()?)?),
     ];
     let carried: BTreeMap<&str, &str> = samples().collect();
     let asked: BTreeSet<&str> = carried.keys().copied().collect();

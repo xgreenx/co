@@ -1,8 +1,8 @@
 //! The indexes on disk, packed, one file for each commit: those of main of the last days, and one for each branch under review.
 
 use crate::index::FORM;
-use crate::{Answer, Asked, Index, Traces};
-use co_core::{Command, CommandRunner, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
+use crate::{Answer, Asked, Index, Source, Traces};
+use co_core::{Command, CommandRunner, Env, IfThere as _, PullRequestRef, Refuses, Replace as _, Repo, RunError, Sha};
 use co_sys::OwnFolder as _;
 use flate2::Compression;
 use flate2::read::GzDecoder;
@@ -76,7 +76,12 @@ impl Shelf {
         Shelf(self.0.join("branches"))
     }
 
-    /// Whether it has the index of `commit`, a branch's too.
+    /// The indexes that members made by hand, which stand apart from those of the runs that passed.
+    fn members(&self) -> Shelf {
+        Shelf(self.0.join("members"))
+    }
+
+    /// Whether it has the index of `commit` that a run made, a branch's too.
     pub fn holds(&self, commit: &Sha) -> Result<bool, ShelfError> {
         for path in [self.path(commit), self.branches().path(commit)] {
             if path.try_exists().map_err(failed(&path))? {
@@ -102,6 +107,11 @@ impl Shelf {
             }
         }
         Ok(())
+    }
+
+    /// Keeps `index`, which a member made: it serves where no run made one of its commit.
+    pub fn keep_own(&self, index: &Index) -> Result<(), ShelfError> {
+        self.members().keep(index)
     }
 
     /// Keeps `index`, one of a branch, until [`Shelf::keep_branches`] lets it go.
@@ -142,9 +152,9 @@ impl Shelf {
     }
 
     fn nearest(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
-        for index in [self.branches().read(&asked.head)?, self.read(&asked.base)?] {
-            if index.is_some() {
-                return Ok(index);
+        for commit in [&asked.head, &asked.base] {
+            if let Some(index) = self.read(commit)? {
+                return Ok(Some(index));
             }
         }
         self.before(asked, runner)
@@ -152,12 +162,19 @@ impl Shelf {
 
     /// The index of the nearest commit before the base that has one.
     fn before(&self, asked: &Asked<'_>, runner: &dyn CommandRunner) -> Result<Option<Index>, ShelfError> {
-        let kept = self.kept()?;
+        let mut kept = self.kept()?;
+        kept.extend(self.members().kept()?);
         if kept.is_empty() {
             return Ok(None);
         }
         let args = ["rev-list", BEHIND, asked.base.as_str(), "--"];
-        let before = runner.run(&Command::git(args, GIT).cwd(asked.clone))?.checked()?;
+        let before = runner
+            .run(
+                &Command::git(args, GIT)
+                    .cwd(asked.clone)
+                    .env(Env::current().real().for_repo()),
+            )?
+            .checked()?;
         let before = String::from_utf8_lossy(&before.stdout).into_owned();
         let mut commits = before.lines().filter_map(|line| line.parse::<Sha>().ok());
         match commits.find(|commit| kept.contains_key(commit)) {
@@ -166,10 +183,19 @@ impl Shelf {
         }
     }
 
-    /// The index of `commit`; none where it is not kept.
+    /// The index of `commit`, a run's before a member's; none where neither is kept.
     fn read(&self, commit: &Sha) -> Result<Option<Index>, ShelfError> {
-        let path = self.path(commit);
-        path.unpack(Index::read)
+        let shelves = [
+            (self.path(commit), Source::Run),
+            (self.branches().path(commit), Source::Run),
+            (self.members().path(commit), Source::Member),
+        ];
+        for (path, source) in shelves {
+            if let Some(index) = path.unpack(Index::read)? {
+                return Ok(Some(Index { source, ..index }));
+            }
+        }
+        Ok(None)
     }
 
     fn path(&self, commit: &Sha) -> PathBuf {

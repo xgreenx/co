@@ -13,6 +13,7 @@ use co_page::decisions::DecisionsRoute;
 use co_page::deploys::DeploysRoute;
 use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
+use co_page::gripes::GripesRoute;
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::mail::MailRoute;
@@ -23,6 +24,7 @@ use co_page::roles::RolesRoute;
 use co_page::rows::RowsRoute;
 use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
+use co_page::stream::{Held, Stream, StreamRoute};
 use co_page::switches::SwitchesRoute;
 use co_page::table::TableRoute;
 use co_page::talk::TalkRoute;
@@ -112,7 +114,7 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-pub(crate) const QUESTIONS: [Question; 24] = [
+pub(crate) const QUESTIONS: [Question; 26] = [
     Question::whole::<TasksRoute>(Holds::Nothing, include_str!("../answers/page.tasks.json")),
     Question::whole::<TableRoute>(Holds::Nothing, include_str!("../answers/page.table.json")),
     Question::of::<RowsRoute>(Holds::Nothing, include_str!("../answers/page.rows.json")),
@@ -134,6 +136,7 @@ pub(crate) const QUESTIONS: [Question; 24] = [
     Question::of::<TalkRoute>(Holds::Nothing, include_str!("../answers/page.talk.json")),
     Question::whole::<MailRoute>(Holds::Nothing, include_str!("../answers/page.mail.json")),
     Question::of::<HistoryRoute>(Holds::Nothing, include_str!("../answers/page.history.json")),
+    Question::whole::<GripesRoute>(Holds::Nothing, include_str!("../answers/page.gripes.json")),
     Question::whole::<NotesRoute>(Holds::Nothing, include_str!("../answers/page.notes.json")),
     Question::of::<DecisionsRoute>(Holds::Nothing, include_str!("../answers/page.decisions.json")),
     Question::whole::<RolesRoute>(Holds::Nothing, include_str!("../answers/page.roles.json")),
@@ -147,6 +150,18 @@ pub(crate) const QUESTIONS: [Question; 24] = [
         sample: include_str!("../answers/page.follow.json"),
         holds: Holds::Nothing,
         read: |fields, daemon, follower| json(&follower.follow(fields.marks()?, daemon)?),
+    },
+    Question {
+        name: StreamRoute::NAME,
+        sample: include_str!("../answers/page.stream.json"),
+        holds: Holds::Nothing,
+        read: |fields, daemon, _| {
+            let ask = Stream {
+                known: fields.held()?,
+                poll: StreamRoute::POLL,
+            };
+            answer_within::<StreamRoute>(&ask, daemon, StreamRoute::POLL.saturating_add(DEADLINE))
+        },
     },
 ];
 
@@ -198,7 +213,12 @@ impl Question {
     /// Whether the pages share one copy of its answer, by whose tag each asks for it again. A copy of the others would
     /// begin no new look, and hold an old free space.
     pub(crate) fn shares(self) -> bool {
-        !matches!(self.name, FollowRoute::NAME | DiskRoute::NAME)
+        !self.waits() && self.name != DiskRoute::NAME
+    }
+
+    /// Whether its answer comes once something changed, so that a page waits for it.
+    pub(crate) fn waits(self) -> bool {
+        matches!(self.name, FollowRoute::NAME | StreamRoute::NAME)
     }
 }
 
@@ -218,8 +238,13 @@ impl Shared {
 
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
+    answer_within::<R>(ask, daemon, DEADLINE)
+}
+
+/// The answer of a route that only reads, which has until the `deadline`.
+fn answer_within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -274,6 +299,18 @@ impl Fields {
             runs: self.take("runs")?,
         };
         self.none().map(|()| Some(marks))
+    }
+
+    /// The state a page holds, or none where it names none.
+    fn held(mut self) -> Result<Option<Held>, NoAnswer> {
+        if self.0.is_empty() {
+            return Ok(None);
+        }
+        let held = Held {
+            started: self.take("started")?,
+            change: self.take("change")?,
+        };
+        self.none().map(|()| Some(held))
     }
 
     /// What a page asks of the disk: the last look, unless it asks for another.

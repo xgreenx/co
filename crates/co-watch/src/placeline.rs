@@ -3,12 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
 
 use co_core::{At, PullRequestRef, Repo, Sha, Whole as _};
 use co_github::OpenPull;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,11 @@ pub struct Finished {
 }
 
 impl Finished {
+    /// Those of `line` whose author has not heard of a place.
+    fn waiting(line: &[Finished]) -> impl Iterator<Item = &Finished> {
+        line.iter().filter(|one| one.told.is_none())
+    }
+
     fn is(&self, repo: &Repo, branch: &str) -> bool {
         self.repo == *repo && self.tip.branch == branch
     }
@@ -135,9 +141,9 @@ impl Places<'_> {
 }
 
 /// The line of each repository, kept in one file.
-#[derive(Debug)]
 pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
+    room: Arc<Room>,
     bell: SyncSender<()>,
     rung: Mutex<Option<Receiver<()>>>,
 }
@@ -146,8 +152,8 @@ impl PlaceLine {
     /// The file's name in the daemon's state.
     pub const FILE: &'static str = "place-line.json";
 
-    /// The line kept at `path`; an empty one where that holds no line.
-    pub fn open(path: PathBuf) -> Result<PlaceLine, StateError> {
+    /// The line kept at `path`, which tells `room` when somebody else waits; an empty one where that holds no line.
+    pub fn open(path: PathBuf, room: Arc<Room>) -> Result<PlaceLine, StateError> {
         let line = match StateFile::open(path.clone()) {
             Err(error @ StateError::Shape { .. }) => {
                 tracing::warn!(%error, "placeline: whoever waited for a place has to ask again");
@@ -159,6 +165,7 @@ impl PlaceLine {
         let (bell, rung) = mpsc::sync_channel(1);
         Ok(PlaceLine {
             line: Mutex::new(line),
+            room,
             bell,
             rung: Mutex::new(Some(rung)),
         })
@@ -169,8 +176,13 @@ impl PlaceLine {
         let mut line = self.line.lock().whole();
         let mut now = line.state().clone();
         let done = change(&mut now);
+        let news = !Finished::waiting(line.state()).eq(Finished::waiting(&now));
         if let Err(error) = line.save(&now) {
             tracing::warn!(%error, "placeline: a change of the line is not kept");
+        }
+        drop(line);
+        if news {
+            self.room.moved(Part::Line);
         }
         done
     }
@@ -192,6 +204,16 @@ impl PlaceLine {
         })
     }
 
+    /// The change on `branch` of `repo` gets a draft at `now`. The place it goes in by stays its own for as long as one
+    /// that its author hears of: a draft has none until it is ready.
+    pub(crate) fn drafts_by(&self, repo: &Repo, branch: &str, now: Timestamp) {
+        self.change(|line| {
+            if let Some(one) = line.iter_mut().find(|one| one.is(repo, branch)) {
+                one.told.get_or_insert(now.into());
+            }
+        });
+    }
+
     /// Takes the change on `branch` of `repo` out of the line.
     pub fn leave(&self, repo: &Repo, branch: &str) {
         self.change(|line| line.retain(|one| !one.is(repo, branch)));
@@ -200,7 +222,7 @@ impl PlaceLine {
     /// Those that wait and whose author has not heard of a place.
     pub fn waiting(&self) -> Vec<Finished> {
         let line = self.line.lock().whole();
-        line.state().iter().filter(|one| one.told.is_none()).cloned().collect()
+        Finished::waiting(line.state()).cloned().collect()
     }
 
     /// The repositories that somebody waits in.
@@ -223,6 +245,15 @@ impl PlaceLine {
     /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
     pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
         self.change(|line| {
+            for one in line
+                .iter_mut()
+                .filter(|one| one.repo == *places.repo && one.own.is_none())
+            {
+                let draft = open
+                    .iter()
+                    .find(|pull| pull.draft && !pull.fork && pull.branch == one.tip.branch);
+                one.own = draft.map(|pull| pull.pr.clone());
+            }
             line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.missed(places.now));
             let mut tells = Vec::new();
             for at in 0..line.len() {
@@ -252,12 +283,21 @@ impl PlaceLine {
 }
 
 impl Hears for PlaceLine {
-    /// A push to a branch makes it work again, and a request that merged, closed or went back to a draft frees a place.
+    /// A push to a branch makes it work again, but one whose author heard of a place keeps that; and a request that
+    /// merged, closed or went back to a draft frees a place.
     fn hear(&self, event: &GitHubEvent) {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
-                self.leave(&event.repo, branch);
+                self.change(|line| {
+                    line.retain_mut(|one| {
+                        if moved(one) {
+                            one.tip.head = head.clone();
+                            return one.told.is_some();
+                        }
+                        true
+                    });
+                });
             }
         }
         let frees = matches!(event.change, Some(PrChange::State | PrChange::Aside));

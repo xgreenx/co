@@ -15,6 +15,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
 use co_store::task::TaskFile;
+use co_sys::Used;
 use co_watch::placeline::PlaceLine;
 use co_watch::stages::StageReads;
 use co_watch::standings::OpenRequests;
@@ -39,7 +40,7 @@ fn kept(folder: &TaskFolder, mail: &Path) -> Arc<KeptPages<FakeGitHub>> {
         room: Arc::clone(&room),
         program: None,
         held: Mutex::default(),
-        line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE)).expect("a line")),
+        line: Arc::new(PlaceLine::open(mail.join(PlaceLine::FILE), Arc::clone(&room)).expect("a line")),
         clock: Arc::new(SystemClock),
     };
     Arc::new(KeptPages {
@@ -95,6 +96,8 @@ fn a_page_stands_while_its_log_is_written() {
     let mut log = OpenOptions::new().append(true).open(log).expect("the log");
     log.write_all(br#"{"at":"2026-12-"#).expect("the start of a line");
 
+    let before = Used::so_far().looks;
     let page = TellsPages(kept).serve(task.parse().expect("a task"));
     assert!(page.expect("a page").starts_with(&task));
+    assert_eq!(Used::so_far().looks - before, 1);
 }

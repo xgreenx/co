@@ -7,15 +7,27 @@ use std::sync::LazyLock;
 use co_core::pattern;
 use co_core::regex::Regex;
 
+use crate::added::defines;
+
 static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// The files of a change, by their path at its head.
 #[derive(Debug, Default)]
-pub(crate) struct Change<'d>(pub(crate) BTreeMap<&'d str, Hunks<'d>>);
+pub(crate) struct Change<'d> {
+    /// What it does to each.
+    pub(crate) files: BTreeMap<&'d str, Hunks<'d>>,
+    /// Those that it takes away, where they are not among `files`.
+    pub(crate) gone: BTreeSet<&'d str>,
+}
 
 /// What a change does to one file, from its first line down.
 #[derive(Debug, Default)]
-pub(crate) struct Hunks<'d>(pub(crate) Vec<Hunk<'d>>);
+pub(crate) struct Hunks<'d> {
+    /// Its parts.
+    pub(crate) parts: Vec<Hunk<'d>>,
+    /// Whether the change takes the file away.
+    pub(crate) gone: bool,
+}
 
 /// Lines that a change puts in the place of others.
 #[derive(Debug, Default)]
@@ -28,20 +40,27 @@ pub(crate) struct Hunk<'d> {
     pub(crate) removed: Vec<&'d str>,
     /// The text it puts in.
     pub(crate) added: Vec<&'d str>,
-    /// Which of the lines it puts in are another change's, between the index and the base.
-    pub(crate) others: BTreeSet<u32>,
 }
 
 impl<'d> Change<'d> {
-    /// The change that `diff` writes.
+    /// The change that `diff` writes, with the files that it takes away apart.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
+        let mut change = Change::whole(diff);
+        let gone = change.files.extract_if(.., |_, hunks| hunks.gone);
+        change.gone = gone.map(|(file, _)| file).collect();
+        change
+    }
+
+    /// The change that `diff` writes. A file that it takes away stands under the path that it had.
+    pub(crate) fn whole(diff: &'d str) -> Change<'d> {
         let mut files: BTreeMap<&str, Hunks<'_>> = BTreeMap::new();
         let mut file = None;
+        let mut before = None;
         let (mut removed, mut added) = (0, 0);
         for line in diff.lines() {
             let hunk = file
                 .and_then(|file| files.get_mut(file))
-                .and_then(|hunks| hunks.0.last_mut());
+                .and_then(|hunks| hunks.parts.last_mut());
             if removed > 0
                 && let Some(text) = line.strip_prefix('-')
             {
@@ -52,19 +71,25 @@ impl<'d> Change<'d> {
             {
                 added -= 1;
                 hunk.into_iter().for_each(|hunk| hunk.added.push(text));
+            } else if let Some(name) = line.strip_prefix("--- ") {
+                before = name.strip_prefix("a/");
             } else if let Some(name) = line.strip_prefix("+++ ") {
-                file = name.strip_prefix("b/");
+                let after = name.strip_prefix("b/");
+                file = after.or(before);
                 if let Some(file) = file {
-                    files.entry(file).or_default();
+                    files.entry(file).or_default().gone = after.is_none();
                 }
             } else if let Some(hunk) = Hunk::headed(line) {
                 (removed, added) = (hunk.old.end - hunk.old.start, hunk.new.end - hunk.new.start);
                 if let Some(hunks) = file.and_then(|file| files.get_mut(file)) {
-                    hunks.0.push(hunk);
+                    hunks.parts.push(hunk);
                 }
             }
         }
-        Change(files)
+        Change {
+            files,
+            gone: BTreeSet::new(),
+        }
     }
 }
 
@@ -96,6 +121,18 @@ impl Hunk<'_> {
         })
     }
 
+    /// Whether it only takes out attributes, over several lines each too, with the comments beside them.
+    pub(crate) fn bares(&self) -> bool {
+        let lines = self.removed.iter().map(|line| line.trim());
+        let lines: Vec<&str> = lines
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        self.new.is_empty()
+            && lines.first().is_some_and(|line| line.starts_with("#["))
+            && lines.last().is_some_and(|line| line.ends_with(']'))
+            && !lines.iter().any(|line| defines(line).is_some())
+    }
+
     /// Whether it changes a line of an item that stands on the lines `first` to `last` before it.
     pub(crate) fn meets(&self, first: u32, last: u32) -> bool {
         if self.old.is_empty() {
@@ -104,17 +141,12 @@ impl Hunk<'_> {
             self.old.start <= last && first < self.old.end
         }
     }
-
-    /// Whether it takes out all the lines `first` to `last`.
-    pub(crate) fn takes(&self, first: u32, last: u32) -> bool {
-        self.old.start <= first && last < self.old.end
-    }
 }
 
 impl Hunks<'_> {
     /// Where the line `line` stands after them; for a line that is taken out, the one in its place, or where that was.
     pub(crate) fn moved(&self, line: u32) -> u32 {
-        let before = self.0.iter().take_while(|hunk| hunk.old.start <= line).last();
+        let before = self.parts.iter().take_while(|hunk| hunk.old.start <= line).last();
         match before {
             None => line,
             Some(hunk) if hunk.old.contains(&line) => {

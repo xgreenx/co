@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{PullRequestRef, Refusal, Sha};
+use co_core::{PrState, PullRequestRef, Refusal, Sha};
 use co_github::{Ancestry as _, Holds};
 use co_messages::queue::QueueCheck;
 use co_review::change::Checkout;
@@ -24,6 +24,13 @@ pub struct StateArgs {
 }
 
 impl StateArgs {
+    /// The request at the head that `here` pushed after the one `told`; none where that one is its newest.
+    fn just_pushed(&self, here: &Checkout, told: Option<&Head>) -> Option<JustPushed> {
+        let head = Self::pushed_after(here, told?)?;
+        let pr = self.url.clone();
+        Some(JustPushed { pr, head })
+    }
+
     /// The commit that `here` pushed to `told`'s branch after `told`; none where it pushed none. It asks no remote.
     fn pushed_after(here: &Checkout, told: &Head) -> Option<Sha> {
         let pushed = here.named(&format!("refs/remotes/origin/{}", told.branch)).ok()??;
@@ -60,8 +67,8 @@ impl Command for StateArgs {
             .and_then(|daemon| Ok(ask::<StateRoute>(daemon, url, ANSWER)?));
         let here = Checkout::at(".");
         match kept {
-            Ok(Some(kept)) => match kept.head.as_ref().and_then(|told| Self::pushed_after(&here, told)) {
-                Some(head) => ctx.out.print(JustPushed { pr: url.clone(), head })?,
+            Ok(Some(kept)) => match self.just_pushed(&here, kept.head.as_ref()) {
+                Some(newer) => ctx.out.print(newer)?,
                 None => ctx.out.print(kept)?,
             },
             Ok(None) | Err(_) => {
@@ -73,7 +80,16 @@ impl Command for StateArgs {
                         };
                         ctx.out.print(JustPushed { pr, head })?;
                     }
-                    state => ctx.out.print(state?)?,
+                    state => {
+                        let state = state?;
+                        let open = state.standing.merge.state == PrState::Open;
+                        let told = open.then(|| Head::from(&state.standing.ci));
+                        // GitHub too tells of the head before for some seconds.
+                        match self.just_pushed(&here, told.as_ref()) {
+                            Some(newer) => ctx.out.print(newer)?,
+                            None => ctx.out.print(state)?,
+                        }
+                    }
                 }
             }
         }

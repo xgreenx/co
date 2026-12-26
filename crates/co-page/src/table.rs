@@ -55,15 +55,27 @@ pub struct Table {
     pub unread_in: Vec<TaskId>,
 }
 
-/// An open task. A text the page may not show is none.
+/// An open task, where it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Epic {
+    /// What it is.
+    #[serde(flatten)]
+    pub facts: EpicFacts,
+    /// Its place on the board, counted from 1.
+    pub place: Option<usize>,
+    /// How much work it is.
+    pub sum: Sum,
+    /// Its unfinished rows, in their order.
+    pub rows: Vec<TableRow>,
+}
+
+/// What an open task is, wherever it stands. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EpicFacts {
     /// Its id.
     pub id: TaskId,
     /// Its title.
     pub title: Option<Line>,
-    /// Its place on the board, counted from 1.
-    pub place: Option<usize>,
     /// Whether it came after the board's order was written.
     pub new: bool,
     /// Which order of its rows their places are of.
@@ -72,10 +84,6 @@ pub struct Epic {
     pub step: Step,
     /// Since when the owner has it paused; none while it goes on.
     pub paused: Option<At>,
-    /// How much work it is.
-    pub sum: Sum,
-    /// Its unfinished rows, in their order.
-    pub rows: Vec<TableRow>,
     /// The rows the owner cancelled and can take back, the last one first. They count in no sum.
     pub cancelled: Vec<CancelledRow>,
 }
@@ -112,22 +120,30 @@ pub struct Sum {
     pub stages: BTreeMap<Stage, usize>,
 }
 
-/// An unfinished row of a plan. A text the page may not show is none.
+/// An unfinished row of a plan, where it stands.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TableRow {
+    /// What it is.
+    #[serde(flatten)]
+    pub facts: RowFacts,
+    /// Its place in its task, counted from 1.
+    pub place: Option<usize>,
+    /// Its place among the rows of all tasks, counted from 1: work is offered in this order.
+    pub global: Option<usize>,
+}
+
+/// What an unfinished row is, wherever it stands. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RowFacts {
     /// How the orders name it, `T-0001/Menu`.
     pub key: Subtask,
     /// Its id.
     pub id: Line,
     /// Its name, as its label gives it.
     pub label: Option<Line>,
-    /// Its place in its task, counted from 1.
-    pub place: Option<usize>,
     /// Whether it came after the order of its task was written.
     pub new: bool,
-    /// Its place among the rows of all tasks, counted from 1: work is offered in this order.
-    pub global: Option<usize>,
-    /// Whether it was set to that place, whatever the place of its task.
+    /// Whether it was set to its place among the rows of all tasks, whatever the place of its task.
     pub set: bool,
     /// How much work it is; none where its plan says not.
     pub points: Option<Points>,
@@ -249,11 +265,11 @@ impl<'r> FromIterator<&'r TableRow> for Sum {
         let mut sum = Sum::default();
         for row in rows {
             sum.rows += 1;
-            match row.points {
+            match row.facts.points {
                 Some(points) => sum.points += u32::from(u8::from(points)),
                 None => sum.without_points += 1,
             }
-            if let Some(stage) = row.stage {
+            if let Some(stage) = row.facts.stage {
                 *sum.stages.entry(stage).or_default() += 1;
             }
         }
@@ -404,7 +420,7 @@ impl<'t> Open<'t> {
         let plan = self.told.lineup.now.rows(&self.task.id);
         for row in plan.iter().filter(|row| row.unfinished()) {
             // The orders name the first of two rows of one word alone.
-            if rows.iter().all(|other| other.key.row != row.id()) {
+            if rows.iter().all(|other| other.facts.key.row != row.id()) {
                 rows.extend(self.row(row, said));
             }
         }
@@ -414,16 +430,18 @@ impl<'t> Open<'t> {
         cancelled.sort_by_key(|row| Reverse(row.word));
         let spot = self.told.lineup.task(&self.id);
         Epic {
-            id: self.id.clone(),
-            title: self.line(&self.task.title),
+            facts: EpicFacts {
+                id: self.id.clone(),
+                title: self.line(&self.task.title),
+                new: spot.is_some_and(|spot| spot.new),
+                base: self.told.lineup.base(&self.id),
+                step: self.task.step(),
+                paused: self.task.paused.map(|pause| pause.since),
+                cancelled,
+            },
             place: spot.map(|spot| spot.place),
-            new: spot.is_some_and(|spot| spot.new),
-            base: self.told.lineup.base(&self.id),
-            step: self.task.step(),
-            paused: self.task.paused.map(|pause| pause.since),
             sum: rows.iter().collect(),
             rows,
-            cancelled,
         }
     }
 
@@ -472,12 +490,12 @@ impl<'t> Open<'t> {
         let spot = self.told.lineup.row(&key);
         let label = self.told.reader.label(row, &self.repos);
         let standing = self.told.stages.and_then(|stages| stages.rows.get(&key));
-        Some(TableRow {
+        let place = spot.map(|spot| spot.place);
+        let global = self.told.lineup.global(&key);
+        let facts = RowFacts {
             id: self.line(row.id())?,
             label: label.and_then(|label| self.line(&label.name)),
-            place: spot.map(|spot| spot.place),
             new: spot.is_some_and(|spot| spot.new),
-            global: self.told.lineup.global(&key),
             set: self.told.lineup.orders.set.holds(&key),
             points: row.points,
             owners: self.told.reader.owners(row),
@@ -499,7 +517,8 @@ impl<'t> Open<'t> {
                 .and_then(|name: RowName| said.get(&name).copied())
                 .unwrap_or_default(),
             key,
-        })
+        };
+        Some(TableRow { facts, place, global })
     }
 
     /// What `row` waits for, less what the page never shows.

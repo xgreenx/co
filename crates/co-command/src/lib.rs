@@ -11,6 +11,7 @@
 )]
 
 mod args;
+pub mod aws;
 pub mod ghapp;
 pub mod git;
 pub mod laid;

@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System};
-use co_github::{Git, GitReads, MainRow};
+use co_github::{FetchesMain as _, Git, GitReads, MainRow};
 use co_page::merges::MergesAlone;
 use co_store::origin::{Origin, REWRITES};
 use co_store::settings::Settings;
 
 /// How long a fetch of main's head, or a read of it, may take.
-const FETCH: Duration = Duration::from_secs(60);
+pub(crate) const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
 pub struct MainHead<'m> {
@@ -104,9 +104,8 @@ impl<'m> MainHead<'m> {
         ]
         .map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
-        System::default()
-            .run(&fetch)
-            .and_then(|done| done.checked())
+        self.main
+            .fetches_main(|| System::default().run(&fetch).and_then(|done| done.checked()).map(drop))
             .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
         let head = self.git.commit(self.main, ORIGIN_MAIN);
         let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));

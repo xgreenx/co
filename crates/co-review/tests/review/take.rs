@@ -11,6 +11,7 @@ use co_review::plan::{Freed, HandFile};
 use co_store::Plan;
 use co_store::roster::Roster;
 use co_store::task::{Step, Tasks};
+use co_sys::Used;
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, also, member};
 
@@ -53,7 +54,9 @@ fn desk() -> Outcome<Desk> {
 #[test]
 fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outcome {
     let desk = desk()?;
+    let before = Used::so_far().looks;
     let Took { task, row, .. } = desk.co("dev-9").take(desk.id(), "A")?;
+    assert_eq!(Used::so_far().looks - before, 1);
     assert_eq!(row.id(), "A");
     assert!(
         desk.file("plan.md")
@@ -73,7 +76,9 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
     });
     assert_eq!(task.events.last().map(|e| &e.body), Some(&taken));
     desk.hire("dev-8", "developer", "claude")?;
+    let before = Used::so_far().looks;
     let again = desk.co("dev-8").take(desk.id(), "A").refused();
+    assert_eq!(Used::so_far().looks - before, 1);
     assert!(
         again.starts_with(&format!(
             "row A of {} is not free for a developer: its owner cell reads 'dev-9",

@@ -1,13 +1,16 @@
 //! Makes an index out of a SCIP file and the text of the code it was made from.
 
 use crate::commands::Commands;
+use crate::compiled::Compiled;
 use crate::index::{Call, How, Index, Item};
+use crate::join::Joined;
+use crate::lists::List;
 use crate::rules::Rules;
 use crate::scip::{self, Document, NotScip};
 use crate::symbol::Symbol;
 use crate::testcode::TestCode;
-use crate::texts::Texts;
-use crate::{Kind, Place, texts};
+use crate::texts::{Files, Texts};
+use crate::{Kind, Place, Source};
 use co_core::{CommandRunner, Refuses, RunError, Sha};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
@@ -59,12 +62,59 @@ impl Index {
     pub fn of(clone: &Path, commit: Sha, scip: &[u8], runner: &dyn CommandRunner) -> Result<Index, BuildError> {
         let documents = scip::documents(scip)?;
         let files = documents.iter().map(|document| document.file).chain([RULES]);
-        let texts = texts::read(clone, &commit, files, runner)?;
+        let held = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let texts = held.texts(files)?;
         let rules = match texts.get(RULES) {
             Some(rules) => toml::from_str(rules)?,
             None => Rules::default(),
         };
-        Ok(Index::build(commit, documents, &texts, &rules))
+        let mut index = Index::build(commit, documents, &texts, &rules);
+        index.gaps = vec!["Many calls are missing: the code was read, not compiled.".to_owned()];
+        Ok(index)
+    }
+
+    /// The index of `commit` in `clone`, where `compiled` are the lists of its calls.
+    pub fn of_compiled(
+        clone: &Path,
+        commit: Sha,
+        compiled: &Compiled,
+        runner: &dyn CommandRunner,
+    ) -> Result<Index, BuildError> {
+        let files = Files {
+            clone,
+            commit: &commit,
+            runner,
+        };
+        let paths = files.paths()?;
+        let code = paths.lines().filter(|file| file.ends_with(".rs") || *file == RULES);
+        let texts = files.texts(code)?;
+        let rules = match texts.get(RULES) {
+            Some(rules) => toml::from_str(rules)?,
+            None => Rules::default(),
+        };
+        let crates = compiled.lists.iter().map(|(target, lists)| {
+            let lists = lists.iter().filter_map(|list| List::read(list));
+            (target.clone(), lists.collect())
+        });
+        let joined = Joined::of(&crates.collect::<Vec<_>>(), &compiled.packages, &texts);
+        let mut index = Index::build(commit, joined.documents(), &texts, &rules);
+        for item in &mut index.items {
+            item.off = joined.not_compiled.contains(&(item.at.file.clone(), item.at.line));
+        }
+        index.gaps = joined.gaps;
+        let outside = compiled.outside.iter();
+        index.gaps.extend(
+            outside.map(|package| format!("The code of `{package}` was not read: it is no member of the workspace.")),
+        );
+        let no_tests = compiled.no_tests.iter();
+        index
+            .gaps
+            .extend(no_tests.map(|why| format!("None of the tests was read: {why}.")));
+        Ok(index)
     }
 
     fn build(commit: Sha, documents: Vec<Document<'_>>, texts: &Texts, rules: &Rules) -> Index {
@@ -74,6 +124,8 @@ impl Index {
             items: Items::of(&code).with_entries(rules).items,
             traits: rules.traits().map(|(name, kind)| (name.to_owned(), kind)).collect(),
             test_modules: code.tests.modules,
+            gaps: Vec::new(),
+            source: Source::Run,
         }
     }
 }
@@ -144,6 +196,12 @@ impl<'s> Code<'s> {
     /// The types that derive clap's `wanted`.
     pub(crate) fn derives(&self, wanted: &str) -> impl Iterator<Item = &'s str> {
         self.derives.get(wanted).into_iter().flatten().copied()
+    }
+
+    /// Whether `symbol` is defined in what serves tests alone.
+    pub(crate) fn is_test(&self, symbol: &str) -> bool {
+        let defined = self.defined.get(symbol);
+        defined.is_some_and(|defined| self.tests.holds(defined.file, defined.line))
     }
 
     /// The variants of the enum `symbol`, each with its name.
@@ -247,6 +305,7 @@ impl<'c, 's> Items<'c, 's> {
                 is_type: code.symbols.get(symbol).is_some_and(Symbol::is_type),
                 test: code.tests.holds(defined.file, defined.line),
                 entry: None,
+                off: false,
                 tested: false,
                 callers: Vec::new(),
             });
@@ -260,11 +319,14 @@ impl<'c, 's> Items<'c, 's> {
         self.code.symbols.get(self.symbols.get(item as usize)?)
     }
 
-    /// Notes that `by` calls `item`, once for each caller.
+    /// Notes that `by` calls `item`, once for each line: of two calls one may go.
     fn call(&mut self, item: u32, by: u32, line: u32, how: How) {
         if item != by
             && let Some(item) = self.items.get_mut(item as usize)
-            && !item.callers.iter().any(|known| known.by == by && known.how == how)
+            && !item
+                .callers
+                .iter()
+                .any(|known| (known.by, known.line, known.how) == (by, line, how))
         {
             item.callers.push(Call { by, line, how });
         }
@@ -293,7 +355,11 @@ impl<'c, 's> Items<'c, 's> {
                     continue;
                 };
                 if let Some(item) = self.by_symbol.get(name.symbol).copied() {
-                    let how = if symbol.is_type() { How::Type } else { How::Named };
+                    let how = match (symbol.is_type(), name.sure) {
+                        (true, _) => How::Type,
+                        (false, true) => How::Named,
+                        (false, false) => How::Word,
+                    };
                     self.call(item, by, name.line, how);
                 }
                 if symbol.is_type() {

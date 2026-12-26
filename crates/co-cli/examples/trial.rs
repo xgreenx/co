@@ -28,9 +28,10 @@ fn main() -> io::Result<ExitCode> {
         let trial = Trial {
             home: Home::at(home.path()),
             github: fs::read_to_string(&version)?,
+            before: company.at("bin/co-current"),
         };
         let ended = match trial.run(&company.at("bin/co")) {
-            Ok(()) => "passed".to_owned(),
+            Ok(passed) => format!("passed and {passed}"),
             Err(why) => {
                 code = ExitCode::FAILURE;
                 why.to_string()

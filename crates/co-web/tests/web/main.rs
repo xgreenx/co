@@ -30,6 +30,7 @@ use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::disk::{AskDisk, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::gripes::{Griped, GripesRoute};
 use co_page::history::{self, HistoryRoute, Past};
 use co_page::look;
 use co_page::members::{Crew, MembersRoute};
@@ -37,6 +38,7 @@ use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{self, Rows, RowsRoute};
 use co_page::steps::{self, StepsRoute, Walked};
+use co_page::stream::{Changes, Held, Key, Stream, StreamRoute};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -1201,11 +1203,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         wishes: Vec::new(),
         unread: 5,
     };
+    let griped = Griped { gripes: Vec::new() };
     let walked = Walked {
         steps: Vec::new(),
         ahead: Vec::new(),
     };
     let company = Company::default()
+        .replies::<GripesRoute>(&Reply::Answer(griped.clone()))
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
         .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
@@ -1222,6 +1226,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     );
     let task = "T-0001".parse().expect("a task");
     assert_eq!(company.asked::<StepsRoute>(), [steps::Ask { task }]);
+
+    let answer = page.get("/answers/page.gripes");
+    assert_eq!(
+        serde_json::from_str::<Griped>(&answer.body).expect("the answer"),
+        griped
+    );
+    assert_eq!(company.asked::<GripesRoute>(), [()]);
 
     let answer = page.get("/answers/page.notes");
     assert_eq!(
@@ -1288,6 +1299,9 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
+        "page.stream?change=1",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=-1",
+        "page.stream?started=2026-05-04T09:00:00%2B00:00&change=1&poll=9",
         "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
         "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0&poll=9",
     ] {
@@ -1379,6 +1393,37 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
         reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
         assert_eq!(after.join().expect("a page").status, "HTTP/1.1 200 OK");
     });
+}
+
+/// Break: leave out what the page holds, and it gets the whole state at every change; or keep a copy of the answer, and
+/// a page that waits gets an old one at once.
+#[test]
+fn a_page_that_waits_for_changes_names_the_state_it_holds() {
+    let held = Held {
+        started: "2026-05-04T09:00:00+00:00".parse().expect("a moment"),
+        change: 7,
+    };
+    let changes = Changes {
+        held: Held { change: 8, ..held },
+        whole: false,
+        set: Vec::new(),
+        gone: vec![Key::Epic("T-0001".parse().expect("a task"))],
+    };
+    let company = Company::default().replies::<StreamRoute>(&Reply::Answer(changes.clone()));
+    let page = Page::of(company.clone());
+
+    for known in [None, Some(held), Some(held)] {
+        let query = known.map_or_else(String::new, |held| {
+            format!("?started=2026-05-04T09:00:00%2B00:00&change={}", held.change)
+        });
+        let answer = page.get(&format!("/answers/page.stream{query}"));
+        assert_eq!(
+            serde_json::from_str::<Changes>(&answer.body).expect("the answer"),
+            changes
+        );
+        let poll = StreamRoute::POLL;
+        assert_eq!(company.asked::<StreamRoute>(), [Stream { known, poll }]);
+    }
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;

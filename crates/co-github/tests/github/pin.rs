@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use co_fixtures::github::Repo;
-use co_fixtures::{Prepared, Suite};
+use co_fixtures::{Prepared, Program as _, Suite};
 use co_github::{Git, GitHubError, GitReads, PinState};
 
 use crate::sha;
@@ -85,6 +85,27 @@ fn a_tag_named_main_on_origin_keeps_no_merged_commit_from_being_one() {
     merge();
     let later = merge();
     assert_eq!(pin.state(&later), PinState::Merged);
+}
+
+/// Another program's fetch moves origin/main while this one runs, and git gives the ref up. Break: end at that failure.
+#[test]
+fn a_pin_is_read_where_another_fetch_moved_main_under_its_own() {
+    let pin = MergedPin::new();
+    let other = pin.dir.join("other");
+    let later = pin.commit(&other, "later");
+    other.run(&["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    let git = pin.dir.join("git");
+    // The first fetch ends as the other one's does, and then fails.
+    git.script(
+        "#!/bin/sh\nmet=\"${0%/*}/met\"\ncase \" $* \" in\n*' fetch '*)\n  if [ ! -e \"$met\" ]; then\n    : > \"$met\"\n    \
+         /usr/bin/git \"$@\"\n    echo 'cannot lock ref' >&2\n    exit 1\n  fi ;;\nesac\nexec /usr/bin/git \"$@\"\n",
+    )
+    .expect("a git");
+
+    let state = Git::new(&git).pin_state(&pin.clone, &sha(&later)).expect("a pin state");
+
+    assert_eq!(state, PinState::Merged);
+    assert!(pin.dir.join("met").exists());
 }
 
 /// Break: read a git that failed as a commit it does not know.
