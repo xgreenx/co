@@ -9,6 +9,8 @@
 //!              {"set": "calls", "place": 1, "question": "refusing", "finding": 2}]}
 //! ```
 //!
+//! An entry of the set `bonds` holds `compared` instead: what of the other side its author compared.
+//!
 //! An entry with several places speaks of each. `mended` names the commit an answer led to.
 //!
 //! A reviewer's own answers to the questions of its role stand beside them, with the number of the finding one led to:
@@ -22,6 +24,12 @@
 //!
 //! ```json
 //! {"traces": [{"trace": 1, "shown": "crates/x/src/cmd.rs:40", "finding": 1}, {"trace": [2, 3], "cannot": "it hands down its table"}]}
+//! ```
+//!
+//! And what it compared of the other sides of the change's bonds:
+//!
+//! ```json
+//! {"bonds": [{"bond": 1, "compared": "the fields of both", "finding": 1}]}
 //! ```
 //!
 //! An author names in `stricter` the functions that refuse more than before or answer otherwise, beside its answers.
@@ -245,6 +253,37 @@ impl TryFrom<TraceFields> for GivenTrace {
     }
 }
 
+/// What a reviewer compared of other sides of the change's bonds, by their numbers.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "BondFields")]
+pub struct GivenBond {
+    pub(crate) bonds: Vec<usize>,
+    pub(crate) compared: Line,
+    /// The number of the review's finding it led to.
+    pub(crate) finding: Option<usize>,
+}
+
+/// Its fields as JSON holds them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BondFields {
+    bond: Places,
+    compared: Line,
+    finding: Option<usize>,
+}
+
+impl TryFrom<BondFields> for GivenBond {
+    type Error = String;
+
+    fn try_from(fields: BondFields) -> Result<GivenBond, String> {
+        Ok(GivenBond {
+            bonds: fields.bond.all()?,
+            compared: fields.compared,
+            finding: fields.finding,
+        })
+    }
+}
+
 impl GivenGrounds {
     /// Those of an entry with one of the two fields; none for both or neither.
     fn either(
@@ -268,6 +307,7 @@ struct Fields {
     question: QuestionName,
     shown: Option<Line>,
     cannot: Option<Line>,
+    compared: Option<Line>,
     held: Option<bool>,
     finding: Option<usize>,
     mended: Option<Named>,
@@ -298,7 +338,14 @@ impl TryFrom<Fields> for Entry {
     type Error = String;
 
     fn try_from(fields: Fields) -> Result<Entry, String> {
-        let says = match (fields.shown, fields.cannot, fields.held, fields.finding) {
+        if (fields.set == SetName::bonds()) != fields.compared.is_some() {
+            return Err(
+                "an entry of `bonds` holds `compared`, what you compared in words, and no other does"
+                    .to_owned(),
+            );
+        }
+        let words = fields.cannot.or(fields.compared);
+        let says = match (fields.shown, words, fields.held, fields.finding) {
             (Some(shown), None, None, None) => Says::Answer(shown.to_string().parse()?),
             (None, Some(why), None, None) => Says::Answer(GivenGrounds::Cannot(why)),
             (None, None, Some(true), None) => Says::Judgement(Judgement::Held),

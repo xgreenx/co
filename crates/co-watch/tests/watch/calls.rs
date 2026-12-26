@@ -21,12 +21,14 @@ use co_core::{
     Fix,
     Group,
     Left,
+    PrLinked,
     PrMends,
     PrOutside,
     PrRow,
     PrSettled,
     PrState,
     Presence,
+    PullRequestRef,
     Refusal,
     StaffLimits,
     StaffRow,
@@ -59,6 +61,7 @@ use co_fixtures::{
 };
 use co_github::{
     Head,
+    Login,
     OpenPull,
     RollupState,
 };
@@ -95,6 +98,7 @@ use co_watch::{
         CalledSends,
         Calls,
         HearRoute,
+        KnowsSides,
         Looked,
         ReadingRoute,
         SeatTakes,
@@ -164,6 +168,8 @@ impl Attendance for Rows {
 #[derive(Clone)]
 struct Told {
     sha: &'static str,
+    /// The login of the person who opened it; none for our App.
+    by: Option<&'static str>,
     state: PrState,
     draft: bool,
     /// None where the head runs none.
@@ -174,6 +180,7 @@ struct Told {
 /// PR 9 at its first commit, ready, with its checks still running.
 const READY: Told = Told {
     sha: HEAD,
+    by: None,
     state: PrState::Open,
     draft: false,
     checks: Some(RollupState::Pending),
@@ -201,7 +208,7 @@ impl Told {
             state: told.state,
             draft: told.draft,
             fork: false,
-            author: app(),
+            author: told.by.map_or_else(app, Login::from),
             member: false,
             base: "main".into(),
             deleted_base: None,
@@ -255,6 +262,7 @@ impl Seats {
             news: CallNews::of(Arc::clone(&desk.room)),
             board: CallBoard::default(),
             pushes: Pushes(desk.tasks.suite().root().join("told").join(Pushes::FILE)),
+            sides: Arc::new(Other(Vec::new())),
             looked: Looked::default(),
         };
         let seats = Seats { desk, rows, duty };
@@ -593,7 +601,11 @@ fn a_new_commit_from_outside_calls_the_reviewers_whenever_it_was_linked() {
 #[test]
 fn the_member_that_linked_a_request_from_outside_reviews_it_like_any_other() {
     for (state, told) in [(Presence::Working, FIRST), (Presence::Idle, AUTHOR)] {
-        let mut seats = Seats::of(READY);
+        let theirs = Told {
+            by: Some("grace"),
+            ..READY
+        };
+        let mut seats = Seats::of(theirs.clone());
         let outside = PrOutside {
             url: pull(URL),
             author: "grace".to_owned(),
@@ -604,7 +616,10 @@ fn the_member_that_linked_a_request_from_outside_reviews_it_like_any_other() {
         assert_eq!(seats.called(), Vec::<String>::new(), "every review is in");
 
         seats.is(AUTHOR, "developer", state);
-        seats.github(Told { sha: NEXT, ..READY });
+        seats.github(Told {
+            sha: NEXT,
+            ..theirs
+        });
         let calls = seats.turn();
         let (to, text) = &calls[0];
         assert_eq!(to, told, "{state:?}: {calls:?}");
@@ -616,6 +631,34 @@ fn the_member_that_linked_a_request_from_outside_reviews_it_like_any_other() {
         let again = "waits for your review again, at a commit newer than your verdict";
         let says = if told == AUTHOR { again } else { older };
         assert!(text.contains(says), "{text}");
+    }
+}
+
+/// Breaks: take the program, which links its own requests by its name, for a person outside; or take a person who has that
+/// name on GitHub for the program.
+#[test]
+fn who_opened_a_request_says_whether_it_is_from_outside_and_not_the_name_alone() {
+    for (by, whose) in [
+        (None, "It is co-watch's, for T-0001,"),
+        (
+            Some(WATCHER),
+            "It is co-watch's, from outside the company, for T-0001,",
+        ),
+    ] {
+        let mut seats = Seats::of(READY);
+        let url = URL.replace("/pull/9", "/pull/10");
+        let linked = PrLinked {
+            url: pull(&url),
+            author: WATCHER.to_owned(),
+        };
+        seats.write(WATCHER, linked);
+        let mut github = FakeGitHub::from(READY);
+        Told { by, ..READY }.add(&url, &mut github);
+        seats.reads(Arc::new(github));
+        let calls = seats.turn();
+        let call = calls.iter().find(|(_, text)| text.contains(&url));
+        let (_, text) = call.expect("a call for it");
+        assert!(text.contains(whose), "{text}");
     }
 }
 
@@ -1136,6 +1179,34 @@ fn a_question_about_a_request_is_no_call_for_it() {
     seats.github(READY);
     assert_eq!(seats.called(), [FIRST, LEAD]);
     assert_eq!([FIRST, LEAD].map(|member| seats.open(member)), [1; 2]);
+}
+
+/// What every request does one thing with.
+pub(crate) struct Other(pub(crate) Vec<String>);
+
+impl KnowsSides for Other {
+    fn sides(&self, _: &str, _: &PullRequestRef) -> Vec<String> {
+        self.0.clone()
+    }
+}
+
+/// Breaks: call a reviewer without the other request; or name it in the offer, which goes to everybody.
+#[test]
+fn whoever_reads_a_request_is_told_what_it_does_one_thing_with() {
+    const SIDE: &str =
+        "T-0002/Marks shares the marks: https://github.com/acme/infra/pull/5 at ccccccc";
+    let mut seats = Seats::of(READY);
+    seats.duty.sides = Arc::new(Other(vec![SIDE.to_owned()]));
+    let line =
+        format!("\n- **Read beside it, since they do one thing together:** {SIDE}\n");
+    let offers = seats.turn();
+    assert!(!offers.is_empty());
+    assert!(
+        offers.iter().all(|(_, text)| !text.contains(SIDE)),
+        "{offers:?}"
+    );
+    let ask = seats.take(FIRST, None).expect("the seat");
+    assert!(ask.contains(&line), "{ask}");
 }
 
 /// Breaks: keep a call whose request merged, closed, turned draft or is held; or call nobody once the hold is lifted.

@@ -9,8 +9,10 @@ use co_core::{
     Build,
     ConfigError,
     Globs,
+    InScope,
     Refuses,
     RoleKey,
+    ScopeName,
     checked_text,
 };
 use co_lints::{
@@ -37,8 +39,6 @@ use crate::{
         QuestionName,
     },
     scope::{
-        InScope,
-        ScopeName,
         Scopes,
         Touched,
     },
@@ -67,6 +67,9 @@ pub struct QuestionSets {
     /// What a reviewer is asked about each trace from a changed function to an entry point; none for nothing.
     #[serde(default)]
     traces: Option<WaysAsked>,
+    /// What an author and each reviewer is asked about the other side of each bond of its rows; none for nothing.
+    #[serde(default)]
+    bonds: Option<BondsAsked>,
     /// What is told of the names that the change takes away or alters and that are used outside the code; none for nothing.
     #[serde(default)]
     uses: Option<UsesTold>,
@@ -83,6 +86,14 @@ pub(crate) struct WaysAsked {
     pub(crate) most: usize,
     /// The question. One for a reviewer may name the ends of its trace: `{entry}` and `{changed}`.
     pub(crate) question: SetQuestion,
+}
+
+/// What is asked about the rows of other repositories with which the rows of a change do one thing.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BondsAsked {
+    /// The question, put once for each of them.
+    question: SetQuestion,
 }
 
 /// What is told of the names of a change that are used outside the code.
@@ -236,7 +247,7 @@ pub enum QuestionsError {
         /// The second.
         question: QuestionName,
     },
-    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces or of the closing question.
+    /// Two sets have one name, or a set has that of the calls, of the lints, of the ways, of the traces, of the bonds or of the closing question.
     #[error("{QUESTIONS}: two sets are called {0}")]
     SameSet(SetName),
     /// It isn't said, or said twice, which changes a set is asked of.
@@ -298,7 +309,10 @@ impl Questions {
     ) -> Option<Questions> {
         let calls = calls.filter(|calls| calls.mode != Mode::Off);
         let of_reach = |sets: &QuestionSets| {
-            sets.ways.is_some() || sets.traces.is_some() || sets.uses.is_some()
+            sets.ways.is_some()
+                || sets.traces.is_some()
+                || sets.bonds.is_some()
+                || sets.uses.is_some()
         };
         let sets = sets.filter(|sets| !sets.set.is_empty() || of_reach(sets));
         (calls.is_some() || sets.is_some() || lints.ask()).then_some(Questions {
@@ -355,6 +369,11 @@ impl Questions {
         self.sets.as_ref()?.traces.as_ref()
     }
 
+    /// What is asked about the other side of each bond.
+    pub(crate) fn bonds(&self) -> Option<&SetQuestion> {
+        Some(&self.sets.as_ref()?.bonds.as_ref()?.question)
+    }
+
     /// What is told of the names of a change that are used outside the code.
     pub(crate) fn uses(&self) -> Option<&UsesTold> {
         self.sets.as_ref()?.uses.as_ref()
@@ -379,7 +398,8 @@ impl Questions {
             .flat_map(|sets| &sets.set)
             .flat_map(|set| &set.question)
             .chain(self.sets.iter().filter_map(|sets| sets.closing.as_ref()))
-            .chain(self.ways().map(|ways| &ways.question));
+            .chain(self.ways().map(|ways| &ways.question))
+            .chain(self.bonds());
         of_calls
             .or_else(|| {
                 of_sets
@@ -411,6 +431,7 @@ impl Questions {
         self.sets.as_ref().is_some_and(|sets| {
             sets.closing.is_some()
                 || sets.traces.is_some()
+                || sets.bonds.is_some()
                 || sets.set.iter().any(QuestionSet::asks_reviewers)
         })
     }
@@ -546,10 +567,14 @@ impl QuestionSets {
             });
         }
         for (set, asked) in [
-            (SetName::ways(), &self.ways),
-            (SetName::traces(), &self.traces),
+            (SetName::ways(), self.ways.as_ref().map(|of| &of.question)),
+            (
+                SetName::traces(),
+                self.traces.as_ref().map(|of| &of.question),
+            ),
+            (SetName::bonds(), self.bonds.as_ref().map(|of| &of.question)),
         ] {
-            if let Some(WaysAsked { question, .. }) = asked
+            if let Some(question) = asked
                 && (!names.insert(&question.name) || !texts.insert(question.text.trim()))
             {
                 return Err(QuestionsError::Twice {
@@ -564,6 +589,7 @@ impl QuestionSets {
             SetName::closing(),
             SetName::ways(),
             SetName::traces(),
+            SetName::bonds(),
         ]);
         for set in &self.set {
             if !sets.insert(set.name.clone()) {

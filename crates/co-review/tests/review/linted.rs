@@ -20,7 +20,10 @@ use co_review::{
         CountsLints as _,
         LintCount,
     },
-    merge::MergeRequest,
+    merge::{
+        MergeRequest,
+        Stop,
+    },
 };
 use jiff::Timestamp;
 
@@ -211,7 +214,7 @@ fn an_approve_waits_until_a_lint_that_asks_has_looked() -> Outcome {
     case.desk = case.desk.approved(URL)?.later();
     let stops = case.stops()?;
     assert!(
-        matches!(&stops[..], [why] if why.contains("did not look at its newest version")),
+        matches!(&stops[..], [stop] if stop.why.contains("did not look at its newest version")),
         "{stops:?}"
     );
 
@@ -301,8 +304,8 @@ fn a_lint_that_did_not_look_changes_nothing() -> Outcome {
 }
 
 impl Case {
-    /// Why it does not merge.
-    fn stops(&self) -> Outcome<Vec<String>> {
+    /// What keeps it from merging, once its reviews are read.
+    pub(crate) fn stops(&self) -> Outcome<Vec<Stop>> {
         let request = MergeRequest {
             pr: pull(URL),
             sha: self.head.clone(),
@@ -314,8 +317,7 @@ impl Case {
         };
         let mut co = self.desk.co("manager");
         let state = co.state(&self.github, &request.pr)?;
-        let stops = co.stops(&self.github, &request, &state)?;
-        Ok(stops.into_iter().map(|stop| stop.why).collect())
+        Ok(co.stops(&self.github, &request, &state)?)
     }
 
     /// Why the request stays a draft; none where nothing keeps it.

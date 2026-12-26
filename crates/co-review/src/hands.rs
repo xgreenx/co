@@ -9,10 +9,12 @@ use std::{
 };
 
 use co_core::{
+    ARCHITECT,
     Body,
     CompanyRoles,
     Event,
     MANAGER,
+    PrUntagged,
     RoleNames,
     SECURITY_AUDITOR,
     TEAM_LEAD,
@@ -137,7 +139,7 @@ pub enum NotHanded {
     /// A line that ends or lets go what is another member's.
     #[error("{member} may not end {what} of {task}, which is not its own")]
     Theirs {
-        /// The row or the blocker.
+        /// The row, the blocker or the tag.
         what: String,
         /// Its task.
         task: String,
@@ -196,6 +198,10 @@ impl Hands {
             // nothing.
             Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
+            // The daemon alone reads what a change holds.
+            Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
+            // A member of a role that such a tag called takes it back too, which is asked beside this table.
+            Body::PrUntagged(untagged) if untagged.reason.is_some() => Hands::Any,
             // A task's creation makes its writer the manager.
             Body::Created(_)
             | Body::Chatted(_)
@@ -239,7 +245,8 @@ impl Hands {
             | Body::Unplaced(_)
             | Body::RowMoved(_)
             | Body::RowCancelled(_)
-            | Body::LookOpened(_) => Hands::Daemon,
+            | Body::LookOpened(_)
+            | Body::LookGiven(_) => Hands::Daemon,
             // co writes the second with a step that it takes by itself.
             Body::Learned(_)
             | Body::LearnedOwed(_)
@@ -262,6 +269,8 @@ impl Hands {
             | Body::LookWaits(_)
             | Body::LookEnded(_)
             | Body::PrHelped(_)
+            | Body::ShapeAsked(_)
+            | Body::ShapeSettled(_)
             | Body::Left(_)
             | Body::LastRows(_)
             | Body::PieceNamed(_)
@@ -383,6 +392,15 @@ impl Giver<'_> {
             Body::Resolved(resolved) => {
                 self.may_resolve(task, path, &resolved.blocker)?;
             }
+            Body::ShapeAsked(asked) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &asked.row)?;
+            }
+            Body::ShapeSettled(settled) if !self.has(ARCHITECT) => {
+                self.may_end(task, path, &settled.row)?;
+            }
+            Body::PrUntagged(untagged) if untagged.reason.is_some() => {
+                self.may_untag(task, path, untagged)?;
+            }
             Body::PieceNamed(named) => self.is(path, &named.member)?,
             Body::NewsNamed(named) => self.is(path, &named.member)?,
             Body::LookTaken(look) => self.is(path, &look.name)?,
@@ -414,6 +432,34 @@ impl Giver<'_> {
         match plan.rows().iter().any(|one| one.id() == row && owns(one)) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("row {row}"))),
+        }
+    }
+
+    /// Refused where this member leads nobody and is none of those whom the tag called for what the change holds, or the
+    /// request is its own.
+    fn may_untag(
+        &self,
+        task: &str,
+        path: &str,
+        untagged: &PrUntagged,
+    ) -> Result<(), NotHanded> {
+        if self.has(TEAM_LEAD) || self.has(MANAGER) {
+            return Ok(());
+        }
+        let task = self.store.shared(task);
+        let task = task.map_err(|error| NotHanded::unread(path, error))?;
+        let PrUntagged {
+            url, importance, ..
+        } = untagged;
+        let own = task.member_id(self.asking.member.as_str());
+        let called = task
+            .called_by_content(url, importance)
+            .into_iter()
+            .flatten();
+        let holds = called.flatten().any(|role| self.stands_as(role));
+        match holds && task.self_reviewer(url) != Some(own) {
+            true => Ok(()),
+            false => Err(self.theirs(&task, format!("the tag {importance} of {url}"))),
         }
     }
 

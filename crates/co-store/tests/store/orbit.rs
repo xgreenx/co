@@ -37,6 +37,7 @@ fn task_in(
     let created = Created {
         title: id.into(),
         repos: repos.iter().map(|repo| (*repo).to_owned()).collect(),
+        differs: None,
     };
     let mut events = Vec::new();
     for (time, body) in [("10:00:00", created.into())].iter().chain(bodies) {

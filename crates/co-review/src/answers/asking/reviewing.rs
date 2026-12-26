@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{
     GateName,
+    InScope,
     PrState,
     Refusal,
     RoleKey,
@@ -42,13 +43,17 @@ use crate::{
         Own,
         OwnAnswered,
         RowBody,
+        bonded::Sides,
     },
     company::{
         Company,
         CompanyError,
     },
-    outside::QuestionName,
-    scope::InScope,
+    outside::{
+        ChangedFile,
+        QuestionName,
+    },
+    scope::Touched,
     sets::Questions,
     verdict::Judgment,
 };
@@ -77,6 +82,61 @@ pub(crate) struct Part {
     pub(crate) rows: Vec<AnswerRow>,
     /// What stays open; none for nothing.
     pub(crate) open: Option<Open>,
+}
+
+impl Part {
+    /// Keeps `answer`, about what was put as `number`, in `answers`; one that does not stand is told.
+    pub(crate) fn takes<A>(
+        &mut self,
+        answers: &mut IndexMap<usize, A>,
+        number: usize,
+        answer: Result<A, CompanyError>,
+    ) {
+        match answer {
+            Ok(answer) => drop(answers.insert(number, answer)),
+            Err(why) => self
+                .said
+                .push_str(&format!("your answer is not recorded: {why}\n")),
+        }
+    }
+}
+
+/// What an answer of a verdict names: one of those put to its reviewer by number, and the finding it led to.
+#[derive(Debug)]
+pub(crate) struct Numbered {
+    /// What was put.
+    pub(crate) what: &'static str,
+    /// Its number, from 1.
+    pub(crate) number: usize,
+    pub(crate) finding: Option<usize>,
+}
+
+impl Numbered {
+    /// The one of `put` it names; refused where there is none, or where the verdict `asked` has no such finding.
+    pub(crate) fn among<'p, P>(
+        &self,
+        put: &'p [P],
+        asked: &Judgment<'_>,
+    ) -> Result<&'p P, CompanyError> {
+        let one = self.number.checked_sub(1).and_then(|at| put.get(at));
+        let one = one.ok_or_else(|| {
+            Refusal::new(format!("{self}: none of that number was put to you"))
+        })?;
+        let findings = asked.typed.map_or(0, |typed| typed.tags().len());
+        match self.finding {
+            Some(finding) if !(1..=findings).contains(&finding) => Err(Refusal::new(
+                format!("{self}: this review has no finding {finding}"),
+            )
+            .into()),
+            _ => Ok(one),
+        }
+    }
+}
+
+impl fmt::Display for Numbered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} {}", self.what, self.number)
+    }
 }
 
 /// What a verdict left without an answer.
@@ -132,9 +192,16 @@ impl Company<'_, Store> {
         self.keep_open(at, &mut asked)?;
         let put = self.traces_open(&mut texts, &questions, &asker);
         let untold = put.as_ref().map(Put::untold).unwrap_or_default();
+        let sides = self.sides_open(&texts, &questions, &asker);
         if let Some(traces) = put.filter(|put| !put.is_empty()) {
             return Ok(Some(format!(
-                "{calls}{}{traces}\nNo verdict is recorded yet.\n",
+                "{calls}{}{sides}{traces}\nNo verdict is recorded yet.\n",
+                questions.listed(&asked)
+            )));
+        }
+        if !sides.is_empty() {
+            return Ok(Some(format!(
+                "{calls}{}{sides}{untold}No verdict is recorded yet.\n",
                 questions.listed(&asked)
             )));
         }
@@ -209,11 +276,15 @@ impl Company<'_, Store> {
                     false => put.to_string(),
                 }
             });
+        let sides = self.sides_open(&texts, &questions, &asker);
         let uses = texts.uses(&questions).map(|uses| uses.to_string());
         let calls = self.calls_to_read(&mut texts, &questions, &asker)?;
-        let put = uses.unwrap_or_default()
+        let design = self.asks_code((&asker.task, at.pr), asker.role.as_str())?;
+        let put = design
+            + &uses.unwrap_or_default()
             + &calls
             + &questions.listed(&asked)
+            + &sides
             + &traces.unwrap_or_default();
         Ok((!put.is_empty()).then_some(put))
     }
@@ -232,7 +303,7 @@ impl Company<'_, Store> {
             return Ok(String::new());
         }
         // Which reviews a change needs is not known from a list that GitHub cuts: each reviewer hears of that.
-        if let Some(files) = texts.files(questions)? {
+        if let Some(files) = texts.files(|path| questions.reads(path))? {
             let files: Vec<String> = files
                 .iter()
                 .flat_map(FileDiff::paths)
@@ -280,18 +351,20 @@ impl Company<'_, Store> {
         Ok(())
     }
 
-    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the traces put to it: what the
-    /// reviewer reads of them, the lines that go into the record with the verdict, and why it is refused while one stays
-    /// open. Where they can't be put, the verdict goes through with that said and logged.
+    /// The answers of the verdict `asked` to the questions of its reviewer's role and about the other sides and the traces
+    /// put to it: what the reviewer reads of them, the lines that go into the record with the verdict, and why it is
+    /// refused while one stays open. Where they can't be put, the verdict goes through with that said and logged.
     pub(crate) fn weigh_reviewer(
         &self,
         github: &impl GitHub,
         asked: &Judgment<'_>,
         questions: &Questions,
     ) -> Owned {
-        let given = asked
-            .typed
-            .is_some_and(|typed| !typed.own().is_empty() || !typed.traces().is_empty());
+        let given = asked.typed.is_some_and(|typed| {
+            !typed.own().is_empty()
+                || !typed.traces().is_empty()
+                || !typed.bonds().is_empty()
+        });
         if !given && !questions.asks_reviewers() {
             return Owned::default();
         }
@@ -329,6 +402,7 @@ impl Company<'_, Store> {
         };
         let parts = [
             self.weighed_own(&mut texts, asked, questions, &asker)?,
+            self.weighed_sides(&mut texts, asked, questions, &asker.role)?,
             self.weighed_traces(&mut texts, asked, questions, &asker.role)?,
         ];
         let (mut said, mut rows, mut open) = (String::new(), Vec::new(), Vec::new());
@@ -446,7 +520,7 @@ impl Company<'_, Store> {
         if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
             return Ok(None);
         }
-        self.ask(texts, questions)?;
+        self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
         let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
@@ -539,6 +613,14 @@ impl Company<'_, Store> {
 }
 
 impl Questions {
+    /// What a reviewer in `role` is asked about a change of `files` that nobody in the role looked at before; empty where
+    /// the settings ask the role nothing.
+    pub fn first_look(&self, role: &RoleKey, files: &[ChangedFile<'_>]) -> String {
+        let scopes = Touched::scopes(&self.touched(files));
+        let of_role = self.of_role(role, &scopes);
+        of_role.map_or(String::new(), |of_role| self.listed(&of_role.first_look()))
+    }
+
     /// What a reviewer reads of the questions `asked`; empty for none.
     fn listed(&self, asked: &[Picked<'_>]) -> String {
         match asked {

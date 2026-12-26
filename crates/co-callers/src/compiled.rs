@@ -217,7 +217,7 @@ impl Build<'_> {
             runner,
         };
         let paths = files.paths()?;
-        let paths: BTreeSet<&str> = paths.lines().collect();
+        let paths: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
         let locks = paths
             .iter()
             .filter_map(|path| path.strip_suffix("Cargo.lock"));

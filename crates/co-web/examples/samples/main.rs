@@ -14,7 +14,6 @@ mod look;
 mod merges;
 mod roles;
 mod runs;
-mod steps;
 mod stream;
 mod table;
 mod talk;
@@ -130,12 +129,10 @@ use co_page::{
     gripes::GripesRoute,
     history::HistoryRoute,
     look::LookRoute,
-    mail::MailRoute,
     members::{
         AtLimit,
         Crew,
         Crews,
-        MembersRoute,
     },
     merges::MergeTitlesRoute,
     notes::{
@@ -150,21 +147,17 @@ use co_page::{
         TaskPlan,
     },
     runs::RunsRoute,
-    steps::StepsRoute,
     stream::StreamRoute,
     switches::{
         Switched,
         Switches,
         SwitchesRoute,
     },
-    table::TableRoute,
     talk::TalkRoute,
     tasks::{
         OpenTasks,
         Standing,
-        TasksRoute,
     },
-    waits::WaitsRoute,
     wishes::WishesRoute,
 };
 use co_shown::{
@@ -221,37 +214,35 @@ fn main() -> Outcome<ExitCode> {
     let room = company.room(Vec::new())?;
     let empty = Company::of(&[])?;
     let (disk, waits) = (disk::sample()?, waits::sample()?);
-    let changes = stream::sample(
-        company.crew(&room)?,
-        company.standing(&room)?,
-        waits.clone(),
-        disk.clone(),
-    )?;
+    // Each reading of the notes writes their showings, so they are read once.
+    let learned = company.learned()?;
+    let changes = stream::sample(stream::Sampled {
+        crew: company.crew(&room)?,
+        open: company.standing(&room)?,
+        waits,
+        disk: disk.clone(),
+        learned: learned.clone(),
+        switches: empty.switches()?,
+    })?;
     let mut stale = false;
     let answers = [
-        (MembersRoute::NAME, json(&company.crew(&room)?)?),
-        (TasksRoute::NAME, json(&company.standing(&room)?)?),
         (RowsRoute::NAME, json(&company.plan(&room)?)?),
         (MergeTitlesRoute::NAME, json(&merges::titles()?)?),
         (GripesRoute::NAME, json(&gripes::sample()?)?),
-        (NotesRoute::NAME, json(&company.learned()?)?),
+        (NotesRoute::NAME, json(&learned)?),
         (DayRoute::NAME, json(&day::sample()?)?),
         (HistoryRoute::NAME, json(&history::sample()?)?),
         (TalkRoute::NAME, json(&talk::sample()?)?),
-        (MailRoute::NAME, json(&talk::mail()?)?),
         (WishesRoute::NAME, json(&wishes::sample()?)?),
         (TrafficRoute::NAME, json(&traffic::sample()?)?),
         (DeploysRoute::NAME, json(&deploys::sample()?)?),
         (DiskRoute::NAME, json(&disk)?),
         (RolesRoute::NAME, json(&roles::sample()?)?),
         (VersionsRoute::NAME, json(&versions::sample()?)?),
-        (WaitsRoute::NAME, json(&waits)?),
         (SwitchesRoute::NAME, json(&empty.switches()?)?),
         (DecisionsRoute::NAME, json(&decisions::sample()?)?),
         (LookRoute::NAME, json(&look::sample()?)?),
         (FollowRoute::NAME, json(&follow::sample()?)?),
-        (StepsRoute::NAME, json(&steps::sample()?)?),
-        (TableRoute::NAME, json(&table::sample()?)?),
         (StreamRoute::NAME, json(&changes)?),
         ("page.stream.by_topic", json(&changes)?),
     ];
@@ -639,6 +630,7 @@ impl Company {
         let created = Created {
             title: task.title.into(),
             repos: vec!["acme/site".into(), "acme/app".into()],
+            differs: None,
         };
         self.log(task.id, at, LEAD, created.into())?;
         for (role, member, name) in MEMBERS {

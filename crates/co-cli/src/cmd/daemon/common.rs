@@ -47,6 +47,7 @@ use co_page::{
     seen::Seen,
     written::Written,
 };
+use co_run::Runs;
 use co_store::roster::Callers;
 use co_usage::{
     Places,
@@ -82,6 +83,7 @@ use co_watch::{
     followmain::MainNews,
     headchecks::HeadChecks,
     hook::GitHubSettlements,
+    lastmerge::RipeLooks,
     mergelooks::MergeLooks,
     offers::OfferNews,
     placeline::PlaceLine,
@@ -89,6 +91,7 @@ use co_watch::{
         Built,
         Program,
     },
+    rowruns::RowRuns,
     standings::OpenRequests,
     train::TrainNews,
     unnamed::StoreScreens,
@@ -151,6 +154,8 @@ pub struct Common<'d> {
     pub carried: Arc<Carried>,
     /// What GitHub last told of the open requests.
     pub standings: Arc<OpenRequests>,
+    /// The last looks that found nobody at rest.
+    pub ripe: Arc<RipeLooks>,
     /// How the checks of each request stand.
     pub checks: Arc<HeadChecks<Gh>>,
     /// What GitHub last told of all that can wait on the owner.
@@ -191,6 +196,8 @@ pub struct Common<'d> {
     pub board: CallBoard,
     /// The judge of how many requests are open, for who opens one more and for the duty.
     pub crowd: Arc<Crowd<Gh>>,
+    /// When the runs of each row waited and went.
+    pub row_runs: Arc<RowRuns>,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
     /// What is heard of Docker; none without its keeper.
@@ -267,6 +274,11 @@ impl<'d> Common<'d> {
         let board = CallBoard::default();
         let standings = Arc::new(OpenRequests::of(Arc::clone(&room)));
         let checks = Arc::new(HeadChecks::of(github.clone(), Arc::clone(&room)));
+        let queue = Runs::home(&daemon.home)
+            .inspect_err(|error| {
+                tracing::error!(%error, "co daemon: no run tells of the time of its row, or keeps the place of its draft");
+            })
+            .ok();
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
@@ -282,6 +294,7 @@ impl<'d> Common<'d> {
             )?),
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),
+            runs: queue.clone(),
         };
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
@@ -303,6 +316,7 @@ impl<'d> Common<'d> {
             versions: Arc::new(versions),
             carried: Arc::new(carried),
             standings,
+            ripe: Arc::default(),
             checks,
             words: Arc::new(words),
             seen: Arc::new(seen),
@@ -328,6 +342,7 @@ impl<'d> Common<'d> {
             calls: CallNews::of(Arc::clone(&room)),
             board,
             crowd: Arc::new(crowd),
+            row_runs: Arc::new(RowRuns::of(queue)),
             docker: docker.map(DockerKeep::desk),
             docker_heard: docker.map(DockerKeep::heard),
             room,

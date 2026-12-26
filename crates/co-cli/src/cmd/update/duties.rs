@@ -84,7 +84,7 @@ use co_watch::{
     },
     lastmerge::{
         ASKS_OF_A_ROW,
-        LOOKS_ARE_FREE,
+        LOOK_IS_YOURS,
     },
     state::StateError,
 };
@@ -329,20 +329,31 @@ pub struct Handover<'a> {
     pub turns: Duration,
 }
 
+/// Whether a sandbox starts here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    /// It does.
+    Starts,
+    /// Not here, inside another one, such as the lock on a member's commands.
+    Within,
+    /// This system has none: only macOS does.
+    Unknown,
+}
+
 impl Handover<'_> {
-    /// Whether the sandbox that the daemons run in starts here: only macOS has it, and none starts inside another one.
-    /// Refused where it fails otherwise, which says nothing of either.
-    pub fn has_sandbox() -> Result<bool, RunError> {
+    /// Whether the sandbox that the daemons run in starts here. Refused where it fails otherwise, which says nothing of
+    /// either.
+    pub fn sandbox() -> Result<Sandbox, RunError> {
         if !Path::new(SANDBOX).exists() {
-            return Ok(false);
+            return Ok(Sandbox::Unknown);
         }
         let argv = [SANDBOX, "-p", "(version 1)(allow default)", "/usr/bin/true"]
             .map(str::to_owned);
         let done = System::default().run(&Command::new(argv, CALL))?;
         if done.code == Some(UNSTARTED) {
-            return Ok(false);
+            return Ok(Sandbox::Within);
         }
-        done.checked().map(|_| true)
+        done.checked().map(|_| Sandbox::Starts)
     }
 
     /// Has the daemon of `before` write its duties' records over a copy in `folder`, by the tables that it serves with: it
@@ -874,7 +885,7 @@ impl Said {
     }
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks the builders of
-    /// merged rows whether more is to come, and each free row and the last looks go to members until one takes them: both
+    /// merged rows whether more is to come, and each free row goes to members until one takes it, and each last look from one to the next: both
     /// grow with the plans, so they count apart, a question by its first row. So do [`NOT_OF_THE_VERSION`].
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
@@ -893,7 +904,7 @@ impl Said {
                 *rows.entry(row).or_default() += 1;
             } else if let Some((row, _)) = sent
                 .text
-                .strip_prefix(LOOKS_ARE_FREE)
+                .strip_prefix(LOOK_IS_YOURS)
                 .and_then(|rest| rest.split_once(".**"))
                 .or_else(|| sent.text.split_once(FREE))
             {

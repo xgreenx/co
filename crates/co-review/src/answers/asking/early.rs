@@ -30,6 +30,7 @@ use crate::{
     answers::{
         NoCallers,
         SetName,
+        bonded::Sides,
     },
     company::{
         Company,
@@ -144,7 +145,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             callers: &NoCallers,
             linted,
         };
-        let head = self.head_now(&mut HeadTexts::new(github, at), &questions)?;
+        let head =
+            self.head_now(&mut HeadTexts::new(github, at), &questions, Sides::Newest)?;
         let waits = |head: &AskedHead| {
             let open = head.questions(|standing| *standing == Standing::Open);
             open.iter().any(|question| {

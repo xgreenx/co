@@ -79,19 +79,25 @@ impl fmt::Display for EndedRow {
 }
 
 impl EndedRow {
-    /// The row of `task` that the session of `event` ended with it; none where the event ends none, and for a row let go
-    /// before anything was written for it: that leaves nothing to forget.
-    fn of(task: &Task, event: &Event) -> Option<EndedRow> {
-        let row = match &event.body {
-            Body::Finished(finished) if finished.dropped.is_none() => &finished.row,
-            Body::Left(left) if EndedRow::begun(task, event, left) => &left.row,
+    /// The row of `task` that `event` ends, and the session whose work on it is over: whoever took it last, whoever
+    /// writes that it is done. None where the event ends none, and for a row let go before anything was written for it:
+    /// that leaves nothing to forget.
+    fn of<'t>(task: &'t Task, event: &'t Event) -> Option<(&'t str, EndedRow)> {
+        let (session, row) = match &event.body {
+            Body::Finished(finished) if finished.dropped.is_none() => {
+                (task.ended_for(event, &finished.row), &finished.row)
+            }
+            Body::Left(left) if EndedRow::begun(task, event, left) => {
+                (event.session.as_str(), &left.row)
+            }
             _ => return None,
         };
-        Some(EndedRow {
+        let ended = EndedRow {
             task: task.id.clone(),
             row: row.clone(),
             at: event.at,
-        })
+        };
+        Some((session, ended))
     }
 
     /// Whether the member that wrote `left` with `event` wrote something for the row since it took it: a branch, or a
@@ -376,11 +382,13 @@ impl FreshStart<'_> {
         since.collect()
     }
 
-    /// Goes through what each of them wrote to `tasks` since its conversation began.
-    fn wrote<'t>(
+    /// Goes through what the events of `tasks` tell of each of them since its conversation began: `tells` says of which
+    /// session an event tells, and what.
+    fn told<'t, T>(
         &self,
         tasks: &'t [Arc<Task>],
-        mut each: impl FnMut(&'t Task, &'t Event),
+        tells: impl Fn(&'t Task, &'t Event) -> Option<(&'t str, T)>,
+        mut each: impl FnMut(&'t str, T),
     ) {
         let since = self.since();
         let Some(oldest) = since.values().min() else {
@@ -393,11 +401,10 @@ impl FreshStart<'_> {
                 .rev()
                 .take_while(|event| event.at > *oldest)
             {
-                if since
-                    .get(event.session.as_str())
-                    .is_some_and(|since| event.at > *since)
+                if let Some((session, told)) = tells(task, event)
+                    && since.get(session).is_some_and(|since| event.at > *since)
                 {
-                    each(task, event);
+                    each(session, told);
                 }
             }
         }
@@ -406,15 +413,12 @@ impl FreshStart<'_> {
     /// The row that each of them ended last since its conversation began, by session, as `tasks` tell.
     pub(crate) fn ended_in(&self, tasks: &[Arc<Task>]) -> BTreeMap<String, EndedRow> {
         let mut awaiting: BTreeMap<String, EndedRow> = BTreeMap::new();
-        self.wrote(tasks, |task, event| {
-            let Some(ended) = EndedRow::of(task, event) else {
-                return;
-            };
-            match awaiting.get_mut(&event.session) {
+        self.told(tasks, EndedRow::of, |session, ended| {
+            match awaiting.get_mut(session) {
                 Some(last) if last.at >= ended.at => {}
                 Some(last) => *last = ended,
                 None => {
-                    awaiting.insert(event.session.clone(), ended);
+                    awaiting.insert(session.to_owned(), ended);
                 }
             }
         });
@@ -438,9 +442,11 @@ impl FreshStart<'_> {
         };
         let listing = store.tasks()?;
         let mut judged: BTreeMap<&str, Judged<'_>> = BTreeMap::new();
-        self.wrote(&listing.tasks, |task, event| {
-            judged.entry(&event.session).or_default().take(task, event);
-        });
+        self.told(
+            &listing.tasks,
+            |task, event| Some((event.session.as_str(), (task, event))),
+            |session, (task, event)| judged.entry(session).or_default().take(task, event),
+        );
         for (session, judged) in judged {
             let named = self
                 .roster

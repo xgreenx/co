@@ -10,6 +10,8 @@ use co_core::{
     At,
     Every,
     ForWhom,
+    LookOpened,
+    LookWaits,
     Moved,
     Orbit,
     Paused,
@@ -65,6 +67,22 @@ fn desk() -> Outcome<Desk> {
     Ok(desk.naming(ForWhom::Every(Every::All)))
 }
 
+/// The same with two rows free to take, A and F, where dev-row has the last look at A.
+fn looking() -> Outcome<Desk> {
+    let desk = desk()?;
+    desk.plan(&[
+        ("A", "free (developer)", "any", "open"),
+        ("F", "free (developer)", "any", "open"),
+    ])?;
+    let opened = LookOpened {
+        row: "A".to_owned(),
+        requests: BTreeSet::from([pull(pr!(21))]),
+    };
+    desk.write_as("dev-two", opened)?;
+    desk.co("dev-row").take_look(desk.id(), "A")?;
+    Ok(desk)
+}
+
 /// What beside the plan tells a member's next piece.
 #[derive(Default)]
 struct Beside {
@@ -104,8 +122,23 @@ impl Desk {
     /// The id of the row named to the member `name` that asks `ask` now.
     pub(crate) fn piece(&self, name: &str, ask: PieceAsk) -> Outcome<Option<String>> {
         let piece = self.piece_beside(name, ask, &Beside::default())?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     }
+}
+
+/// Break: name a piece to a member that has a last look.
+#[test]
+fn who_has_a_last_look_hears_of_no_next_piece() -> Outcome {
+    let desk = looking()?;
+    assert_eq!(desk.piece("dev-row", Ended)?, None);
+    let waits = LookWaits {
+        row: "A".to_owned(),
+        on: "a guest".to_owned(),
+        seen: None,
+    };
+    desk.write_as("dev-row", waits)?;
+    assert!(desk.piece("dev-row", Ended)?.is_some());
+    Ok(())
 }
 
 /// Break: name a second free row on the turn that the first one kept going, and one turn runs through all twenty.
@@ -212,7 +245,7 @@ fn a_piece_that_never_reached_its_member_is_named_again() -> Outcome {
         .ok_or("none")?;
     assert_eq!(
         desk.piece("dev-row", Ended)?.as_deref(),
-        Some(lost.row.id())
+        Some(lost.free.row.id())
     );
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     Ok(())
@@ -242,7 +275,7 @@ fn a_row_that_somebody_else_hears_of_comes_after_the_others() -> Outcome {
         .add(piece.given(member), desk.store().now());
     let hears = || -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-two", Ended, &second)?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
     assert_eq!(
         [hears()?.as_deref(), hears()?.as_deref()],
@@ -275,7 +308,7 @@ fn an_own_row_comes_before_a_free_one() -> Outcome {
     ];
     let named = |beside: &Beside| -> Outcome<Option<String>> {
         let piece = desk.piece_beside("dev-row", Ended, beside)?;
-        Ok(piece.map(|piece| piece.row.id().to_owned()))
+        Ok(piece.map(|piece| piece.free.row.id().to_owned()))
     };
     desk.plan(&rows)?;
     let running = Beside {
@@ -313,7 +346,7 @@ fn a_taken_row_is_not_named_while_its_member_waits_for_an_answer() -> Outcome {
                 ..Beside::default()
             };
             let piece = desk.piece_beside("dev-row", ask, &beside)?;
-            Ok(piece.map(|piece| piece.row.id().to_owned()))
+            Ok(piece.map(|piece| piece.free.row.id().to_owned()))
         };
     assert_eq!(named(Ended, None, true)?.as_deref(), Some("A"));
     assert_eq!(
@@ -626,5 +659,19 @@ fn a_row_is_not_named_to_the_member_who_gave_it_back() -> Outcome {
     )?;
     assert_eq!(desk.piece("dev-row", Ended)?, None);
     assert_eq!(desk.piece("dev-two", Ended)?.as_deref(), Some("F"));
+    Ok(())
+}
+
+/// Break: let a look that the owner's stop holds keep its member from the rows that the stop leaves out.
+#[test]
+fn a_look_under_the_hold_keeps_nobody_from_a_row_it_leaves_out() -> Outcome {
+    let desk = looking()?;
+    desk.staff(Change::Held {
+        at: "2026-12-17T10:00:00+00:00".parse()?,
+        entry: "P-1".to_owned(),
+        words: "stop all but F".to_owned(),
+        except: [format!("{}/F", desk.id())].into(),
+    })?;
+    assert_eq!(desk.piece("dev-row", Ended)?.as_deref(), Some("F"));
     Ok(())
 }

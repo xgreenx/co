@@ -48,6 +48,7 @@ use crate::{
         RowId,
         WordId,
     },
+    scope::ScopePlaces,
     sha::Sha,
     subject::{
         PullRequestRef,
@@ -208,6 +209,9 @@ pub struct Created {
     pub title: String,
     /// The repos it works in, `owner/name`.
     pub repos: Vec<String>,
+    /// What differs from the open tasks and rows that its goal is near to; none where none was near.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub differs: Option<String>,
 }
 
 /// A member bound to a role on the task.
@@ -324,13 +328,46 @@ pub struct LookTaken {
     pub name: String,
 }
 
-/// What a look at a plan row has to see has not happened yet.
+/// The watcher gives the look at a plan row to a member at rest.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookGiven {
+    /// The row's id.
+    pub row: String,
+    /// The member's id.
+    pub member: String,
+    /// The member's session name.
+    pub name: String,
+}
+
+/// What a look at a plan row has to see has not happened yet: whoever has the look is free of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookWaits {
     /// The row's id.
     pub row: String,
     /// What it waits for.
     pub on: String,
+    /// When it can be seen; none where a line of an earlier version does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<SeenOnce>,
+}
+
+/// When something can be seen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SeenOnce {
+    /// At this moment.
+    At(At),
+    /// Once this happened.
+    Event(String),
+}
+
+impl fmt::Display for SeenOnce {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SeenOnce::At(at) => write!(f, "at {at}"),
+            SeenOnce::Event(event) => write!(f, "once this happened: {event}"),
+        }
+    }
 }
 
 /// The look at a plan row ended.
@@ -340,6 +377,49 @@ pub struct LookEnded {
     pub row: String,
     /// What was seen.
     pub found: Found,
+}
+
+/// An agent with an architect's card and nothing else in mind was asked one question about the design of a plan row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeAsked {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code it read; none where it read a shape in words, before the code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+    /// Its answer; none where none came in time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    /// How long it took.
+    pub seconds: u64,
+}
+
+impl ShapeAsked {
+    /// How the last line of an answer begins.
+    const OBJECT: &str = "Another main object:";
+
+    /// Another main object that the answer proposes for the row, with what falls away and what it costs. None where it has
+    /// none to propose, or does not end with the line that says so.
+    pub fn proposes(&self) -> Option<&str> {
+        let marks = ['`', '*', ' '];
+        let last = self.answer.as_deref()?.trim_end().lines().last()?;
+        let object = last.trim_matches(marks).strip_prefix(ShapeAsked::OBJECT)?;
+        let object = object.trim_matches(marks);
+        (!object.trim_end_matches('.').eq_ignore_ascii_case("none")).then_some(object)
+    }
+}
+
+/// Whoever has a plan row says what became of the answer about its design.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShapeSettled {
+    /// The row's id.
+    pub row: String,
+    /// The request whose code was read; none for the shape in words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
+    /// Why it is not taken; none where it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 /// What a look at something live found.
@@ -887,8 +967,8 @@ pub struct PrHeld {
     pub until: PullRequestRef,
 }
 
-/// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
-/// ones its paths name.
+/// A linked PR that carries an importance of routing.toml by a tag, of its team lead or for what its change holds: that
+/// importance's review groups join the ones its paths name.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
@@ -898,15 +978,22 @@ pub struct PrTagged {
     /// The importance's review groups when it was tagged.
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Where its change is in the scopes that call for the importance; nowhere for a tag of a person.
+    #[serde(default, skip_serializing_if = "ScopePlaces::is_empty")]
+    pub holds: ScopePlaces,
 }
 
-/// A tag its team lead took back from a linked PR: that importance's review groups leave it.
+/// A tag taken back from a linked PR: that importance's review groups leave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
     pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
+    /// Why, in the words of whoever took it back. With it, no later push brings the tag again for the places it was there
+    /// for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// A message in a PR's review thread; its text is in the task's `threads/` file.
@@ -1460,8 +1547,11 @@ bodies! {
     LookOpened => "look-opened",
     LookLater => "look-later",
     LookTaken => "look-taken",
+    LookGiven => "look-given",
     LookWaits => "look-waits",
     LookEnded => "look-ended",
+    ShapeAsked => "shape-asked",
+    ShapeSettled => "shape-settled",
     Titled => "titled",
     MergesWithoutOwner => "merges-without-owner",
     Released => "released",

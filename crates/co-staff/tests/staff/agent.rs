@@ -7,21 +7,30 @@ use std::{
     fs,
     path::PathBuf,
     slice,
+    time::Duration,
 };
 
 use co_core::{
     Env,
     Home,
+    RunError,
     System,
-    company::CHECKOUT,
+    company::{
+        CHECKOUT,
+        WAKE_MODEL,
+    },
 };
 use co_fixtures::Program;
-use co_staff::agent::{
-    AgentError,
-    Answer,
-    Folders,
-    Job,
-    Model,
+use co_staff::{
+    agent::{
+        AgentError,
+        Answer,
+        Cents,
+        Folders,
+        Job,
+        Model,
+    },
+    architect::Architect,
 };
 use co_usage::{
     JobSpend,
@@ -199,6 +208,50 @@ fn a_web_job_on_the_searching_model_gets_the_web_tools_and_none_that_read_its_fo
         argv.windows(2)
             .any(|pair| pair == ["--allowedTools", "WebSearch"]),
         "{argv:?}"
+    );
+}
+
+#[test]
+fn a_job_in_a_member_s_role_gets_its_card_the_member_s_model_and_the_limit_of_its_money()
+{
+    let desk = Desk::new();
+    let job = Job::of(
+        "which guard is missing?".to_owned(),
+        Model::Member,
+        false,
+        desk.folders(&["repo-a"]),
+    )
+    .expect("a job")
+    .system("You are the architect.".to_owned())
+    .at_most(Cents(105));
+
+    desk.answer(&job).expect("an answer");
+
+    let argv = desk.argv();
+    for pair in [
+        ["--model", &*WAKE_MODEL],
+        ["--system-prompt", "You are the architect."],
+        ["--max-budget-usd", "1.05"],
+    ] {
+        assert!(argv.windows(2).any(|had| had == pair), "{pair:?}: {argv:?}");
+    }
+}
+
+#[test]
+fn a_job_past_the_time_its_caller_set_is_ended() {
+    let desk = Desk::new();
+    let claude = desk.root.path().join("bin/claude");
+    claude
+        .script("#!/bin/sh\nexec sleep 60\n")
+        .expect("the claude script");
+    let within = Duration::from_millis(200);
+
+    let ended = desk.answer(&desk.job("find the lock").within(within));
+
+    let ended = ended.expect_err("no answer");
+    assert!(
+        matches!(&ended, AgentError::Run(RunError::Timeout { deadline, .. }) if *deadline == within),
+        "{ended:?}"
     );
 }
 
@@ -464,4 +517,45 @@ fn a_folder_inside_the_home_folder_that_is_not_hidden_is_read() {
     let folders = Folders::of(&[clone], &desk.home());
 
     assert!(folders.is_ok(), "{folders:?}");
+}
+
+/// Breaks: start it without its limits; let it see the company's settings; or tell it anything but its card beside the
+/// question.
+#[test]
+fn an_architect_gets_its_card_one_question_and_its_limits() {
+    let desk = Desk::new();
+    let architect = Architect {
+        card: "You are an architect.".to_owned(),
+        text: "Which rule has somebody to know?".to_owned(),
+        folder: desk.folders(&["repo-a"]),
+        effort: "high".to_owned(),
+        dollars: 1.5,
+        within: Duration::from_secs(240),
+    };
+    architect
+        .answer(&System::default(), &desk.home(), &desk.parent())
+        .expect("an answer");
+    let argv = desk.argv();
+    let after = |flag: &str| {
+        let at = argv.iter().position(|word| word == flag)?;
+        argv.get(at + 1).map(String::as_str)
+    };
+    let set = [
+        "--system-prompt",
+        "--tools",
+        "--setting-sources",
+        "--effort",
+        "--max-budget-usd",
+    ];
+    assert_eq!(
+        set.map(after),
+        [
+            Some("You are an architect."),
+            Some("Read,Grep,Glob"),
+            Some(""),
+            Some("high"),
+            Some("1.5"),
+        ]
+    );
+    assert!(!desk.env().contains_key("GH_TOKEN"));
 }

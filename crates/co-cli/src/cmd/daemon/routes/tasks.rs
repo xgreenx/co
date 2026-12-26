@@ -8,7 +8,6 @@ use co_page::{
     history::TaskHistory,
     mail::Unread,
     rows::TaskPlan,
-    steps::TaskSteps,
     talk::TaskTalk,
     waits::OwnerWaits,
     wishes::WishList,
@@ -33,6 +32,17 @@ impl Common<'_> {
             screens: self.screens.clone(),
             clock: self.clock.clone(),
             build: self.daemon.build.clone(),
+        }
+    }
+
+    /// The owner's wishes, with the state of the rows that make them.
+    pub fn wishes(&self) -> WishList {
+        WishList {
+            questions: self.room.clone(),
+            build: self.daemon.build.clone(),
+            store: Arc::clone(self.daemon.store.reading()),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
         }
     }
 
@@ -63,22 +73,8 @@ impl Common<'_> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        let steps = TaskSteps {
-            questions: self.room.clone(),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
-        let wishes = WishList {
-            questions: self.room.clone(),
-            build: self.daemon.build.clone(),
-            store: Arc::clone(store.reading()),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-        };
         vec![
             Arc::new(deploys),
-            Arc::new(steps),
-            Arc::new(wishes),
             Arc::new(rows),
             Arc::new(open),
             waits,

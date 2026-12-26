@@ -829,8 +829,8 @@ impl Company<'_> {
         let own = self.member_of(task, &staff).unwrap_or(&self.session.id);
         let since = Timestamp::from(take.at);
         let last = task.events.iter().rev().find(|event| {
-            matches!(&event.body, Body::Finished(end) if end.row != row.id())
-                && task.member_id(&event.session) == own
+            matches!(&event.body, Body::Finished(end) if end.row != row.id()
+                && task.ended_for(event, &end.row) == own)
         });
         Ok(runs.runs(RunsOf {
             owner: task.name_of(own, &staff),

@@ -1,7 +1,5 @@
 //! One take of rows of a plan: the time it has, and what each of its rows used of it.
 
-use std::ops::Range;
-
 use co_ledger::{
     gripes::Minutes,
     times::Times,
@@ -20,13 +18,25 @@ use co_store::{
 };
 use jiff::Timestamp;
 
-/// What stands outside the log of a row's task and rests its clock.
+use crate::{
+    placeline::PlaceWaits,
+    rowruns::{
+        RowRuns,
+        RunTimes,
+    },
+};
+
+/// What stands outside the log of a row's task and tells what its time went to.
 #[derive(Clone, Copy)]
 pub(crate) struct Rests<'r> {
     /// It tells when the owner held a row.
     pub(crate) roster: &'r Roster,
     /// When each member reviewed requests of others.
     pub(crate) helped: &'r Helped,
+    /// When the runs of each row waited and went.
+    pub(crate) runs: &'r RowRuns,
+    /// When its finished change waited for a place.
+    pub(crate) places: &'r PlaceWaits,
 }
 
 /// The rows that one member took together: they have one time.
@@ -55,30 +65,21 @@ impl<'t> Taken<'t> {
         (given != Minutes::default()).then_some(given)
     }
 
-    /// What the time of its `row` went to until `until`; `turns` tells when its runs waited.
-    pub(crate) fn clock(
-        &self,
-        row: &Row,
-        rests: Rests<'_>,
-        turns: Vec<Range<Timestamp>>,
-        until: Timestamp,
-    ) -> Clock {
-        self.turned(row, rests, turns, until).until(until)
+    /// What the time of its `row` went to until `until`.
+    pub(crate) fn clock(&self, row: &Row, rests: Rests<'_>, until: Timestamp) -> Clock {
+        self.turned(row, rests, until).until(until)
     }
 
     /// The same as of its last turn before `until`.
-    pub(crate) fn turned(
-        &self,
-        row: &Row,
-        rests: Rests<'_>,
-        turns: Vec<Range<Timestamp>>,
-        until: Timestamp,
-    ) -> Turned {
+    pub(crate) fn turned(&self, row: &Row, rests: Rests<'_>, until: Timestamp) -> Turned {
         let held = rests.roster.held_times(&self.task.id, row.id());
         let since = self.take.at.into()..until;
         let helped = rests.helped.beside(self.task, row.id());
+        let RunTimes { turns, tests } = rests.runs.times(self.task, row.id(), until);
         let beside = Beside {
             turns,
+            tests,
+            places: rests.places.of(self.task, row.id()),
             held,
             helped,
         };

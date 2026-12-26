@@ -212,12 +212,11 @@ impl Common<'_> {
         };
         let buttons = takes.as_ref().and_then(Takes::buttons);
         let waits = Arc::new(self.waits(buttons.clone()));
-        let mut handlers = self.events(
-            arrived,
-            Arc::new(news),
-            buttons,
-            vec![waits.clone(), Arc::new(disk.clone())],
-        )?;
+        let streamed = self.streamed();
+        let mut beside = streamed.sources;
+        beside.extend([waits.clone() as _, Arc::new(disk.clone()) as _]);
+        let mut handlers = self.events(arrived, Arc::new(news), buttons, beside)?;
+        handlers.extend(streamed.handlers);
         handlers.extend(
             desk.map(|desk| desk.handlers(&self.identify))
                 .unwrap_or_default(),

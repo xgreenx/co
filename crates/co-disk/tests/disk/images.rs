@@ -18,6 +18,7 @@ use co_disk::{
     RunLog,
     Users,
 };
+use co_sys::LSOF;
 
 use crate::Home;
 
@@ -51,7 +52,9 @@ impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let said = command.argv().join(" ");
         let (code, stdout) = match said.as_str() {
-            "lsof -nP -w -Fpcfn" => (0, "p1\ncinit\nn/\n"),
+            said if said.strip_prefix(LSOF) == Some(" -nP -w -Fpcfn") => {
+                (0, "p1\ncinit\nn/\n")
+            }
             "docker ps --all --quiet --no-trunc" => (0, "c1\nc2\n"),
             "docker inspect --format {{.Image}} {{.Name}} {{json .Mounts}} c1 c2" => (
                 0,

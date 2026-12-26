@@ -648,7 +648,7 @@ impl GitHub for Gh {
         self.held_between(
             repo,
             (base, head),
-            |copy, ends| copy.compare(repo, ends),
+            |copy, ends| copy.compare(repo, ends).map(Arc::unwrap_or_clone),
             |github| github.compare(base, head),
         )
     }
@@ -669,7 +669,7 @@ impl GitHub for Gh {
         self.held_between(
             repo,
             (base.as_str(), head),
-            |copy, ends| Ok(copy.commits(repo, ends)?.len() as u64),
+            |copy, ends| copy.ahead(repo, ends),
             |github| Ok(github.compared::<Ahead>(base.as_str(), head)?.ahead_by),
         )
     }

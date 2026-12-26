@@ -97,6 +97,7 @@ use crate::{
         PlaceLine,
     },
     program::Program,
+    rowruns::RowRuns,
     standings::{
         OpenRequests,
         Told as Kept,
@@ -136,6 +137,8 @@ pub struct StageReads<G> {
     pub held: Mutex<HashMap<PullRequestRef, Learned>>,
     /// The finished changes that wait for a place among the ready requests.
     pub line: Arc<PlaceLine>,
+    /// When the runs of each row waited and went.
+    pub runs: Arc<RowRuns>,
     /// How far each row was when it was last told.
     pub last: LastTold,
     /// The clock.
@@ -322,7 +325,7 @@ impl OpenRow<'_> {
         let last = merges.and_then(|merges| merges.into_iter().max());
         // A row taken again after its merge counts nothing until a new request opens.
         let until = last.map_or(now, |last| last.max(since));
-        let turned = taken.turned(self.row, rests, Vec::new(), until);
+        let turned = taken.turned(self.row, rests, until);
         Some(TimeUsed::of(given, &turned, last, until))
     }
 }
@@ -536,10 +539,13 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             .filter_map(|one| one.task.row_takes.get(one.row.id()));
         let first = takes.map(|take| Timestamp::from(take.at)).min();
         let helped = Helped::of(tasks.iter().map(Arc::as_ref), first.unwrap_or(now));
+        let places = self.line.all_waits(now);
         let used: Vec<Option<TimeUsed>> = self.staff.read(|_, roster| {
             let rests = Rests {
                 roster,
                 helped: &helped,
+                runs: &self.runs,
+                places: &places,
             };
             let used = |one: &OpenRow| {
                 one.time(times.as_ref()?, waits.rows(&one.task.id), rests, now)
@@ -586,12 +592,12 @@ impl<G: Send + Sync> Serves for StageReads<G> {
                 .and_then(|steps| steps.of_row(row.id()));
             // Its builder is done with a row that somebody looks at, whatever steps are open.
             let to_do = steps.filter(|_| task.open_look(row.id()).is_none());
-            let mut stood = Stood::of(
-                &waits.state(&task.id, row),
-                &requests,
-                to_do,
-                task.moved(row, prs),
-            );
+            let state = waits.state(&task.id, row);
+            let mut stood = Stood::of(&state, &requests, to_do, task.moved(row, prs));
+            // Its requests all merged, and a look saw that they do not do: it is as before its first one.
+            if task.is_unmended(row.id(), prs.iter().copied()) {
+                stood.next = Next::of(&state, &[], to_do);
+            }
             if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }

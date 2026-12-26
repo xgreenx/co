@@ -126,7 +126,9 @@ impl fmt::Display for Unruled {
                 tool,
                 folder,
             } => {
-                let line = |end: &str| format!("`\"{tool}({place}{end})\"`");
+                // One `/` starts at the settings' folder, two at the root.
+                let root = if place.0.starts_with('/') { "/" } else { "" };
+                let line = |end: &str| format!("`\"{tool}({root}{place}{end})\"`");
                 let lines = match folder {
                     Some(true) => line(FOLDER),
                     Some(false) => line(""),

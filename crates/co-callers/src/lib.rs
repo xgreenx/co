@@ -60,6 +60,7 @@ pub use reaches::{
     Source,
     Step,
     Trace,
+    Uncalled,
     WIDE,
     Way,
 };

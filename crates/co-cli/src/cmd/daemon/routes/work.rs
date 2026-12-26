@@ -25,6 +25,7 @@ use co_watch::{
         Givens,
     },
     crowded::{
+        ApartRoute,
         CrowdRoute,
         FirstRoute,
         ThroughRoute,
@@ -87,6 +88,7 @@ impl Common<'_> {
             moving: moving.clone(),
             identify: identify.clone(),
             on_the_way: Mutex::default(),
+            ripe: Arc::clone(&self.ripe),
         };
         let free = Free { looks: looks() };
         let also = AlsoChanges {
@@ -169,6 +171,10 @@ impl Common<'_> {
                 identify.clone(),
             )),
             Arc::new(self.daemon.linter.clone()),
+            Arc::new(Served::<ApartRoute, _>::of(
+                self.crowd.clone(),
+                identify.clone(),
+            )),
             Arc::new(Served::<FirstRoute, _>::of(
                 self.crowd.clone(),
                 identify.clone(),

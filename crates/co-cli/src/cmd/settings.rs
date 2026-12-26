@@ -69,11 +69,13 @@ use co_messages::{
     queue::QueueCheck,
 };
 use co_reader::ReaderToml;
+use co_research::ResearchToml;
 use co_review::{
     fresh_reviews::FreshReviews,
     outside::OutsideCalls,
     scope::Scopes,
     sets::Questions,
+    shape::ShapeToml,
 };
 use co_run::Lanes;
 use co_shown::{
@@ -461,6 +463,8 @@ pub enum Setting {
     Reader,
     /// The company's own texts that `co recall` searches.
     Recall,
+    /// Where `co research` keeps its researches, and what they may cost.
+    Research,
     /// The task that takes the review requests.
     Reviews,
     /// Who reads a request again after a push.
@@ -473,6 +477,8 @@ pub enum Setting {
     Runs,
     /// What a change touches, by its lines.
     Scopes,
+    /// The question about the design of a new feature.
+    Shape,
     /// The members whose containers get a label, the paths no Bash line may name, and the lock of macOS.
     Shell,
     /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
@@ -502,7 +508,7 @@ pub enum Read {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 41] = [
+    pub const ALL: [Setting; 43] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -531,12 +537,14 @@ impl Setting {
         Setting::Questions,
         Setting::Reader,
         Setting::Recall,
+        Setting::Research,
         Setting::Reviews,
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
         Setting::Scopes,
         Setting::SecondLook,
+        Setting::Shape,
         Setting::Shell,
         Setting::Slack,
         Setting::Tests,
@@ -577,12 +585,14 @@ impl Setting {
             Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
+            Setting::Research => ResearchToml::FILE,
             Setting::Reviews => "reviews.toml",
             Setting::SecondLook => SecondLook::FILE,
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
+            Setting::Shape => "shape.toml",
             Setting::Shell => "shell.toml",
             Setting::Slack => "slack.toml",
             Setting::Tests => "tests.toml",
@@ -611,7 +621,9 @@ impl Setting {
             | Setting::Projects
             | Setting::Questions
             | Setting::Recall
+            | Setting::Research
             | Setting::Scopes
+            | Setting::Shape
             | Setting::Shell
             | Setting::Slack
             | Setting::Tests
@@ -688,7 +700,10 @@ impl Setting {
             Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
-            Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Approvals => drop(Config::load(build)?),
+            Setting::Routing | Setting::Scopes => {
+                Scopes::check(build, &Config::load(build)?.routing)?
+            }
             Setting::Asks => drop(AsksToml::of(build)?),
             Setting::Aws => drop(AwsAccounts::of(build)?),
             Setting::Budget => drop(Budget::of(build)?),
@@ -708,7 +723,6 @@ impl Setting {
             Setting::Names => drop(NamesFile::of(build)?),
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
-            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;
@@ -717,10 +731,12 @@ impl Setting {
             Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
+            Setting::Research => drop(ResearchToml::of(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::SecondLook => drop(SecondLook::of(build)?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(WatchedRows::of(build)?),
+            Setting::Shape => drop(ShapeToml::of(build)?),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Tests => drop(Runners::of(build)?),

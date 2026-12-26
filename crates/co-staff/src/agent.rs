@@ -7,6 +7,7 @@ use std::{
     io,
     path::{
         Component,
+        Path,
         PathBuf,
     },
     str::FromStr,
@@ -23,6 +24,7 @@ use co_core::{
         JUDGE_MODEL,
         READ_MODEL,
         SEARCH_MODEL,
+        WAKE_MODEL,
     },
 };
 use co_usage::{
@@ -39,7 +41,7 @@ use thiserror::Error;
 use crate::wake::KEPT;
 
 /// The tools a job reads its folders with: claude lets them read inside the folders and refuses them outside.
-const READ: [&str; 3] = ["Read", "Grep", "Glob"];
+pub(crate) const READ: [&str; 3] = ["Read", "Grep", "Glob"];
 /// The tool a web job gets instead of [`READ`], so a page it finds cannot steer it to read a file and send it out. It
 /// is allowed outright: claude asks before each search, and `-p` has no one to ask.
 const WEB: [&str; 1] = ["WebSearch"];
@@ -53,6 +55,8 @@ pub enum Model {
     Search,
     /// The judge of a reply; no caller of `co agent` picks it.
     Judge,
+    /// The model of a member that co wakes, for a job in a member's role; no caller of `co agent` picks it.
+    Member,
 }
 
 impl Model {
@@ -62,6 +66,7 @@ impl Model {
             Model::Read => &READ_MODEL,
             Model::Search => &SEARCH_MODEL,
             Model::Judge => &JUDGE_MODEL,
+            Model::Member => &WAKE_MODEL,
         }
     }
 
@@ -100,6 +105,7 @@ impl fmt::Display for Model {
             Model::Read => "read",
             Model::Search => "search",
             Model::Judge => "judge",
+            Model::Member => "member",
         })
     }
 }
@@ -154,6 +160,11 @@ impl Folders {
             .collect::<Result<_, _>>()
             .map(Folders)
     }
+
+    /// The one that a job runs in; none where it names no folder.
+    pub(crate) fn first(&self) -> Option<&Path> {
+        self.0.first().map(PathBuf::as_path)
+    }
 }
 
 /// One job for the agent.
@@ -163,6 +174,19 @@ pub struct Job {
     model: Model,
     web: bool,
     folders: Folders,
+    system: String,
+    within: Duration,
+    most: Option<Cents>,
+}
+
+/// An amount in hundredths of a US dollar, at list price.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Cents(pub u32);
+
+impl fmt::Display for Cents {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
+    }
 }
 
 /// What the agent answered, and what it spent.
@@ -187,6 +211,11 @@ pub struct Spent {
 }
 
 impl Spent {
+    /// What it cost, in whole cents and never less than it was.
+    pub fn cents(&self) -> Cents {
+        Cents((self.tokens.usd * 100.0).ceil() as u32)
+    }
+
     /// The line that records it, for a job that ended at `at`.
     pub fn job(&self, at: Timestamp) -> JobSpend {
         JobSpend {
@@ -268,12 +297,21 @@ impl AgentError {
             | AgentError::Unanswered { .. } => None,
         }
     }
+
+    /// What a job that ended so counts as, which might spend `most`: what it told, or all of that where its time was over
+    /// before it told.
+    pub fn cents(&self, most: Cents) -> Cents {
+        match self {
+            AgentError::Run(RunError::Timeout { .. }) => most,
+            error => error.spent().map_or(Cents(0), Spent::cents),
+        }
+    }
 }
 
 impl Job {
-    /// How long a job may run before it is ended.
+    /// How long a job may run before it is ended, where its caller sets no other time.
     pub const WITHIN: Duration = Duration::from_secs(20 * 60);
-    /// The agent's whole system prompt.
+    /// The agent's whole system prompt, where its caller sets no other.
     pub const SYSTEM: &str = "You do one job for a member of an engineering company and answer it in one reply. \
 Read and search before you answer, and never guess a fact you can read. Name each fact's source as file:line or URL. \
 Answer in short plain sentences, with no preamble and no account of your steps. When the tools you have cannot \
@@ -294,7 +332,28 @@ answer the job, say what is missing.";
             model,
             web,
             folders,
+            system: Job::SYSTEM.to_owned(),
+            within: Job::WITHIN,
+            most: None,
         })
+    }
+
+    /// The same job with `system` as its whole system prompt.
+    pub fn system(self, system: String) -> Job {
+        Job { system, ..self }
+    }
+
+    /// The same job, ended after `within`.
+    pub fn within(self, within: Duration) -> Job {
+        Job { within, ..self }
+    }
+
+    /// The same job, which claude ends with an error once it spent `most`.
+    pub fn at_most(self, most: Cents) -> Job {
+        Job {
+            most: Some(most),
+            ..self
+        }
     }
 
     /// The answer the agent printed, run by `runner` for the caller whose home is `home` and whose environment is
@@ -309,10 +368,10 @@ answer the job, say what is missing.";
     }
 
     fn command(&self, home: &Home, parent: &Env) -> Command<'static> {
-        let command = Command::new(self.argv(home), Job::WITHIN)
+        let command = Command::new(self.argv(home), self.within)
             .env(Headless::env(parent, &KEPT).signed_in())
             .input(self.text.clone());
-        match self.folders.0.first() {
+        match self.folders.first() {
             Some(dir) => command.cwd(dir),
             None => command,
         }
@@ -327,10 +386,13 @@ answer the job, say what is missing.";
         let session = Headless {
             program: &claude,
             model: self.model.id(),
-            prompt: Job::SYSTEM,
+            prompt: &self.system,
             tools: &tools,
         };
         let mut argv = session.argv(&["--output-format", "json"]);
+        if let Some(most) = self.most {
+            argv.extend(["--max-budget-usd".to_owned(), most.to_string()]);
+        }
         if self.web {
             argv.extend(["--allowedTools".to_owned(), tools]);
         }

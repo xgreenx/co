@@ -163,7 +163,7 @@ pub(super) const TYPED: &[Typed] = &[
     typed("developer", "queue").may(&[LOGS, STAMPS]),
     typed("developer", "order").may(&[LOGS, STAMPS]),
     typed("developer", "order --all").may(&[PLANS, STAMPS]),
-    typed("developer", "order $TASK").may(&[NAMED]),
+    typed("developer", "order $TASK").may(&[PLANS, STAMPS]),
     typed("developer", "task show $TASK").may(&[LOGS, STAMPS]),
     typed("developer", "task quiet").may(&[PLANS, STAMPS]),
     typed("developer", "pr link $TASK $PR").may(&[NAMED]),
@@ -189,7 +189,7 @@ pub(super) const TYPED: &[Typed] = &[
     ])
     .then(&[NAMED]),
     typed("team-lead", "plan row --set points=2 $TASK/Menu")
-        .may(&[LOGS, STAMPS])
+        .may(&[PLANS, STAMPS])
         .then(&[NAMED]),
     typed("developer", "plan steps $TASK/Menu").may(&[NAMED]),
     typed("developer", "decision list $TASK").may(&[NAMED]),
@@ -217,6 +217,10 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("developer", "research new wallet"),
+    typed("developer", "research run wallet || [ $? = 1 ]"),
+    typed("developer", "research show wallet || [ $? = 1 ]"),
+    typed("developer", "research agree wallet --dollars 1 || [ $? = 1 ]"),
     typed("manager", "remind add 2027-01-02 look").may(&[LOGS, STAMPS]),
     typed("manager", "remind move R-0001 2027-01-03").may(&[LOGS, STAMPS]),
     typed("manager", "remind done R-0001").may(&[LOGS, STAMPS]),
@@ -298,6 +302,7 @@ pub(super) const ASKS: &[Asks] = &[
     asks("developer", "staff list", &["staff.list"]),
     asks("developer", "wait show 1", &["wait.list"]),
     asks("developer", "pr first oven --because main", &["pr.first"]),
+    asks("developer", "pr apart oven --because main", &["pr.apart"]),
     asks("developer", "pr hold --reason no $PR", &["pr.hold"]),
     asks("developer", "pr unhold $PR", &["queue.open", "pr.unhold"]),
     asks(
@@ -429,6 +434,9 @@ pub(super) const UNMEASURED: &[&str] = &[
     "settings check",
     "settings lay",
     "settings web",
+    "shape ask",
+    "shape not",
+    "shape taken",
     "slack drop",
     "slack forget",
     "slack key",

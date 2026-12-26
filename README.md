@@ -13,6 +13,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
+| Research | which text makes an agent do better, tried on cases whose answer is known | `co research` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
 | Page | the owner's page, served on a Unix socket to a proxy in your own network, and on a second one to the open internet where you name an address for it, and who may open it: whoever shows the accounts and passkeys on the owner's list, which a new one joins on a code the owner types | `co page` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
@@ -79,7 +80,7 @@ Make the folder and its first task, which your session manages:
 ```sh
 export CO_STORE="$PWD/target/store"
 git init -q -b tasks "$CO_STORE"
-target/debug/co task new --repo acme/site "Set up the company"
+target/debug/co task new --repo acme/site --goal "The company runs its first task." "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
@@ -94,7 +95,7 @@ Then open a task, move it on and look at it:
 
 ```sh
 export CO_STORE="$PWD/target/store"
-target/debug/co task new --repo acme/site "The sign-in page"
+target/debug/co task new --repo acme/site --goal "Users sign in with their email." "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
 target/debug/co task list
@@ -188,6 +189,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | `web.toml` | the owner's page: `repository`, a public one on GitHub, and `commit`, on its `main` with the job `ci` of `.github/workflows/ci.yml` passed. `co update` lays the folder `page/` of that commit beside the program, starts the page's server again and asks it at `/commit` which commit it serves: where it does not answer with that one within a minute, the page before stands again until the file names another commit; [The owner's page](#the-owners-page) says what stands in the folder; without the file, a browser gets answers alone |
 | [`acts/acts.toml`](crates/co-fixtures/build/acts/acts.toml), [`acts`](crates/co-fixtures/build/acts) | who merges, approves, starts a workflow and publishes a release on GitHub |
 | [`buttons.toml`](crates/co-fixtures/build/buttons.toml) | what a merge, a workflow's start, another attempt or an approval does, in a sentence |
+| [`research.toml`](crates/co-fixtures/build/research.toml) | where the researches on what makes an agent do better stand, and what a round may cost |
 | [`recall.toml`](crates/co-fixtures/build/recall.toml) | the company's own texts that `co recall` searches, beside the owner's decisions |
 | [`wake.toml`](crates/co-fixtures/build/wake.toml) | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | [`harness.toml`](crates/co-fixtures/build/harness.toml) | the members that run another vendor's program; a `note` in a member's table is the last line of its card |
@@ -221,7 +223,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
    `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
 4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
-   bin/co task new --repo your-org/your-repo "Set up the company"
+   bin/co task new --repo your-org/your-repo --goal "The company runs its first task." "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.
@@ -349,7 +351,7 @@ It lays `.github/workflows/callers.yml` where none stands, and says what is stil
 |---|---|
 | **Checks:** each new free function that takes an object first is named by `co pr link`, and `gh pr ready` refuses while one is left | nothing to set up |
 | **Traces:** who reviews or writes a change sees the ways from the commands, routes, handlers and tasks that lead to it | the workflow makes an index at each ready pull request and each push to the main branch, on the project's own minutes of GitHub Actions, with a token that only reads; it runs `callers.yml` and builds `co-callers`, both from `co`'s `main` |
-| **Questions:** what an author and a reviewer answer about a change, its traces included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
+| **Questions:** what an author and a reviewer answer about a change, its traces and the other sides of its bonds included | the company's [`questions.toml`](crates/co-fixtures/build/questions.toml), the same for each project |
 
 - **An entry point of the project's own kind** goes into a `callers.toml` at its top, as [this repository's](callers.toml) does for hooks and duties. Commands of clap, handlers of axum, actix-web, tonic and jsonrpsee, spawned tasks and a library's public functions are found without it.
 - **A test that a piece of code asks once for many** takes the crate [`co-growth`](crates/co-growth/src/lib.rs) as a dev-dependency. It counts queries, calls, files and started programs at two sizes.
@@ -409,7 +411,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 - **The folder** holds `.html`, `.css`, `.js` and `.webp` files, at most 16 MB in all; `.ts` files and `answers/*.json` may stand beside them and are not served. `co settings web <folder>` says whether it reads.
 - **Its list, `page.json`:** `version`, which is 1; `owner`, the document at `/` for the owner; `stranger`, the document that every other browser gets at each address; `open`, the files that load without a sign-in.
-- **The answers:** `GET /answers/<route>`, such as `/answers/page.tasks`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
+- **The answers:** `GET /answers/<route>`, such as `/answers/page.rows?task=T-0001`, for a signed-in browser alone. `crates/co-web/answers` has a sample of each one, written by `cargo run -p co-web --example samples`.
 - **The headers:** every answer has a `Content-Security-Policy` with which a page loads its scripts, its styles and its answers from its own address alone, shows pictures as `blob:` and stands in no frame. A script or a style inside a document doesn't run.
 - **A new commit goes live** with `co page live`. It takes the newest commit after the one in `web.toml` whose checks passed, opens the draft pull request that names it and says which approvals to wait for; `--row T-0001/Menu` links it to that row and prints the questions its author answers first. Run again, it merges, pulls and answers once the page's server serves that commit. A pull that brings another version of `co`, its acts or settings that a service reads only at its start is refused, since it starts every service again.
 - **Without a page** the answers and the sign-in work as before, every other address gives 404, and `co page` says so in its log as it starts.

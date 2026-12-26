@@ -105,6 +105,7 @@ use co_store::{
     roster::Member,
     task::{
         KeptFiles,
+        Looker,
         NoCarry,
         Step,
         Tasks as _,
@@ -123,6 +124,7 @@ use co_watch::{
     duty::{
         Duty,
         Passed,
+        Tell,
     },
     event::GitHubEvent,
     gripes::TopGripes,
@@ -145,6 +147,7 @@ use co_watch::{
     },
     openers::Openers,
     overtime::Overtime,
+    placeline::PlaceLine,
     published::Releases,
     recalls::Pushes,
     reminders::DueReminders,
@@ -159,6 +162,7 @@ use co_watch::{
         Rowfree,
         TakesBack,
     },
+    rowruns::RowRuns,
     runends::RunEnds,
     runsover::RunsOver,
     standings::{
@@ -181,6 +185,7 @@ use co_watch::{
 };
 
 use crate::{
+    calls::Other,
     crowded::{
         self,
         Judge,
@@ -200,11 +205,21 @@ const OPEN_REQUESTS: &str = "open-requests";
 struct NoLooks;
 
 impl Looks for NoLooks {
-    fn open(&self, _: &TaskId, _: LookOpened) -> Result<(), Refusal> {
-        Ok(())
+    fn open(&self, _: &TaskId, _: LookOpened) -> Result<Vec<Tell>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn close(&self, _: &TaskId, _: &str, _: String) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn give(
+        &self,
+        _: &TaskId,
+        _: &str,
+        _: &Member,
+        _: Option<&Looker>,
+    ) -> Result<(), Refusal> {
         Ok(())
     }
 
@@ -556,10 +571,16 @@ impl Company {
         let build = self.desk.tasks.root().with_file_name("times");
         fs::create_dir_all(&build).unwrap();
         fs::write(build.join("times.toml"), "[points]\n1 = \"15m\"\n").unwrap();
+        let line = PlaceLine::open(
+            self.desk.tasks.root().with_file_name(PlaceLine::FILE),
+            Arc::clone(&self.desk.room),
+            Arc::new(self.desk.tasks.clock().clone()),
+        );
         Overtime {
             store: Arc::clone(self.desk.store.reading()),
             room: Arc::clone(&self.desk.room),
-            runs: self.runs(),
+            runs: Arc::new(RowRuns::of(Some(self.runs()))),
+            line: Arc::new(line.unwrap()),
             build: Build::at(build),
             sends: self.desk.duties.sends.clone(),
         }
@@ -652,6 +673,7 @@ impl Company {
                     .with_file_name("told")
                     .join(Pushes::FILE),
             ),
+            sides: Arc::new(Other(Vec::new())),
             looked: CallsLooked::default(),
         }
     }

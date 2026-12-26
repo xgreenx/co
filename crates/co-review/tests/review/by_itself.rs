@@ -728,6 +728,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
                 url: pull(URL),
                 importance: "security".to_owned(),
                 groups: Vec::new(),
+                holds: co_core::ScopePlaces::default(),
             };
             request.desk.write_as("team-lead", tag)
         }),
@@ -1075,6 +1076,8 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     let left = Standing::Left {
         why: vec![why],
         base: false,
+        bond: false,
+        readers: BTreeMap::new(),
     };
     assert_eq!(closed.found()?.standing(), left);
 
@@ -1102,6 +1105,8 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
                 .to_owned(),
         ],
         base: false,
+        bond: false,
+        readers: BTreeMap::new(),
     };
     assert_eq!(
         conflict.found()?.standing(),

@@ -15,7 +15,6 @@ use co_core::{
 };
 use co_store::{
     Label,
-    Row,
     roster::Member,
     task::Tasks as _,
 };
@@ -129,10 +128,8 @@ pub struct Looking<'a> {
 /// A member's next piece.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NextPiece {
-    /// The id of its task.
-    pub task: String,
-    /// The row.
-    pub row: Row,
+    /// The row with its task.
+    pub free: FreeRow,
     /// What the owner decided for the whole of its task.
     pub decided: WholeTask,
     /// Why its member is free.
@@ -143,10 +140,10 @@ impl NextPiece {
     /// It for `member`.
     pub fn given(&self, member: &Member) -> GivenPiece {
         GivenPiece {
-            task: self.task.clone(),
+            task: self.free.task.clone(),
             named: PieceNamed {
                 member: member.session.clone(),
-                row: self.row.id().to_owned(),
+                row: self.free.row.id().to_owned(),
                 why: None,
             },
             line: self.to_string(),
@@ -157,25 +154,18 @@ impl NextPiece {
 impl fmt::Display for NextPiece {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let NextPiece {
-            task,
-            row,
+            free,
             decided,
             rest,
         } = self;
+        let FreeRow { task, row, .. } = free;
         write!(f, "{rest}\nYour next piece, which nothing holds: ")?;
         match row.taker() {
             Some(_) => {
                 let label = Label::from(row.label.as_str());
                 write!(f, "{task} {}, which you took: {}", row.id(), label.name)?;
             }
-            None => write!(
-                f,
-                "{}",
-                FreeRow {
-                    task: task.clone(),
-                    row: row.clone()
-                }
-            )?,
+            None => write!(f, "{free}")?,
         }
         write!(f, "\n{decided}")?;
         write!(
@@ -262,10 +252,10 @@ impl Board<'_> {
 
 impl Company<'_> {
     /// The next piece of the member that `looking` names, which [`Company::piece_reached`] records once the member has
-    /// it. Only for a member the company names next pieces to, none under the owner's hold, and none before a
-    /// fresh conversation that the company asks of it: its own rows that it can start, else those that `co take` gives
-    /// it, but for one it gave back, the free ones before those that name another member; of each, those first that
-    /// nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
+    /// it. Only for a member the company names next pieces to, none under the owner's hold, none while it has a last look,
+    /// and none before a fresh conversation that the company asks of it: its own rows that it can start, else those that
+    /// `co take` gives it, but for one it gave back, the free ones before those that name another member; of each, those
+    /// first that nobody else heard of in the last [`OFFERED`], in the one order that rows are offered in.
     pub fn next_piece(
         &self,
         looking: &Looking<'_>,
@@ -293,6 +283,9 @@ impl Company<'_> {
             return Ok(None);
         }
         let board = self.board(&roster)?;
+        if board.looks(member) {
+            return Ok(None);
+        }
         let named = board.named(now.checked_sub(NAMED).unwrap_or(Timestamp::MIN));
         let mine: Vec<&Named<'_>> = named
             .iter()
@@ -325,14 +318,13 @@ impl Company<'_> {
             .into_iter()
             .find(new)
             .or_else(|| free.into_iter().next());
-        let Some(FreeRow { task, row }) = next else {
+        let Some(free) = next else {
             return Ok(None);
         };
-        let decided = self.decided_for_all(&self.store.load(&task)?);
+        let decided = self.decided_for_all(&self.store.load(&free.task)?);
         let rest = board.at_rest(member);
         Ok(Some(NextPiece {
-            task,
-            row,
+            free,
             decided,
             rest,
         }))

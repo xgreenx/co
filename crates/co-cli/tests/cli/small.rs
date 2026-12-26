@@ -568,7 +568,15 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;
     small.push(&["build", ".claude"], "The prompts");
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
 
     let office = Office::of(&small.root().join("build"), &small.tasks())?;
     let task = "T-0001";
@@ -675,6 +683,36 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     Ok(())
 }
 
+/// The trial of a version from before the goal opens its task with the call below, word for word: the task opens, its
+/// title stands for the goal, and the caller hears how to write one on the open task, not how to open another. Breaks:
+/// refuse a task with no goal; or name the command that opens a second one.
+#[test]
+fn a_task_opened_without_a_goal_takes_its_title_for_it() -> Outcome {
+    let small = Small::serving()?;
+    let base = small.root().head();
+    let ran = small.run(&[
+        "task",
+        "new",
+        "Trial",
+        "--repo",
+        "trial/trial",
+        "--pin",
+        &base,
+    ])?;
+    let said = String::from_utf8(ran.stderr)?;
+    assert!(ran.status.success(), "{said}");
+    assert!(
+        said.contains("T-0001 has no goal, so its title stands for it")
+            && said
+                .contains("`co plan T-0001 intake.md --body-file <the intake with it>`")
+            && !said.contains("co task new Trial"),
+        "{said}"
+    );
+    let intake = fs::read_to_string(small.tasks().join("T-0001/intake.md"))?;
+    assert!(intake.contains("- **Goal**: Trial\n"), "{intake}");
+    Ok(())
+}
+
 /// A new row, as a file of features holds it.
 const FILEVIEW: &str = r#"{ word = "Fileview", text = "pictures open", owner = "free (developer)", files = "page/", after = "any", points = 3 }"#;
 
@@ -694,7 +732,15 @@ fn features(task: &str, features: &[(&str, &str)]) -> String {
 #[test]
 fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() -> Outcome {
     let small = Small::serving()?;
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
     let tasks = small.tasks();
     let daemon = StandIn {
         home: small.user.path(),
@@ -739,8 +785,18 @@ fn the_printed_file_of_features_is_recorded_with_the_plain_words_of_its_row() ->
 #[test]
 fn the_owners_words_for_a_new_feature_come_with_its_work_or_not_at_all() -> Outcome {
     let small = Small::serving()?;
-    let own = format!(r#"{{ title = "Pictures", repos = ["{REPO}"] }}"#);
-    small.co(&["task", "new", "--repo", REPO, "The first page"])?;
+    let own = format!(
+        r#"{{ title = "Pictures", repos = ["{REPO}"], goal = "Pictures of the shop." }}"#
+    );
+    small.co(&[
+        "task",
+        "new",
+        "--repo",
+        REPO,
+        "--goal",
+        "The shop has a page.",
+        "The first page",
+    ])?;
     let tasks = small.tasks();
     let daemon = StandIn {
         home: small.user.path(),

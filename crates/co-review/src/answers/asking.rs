@@ -2,6 +2,7 @@
 //! `co verdict`, with the questions of each reviewer's role.
 
 use std::{
+    borrow::Cow,
     collections::{
         BTreeSet,
         HashMap,
@@ -67,6 +68,7 @@ use super::{
     Standing,
     ToldUses,
     Waiting,
+    bonded::Sides,
     given::Says,
     traces::Reached,
 };
@@ -82,16 +84,19 @@ use crate::{
         ChangedFile,
         QuestionName,
     },
-    scope::InScope,
+    scope::Touched,
     sets::Questions,
     verdict::Judgment,
 };
 
+mod by_bond;
+mod by_content;
 mod by_trace;
 mod early;
 mod pick;
 mod reviewing;
 
+pub use by_content::ByContent;
 pub use early::AskedTask;
 
 /// A pull request at the head its change is asked about, on the task that links it.
@@ -121,6 +126,31 @@ fn judge_of(groups: &[Group]) -> &'static str {
     }
 }
 
+/// A file of a change with its text at the head.
+struct ReadFile<'f> {
+    path: &'f str,
+    patch: Cow<'f, str>,
+    text: String,
+}
+
+impl ReadFile<'_> {
+    fn as_changed(&self) -> ChangedFile<'_> {
+        ChangedFile {
+            path: self.path,
+            patch: &self.patch,
+            text: &self.text,
+        }
+    }
+}
+
+/// The files of a change that somebody reads.
+#[derive(Default)]
+struct Changed<'f> {
+    read: Vec<ReadFile<'f>>,
+    /// Those that GitHub gives no patch or text of.
+    unread: Vec<String>,
+}
+
 /// The files of a pull request at its head, their list and the text of each read from GitHub once.
 pub(crate) struct HeadTexts<'a, G> {
     github: &'a G,
@@ -146,11 +176,11 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         }
     }
 
-    /// What the change does to each file; none where GitHub cuts the list. A file that `questions` don't read may lack its
+    /// What the change does to each file; none where GitHub cuts the list. A file that `reads` leaves out may lack its
     /// patch.
     fn files(
         &mut self,
-        questions: &Questions,
+        reads: impl Fn(&str) -> bool,
     ) -> Result<Option<Rc<[FileDiff]>>, CompanyError> {
         if let Some(files) = &self.files {
             return Ok(files.clone());
@@ -158,9 +188,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         let mut files = self.github.whole_files(self.at.pr)?;
         // GitHub leaves patches out of a long answer, and says of such a file that no line of it changes, as of a picture.
         let lacks = |file: &FileDiff| {
-            file.patch.is_none()
-                && file.moved().is_none()
-                && questions.reads(&file.filename)
+            file.patch.is_none() && file.moved().is_none() && reads(&file.filename)
         };
         match &mut files {
             None => files = self.compared(),
@@ -214,6 +242,47 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(())
     }
 
+    /// Those of `files` that `reads` names, but for a move alone, with their texts at the head, which are read together
+    /// with `beside`.
+    fn changed<'f>(
+        &mut self,
+        files: &'f [FileDiff],
+        reads: impl Fn(&str) -> bool,
+        beside: impl Iterator<Item = &'f str>,
+    ) -> Result<Changed<'f>, CompanyError> {
+        let changed = files
+            .iter()
+            .filter(|file| file.moved().is_none() && reads(&file.filename));
+        let held = changed.clone().filter(|file| file.status != "removed");
+        self.fetch(held.map(|file| file.filename.as_str()).chain(beside))?;
+        let mut found = Changed::default();
+        for file in changed {
+            let path = file.filename.as_str();
+            // A file that the change removes has no text at the head.
+            let removed = file.status == "removed";
+            let text = match removed {
+                true => Some(String::new()),
+                false => self.text(path)?.map(str::to_owned),
+            };
+            match (file.patch.as_deref(), text) {
+                (Some(patch), Some(text)) => {
+                    let patch = Patch {
+                        path,
+                        text: patch,
+                        head: &text,
+                    }
+                    .beside_layout();
+                    if !patch.is_empty() {
+                        found.read.push(ReadFile { path, patch, text });
+                    }
+                }
+                _ if removed => {}
+                _ => found.unread.push(path.to_owned()),
+            }
+        }
+        Ok(found)
+    }
+
     /// The text of `file`; none where the head has no such file.
     fn text(&mut self, file: &str) -> Result<Option<&str>, CompanyError> {
         self.fetch([file])?;
@@ -259,53 +328,23 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.scopes = Some(Vec::new());
             return Ok(asked);
         }
-        let Some(files) = self.files(questions)? else {
+        let Some(files) = self.files(|path| questions.reads(path))? else {
             asked
                 .unread
                 .push("the files past the end of GitHub's list".to_owned());
             asked.scopes = Some(Vec::new());
             return Ok(asked);
         };
-        let changed = files
-            .iter()
-            .filter(|file| file.moved().is_none() && questions.reads(&file.filename));
         let answers = log.answers(self.at.sha);
-        // What the change holds at the head, and what an answer given before points to.
-        let held = changed.clone().filter(|file| file.status != "removed");
+        // What an answer given before points to is read with what the change holds.
         let shown = answers.values().filter_map(|(grounds, _)| match grounds {
             Grounds::Shown { at, .. } => Some(at.file.as_str()),
             Grounds::Cannot(_) => None,
         });
-        self.fetch(held.map(|file| file.filename.as_str()).chain(shown))?;
-        let mut read = Vec::new();
-        for file in changed {
-            let path = file.filename.as_str();
-            // A file that the change removes has no text at the head.
-            let removed = file.status == "removed";
-            let text = match removed {
-                true => Some(String::new()),
-                false => self.text(path)?.map(str::to_owned),
-            };
-            match (file.patch.as_deref(), text) {
-                (Some(patch), Some(text)) => {
-                    let patch = Patch {
-                        path,
-                        text: patch,
-                        head: &text,
-                    }
-                    .beside_layout();
-                    if !patch.is_empty() {
-                        read.push((path, patch, text));
-                    }
-                }
-                _ if removed => {}
-                _ => asked.unread.push(path.to_owned()),
-            }
-        }
-        let read: Vec<ChangedFile<'_>> = read
-            .iter()
-            .map(|(path, patch, text)| ChangedFile { path, patch, text })
-            .collect();
+        let changed = self.changed(&files, |path| questions.reads(path), shown)?;
+        asked.unread.extend(changed.unread);
+        let read: Vec<ChangedFile<'_>> =
+            changed.read.iter().map(ReadFile::as_changed).collect();
         let touched = questions.touched(&read);
         asked.points = questions.points(&read, &touched);
         if let Some(reaches) = reaches {
@@ -313,7 +352,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.points.extend(points);
             asked.followed = Some(followed);
         }
-        asked.scopes = Some(InScope::of(&touched));
+        asked.scopes = Some(Touched::scopes(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
         }
@@ -374,11 +413,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The answers' log of the pull request, and what its head asks where no line of it says so yet, or where the change
-    /// was not followed up its callers or not read by the lints there and now is.
+    /// was not followed up its callers or not read by the lints there and now is, or the other side of a bond, read as
+    /// `sides` says, is another.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<(AnswerLog, Option<AskedHere>), CompanyError> {
         let AskedAt {
             task_id, pr, sha, ..
@@ -396,6 +437,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             _ => Some(texts.asked(questions, &log, reaches.as_ref())?),
         };
         let asked = AskedHere::linted(asked, here, texts.at.linted, &questions.lints);
+        let (sides, bonds) = match questions.bonds().filter(|_| sides != Sides::Unread) {
+            Some(asked) => (sides, self.sides_of(texts.github, pr, &asked.name)?),
+            None => (Sides::Unread, Vec::new()),
+        };
+        let asked = AskedHere::bonded(asked, here, bonds, sides);
         Ok((log, asked))
     }
 
@@ -404,16 +450,17 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<Option<AskedHead>, CompanyError> {
         let at = texts.at;
-        let (mut log, asked) = self.asked_at(texts, questions)?;
+        let (mut log, asked) = self.asked_at(texts, questions, sides)?;
         log.0
             .extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
         Ok(log.at(at.sha))
     }
 
     /// Whether nobody of the staff wrote the pull request at `at`: its author reads no question of `co`, so none is put.
-    fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
+    pub(crate) fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
         Ok(self
             .store
             .as_ref()
@@ -440,13 +487,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(None);
         }
         let mut texts = HeadTexts::new(github, at);
-        let head = self.head_now(&mut texts, &questions)?;
+        let head = self.head_now(&mut texts, &questions, Sides::Unread)?;
         // GitHub is asked for the files only where a lint that asks has not looked.
         let unlooked = head
             .as_ref()
             .map_or_else(Vec::new, |head| questions.lints.unlooked(&head.lints));
         if !unlooked.is_empty()
-            && let Some(files) = texts.files(&questions)?
+            && let Some(files) = texts.files(|path| questions.reads(path))?
         {
             let files = files.iter().map(|file| file.filename.as_str());
             if let Some(names) = Lint::over(&unlooked, files) {
@@ -490,15 +537,17 @@ impl Company<'_, Store> {
         &self,
         texts: &mut HeadTexts<'_, G>,
         questions: &Questions,
+        sides: Sides,
     ) -> Result<AskedHead, CompanyError> {
         let at = texts.at;
-        if let (_, Some(asked)) = self.asked_at(texts, questions)? {
+        if let (_, Some(asked)) = self.asked_at(texts, questions, sides)? {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
                 let log = AnswerLog::of(&*write, at.task_id, at.pr)?;
                 let more = |here: &AskedHere| {
                     here.followed.is_none() && asked.followed.is_some()
                         || !asked.lints.is_subset(&here.lints)
+                        || sides != Sides::Unread && !asked.bonds().eq(here.bonds())
                 };
                 if log.here(at.sha).is_none_or(more) {
                     write.add_answers(
@@ -567,7 +616,12 @@ impl Company<'_, Store> {
             };
         }
         let mut texts = HeadTexts::new(github, at);
-        let mut head = match self.ask(&mut texts, &questions) {
+        // An answer speaks of the commit that its author was shown.
+        let sides = match given {
+            Some(_) => Sides::AsPut,
+            None => Sides::Newest,
+        };
+        let mut head = match self.ask(&mut texts, &questions, sides) {
             Err(why) if !questions.held() && given.is_none() => {
                 return Ok(NotAsked(&why).to_string())
             }
@@ -612,6 +666,7 @@ impl Company<'_, Store> {
                 let grounds = texts.grounds(given, grounds)?;
                 self.clean(&grounds.to_string())?;
                 answers.push(Answered {
+                    compared: head.side_of(to).cloned(),
                     to: to.clone(),
                     grounds,
                     mended: given
@@ -730,15 +785,16 @@ impl Company<'_, Store> {
             callers: &NoCallers,
             linted,
         };
-        let mut head = match self.ask(&mut HeadTexts::new(github, at), questions) {
-            Err(why) if !questions.held() => {
-                return Ok(Weighed {
-                    said: NotAsked(&why).to_string(),
-                    ..Weighed::default()
-                });
-            }
-            asked => asked?,
-        };
+        let mut head =
+            match self.ask(&mut HeadTexts::new(github, at), questions, Sides::Unread) {
+                Err(why) if !questions.held() => {
+                    return Ok(Weighed {
+                        said: NotAsked(&why).to_string(),
+                        ..Weighed::default()
+                    });
+                }
+                asked => asked?,
+            };
         let mut judgements: Vec<Judged> = Vec::new();
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         for given in given {
@@ -1100,6 +1156,23 @@ struct Blank<'h> {
     shown: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     cannot: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared: Option<&'static str>,
+}
+
+impl<'h> Blank<'h> {
+    /// That of `question` about the place `number`, with the one field that its set's answers hold.
+    fn of(set: &'h SetName, number: usize, question: &'h QuestionName) -> Blank<'h> {
+        let (lint, bond) = (*set == SetName::lints(), *set == SetName::bonds());
+        Blank {
+            set,
+            place: vec![number],
+            question,
+            shown: (!lint && !bond).then_some(""),
+            cannot: lint.then_some(""),
+            compared: bond.then_some(""),
+        }
+    }
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
@@ -1134,6 +1207,7 @@ impl fmt::Display for AskedOfAuthor<'_> {
         if self.questions.traces().is_some() {
             Unmarked(self).fmt(f)?;
         }
+        MovedOn(self).fmt(f)?;
         let open = self.head.questions(|standing| *standing == Standing::Open);
         let (later, open): (Vec<_>, Vec<_>) = open
             .into_iter()
@@ -1201,13 +1275,9 @@ impl fmt::Display for AskedOfAuthor<'_> {
                     *blank.set == question.set && *blank.question == question.question
                 }) {
                     Some(blank) => blank.place.push(number),
-                    None => blanks.push(Blank {
-                        set: &question.set,
-                        place: vec![number],
-                        question: &question.question,
-                        shown: (!of_lints(question)).then_some(""),
-                        cannot: of_lints(question).then_some(""),
-                    }),
+                    None => {
+                        blanks.push(Blank::of(&question.set, number, &question.question))
+                    }
                 }
             }
             if names.is_empty() {
@@ -1230,6 +1300,32 @@ impl fmt::Display for AskedOfAuthor<'_> {
             blanks.join(",\n")
         )?;
         later.fmt(f)
+    }
+}
+
+/// The answers about bonds whose other side moved since, each with the entry of a new one; nothing for none.
+struct MovedOn<'a, 'h>(&'a AskedOfAuthor<'h>);
+
+impl fmt::Display for MovedOn<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let MovedOn(AskedOfAuthor {
+            task_id, pr, head, ..
+        }) = self;
+        if head.moved.is_empty() {
+            return Ok(());
+        }
+        writeln!(
+            f,
+            "What you compared with has moved since. Where your answer no longer holds, `co pr link {task_id} {pr} \
+             --answers -` takes a new one:"
+        )?;
+        let bonds = SetName::bonds();
+        for moved in &head.moved {
+            let blank = Blank::of(&bonds, moved.place, &moved.question);
+            let blank = serde_json::to_string(&blank).map_err(|_| fmt::Error)?;
+            writeln!(f, "{moved}: {blank}")?;
+        }
+        writeln!(f)
     }
 }
 

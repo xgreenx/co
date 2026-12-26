@@ -35,6 +35,7 @@ use co_core::{
     Assigned,
     Body,
     Build,
+    Created,
     PrLinked,
     PrRow,
     PrSettled,
@@ -604,8 +605,12 @@ fn a_link_of_a_pr_that_adds_a_licence_prints_the_command_that_asks_for_a_yes() {
         .store()
         .write(|write| {
             write.create(
-                "The shop",
-                &["ada/shop".into()],
+                Created {
+                    title: "The shop".into(),
+                    repos: vec!["ada/shop".into()],
+                    differs: None,
+                },
+                "",
                 writer.again(),
                 &Build::compiled(),
             )
@@ -2096,6 +2101,7 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             files,
             text,
             tip,
+            draft,
             ..
         } = asked.ask;
         assert_eq!((own, files), (None, vec!["c.txt".to_owned()]));
@@ -2103,7 +2109,8 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
             tip.map(|tip| (tip.branch, tip.head.to_string())),
             Some(stands.clone())
         );
-        Answer::of(&(!text.contains("Alone:")).then_some("There are five."))
+        let refused = format!("There are five. A draft: {draft}.");
+        Answer::of(&(!text.contains("Alone:")).then_some(refused))
     });
     let case = Case {
         home,
@@ -2116,9 +2123,12 @@ fn a_further_request_is_opened_once_the_daemon_finds_no_crowd() {
         let call = [&call, more].concat();
         case.co("developer", &call, &joining.checkout.path())
     };
-    for more in [&["Why it is."][..], &["Why it is.", "--draft"]] {
+    for (more, says) in [
+        (&["Why it is."][..], "A draft: false."),
+        (&["Why it is.", "--draft"], "A draft: true."),
+    ] {
         let ran = opens(more);
-        assert!(ran.err.contains("There are five."), "{}", ran.err);
+        assert!(ran.err.contains(says), "{}", ran.err);
     }
     // gh itself is not run: the stand-in's home has no key of an App, which is asked for once a call may pass.
     let ran = opens(&["Alone: main is red"]);

@@ -6,11 +6,15 @@ use co_core::{
     At,
     Body,
     Event,
+    InScope,
     LookOpened,
     LookTaken,
     PANEL,
+    PrTagged,
+    PrUntagged,
     PushLetGo,
     PushRef,
+    ScopePlaces,
     Verdict,
     WATCHER,
     company::{
@@ -22,9 +26,11 @@ use co_core::{
 };
 use co_fixtures::tasks::{
     AT,
+    URL,
     assigned,
     blocker,
     commit_id,
+    pull,
     verdict_of,
 };
 use co_messages::answer::Asking;
@@ -54,6 +60,7 @@ impl Case {
     fn open() -> Outcome<Case> {
         let desk = Desk::open()?;
         desk.hire("aud-9", "security-auditor", "claude")?;
+        desk.hire("arch-9", "architect", "claude")?;
         let directory = Directory::load(desk.store().reading())?;
         Ok(Case { desk, directory })
     }
@@ -408,7 +415,69 @@ fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a member end or let go another's row; end a blocker that is another role's; or refuse the row's own member.
+/// Breaks: let a member hand in a tag for what a change holds; let its author, or a role it did not call, take such a tag
+/// back, or a reviewer one of a team lead; or refuse the reviewer it called.
+#[test]
+fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_back()
+-> Outcome {
+    let case = Case::open()?;
+    let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        groups: vec![vec![role.to_owned()]],
+        holds,
+    };
+    let untag = |importance: &str| PrUntagged {
+        url: pull(URL),
+        importance: importance.to_owned(),
+        reason: Some("a test's own row".to_owned()),
+    };
+    let places = ScopePlaces(vec![InScope {
+        scope: "stored-shape".parse()?,
+        file: "src/net.rs".to_owned(),
+        line: Some(1),
+        lines: 1,
+        texts: None,
+    }]);
+    let held = tag("guarded", "security-auditor", places.clone());
+    for key in ["developer", "team-lead", "manager"] {
+        let line = case.event(key, held.clone())?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            matches!(handed, Err(NotHanded::Kind { .. })),
+            "{key}: {handed:?}"
+        );
+    }
+    case.desk.write_as("manager", held)?;
+    case.desk
+        .write_as("manager", tag("peer", "developer", places))?;
+    let of_lead = tag("security", "security-auditor", ScopePlaces::default());
+    case.desk.write_as("manager", of_lead)?;
+    for (key, importance, may) in [
+        ("aud-9", "guarded", true),
+        ("team-lead", "guarded", true),
+        ("developer", "guarded", false),
+        ("peer", "guarded", false),
+        // Its author, though of the role.
+        ("developer", "peer", false),
+        ("aud-9", "security", false),
+        ("team-lead", "security", true),
+    ] {
+        let line = case.event(key, untag(importance))?;
+        let handed = case.adds(key, &case.log(), &line)?;
+        assert!(
+            match may {
+                true => handed.is_ok(),
+                false => matches!(handed, Err(NotHanded::Theirs { .. })),
+            },
+            "{key}, {importance}: {handed:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Breaks: let a member end or let go another's row, or settle what an architect said of it; end a blocker that is another
+/// role's; or refuse the row's own member.
 #[test]
 fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     let case = Case::open()?;
@@ -424,7 +493,11 @@ fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {
     let left = r#""kind":"left","name":"x","row":"One","waits":[],"done":"","left":"","tried":"","known":"","changes":"""#;
     let resolved = r#""kind":"resolved","blocker":"B1","decision":"Go.""#;
     let unknown = r#""kind":"resolved","blocker":"B9","decision":"Go.""#;
+    let shape = r#""kind":"shape-settled","row":"One""#;
     for (key, rest, may) in [
+        ("aud-9", shape, false),
+        ("arch-9", shape, true),
+        ("arch-9", finished, false),
         ("aud-9", finished, false),
         ("team-lead", finished, true),
         ("aud-9", left, false),

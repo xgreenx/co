@@ -3,6 +3,8 @@
 
 #[macro_use]
 mod handed;
+
+mod apart;
 mod assign;
 mod diff;
 mod finish;
@@ -21,6 +23,7 @@ mod push;
 mod resolve;
 mod route;
 mod seat;
+mod shape;
 mod state;
 mod step;
 mod tag;
@@ -119,6 +122,7 @@ use co_store::{
 };
 use co_watch::event::ApprovedRoute;
 
+pub use apart::ApartArgs;
 pub use assign::AssignArgs;
 pub use diff::DiffArgs;
 pub use finish::FinishArgs;
@@ -140,6 +144,7 @@ pub use push::{
 pub use resolve::ResolveArgs;
 pub use route::RouteArgs;
 pub use seat::SeatArgs;
+pub use shape::ShapeArgs;
 pub use state::StateArgs;
 pub use step::StepArgs;
 pub use tag::TagArgs;
@@ -208,6 +213,7 @@ handed! {
         Finish(FinishArgs),
         Leave(Box<LeaveArgs>),
         Look(LookArgs),
+        Shape(ShapeArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
         Plan(PlanArgs),
@@ -230,6 +236,7 @@ handed! {
         Helped(HelpedArgs),
         Take(SeatArgs),
         First(FirstArgs),
+        Apart(ApartArgs),
         Hold(HoldArgs),
         Unhold(UnholdArgs),
     }
@@ -458,7 +465,7 @@ impl Post<'_, '_> {
             .map(|with| format!(", and with it {with}"))
             .unwrap_or_default();
         let text = format!("{}: {label} took row {}{with}.", task.id, row.id());
-        let above = Post::above(task, &staff, taker);
+        let above = task.above(&staff, taker);
         for member in &above {
             self.tell(member, text.clone(), Kind::Notice)?;
         }
@@ -470,21 +477,6 @@ impl Post<'_, '_> {
             self.tell(member, format!("{text} It named you."), Kind::Notice)?;
         }
         Ok(())
-    }
-
-    /// The team leads of `task` but `writer`, else its managers, without those who have left.
-    fn above<'t>(task: &'t Task, roster: &Roster, writer: &str) -> Vec<&'t str> {
-        let holding = |role: &str| -> Vec<&'t str> {
-            let members = task.members.iter().filter(|(member, held)| {
-                *held == role && *member != writer && roster.left(member).is_none()
-            });
-            members.map(|(member, _)| member.as_str()).collect()
-        };
-        let leads = holding(TEAM_LEAD);
-        match leads.is_empty() {
-            true => holding(MANAGER),
-            false => leads,
-        }
     }
 
     /// Tells the team leads of `id`, else its managers, that `member` has no row left to start, once for its rows: in
@@ -543,7 +535,7 @@ impl Post<'_, '_> {
         if writer.leads {
             return self.out.print(format_args!("{text}\n"));
         }
-        for lead in Post::above(task, roster, &writer.session) {
+        for lead in task.above(roster, &writer.session) {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
@@ -787,11 +779,19 @@ impl Post<'_, '_> {
                 .map(|line| format!("{id}: {line}\n"))
                 .collect::<String>(),
         )?;
-        let astray = planned.astray(&task, &co.store.tasks()?.tasks);
+        let tasks = co.store.tasks()?.tasks;
+        let astray = planned.astray(&task, &tasks);
         self.out.print(
             astray
                 .iter()
                 .map(|line| format!("{id}: {line}\n"))
+                .collect::<String>(),
+        )?;
+        let bonds = co.bonds_told(&tasks, id, planned)?;
+        self.out.print(
+            bonds
+                .iter()
+                .map(|line| format!("{line}\n"))
                 .collect::<String>(),
         )?;
         self.brief_changed(co, id, planned)?;
