@@ -67,7 +67,7 @@ impl fmt::Display for Told<'_> {
         if let Some(filled) = task.more.filled {
             writeln!(f, "parts done: {} of {}", filled.done, filled.all)?;
         }
-        for pr in &task.more.prs {
+        for pr in &task.lists.prs {
             let (owner, repo, number) = (&pr.owner, &pr.repo, pr.number);
             writeln!(f, "open change: https://github.com/{owner}/{repo}/pull/{number}")?;
         }

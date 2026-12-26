@@ -164,6 +164,12 @@ pub(crate) const QUESTIONS: [Question; 26] = [
     },
 ];
 
+/// The other form of a `page.stream` answer, for a page that asks `by_topic`, by the name of its sample.
+pub(crate) const STREAM_BY_TOPIC: (&str, &str) = (
+    "page.stream.by_topic",
+    include_str!("../answers/page.stream.by_topic.json"),
+);
+
 impl Question {
     /// A route that takes no field.
     const fn whole<R: Route<Ask = ()>>(holds: Holds, sample: &'static str) -> Question {
@@ -309,9 +315,11 @@ impl Fields {
 
     /// What a page asks of the stream: `topics`, and the state it holds, which is `of` some. A page that knows no topics
     /// names none, and means the table in both. One that asks `anew` hears at once.
+    /// One that asks `by_topic` holds each topic by itself.
     fn stream(mut self) -> Result<Stream, NoAnswer> {
         let topics = self.topics("topics")?;
         let anew = self.0.contains_key("anew") && self.take("anew")?;
+        let by_topic = self.0.contains_key("by_topic") && self.take("by_topic")?;
         let known = match self.0.is_empty() {
             true => None,
             false => Some(Held {
@@ -325,6 +333,7 @@ impl Fields {
             topics,
             poll: if anew { Duration::ZERO } else { StreamRoute::POLL },
             anew,
+            by_topic,
         })
     }
 

@@ -100,6 +100,9 @@ pub struct OpenTask {
     /// What the table does not say of it.
     #[serde(flatten)]
     pub more: TaskMore,
+    /// What is listed of it.
+    #[serde(flatten)]
+    pub lists: TaskLists,
 }
 
 /// What an open task is beyond its [`EpicFacts`](crate::table::EpicFacts). A text the page may not show is none.
@@ -118,12 +121,17 @@ pub struct TaskMore {
     /// How many of its features are how far; none where it has none.
     #[serde(default)]
     pub spec: Option<Told<FeatureCounts>>,
+    /// Its open blockers, in the order raised.
+    pub blockers: Vec<OpenBlocker>,
+}
+
+/// The lists of an open task that grow with its age.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskLists {
     /// Its open pull requests, in the order linked.
     pub prs: Vec<OpenPr>,
     /// The owner's decisions recorded in it or holding for it, less those that are over, the last said first.
     pub decisions: Vec<Decided>,
-    /// Its open blockers, in the order raised.
-    pub blockers: Vec<OpenBlocker>,
 }
 
 /// An open row of a plan.
@@ -361,9 +369,11 @@ impl OpenTasks {
                     Some(specs) => specs.counts(&head.id),
                     None => Some(Told::Unread(Unread::Unread)),
                 },
-                decisions: decided.unwrap_or_default(),
-                prs: head.prs,
                 blockers: head.blockers,
+            },
+            lists: TaskLists {
+                prs: head.prs,
+                decisions: decided.unwrap_or_default(),
             },
             last: head.last,
             id: head.id,

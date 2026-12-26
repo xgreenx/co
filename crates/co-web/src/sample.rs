@@ -11,7 +11,7 @@ use co_core::IfThere as _;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use thiserror::Error;
 
-use crate::question::QUESTIONS;
+use crate::question::{QUESTIONS, STREAM_BY_TOPIC};
 
 /// Where a page keeps its copy of the samples it was built with.
 const COPY: &str = "answers";
@@ -26,9 +26,12 @@ const KEYED: &[(&str, &str)] = &[
     ("page.table", "stages"),
 ];
 
-/// Each route that a page may ask, with a sample of its answer.
+/// Each route that a page may ask, with a sample of its answer; one that answers in two forms has two.
 pub fn samples() -> impl Iterator<Item = (&'static str, &'static str)> {
-    QUESTIONS.into_iter().map(|question| (question.name, question.sample))
+    QUESTIONS
+        .into_iter()
+        .map(|question| (question.name, question.sample))
+        .chain([STREAM_BY_TOPIC])
 }
 
 /// How a page and this program don't fit.

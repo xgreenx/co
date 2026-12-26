@@ -22,13 +22,16 @@ use co_page::mail::{Mail, MailRoute, TaskMail};
 use co_page::members::{Crew, Member, MembersRoute};
 use co_page::merges::{HeldRequest, Merges, MergesRoute};
 use co_page::runs::{How, QueuedRun, RunEnd, RunsRoute, TestRuns, Tested, TestedRequest};
-use co_page::stream::{Changes, Entry, Held, Key, OpenWork, Source, Stream, StreamRoute, Streams, Topic};
+use co_page::stream::{
+    Answer, Changes, Entry, Held, Key, OpenWork, Source, Stream, StreamRoute, Streams, Topic, TopicChanges,
+};
 use co_page::table::TableRoute;
-use co_page::tasks::{RowMore, Stand, TaskMore, TasksRoute};
+use co_page::tasks::{Decided, OpenTask, RowMore, Stand, TaskMore, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_store::Stage;
 use co_store::store::StoreError;
 use jiff::{SignedDuration, Timestamp};
+use serde::Serialize;
 
 use co_fixtures::tasks::linked;
 
@@ -98,8 +101,27 @@ impl Page {
             topics: topics.iter().copied().collect(),
             poll,
             anew: false,
+            by_topic: false,
         });
-        answer.map_err(|refusal| refusal.to_string())
+        match answer.map_err(|refusal| refusal.to_string())? {
+            Answer::Together(changes) => Ok(changes),
+            Answer::ByTopic(changes) => panic!("it asked for all as one: {changes:?}"),
+        }
+    }
+
+    /// What a caller of `topics` hears now that holds each by itself.
+    fn each(&self, known: Option<&Held>, topics: &[Topic]) -> TopicChanges {
+        let answer = self.streams.serve(Stream {
+            known: known.cloned(),
+            topics: topics.iter().copied().collect(),
+            poll: Duration::ZERO,
+            anew: true,
+            by_topic: true,
+        });
+        match answer.expect("the changes") {
+            Answer::ByTopic(changes) => changes,
+            Answer::Together(changes) => panic!("it asked for each topic: {changes:?}"),
+        }
     }
 
     fn since(&self, known: Option<&Held>) -> Changes {
@@ -332,6 +354,12 @@ impl Company {
     fn moved(&self, part: Part) {
         self.page.desk.said.mail.room.moved(part);
     }
+
+    /// Changes what the open tasks say.
+    fn tasks(&self, change: impl FnOnce(&mut Vec<OpenTask>)) {
+        let mut open = self.open.answer.lock().expect("the tasks");
+        change(&mut open.as_mut().expect("the tasks").tasks);
+    }
 }
 
 /// A disk nobody looked at.
@@ -536,12 +564,140 @@ fn a_review_that_moves_no_request_on_sends_the_time_of_the_last_event_alone() {
     review(61);
     let first = page.since(None);
     let requests = first.set.iter().find_map(|entry| match entry {
-        Entry::Epic(epic) => epic.more.as_ref().map(|more| more.prs.len()),
+        Entry::Epic(epic) => epic.more.as_ref()?.lists.as_ref().map(|lists| lists.prs.len()),
         _ => None,
     });
     assert_eq!(requests, Some(1));
     review(62);
     assert_eq!(keys(&page.since(Some(&first.held))), [Key::Last(task("T-0001"))]);
+}
+
+/// T-0001 with two rows and 200 decisions of the owner, and `members` on the staff.
+fn decided(members: &[&str]) -> Company {
+    let desk = Desk::open(BEGAN);
+    let rows = [
+        "Menu | dev-1 | any | 3 | | | | open",
+        "Oven | dev-1 | any | 5 | | | | open",
+    ];
+    desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+    let company = Company::with(members, desk);
+    company.tasks(|tasks| {
+        let decided = (1..=200).map(|n| Decided {
+            id: format!("P-{n:04}").parse().expect("a decision's id"),
+            day: "2026-01-01".parse().expect("a day"),
+            text: None,
+        });
+        tasks[0].lists.decisions = decided.collect();
+    });
+    company
+}
+
+/// How long `answer` is on its way to the page.
+fn size(answer: &impl Serialize) -> usize {
+    serde_json::to_string(answer).expect("JSON").len()
+}
+
+/// Break: tell the decisions in the task's entry, and each move of a row, which moves its task's sums, sends them all.
+#[test]
+fn a_row_that_moves_costs_about_its_own_row() {
+    let company = decided(&[]);
+    let first = company.page.each(None, &[Topic::Table]);
+    company.tasks(|tasks| {
+        tasks[0].rows[1].more.state = Stand::Held;
+        tasks[0].more.filled = None;
+    });
+    company.moved(Part::Store);
+    let moved = company.page.each(Some(&first.held), &[Topic::Table]);
+    let table = &moved.topics[&Topic::Table];
+    let keys: Vec<Key> = table.set.iter().map(Entry::key).collect();
+    assert_eq!(
+        (table.whole, keys),
+        (false, vec![Key::Epic(task("T-0001")), row("Oven")])
+    );
+    let (all, one) = (size(&first), size(&moved));
+    assert!(all > 8_000 && one < 2_000, "{one} of {all} bytes");
+}
+
+/// Breaks: send what is held again with a topic that is new; leave a new one out that holds nothing; or call one changed
+/// that is not.
+#[test]
+fn another_view_brings_the_topics_that_were_not_held() {
+    let company = decided(&["ada"]);
+    let table = company.page.each(None, &[Topic::Table]);
+    let both = company
+        .page
+        .each(Some(&table.held), &[Topic::Table, Topic::Staff, Topic::Mail]);
+    let told: Vec<(Topic, bool, usize)> = both
+        .topics
+        .iter()
+        .map(|(topic, change)| (*topic, change.whole, change.set.len()))
+        .collect();
+    assert_eq!(told, [(Topic::Staff, true, 2), (Topic::Mail, true, 0)]);
+    assert_eq!(both.held.topics, [Topic::Table, Topic::Staff, Topic::Mail].into());
+    let (whole, view) = (size(&table), size(&both));
+    assert!(whole > 8_000 && view < 1_000, "{view} beside {whole} bytes");
+
+    let staff = company.page.each(Some(&both.held), &[Topic::Staff]);
+    assert_eq!((staff.topics, staff.held.topics), ([].into(), [Topic::Staff].into()));
+
+    let earlier = Held {
+        started: at(1),
+        ..both.held
+    };
+    let anew = company.page.each(Some(&earlier), &[Topic::Staff, Topic::Mail]);
+    assert!(anew.topics.len() == 2 && anew.topics.values().all(|change| change.whole));
+}
+
+/// Breaks: name an entry that went in each topic; or say of a topic that does not read that another one doesn't.
+#[test]
+fn what_went_and_what_does_not_read_stands_in_its_topic() {
+    let company = decided(&["ada", "bo"]);
+    let topics = [Topic::Table, Topic::Staff];
+    let first = company.page.each(None, &topics);
+    company.staff.is(Ok(crew(&["ada"])));
+    let left = company.page.each(Some(&first.held), &topics);
+    assert_eq!(left.topics.keys().collect::<Vec<_>>(), [&Topic::Staff]);
+    assert_eq!(left.topics[&Topic::Staff].gone, [member("bo")]);
+
+    company.staff.is(Err("no session reads"));
+    let lost = company.page.each(Some(&left.held), &topics);
+    assert_eq!(lost.topics.keys().collect::<Vec<_>>(), [&Topic::Staff]);
+    assert_eq!(lost.topics[&Topic::Staff].set, [Entry::Unread(Topic::Staff)]);
+}
+
+/// Whoever holds all topics as one reads the lists in the task's entry. Breaks: leave them out of it; send nothing where
+/// a list alone changed; or name an entry that such a caller doesn't know.
+#[test]
+fn a_list_that_changed_comes_in_its_task_for_who_holds_all_as_one() {
+    let company = decided(&[]);
+    let apart = company.page.each(None, &[Topic::Table]);
+    let first = company.page.since(None);
+    company.tasks(|tasks| tasks[0].lists.decisions.truncate(1));
+    company.moved(Part::Store);
+
+    let next = company.page.since(Some(&first.held));
+    let [Entry::Epic(epic)] = &next.set[..] else {
+        panic!("one task: {:?}", next.set)
+    };
+    let lists = epic.more.as_ref().and_then(|more| more.lists.as_ref());
+    assert_eq!(lists.map(|lists| lists.decisions.len()), Some(1));
+
+    let alone = company.page.each(Some(&apart.held), &[Topic::Table]);
+    let [Entry::Decided(decided)] = &alone.topics[&Topic::Table].set[..] else {
+        panic!("one list: {alone:?}")
+    };
+    assert_eq!(decided.decisions.len(), 1);
+
+    company.tasks(Vec::clear);
+    company.moved(Part::Store);
+    let unread = company.page.since(Some(&next.held));
+    assert!(
+        !unread
+            .gone
+            .iter()
+            .any(|key| matches!(key, Key::Decided(_) | Key::Requests(_))),
+        "{unread:?}"
+    );
 }
 
 /// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
@@ -576,6 +732,7 @@ fn a_held_state_reads_back_as_it_was_written() {
         topics: [Topic::Table, Topic::Staff].into(),
         poll: Duration::ZERO,
         anew: true,
+        by_topic: true,
     };
     let text = serde_json::to_string(&ask).expect("JSON");
     assert_eq!(serde_json::from_str::<Stream>(&text).expect("an ask"), ask);
@@ -722,8 +879,12 @@ fn an_ask_for_a_new_look_waits_for_no_rest() {
             topics: [topic].into(),
             poll: Duration::ZERO,
             anew: true,
+            by_topic: false,
         });
-        keys(&answer.expect("the state"))
+        let Ok(Answer::Together(state)) = answer else {
+            panic!("{answer:?}")
+        };
+        keys(&state)
     };
     company.staff.is(Ok(crew(&["ada", "bo"])));
     assert!(!anew(Topic::Mail).contains(&member("bo")));
