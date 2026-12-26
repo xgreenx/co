@@ -274,6 +274,7 @@ fn left(why: &str) -> Result<Standing, Refusal> {
         why: vec![why.to_owned()],
         base: false,
         bond: false,
+        readers: BTreeMap::new(),
     })
 }
 
@@ -1019,6 +1020,38 @@ fn a_line_that_is_not_its_authors_is_told_where_the_author_has_none() {
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
+/// Breaks: tell the author alone; tell the reviewer of what is not theirs; or tell them again at each look.
+#[test]
+fn the_reviewer_that_has_to_compare_again_hears_it_too() {
+    let mut desk = Desk::open();
+    let (its, theirs) = ("its author compares", "a reviewer compares");
+    desk.says(
+        URL,
+        Ok(Standing::Left {
+            why: vec![its.to_owned(), theirs.to_owned()],
+            base: false,
+            bond: true,
+            readers: BTreeMap::from([(theirs.to_owned(), "local_peer".to_owned())]),
+        }),
+    );
+    let tells = desk.duty.pass(&mut desk.told, desk.now).expect("a pass");
+    let [author, reviewer] = &tells[..] else {
+        panic!("{tells:?}");
+    };
+    assert_eq!(author.address, "local_developer");
+    assert!(author.text.contains(its) && author.text.contains(theirs));
+    assert_eq!(reviewer.address, "local_peer");
+    assert!(!reviewer.text.contains(its), "{}", reviewer.text);
+    assert!(
+        reviewer
+            .text
+            .ends_with(&format!("- {URL} at {HEAD}: {theirs}"))
+    );
+    desk.now += Duration::from_secs(60 * 10);
+    let tells = desk.duty.pass(&mut desk.told, desk.now).expect("a pass");
+    assert!(tells.is_empty(), "{tells:?}");
+}
+
 /// Break: tell the sender whoever it is, and what keeps the daemon's own line reaches nobody.
 #[test]
 fn what_keeps_the_daemons_own_line_is_told_to_a_team_lead() {
@@ -1052,11 +1085,13 @@ fn a_line_is_judged_again_when_something_moved() {
         why: vec!["its checks failed".to_owned()],
         base,
         bond: false,
+        readers: BTreeMap::new(),
     };
     let uncompared = || Standing::Left {
         why: vec!["its author has yet to compare what it shares".to_owned()],
         base: false,
         bond: true,
+        readers: BTreeMap::new(),
     };
     let nothing: fn(&Desk) = |_| ();
     let of_base: fn(&Desk) = |desk| desk.hears_of(None, Some(LATER));

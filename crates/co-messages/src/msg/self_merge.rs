@@ -2,7 +2,10 @@
 //! and which did. And what the daemon writes down of each merge it starts so: before the start, and how it ended.
 
 use std::{
-    collections::BTreeSet,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
     iter,
 };
 
@@ -110,6 +113,8 @@ pub enum Standing {
         base: bool,
         /// Whether some of it is what its author has to compare, whose answer is no event of the request either.
         bond: bool,
+        /// The reviewer that has to clear a line of `why`, by that line.
+        readers: BTreeMap<String, String>,
     },
     /// Nothing is missing.
     Merges(Box<Complete>),

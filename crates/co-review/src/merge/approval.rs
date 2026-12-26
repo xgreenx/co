@@ -248,8 +248,8 @@ impl Company<'_, Store> {
         if let Some(why) = self.unjudged(github, asked)? {
             return Err(no(why));
         }
-        if let Some(why) = self.unfitting(github, asked)? {
-            return Err(no(why));
+        if let Some(unfitting) = self.unfitting(github, asked)?.into_iter().next() {
+            return Err(no(unfitting.why));
         }
         if let Some(why) = state.approved_elsewhere(sha) {
             return Err(no(why));

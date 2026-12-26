@@ -63,9 +63,11 @@ pub use asking::{
     Ring,
     Weighed,
 };
+pub(crate) use bonded::Unfitting;
 pub use bonded::{
     AskedBond,
     AuthorsSides,
+    Compares,
 };
 use bonded::{
     Moved,

@@ -16,7 +16,10 @@ use co_store::{
     store::ReadStore,
     task::Tasks,
 };
-use indexmap::IndexMap;
+use indexmap::{
+    IndexMap,
+    IndexSet,
+};
 use serde::{
     Deserialize,
     Serialize,
@@ -170,11 +173,11 @@ impl fmt::Display for Moved {
     }
 }
 
-/// The other side of a bond as it stands now, which the author has yet to compare.
+/// The other side of a bond as it stands now, which somebody has yet to compare.
 #[derive(Debug)]
 struct Uncompared<'b> {
     bond: &'b AskedBond,
-    /// The commit of it that the author compared last.
+    /// The commit of it that they compared last.
     last: Option<&'b Sha>,
 }
 
@@ -190,6 +193,22 @@ impl fmt::Display for Uncompared<'_> {
         }
         f.write_str(")")
     }
+}
+
+/// What keeps a change from merging while the other side of a bond is not compared as it stands.
+#[derive(Clone, Debug)]
+pub(crate) struct Unfitting {
+    pub(crate) why: String,
+    pub(crate) by: Compares,
+}
+
+/// Who has to compare the other side of a bond.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compares {
+    /// The author of the change.
+    Author,
+    /// A reviewer of it: the session of the one that compared it last, none where none has.
+    Reviewer(Option<String>),
 }
 
 impl AskedHere {
@@ -263,23 +282,35 @@ impl AnswerLog {
         answers.flatten().find(|answer| answer.to == *question)
     }
 
-    /// Those of `sides`, the other sides of bonds as they are now, that its author has not compared at the commit each
-    /// stands at.
-    fn uncompared<'b>(&'b self, sides: &'b [AskedPoint]) -> Vec<Uncompared<'b>> {
+    /// Those of `sides`, the other sides of bonds as they are now, that somebody has not compared at the commit each stands
+    /// at, where `newest` gives the newest answer to a question by the commit it speaks of.
+    fn uncompared<'b>(
+        sides: &'b [AskedPoint],
+        newest: impl Fn(&Question) -> Option<Option<&'b Sha>>,
+    ) -> Vec<Uncompared<'b>> {
         let mut left = Vec::new();
         for point in sides {
             let AskedPlace::Bond(bond) = &point.place else {
                 continue;
             };
             for name in &point.questions {
-                let newest = self.newest(&point.question(name));
-                if newest.is_none_or(|answer| answer.compared.as_ref() != bond.commit()) {
-                    let last = newest.and_then(|answer| answer.compared.as_ref());
+                let last = newest(&point.question(name));
+                if last != Some(bond.commit()) {
+                    let last = last.flatten();
                     left.push(Uncompared { bond, last });
                 }
             }
         }
         left
+    }
+
+    /// The reviewers that compared other sides, those that did so last first; whoever `is_author` tells is none of them.
+    fn compared_by<'l>(&'l self, is_author: impl Fn(&str) -> bool) -> IndexSet<&'l str> {
+        let rows = self.0.iter().rev();
+        rows.filter(|row| matches!(row.body, RowBody::SidesAnswered { .. }))
+            .map(|row| row.session.as_str())
+            .filter(|session| !is_author(session))
+            .collect()
     }
 
     /// The newest answer about each bond in `asked` whose other side stands at another commit than it was compared at.
@@ -419,36 +450,79 @@ impl AnswerLog {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
-    /// Why the change at `at` can't merge yet: the other side of a bond of its rows stands at a commit that its author has
-    /// not compared. GitHub is asked for a change with a bond alone, and nobody outside the staff is asked about one.
+    /// Why the change at `at` can't merge yet: the other side of a bond of its rows stands at a commit that its author, or
+    /// each of its reviewers, has not compared. GitHub is asked for a change with a bond alone, and nobody is asked about
+    /// one from outside the staff.
     pub(crate) fn unfitting(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
-    ) -> Result<Option<String>, CompanyError> {
+    ) -> Result<Vec<Unfitting>, CompanyError> {
         let (questions, _) = Questions::of_approve(self.build)?;
         let Some(asked) = questions.as_ref().and_then(Questions::bonds) else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         if self.by_outsider(at)? {
-            return Ok(None);
+            return Ok(Vec::new());
         }
         let sides = self.sides_of(github, at.pr, &asked.name)?;
         if sides.is_empty() {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let log = AnswerLog::of(self.store.as_ref(), at.task_id, at.pr)?;
-        let left = log.uncompared(&sides);
-        if left.is_empty() {
-            return Ok(None);
+        let store = self.store.as_ref();
+        let log = AnswerLog::of(store, at.task_id, at.pr)?;
+        let mut unfitting = Vec::new();
+        let told = |left: &[Uncompared<'_>]| {
+            let left: Vec<String> = left.iter().map(Uncompared::to_string).collect();
+            left.join("; ")
+        };
+        let left = AnswerLog::uncompared(&sides, |question| {
+            log.newest(question).map(|answer| answer.compared.as_ref())
+        });
+        if !left.is_empty() {
+            let why = format!(
+                "its author has yet to compare what it shares, as that stands now: {}: co pr link {} {}",
+                told(&left),
+                at.task_id,
+                at.pr
+            );
+            unfitting.push(Unfitting {
+                why,
+                by: Compares::Author,
+            });
         }
-        let left: Vec<String> = left.iter().map(Uncompared::to_string).collect();
-        Ok(Some(format!(
-            "its author has yet to compare what it shares, as that stands now: {}: co pr link {} {}",
-            left.join("; "),
-            at.task_id,
-            at.pr
-        )))
+        let task = store.load(at.task_id)?;
+        let author = task.prs.get(at.pr);
+        let reviewers = log.compared_by(|session| {
+            author.is_some_and(|author| author == task.member_id(session))
+        });
+        let of_each = reviewers.iter().map(|session| {
+            let answers = log.sides_answered(session);
+            AnswerLog::uncompared(&sides, |question| {
+                let answer = answers.iter().find(|answer| answer.to == *question);
+                answer.map(|answer| answer.compared.as_ref())
+            })
+        });
+        let of_each: Vec<Vec<Uncompared<'_>>> = of_each.collect();
+        // One reviewer that compared it as it stands is enough: a push there would else call each of them.
+        if !of_each.iter().any(Vec::is_empty) {
+            let left = match of_each.into_iter().next() {
+                Some(of_last) => of_last,
+                None => AnswerLog::uncompared(&sides, |_| None),
+            };
+            let why = format!(
+                "a reviewer has yet to compare what it shares, as that stands now: {}: co pr diff {} shows it, and the \
+                 verdict given again with its `bonds` says what was compared",
+                told(&left),
+                at.pr
+            );
+            let last = reviewers.first().map(|session| (*session).to_owned());
+            unfitting.push(Unfitting {
+                why,
+                by: Compares::Reviewer(last),
+            });
+        }
+        Ok(unfitting)
     }
 
     /// The other sides of the bonds of the rows that `pr` is for, each with `question`: a place for each request of the

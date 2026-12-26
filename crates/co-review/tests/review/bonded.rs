@@ -24,10 +24,14 @@ use co_review::{
     answers::{
         AskedAt,
         AuthorsSides,
+        Compares,
         GivenAnswers,
         NoCallers,
     },
-    merge::StopKind,
+    merge::{
+        Stop,
+        StopKind,
+    },
 };
 
 use crate::{
@@ -138,13 +142,27 @@ impl Case {
         Ok(co.ask_author(&self.github, at, given.as_ref(), false)?)
     }
 
-    /// The one reason that a bond gives; empty where none does.
-    fn unfitting(&self) -> Outcome<String> {
-        Ok(match &self.stops()?[..] {
-            [] => String::new(),
-            [stop] if stop.kind == StopKind::Bond => stop.why.clone(),
-            more => return Err(format!("{more:?}").into()),
-        })
+    /// Who has yet to compare the other side before the merge, and the reasons.
+    fn unfitting(&self) -> Outcome<Vec<(Compares, String)>> {
+        let who = |stop: Stop| match stop.kind {
+            StopKind::Bond(by) => Ok((by, stop.why)),
+            _ => Err(format!("{stop:?}").into()),
+        };
+        self.stops()?.into_iter().map(who).collect()
+    }
+
+    /// `peer` reads the change and says in its approve what it compared.
+    fn peer_compares(&self) -> Outcome {
+        self.before("peer")?;
+        assert_eq!(self.verdict("peer", BESIDE)?, Ok(String::new()));
+        Ok(())
+    }
+
+    /// The author asks what the other side is now and says what it compared.
+    fn author_compares(&self) -> Outcome {
+        self.compare(None)?;
+        assert_eq!(self.compare(Some(COMPARED))?, done());
+        Ok(())
     }
 
     /// The other row has an open request at `head`.
@@ -385,45 +403,77 @@ fn an_answer_about_a_bond_says_what_was_compared() -> Outcome {
     Ok(())
 }
 
-/// A merge waits until the author compared the other side at its newest commit, and at what its merge made.
+/// A merge waits until the author and a reviewer compared the other side at its newest commit, and at what its merge made.
 ///
 /// Breaks: let an answer for an older commit pass; take the head of a merged request for its newest; keep a request whose
-/// answer is at the newest; or name no commit from which to read on.
+/// answers are at the newest; name no commit from which to read on; or ask a reviewer that nobody can name.
 #[test]
-fn a_merge_waits_until_the_author_compared_the_newest() -> Outcome {
+fn a_merge_waits_until_both_compared_the_newest() -> Outcome {
     let mut case = Case::of_bond()?;
     case.github = merge::github();
     case.push(HEAD, &["fn main() {}"]);
-    case.desk.write_as("local_developer", linked(OTHER))?;
-    case.is_for(OTHER, "Marks")?;
+    case.opened("c")?;
     case.desk = case.desk.approved(URL)?.later();
-    case.other(PrState::Open, &commit("c"), None);
-    let why = case.unfitting()?;
-    assert!(why.contains("at ccccccc: co pr link"), "{why}");
+    let left = case.unfitting()?;
+    let [
+        (Compares::Author, author),
+        (Compares::Reviewer(None), reviewer),
+    ] = &left[..]
+    else {
+        return Err(format!("{left:?}").into());
+    };
+    assert!(author.contains("at ccccccc: co pr link"), "{author}");
+    assert!(reviewer.contains("at ccccccc: co pr diff"), "{reviewer}");
+    case.author_compares()?;
+    assert!(matches!(
+        &case.unfitting()?[..],
+        [(Compares::Reviewer(None), _)]
+    ));
+    case.peer_compares()?;
+    assert_eq!(case.unfitting()?, []);
 
-    case.compare(None)?;
-    case.compare(Some(COMPARED))?;
-    assert_eq!(case.unfitting()?, "");
-
-    case.other(PrState::Open, &commit("d"), None);
-    let why = case.unfitting()?;
     let new = |from: &str, to: &str| {
         let (from, to) = (commit(from), commit(to));
         format!("https://github.com/{SECOND_REPO}/compare/{from}..{to}")
     };
-    assert!(why.contains("compared at ccccccc"), "{why}");
-    assert!(why.contains(&new("c", "d")), "{why}");
-    let said = case.compare(None)?;
-    assert!(said.contains(&new("c", "d")), "{said}");
-    case.compare(Some(COMPARED))?;
-    assert_eq!(case.unfitting()?, "");
+    let last = || Compares::Reviewer(Some("local_peer".to_owned()));
+    let moves = [
+        (PrState::Open, "d", None, new("c", "d")),
+        (PrState::Merged, "d", Some("e"), new("d", "e")),
+    ];
+    for (state, head, made, since) in moves {
+        case.other(state, &commit(head), made.map(commit).as_deref());
+        let left = case.unfitting()?;
+        let by: Vec<&Compares> = left.iter().map(|(by, _)| by).collect();
+        assert_eq!(by, [&Compares::Author, &last()]);
+        assert!(left.iter().all(|(_, why)| why.contains(&since)), "{left:?}");
+        assert!(case.compare(None)?.contains(&since));
+        case.author_compares()?;
+        let left = case.unfitting()?;
+        assert!(matches!(&left[..], [(by, _)] if *by == last()), "{left:?}");
+        case.peer_compares()?;
+        assert_eq!(case.unfitting()?, []);
+    }
+    Ok(())
+}
 
-    case.other(PrState::Merged, &commit("d"), Some(&commit("e")));
-    let why = case.unfitting()?;
-    assert!(why.contains(&new("d", "e")), "{why}");
-    case.compare(None)?;
-    case.compare(Some(COMPARED))?;
-    assert_eq!(case.unfitting()?, "");
+/// Breaks: ask each reviewer again once one compared it.
+#[test]
+fn one_reviewer_compares_it_for_the_merge() -> Outcome {
+    let mut case = Case::of_bond()?;
+    case.github = merge::github();
+    case.push(HEAD, &["fn main() {}"]);
+    case.opened("c")?;
+    case.desk = case.desk.approved(URL)?.later();
+    case.author_compares()?;
+    case.before("lead")?;
+    assert_eq!(case.verdict("lead", BESIDE)?, Ok(String::new()));
+    case.peer_compares()?;
+    case.other(PrState::Open, &commit("d"), None);
+    case.author_compares()?;
+    case.before("lead")?;
+    assert_eq!(case.verdict("lead", BESIDE)?, Ok(String::new()));
+    assert_eq!(case.unfitting()?, []);
     Ok(())
 }
 
@@ -434,13 +484,19 @@ fn a_merge_waits_for_no_side_that_nobody_asks_about() -> Outcome {
     case.github = merge::github();
     case.push(HEAD, &["fn main() {}"]);
     case.desk = case.desk.approved(URL)?.later();
-    let why = case.unfitting()?;
-    assert!(why.contains("it has no request yet"), "{why}");
+    let left = case.unfitting()?;
+    assert!(
+        left.len() == 2
+            && left
+                .iter()
+                .all(|(_, why)| why.contains("it has no request yet")),
+        "{left:?}"
+    );
     case.rows("dropped")?;
-    assert_eq!(case.unfitting()?, "");
+    assert_eq!(case.unfitting()?, []);
     case.rows("open")?;
     case.set("questions.toml", SET_ALONE)?;
-    assert_eq!(case.unfitting()?, "");
+    assert_eq!(case.unfitting()?, []);
     Ok(())
 }
 
