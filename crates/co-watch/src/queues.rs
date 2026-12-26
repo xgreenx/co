@@ -3,8 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
+use co_core::StaffLimits;
 use co_core::daemon::{Route, Serves};
-use co_core::{Clock as _, StaffLimits};
 use co_store::queue::{Queue, QueueError};
 use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
