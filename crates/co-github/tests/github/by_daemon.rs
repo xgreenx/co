@@ -559,7 +559,8 @@ impl Meter for Purse {
     }
 }
 
-/// Break: count a list as one call, however many pages it has, or follow a page without its count.
+/// Break: count a list as one call, however many pages it has, follow a page without its count, or take the head off a
+/// page before its link is read.
 #[test]
 fn each_page_on_the_owners_login_is_a_call_of_its_own() {
     let page = |next: &str, body: &str| Answer::ok(format!("HTTP/2.0 200 OK\r\nLink: {next}\r\n\r\n{body}"));
@@ -567,13 +568,19 @@ fn each_page_on_the_owners_login_is_a_call_of_its_own() {
     let last = "<https://api.github.com/repositories/1/pulls/7/reviews?page=1>; rel=\"prev\"";
     let read = Read::Reviews { pr: pr() };
     for (calls, whole) in [(2, true), (1, false), (0, false)] {
-        let gh = ScriptedGh::new(&[page(next, "[]"), page(last, "[]")]);
-        let told = read.of(&gh.gh().metered(Purse(AtomicUsize::new(calls))));
-        match whole {
-            true => assert!(matches!(told, Told::Read { .. }), "{told:?}"),
-            false => assert!(matches!(&told, Told::Spent(why) if why == "used up"), "{told:?}"),
+        for hears_limits in [false, true] {
+            let gh = ScriptedGh::new(&[page(next, "[]"), page(last, "[]")]);
+            let github = match hears_limits {
+                true => gh.gh().hearing_limits(),
+                false => gh.gh(),
+            };
+            let told = read.of(&github.metered(Purse(AtomicUsize::new(calls))));
+            match whole {
+                true => assert!(matches!(told, Told::Read { .. }), "{told:?}"),
+                false => assert!(matches!(&told, Told::Spent(why) if why == "used up"), "{told:?}"),
+            }
+            assert_eq!(gh.tokens().len(), calls);
         }
-        assert_eq!(gh.tokens().len(), calls);
     }
 }
 

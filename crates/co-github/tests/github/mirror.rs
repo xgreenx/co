@@ -41,6 +41,36 @@ fn a_merge_is_clean_or_conflicts_or_fails() {
     assert!(merge(&"f".repeat(40)).is_err(), "no such commit");
 }
 
+/// Break: end at the merge git cannot make, or give its error to another.
+#[test]
+fn many_merges_each_have_their_answer_and_one_that_fails_holds_up_no_other() {
+    let suite = Suite::open().expect("a folder");
+    let at = suite.root().join("work");
+    at.init("main");
+    let commit = |file: &str, text: &str| {
+        fs::write(at.join(file), text).expect("a file");
+        sha(&at.commit_all(file))
+    };
+    let start = commit("a.txt", "one\n");
+    let ours = commit("a.txt", "ours\n");
+    at.run(&["checkout", "-q", "--detach", start.as_str()]);
+    let beside = commit("b.txt", "beside\n");
+    let theirs = commit("a.txt", "theirs\n");
+    let lacking = sha(&"f".repeat(40));
+    let heads = [&beside, &lacking, &theirs, &lacking, &beside];
+    let merges = Merging::all(&at.join(".git"), &heads.map(|head| (&ours, head))).expect("git runs");
+    let told: Vec<_> = merges
+        .iter()
+        .map(|merging| match merging {
+            Ok(Merging::Clean(_)) => "clean".to_owned(),
+            Ok(Merging::Conflicts { files, .. }) => files.join(" "),
+            Err(_) => "failed".to_owned(),
+        })
+        .collect();
+    assert_eq!(told, ["clean", "failed", "a.txt", "failed", "clean"]);
+    assert!(Merging::all(&at.join(".git"), &[]).expect("nothing to run").is_empty());
+}
+
 /// The request's own repository, as GitHub names a branch's.
 const SITE: &str = r#"{"full_name":"Acme/Site"}"#;
 

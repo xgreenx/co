@@ -40,7 +40,7 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [features]
-# test-helpers: what only the suites call: how many reads of a log a tally made, and the bytes its buffer holds.
+# test-helpers: what only the suites call: how many reads of a log and of a folder a tally made, and the bytes its buffer holds.
 test-helpers = []
 
 [dev-dependencies]

@@ -137,6 +137,11 @@ impl LiveLooks {
         }
     }
 
+    /// What it asks.
+    pub fn github(&self) -> &Gh {
+        &self.github
+    }
+
     /// Which approves count at a head.
     fn carry(&self) -> Carry<'_> {
         Carry::new(&*self.github, self.known.clone(), Carry::monotonic()).looking(self.second_look.clone())
@@ -159,6 +164,7 @@ impl Judges for LiveLooks {
             checkout: &self.main,
             home: &self.home,
             env: &env,
+            staff: &*self.store,
         };
         let set = self.settings.now();
         Ok(self.company(&set).whose(&*self.github, &self.buttons(), &files, line)?)
@@ -258,6 +264,7 @@ impl LineJudges for LiveLines {
             checkout: &self.looks.main,
             home: &self.looks.home,
             env: &env,
+            staff: &*self.looks.store,
         };
         let by = Judging {
             lines: &RoomLines(&self.looks.room),

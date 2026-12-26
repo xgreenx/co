@@ -968,6 +968,7 @@ impl Cli {
             files = used.files,
             bytes = used.bytes,
             looks = used.looks,
+            tallies = used.tallies,
             "what the command asked of the system"
         );
         code

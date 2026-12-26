@@ -243,13 +243,15 @@ struct RateLimit {
 }
 
 impl Gh {
+    /// What the answers said of the limits of `payer` since this was last asked; it asks GitHub nothing.
+    pub fn told(&self, payer: &Payer) -> BTreeMap<Quota, Limit> {
+        self.api.rates.take(payer)
+    }
+
     /// What GitHub says of the limits of `payer`; none where the App gives no token for it. The question takes from no
     /// limit, so it is neither counted nor held by a pause.
     pub fn limits(&self, payer: &Payer) -> Result<Option<Limits>> {
         if let (Payer::App(account), Some(connections)) = (payer, &self.api.connections) {
-            if let Some(told) = self.api.rates.take(account) {
-                return Ok(Some(told));
-            }
             let Some(app) = self.api.app(account) else {
                 return Ok(None);
             };

@@ -4,10 +4,12 @@ use std::path::Path;
 use std::time::Duration;
 use std::{fs, io};
 
+use co_core::Sha;
+
 use crate::github::Result;
 use crate::github::process::{Run, Tool};
 
-/// How long one merge may take.
+/// How long one git may take over its merges.
 const DEADLINE: Duration = Duration::from_secs(600);
 
 /// What git makes of merging one commit into another.
@@ -40,28 +42,55 @@ impl Merging {
     /// Merges `theirs` into `ours` in the bare repository at `repo`, under no setting of the user's. A git that cannot
     /// make the merge is an error, never a conflict.
     pub fn of(repo: &Path, ours: &str, theirs: &str) -> Result<Merging> {
-        Merging::tried(repo, &[ours, theirs])
+        Merging::tried(repo, &[format!("{ours} {theirs}")])?.remove(0)
     }
 
     /// What git's own revert of the way from `start` to `landed` gives on top of `ours`.
     pub fn without(repo: &Path, ours: &str, (start, landed): (&str, &str)) -> Result<Merging> {
-        Merging::tried(repo, &[&format!("--merge-base={landed}"), ours, start])
+        Merging::tried(repo, &[format!("{landed} -- {ours} {start}")])?.remove(0)
     }
 
-    fn tried(repo: &Path, sides: &[&str]) -> Result<Merging> {
+    /// Merges the second into the first of each of `pairs` as [`Merging::of`] does, all in one git; an answer for each,
+    /// in their order.
+    pub fn all(repo: &Path, pairs: &[(&Sha, &Sha)]) -> Result<Vec<Result<Merging>>> {
+        let lines: Vec<String> = pairs.iter().map(|(ours, theirs)| format!("{ours} {theirs}")).collect();
+        Merging::tried(repo, &lines)
+    }
+
+    /// An answer for each of `lines`, a merge as git's `--stdin` takes it. git ends at the first that it cannot make, so
+    /// those after it go to another.
+    fn tried(repo: &Path, lines: &[String]) -> Result<Vec<Result<Merging>>> {
         let git = Tool::own_git().with_deadline(DEADLINE);
-        let args = ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z"];
-        let command = git.command(&[&args[..], sides].concat()).cwd(repo);
-        let done = command.within(&git.process)?;
-        let mut parts = done.stdout.split('\0').filter(|part| !part.is_empty());
-        let tree = parts.next().map(str::to_owned);
-        match (done.code, tree) {
-            (Some(0), Some(tree)) => Ok(Merging::Clean(tree)),
-            (Some(1), Some(tree)) => Ok(Merging::Conflicts {
-                tree,
-                files: parts.map(str::to_owned).collect(),
-            }),
-            _ => Err(done.failed(command.line())),
+        let mut tried = Vec::with_capacity(lines.len());
+        while let Some(left) = lines.get(tried.len()..).filter(|left| !left.is_empty()) {
+            let args = ["merge-tree", "--stdin", "--name-only", "--no-messages", "-z"];
+            let command = git.command(&args).cwd(repo).input(left.join("\n") + "\n");
+            let done = command.within(&git.process)?;
+            let mut parts = done.stdout.split('\0');
+            let made = left.iter().map_while(|_| Merging::printed(&mut parts)).map(Ok);
+            tried.extend(made);
+            if let Some(line) = lines.get(tried.len()) {
+                tried.push(Err(done.failed(format!("{} <<< '{line}'", command.line()))));
+            }
+        }
+        Ok(tried)
+    }
+
+    /// The next merge of what git printed: whether it is clean, its tree, its files with a conflict, and an empty part
+    /// that ends it. None where git ended before it was through.
+    fn printed<'p>(parts: &mut impl Iterator<Item = &'p str>) -> Option<Merging> {
+        let (clean, tree) = (parts.next()?, parts.next()?.to_owned());
+        let mut files = Vec::new();
+        loop {
+            match parts.next()? {
+                "" => break,
+                file => files.push(file.to_owned()),
+            }
+        }
+        match clean {
+            "1" => Some(Merging::Clean(tree)),
+            "0" => Some(Merging::Conflicts { tree, files }),
+            _ => None,
         }
     }
 }

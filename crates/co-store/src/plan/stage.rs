@@ -6,7 +6,7 @@ use co_core::{At, Group, PullRequestRef};
 use co_github::Checks;
 use serde::{Deserialize, Serialize};
 
-use super::{RowState, Wait};
+use super::{OwnerCell, RowState, Wait};
 use crate::steps::{StepText, Steps};
 use crate::task::Turn;
 
@@ -182,13 +182,43 @@ impl Next {
         match state {
             RowState::Held(words) => Next::Come(Wait::State(words.clone())),
             RowState::Waits { wait, .. } if !going => Next::Come(wait.clone()),
-            RowState::Ready(_) => Next::by_requests(requests, steps).unwrap_or_else(|| Next::Begin(state.to_string())),
+            RowState::Ready(who) => {
+                Next::by_requests(requests, steps).unwrap_or_else(|| Next::Begin(Next::begun_by(who.as_ref())))
+            }
             RowState::Waits { .. }
             | RowState::Taken(_)
             | RowState::InReview { .. }
             | RowState::Done
             | RowState::Dropped => Next::by_requests(requests, steps).unwrap_or(Next::Write),
         }
+    }
+
+    /// Who begins a row whose owner cell reads `who`.
+    fn begun_by(who: Option<&OwnerCell<'_>>) -> String {
+        match who {
+            Some(OwnerCell::Free(role)) => format!("any free {role} may begin it"),
+            Some(OwnerCell::Wish(name) | OwnerCell::Took { by: name, .. }) => format!("{name} may begin it"),
+            Some(OwnerCell::Only(names)) => format!("only {} may begin it", names.join(" or ")),
+            None => "its plan names nobody who may begin it".to_owned(),
+        }
+    }
+
+    /// Its words without the names of what the row waits for, for a reader that lists those behind them; none where it
+    /// waits for nothing that its plan names.
+    pub fn unnamed(&self) -> Option<String> {
+        match self {
+            Next::Come(Wait::For(_)) => Some("waits for".to_owned()),
+            Next::Lift(next) => next.unnamed().map(|words| next.lifted(&words)),
+            _ => None,
+        }
+    }
+
+    /// The words of a stopped row that needs this once the stop is lifted, which `words` say.
+    fn lifted(&self, words: &str) -> String {
+        format!(
+            "goes on once the owner lifts the stop; it stood at: {}: {words}",
+            self.stage()
+        )
     }
 
     /// This, for a row that the owner's stop holds.
@@ -302,26 +332,26 @@ impl fmt::Display for Next {
     /// What comes next and who does it.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Next::Lift(next) => write!(f, "the owner lifts the stop; it stood at: {}: {next}", next.stage()),
+            Next::Lift(next) => f.write_str(&next.lifted(&next.to_string())),
             Next::Come(wait) if wait.is_followed() => write!(f, "{wait}"),
             Next::Come(wait) => write!(f, "{wait}; {}", wait.ended_by()),
             Next::Begin(ready) => f.write_str(ready),
-            Next::Write => f.write_str("its member opens a request"),
-            Next::Build(step) => write!(f, "its member's next step: {step}"),
-            Next::Finish => f.write_str("its member makes the draft ready"),
-            Next::Place => f.write_str("finished, a place among the ready requests of its repository"),
-            Next::Theirs => f.write_str("finished, the author of the request that took it in goes on with that"),
-            Next::Mend => f.write_str("its member mends a failed check"),
-            Next::Answer => f.write_str("its member answers the changes asked for"),
-            Next::Approve(groups) if groups.is_empty() => f.write_str("a reviewer approves its newest version"),
-            Next::Approve(groups) => write!(f, "approves by {}", Turn::positions(groups)),
-            Next::Check => f.write_str("approved, its checks still run"),
-            Next::Merge => f.write_str("approved, the merge"),
-            Next::Serve => f.write_str("a version of co that holds it"),
-            Next::Confirm => {
-                f.write_str("its member looks whether it serves and ends it, or goes on with its next part")
+            Next::Write => f.write_str("is being written"),
+            Next::Build(step) => write!(f, "its next step is being written: {step}"),
+            Next::Finish => f.write_str("is a draft that its member finishes"),
+            Next::Place => f.write_str("is finished, waits for a place among the requests in review"),
+            Next::Theirs => f.write_str("is finished, goes on with the request that took it in"),
+            Next::Mend => f.write_str("a check failed, which its member mends"),
+            Next::Answer => f.write_str("its member makes the changes that a reviewer asked for"),
+            Next::Approve(groups) if groups.is_empty() => {
+                f.write_str("waits for a reviewer to approve its newest version")
             }
-            Next::Look => f.write_str("its member looks at it live and ends it, or goes on with its next part"),
+            Next::Approve(groups) => write!(f, "waits for the approval of {}", Turn::positions(groups)),
+            Next::Check => f.write_str("is approved, its checks still run"),
+            Next::Merge => f.write_str("is approved, is merged next"),
+            Next::Serve => f.write_str("is merged, waits for the next version of co"),
+            Next::Confirm => f.write_str("is merged, its member looks whether it serves"),
+            Next::Look => f.write_str("is live, its member looks at it a last time"),
         }
     }
 }

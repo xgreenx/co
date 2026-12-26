@@ -49,11 +49,11 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         sha: Option<&Sha>,
         tasks: impl IntoIterator<Item = &'a Task>,
     ) -> Result<Said, C::Error> {
-        let last: IndexMap<&str, &Verdict> = self
-            .tally(&pr.into(), sha, None)?
+        let tally = self.tally(&pr.into(), sha, None)?;
+        let last: IndexMap<&str, &Verdict> = tally
             .whole
-            .into_iter()
-            .map(|((_, role), verdict)| (role, verdict))
+            .iter()
+            .map(|((_, role), verdict)| (*role, *verdict))
             .collect();
         let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
         let checks =
@@ -161,6 +161,23 @@ impl<G: GitHub + ?Sized> Judge<'_, G> {
             _ if asked && pin(files)?.groups().is_some() => said.company(),
             ruling => ruling,
         })
+    }
+
+    /// What [`Judge::pin`] finds of a request in `repo`, whose list of files is read only where the table names a line
+    /// of that repository; not a move of one where GitHub may have cut the list short.
+    pub fn pin_of<F: AsRef<[FileDiff]>>(
+        &self,
+        repo: &Repo,
+        files: impl FnOnce() -> Result<Option<F>, GitHubError>,
+        approvals: &dyn Approvals,
+    ) -> Result<Pin, GitHubError> {
+        if !self.table.pins.iter().any(|pin| pin.repo == *repo) {
+            return Ok(Pin::Not);
+        }
+        match files()? {
+            Some(files) => self.pin(repo, files.as_ref(), approvals),
+            None => Ok(Pin::Not),
+        }
     }
 
     /// The five facts on which a change of `files` in `repo` moves a pinned line on that line's reviews alone: the four

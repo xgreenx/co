@@ -2,6 +2,7 @@
 //! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
 use co_store::store::ReadStore;
+use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -141,14 +142,8 @@ impl State {
         if let Some(pin) = self.pin.get() {
             return Ok(pin);
         }
-        let repo = &self.standing.pr.repo;
-        let pin = match table.pins.iter().any(|pin| pin.repo == *repo) {
-            true => match self.files(github)? {
-                Some(files) => Judge { table, github }.pin(repo, files, approvals)?,
-                None => Pin::Not,
-            },
-            false => Pin::Not,
-        };
+        let judge = Judge { table, github };
+        let pin = judge.pin_of(&self.standing.pr.repo, || self.files(github), approvals)?;
         Ok(self.pin.get_or_init(|| pin))
     }
 }
@@ -328,6 +323,20 @@ impl Approved {
             None => Some("no approval of its newest version".to_owned()),
         }
     }
+
+    /// What the change lacks for its merge, in words, if anything: a pinned line whose five facts hold, as `pin` says,
+    /// and that asks no role needs no approve.
+    pub(crate) fn lacks_beside<P: Borrow<Pin>>(&self, pin: impl FnOnce() -> Result<P, GitHubError>) -> Option<String> {
+        let lacks = self.lacks()?;
+        match pin().as_ref().map(P::borrow) {
+            Ok(Pin::Proven(proven)) if proven.groups.is_empty() => None,
+            Ok(Pin::Not | Pin::Proven(_)) => Some(lacks),
+            Ok(Pin::Unproven(fact)) => Some(format!("{lacks}, since its pinned line's fact fails: {fact}")),
+            Err(error) => Some(format!(
+                "{lacks}, since GitHub did not say whether its pinned line may move on no review: {error}"
+            )),
+        }
+    }
 }
 
 impl Standing {
@@ -399,7 +408,7 @@ impl Standing {
 
     /// The head's checks: the ones that failed by name, the ones billing kept from starting apart. Once the required
     /// ones passed, a cancelled one is named as that and fails nothing.
-    fn checks(&self) -> String {
+    pub(crate) fn checks(&self) -> String {
         let required = self.ci.required_checks();
         let through = required == RequiredChecks::Passed;
         let (cancelled, failing): (Vec<_>, Vec<_>) = self
@@ -691,7 +700,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
-    /// What the approves of `pr` at `head` lack for its merge, in words; none where every review it needs is in.
+    /// What `pr` lacks at `head` for its merge, in words; none where every review it needs is in, or its pinned line
+    /// moves on none.
     pub fn lacks_at(
         &mut self,
         github: &impl GitHub,
@@ -700,7 +710,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     ) -> Result<Option<String>, CompanyError> {
         let listing = self.store.as_ref().tasks()?;
         let approved = Approved::read(&listing, self.config, github, self.carry.as_mut(), (pr, head))?;
-        Ok(approved.lacks())
+        if listing.task_of(&pr.into()).is_none() {
+            return Ok(approved.lacks());
+        }
+        let table = &self.config.approvals.merge;
+        let reviews = self.stored_reviews(github);
+        let judge = Judge { table, github };
+        Ok(approved.lacks_beside(|| judge.pin_of(&pr.repo, || github.whole_files(pr), &reviews)))
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
@@ -716,11 +732,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let standing = &self.standing;
-        let (ci, merge) = (&standing.ci, &standing.merge);
-        let draft = if ci.draft { ", draft" } else { "" };
-        writeln!(f, "{}: {}{draft}", standing.pr, merge.state)?;
-        writeln!(f, "head: {} into {}", ci.head, ci.base)?;
-        if merge.state == PrState::Open {
+        let open = standing.merge.state == PrState::Open;
+        write!(f, "{}", Opening(standing))?;
+        if open {
             writeln!(f, "mergeable: {}", standing.mergeable())?;
             match &self.holds {
                 Ok(holds) => holds.iter().try_for_each(|hold| writeln!(f, "held: {}", Held(hold)))?,
@@ -728,41 +742,12 @@ impl fmt::Display for State {
             }
         }
         writeln!(f, "checks: {}", standing.checks())?;
-        match &self.reviews {
-            None => writeln!(f, "verdicts: no task links it")?,
-            Some((task, last)) if last.is_empty() => writeln!(f, "verdicts in {task}: none")?,
-            Some((task, last)) => {
-                writeln!(f, "verdicts in {task}:")?;
-                for verdict in last {
-                    let LastVerdict {
-                        role,
-                        by,
-                        decision,
-                        checks,
-                        sha,
-                        beside,
-                        back,
-                        ..
-                    } = verdict;
-                    let (role, sha) = (called(role.as_str()), sha.as_ref());
-                    let claims = Verdict::claims(checks);
-                    let place = if *beside { ", beside the seats" } else { "" };
-                    let back = match back.as_slice() {
-                        [] => String::new(),
-                        globs => format!("; back for {}", globs.join(", ")),
-                    };
-                    match sha == Some(&ci.head) {
-                        true => writeln!(f, "- {role} {by}: {decision} at this head{claims}{place}{back}")?,
-                        false => writeln!(
-                            f,
-                            "- {role} {by}: {decision} at {}, not this head{claims}{place}{back}",
-                            sha.map_or("", ShortSha::short_sha)
-                        )?,
-                    }
-                }
-            }
-        }
-        if self.reviews.is_some() && merge.state == PrState::Open {
+        let reviews = Reviews {
+            given: self.reviews.as_ref(),
+            head: &standing.ci.head,
+        };
+        write!(f, "{reviews}")?;
+        if self.reviews.is_some() && open {
             let waits = match &self.waits {
                 Ok(path) => path.as_ref().map(Critical::to_string),
                 Err(why) => Some(why.reason().to_owned()),
@@ -772,7 +757,76 @@ impl fmt::Display for State {
                 writeln!(f, "missing: {}", missing.join("; "))?;
             }
         }
-        let said: Vec<&Note> = standing.said().collect();
+        write!(f, "{}", People(standing))
+    }
+}
+
+/// The lines that name a pull request, how it stands and its head.
+pub(crate) struct Opening<'s>(pub(crate) &'s Standing);
+
+impl fmt::Display for Opening<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Standing { pr, ci, merge, .. } = self.0;
+        let draft = if ci.draft { ", draft" } else { "" };
+        writeln!(f, "{pr}: {}{draft}", merge.state)?;
+        writeln!(f, "head: {} into {}", ci.head, ci.base)
+    }
+}
+
+/// The lines of the reviewers' last verdicts on a pull request at `head`.
+pub(crate) struct Reviews<'s> {
+    /// The task that links it, with them.
+    pub(crate) given: Option<&'s (String, Vec<LastVerdict>)>,
+    pub(crate) head: &'s Sha,
+}
+
+impl fmt::Display for Reviews<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let last = match self.given {
+            None => return writeln!(f, "verdicts: no task links it"),
+            Some((task, last)) if last.is_empty() => return writeln!(f, "verdicts in {task}: none"),
+            Some((task, last)) => {
+                writeln!(f, "verdicts in {task}:")?;
+                last
+            }
+        };
+        for verdict in last {
+            let LastVerdict {
+                role,
+                by,
+                decision,
+                checks,
+                sha,
+                beside,
+                back,
+                ..
+            } = verdict;
+            let (role, sha) = (called(role.as_str()), sha.as_ref());
+            let claims = Verdict::claims(checks);
+            let place = if *beside { ", beside the seats" } else { "" };
+            let back = match back.as_slice() {
+                [] => String::new(),
+                globs => format!("; back for {}", globs.join(", ")),
+            };
+            match sha == Some(self.head) {
+                true => writeln!(f, "- {role} {by}: {decision} at this head{claims}{place}{back}")?,
+                false => writeln!(
+                    f,
+                    "- {role} {by}: {decision} at {}, not this head{claims}{place}{back}",
+                    sha.map_or("", ShortSha::short_sha)
+                )?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The lines of what people wrote on a pull request since its last push.
+struct People<'s>(&'s Standing);
+
+impl fmt::Display for People<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let said: Vec<&Note> = self.0.said().collect();
         if said.is_empty() {
             return writeln!(f, "people since the last push: nothing");
         }

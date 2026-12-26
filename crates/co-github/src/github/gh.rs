@@ -89,6 +89,7 @@ impl Gh {
                 app_alone: false,
                 connections: None,
                 rates: Arc::default(),
+                heads: false,
                 meter: None,
             },
             files: Arc::default(),
@@ -136,6 +137,17 @@ impl Gh {
         Self {
             api: Api {
                 connections: Some(Arc::new(connections)),
+                ..self.api
+            },
+            ..self
+        }
+    }
+
+    /// The same, hearing the limits from the head of each answer that `gh` carries too, for [`Gh::told`].
+    pub fn hearing_limits(self) -> Self {
+        Self {
+            api: Api {
+                heads: true,
                 ..self.api
             },
             ..self

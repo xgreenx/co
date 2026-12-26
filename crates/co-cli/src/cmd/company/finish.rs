@@ -30,7 +30,7 @@ pub struct FinishArgs {
     #[arg(long = "result", value_name = "link|file|M-id|P-id")]
     results: Vec<Proof>,
     /// What was seen of it live, in one line: what you ran or looked at, where, and what it showed. A row that
-    /// changes a program does not end without it.
+    /// changes a program does not end without it, and stays open while what shows it is still to come.
     #[arg(long, value_name = "what, where, what it showed")]
     seen: Option<LiveLook>,
     /// How the sentences of the row's text stand, by the numbers `co finish` prints without it: `1,3-5=done`, or

@@ -970,9 +970,13 @@ impl<'a> Carry<'a> {
             return Ok(false);
         };
         let repo = &pr.repo;
+        let below = self.below(pr, base, head)?;
+        if below.is_empty() {
+            return Ok(false);
+        }
+        let now = self.lines(repo, &base.tip, head, true)?;
         let mut fits = 0;
-        for below in self.below(pr, base, head)? {
-            let now = self.lines(repo, &base.tip, head, true)?;
+        for below in below {
             if now != self.lines(repo, &below.head, given, true)? {
                 continue;
             }

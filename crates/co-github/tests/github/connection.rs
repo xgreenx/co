@@ -1,6 +1,6 @@
 //! The App's reads over connections of co's own, against a server on this machine whose certificate the test makes.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use co_core::{Env, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Answers, ConnectionError, Connections, Gh, GitHub as _, GitHubError, Limit, Payer, Reach, ReadTokens};
+use co_github::{
+    Answers, ConnectionError, Connections, Gh, GitHub as _, GitHubError, Limit, Payer, Quota, Reach, ReadTokens,
+};
 use jiff::{SignedDuration, Timestamp};
 use rustls::crypto::ring;
 use rustls::pki_types::pem::PemObject as _;
@@ -535,7 +537,7 @@ fn a_used_up_limit_holds_as_long_as_github_says() {
     }
 }
 
-/// Break: ask for the limits each time.
+/// Break: tell what an answer said more than once.
 #[test]
 fn the_answers_tell_the_limits() {
     let rate = |kind: &str, used: u64| {
@@ -560,10 +562,10 @@ fn the_answers_tell_the_limits() {
     main_of(&gh).expect("an answer");
     gh.pr_states(&[pull()]).and_then(Answers::whole).expect("an answer");
     let payer = Payer::App("acme".to_owned());
-    let told = gh.limits(&payer).expect("the limits").expect("the App's");
-    assert_eq!((told.rest, told.graphql), (limit(3), limit(4)));
+    let told = gh.told(&payer);
+    assert_eq!(told, [(Quota::GraphQl, limit(4)), (Quota::Rest, limit(3))].into());
+    assert_eq!(gh.told(&payer), BTreeMap::new());
     assert_eq!(server.on().len(), 2);
-    // Nothing was read since, so GitHub is asked.
     let told = gh.limits(&payer).expect("the limits").expect("the App's");
     assert_eq!((told.rest, told.graphql), (limit(7), limit(8)));
     assert!(server.asked()[2].text.starts_with("GET /rate_limit HTTP/1.1\r\n"));

@@ -93,7 +93,7 @@ impl World {
     /// Keeps an index with `items` of the base, as the daemon does.
     fn indexed(&self, items: &str) -> Outcome {
         let index = format!(
-            r#"{{"commit":"{}","items":[{items}],"traits":[],"test_modules":[]}}"#,
+            r#"{{"commit":"{}","items":[{items}],"traits":[],"used":[],"test_modules":[]}}"#,
             self.base
         );
         Ok(Shelf::of(&self.state()?, &"acme/station".parse()?).keep(&Index::read(index.as_bytes())?)?)
