@@ -988,7 +988,7 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
         .verdicts()
         .map(|given| given.body.subject.to_string())
         .collect();
-    assert_eq!(judged, ["C-0001", "C-0001", URL]);
+    assert_eq!(judged, ["route", "C-0001", "C-0001", URL]);
     for on in ["C-0001", link] {
         assert_eq!(task.thread(&subject(on)).len(), 2, "{on}");
         assert!(task.holds(&subject(on)), "{on}");

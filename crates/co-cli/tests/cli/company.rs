@@ -1317,11 +1317,11 @@ fn a_misspelt_task_or_link_is_no_command() {
                 "http://github.com/o/r/pull/9",
                 "approve",
             ],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (
             &["verdict", "T-0001", "release:one", "approve"],
-            "not a PR link, a release",
+            "not a change, a release",
         ),
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),

@@ -1,6 +1,7 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
 use std::{
+    cell::OnceCell,
     collections::{
         BTreeMap,
         BTreeSet,
@@ -652,28 +653,37 @@ impl Write<'_> {
         text: Option<&str>,
     ) -> Result<Task, LoadError> {
         let task_id = self.spelt(task_id)?.to_owned();
-        // The first event of a task opens it: there is none to read yet.
-        let before = match &body {
-            Body::Created(_) => None,
-            _ => Some(self.store.aside(|| self.shared(&task_id))?),
+        // Read only for a body that names a change: the first event of a task has none to read yet.
+        let stands = || self.store.aside(|| self.shared(&task_id));
+        let before = OnceCell::new();
+        let number_of = |pr: &_| {
+            let task: &Result<Arc<Task>, LoadError> = before.get_or_init(stands);
+            task.as_ref().ok()?.shown.get(pr).copied()
         };
-        let number_of = |pr: &_| before.as_ref()?.shown.get(pr).copied();
+        let body = body.by_first_name(number_of);
+        let before = before.into_inner().transpose()?;
         let event = Event {
             at: At::from(self.now()),
             session: writer.session.id.clone(),
-            body: body.by_first_name(number_of),
+            body,
         };
         if let Body::PrHelped(help) = &event.body {
             let path = format!("{task_id}/{}", Task::thread_path(&help.url));
             let new = Write::read(self, &path)?.is_none();
             self.add(&path, &Task::help_entry(event.at, help, new))?;
         }
-        if let Some((before, entry)) = before.as_ref().zip(Entry::of(&event)) {
+        if let Some(entry) = Entry::of(&event) {
             let name = match entry.subject() {
                 Subject::Change(number) => Some(ChangeName::from(*number)),
                 on => on.pull_request().map(NamesChange::name),
             };
-            if let Some(name) = name.filter(|name| before.prs.contains_key(name)) {
+            let before = match (&name, before) {
+                (Some(_), None) => Some(self.store.aside(|| self.shared(&task_id))?),
+                (_, before) => before,
+            };
+            if let Some((name, before)) = name.zip(before)
+                && before.prs.contains_key(&name)
+            {
                 let path = format!("{task_id}/{}", Task::thread_path(&name));
                 let new = Write::read(self, &path)?.is_none();
                 self.add(
