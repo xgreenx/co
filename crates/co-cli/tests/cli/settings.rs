@@ -2565,7 +2565,8 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
 }
 
 /// A file that `routing.toml` names and its repository no longer has is told and refuses nothing. Breaks: tell none; or tell a
-/// path with a `*`, a file that is there, or one of a repository without a copy.
+/// path with a `*`, a file that is there, or one of a repository without a copy; or pass that repository over
+/// without a word.
 #[test]
 fn a_review_path_without_its_file_is_told() -> Outcome {
     let checkout = Checkout::open()?;
@@ -2605,8 +2606,9 @@ importance = "security"
     let mut found = Found::at(root, &home, &Env::current(), &StaffRoll::Unread)?;
     let (wrong, before) = (found.wrong().to_vec(), found.to_string());
     found.paths(&copies);
-    let gone = "Nothing wrong: build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it";
-    assert_eq!(found.to_string(), format!("{before}{gone}\n"));
+    let told = "Nothing wrong: build/routing.toml: src/moved.rs is no file on the main of lin/tool, so nobody is asked to review it\n\
+                Nothing wrong: build/routing.toml: the paths of lin/unseen are not looked at: the daemon has no copy of it\n";
+    assert_eq!(found.to_string(), format!("{before}{told}"));
     assert_eq!(found.wrong(), wrong, "none of it is wrong");
     Ok(())
 }

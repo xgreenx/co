@@ -171,26 +171,27 @@ impl Found {
 
     /// Tells each file that `routing.toml` names by its whole path and the newest main of its repository, as the daemon's
     /// `copies` hold it, does not have: renamed, split or gone, nobody is asked to review it. It is not wrong, since a file
-    /// may come later than its reviewers. A repository without a copy is not asked.
+    /// may come later than its reviewers. A repository without a copy is told as not
+    /// looked at.
     pub fn paths(&mut self, copies: &Path) {
         // Settings that do not load are told as a fault.
         let Ok(config) = Config::load(&Build::at(self.root.join("build"))) else {
             return;
         };
-        let mut mains = BTreeMap::new();
+        let (mut mains, mut told) = (BTreeMap::new(), BTreeSet::new());
         for rule in &config.routing.paths {
             let repo = &rule.repo;
             let main = mains
                 .entry(repo)
                 .or_insert_with(|| Mirror::newest_files(copies, &repo.parse().ok()?));
-            let Some(main) = main else { continue };
-            let gone = rule.globs.globs.iter().filter(|path| {
-                !path.contains(['*', '?', '[', '{']) && !main.contains(*path)
-            });
-            self.told.extend(gone.map(|path| {
-                format!("build/routing.toml: {path} is no file on the main of {repo}, so nobody is asked to review it")
+            told.extend(rule.globs.globs.iter().filter_map(|path| match main {
+                _ if path.contains(['*', '?', '[', '{']) => None,
+                Some(main) if main.contains(path) => None,
+                Some(_) => Some(format!("build/routing.toml: {path} is no file on the main of {repo}, so nobody is asked to review it")),
+                None => Some(format!("build/routing.toml: the paths of {repo} are not looked at: the daemon has no copy of it")),
             }));
         }
+        self.told.extend(told);
     }
 
     /// Whether the check reads one of `paths` of the checkout whose settings are `build`.
