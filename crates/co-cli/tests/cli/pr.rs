@@ -956,6 +956,23 @@ fn a_join_into_a_request_that_merged_meanwhile_leaves_the_own_one_open() {
     assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
 }
 
+/// Break: say GitHub's error alone, and nobody knows that the commits are there and what is left to do.
+#[test]
+fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "NO SUCH STATE");
+    let ran = joining.joins();
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(joining.theirs().contains("c.txt"), "{}", joining.theirs());
+    let says = [
+        format!("your commits stand on the branch of {URL}"),
+        format!("then close {NEW}"),
+    ];
+    assert!(says.iter().all(|part| ran.err.contains(part)), "{}", ran.err);
+    let calls = joining.case.gh_calls();
+    assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
 /// Breaks: push what conflicts, or leave the folder it was tried in behind.
 #[test]
 fn a_join_that_conflicts_pushes_nothing_and_names_the_files() {

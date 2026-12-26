@@ -125,6 +125,19 @@ fn the_nearest_shares_files_then_folders_and_is_ready() -> Outcome {
     Ok(())
 }
 
+/// Breaks: name one that stands alone as the one to join, or count it not.
+#[test]
+fn a_request_that_stands_alone_counts_and_takes_nothing_in() -> Outcome {
+    let alone = |n: u64| OpenPull {
+        body: "Alone: main is red".to_owned(),
+        ..open(n, &["a.rs"])
+    };
+    let crowded = told(&[alone(1), open(2, &["b.rs"])], &["a.rs"], "")?.ok_or("two are ready")?;
+    assert_eq!((crowded.done, crowded.nearest.pr.number), (2, 2));
+    assert_eq!(told(&[alone(1), alone(2)], &["a.rs"], "")?, None, "none takes it in");
+    Ok(())
+}
+
 /// Break: leave out the author, the link, the shared file or the command.
 #[test]
 fn the_refusal_names_the_request_its_author_and_the_command() -> Outcome {

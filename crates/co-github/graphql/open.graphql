@@ -1,6 +1,6 @@
 # The open pull requests of a repository, the one that changed last first: its title, text and branch, whether it is a
-# draft or a fork's, the paths it changes, and since when its last commit is there and how the checks of it stand. `co` asks it before one more goes to its reviewers, to
-# tell how many did and which of them lies nearest.
+# draft or a fork's, the paths it changes, and since when its last commit is there and how the checks of it stand. `co`
+# asks it before one more is opened or goes to its reviewers, to tell how many are and which of them lies nearest.
 query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(first: 100, states: [OPEN], orderBy: { field: UPDATED_AT, direction: DESC }) {

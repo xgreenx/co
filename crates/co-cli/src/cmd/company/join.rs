@@ -9,7 +9,7 @@ use std::time::Duration;
 use clap::Args;
 use co_core::{Command as Run, CommandRunner as _, Done, PrState, RunError, System};
 use co_core::{Env, PullRequestRef, Refusal};
-use co_github::{GitHub as _, OpenPull};
+use co_github::{GitHub as _, GitHubError, OpenPull};
 use co_messages::envelope::Kind;
 use co_messages::queue::QueueCheck;
 
@@ -75,7 +75,8 @@ impl Command for JoinArgs {
             joined.head
         ))?;
         // Merged or closed while this ran, it takes in no commit any more, and the own request has to stay.
-        let state = github.pull_request(Some(&url.to_string()), None, &cwd)?.state;
+        let read = github.pull_request(Some(&url.to_string()), None, &cwd);
+        let state = read.map_err(|why| Piece::unread(&url, own.as_ref(), &why))?.state;
         if state != PrState::Open {
             return Err(Refusal::new(format!(
                 "{url} is open no more, so it takes your commits in no longer: your own request stays as it was"
@@ -240,6 +241,18 @@ struct Piece<'a> {
 }
 
 impl Piece<'_> {
+    /// Why a join ends with its commits on the branch of `into` and the rest undone: whether that is open did not read.
+    fn unread(into: &PullRequestRef, own: Option<&OpenPull>, why: &GitHubError) -> Refusal {
+        let mut text = format!(
+            "your commits stand on the branch of {into}, but whether it is still open did not read: {why}. Look there: \
+             where it is open, name your piece in its text and tell its author"
+        );
+        if let Some(own) = own {
+            write!(text, ", then close {}", own.pr).ok();
+        }
+        Refusal::new(text)
+    }
+
     /// `body` with the piece in its list of what was joined, which stands at its end.
     fn listed(&self, body: &str) -> String {
         let mut text = body.trim_end().to_owned();

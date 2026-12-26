@@ -54,7 +54,7 @@ impl fmt::Display for Crowded {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Why `change` goes into another of `open`, the open pull requests of its repository, in place of being opened or
-    /// going to its reviewers: `most` others are ready, or finished drafts. None for one that stands alone.
+    /// going to its reviewers: `most` others are ready, or finished drafts. None for one that stands alone, and where each of the others does.
     pub fn crowded(
         &self,
         change: &Change<'_>,
@@ -68,7 +68,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         if done < most || change.alone() {
             return Ok(None);
         }
-        let Some(nearest) = change.nearest(&others) else {
+        let joinable: Vec<&OpenPull> = others.into_iter().filter(|one| !one.change().alone()).collect();
+        let Some(nearest) = change.nearest(&joinable) else {
             return Ok(None);
         };
         Ok(Some(Crowded {
