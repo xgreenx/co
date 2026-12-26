@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_disk::{Cache, Disk, DiskRules, Kind, KindName, Look, Open, Stay, Users, UsersError};
-use co_fixtures::{AnySystem, Program as _};
+use co_fixtures::Program as _;
 use rustix::fs::{FlockOperation, flock};
 use tempfile::TempDir;
 
@@ -103,7 +103,7 @@ impl Home {
         let disk = Disk {
             rules: &self.rules,
             home: self.folder.path(),
-            runner: &AnySystem,
+            runner: &System::default(),
         };
         let now = "2026-12-23T00:00:00+00:00".parse().expect("a moment");
         disk.look(now, users).expect("a look")
@@ -318,7 +318,44 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     stays("we couldn't install exactly the same again");
 }
 
-/// Break: ask the clone with a git that follows its settings.
+/// Breaks: follow the link; or pass over a lockfile that git doesn't hold beside one that it does.
+#[test]
+fn packages_stay_beside_a_lockfile_that_is_a_link_or_unknown_to_git() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", "x");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    home.commit();
+    let goes = || home.kind(KindName::Packages).goes.len();
+    assert_eq!(goes(), 1);
+    home.write("work/ada/engine/web/yarn.lock", "");
+    assert_eq!(goes(), 0);
+    fs::remove_file(home.path("work/ada/engine/web/yarn.lock")).expect("it goes");
+    assert_eq!(goes(), 1);
+    let lockfile = home.path("work/ada/engine/web/package-lock.json");
+    fs::rename(&lockfile, home.path("elsewhere")).expect("it moves");
+    symlink(home.path("elsewhere"), &lockfile).expect("a link");
+    assert_eq!(goes(), 0);
+}
+
+/// Break: tell it on the error side alone, and the list looks whole.
+#[test]
+fn a_clone_whose_index_does_not_read_is_listed_with_why() {
+    let home = Home::new();
+    home.write("work/ada/engine/.git/index", "no index");
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.stays.len(), 1);
+    assert_eq!(packages.stays[0].name, "work/ada/engine");
+    assert!(
+        packages.stays[0].why.starts_with("it does not read: "),
+        "{:?}",
+        packages.stays
+    );
+}
+
+/// Breaks: ask the clone with a git that follows its settings; or in a sandbox, which a caller that runs in one gets
+/// none of.
 #[test]
 fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
     let home = Home::new();
@@ -330,7 +367,15 @@ fn no_program_that_a_clone_names_starts_as_its_packages_are_looked_at() {
     let (program, mark) = (home.path("program"), home.path("mark"));
     let script = format!("#!/bin/sh\ntouch '{}'\n", mark.display());
     program.script(&script).expect("a program");
-    home.git(&["config", "core.fsmonitor", &program.to_string_lossy()]);
+    for name in [
+        "core.fsmonitor",
+        "filter.mark.clean",
+        "filter.mark.smudge",
+        "diff.external",
+    ] {
+        home.git(&["config", name, &program.to_string_lossy()]);
+    }
+    home.write("work/ada/engine/.git/info/attributes", "* filter=mark\n");
     assert_eq!(home.kind(KindName::Packages).goes.len(), 1);
     assert!(!mark.exists());
 }

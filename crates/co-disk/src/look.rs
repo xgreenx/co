@@ -5,12 +5,12 @@ use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use co_core::{At, CommandRunner, IfThere as _, RunError};
+use co_core::{At, CommandRunner, IfThere as _};
 use co_sys::{FreeSpace as _, Size};
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
-use crate::clone::Clone;
+use crate::clone::{Clone, CloneError};
 use crate::images::Images;
 use crate::rules::{Cache, DiskRules};
 use crate::run::ASIDE;
@@ -132,7 +132,7 @@ impl Disk<'_> {
             self.sort(&mut caches, &folder, users);
         }
         let mut packages = Kind::new(KindName::Packages);
-        for folder in self.package_folders() {
+        for folder in self.package_folders(&mut packages) {
             self.sort(&mut packages, &folder, users);
         }
         let mut images = Kind::new(KindName::Images);
@@ -166,8 +166,8 @@ impl Disk<'_> {
         folders
     }
 
-    /// The folders that a lockfile of a clone installs into.
-    fn package_folders(&self) -> Vec<PathBuf> {
+    /// The folders that a lockfile of a clone installs into. A clone that did not read stays in `packages`, with why.
+    fn package_folders(&self, packages: &mut Kind) -> Vec<PathBuf> {
         let mut folders = Vec::new();
         for top in self.clones() {
             // git names a clone by its path without links.
@@ -179,11 +179,12 @@ impl Disk<'_> {
             if !clone.origin().is_some_and(|origin| self.rules.repos.contains(&origin)) {
                 continue;
             }
-            match clone.installs() {
+            match clone.kept().and_then(|kept| kept.installs()) {
                 Ok(installs) => folders.extend(installs.iter().map(|folder| top.join(folder).join(PACKAGES))),
-                Err(error) => {
-                    tracing::warn!(clone = %top.display(), %error, "co disk: a clone's packages are not looked at");
-                }
+                Err(error) => packages.stays.push(Stay {
+                    name: self.name(&top),
+                    why: format!("it does not read: {error}"),
+                }),
             }
         }
         folders.retain(|folder| fs::symlink_metadata(folder).is_ok());
@@ -329,7 +330,8 @@ impl Disk<'_> {
             top: &fs::canonicalize(top)?,
             runner: self.runner,
         };
-        let again = clone.installs_again(&fs::canonicalize(beside)?);
+        let beside = fs::canonicalize(beside)?;
+        let again = clone.kept().and_then(|kept| kept.installs_again(&beside));
         match again.map_err(Disk::unanswered)? {
             true => Disk::whole(folder, Held::default()),
             false => Ok(Examined::Stays("we couldn't install exactly the same again".to_owned())),
@@ -352,8 +354,11 @@ impl Disk<'_> {
         })
     }
 
-    fn unanswered(error: RunError) -> io::Error {
-        io::Error::other(format!("git: {error}"))
+    fn unanswered(error: CloneError) -> io::Error {
+        match error {
+            CloneError::Io(error) => error,
+            error => io::Error::other(error),
+        }
     }
 
     /// Why nothing in `folder` may go, whatever it holds.
@@ -403,7 +408,8 @@ impl Disk<'_> {
         if !self.rules.repos.contains(&origin) {
             return Ok(Some(format!("we don't know its repository {origin}, so it stays")));
         }
-        let tracks = clone.tracks(&fs::canonicalize(folder)?);
+        let folder = fs::canonicalize(folder)?;
+        let tracks = clone.kept().and_then(|kept| kept.tracks(&folder));
         if tracks.map_err(Disk::unanswered)? {
             return Ok(Some("it has a file that is part of the code".to_owned()));
         }

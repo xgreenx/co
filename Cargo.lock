@@ -537,6 +537,7 @@ dependencies = [
  "co-core",
  "co-docker",
  "co-fixtures",
+ "co-run",
  "co-sys",
  "rustix",
  "serde",

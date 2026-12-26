@@ -16,6 +16,8 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-docker.workspace = true
+# co-run: an empty repository that borrows a clone's objects.
+co-run.workspace = true
 # co-sys: a disk's free space, and a build's lock.
 co-sys.workspace = true
 serde.workspace = true
