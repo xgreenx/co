@@ -221,10 +221,10 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
     Ok(())
 }
 
-/// Breaks: refuse an answer that was paid for since it quotes a credential, so that it is asked and paid for again; keep the
-/// credential; or lose the proposal with it.
+/// Breaks: refuse an answer that was paid for since it quotes a credential, so that it is asked and paid for again; or cut
+/// only the line that is known for one, and keep what stands below it, as a key's body does.
 #[test]
-fn an_answer_that_quotes_a_credential_is_kept_without_it() -> Outcome {
+fn an_answer_that_quotes_a_credential_is_kept_without_its_words() -> Outcome {
     let desk = desk()?;
     let quotes = |answer: String| ShapeAsked {
         row: "Oven".into(),
@@ -233,14 +233,19 @@ fn an_answer_that_quotes_a_credential_is_kept_without_it() -> Outcome {
         seconds: 90,
     };
     let mut co = desk.co("dev-9");
-    let asked = quotes(format!("The test holds {}.\n{ANOTHER}", token()));
+    let asked = quotes(format!("It holds\n{}\nits body\n{ANOTHER}", token()));
     assert_eq!(
         co.note_shape(desk.id(), asked.clone()).refused(),
         HOLDS_TOKEN
     );
     let kept = co.without_credentials(asked);
-    let line = "(A line that held a credential is left out.)";
-    assert_eq!(kept, quotes(format!("{line}\n{ANOTHER}")));
+    assert_eq!(
+        kept,
+        quotes(
+            "The answer held a credential, so its words are left out, and so is another main object if it named one."
+                .into()
+        )
+    );
     co.note_shape(desk.id(), kept)?;
     let again = desk.posed("dev-9", "Oven", Looked::Words("A grate that turns."))?;
     assert!(

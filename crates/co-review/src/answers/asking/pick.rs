@@ -84,6 +84,17 @@ impl fmt::Display for Led {
     }
 }
 
+/// What the reviews before this one leave its pick to go by; the default is a first look, with none before it.
+#[derive(Default)]
+struct Before<'r> {
+    /// The number of the last line that asked each question.
+    asked: HashMap<&'r QuestionName, usize>,
+    /// The questions that led to a finding and were not asked since.
+    led: HashMap<&'r QuestionName, Led>,
+    /// The scopes that the change was in when the role last looked.
+    seen: &'r [InScope],
+}
+
 /// Where a question stands in the line, the first asked first; the file's order decides between equals.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Turn {
@@ -135,51 +146,7 @@ impl<'r> Past<'r> {
         for line in &lines {
             asked.extend(line.names.iter().map(|name| (name, line.number)));
         }
-        let changed = |scope: &&InScope| {
-            !seen
-                .iter()
-                .any(|seen| seen.scope == scope.scope && seen.lines == scope.lines)
-        };
-        // Questions that the settings hold no longer make no later review of the role's first.
-        let later = of_role
-            .all
-            .iter()
-            .any(|question| asked.contains_key(question.name));
-        let first = if later { 0 } else { of_role.first };
-        let mut fitting = 0;
-        let mut turns: Vec<(Turn, &RoleQuestion<'q>)> = Vec::new();
-        for question in &of_role.all {
-            let always = question.fits && question.each_review;
-            fitting += usize::from(question.fits && !always);
-            let turn = if always {
-                Turn::Always
-            } else if led.contains_key(question.name) {
-                Turn::Led
-            } else if !question.fits {
-                if !of_role.filled {
-                    continue;
-                }
-                Turn::Unfit(asked.get(question.name).copied())
-            } else if fitting <= first {
-                Turn::First
-            } else if let Some(line) = asked.get(question.name) {
-                Turn::Asked(*line)
-            } else if question.scopes.iter().any(changed) {
-                Turn::Changed
-            } else {
-                Turn::Unasked
-            };
-            turns.push((turn, question));
-        }
-        turns.sort_by_key(|(turn, _)| *turn);
-        let picked = turns
-            .into_iter()
-            .map(|(_, question)| question)
-            .take(of_role.places);
-        let questions: Vec<Picked<'q>> = picked
-            .chain(&of_role.closing)
-            .map(|question| Picked::of(question, &led))
-            .collect();
+        let questions = of_role.turns(&Before { asked, led, seen });
         Pick {
             new: !questions.is_empty(),
             questions,
@@ -304,6 +271,63 @@ impl<'r> Past<'r> {
             })
             .next_back()
             .unwrap_or_default()
+    }
+}
+
+impl<'q> OfRole<'q> {
+    /// The questions of a review that nobody in the role gave before.
+    pub(crate) fn first_look(&self) -> Vec<Picked<'q>> {
+        self.turns(&Before::default())
+    }
+
+    /// The questions whose turn it is after the reviews `before`, and the closing one.
+    fn turns(&self, before: &Before<'_>) -> Vec<Picked<'q>> {
+        let changed = |scope: &&InScope| {
+            !before
+                .seen
+                .iter()
+                .any(|seen| seen.scope == scope.scope && seen.lines == scope.lines)
+        };
+        // Questions that the settings hold no longer make no later review of the role's first.
+        let later = self
+            .all
+            .iter()
+            .any(|question| before.asked.contains_key(question.name));
+        let first = if later { 0 } else { self.first };
+        let mut fitting = 0;
+        let mut turns: Vec<(Turn, &RoleQuestion<'q>)> = Vec::new();
+        for question in &self.all {
+            let always = question.fits && question.each_review;
+            fitting += usize::from(question.fits && !always);
+            let turn = if always {
+                Turn::Always
+            } else if before.led.contains_key(question.name) {
+                Turn::Led
+            } else if !question.fits {
+                if !self.filled {
+                    continue;
+                }
+                Turn::Unfit(before.asked.get(question.name).copied())
+            } else if fitting <= first {
+                Turn::First
+            } else if let Some(line) = before.asked.get(question.name) {
+                Turn::Asked(*line)
+            } else if question.scopes.iter().any(changed) {
+                Turn::Changed
+            } else {
+                Turn::Unasked
+            };
+            turns.push((turn, question));
+        }
+        turns.sort_by_key(|(turn, _)| *turn);
+        let picked = turns
+            .into_iter()
+            .map(|(_, question)| question)
+            .take(self.places);
+        picked
+            .chain(&self.closing)
+            .map(|question| Picked::of(question, &before.led))
+            .collect()
     }
 }
 

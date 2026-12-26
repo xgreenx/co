@@ -2880,6 +2880,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "projects.toml",
             "questions.toml",
             "recall.toml",
+            "research.toml",
             "scopes.toml",
             "shape.toml",
             "shell.toml",

@@ -58,10 +58,12 @@ use co_adapters::{
 use co_core::{
     CliTokens,
     CompanySession,
+    CopyFiles as _,
     LauncherRecord,
     MemberName,
     Pid,
     ProcessStart,
+    Uncopied,
     company::LAUNCHD_PREFIX,
     daemon::Unanswered,
 };
@@ -824,7 +826,7 @@ impl Launcher<'_> {
             let Some(name) = source.file_name() else {
                 continue
             };
-            Folder(source).copy_to(&skills.join(name))?;
+            source.copy_files(&skills.join(name), &[])?;
         }
         Ok(())
     }
@@ -1108,6 +1110,8 @@ impl Launcher<'_> {
 enum SetupError {
     #[error(transparent)]
     Adapter(#[from] AdapterError),
+    #[error(transparent)]
+    Skill(#[from] Uncopied),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }
@@ -1116,27 +1120,5 @@ impl SetupError {
     fn io(path: &Path) -> impl FnOnce(io::Error) -> SetupError {
         let path = path.to_owned();
         move |source| SetupError::Io { path, source }
-    }
-}
-
-/// A skill's folder.
-struct Folder<'p>(&'p Path);
-
-impl Folder<'_> {
-    /// Copies the regular files under the folder into `target`, folders included and links left out.
-    fn copy_to(&self, target: &Path) -> Result<(), SetupError> {
-        fs::create_dir_all(target).map_err(SetupError::io(target))?;
-        for entry in fs::read_dir(self.0).map_err(SetupError::io(self.0))? {
-            let entry = entry.map_err(SetupError::io(self.0))?;
-            let path = entry.path();
-            let kind = entry.file_type().map_err(SetupError::io(&path))?;
-            let to = target.join(entry.file_name());
-            if kind.is_dir() {
-                Folder(&path).copy_to(&to)?;
-            } else if kind.is_file() {
-                fs::copy(&path, &to).map_err(SetupError::io(&to))?;
-            }
-        }
-        Ok(())
     }
 }
