@@ -653,6 +653,7 @@ fn an_end_wakes_the_runs_it_may_let_go_and_no_other() {
                 .expect("a look")
             {
                 Standing::First(_) => assert!(at < PLACES, "{at}"),
+                Standing::Aside => panic!("it needs a place"),
                 Standing::Behind(ahead) => {
                     assert!(at >= PLACES, "{at}");
                     woken += usize::from(ahead.iter().any(|(id, _)| *id == gone));
