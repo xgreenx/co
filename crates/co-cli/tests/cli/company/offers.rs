@@ -1,6 +1,11 @@
 //! The rows that the daemon offers to idle members.
 
+use co_core::{
+    LookGiven,
+    LookOpened,
+};
 use co_fixtures::cost::Cost;
+use co_watch::lastmerge::Looks as _;
 
 use super::*;
 
@@ -499,4 +504,45 @@ fn a_free_row_no_member_can_take_is_said_to_the_lead() {
         case.task
     );
     assert_eq!(offers.next(), [("manager".to_owned(), text)]);
+}
+
+/// Breaks: count a member with a look and no row as free, and between two turns it gets a second look; or offer it a row.
+#[test]
+fn who_has_a_look_is_not_free_between_two_turns() {
+    let case = Case::new();
+    case.daemon();
+    for key in ["dev-free", "dev-look"] {
+        case.hire(key, "developer");
+    }
+    let _idle = case.session("dev-look", "idle");
+    case.plan(POINTED);
+    case.commit_plan();
+    let mut offers = case.offers();
+    let at_rest = |offers: &Offers| -> Vec<String> {
+        let members = offers.duty.offers.at_rest().expect("who is at rest");
+        members.into_iter().map(|one| one.name).collect()
+    };
+    assert_eq!(at_rest(&offers), ["dev-free", "dev-look"]);
+
+    let opened = LookOpened {
+        row: "A".into(),
+        requests: BTreeSet::from([pull(URL)]),
+    };
+    let given = LookGiven {
+        row: "A".into(),
+        member: "local_dev-look".into(),
+        name: "dev-look".into(),
+    };
+    for body in [Body::from(opened), Body::from(given)] {
+        let by = session("local_manager");
+        let written = case.folder.append(&case.task, &by, body, None);
+        written.expect("an event");
+    }
+    assert_eq!(at_rest(&offers), ["dev-free"]);
+
+    let row = "| D. docs | free (developer) | `docs/flow.md` | 2 | open |";
+    case.plan(&format!("{POINTED}{row}\n"));
+    case.commit_plan();
+    let offer = case.offer("D", row, &["dev-free"]);
+    assert_eq!(offers.next(), [("dev-free".to_owned(), offer)]);
 }
