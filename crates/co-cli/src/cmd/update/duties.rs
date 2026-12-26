@@ -82,7 +82,10 @@ use co_watch::{
         Records,
         Tell,
     },
-    lastmerge::ASKS_OF_A_ROW,
+    lastmerge::{
+        ASKS_OF_A_ROW,
+        LOOK_IS_FREE,
+    },
     state::StateError,
 };
 use jiff::{
@@ -871,8 +874,8 @@ impl Said {
     }
 
     /// What is wrong with them, where `asked` is the ask that nobody began. A first pass asks each row whose requests are
-    /// all merged once more whether it is done, and each free row goes to members until one takes it: both grow with the
-    /// plans, so they count apart. So do [`NOT_OF_THE_VERSION`].
+    /// all merged whether more is to come, and each free row and each last look goes to members until one takes it: both
+    /// grow with the plans, so they count apart. So do [`NOT_OF_THE_VERSION`].
     pub fn faults(&self, asked: MessageId) -> Vec<Fault> {
         let asked = asked.to_string();
         let mut rows: BTreeMap<&str, usize> = BTreeMap::new();
@@ -888,7 +891,12 @@ impl Said {
                 .and_then(|rest| rest.split_once(" is merged"))
             {
                 *rows.entry(row).or_default() += 1;
-            } else if let Some((row, _)) = sent.text.split_once(FREE) {
+            } else if let Some((row, _)) = sent
+                .text
+                .strip_prefix(LOOK_IS_FREE)
+                .and_then(|rest| rest.split_once(".**"))
+                .or_else(|| sent.text.split_once(FREE))
+            {
                 *offers.entry((row, &sent.address)).or_default() += 1;
             } else if let Some(kind) = NOT_OF_THE_VERSION
                 .into_iter()

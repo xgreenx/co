@@ -298,6 +298,17 @@ pub struct LookOpened {
     pub requests: BTreeSet<PullRequestRef>,
 }
 
+/// The builder of a plan row says that more is to come there, so nobody looks at what is merged yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookLater {
+    /// The row's id.
+    pub row: String,
+    /// Its merged requests then.
+    pub requests: BTreeSet<PullRequestRef>,
+    /// What comes.
+    pub comes: String,
+}
+
 /// The member that wrote the line takes the look at a plan row.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookTaken {
@@ -1312,6 +1323,7 @@ bodies! {
     RowMoved => "row-moved",
     RowCancelled => "row-cancelled",
     LookOpened => "look-opened",
+    LookLater => "look-later",
     LookTaken => "look-taken",
     LookWaits => "look-waits",
     LookEnded => "look-ended",

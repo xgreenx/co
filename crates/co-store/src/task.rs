@@ -108,6 +108,7 @@ pub use judge::{
 pub(crate) use judged::Judged;
 pub use last_look::{
     LastLook,
+    Later,
     Looker,
 };
 pub use missing::{
@@ -379,6 +380,8 @@ pub struct Task {
     pub row_takes: IndexMap<String, Take>,
     /// The open look at each plan row whose work is merged, by row id.
     pub last_looks: BTreeMap<String, LastLook>,
+    /// What the builder of a plan row said is still to come there after its merges, by row id.
+    pub later: BTreeMap<String, Later>,
     /// The plan rows that a look found not to work and that nobody took since.
     pub failed_looks: BTreeSet<String>,
     /// The merged requests that the last look at each plan row was about, by row id.
@@ -794,6 +797,7 @@ impl Task {
             | Body::Finished(_)
             | Body::ReviewsJudged(_)
             | Body::LookOpened(_)
+            | Body::LookLater(_)
             | Body::LookTaken(_)
             | Body::LookWaits(_)
             | Body::LookEnded(_)

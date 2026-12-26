@@ -16,6 +16,7 @@ use co_core::{
     Decision,
     Doer,
     Left,
+    LookOpened,
     PrRow,
     PrSettled,
     PrState,
@@ -100,11 +101,14 @@ use co_messages::{
     send::Sending,
 };
 use co_run::Runs;
-use co_store::task::{
-    KeptFiles,
-    NoCarry,
-    Step,
-    Tasks as _,
+use co_store::{
+    roster::Member,
+    task::{
+        KeptFiles,
+        NoCarry,
+        Step,
+        Tasks as _,
+    },
 };
 use co_watch::{
     approved::Approved,
@@ -123,7 +127,10 @@ use co_watch::{
     event::GitHubEvent,
     gripes::TopGripes,
     hook::Kind,
-    lastmerge::LastMerge,
+    lastmerge::{
+        LastMerge,
+        Looks,
+    },
     leadlast::{
         LeadLast,
         Looked,
@@ -187,6 +194,23 @@ const MEMBER: &str = "local_peer";
 const FIRST: &str = pr!(100);
 /// The look at the open requests, which the listener's events begin.
 const OPEN_REQUESTS: &str = "open-requests";
+
+/// Nobody is at rest, and no look is written.
+struct NoLooks;
+
+impl Looks for NoLooks {
+    fn open(&self, _: &TaskId, _: LookOpened) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn close(&self, _: &TaskId, _: &str, _: String) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn at_rest(&self) -> Result<Vec<Member>, Refusal> {
+        Ok(Vec::new())
+    }
+}
 
 /// A company with a number of tasks, each with a row at work and a request.
 struct Company {
@@ -439,13 +463,13 @@ impl Company {
         }
     }
 
-    fn last_merge(&self) -> LastMerge<FakeGitHub> {
+    fn last_merge(&self) -> LastMerge<FakeGitHub, NoLooks> {
         LastMerge::new(
             self.staff(),
-            Arc::clone(self.desk.store.reading()),
             self.desk.duties.sends.clone(),
             Arc::clone(&self.github),
             None,
+            NoLooks,
         )
     }
 
@@ -770,7 +794,7 @@ fn the_last_merge_duty_asks_for_all_merges_at_once() {
         let company = Company::of(size, PrState::Merged);
         company.turns(company.last_merge())
     });
-    line(LastMerge::<FakeGitHub>::NAME).holds_costs(&few, &many);
+    line(LastMerge::<FakeGitHub, NoLooks>::NAME).holds_costs(&few, &many);
 }
 
 /// A look at every open request, then one after the end of a check at the head of one.

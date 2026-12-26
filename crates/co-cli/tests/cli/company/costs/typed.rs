@@ -382,6 +382,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "hook triggers",
     "lock",
     "look fails",
+    "look later",
     "look take",
     "look waits",
     "look works",

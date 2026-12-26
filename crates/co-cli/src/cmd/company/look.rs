@@ -40,6 +40,8 @@ enum What {
     Works(Saying),
     /// It does not work: the row is free again, with what you saw for whoever takes it.
     Fails(Saying),
+    /// More is to come in a row that you built: nobody looks at what is merged before the next merge.
+    Later(Saying),
     /// What there is to see has not happened yet: you keep the look.
     Waits(Saying),
 }
@@ -58,7 +60,8 @@ struct LookedRow {
 struct Saying {
     #[command(flatten)]
     at: LookedRow,
-    /// In one line: what you ran or looked at, where, and what it showed; with `waits`, what has to happen first.
+    /// In one line: what you ran or looked at, where, and what it showed; with `waits`, what has to happen
+    /// first, and with `later`, what comes.
     said: String,
 }
 
@@ -66,7 +69,10 @@ impl What {
     fn at(&self) -> &LookedRow {
         match self {
             What::Take(at) => at,
-            What::Works(saying) | What::Fails(saying) | What::Waits(saying) => &saying.at,
+            What::Works(saying)
+            | What::Fails(saying)
+            | What::Later(saying)
+            | What::Waits(saying) => &saying.at,
         }
     }
 }
@@ -104,6 +110,15 @@ impl Command for LookArgs {
                 let (_, row) = co.look_waits(&at.id, &at.row, &said)?;
                 out.print(format_args!(
                     "Noted: the look at row {} of {} waits, and stays yours.\n",
+                    row.id(),
+                    at.id
+                ))?;
+                return Ok(ExitCode::SUCCESS);
+            }
+            What::Later(Saying { at, said }) => {
+                let (_, row) = co.look_later(&at.id, &at.row, &said)?;
+                out.print(format_args!(
+                    "Noted: more comes in row {} of {}, and it stays yours. Link its next request with `co pr link`.\n",
                     row.id(),
                     at.id
                 ))?;

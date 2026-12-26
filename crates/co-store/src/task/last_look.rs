@@ -26,6 +26,17 @@ pub struct LastLook {
     pub waits: Option<String>,
 }
 
+/// The word of a row's builder that more is to come there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Later {
+    /// The requests that were merged then: another merge ends the word.
+    pub requests: BTreeSet<PullRequestRef>,
+    /// What comes.
+    pub comes: String,
+    /// When it was said.
+    pub at: At,
+}
+
 /// A member that took a look.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Looker {
@@ -69,6 +80,18 @@ impl Task {
                     waits: None,
                 };
                 self.last_looks.insert(row, look);
+            }
+            Body::LookLater(later) => {
+                let said = Later {
+                    requests: later.requests.clone(),
+                    comes: later.comes.clone(),
+                    at: event.at,
+                };
+                let row = Row::id_of(&later.row).to_owned();
+                // A look that nobody took yet was opened too early.
+                self.last_looks.remove(&row);
+                self.looked_at.remove(&row);
+                self.later.insert(row, said);
             }
             Body::LookTaken(taken) => {
                 if let Some(look) = self.last_looks.get_mut(Row::id_of(&taken.row)) {
