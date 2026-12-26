@@ -546,7 +546,7 @@ impl GitHub for Gh {
     /// name to a tag first, so the base is named as its branch. Where that compare reaches GitHub's cap of 300 files,
     /// the PR's own list is read instead, and holds only while GitHub's head is `pr.head_sha` after it. A merged PR's
     /// own list is final and is read instead: after a merge commit the base holds the head, and that compare lists
-    /// nothing; its length must be the count read with the head.
+    /// nothing; the paths it names must be as many as the count read with the head.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
         let url = pr.reference.to_string();
         let open = pr.state != PrState::Merged;
@@ -565,18 +565,23 @@ impl GitHub for Gh {
         } else {
             self.pr_files(&pr.reference)?
         };
-        if !open && files.len() as u64 != pr.changed_count {
+        // A path whose type changes, as from a link to a file, stands there twice: removed and added.
+        let named: HashSet<&str> =
+            files.iter().map(|file| file.filename.as_str()).collect();
+        if !open && named.len() as u64 != pr.changed_count {
             return Err(GitHubError::Miscounted {
                 url,
                 head: pr.head_sha.clone(),
                 counted: pr.changed_count,
                 source_list: "its merged file list".into(),
-                listed: files.len(),
+                listed: named.len(),
             });
         }
+        let mut seen = HashSet::new();
         let paths: Vec<String> = files
             .iter()
             .flat_map(FileDiff::paths)
+            .filter(|path| seen.insert(*path))
             .map(str::to_owned)
             .collect();
         if let Some(heads) = heads {
