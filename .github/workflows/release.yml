@@ -385,11 +385,11 @@ jobs:
               echo 'For a Mac with an Apple chip:'
               echo
               echo '```sh'
-              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM"
-              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM.sha256"
-              echo "shasum -a 256 -c $PROGRAM.sha256"
-              echo "gh attestation verify $PROGRAM --repo $GITHUB_REPOSITORY"
-              echo "chmod +x $PROGRAM"
+              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM &&"
+              echo "curl -fLO $page/releases/download/$TAG/$PROGRAM.sha256 &&"
+              echo "shasum -a 256 -c $PROGRAM.sha256 &&"
+              echo "gh attestation verify $PROGRAM --repo $GITHUB_REPOSITORY &&"
+              echo "chmod +x $PROGRAM &&"
               echo "./$PROGRAM --version"
               echo '```'
               echo
