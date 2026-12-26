@@ -1,5 +1,7 @@
 //! Who merges the pull requests of a task: a member has the owner asked, and the manager alone ends that, by a decision.
 
+use std::slice;
+
 use co_core::{
     DecisionId,
     StepTaken,
@@ -58,7 +60,7 @@ impl Desk {
         let store = self.store();
         let draft = draft.checked(&self.config().approvals, store)?;
         let (decision, line) = Ledger::of(store)?.add(draft, DAY.parse()?)?;
-        store.write(|write| write.add_rows(&[line], "decision"))?;
+        store.write(|write| write.add_rows(slice::from_ref(&line), "decision"))?;
         Ok(decision.id)
     }
 

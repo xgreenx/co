@@ -7,3 +7,5 @@
 - **Both read what solc prints of the syntax of both sides,** in a few seconds, and build nothing. They need the solc that
   `foundry.toml` names, as forge keeps it, and the libraries in the working folder, a clone that holds the change.
   Without them `co pr link` says what did not read. Both start as `told`.
+- **No compiler starts where a commit of somebody outside the company is in the change, or in what it goes into,** and
+  the repository's default branch lacks it: `co pr link` says so. The clone's `origin` has to be that repository. A commit is ours by its address: the clone's own, or the one GitHub gave the owner or the App.

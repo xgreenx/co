@@ -2,6 +2,7 @@
 //! daemon's copy of a repository does not.
 
 use std::{
+    fmt,
     path::{
         Path,
         PathBuf,
@@ -14,9 +15,11 @@ use co_core::{
     Command,
     CommandRunner,
     Env,
+    Repo,
     RunError,
     Sha,
 };
+use co_github::github::login::Login;
 use co_lints::{
     InContracts,
     LintRules,
@@ -32,6 +35,11 @@ use super::LintAsk;
 /// How long git may take.
 const GIT: Duration = Duration::from_secs(60);
 
+/// The default branch of a clone's repository, as last fetched.
+const MAIN: &str = "refs/remotes/origin/HEAD";
+/// Whom git names as the committer of what GitHub merged.
+const GITHUB: &str = "noreply@github.com";
+
 /// What was read of a change's contracts.
 #[derive(Debug)]
 pub struct Given {
@@ -39,6 +47,23 @@ pub struct Given {
     pub read: InContracts,
     /// The top folder of the clone.
     pub clone: PathBuf,
+}
+
+impl Given {
+    /// Nothing, for the reason `why`.
+    fn unread(clone: &Path, why: impl fmt::Display) -> Given {
+        let linted = Linted {
+            unread: vec![format!("the contracts: {why}")],
+            ..Linted::default()
+        };
+        Given {
+            read: InContracts {
+                linted,
+                ..InContracts::default()
+            },
+            clone: clone.to_owned(),
+        }
+    }
 }
 
 /// The folder is in no clone that holds the change.
@@ -87,19 +112,8 @@ impl Contracts<'_> {
             .map_err(|_| NoClone)?;
         let clone = PathBuf::from(top.trim_end());
         let start = self.start(change).ok_or(NoClone)?;
-        Ok(match self.read(&clone, &start, &change.head) {
-            Ok(given) => given,
-            Err(why) => Some(Given {
-                read: InContracts {
-                    linted: Linted {
-                        unread: vec![format!("the contracts: {why}")],
-                        ..Linted::default()
-                    },
-                    ..InContracts::default()
-                },
-                clone,
-            }),
-        })
+        let given = self.read(&clone, &start, change);
+        Ok(given.unwrap_or_else(|why| Some(Given::unread(&clone, why))))
     }
 
     /// Where `change` left its base; none in a clone that lacks one of its commits.
@@ -113,12 +127,17 @@ impl Contracts<'_> {
         &self,
         clone: &Path,
         start: &Sha,
-        head: &Sha,
+        change: &LintAsk,
     ) -> Result<Option<Given>, RunError> {
+        let head = &change.head;
         let (from, to) = (start.to_string(), head.to_string());
         let changed = self.git(&["diff", "--name-only", "--no-renames", &from, &to])?;
         if !changed.lines().any(Solidity::reads) {
             return Ok(None);
+        }
+        if let Some(why) = self.others(change)? {
+            let why = format!("no compiler reads them here: {why}");
+            return Ok(Some(Given::unread(clone, why)));
         }
         let contracts = Solidity {
             clone,
@@ -130,6 +149,37 @@ impl Contracts<'_> {
             read: contracts.read(&before, &after),
             clone: clone.to_owned(),
         }))
+    }
+
+    /// Why somebody outside the company may have written a part of `change`, or of what it goes into; none where the
+    /// default branch of its repository holds each commit that is not ours. Ours carry the address of this clone, or the one
+    /// that GitHub gave the owner or the App.
+    fn others(&self, change: &LintAsk) -> Result<Option<&'static str>, RunError> {
+        let origin = self.git(&["config", "remote.origin.url"]).ok();
+        if origin.and_then(|url| Repo::of_remote(url.trim())).as_ref()
+            != Some(&change.repo)
+        {
+            return Ok(Some("the clone's `origin` is not the request's repository"));
+        }
+        if self.git(&["rev-parse", "--verify", MAIN]).is_err() {
+            return Ok(Some(
+                "the clone does not know the default branch: `git remote set-head origin --auto`",
+            ));
+        }
+        let own = self.git(&["config", "user.email"]).unwrap_or_default();
+        let is_ours = |mail: &str| {
+            mail == own.trim()
+                || Login::of_address(mail).is_some_and(|login| login.opened_by_us())
+        };
+        let missing = format!("{MAIN}..{}", change.head);
+        let commits = self.git(&["log", "--format=%ae %ce", &missing])?;
+        let has_others = commits.lines().any(|line| {
+            let (author, committer) = line.split_once(' ').unwrap_or((line, ""));
+            !is_ours(author) || !(committer == GITHUB || is_ours(committer))
+        });
+        Ok(has_others.then_some(
+            "it holds a commit of somebody outside the company that the default branch lacks, as last fetched",
+        ))
     }
 
     /// The files of `commit` that tell something of its contracts.

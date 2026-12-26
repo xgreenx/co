@@ -182,7 +182,7 @@ pub struct Helped(BTreeMap<String, Vec<Range<Timestamp>>>);
 
 impl Helped {
     /// How long before its verdict a review counts at most: whoever is called to one that nobody else can give may be away
-    /// for hours before they begin.
+    /// for hours before they begin. A help counts no longer: its time is the helper's own word.
     const LONGEST: SignedDuration = SignedDuration::from_mins(30);
 
     /// The reviews that ended with a verdict from `since` on and the helps told since, by the logs of `tasks`. A review
@@ -204,8 +204,7 @@ impl Helped {
                             true => task.names.get(member).map_or(member, String::as_str),
                             false => &verdict.name,
                         };
-                        let from = Timestamp::from(taken).max(end - Helped::LONGEST);
-                        (name, from)
+                        (name, Timestamp::from(taken))
                     }
                     Body::PrHelped(help) => {
                         let took = SignedDuration::from_mins(help.minutes.into());
@@ -214,7 +213,7 @@ impl Helped {
                     _ => continue,
                 };
                 let own = helped.0.entry(name.to_owned()).or_default();
-                own.push(from..end);
+                own.push(from.max(end - Helped::LONGEST)..end);
             }
         }
         helped

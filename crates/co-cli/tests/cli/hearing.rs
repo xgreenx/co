@@ -896,3 +896,59 @@ fn the_lock_lists_the_sessions_of_the_members_its_table_names()
     );
     Ok(())
 }
+
+/// Those the lock leaves out start under the lock that closes reading alone where the table has `[lock.readers]`, and
+/// stand outside without it. The held stand on the readers' list too, so a member moved either way is on one list at
+/// least between the two writes. Breaks: list them without the table; leave them off the list; or list the left alone
+/// as readers, and a member moved from reader to held stands on neither until the second write.
+#[test]
+fn the_members_the_lock_leaves_out_are_readers_where_the_table_says_so()
+-> Result<(), Box<dyn Error>> {
+    let company = Company::new();
+    let record = SessionRecord {
+        host_session_id: Some(DEV.to_owned()),
+        session_id: Some(CLAUDE.to_owned()),
+        ..SessionRecord::default()
+    };
+    company.record(1, &record);
+    let lists = company.path(".local/state/co/lock");
+    let store = Arc::new(Store::folder(company.path("tasks")));
+    let mut duty = LockedSessions {
+        build: company.path("build"),
+        home: Home::at(company.home.path()),
+        staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+    };
+    let mut listed =
+        |who: &str, readers: &str| -> Result<[BTreeSet<String>; 2], Box<dyn Error>> {
+            let table = format!("[lock]\non = true\nwho = {who}\nplaces = []\n{readers}");
+            Company::write(&company.path("build/shell.toml"), &table);
+            duty.pass(&mut (), Timestamp::now())?;
+            let read = |name: &str| {
+                fs::read_to_string(lists.join(name))
+                    .map(|text| text.lines().map(str::to_owned).collect())
+            };
+            Ok([read("sessions")?, read("readers")?])
+        };
+    let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
+    let (all_but_dev, only_dev) =
+        (r#"{ all-but = ["dev-1"] }"#, r#"{ only = ["dev-1"] }"#);
+    let with = "readers = { open = [] }\n";
+
+    let [held, readers] = listed(all_but_dev, with)?;
+    assert!(held.is_disjoint(&dev), "{held:?}");
+    assert_eq!(readers, &held | &dev, "the held are readers too");
+    let [held, readers] = listed(only_dev, with)?;
+    assert_eq!(held, dev, "moved from reader to held");
+    assert!(
+        readers.is_superset(&dev),
+        "on the readers' list before and after: {readers:?}"
+    );
+    let [held, readers] = listed(all_but_dev, "")?;
+    assert_eq!(
+        readers,
+        BTreeSet::new(),
+        "a lock without readers leaves them outside"
+    );
+    assert!(held.is_disjoint(&dev), "{held:?}");
+    Ok(())
+}

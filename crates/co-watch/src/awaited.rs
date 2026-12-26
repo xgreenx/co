@@ -61,7 +61,7 @@ impl Awaited for Store {
             routing,
             carry: &mut NoCarry,
         };
-        self.append(task, |_| Ok::<_, LoadError>(body), writer, None)?;
+        self.append(task, |_| Ok::<_, LoadError>(body.clone()), writer, None)?;
         Ok(())
     }
 }

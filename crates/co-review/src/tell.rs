@@ -54,7 +54,7 @@ impl Company<'_> {
                         && note.told.late.is_none()
                         && Timestamp::from(note.at).utc_day() == today
                 });
-            self.append(write, task_id, told.into(), None)?;
+            self.append(write, task_id, told.clone().into(), None)?;
             Ok(again)
         })
     }

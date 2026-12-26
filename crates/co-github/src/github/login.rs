@@ -45,6 +45,16 @@ impl Login {
     /// How the REST API ends it.
     const BOT: &str = "[bot]";
 
+    /// How the address ends that GitHub gives an account for its commits; its number, a `+` and its login stand before.
+    const ADDRESS: &str = "@users.noreply.github.com";
+
+    /// The account that GitHub gave the address `mail` for its commits; none for any other address.
+    pub fn of_address(mail: &str) -> Option<Self> {
+        let account = mail.strip_suffix(Self::ADDRESS)?;
+        let login = account.split_once('+').map_or(account, |(_, login)| login);
+        Some(Self(login.to_owned()))
+    }
+
     /// The login of a deleted account.
     pub fn ghost() -> Self {
         Self("ghost".into())

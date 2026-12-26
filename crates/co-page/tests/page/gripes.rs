@@ -1,6 +1,9 @@
 //! `page.gripes`: what it says of each gripe, and what it keeps off the page.
 
-use std::sync::Arc;
+use std::{
+    slice,
+    sync::Arc,
+};
 
 use co_core::{
     Approvals,
@@ -62,7 +65,7 @@ impl Page {
             panic!("it is said which one it is")
         };
         let written: Result<(), StoreError> =
-            store.write(|write| write.add_rows(&[line], "gripe"));
+            store.write(|write| write.add_rows(slice::from_ref(&line), "gripe"));
         written.expect("a line");
         gripe.id
     }
@@ -79,7 +82,7 @@ impl Page {
         let known = Gripes::of(&**store.reading()).expect("the gripes");
         let (_, line) = known.end(id, end, by, &Page::approvals()).expect("an end");
         let written: Result<(), StoreError> =
-            store.write(|write| write.add_rows(&[line], "gripe ended"));
+            store.write(|write| write.add_rows(slice::from_ref(&line), "gripe ended"));
         written.expect("a line");
     }
 

@@ -118,6 +118,9 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     let clone = tempfile::tempdir().expect("a clone");
     let clone = &clone.path().canonicalize().expect("its folder");
     clone.init("main");
+    clone.run(&["config", "user.email", "t@t"]);
+    let url = format!("https://github.com/{REPO}.git");
+    clone.run(&["config", "remote.origin.url", &url]);
     for folder in ["chain/lib", "chain/src"] {
         fs::create_dir_all(clone.join(folder)).expect("a folder");
     }
@@ -125,6 +128,9 @@ fn a_link_asks_about_the_guards_that_the_ended_run_found_no_test_for() {
     fs::write(clone.join("chain/lib/Own.sol"), OWN).expect("a library");
     clone.commit_paths(&["chain"], "a project");
     let base = clone.head();
+    let main = "refs/remotes/origin/main";
+    clone.run(&["update-ref", main, &base]);
+    clone.run(&["symbolic-ref", "refs/remotes/origin/HEAD", main]);
     clone.run(&["checkout", "--quiet", "-b", BRANCH]);
     fs::write(clone.join("chain/src/Vault.sol"), VAULT).expect("a contract");
     clone.commit_paths(&["chain"], "a vault");

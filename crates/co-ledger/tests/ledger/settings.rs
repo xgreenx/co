@@ -88,3 +88,40 @@ fn a_repository_is_part_of_each_project_that_names_it() {
     assert!("acme.site".parse::<ProjectName>().is_ok());
     assert!("Core".parse::<ProjectName>().is_err());
 }
+
+/// A project written as a table names the day its record begins and the files from before it, one that is gone as gone;
+/// it is told for its own repositories alone, and a project written as a list has none. Breaks: tell it for any
+/// repository; leave the file that is gone among those to read.
+#[test]
+fn a_project_names_the_texts_from_before_its_record() {
+    let build = Build::compiled();
+    let projects = Projects::of(&build).expect("projects.toml reads");
+    let older = |repos: &[&str]| -> Vec<String> {
+        let older = projects.older(repos.iter().copied(), &build);
+        older
+            .expect("a home")
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let garden = "garden began before its record, which begins 2026-11-21; read first: docs/keys.md; gone: docs/plants.md";
+    assert_eq!(older(&["acme/site", "Acme/Garden"]), [garden]);
+    assert_eq!(older(&["acme/site", "no repository"]), Vec::<String>::new());
+}
+
+/// Break: read a table without its files, and a project says that it began earlier with nothing to read.
+#[test]
+fn a_project_from_before_its_record_names_its_files() {
+    let company = tempfile::tempdir().expect("a folder");
+    let written = |earlier: &str| {
+        let text = format!(
+            "[garden]\nrepositories = [\"acme/garden\"]\nrecord_begins = \"2026-11-21\"\n{earlier}\n"
+        );
+        fs::write(company.path().join("projects.toml"), text).expect("a file");
+        Projects::of(&Build::at(company.path())).map(drop)
+    };
+    assert!(written("earlier = [\"docs/keys.md\"]").is_ok());
+    let refused = written("earlier = []").expect_err("no file").to_string();
+    assert_eq!(refused, "projects.toml: garden: earlier is empty");
+    assert!(written("").is_err());
+}

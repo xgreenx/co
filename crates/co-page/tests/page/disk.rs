@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    slice,
     sync::{
         Arc,
         Mutex,
@@ -267,7 +268,7 @@ impl Page {
         let line = Change::from(hold).line().expect("a line");
         let held = self
             .store
-            .write(|write| write.add_lines(FOLDER, &[line], "held"));
+            .write(|write| write.add_lines(FOLDER, slice::from_ref(&line), "held"));
         held.expect("a hold");
     }
 
