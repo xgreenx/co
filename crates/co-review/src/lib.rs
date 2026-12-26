@@ -24,6 +24,7 @@ pub mod change;
 pub mod company;
 pub mod crowd;
 pub mod decided;
+pub mod design;
 pub mod diff;
 pub mod early;
 mod features;

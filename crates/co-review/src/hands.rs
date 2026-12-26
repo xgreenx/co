@@ -11,6 +11,7 @@ use std::{
 use co_core::{
     Body,
     CompanyRoles,
+    Designs,
     Event,
     MANAGER,
     PrUntagged,
@@ -199,6 +200,10 @@ impl Hands {
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
             // The daemon alone reads what a change holds.
             Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
+            // The roles that write a design are named for its row.
+            Body::PrUntagged(untagged) if Designs::is_seat(&untagged.importance) => {
+                Hands::Manager
+            }
             // A member of a role that such a tag called takes it back too, which is asked beside this table.
             Body::PrUntagged(untagged) if untagged.reason.is_some() => Hands::Any,
             // A task's creation makes its writer the manager.

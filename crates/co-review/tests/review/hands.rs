@@ -475,6 +475,33 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_bac
     Ok(())
 }
 
+/// Break: let a member of a lead's role hand in what takes a role off a design.
+#[test]
+fn a_role_that_a_design_calls_goes_by_the_manager_s_hand_alone() -> Outcome {
+    let case = Case::open()?;
+    let seat = "design:security-auditor";
+    let tagged = PrTagged {
+        url: pull(URL),
+        importance: seat.to_owned(),
+        groups: vec![vec!["security-auditor".to_owned()]],
+        holds: ScopePlaces::default(),
+    };
+    case.desk.write_as("manager", tagged)?;
+    for reason in [None, Some("no key is near it".to_owned())] {
+        let untagged = PrUntagged {
+            url: pull(URL),
+            importance: seat.to_owned(),
+            reason,
+        };
+        for key in ["manager", "team-lead", "aud-9", "developer"] {
+            let line = case.event(key, untagged.clone())?;
+            let handed = case.adds(key, &case.log(), &line)?;
+            assert_eq!(handed.is_ok(), key == "manager", "{key}: {handed:?}");
+        }
+    }
+    Ok(())
+}
+
 /// Breaks: let a member end or let go another's row; end a blocker that is another role's; or refuse the row's own member.
 #[test]
 fn a_row_and_a_blocker_are_ended_by_whose_they_are() -> Outcome {

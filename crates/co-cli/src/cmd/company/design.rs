@@ -1,0 +1,191 @@
+//! `co pr design`: the draft request in which a row is designed before anybody writes its code.
+
+use std::{
+    path::Path,
+    process::ExitCode,
+};
+
+use clap::Args;
+use co_core::{
+    Env,
+    PrState,
+    PullRequestRef,
+    Refusal,
+};
+use co_github::GitHub;
+use co_messages::queue::QueueCheck;
+use co_review::design::Design;
+use co_store::order::Subtask;
+
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::{
+        msg::Print,
+        update::live::{
+            CompanyRequests,
+            Offer,
+            Requests,
+        },
+    },
+    git_in::GitIn,
+};
+
+/// The branch that a design goes into.
+const BASE: &str = "refs/remotes/origin/main";
+
+/// Open the design of a row (team lead, manager): a draft request with the row's goal alone in it, in the repository
+/// whose path rule in routing.toml names `designs/**`. `co` calls one free member of each role on it, an architect and a
+/// developer always among them. Run again after it stopped halfway, it goes on.
+#[derive(Debug, Args)]
+pub struct DesignArgs {
+    /// The row, such as T-0001/Menu.
+    row: Subtask,
+    /// A role that writes one too, beside the architect and the developer; once for each.
+    #[arg(long, value_name = "role")]
+    role: Vec<String>,
+}
+
+impl Command for DesignArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Forward
+    }
+
+    fn about(&self) -> Option<About> {
+        Some(
+            About::requests([])
+                .rows([&self.row.row])
+                .within(&self.row.task),
+        )
+    }
+
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let DesignArgs { row, role } = self;
+        let place = &ctx.company;
+        let github = place.github()?.with_reserve();
+        let mut co = place.judging(place.store(&checked)?)?;
+        let design = co.design(&row, &role)?;
+        let folder = tempfile::tempdir()
+            .map_err(|e| Refusal::new(format!("a folder for the design: {e}")))?;
+        let requests = CompanyRequests {
+            main: folder.path(),
+            env: place.env(),
+        };
+        let repo = &design.repository;
+        let visibility = requests.visibility(repo)?;
+        if !["private", "internal"].contains(&visibility.as_str()) {
+            return Err(Refusal::new(format!(
+                "{repo} is {visibility}, so strangers would read the design: a private repository holds them"
+            )));
+        }
+        let opener = Opener {
+            design: &design,
+            folder: folder.path(),
+            env: place.env(),
+            address: format!("https://github.com/{repo}.git"),
+            github: &github,
+            requests: &requests,
+        };
+        let pr = opener.opened()?;
+        co.opens_design(&design, &pr)?;
+        ctx.out.print(format_args!(
+            "{pr} is the design of {row}; `co` calls for it: {}\n`co pr state {pr}` shows who has which.\n",
+            design.roles.join(", ")
+        ))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// What opens the request of a design.
+pub struct Opener<'a> {
+    /// The design.
+    pub design: &'a Design,
+    /// An empty folder.
+    pub folder: &'a Path,
+    /// The environment git runs with.
+    pub env: &'a Env,
+    /// Where the repository of the designs is.
+    pub address: String,
+    /// Where an open request is found.
+    pub github: &'a dyn GitHub,
+    /// What opens one.
+    pub requests: &'a dyn Requests,
+}
+
+impl Opener<'_> {
+    /// The open request of the design, which a call that stopped halfway may have left; else a new one.
+    pub fn opened(&self) -> Result<PullRequestRef, Refusal> {
+        let (design, repo) = (self.design, &self.design.repository);
+        let branch = design.branch();
+        let here = GitIn::of(self.folder, self.env);
+        here.git(&["init", "--quiet"])?;
+        here.git(&["remote", "add", "origin", &self.address])?;
+        if here.tip("origin", &branch)?.is_some() {
+            let found = self
+                .github
+                .pull_request(Some(&branch), Some(repo), self.folder);
+            // Without one, the call before ended right after it pushed the branch.
+            if let Ok(found) = found
+                && found.state == PrState::Open
+            {
+                return Ok(found.reference);
+            }
+            here.git(&[
+                "fetch",
+                "--quiet",
+                "--depth=2",
+                "--filter=blob:none",
+                "origin",
+                &format!("+refs/heads/{branch}:refs/heads/{branch}"),
+                &format!("+refs/heads/main:{BASE}"),
+            ])?;
+        } else {
+            here.git(&[
+                "fetch",
+                "--quiet",
+                "--depth=1",
+                "--filter=blob:none",
+                "origin",
+                &format!("+refs/heads/main:{BASE}"),
+            ])?;
+            self.push(&here, &branch)?;
+        }
+        // The call that opens it looks at the branch and the files of the folder.
+        here.git(&["symbolic-ref", "HEAD", &format!("refs/heads/{branch}")])?;
+        self.requests.open(&Offer {
+            repo,
+            branch: &branch,
+            title: &design.title(),
+            body: &format!(
+                "The goal of {} and, once it is ready, its design.",
+                design.row
+            ),
+            alone: "a design takes no place among the changes.",
+        })
+    }
+
+    /// Makes the commit with the goal on main and pushes it as `branch`.
+    fn push(&self, here: &GitIn<'_>, branch: &str) -> Result<(), Refusal> {
+        let file = self.design.file();
+        let made = here.fed(&["hash-object", "-w", "--stdin"], &self.design.goal)?;
+        here.git(&["read-tree", BASE])?;
+        let entry = format!("100644,{},{file}", made.trim());
+        here.git(&["update-index", "--add", "--cacheinfo", &entry])?;
+        // The other files' contents stay with the remote.
+        let tree = here.git(&["write-tree", "--missing-ok"])?;
+        let who = here.git(&["var", "GIT_COMMITTER_IDENT"])?;
+        let who = who.split_inclusive('>').next().unwrap_or_default();
+        let message = format!("{}\n\nSigned-off-by: {who}\n", self.design.title());
+        let commit = here.fed(&["commit-tree", tree.trim(), "-p", BASE], &message)?;
+        let branch = format!("refs/heads/{branch}");
+        here.git(&["update-ref", &branch, commit.trim()])?;
+        here.git(&["push", "--quiet", "origin", &format!("{branch}:{branch}")])
+            .map(drop)
+    }
+}

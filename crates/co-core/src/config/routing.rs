@@ -18,11 +18,14 @@ use crate::{
     event::RouteName,
     globs::Globs,
     scope::ScopeName,
+    subject::Repo,
 };
 
 use super::{
+    Build,
     ConfigError,
     Group,
+    ROUTING,
 };
 
 /// A triage question.
@@ -141,6 +144,43 @@ pub struct Routing {
     pub allowance: u8,
 }
 
+/// The repository of the designs, one folder for each row: `designs/T-0001-Menu/`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Designs {
+    /// The repository.
+    pub repository: Repo,
+}
+
+impl Designs {
+    /// What a path rule names whose repository holds them.
+    const RULE: &str = "designs/**";
+    /// The folder of all of them.
+    const FOLDER: &str = "designs/";
+    /// How the tag of a role that a design calls begins.
+    const SEAT: &str = "design:";
+
+    /// The file of the design named `name`.
+    pub fn file(name: &str) -> String {
+        format!("{}{name}/design.md", Designs::FOLDER)
+    }
+
+    /// Whether `files` of a request in `repo` are designs and nothing else.
+    pub fn hold(&self, repo: &Repo, files: &[String]) -> bool {
+        let is_design = |file: &String| file.starts_with(Designs::FOLDER);
+        self.repository == *repo && !files.is_empty() && files.iter().all(is_design)
+    }
+
+    /// The tag by which a design calls a member of `role` while it is a draft.
+    pub fn seat(role: &str) -> String {
+        format!("{}{role}", Designs::SEAT)
+    }
+
+    /// Whether `tag` is one of those.
+    pub fn is_seat(tag: &str) -> bool {
+        tag.starts_with(Designs::SEAT)
+    }
+}
+
 impl Routing {
     /// Whether at `now` a row that names a member who has not begun it is open to the others of its role.
     pub fn frees_named_rows(&self, now: Timestamp) -> bool {
@@ -189,6 +229,20 @@ impl ForWhom {
 }
 
 impl Routing {
+    /// That of `build`.
+    pub fn load(build: &Build) -> Result<Routing, ConfigError> {
+        Routing::try_from(build.read::<RoutingFile>(ROUTING)?)
+    }
+
+    /// Where the designs of rows lie: the one repository whose path rule names their folder; none where no rule does.
+    pub fn designs(&self) -> Option<Designs> {
+        let rules = self.paths.iter();
+        let named = rules
+            .filter(|rule| rule.globs.globs.iter().any(|glob| glob == Designs::RULE));
+        let mut repositories = named.filter_map(|rule| rule.repo.parse().ok());
+        repositories.next().map(|repository| Designs { repository })
+    }
+
     /// The route the questions answered yes in `yes` take.
     pub fn route(&self, yes: &BTreeSet<String>) -> Result<Route, ConfigError> {
         let keys = self.questions.iter().map(|question| &question.key);

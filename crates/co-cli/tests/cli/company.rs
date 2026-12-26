@@ -4,6 +4,7 @@
 mod block;
 mod changes;
 mod costs;
+mod design;
 mod finish;
 mod leave;
 mod offers;

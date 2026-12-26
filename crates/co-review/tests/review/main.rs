@@ -16,6 +16,7 @@ mod by_content;
 mod by_itself;
 mod change;
 mod decided;
+mod design;
 mod early;
 mod features;
 mod fence;

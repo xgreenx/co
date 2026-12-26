@@ -115,15 +115,17 @@ pub struct Offer<'a> {
     pub title: &'a str,
     /// Its text.
     pub body: &'a str,
+    /// Why it is joined with no other request.
+    pub alone: &'a str,
 }
+
+/// Why a request that brings a version or a page stands alone.
+pub(crate) const GOES_LIVE: &str = "what goes live is merged by itself.";
 
 impl Offer<'_> {
     /// The text the call sends: its own, and why it is joined with no other request, however many are ready.
     pub fn text(&self) -> String {
-        format!(
-            "{}\n\n{ALONE} what goes live is merged by itself.\n",
-            self.body.trim_end()
-        )
+        format!("{}\n\n{ALONE} {}\n", self.body.trim_end(), self.alone)
     }
 
     /// The words of the gh call that opens it, [`Offer::text`] on standard input: as a draft, for its author answers the
@@ -206,7 +208,7 @@ pub trait Requests {
 
 /// The company's own: gh as its shim runs it, and `co pr merge`.
 pub(crate) struct CompanyRequests<'a> {
-    /// The main checkout.
+    /// The folder in which they run: the main checkout, or one that holds the branch of a request.
     pub(crate) main: &'a Path,
     /// The environment gh and co run with.
     pub(crate) env: &'a Env,
@@ -260,6 +262,26 @@ impl Requests for CompanyRequests<'_> {
 }
 
 impl CompanyRequests<'_> {
+    /// Who sees `repo`, in GitHub's word.
+    pub(crate) fn visibility(&self, repo: &Repo) -> Result<String, Refusal> {
+        let route = format!("repos/{repo}");
+        let gh = [
+            "gh-app",
+            "gh",
+            "api",
+            "--method=GET",
+            "--jq=.visibility",
+            &route,
+        ];
+        let said = self.ran(Command::new(
+            [CompanyRequests::own()?]
+                .into_iter()
+                .chain(gh.map(str::to_owned)),
+            CALL,
+        ))?;
+        Ok(String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    }
+
     /// Opens the draft `pr` to its reviewers; one that is open to them stays so.
     pub(crate) fn ready(&self, pr: &PullRequestRef) -> Result<(), Refusal> {
         let gh = ["gh-app", "gh", "pr", "ready", &pr.to_string()].map(str::to_owned);
@@ -319,6 +341,7 @@ impl Live<'_> {
                 branch: &branch,
                 title: &next.title(),
                 body: &next.body(),
+                alone: GOES_LIVE,
             };
             let link = self.requests.open(&offer)?;
             out.print(format_args!("{link} names {newest}\n"))?;
