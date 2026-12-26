@@ -901,9 +901,10 @@ impl Desk {
         let store = Store::folder(self.case.folder.root());
         let reads = VerdictReads {
             github: &self.github,
-            carry: Some(Lent::new(
-                None,
-                Carry::new(&self.github, Known::home(company.home()?), Carry::monotonic()),
+            carry: Box::new(Carry::new(
+                &self.github,
+                Known::new(self.case.home.path().join("known")),
+                Carry::monotonic(),
             )),
             source: Source {
                 address: format!("file://{}/", self.case.home.path().join("github").display()),

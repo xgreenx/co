@@ -1,7 +1,7 @@
 //! Verdicts carried over a merge of the base that leaves the PR's own lines as they were, and verdicts whose
 //! PR lines read as they are at a later commit.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Daemon, Handler as _, Unanswered};
-use co_core::{Decision, Globs, Home, Sha, Verdict, Whole as _};
+use co_core::{Decision, Globs, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
@@ -1345,11 +1345,14 @@ fn a_pr_with_no_base_named_is_not_read() {
 struct Lends {
     carry: KeptCarry,
     answers: Cell<usize>,
+    /// The last question.
+    asked: RefCell<String>,
 }
 
 impl Daemon for Lends {
     fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
         assert_eq!(self.carry.routes(), [route]);
+        *self.asked.borrow_mut() = ask.get().to_owned();
         let left = self.answers.get().checked_sub(1).ok_or(Unanswered::NotRunning)?;
         self.answers.set(left);
         let caller = Caller { pid: 1, pid_version: 1 };
@@ -1407,28 +1410,99 @@ mod announced {
         github
     }
 
-    /// A command asks the daemon each question once and GitHub nothing; from the first question that the daemon leaves
-    /// it reads GitHub for all. Breaks: ask GitHub beside the daemon; ask the daemon the same twice; or keep what the
-    /// daemon said once it is gone.
+    /// A command asks the daemon each question once and reckons nothing. Breaks: ask the daemon the same twice; ask one
+    /// that is gone again; or let a verdict count without its answer.
     #[test]
-    fn a_command_reads_the_daemons_carry_until_it_leaves_a_question() {
+    fn a_command_asks_the_daemon_once_and_counts_nothing_without_an_answer() {
         let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
-        for (answers, reads) in [(2, 0), (1, 1)] {
+        for lenient in [false, true] {
             let cache = TempDir::new().expect("a folder");
             let daemon = Lends {
                 carry: Kept::of(one_pr(), &cache).carry,
-                answers: Cell::new(answers),
+                answers: Cell::new(1),
+                asked: RefCell::default(),
             };
-            let github = one_pr();
-            let own = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-            let mut carry = Lent::new(Some(&daemon), own);
+            let mut carry = Lent::new(&daemon);
+            if lenient {
+                carry = carry.lenient();
+            }
             for _ in 0..2 {
                 assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
             }
-            assert!(carry.reads_on(&pull(URL), &given, &given).expect("an answer"));
-            assert!(carry.on_base(&pull(URL), &given).expect("an answer"));
-            assert_eq!((github.pulls(), daemon.answers.get()), (reads, 0), "{answers} answers");
+            daemon.answers.set(0);
+            let gone = carry.reads_on(&pull(URL), &given, &given);
+            daemon.answers.set(1);
+            for told in [gone, carry.reads_on(&pull(URL), &given, &given)] {
+                match (lenient, told) {
+                    (true, told) => assert!(!told.expect("a record is made")),
+                    (false, told) => {
+                        let why = told.expect_err("no answer came").to_string();
+                        assert!(
+                            why.contains(URL) && why.contains("co's daemon did not tell it"),
+                            "{why}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(daemon.answers.get(), 1, "a daemon that was gone is asked nothing more");
+            assert!(carry.on_base(&pull(URL), &given).expect("what it told stands"));
         }
+    }
+
+    /// A merge counts nothing that was read before it began, however fresh or borne out by events. Breaks: leave
+    /// `since` out of `Carry::fresh`, of `Carry::known_base`, or of the ask.
+    #[test]
+    fn a_merge_has_the_base_read_from_its_beginning_on() {
+        let given = verdict(&"b".repeat(40), Some(&"f".repeat(40)));
+        for events in [false, true] {
+            let cache = TempDir::new().expect("a folder");
+            let kept = Kept::of(one_pr(), &cache);
+            if events {
+                kept.hear(News::Other);
+            }
+            assert_eq!(kept.based_on("f"), (true, 1));
+            kept.at(5 * SECOND);
+            let merge = |age| {
+                let on = kept.carry.lend_anew(age, |carry| carry.on_base(&pull(URL), &given));
+                (on.expect("GitHub answers"), kept.github.pulls())
+            };
+            assert_eq!(merge(SECOND), (true, 2), "read before it began");
+            assert_eq!(merge(SECOND), (true, 2), "read since");
+            assert_eq!(kept.based_on("f"), (true, 2), "the others take its answer");
+        }
+        let daemon = Lends {
+            carry: Kept::of(one_pr(), &TempDir::new().expect("a folder")).carry,
+            answers: Cell::new(0),
+            asked: RefCell::default(),
+        };
+        for (carry, dated) in [(Lent::new(&daemon), false), (Lent::new(&daemon).anew(), true)] {
+            let mut carry = carry;
+            carry.on_base(&pull(URL), &given).expect_err("no answer");
+            assert_eq!(daemon.asked.borrow().contains("\"since\""), dated);
+        }
+    }
+
+    /// The daemon takes the parents of a commit from GitHub alone. Break: keep what an ask names.
+    #[test]
+    fn parents_that_a_caller_names_count_for_nothing() {
+        let cache = TempDir::new().expect("a folder");
+        let mut github = one_pr();
+        let (head, earlier) = ("d".repeat(40), "b".repeat(40));
+        github.parents_of.insert(head.clone(), vec!["c".repeat(40)]);
+        let kept = Kept::of(github, &cache);
+        let ask = format!(
+            r#"{{"pr":"{URL}","asked":{{"heads":"{head}"}},"parents":["{earlier}","{0}"],"base":"{0}"}}"#,
+            "f".repeat(40)
+        );
+        let caller = Caller { pid: 1, pid_version: 1 };
+        let ask = RawValue::from_string(ask).expect("an ask");
+        let said = to_raw_value(&kept.carry.handle(&caller, "carry", &ask)).expect("a reply");
+        assert!(!said.get().contains(&earlier), "{said}");
+        let known = Known::new(cache.path());
+        assert_ne!(
+            known.parents(&repo(REPO), &sha(&head)),
+            Some(vec![sha(&earlier), sha(&"f".repeat(40))])
+        );
     }
 
     /// Break: let `Announced::follows` be true for a repository no event named, or false for each.
@@ -1775,18 +1849,14 @@ mod known {
         assert_eq!(case.github.count(&Asked::Parents(b)), 1);
     }
 
-    /// Any session can write the cache, and its words reach GitHub's routes. Break: `parents` returning every word.
+    /// The words of an entry reach GitHub's routes. Break: `parents` returning every word.
     #[test]
     fn a_kept_entry_that_is_no_list_of_shas_reads_as_none() {
         let home = TempDir::new().expect("a home");
-        let known = Known::home(&Home::at(home.path()));
+        let known = Known::new(home.path());
         let (merge, parent) = (sha(&"a".repeat(40)), sha(&"b".repeat(40)));
-        // Another session's writer.
-        let file = home
-            .path()
-            .join(".cache/co-carry/parents")
-            .join(REPO)
-            .join(merge.as_str());
+        // Another writer.
+        let file = home.path().join("parents").join(REPO).join(merge.as_str());
         fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
         fs::write(&file, format!("{parent}\n../../x")).expect("a forged entry");
         assert_eq!(known.parents(&repo(REPO), &merge), None);
@@ -1800,25 +1870,7 @@ mod known {
         assert_eq!(known.parents(&repo(REPO), &merge), Some(vec![parent]));
     }
 
-    /// The cache lives under the home the caller names, never under the folder `co` runs in. Break: `Known::home`
-    /// reading `$HOME` itself, empty when unset.
-    #[test]
-    fn the_home_cache_keeps_parents_under_that_home() {
-        let home = TempDir::new().expect("a home");
-        let (merge, parent) = (sha(&"a".repeat(40)), sha(&"b".repeat(40)));
-        Known::home(&Home::at(home.path())).keep_parents(&repo(REPO), &merge, std::slice::from_ref(&parent));
-        let kept = home
-            .path()
-            .join(".cache/co-carry/parents")
-            .join(REPO)
-            .join(merge.as_str());
-        assert_eq!(
-            fs::read_to_string(kept).expect("kept under the home").trim(),
-            parent.as_str()
-        );
-    }
-
-    /// A full disk or an unwritable `~/.cache` never stops a ballot read. Break: `Known` failing the read.
+    /// A full disk or an unwritable folder never stops a ballot read. Break: `Known` failing the read.
     #[test]
     fn a_cache_it_cannot_read_or_write_carries_as_before() {
         let (case, a, _, b) = merged("a_cache_it_cannot_read_or_write_carries_as_before");

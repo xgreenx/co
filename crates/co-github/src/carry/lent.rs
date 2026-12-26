@@ -1,21 +1,24 @@
-//! `carry`: what the daemon has read of GitHub to tell which earlier verdicts count, lent to a command. The daemon hears
-//! of each push, so its answer is as new as the command's own read and costs no call.
+//! `carry`: which earlier verdicts count, as the daemon alone works it out and keeps it. A command asks it and reckons
+//! nothing itself. The daemon hears of each push, so its answer is as new as a read of GitHub and costs no call.
 
 use std::convert::Infallible;
 use std::mem;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use co_core::daemon::{Daemon, Route, Serves, Unanswered, ask};
+use co_core::daemon::{self, Daemon, Route, Serves, Unanswered};
 use co_core::{PullRequestRef, Sha, Verdict};
 use serde::{Deserialize, Serialize};
-use serde_json::value::RawValue;
 
 use super::{Carried, Carries, Carry, CarryError, KeptCarry, Recorder, Step, Untold};
+use crate::github::error::GitHubError;
 use crate::github::pull_request::Tips;
 
-/// How long a command waits for one answer: the daemon may be reading the same request, and the command may hold the
-/// store's lock.
-const ANSWERS: Duration = Duration::from_secs(2);
+/// How long a command waits for one answer: the daemon may be reading the request, and its copy of a large repository
+/// first has to fetch.
+const ANSWERS: Duration = Duration::from_secs(20);
+/// How long one that holds the store's lock waits.
+const LOCKED: Duration = Duration::from_secs(2);
 
 /// `carry`: one question of a carry. None where GitHub did not answer the daemon.
 pub struct CarryRoute;
@@ -34,6 +37,9 @@ pub struct CarryAsk {
     pub pr: PullRequestRef,
     /// The question.
     pub asked: CarryQuestion,
+    /// For who merges: how long ago it began. Nothing read before then answers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Duration>,
 }
 
 /// What a carry is asked, as [`Carries`] has it.
@@ -68,8 +74,8 @@ impl Serves for KeptCarry {
     type Route = CarryRoute;
     type Error = Infallible;
 
-    fn serve(&self, CarryAsk { pr, asked }: CarryAsk) -> Result<Option<CarryAnswer>, Infallible> {
-        let answer = self.lend(|carry| {
+    fn serve(&self, CarryAsk { pr, asked, since }: CarryAsk) -> Result<Option<CarryAnswer>, Infallible> {
+        let tell = |carry: &mut Carry<'_>| {
             Ok::<CarryAnswer, CarryError>(match &asked {
                 CarryQuestion::Heads(sha) => CarryAnswer::Heads(Carries::heads(carry, &pr, sha)?),
                 CarryQuestion::Kept(sha, verdict) => CarryAnswer::Counts(Carries::kept(carry, &pr, sha, verdict)?),
@@ -79,34 +85,48 @@ impl Serves for KeptCarry {
                     CarryAnswer::Counts(Carries::reads_on(carry, &pr, before, after)?)
                 }
             })
-        });
-        Ok(answer.ok())
+        };
+        let answer = match since {
+            Some(age) => self.lend_anew(age, tell),
+            None => self.lend(tell),
+        };
+        let told =
+            answer.inspect_err(|error| tracing::warn!(%error, "co daemon: a command hears of no earlier verdict"));
+        Ok(told.ok())
     }
 }
 
-/// The carry of the daemon, asked over its socket.
-struct Asking<'a>(&'a dyn Daemon);
-
-/// The daemon, whose restart nobody waits for: the command reads GitHub itself sooner.
-impl Daemon for Asking<'_> {
-    fn ask_line(&self, route: &str, ask: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
-        self.0.ask_line(route, ask, deadline)
-    }
+/// One question of a command to the daemon.
+struct Asking<'a> {
+    daemon: &'a dyn Daemon,
+    since: Option<Instant>,
+    within: Duration,
+    /// Why the daemon gave no answer.
+    silent: Option<Unanswered>,
 }
 
 impl Asking<'_> {
     fn ask<T>(
-        &self,
+        &mut self,
         pr: &PullRequestRef,
         asked: CarryQuestion,
         read: impl FnOnce(CarryAnswer) -> Option<T>,
     ) -> Result<T, Untold> {
-        let pr = pr.clone();
-        let answer = ask::<CarryRoute>(self, &CarryAsk { pr, asked }, ANSWERS);
-        answer.ok().flatten().and_then(read).ok_or(Untold)
+        let ask = CarryAsk {
+            pr: pr.clone(),
+            asked,
+            since: self.since.map(|began| began.elapsed()),
+        };
+        match daemon::ask::<CarryRoute>(self.daemon, &ask, self.within) {
+            Ok(answer) => answer.and_then(read).ok_or(Untold),
+            Err(why) => {
+                self.silent = Some(why);
+                Err(Untold)
+            }
+        }
     }
 
-    fn counts(&self, pr: &PullRequestRef, asked: CarryQuestion) -> Result<bool, Untold> {
+    fn counts(&mut self, pr: &PullRequestRef, asked: CarryQuestion) -> Result<bool, Untold> {
         self.ask(pr, asked, |answer| match answer {
             CarryAnswer::Counts(counts) => Some(counts),
             CarryAnswer::Heads(_) | CarryAnswer::Step(_) => None,
@@ -158,47 +178,91 @@ impl Carries for Asking<'_> {
     fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
 }
 
-/// The carry of a command: what the daemon answers, each question once, until it leaves one unanswered. From then on it is
-/// the command's own, and nothing that the daemon said before counts beside it.
+/// The carry of a command: what the daemon answers, each question once. A daemon that gave no answer is asked nothing more.
 pub struct Lent<'a> {
-    daemon: Option<&'a dyn Daemon>,
+    daemon: &'a dyn Daemon,
     carried: Carried,
-    own: Carry<'a>,
+    since: Option<Instant>,
+    /// Whether no earlier verdict counts where no answer comes, in place of an error.
+    lenient: bool,
+    held: bool,
+    silent: Option<Arc<GitHubError>>,
 }
 
 impl<'a> Lent<'a> {
-    /// What `daemon` answers, else `own`.
-    pub fn new(daemon: Option<&'a dyn Daemon>, own: Carry<'a>) -> Lent<'a> {
+    /// What `daemon` answers.
+    pub fn new(daemon: &'a dyn Daemon) -> Lent<'a> {
         Lent {
             daemon,
             carried: Carried::default(),
-            own,
+            since: None,
+            lenient: false,
+            held: false,
+            silent: None,
         }
     }
 
-    /// The answer to `question`, which `own` asks of the command's own carry.
+    /// The same for who merges from now on: the daemon answers from what it reads of the request from this moment.
+    pub fn anew(self) -> Lent<'a> {
+        Lent {
+            since: Some(Instant::now()),
+            ..self
+        }
+    }
+
+    /// The same for a record that a merge judges again: without an answer it is made, and no earlier verdict counts.
+    pub fn lenient(self) -> Lent<'a> {
+        Lent { lenient: true, ..self }
+    }
+
+    /// The answer to `question` about `pr` at `sha`; `none` is what stands where no earlier verdict counts.
     fn answer<T>(
         &mut self,
+        (pr, sha): (&PullRequestRef, &Sha),
+        none: T,
         question: impl Fn(&mut dyn Carries<Error = Untold>) -> Result<T, Untold>,
-        own: impl FnOnce(&mut Carry<'a>) -> Result<T, CarryError>,
     ) -> Result<T, CarryError> {
-        if let Some(daemon) = self.daemon {
-            if let Ok(answer) = question(&mut &self.carried) {
-                return Ok(answer);
-            }
-            let mut recorder = Recorder {
-                carry: &mut Asking(daemon),
-                carried: mem::take(&mut self.carried),
-            };
-            let answer = question(&mut recorder);
-            self.carried = recorder.carried;
-            if let Ok(answer) = answer {
-                return Ok(answer);
-            }
-            self.daemon = None;
-            self.carried = Carried::default();
+        if let Ok(answer) = question(&mut &self.carried) {
+            return Ok(answer);
         }
-        own(&mut self.own)
+        let source = match &self.silent {
+            Some(why) => Arc::clone(why),
+            None => {
+                let mut asking = Asking {
+                    daemon: self.daemon,
+                    since: self.since,
+                    within: if self.held { LOCKED } else { ANSWERS },
+                    silent: None,
+                };
+                let mut recorder = Recorder {
+                    carry: &mut asking,
+                    carried: mem::take(&mut self.carried),
+                };
+                let answer = question(&mut recorder);
+                self.carried = recorder.carried;
+                if let Ok(answer) = answer {
+                    return Ok(answer);
+                }
+                let why = Arc::new(GitHubError::Untold(match &asking.silent {
+                    Some(why) => why.to_string(),
+                    None => "GitHub did not answer it".to_owned(),
+                }));
+                if asking.silent.is_some() {
+                    self.silent = Some(Arc::clone(&why));
+                }
+                why
+            }
+        };
+        let error = CarryError {
+            pr: pr.clone(),
+            sha: sha.clone(),
+            source,
+        };
+        if self.lenient {
+            tracing::warn!("{error}. No earlier verdict counts here; a merge asks again");
+            return Ok(none);
+        }
+        Err(error)
     }
 }
 
@@ -206,40 +270,35 @@ impl Carries for Lent<'_> {
     type Error = CarryError;
 
     fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
-        self.answer(|carry| carry.heads(pr, sha), |own| own.heads(pr, sha))
+        self.answer((pr, sha), Vec::new(), |carry| carry.heads(pr, sha))
     }
 
     fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
-        self.answer(|carry| carry.kept(pr, sha, verdict), |own| own.kept(pr, sha, verdict))
+        self.answer((pr, sha), false, |carry| carry.kept(pr, sha, verdict))
     }
 
     fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
-        self.answer(
-            |carry| carry.step(pr, sha, verdict),
-            |own| Carries::step(own, pr, sha, verdict),
-        )
+        self.answer((pr, sha), None, |carry| carry.step(pr, sha, verdict))
     }
 
+    /// One given at no commit counts on none.
     fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
-        self.answer(|carry| carry.on_base(pr, verdict), |own| own.on_base(pr, verdict))
+        let Some(given) = &verdict.sha else { return Ok(false) };
+        self.answer((pr, given), false, |carry| carry.on_base(pr, verdict))
     }
 
     fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        self.answer(
-            |carry| carry.reads_on(pr, before, after),
-            |own| own.reads_on(pr, before, after),
-        )
+        let Some(given) = &after.sha else { return Ok(false) };
+        self.answer((pr, given), false, |carry| carry.reads_on(pr, before, after))
     }
 
     fn hold(&mut self, held: bool) {
-        self.own.hold(held);
+        self.held = held;
     }
 
-    fn expect(&mut self, prs: &[&PullRequestRef]) {
-        self.own.expect(prs);
-    }
+    /// The daemon reads the open requests ahead by itself.
+    fn expect(&mut self, _prs: &[&PullRequestRef]) {}
 
-    fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
-        self.own.told(pr, tips, age);
-    }
+    /// The daemon takes no fact from a command.
+    fn told(&mut self, _pr: &PullRequestRef, _tips: &Tips, _age: Duration) {}
 }

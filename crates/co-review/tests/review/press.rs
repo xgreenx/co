@@ -9,7 +9,7 @@ use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{
-    FileDiff, GitHub as _, GitHubError, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState,
+    FileDiff, GitHub as _, GitHubError, Lent, Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState,
 };
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
@@ -18,7 +18,7 @@ use co_store::roster::Change;
 use co_store::task::{ChangedPaths, NoCarry};
 
 use crate::fixture::{Desk, Outcome, Told, approve};
-use crate::merge::{MainMerge, OLD, github, joining, review, with};
+use crate::merge::{Down, MainMerge, OLD, github, joining, review, with};
 
 /// PR 9's merge into `main`, with the owner's approval first or without.
 pub(crate) fn merge(how: MergeMethod, approves: bool) -> Outcome<Act> {
@@ -157,6 +157,20 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         assert_eq!(shown.notes, notes);
         assert_eq!(fact(&shown, "Approved by"), by);
     }
+    Ok(())
+}
+
+/// Break: show the button with no approval named.
+#[test]
+fn a_button_without_the_daemon_is_refused_with_what_is_not_known() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("team-lead", approve(URL, "team-lead", &["team-lead"]))?;
+    let mut co = desk.co("manager");
+    co.carry = Box::new(Lent::new(&Down).anew());
+    let buttons = Buttons::of(co.build)?;
+    let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?);
+    let why = look.expect_err("no answer came").to_string();
+    assert!(why.contains(&Down::unknown()), "{why}");
     Ok(())
 }
 

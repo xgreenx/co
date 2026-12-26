@@ -76,7 +76,7 @@ impl Command for LinkArgs {
             .map(|text| text.parse())
             .transpose()
             .map_err(|e| Refusal::new(format!("--answers {e}")))?;
-        let co = &mut place.judging(place.store(&checked)?, &github)?;
+        let co = &mut place.judging(place.store(&checked)?)?;
         let open = row.iter().map(|one| Ok(co.open_row(&id, one)?.beside(&row)));
         let rows = open.collect::<Result<Vec<OpenRow>, Refusal>>()?;
         let linking = co.may_link(id.as_str(), &url)?;
