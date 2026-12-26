@@ -78,13 +78,17 @@ impl Renamed {
     }
 
     /// The company whose program is a copy of `program`, as a checkout on main: a program finds the main checkout by the
-    /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change, so that the
-    /// program reads the change's texts from GitHub.
+    /// repository that its tables lie in, and a task's pin on origin's main there. It asks about each change and holds an
+    /// approve until it has, so that a text which the program cannot read from GitHub stops it.
     pub fn serving(program: &Path) -> io::Result<Renamed> {
         let company = Renamed::open()?;
         for (table, text) in [("scopes.toml", SCOPES), ("questions.toml", QUESTIONS)] {
             fs::write(company.at("build").join(table), text)?;
         }
+        let outside = fs::read_to_string(company.at("build/outside.toml"))?;
+        let held = outside.replacen("\nmode = \"off\"\n", "\nmode = \"held\"\n", 1);
+        assert_ne!(held, outside, "the sample asks nothing about calls");
+        fs::write(company.at("build/outside.toml"), held)?;
         let folder = company.at(".");
         folder.init("main");
         folder.commit_all("the company");
