@@ -118,8 +118,8 @@ fn a_wait_says_whether_co_follows_its_cause() {
             "waits for `Door`, `Sign` (no such row); co cannot follow that",
         ),
         (
-            Wait::State("held (until 2026-12-27)".to_owned()),
-            "is held (until 2026-12-27)",
+            Wait::State("held (until run 128)".to_owned()),
+            "is held (until run 128)",
         ),
     ] {
         let state = RowState::Waits {

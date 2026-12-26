@@ -998,6 +998,12 @@ impl Mailroom {
         asks
     }
 
+    /// Each ask that is in a member's hands, with the member and since when, by member and the time it was sent.
+    pub fn in_hands(&self) -> impl Iterator<Item = (&str, &Sent, At)> {
+        let open = self.open_asks().into_iter();
+        open.filter_map(|(member, ask)| Some((member, &ask.sent, ask.in_hands()?)))
+    }
+
     /// The messages at `since` or later, in the order logged, as far back as
     /// [`TrafficRoute::WINDOW`](crate::traffic::TrafficRoute::WINDOW) before the last one.
     pub(crate) fn lately(&self, since: At) -> Vec<MessageId> {
@@ -1433,14 +1439,15 @@ impl Index {
                 }
             }
             Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
-            Record::Parked(Parked { id, by, until, .. }) | Record::ParkedNeed(Parked { id, by, until, .. }) => {
+            Record::Parked(parked) | Record::ParkedNeed(parked) => {
+                let Parked { id, by, until, at, .. } = parked;
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
                     Until::Settled(_) | Until::Past(_) | Until::Need(_) => until.clone(),
                 };
                 self.inbox(by).park(*id, &until);
                 match &until {
-                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until),
+                    Until::Answer(answered) if self.answered.contains(answered) => self.inbox(by).returned(&until, *at),
                     Until::Answer(_) | Until::Settled(_) | Until::Need(_) => {
                         self.waiting.entry(until).or_default().push(by.clone());
                     }
@@ -1602,8 +1609,8 @@ impl Index {
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
             Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
         }
-        for (came, _) in comes {
-            self.came(&came.until());
+        for (came, at) in comes {
+            self.came(&came.until(), at);
         }
     }
 
@@ -1680,10 +1687,10 @@ impl Index {
         }
     }
 
-    /// Returns each ask parked until `event` to its member's queue.
-    fn came(&mut self, event: &Until) {
+    /// Returns each ask parked until `event`, which came at `at`, to its member's queue.
+    fn came(&mut self, event: &Until, at: At) {
         for member in self.waiting.remove(event).unwrap_or_default() {
-            self.inbox(&member).returned(event);
+            self.inbox(&member).returned(event, at);
         }
     }
 
