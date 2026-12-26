@@ -1,0 +1,1 @@
+- **A command under the lock signs in to its own machine over none of its addresses,** and starts no `ssh` connection over IPv6. One to another machine goes over IPv4.
