@@ -1102,6 +1102,9 @@ impl Company<'_> {
                     limits,
                     staff,
                 };
+                if let Some(refusal) = Company::held_by_look(&task, row) {
+                    return Some(refusal);
+                }
                 if let Some(refusal) = task.take_refusal(&taker, row) {
                     return Some(task.refused_take(refusal, &plan, waits, &taker));
                 }

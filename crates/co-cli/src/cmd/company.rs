@@ -12,6 +12,7 @@ mod hold;
 mod join;
 mod leave;
 mod link;
+mod look;
 mod merge;
 mod plan;
 mod push;
@@ -169,6 +170,7 @@ pub use hold::HoldArgs;
 pub use join::JoinArgs;
 pub use leave::LeaveArgs;
 pub use link::LinkArgs;
+pub use look::LookArgs;
 pub use merge::MergeArgs;
 pub use plan::PlanArgs;
 pub use push::{
@@ -248,6 +250,7 @@ handed! {
         Take(TakeArgs),
         Finish(FinishArgs),
         Leave(Box<LeaveArgs>),
+        Look(LookArgs),
         Unassign(UnassignArgs),
         Handover(HandoverArgs),
         Plan(PlanArgs),

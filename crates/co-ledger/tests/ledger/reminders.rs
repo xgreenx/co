@@ -4,6 +4,7 @@ use std::error::Error;
 
 use co_core::{
     At,
+    Found,
     Refusal,
     ReminderId,
 };
@@ -13,7 +14,6 @@ use co_ledger::{
     Reminder,
     Reminders,
     reminders::{
-        Found,
         Line,
         Look,
     },

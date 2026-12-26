@@ -8,7 +8,7 @@ A company runs on a Mac. Its members work through your Claude Code, which needs 
 
 | Part | What it does | Commands |
 |---|---|---|
-| Tasks | one folder per task with its history, plan, blockers and open questions, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co block`, `co ask`, `co answer` |
+| Tasks | one folder per task with its history, plan, blockers and open questions, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co look`, `co block`, `co ask`, `co answer` |
 | Messages | an inbox for each member; a question stays open until it is answered, handed on or parked | `co msg`, `co next` |
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
 | Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
