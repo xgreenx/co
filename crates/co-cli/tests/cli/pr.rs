@@ -230,7 +230,11 @@ impl Case {
         );
         let script = [
             "#!/bin/sh".to_owned(),
-            format!("echo \"$*\" >> '{}'", self.calls().display()),
+            // `cat` adds a call in one write: two go out at once, and a shell writes a long one in several parts.
+            format!(
+                "echo \"$*\" > '{calls}'.$$; cat '{calls}'.$$ >> '{calls}'",
+                calls = self.calls().display()
+            ),
             "case \"$*\" in".to_owned(),
             format!("\"pr view {NEW} \"*) echo '{}' ;;", viewed(NEW)),
             format!("\"pr view {LATER} \"*) echo '{}' ;;", viewed(LATER)),
