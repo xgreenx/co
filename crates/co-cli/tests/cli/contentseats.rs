@@ -15,8 +15,10 @@ use co_cli::cmd::daemon::contentseats::{
     TagsByContent,
 };
 use co_core::{
+    InScope,
     PullRequestRef,
     Refusal,
+    ScopePlaces,
     Sha,
     TEAM_LEAD,
     Whole as _,
@@ -72,7 +74,7 @@ impl Requests {
     }
 }
 
-/// Breaks: keep no head that was read; keep one that was not; forget them all while no request is known; or tell the
+/// Breaks: keep no head that was read; keep one at which no rule was asked; keep one that was not; forget them all while no request is known; or tell the
 /// author nothing of a tag.
 #[test]
 fn each_head_is_read_once_and_one_that_failed_again() {
@@ -87,16 +89,30 @@ fn each_head_is_read_once_and_one_that_failed_again() {
     requests.push(HEAD);
     assert_eq!(pass(&mut told), (Vec::new(), true), "it looks again soon");
 
+    // Before a rule is there, a head counts as read by nobody.
+    *requests.found.lock().whole() = Some(ByContent::default());
+    assert_eq!(pass(&mut told), (Vec::new(), false));
+
+    let places = ScopePlaces(vec![InScope {
+        scope: "stored-shape".parse().expect("a scope"),
+        file: "a.rs".to_owned(),
+        line: Some(1),
+        lines: 1,
+    }]);
     *requests.found.lock().whole() = Some(ByContent {
-        tagged: [("design".to_owned(), "stored-shape: a.rs:1".to_owned())].into(),
+        asked: true,
+        tagged: [("design".to_owned(), places)].into(),
         author: Some("local_developer".to_owned()),
-        unread: vec!["b.rs".to_owned()],
+        unread: vec!["b\nc.rs".to_owned()],
+        unmet: vec!["it is the only one".to_owned()],
     });
     let (tells, again) = pass(&mut told);
-    let [author, lead] = tells.as_slice() else {
-        panic!("one to its author, one to a team lead: {tells:?}")
+    let [author, lead, unmet] = tells.as_slice() else {
+        panic!("one to its author, two to a team lead: {tells:?}")
     };
-    assert!(!again && author.notice && lead.notice);
+    assert!(!again && author.notice && lead.notice && unmet.notice);
+    assert_eq!(unmet.address, TEAM_LEAD);
+    assert!(unmet.text.contains("it is the only one"), "{}", unmet.text);
     assert_eq!(
         (author.address.as_str(), lead.address.as_str()),
         ("local_developer", TEAM_LEAD)
@@ -106,16 +122,16 @@ fn each_head_is_read_once_and_one_that_failed_again() {
         "{}",
         author.text
     );
-    assert!(lead.text.contains("b.rs"), "{}", lead.text);
-    assert_eq!(requests.looks(), 2);
+    assert!(lead.text.contains("b\\nc.rs"), "{}", lead.text);
+    assert_eq!(requests.looks(), 3);
 
     pass(&mut told);
     requests.heads.lock().whole().clear();
     pass(&mut told);
     requests.push(HEAD);
     pass(&mut told);
-    assert_eq!(requests.looks(), 2, "a head is read once");
+    assert_eq!(requests.looks(), 3, "a head is read once");
     requests.push(BASE_TIP);
     pass(&mut told);
-    assert_eq!(requests.looks(), 3, "a push is read");
+    assert_eq!(requests.looks(), 4, "a push is read");
 }

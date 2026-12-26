@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::{
     GateName,
+    InScope,
     PrState,
     Refusal,
     RoleKey,
@@ -48,7 +49,6 @@ use crate::{
         CompanyError,
     },
     outside::QuestionName,
-    scope::InScope,
     sets::Questions,
     verdict::Judgment,
 };

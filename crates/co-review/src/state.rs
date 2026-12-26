@@ -36,6 +36,7 @@ use co_core::{
     Subject,
     Verdict,
     daemon::Route,
+    one_line,
 };
 use co_github::{
     Activity,
@@ -940,11 +941,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let notes = task.and_then(|task| Some((task, task.tag_notes.get(pr)?)));
         let tags = notes.into_iter().flat_map(|(task, notes)| {
             notes.iter().map(|(importance, note)| match note {
-                TagNote::Holds(holds) => {
-                    format!("tagged {importance} for what it changes: {holds}")
+                TagNote::Holds(places) => {
+                    format!("tagged {importance} for what it changes: {places}")
                 }
-                TagNote::TakenBack { by, why } => {
+                TagNote::TakenBack { by, why, .. } => {
                     let by = task.names.get(task.member_id(by)).unwrap_or(by);
+                    let why = one_line(why);
                     format!("tag {importance} taken back by {by}: {why}")
                 }
             })

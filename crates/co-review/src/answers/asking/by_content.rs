@@ -3,8 +3,11 @@
 use std::iter;
 
 use co_core::{
+    InScope,
     PrTagged,
     PullRequestRef,
+    ScopeName,
+    ScopePlaces,
     ScopeRule,
     Sha,
 };
@@ -14,7 +17,10 @@ use co_store::task::{
     Task,
     Tasks as _,
 };
-use indexmap::IndexMap;
+use indexmap::{
+    IndexMap,
+    IndexSet,
+};
 
 use super::{
     AskedAt,
@@ -29,55 +35,70 @@ use crate::{
     },
     outside::ChangedFile,
     scope::{
-        InScope,
         Scopes,
+        Touched,
     },
 };
 
 /// What a look at a pull request's change gave.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ByContent {
-    /// Each importance the look gave it, with the scopes that call for it.
-    pub tagged: IndexMap<String, String>,
+    /// Whether a rule for its repository was there to ask.
+    pub asked: bool,
+    /// Each importance the look gave it, with the places that call for it.
+    pub tagged: IndexMap<String, ScopePlaces>,
     /// Its author, where that is a member.
     pub author: Option<String>,
     /// What of its change nobody could read.
     pub unread: Vec<String>,
+    /// Why it got no tag that its change calls for: nobody but its author could give the review.
+    pub unmet: Vec<String>,
 }
 
 impl Company<'_> {
     /// Gives `pr`, whose head is `head`, each importance that a scope rule names for a scope its change is in. One it
-    /// carries, and one that somebody took back for a reason, stay as they are. Where no rule is left to ask, GitHub is
-    /// not asked either.
+    /// carries stays as it is, and one that somebody took back for a reason comes again only for another place. Where no
+    /// rule is left to ask, GitHub is not asked either.
     pub fn tag_by_content(
         &mut self,
         github: &impl GitHub,
         pr: &PullRequestRef,
         head: &Sha,
     ) -> Result<ByContent, CompanyError> {
+        let repo = pr.repo.to_string();
+        let rules = self.config.routing.scopes.iter();
+        let rules: Vec<&ScopeRule> = rules.filter(|rule| rule.covers(&repo)).collect();
+        let mut found = ByContent {
+            asked: !rules.is_empty(),
+            ..ByContent::default()
+        };
         let listing = self.store.tasks()?;
         let open = |task: &&Task| task.open() && !task.settled.contains_key(pr);
         let Some(task) = listing.task_of(&pr.into()).filter(open) else {
-            return Ok(ByContent::default());
+            return Ok(found);
         };
-        if self.asked_of_content(task, pr).next().is_none() {
-            return Ok(ByContent::default());
+        let left = |task: &Task| -> Vec<&ScopeRule> {
+            let tags = task.tags.get(pr).map_or(&[][..], Vec::as_slice);
+            let left = rules.iter().filter(|rule| !tags.contains(&rule.importance));
+            left.copied().collect()
+        };
+        let named: Vec<&ScopeName> = left(task).iter().map(|rule| &rule.scope).collect();
+        if named.is_empty() {
+            return Ok(found);
         }
         let Some(scopes) = Scopes::of(self.build)? else {
-            return Ok(ByContent::default());
+            return Ok(found);
         };
+        let scopes = scopes.only(&named);
+        found.author = task
+            .self_reviewer(pr)
+            .map(|author| task.member_id(author).to_owned());
         let at = AskedAt {
             task_id: &task.id,
             pr,
             sha: head,
             callers: &NoCallers,
             linted: None,
-        };
-        let mut found = ByContent {
-            author: task
-                .self_reviewer(pr)
-                .map(|author| task.member_id(author).to_owned()),
-            ..ByContent::default()
         };
         let mut texts = HeadTexts::new(github, at);
         let Some(files) = texts.files(|path| scopes.reads(path))? else {
@@ -87,64 +108,54 @@ impl Company<'_> {
             return Ok(found);
         };
         let changed = texts.changed(&files, |path| scopes.reads(path), iter::empty())?;
-        // A stranger names the files of its request, and these names stand in messages: a line break in one ends no line.
-        let written = |text: &str| text.escape_debug().to_string();
-        found.unread = changed.unread.iter().map(|path| written(path)).collect();
+        found.unread = changed.unread;
         let read: Vec<ChangedFile<'_>> =
             changed.read.iter().map(ReadFile::as_changed).collect();
-        let held = InScope::of(&scopes.scopes(&read));
+        let held = Touched::places(&scopes.scopes(&read));
         let store = self.store;
-        found.tagged = store.write(|write| {
+        store.write(|write| {
             let task = write.load(&task.id)?;
-            let mut tagged: IndexMap<String, Vec<String>> = IndexMap::new();
-            for rule in self.asked_of_content(&task, pr) {
-                let called = held
-                    .iter()
-                    .filter(|one| one.scope.to_string() == rule.scope);
-                for one in called {
-                    let scopes = tagged.entry(rule.importance.clone()).or_default();
-                    let one = written(&one.to_string());
-                    if !scopes.contains(&one) {
-                        scopes.push(one);
+            let left = left(&task);
+            let importances: IndexSet<&String> =
+                left.iter().map(|rule| &rule.importance).collect();
+            for importance in importances {
+                let calls = |one: &&InScope| {
+                    let mut rules = left.iter();
+                    rules.any(|rule| {
+                        rule.importance == *importance && rule.scope == one.scope
+                    })
+                };
+                let places = ScopePlaces(held.iter().filter(calls).cloned().collect());
+                let notes = task.tag_notes.get(pr);
+                let set_aside = |one: &InScope| match notes?.get(importance)? {
+                    TagNote::TakenBack { places, .. } => places.cover(one).then_some(()),
+                    TagNote::Holds(_) => None,
+                };
+                if places.0.iter().all(|one| set_aside(one).is_some()) {
+                    continue;
+                }
+                let groups = self.config.routing.importance.get(importance);
+                let groups = groups.cloned().unwrap_or_default();
+                if let Some(author) = task.self_reviewer(pr) {
+                    match self.only_reviewer(write, pr, &groups, author) {
+                        Err(CompanyError::Refused(why)) => {
+                            found.unmet.push(why.reason().to_owned());
+                            continue;
+                        }
+                        met => met?,
                     }
                 }
-            }
-            let mut given = IndexMap::new();
-            for (importance, scopes) in tagged {
-                let holds = scopes.join("; ");
-                let groups = self.config.routing.importance.get(&importance);
                 let tag = PrTagged {
                     url: pr.clone(),
                     importance: importance.clone(),
-                    groups: groups.cloned().unwrap_or_default(),
-                    holds: Some(holds.clone()),
+                    groups,
+                    holds: places.clone(),
                 };
                 self.append(write, &task.id, tag.into(), None)?;
-                given.insert(importance, holds);
+                found.tagged.insert(importance.clone(), places);
             }
-            Ok::<_, CompanyError>(given)
+            Ok::<_, CompanyError>(())
         })?;
         Ok(found)
-    }
-
-    /// The scope rules that may still give `pr` of `task` an importance.
-    fn asked_of_content<'r>(
-        &'r self,
-        task: &Task,
-        pr: &PullRequestRef,
-    ) -> impl Iterator<Item = &'r ScopeRule> {
-        let repo = pr.repo.to_string();
-        let mut settled = task.tags.get(pr).cloned().unwrap_or_default();
-        let notes = task.tag_notes.get(pr).into_iter().flatten();
-        settled.extend(
-            notes
-                .filter(|(_, note)| matches!(note, TagNote::TakenBack { .. }))
-                .map(|(importance, _)| importance.clone()),
-        );
-        self.config
-            .routing
-            .scopes
-            .iter()
-            .filter(move |rule| rule.covers(&repo) && !settled.contains(&rule.importance))
     }
 }

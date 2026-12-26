@@ -23,7 +23,7 @@ use crate::{
 
 /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
 /// outside input; design for several modules or a public interface; performance for a hot path or a limit table. A tag
-/// that `co` set for what the change holds goes with `--off --reason "<why>"`, for the author too.
+/// that `co` set for what the change holds goes with `--off --reason "<why>"`, also by a member of a role it called.
 #[derive(Debug, Args)]
 pub struct TagArgs {
     /// The PR.
@@ -33,7 +33,7 @@ pub struct TagArgs {
     /// Take the tag back: its review groups leave the PR.
     #[arg(long)]
     off: bool,
-    /// Why it needs none of them: `co pr state` shows it, and no later push brings the tag again.
+    /// Why it needs none of them: `co pr state` shows it, and no later push brings the tag again for the same places.
     #[arg(long, requires = "off")]
     reason: Option<String>,
 }

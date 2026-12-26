@@ -2,21 +2,18 @@
 
 use std::{
     collections::HashSet,
-    fmt,
     ops::Range,
 };
 
 use co_core::{
     Build,
     ConfigError,
+    InScope,
     Routing,
-    checked_text,
+    ScopeName,
 };
 use regex::Regex;
-use serde::{
-    Deserialize,
-    Serialize,
-};
+use serde::Deserialize;
 
 use crate::{
     lines::{
@@ -68,21 +65,6 @@ impl Sides<Items> {
             .any(|item| item.contains(&line.at.saturating_sub(1)))
     }
 }
-
-/// What a change touches, as the settings name it: `stored-shape`.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ScopeName(String);
-
-checked_text!(
-    ScopeName,
-    |text| {
-        text.split('-')
-            .all(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase()))
-    },
-    String,
-    |text| format!("a scope is lower-case words joined by `-`: {text:?}")
-);
 
 /// `scopes.toml`.
 #[derive(Debug, Deserialize)]
@@ -180,49 +162,39 @@ pub struct Touched {
     pub line: Option<usize>,
 }
 
-/// A scope that a change is in, with the first line that puts it there.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct InScope {
-    /// The scope.
-    pub scope: ScopeName,
-    /// The first line's file.
-    pub file: String,
-    /// Its number at the head; none for a removed line.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    /// How many lines put it there.
-    pub lines: usize,
-}
-
-impl InScope {
-    /// Each scope of `touched` once, in its order.
-    pub(crate) fn of(touched: &[Touched]) -> Vec<InScope> {
-        let mut found: Vec<InScope> = Vec::new();
+impl Touched {
+    /// What of `touched` stands under each `key` of a line, once, in its order.
+    fn by<K: PartialEq>(
+        touched: &[Touched],
+        key: impl Fn(&Touched) -> K,
+    ) -> Vec<InScope> {
+        let mut found: Vec<(K, InScope)> = Vec::new();
         for line in touched {
-            match found.iter_mut().find(|one| one.scope == line.scope) {
-                Some(one) => one.lines += 1,
-                None => found.push(InScope {
-                    scope: line.scope.clone(),
-                    file: line.id.file.clone(),
-                    line: line.line,
-                    lines: 1,
-                }),
+            let of = key(line);
+            match found.iter_mut().find(|(one, _)| *one == of) {
+                Some((_, one)) => one.lines += 1,
+                None => found.push((
+                    of,
+                    InScope {
+                        scope: line.scope.clone(),
+                        file: line.id.file.clone(),
+                        line: line.line,
+                        lines: 1,
+                    },
+                )),
             }
         }
-        found
+        found.into_iter().map(|(_, one)| one).collect()
     }
-}
 
-impl fmt::Display for InScope {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.scope, self.file)?;
-        if let Some(line) = self.line {
-            write!(f, ":{line}")?;
-        }
-        match self.lines - 1 {
-            0 => Ok(()),
-            more => write!(f, " and {more} more"),
-        }
+    /// Each scope of `touched` once, with its first line.
+    pub(crate) fn scopes(touched: &[Touched]) -> Vec<InScope> {
+        Touched::by(touched, |line| line.scope.clone())
+    }
+
+    /// Each scope of `touched` once for each of its files, with the first line there.
+    pub(crate) fn places(touched: &[Touched]) -> Vec<InScope> {
+        Touched::by(touched, |line| (line.scope.clone(), line.id.file.clone()))
     }
 }
 
@@ -234,13 +206,23 @@ impl Scopes {
 
     /// Refused where a scope rule of `routing` names a scope that the build folder's settings lack.
     pub fn check(build: &Build, routing: &Routing) -> Result<(), ConfigError> {
-        let named = routing.scopes.iter().map(|rule| &rule.scope);
+        let named: Vec<String> = routing
+            .scopes
+            .iter()
+            .map(|rule| rule.scope.to_string())
+            .collect();
         let held: Vec<String> = Scopes::of(build)?
             .iter()
             .flat_map(|scopes| &scopes.scope)
             .map(|scope| scope.name.to_string())
             .collect();
-        ConfigError::unless_known("scope of a scope rule", named, &held)
+        ConfigError::unless_known("scope of a scope rule", &named, &held)
+    }
+
+    /// Those of them that `named` holds.
+    pub(crate) fn only(mut self, named: &[&ScopeName]) -> Scopes {
+        self.scope.retain(|scope| named.contains(&&scope.name));
+        self
     }
 
     /// Whether one of them has this name.

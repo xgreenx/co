@@ -151,3 +151,13 @@ impl Fold for str {
         }
     }
 }
+
+/// `text` with each character that would end its line or not show written out, as in `a\\nb`.
+pub fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|one| match one {
+            '\'' | '"' | '\\' => one.to_string(),
+            _ => one.escape_debug().to_string(),
+        })
+        .collect()
+}

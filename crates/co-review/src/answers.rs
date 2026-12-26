@@ -15,8 +15,10 @@ use std::{
 
 use co_core::{
     At,
+    InScope,
     PullRequestRef,
     RoleKey,
+    ScopeName,
     Sha,
     checked_text,
 };
@@ -43,10 +45,6 @@ use crate::{
         CallKind,
         OutsideCall,
         QuestionName,
-    },
-    scope::{
-        InScope,
-        ScopeName,
     },
 };
 

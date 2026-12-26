@@ -1188,7 +1188,7 @@ fn the_authors_approve_stands_for_the_reviews_every_pr_needs_where_the_table_nam
         url: pull(URL),
         importance: "design".to_owned(),
         groups: vec![vec!["architect".to_owned(), "team-lead".to_owned()]],
-        holds: None,
+        holds: co_core::ScopePlaces::default(),
     };
     desk.write_as("team-lead", tagged)?;
     assert_eq!(desk.stops(None, &docs)?, lacks("team-lead"));

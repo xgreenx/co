@@ -198,8 +198,8 @@ impl Hands {
             Body::MergesWithoutOwner(set) if set.word.is_some() => Hands::Daemon,
             Body::MergesWithoutOwner(set) if !set.on => Hands::Any,
             // The daemon alone reads what a change holds.
-            Body::PrTagged(tagged) if tagged.holds.is_some() => Hands::Daemon,
-            // The author of a request takes such a tag back too, which is asked beside this table.
+            Body::PrTagged(tagged) if !tagged.holds.is_empty() => Hands::Daemon,
+            // A member of a role that such a tag called takes it back too, which is asked beside this table.
             Body::PrUntagged(untagged) if untagged.reason.is_some() => Hands::Any,
             // A task's creation makes its writer the manager.
             Body::Created(_)
@@ -425,7 +425,8 @@ impl Giver<'_> {
         }
     }
 
-    /// Refused where this member leads nobody and may not take the tag back as the request's author.
+    /// Refused where this member leads nobody and is none of those whom the tag called for what the change holds, or the
+    /// request is its own.
     fn may_untag(
         &self,
         task: &str,
@@ -440,7 +441,13 @@ impl Giver<'_> {
         let PrUntagged {
             url, importance, ..
         } = untagged;
-        match task.takes_back(url, importance, self.asking.member.as_str()) {
+        let own = self.asking.member.as_str();
+        let called = task
+            .called_by_content(url, importance)
+            .into_iter()
+            .flatten();
+        let holds = called.flatten().any(|role| self.stands_as(role));
+        match holds && task.self_reviewer(url) != Some(own) {
             true => Ok(()),
             false => Err(self.theirs(&task, format!("the tag {importance} of {url}"))),
         }

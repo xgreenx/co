@@ -17,6 +17,7 @@ use crate::{
     company::OWNER_WORD,
     event::RouteName,
     globs::Globs,
+    scope::ScopeName,
 };
 
 use super::{
@@ -85,7 +86,7 @@ pub struct ScopeRule {
     /// The repo, or `*` for every repo.
     pub repo: String,
     /// The scope, as `scopes.toml` names it.
-    pub scope: String,
+    pub scope: ScopeName,
     /// The importance.
     pub importance: String,
 }
@@ -328,7 +329,7 @@ struct PathRow {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScopeRow {
-    scope: String,
+    scope: ScopeName,
     repo: String,
     importance: String,
 }

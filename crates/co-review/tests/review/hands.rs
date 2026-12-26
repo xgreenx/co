@@ -6,6 +6,7 @@ use co_core::{
     At,
     Body,
     Event,
+    InScope,
     LookOpened,
     LookTaken,
     PANEL,
@@ -13,6 +14,7 @@ use co_core::{
     PrUntagged,
     PushLetGo,
     PushRef,
+    ScopePlaces,
     Verdict,
     WATCHER,
     company::{
@@ -412,24 +414,30 @@ fn a_line_that_its_log_cannot_read_is_taken_from_nobody() -> Outcome {
     Ok(())
 }
 
-/// Breaks: let a member hand in a tag for what a change holds; let anybody take such a tag back, or the author one of a
-/// team lead; or refuse the author's.
+/// Breaks: let a member hand in a tag for what a change holds; let its author, or a role it did not call, take such a tag
+/// back, or a reviewer one of a team lead; or refuse the reviewer it called.
 #[test]
-fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_its_author_takes_it_back() -> Outcome
-{
+fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_whom_it_called_takes_it_back()
+-> Outcome {
     let case = Case::open()?;
-    let tag = |importance: &str, holds: Option<&str>| PrTagged {
+    let tag = |importance: &str, role: &str, holds: ScopePlaces| PrTagged {
         url: pull(URL),
         importance: importance.to_owned(),
-        groups: Vec::new(),
-        holds: holds.map(str::to_owned),
+        groups: vec![vec![role.to_owned()]],
+        holds,
     };
     let untag = |importance: &str| PrUntagged {
         url: pull(URL),
         importance: importance.to_owned(),
         reason: Some("a test's own row".to_owned()),
     };
-    let held = tag("design", Some("stored-shape: src/net.rs:1"));
+    let places = ScopePlaces(vec![InScope {
+        scope: "stored-shape".parse()?,
+        file: "src/net.rs".to_owned(),
+        line: Some(1),
+        lines: 1,
+    }]);
+    let held = tag("guarded", "security-auditor", places.clone());
     for key in ["developer", "team-lead", "manager"] {
         let line = case.event(key, held.clone())?;
         let handed = case.adds(key, &case.log(), &line)?;
@@ -439,12 +447,17 @@ fn a_tag_for_what_a_change_holds_is_the_daemon_s_and_its_author_takes_it_back() 
         );
     }
     case.desk.write_as("manager", held)?;
-    case.desk.write_as("manager", tag("security", None))?;
+    case.desk
+        .write_as("manager", tag("peer", "developer", places))?;
+    let of_lead = tag("security", "security-auditor", ScopePlaces::default());
+    case.desk.write_as("manager", of_lead)?;
     for (key, importance, may) in [
-        ("developer", "design", true),
-        ("team-lead", "design", true),
-        ("aud-9", "design", false),
-        ("developer", "security", false),
+        ("aud-9", "guarded", true),
+        ("team-lead", "guarded", true),
+        ("developer", "guarded", false),
+        // Its author, though of the role.
+        ("developer", "peer", false),
+        ("aud-9", "security", false),
         ("team-lead", "security", true),
     ] {
         let line = case.event(key, untag(importance))?;

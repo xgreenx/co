@@ -83,7 +83,7 @@ use crate::{
         ChangedFile,
         QuestionName,
     },
-    scope::InScope,
+    scope::Touched,
     sets::Questions,
     verdict::Judgment,
 };
@@ -350,7 +350,7 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
             asked.points.extend(points);
             asked.followed = Some(followed);
         }
-        asked.scopes = Some(InScope::of(&touched));
+        asked.scopes = Some(Touched::scopes(&touched));
         for AskedPoint { set, place, .. } in &mut asked.points {
             place.keep_new(&log.touched(set));
         }

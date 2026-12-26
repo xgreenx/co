@@ -11,6 +11,7 @@ use co_core::{
     Refusal,
     Sha,
     TEAM_LEAD,
+    one_line,
 };
 use co_messages::messages::record::Wake;
 use co_review::answers::ByContent;
@@ -120,7 +121,10 @@ impl<T: TagsByContent> Duty for ContentSeats<T> {
             match self.tags.tag_by_content(&pr, &head) {
                 Ok(found) => {
                     tells.extend(Self::tells(&pr, &found));
-                    told.0.insert(link, head);
+                    // Without a rule nothing was read: the first one asks of this head too.
+                    if found.asked {
+                        told.0.insert(link, head);
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%pr, %error, "content-seats: the head was not read");
@@ -133,25 +137,34 @@ impl<T: TagsByContent> Duty for ContentSeats<T> {
 }
 
 impl<T> ContentSeats<T> {
-    /// What the author hears of the tags that `found` gave `pr`, and a team lead of what nobody could read.
+    /// What the author hears of the tags that `found` gave `pr`, and a team lead of what nobody could read and of a tag
+    /// that nobody could answer.
     fn tells(pr: &PullRequestRef, found: &ByContent) -> Vec<Tell> {
         let author = found.author.iter().flat_map(|author| {
-            found.tagged.iter().map(move |(importance, holds)| {
+            found.tagged.iter().map(move |(importance, places)| {
                 let text = format!(
-                    "**{pr} is tagged `{importance}` for what it changes:** {holds}. The reviewers of that importance read \
-                     it too. Where it needs none, `co pr tag {pr} {importance} --off --reason \"<why>\"` takes the tag back."
+                    "**{pr} is tagged `{importance}` for what it changes:** {places}. The reviewers of that importance read \
+                     it too. Where it needs none, one of them or a team lead takes the tag back: `co pr tag {pr} \
+                     {importance} --off --reason \"<why>\"`."
                 );
                 Tell::notice(author, text, Wake::Ride)
             })
         });
         let unread = (!found.unread.is_empty()).then(|| {
-            let text = format!(
+            let files: Vec<String> =
+                found.unread.iter().map(|file| one_line(file)).collect();
+            format!(
                 "**Part of {pr} was not read for the reviewers it needs:** {}. Where an importance fits what stands \
                  there, `co pr tag {pr} <importance>` sets it.",
-                found.unread.join(", ")
-            );
-            Tell::notice(TEAM_LEAD, text, Wake::Ride)
+                files.join(", ")
+            )
         });
-        author.chain(unread).collect()
+        let unmet = found.unmet.iter().map(|why| {
+            format!("**A review that {pr} needs for what it changes was not asked for:** {why}")
+        });
+        let lead = unread.into_iter().chain(unmet);
+        author
+            .chain(lead.map(|text| Tell::notice(TEAM_LEAD, text, Wake::Ride)))
+            .collect()
     }
 }
