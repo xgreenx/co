@@ -1,27 +1,53 @@
-//! `page.stream`: the first answer for the tasks of `page.table` and the staff of `page.members`.
+//! `page.stream`: the first answer, for what the samples of its topics' routes tell.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::Serves as _;
+use co_page::disk::{DiskRoute, DiskStands};
+use co_page::mail::MailRoute;
 use co_page::members::{Crew, MembersRoute};
-use co_page::stream::{Changes, Stream, Streams, Topic};
+use co_page::merges::MergesRoute;
+use co_page::runs::RunsRoute;
+use co_page::stream::{Changes, OpenWork, Stream, Streams, Topic};
 use co_page::table::TableRoute;
+use co_page::tasks::{Standing, TasksRoute};
+use co_page::waits::{OnOwner, WaitsRoute};
 
-use crate::{Company, MEMBERS, Outcome, Told, table};
+use crate::{Company, Hand, MEMBERS, Outcome, Told, merges, runs, table, talk};
 
-pub(crate) fn sample(crew: Crew) -> Outcome<Changes> {
+pub(crate) fn sample(crew: Crew, open: Standing, waits: OnOwner, disk: DiskStands) -> Outcome<Changes> {
     let company = Company::of(&MEMBERS)?;
-    let table = Arc::new(Told::<TableRoute>(table::sample()?));
+    let work = OpenWork {
+        table: Arc::new(Told::<TableRoute>(table::sample()?)),
+        open: Arc::new(Told::<TasksRoute>(open)),
+    };
     let staff = Arc::new(Told::<MembersRoute>(crew));
     let route = Streams::of(
-        vec![table, staff],
+        vec![
+            Arc::new(work),
+            staff,
+            Arc::new(Told::<RunsRoute>(runs::sample()?)),
+            Arc::new(Told::<MergesRoute>(merges::sample()?)),
+            Arc::new(Told::<MailRoute>(talk::mail()?)),
+            Arc::new(Told::<WaitsRoute>(waits)),
+            Arc::new(Told::<DiskRoute>(disk)),
+        ],
         company.room(Vec::new())?,
-        "2026-05-04T08:00:00+00:00".parse()?,
+        Arc::new(Hand::at("2026-05-04T08:00:00+00:00")?),
     );
     let first = Stream {
         known: None,
-        topics: [Topic::Table, Topic::Staff].into(),
+        topics: [
+            Topic::Table,
+            Topic::Staff,
+            Topic::Runs,
+            Topic::Merges,
+            Topic::Mail,
+            Topic::Waits,
+            Topic::Disk,
+        ]
+        .into(),
         poll: Duration::ZERO,
     };
     Ok(route.serve(first)?)

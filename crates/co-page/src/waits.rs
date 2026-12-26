@@ -28,7 +28,7 @@ pub mod button;
 pub mod list;
 
 use button::WaitingStand;
-use list::WaitingList;
+pub use list::WaitingList;
 
 /// `page.waits`: the items of the owner's list and the open blockers to the owner.
 pub struct WaitsRoute;
@@ -137,7 +137,7 @@ pub struct WaitingBlocker {
 }
 
 /// Which blocker: its id counts within its task alone.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WaitingRef {
     /// The task it blocks.
     pub task: TaskId,

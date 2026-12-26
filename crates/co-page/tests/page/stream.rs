@@ -8,28 +8,52 @@ use std::time::Duration;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Presence, Refusal, RowCancelled};
+use co_disk::KindName;
+use co_fixtures::clock::Hands;
 use co_ledger::stages::Stages;
+use co_messages::button::Mark;
+use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Part;
 use co_messages::word::Word;
+use co_page::disk::{DiskFacts, DiskRoute, DiskStands, ShownKind};
+use co_page::link::PrLink;
+use co_page::mail::{Mail, MailRoute, TaskMail};
 use co_page::members::{Crew, Member, MembersRoute};
-use co_page::stream::{Changes, Entry, Held, Key, Source, Stream, StreamRoute, Streams, Topic};
+use co_page::merges::{HeldRequest, Merges, MergesRoute};
+use co_page::runs::{How, QueuedRun, RunEnd, RunsRoute, TestRuns, Tested, TestedRequest};
+use co_page::stream::{Changes, Entry, Held, Key, OpenWork, Source, Stream, StreamRoute, Streams, Topic};
 use co_page::table::TableRoute;
+use co_page::tasks::{RowMore, Stand, TaskMore, TasksRoute};
+use co_page::waits::WaitsRoute;
 use co_store::Stage;
+use jiff::{SignedDuration, Timestamp};
 
 use co_fixtures::tasks::linked;
 
-use crate::day::{HIDDEN, at};
+use crate::day::{HIDDEN, Page as Waits, at};
 use crate::mail::Desk;
 use crate::table::{plan, standing};
-use crate::talk::task;
+use crate::talk::{question, task};
+use crate::waits::{NOW, item, later};
 
 const BEGAN: &str = "2026-01-01T00:00:00Z";
 const UNTOLD: &str = "GitHub is still being read";
+const ALL: [Topic; 7] = [
+    Topic::Table,
+    Topic::Staff,
+    Topic::Runs,
+    Topic::Merges,
+    Topic::Mail,
+    Topic::Waits,
+    Topic::Disk,
+];
 
 /// The route over a company whose plan the test writes.
 struct Page {
     desk: Desk,
     streams: Streams,
+    /// The streams' clock.
+    clock: Hands,
 }
 
 impl Page {
@@ -37,10 +61,21 @@ impl Page {
     fn open(rows: &[&str], stages: Result<Stages, &'static str>) -> Page {
         let desk = Desk::open(BEGAN);
         desk.said.page.write("T-0001", "plan.md", &plan(rows));
-        let table = Arc::new(desk.work_table(stages));
+        let work = OpenWork {
+            table: Arc::new(desk.work_table(stages)),
+            open: Arc::new(desk.said.page.tasks()),
+        };
+        Page::telling(vec![Arc::new(work)], desk)
+    }
+
+    /// What `sources` tell, from the moment 0 on.
+    fn telling(sources: Vec<Arc<dyn Source>>, desk: Desk) -> Page {
+        let clock = Hands::at(at(0).into());
+        let room = Arc::clone(&desk.said.mail.room);
         Page {
-            streams: Streams::of(vec![table], Arc::clone(&desk.said.mail.room), at(0)),
+            streams: Streams::of(sources, room, Arc::new(clock.clone())),
             desk,
+            clock,
         }
     }
 
@@ -51,7 +86,7 @@ impl Page {
     }
 
     fn ask(&self, known: Option<&Held>, poll: Duration) -> Result<Changes, String> {
-        self.asks(known, &[Topic::Table, Topic::Staff], poll)
+        self.asks(known, &ALL, poll)
     }
 
     /// What a caller of `topics` hears.
@@ -90,7 +125,14 @@ fn a_change_of_one_row_sends_that_row_alone() {
     assert!(first.whole);
     assert_eq!(
         keys(&first),
-        [Key::Table, Key::Order, epic("T-0001"), row("Menu"), row("Oven")]
+        [
+            Key::Table,
+            Key::Order,
+            epic("T-0001"),
+            row("Menu"),
+            row("Oven"),
+            Key::Last(task("T-0001"))
+        ]
     );
 
     page.write(&[menu, "Oven | dev-1 | any | 8 | | | | open"]);
@@ -102,7 +144,7 @@ fn a_change_of_one_row_sends_that_row_alone() {
     let [Entry::Row(oven)] = &next.set[..] else {
         panic!("one row: {:?}", next.set)
     };
-    assert_eq!(oven.points.map(u8::from), Some(8));
+    assert_eq!(oven.facts.points.map(u8::from), Some(8));
 
     let still = page.ask(Some(&next.held), Duration::ZERO).expect("an answer");
     assert_eq!(
@@ -155,7 +197,7 @@ fn whoever_was_away_gets_all_it_missed_and_from_another_daemon_the_whole() {
         ..first.held
     };
     let whole = page.since(Some(&earlier));
-    assert_eq!((whole.whole, whole.set.len(), whole.gone), (true, 5, vec![]));
+    assert_eq!((whole.whole, whole.set.len(), whole.gone), (true, 6, vec![]));
 }
 
 /// Break: send a caller the changes though some of the entries that went are forgotten, and it shows them for ever.
@@ -175,7 +217,7 @@ fn whoever_holds_a_state_from_before_a_forgotten_entry_gets_the_whole() {
     let near = page.since(Some(&second.held));
     assert_eq!((near.whole, near.gone.len()), (false, 1000));
     let far = page.since(Some(&first.held));
-    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 4, 0));
+    assert_eq!((far.whole, far.set.len(), far.gone.len()), (true, 5, 0));
 }
 
 /// An answer that the test changes, and how often it was asked for.
@@ -214,30 +256,110 @@ where
     }
 }
 
-/// The table and the staff, each as the test sets it.
+/// Each topic, as the test sets it.
 struct Company {
     page: Page,
+    /// What the table is worked out from.
+    work: Arc<dyn Source>,
     table: Arc<Kept<TableRoute>>,
+    open: Arc<Kept<TasksRoute>>,
     staff: Arc<Kept<MembersRoute>>,
+    runs: Arc<Kept<RunsRoute>>,
+    merges: Arc<Kept<MergesRoute>>,
+    mail: Arc<Kept<MailRoute>>,
+    waits: Arc<Kept<WaitsRoute>>,
+    disk: Arc<Kept<DiskRoute>>,
 }
 
 impl Company {
     /// An empty table, and `members` on the staff.
     fn of(members: &[&str]) -> Company {
-        let desk = Desk::open(BEGAN);
+        Company::with(members, Desk::open(BEGAN))
+    }
+
+    /// The table of `desk`, `members` on the staff, and nothing else.
+    fn with(members: &[&str], desk: Desk) -> Company {
         let table = Kept::of(desk.work_table(Err(UNTOLD)).serve(()).expect("a table"));
+        let open = Kept::of(desk.said.page.tasks().serve(()).expect("the tasks"));
         let staff = Kept::of(crew(members));
-        let sources: Vec<Arc<dyn Source>> = vec![table.clone(), staff.clone()];
-        let streams = Streams::of(sources, Arc::clone(&desk.said.mail.room), at(0));
+        let runs = Kept::of(TestRuns {
+            since: at(0),
+            requests: Vec::new(),
+            here: Some(Vec::new()),
+        });
+        let merges = Kept::of(no_merges());
+        let mail = Kept::of(Mail { tasks: Vec::new() });
+        let waits = Kept::of(Waits::open().waits_with(Vec::new(), None));
+        let disk = Kept::of(no_disk());
+        let work = Arc::new(OpenWork {
+            table: table.clone(),
+            open: open.clone(),
+        });
+        let sources: Vec<Arc<dyn Source>> = vec![
+            work.clone(),
+            staff.clone(),
+            runs.clone(),
+            merges.clone(),
+            mail.clone(),
+            waits.clone(),
+            disk.clone(),
+        ];
         Company {
-            page: Page { desk, streams },
+            page: Page::telling(sources, desk),
+            work,
             table,
+            open,
             staff,
+            runs,
+            merges,
+            mail,
+            waits,
+            disk,
         }
+    }
+
+    /// What a caller that holds all hears once `part` moved.
+    fn news(&self, part: Part, change: impl FnOnce(&Company)) -> Changes {
+        let first = self.page.since(None);
+        change(self);
+        self.moved(part);
+        self.page.since(Some(&first.held))
     }
 
     fn moved(&self, part: Part) {
         self.page.desk.said.mail.room.moved(part);
+    }
+}
+
+/// A disk nobody looked at.
+fn no_disk() -> DiskStands {
+    DiskStands {
+        facts: DiskFacts {
+            looked_at: None,
+            looking: false,
+            failed: None,
+            free: 7,
+            docker_off: false,
+            by_settings: false,
+            freeing: None,
+            run: None,
+            run_failed: None,
+            docker: None,
+        },
+        kinds: Vec::new(),
+    }
+}
+
+fn no_merges() -> Merges {
+    Merges {
+        switched: None,
+        repos: Some(Vec::new()),
+        holds: Vec::new(),
+        hidden: 0,
+        merged: Vec::new(),
+        merged_days: 7,
+        merged_more: 0,
+        merged_hidden: 0,
     }
 }
 
@@ -376,6 +498,7 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
         Entry::Order(order),
         Entry::Epic(epic),
         Entry::Row(till),
+        Entry::Last(_),
     ] = &first.set[..]
     else {
         panic!("{:?}", first.set)
@@ -383,10 +506,29 @@ fn nothing_that_the_page_hides_is_in_the_stream() {
     let place = [None, Some("T-0001/Till".parse().expect("a key"))];
     assert_eq!((&order[..], &epic.rows[..]), (&place[..], &place[..]));
     assert_eq!(
-        (till.said.comments, &till.next, &till.requests[..]),
+        (till.facts.said.comments, &till.facts.next, &till.facts.requests[..]),
         (0, &None, &[][..])
     );
     assert_eq!((head.hidden, &epic.facts.cancelled[..]), (3, &[][..]));
+}
+
+/// Break: write the fields of the missing half flat beside the others, where a row reads back with an empty one.
+#[test]
+fn a_row_whose_other_half_is_not_read_yet_says_so_to_its_reader() {
+    let desk = Desk::open(BEGAN);
+    let rows = ["Menu | dev-1 | any | 3 | | | | open"];
+    desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+    let company = Company::with(&[], desk);
+    let mut open = company.open.answer.lock().expect("the tasks");
+    open.as_mut().expect("the tasks").tasks.clear();
+    drop(open);
+    let told = company.page.since(None);
+    let [_, _, Entry::Epic(epic), Entry::Row(menu), ..] = &told.set[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!((&epic.more, &menu.more), (&None, &None));
+    let text = serde_json::to_string(&told).expect("JSON");
+    assert_eq!(serde_json::from_str::<Changes>(&text).expect("the changes"), told);
 }
 
 /// Break: read an ask with a field that no caller sends.
@@ -533,4 +675,271 @@ fn the_last_change_of_several_comes_once_the_topic_has_rested() {
         held = next.held;
     }
     assert_eq!(seen, [Key::Staff, member("di")], "the changes come as one");
+}
+
+type Change<T> = fn(&mut T);
+
+/// Break: leave a fact out of the entries, or send a neighbour with it; or send a task whole at each event in it, which
+/// moves the time of its last one.
+#[test]
+fn each_fact_that_the_table_lacks_is_told_alone() {
+    let task_facts: [(&str, Change<TaskMore>); 3] = [
+        ("merges", |task| task.merges_without_owner ^= true),
+        ("filled", |task| task.filled = None),
+        ("placed", |task| task.placed = Some(at(500))),
+    ];
+    let row_facts: [(&str, Change<RowMore>); 3] = [
+        ("state", |row| row.state = Stand::Held),
+        ("taken", |row| row.taken = Some(at(500))),
+        ("written", |row| row.written = Some(at(500))),
+    ];
+    let desk = || {
+        let desk = Desk::open(BEGAN);
+        let rows = [
+            "Menu | dev-1 | any | 3 | | | | open",
+            "Oven | dev-1 | any | 5 | | | | open",
+        ];
+        desk.said.page.write("T-0001", "plan.md", &plan(&rows));
+        Company::with(&[], desk)
+    };
+    for (fact, change) in task_facts {
+        let news = desk().news(Part::Store, |company| {
+            let mut open = company.open.answer.lock().expect("the tasks");
+            change(&mut open.as_mut().expect("the tasks").tasks[0].more);
+        });
+        assert_eq!(keys(&news), [Key::Epic(task("T-0001"))], "{fact}");
+    }
+    let grown = desk().news(Part::Store, |company| {
+        let mut open = company.open.answer.lock().expect("the tasks");
+        open.as_mut().expect("the tasks").tasks[0].last = at(500);
+    });
+    assert_eq!(keys(&grown), [Key::Last(task("T-0001"))]);
+    for (fact, change) in row_facts {
+        let news = desk().news(Part::Store, |company| {
+            let mut open = company.open.answer.lock().expect("the tasks");
+            change(&mut open.as_mut().expect("the tasks").tasks[0].rows[1].more);
+        });
+        assert_eq!(keys(&news), [row("Oven")], "{fact}");
+    }
+}
+
+/// A run of the queue that `ended` so.
+fn run(id: u64, ended: Option<How>) -> QueuedRun {
+    QueuedRun {
+        id,
+        owner: None,
+        what: None,
+        added: at(1),
+        started: Some(at(2)),
+        ended: ended.map(|how| RunEnd { at: at(3), how }),
+    }
+}
+
+fn link(number: u64) -> PrLink {
+    PrLink {
+        owner: "ada".to_owned(),
+        repo: "shop".to_owned(),
+        number,
+    }
+}
+
+/// Breaks: send the other runs with the one that ended; or send every request at each look at GitHub, which renews the
+/// time of its read alone.
+#[test]
+fn the_end_of_a_run_and_a_look_at_github_send_one_entry_each() {
+    let tested = |number, read| TestedRequest {
+        tested: Tested {
+            pr: link(number),
+            title: None,
+            owner: None,
+            task: None,
+            through: false,
+            checks: Vec::new(),
+        },
+        read: at(read),
+    };
+    let tests = |read, ended| {
+        Ok(TestRuns {
+            since: at(0),
+            requests: vec![tested(1, read), tested(2, read)],
+            here: Some(vec![run(7, None), run(8, ended)]),
+        })
+    };
+    let company = Company::of(&[]);
+    company.runs.is(tests(5, None));
+    let ended = company.news(Part::Runs, |company| company.runs.is(tests(5, Some(How::Passed))));
+    assert_eq!((keys(&ended), ended.gone), (vec![Key::Run(8)], vec![]));
+
+    let looked = company.news(Part::Runs, |company| company.runs.is(tests(9, Some(How::Passed))));
+    assert_eq!(keys(&looked), [Key::TestsRead]);
+}
+
+/// Break: leave the store out of what the tests and the unread counts come from, and a title or a word that it changed
+/// shows only once a run or an answer comes.
+#[test]
+fn a_write_to_the_store_tells_the_tests_and_the_counts_too() {
+    let company = Company::of(&[]);
+    let news = company.news(Part::Store, |company| {
+        if let Ok(runs) = &mut *company.runs.answer.lock().expect("the runs") {
+            runs.here = Some(vec![run(7, None)]);
+        }
+        let mail = TaskMail {
+            task: task("T-0001"),
+            unread: 1,
+        };
+        company.mail.is(Ok(Mail { tasks: vec![mail] }));
+    });
+    assert_eq!(keys(&news), [Key::Run(7), Key::Mail(task("T-0001"))]);
+}
+
+/// Breaks: send the other holds with a new one; take two members' holds of one request for one; or keep one that is over.
+#[test]
+fn a_hold_and_its_end_send_one_entry_each() {
+    let hold = |by: &str| HeldRequest {
+        pr: link(1),
+        by: Some(by.parse().expect("a name")),
+        since: at(4),
+        reason: None,
+    };
+    let holds = |by: &[&str]| {
+        Ok(Merges {
+            holds: by.iter().map(|by| hold(by)).collect(),
+            ..no_merges()
+        })
+    };
+    let key = |by: &str| Key::Hold(link(1), at(4), Some(by.parse().expect("a name")));
+    let company = Company::of(&[]);
+    company.merges.is(holds(&["ada"]));
+    let held = company.news(Part::Store, |company| company.merges.is(holds(&["ada", "bo"])));
+    assert_eq!((keys(&held), held.gone), (vec![key("bo")], vec![]));
+
+    let over = company.news(Part::Store, |company| company.merges.is(holds(&["bo"])));
+    assert_eq!((keys(&over), over.gone), (vec![], vec![key("ada")]));
+}
+
+/// Breaks: send the counts of the other tasks with one that moved; or leave the count of a task that is read.
+#[test]
+fn the_count_of_one_task_comes_alone_and_goes_once_all_is_read() {
+    let unread = |tasks: &[(&str, usize)]| {
+        let of = |(id, unread): &(&str, usize)| TaskMail {
+            task: task(id),
+            unread: *unread,
+        };
+        Ok(Mail {
+            tasks: tasks.iter().map(of).collect(),
+        })
+    };
+    let company = Company::of(&[]);
+    company.mail.is(unread(&[("T-0001", 1), ("T-0002", 4)]));
+    let more = company.news(Part::Answers, |company| {
+        company.mail.is(unread(&[("T-0001", 2), ("T-0002", 4)]));
+    });
+    assert_eq!((keys(&more), more.gone), (vec![Key::Mail(task("T-0001"))], vec![]));
+
+    let read = company.news(Part::Answers, |company| company.mail.is(unread(&[("T-0002", 4)])));
+    assert_eq!((keys(&read), read.gone), (vec![], vec![Key::Mail(task("T-0001"))]));
+}
+
+/// Breaks: leave out a part, and what it changed shows only once another one moves; send the other items with one; or keep
+/// one that is off the list.
+#[test]
+fn each_part_the_waiting_list_comes_from_ends_a_wait_and_the_item_comes_alone() {
+    let holds = |items: &[(u32, &str)]| {
+        let records = items.iter().map(|(n, what)| item(*n, what).into()).collect();
+        Ok(Waits::open().waits_with(records, None))
+    };
+    for part in [Part::Store, Part::Buttons, Part::Conflicts, Part::Answers] {
+        let company = Company::of(&[]);
+        company.waits.is(holds(&[(1, "Pick a name"), (2, "Pick a day")]));
+        let other = company.news(part, |company| {
+            company.waits.is(holds(&[(1, "Pick a name"), (2, "Pick a shop")]));
+        });
+        assert_eq!((keys(&other), other.gone), (vec![Key::Item(2)], vec![]), "{part:?}");
+        let off = company.news(part, |company| company.waits.is(holds(&[(1, "Pick a name")])));
+        assert_eq!(
+            (keys(&off), off.gone),
+            (vec![Key::Waits], vec![Key::Item(2)]),
+            "{part:?}"
+        );
+    }
+}
+
+/// Break: hear the parts alone, and an item that the manager adds shows only once a task changes.
+#[test]
+fn an_item_added_to_the_list_ends_a_wait() {
+    let company = Company::of(&[]);
+    let first = company.page.since(None);
+    let list = Waits::open();
+    company
+        .waits
+        .is(Ok(list.waits_with(vec![item(1, "Pick a name").into()], None)));
+    let room = &company.page.desk.said.mail.room;
+    room.add(vec![Record::Awaited(question())]).expect("a question");
+    assert_eq!(keys(&company.page.since(Some(&first.held))), [Key::Waits, Key::Item(1)]);
+}
+
+/// Break: wait for a move alone, and an item whose time has come stays among those put off.
+#[test]
+fn an_item_put_off_comes_back_though_nothing_moves() {
+    let holds = |records: Vec<Record>| Ok(Waits::open().waits_with(records, None));
+    let company = Company::of(&[]);
+    company
+        .waits
+        .is(holds(vec![item(1, "Pick a name").into(), later(1, Some(NOW + 60))]));
+    let until = Timestamp::from(at(NOW + 60));
+    company.page.clock.set(until - SignedDuration::from_millis(200));
+    let first = company.page.since(None);
+    let head = |changes: &Changes| {
+        changes.set.iter().find_map(|entry| match entry {
+            Entry::Waits(head) => Some((head.items.clone(), head.later.len())),
+            _ => None,
+        })
+    };
+    assert_eq!(head(&first), Some((vec![], 1)));
+
+    company.waits.is(holds(vec![item(1, "Pick a name").into()]));
+    let back = company.page.since(Some(&first.held));
+    assert_eq!((keys(&back), head(&back)), (vec![Key::Waits], Some((vec![1], 0))));
+}
+
+/// Break: send what goes of every kind once one changes.
+#[test]
+fn a_look_at_the_disk_sends_the_kinds_that_changed() {
+    let kind = |kind, bytes| ShownKind {
+        kind,
+        name: "Things".to_owned(),
+        ticked: true,
+        up_to: false,
+        bytes,
+        things: 1,
+        mark: Mark::of(&bytes).expect("a mark"),
+        goes: Vec::new(),
+        stays: Vec::new(),
+    };
+    let found = |builds, images| {
+        Ok(DiskStands {
+            kinds: vec![kind(KindName::Builds, builds), kind(KindName::Images, images)],
+            ..no_disk()
+        })
+    };
+    let company = Company::of(&[]);
+    company.disk.is(found(1, 5));
+    let looked = company.news(Part::Disk, |company| company.disk.is(found(2, 5)));
+    assert_eq!(
+        (keys(&looked), looked.gone),
+        (vec![Key::DiskKind(KindName::Builds)], vec![])
+    );
+}
+
+/// Break: go by every message, and the table is worked out anew for each.
+#[test]
+fn a_message_that_is_no_question_leaves_the_table_as_it_is() {
+    let company = Company::of(&[]);
+    let mail = &company.page.desk.said.mail;
+    let moved = || mail.room.read(|mailroom| company.work.moved(&mail.room, mailroom));
+    let before = moved();
+    mail.room.add(vec![Record::Awaited(question())]).expect("an item");
+    assert_eq!(moved(), before);
+    company.page.desk.said.asks(Awaited { n: 2, ..question() });
+    assert_ne!(moved(), before);
 }

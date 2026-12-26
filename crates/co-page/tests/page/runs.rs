@@ -184,14 +184,14 @@ fn an_open_request_shows_its_checks_as_last_read() {
     let [request] = requests.as_slice() else {
         panic!("one request: {requests:?}")
     };
-    assert_eq!((request.pr.number, &request.read), (9, &ago(1)));
-    assert_eq!(request.owner.as_ref().map(MemberName::as_str), Some("dev-1"));
-    assert_eq!(request.task.as_ref().map(TaskId::as_str), Some("T-0001"));
+    assert_eq!((request.tested.pr.number, &request.read), (9, &ago(1)));
+    assert_eq!(request.tested.owner.as_ref().map(MemberName::as_str), Some("dev-1"));
+    assert_eq!(request.tested.task.as_ref().map(TaskId::as_str), Some("T-0001"));
     assert_eq!(
-        request.title.as_ref().map(|title| title.as_str()),
+        request.tested.title.as_ref().map(|title| title.as_str()),
         Some("Show this year's prices")
     );
-    let shown = request.checks.iter().map(|check| {
+    let shown = request.tested.checks.iter().map(|check| {
         let name = check.name.as_ref().map(|name| name.as_str());
         (name, check.stands, check.since, check.ended)
     });
@@ -217,8 +217,8 @@ fn a_request_is_through_once_what_its_base_requires_passed() {
         told.ci.opener = Login::from("someone");
         let tests = page.tests(vec![told], Vec::new());
         let request = tests.answer().requests.remove(0);
-        assert_eq!(request.title, None);
-        request.through
+        assert_eq!(request.tested.title, None);
+        request.tested.through
     };
     assert!(request(&["ci"], &["lints", "ci"]));
     assert!(!request(&["ci"], &["lints"]));

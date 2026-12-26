@@ -30,7 +30,6 @@ use co_messages::server::{Limits, Server};
 use co_messages::word::{WordMail, WorkNotices};
 use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::tasks::OpenTasks;
-use co_page::written::Written;
 use co_watch::hook::Misses;
 
 use super::common::Common;
@@ -72,7 +71,7 @@ impl Common<'_> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
-            written: Written::default(),
+            written: Arc::clone(&self.written),
         }
     }
 
@@ -159,7 +158,13 @@ impl Common<'_> {
             (None, _) => None,
         };
         let buttons = takes.as_ref().and_then(Takes::buttons);
-        let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;
+        let waits = Arc::new(self.waits(buttons.clone()));
+        let mut handlers = self.events(
+            arrived,
+            Arc::new(news),
+            buttons,
+            vec![waits.clone(), Arc::new(disk.clone())],
+        )?;
         handlers.extend(desk.map(|desk| desk.handlers(&self.identify)).unwrap_or_default());
         handlers.extend(challenges);
         handlers.extend(chat.map(|chat| chat.handlers(&self.identify)).unwrap_or_default());
@@ -176,7 +181,7 @@ impl Common<'_> {
             self.prompts(),
             self.questions(),
             self.sends(),
-            self.tasks(buttons),
+            self.tasks(waits),
             self.work(),
         ] {
             handlers.extend(group);

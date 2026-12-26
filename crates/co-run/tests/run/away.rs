@@ -266,6 +266,7 @@ impl CommandRunner for Counts {
     }
 }
 
+<<<<<<< HEAD
 /// Counts the questions to GitHub.
 #[derive(Default)]
 struct Asks(AtomicUsize);
@@ -274,10 +275,21 @@ impl CommandRunner for Asks {
     fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
         let asks = command.argv().iter().any(|word| word == "ls-remote");
         self.0.fetch_add(usize::from(asks), Ordering::Relaxed);
+=======
+/// Counts the lists of the clone's branches.
+#[derive(Default)]
+struct Lists(AtomicUsize);
+
+impl CommandRunner for Lists {
+    fn run(&self, command: &co_core::Command) -> Result<Done, RunError> {
+        let lists = command.argv().iter().any(|word| word == "for-each-ref");
+        self.0.fetch_add(usize::from(lists), Ordering::Relaxed);
+>>>>>>> origin/page-topics
         System::default().run(command)
     }
 }
 
+<<<<<<< HEAD
 /// Break: ask GitHub again what the look has asked, or ask it for a run that no machine takes.
 #[test]
 fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
@@ -309,6 +321,23 @@ fn a_look_that_began_early_is_the_one_question_to_github() -> Outcome {
 
     let nowhere = sends(Err(Stays::Here("there is no other machine".to_owned())))?;
     assert!(nowhere.look(&bench.clone, &repo).is_none());
+=======
+/// Break: look for the branches that hold a commit where one of them ends at it.
+#[test]
+fn the_branches_are_listed_once_for_a_branch_s_last_commit() -> Outcome {
+    let bench = Bench::open()?;
+    bench.git(&["checkout", "-q", "-b", "work", "main"])?;
+    bench.commit(&[("src/a.rs", "fn f() {}\n")])?;
+    let (last, added) = (bench.run(&TEST)?, LATER.parse::<At>()?);
+    let lists = Lists::default();
+    bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
+    assert_eq!(lists.0.into_inner(), 1);
+
+    bench.commit(&[("src/b.rs", "fn g() {}\n")])?;
+    let lists = Lists::default();
+    bench.asks(&Finds, &lists, |away| away.goes(&last, added))?;
+    assert_eq!(lists.0.into_inner(), 2, "a commit behind the last one is looked for");
+>>>>>>> origin/page-topics
     Ok(())
 }
 
