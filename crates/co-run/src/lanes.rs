@@ -205,6 +205,7 @@ const VALUED: &[&str] = &[
     "--logfile",
     "--config",
     "-Z",
+    "-C",
     "-D",
 ];
 
@@ -258,14 +259,38 @@ struct Cargo<'c> {
     options: Vec<(&'c str, Option<&'c str>)>,
 }
 
+/// A program's command line, read as cargo or forge reads it.
+pub trait CommandLine {
+    /// Where the program's own command stands: the first word after its name that is neither an option nor the value of
+    /// one of cargo's options or of `valued`.
+    fn verb_at(&self, valued: &[&str]) -> Option<usize>;
+}
+
+impl CommandLine for [String] {
+    fn verb_at(&self, valued: &[&str]) -> Option<usize> {
+        let mut at = 1;
+        while let Some(word) = self.get(at) {
+            if !word.starts_with('-') {
+                return Some(at);
+            }
+            let takes = VALUED.contains(&word.as_str()) || valued.contains(&word.as_str());
+            at += if takes { 2 } else { 1 };
+        }
+        None
+    }
+}
+
 impl<'c> Cargo<'c> {
     fn of(command: &'c [String]) -> Option<Cargo<'c>> {
-        let mut words = command.iter().map(String::as_str);
-        if words.next() != Some("cargo") {
+        if command.first().map(String::as_str) != Some("cargo") {
             return None;
         }
+        let at = command.verb_at(&[])?;
+        let (before, after) = command.split_at(at);
+        let (verb, after) = after.split_first()?;
+        let mut words = before[1..].iter().chain(after).map(String::as_str);
         let mut cargo = Cargo {
-            verb: words.next()?,
+            verb,
             whole: false,
             crates: Vec::new(),
             names: Vec::new(),

@@ -1079,41 +1079,65 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     }
 }
 
-/// `co cargo` puts what the queue starts into it, and the run finds the real cargo behind its stand-in; what compiles
-/// nothing starts at once, past the stand-in too; what acts in the owner's name is refused. Breaks: leave the stand-ins'
-/// folder on the PATH of a run, or of what starts at once; queue a command the queue does not start; or let a publish
-/// through.
+/// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
+/// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
+/// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at
+/// once; read the command as the second word; start at once what is not light; or let a publish through.
 #[test]
-fn co_cargo_queues_what_the_queue_starts_and_runs_the_rest_at_once() {
+fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_rest() {
     let case = Case::new();
     let stand_in = format!(
         "#!/bin/sh\n# co shim\necho \"stand-in $*\" >> '{}'\nexit 2\n",
         case.path("journal").display()
     );
     case.path("builds/cargo").script(&stand_in).expect("a stand-in");
-    let cargo = |args: &[&str]| {
+    let forge = format!("#!/bin/sh\necho \"forge $*\" >> '{}'\n", case.path("journal").display());
+    case.path("bin/forge").script(&forge).expect("a program");
+    let start = |program: &str, args: &[&str]| {
         let mut command = case.co(&case.path("clone"), "ada");
-        command.arg("cargo").args(args).output().expect("co runs")
+        command.arg(program).args(args).output().expect("co runs")
     };
-    let queued = cargo(&["test", "-p", "engine", "a_name"]);
+    let cargo = |args: &[&str]| start("cargo", args);
+    let queued = cargo(&["-q", "t", "-p", "engine", "a_name"]);
     assert!(queued.status.success(), "{}", String::from_utf8_lossy(&queued.stderr));
     case.ended(1);
-    assert_eq!(case.journal(), "cargo test -p engine a_name\n");
+    assert_eq!(case.journal(), "cargo test -q -p engine a_name\n");
     let now = cargo(&["metadata", "--no-deps"]);
     assert!(now.status.success(), "{}", String::from_utf8_lossy(&now.stderr));
-    assert_eq!(
-        case.journal(),
-        "cargo test -p engine a_name\ncargo metadata --no-deps\n"
-    );
+    let configured = start("forge", &["--root", "x", "config"]);
+    assert!(configured.status.success(), "{}", String::from_utf8_lossy(&configured.stderr));
+    let ran = "cargo test -q -p engine a_name\ncargo metadata --no-deps\nforge --root x config\n";
+    assert_eq!(case.journal(), ran);
     let listed = case.passes("ada", &["list", "--all"]);
     assert_eq!(
         listed.lines().filter(|line| line.contains("cargo metadata")).count(),
         0,
         "{listed}"
     );
-    let published = cargo(&["publish"]);
-    assert!(!published.status.success());
-    let said = String::from_utf8_lossy(&published.stderr);
-    assert!(said.contains("`cargo publish` acts in the owner's name"), "{said}");
-    assert_eq!(case.journal().lines().count(), 2);
+    let heavy: [(&str, &[&str]); 4] = [
+        ("cargo", &["install", "x"]),
+        ("cargo", &["--locked", "rustc"]),
+        ("cargo", &["fix"]),
+        ("forge", &["t"]),
+    ];
+    for (program, words) in heavy {
+        let refused = start(program, words);
+        assert!(!refused.status.success(), "{program} {words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("is neither started by the queue nor light"), "{words:?}: {said}");
+    }
+    let owners: [&[&str]; 5] = [
+        &["publish"],
+        &["-q", "publish"],
+        &["--locked", "publish"],
+        &["--config", "x=1", "publish"],
+        &["--color", "never", "yank", "a"],
+    ];
+    for words in owners {
+        let refused = cargo(words);
+        assert!(!refused.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("acts in the owner's name"), "{words:?}: {said}");
+    }
+    assert_eq!(case.journal(), ran);
 }

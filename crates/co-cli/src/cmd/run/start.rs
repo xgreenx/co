@@ -1,5 +1,6 @@
 //! `co cargo` and `co forge`: the program with its own words, as `bin/shims/cargo` and `bin/shims/forge` name them. What
-//! `lanes.toml` has the queue start goes into it, as `co run add` puts it there; all else starts at once.
+//! `lanes.toml` has the queue start goes into it, as `co run add` puts it there; a light command starts at once, and the
+//! rest is refused.
 
 use std::io::{self, Write as _};
 use std::iter;
@@ -8,7 +9,7 @@ use std::process::{self, ExitCode};
 use clap::{Args, Subcommand};
 use co_core::{Env, Refusal, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{Lanes, PastBuilds as _};
+use co_run::{CommandLine as _, Lanes, PastBuilds as _};
 
 use super::{AddArgs, Queue};
 use crate::cmd::roles::CHECKOUT;
@@ -18,11 +19,12 @@ use crate::{Checked, Command as CliCommand, Context};
 #[derive(Debug, Subcommand)]
 pub enum StartCommand {
     /// Cargo with its own words, read by no shell: what the queue starts goes into it as `co run add --task … --row …
-    /// -- cargo …` puts it there; fmt, metadata, tree and the others start at once; login, publish and yank are the
-    /// owner's.
+    /// -- cargo …` puts it there; metadata, tree and the other light ones start at once; login, publish and yank are the
+    /// owner's; the rest is refused.
     #[command(disable_help_flag = true, disable_version_flag = true)]
     Cargo(StartArgs),
-    /// Forge with its own words, read by no shell: what the queue starts goes into it, all else starts at once.
+    /// Forge with its own words, read by no shell: what the queue starts goes into it, config, remappings and tree start
+    /// at once, the rest is refused.
     #[command(disable_help_flag = true, disable_version_flag = true)]
     Forge(StartArgs),
 }
@@ -50,6 +52,9 @@ pub enum Program {
     Forge,
 }
 
+/// The words that ask a program for its help, its version or a list, and start nothing heavy.
+const ASKS: [&str; 5] = ["--help", "-h", "--version", "-V", "--list"];
+
 impl Program {
     /// Its name on PATH.
     pub fn name(self) -> &'static str {
@@ -67,12 +72,69 @@ impl Program {
         }
     }
 
-    /// Its words without the toolchain that rustup reads first, as `+nightly`.
-    fn command(self, words: &[String]) -> Vec<String> {
-        let words = words
+    /// Its commands that build nothing and are quick: they start at once.
+    fn light(self) -> &'static [&'static str] {
+        match self {
+            Program::Cargo => &["metadata", "tree", "pkgid", "locate-project", "read-manifest", "version", "help"],
+            Program::Forge => &["config", "remappings", "tree", "help"],
+        }
+    }
+
+    /// Its short names of commands, each with the long name it stands for.
+    fn aliases(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Program::Cargo => &[("b", "build"), ("c", "check"), ("d", "doc"), ("r", "run"), ("t", "test")],
+            Program::Forge => &[("b", "build"), ("t", "test")],
+        }
+    }
+
+    /// Its own options before its command that take the next word as their value, besides cargo's.
+    fn valued(self) -> &'static [&'static str] {
+        match self {
+            Program::Cargo => &[],
+            Program::Forge => &["--root", "--config-path"],
+        }
+    }
+
+    /// What `words` ask for, read as the program reads them.
+    fn asked(self, words: &[String]) -> Asked {
+        let (toolchain, words): (Vec<&String>, Vec<&String>) = words
             .iter()
-            .skip_while(|word| self == Program::Cargo && word.starts_with('+'));
-        iter::once(self.name().to_owned()).chain(words.cloned()).collect()
+            .partition(|word| self == Program::Cargo && word.starts_with('+'));
+        let line: Vec<String> = iter::once(self.name().to_owned()).chain(words.into_iter().cloned()).collect();
+        let Some(at) = line.verb_at(self.valued()) else {
+            return Asked { verb: None, command: line };
+        };
+        let verb = line[at].as_str();
+        let verb = self.aliases().iter().find(|(short, _)| *short == verb).map_or(verb, |(_, long)| long).to_owned();
+        // The command first and the options after it, as the queue's list names commands.
+        let command = iter::once(self.name().to_owned())
+            .chain(toolchain.into_iter().cloned())
+            .chain(iter::once(verb.clone()))
+            .chain(line[1..at].iter().cloned())
+            .chain(line[at + 1..].iter().cloned())
+            .collect();
+        Asked { verb: Some(verb), command }
+    }
+}
+
+/// What a program's words ask for.
+struct Asked {
+    /// Its command by its long name; none where the words are options alone.
+    verb: Option<String>,
+    /// The whole command with the program's name, its command first and the options after it.
+    command: Vec<String>,
+}
+
+impl Asked {
+    /// The command as the queue's list judges it: without the toolchain that rustup reads.
+    fn judged(&self) -> Vec<String> {
+        self.command.iter().filter(|word| !word.starts_with('+')).cloned().collect()
+    }
+
+    /// Whether it asks for help, a version or a list alone.
+    fn asks(&self) -> bool {
+        self.command.iter().take_while(|word| *word != "--").any(|word| ASKS.contains(&word.as_str()))
     }
 }
 
@@ -93,18 +155,28 @@ impl CliCommand for StartCommand {
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let (program, StartArgs { task, row, words }) = self.parts();
-        let judged = program.command(&words);
-        if let Some(owners) = judged.get(1).filter(|word| program.owners().contains(&word.as_str())) {
+        let asked = program.asked(&words);
+        let name = program.name();
+        if let Some(owners) = asked.verb.as_deref().filter(|verb| program.owners().contains(verb)) {
             return Err(Refusal::new(format!(
-                "`{} {owners}` acts in the owner's name: it needs the owner's yes, and they run it themselves",
-                program.name()
+                "`{name} {owners}` acts in the owner's name: it needs the owner's yes, and they run it themselves"
             )));
         }
-        // What the queue would not start by itself, the hook let through by hand: it compiles nothing.
-        if !Lanes::of(ctx.company.build())?.queues(&judged) {
-            return Ok(Self::now(program, &words));
+        let lanes = Lanes::of(ctx.company.build())?;
+        let judged = asked.judged();
+        if !lanes.queues(&judged) {
+            let light = asked.verb.as_deref().is_none_or(|verb| program.light().contains(&verb));
+            if light || asked.asks() || lanes.free(&judged) {
+                return Ok(Self::now(program, &words));
+            }
+            return Err(Refusal::new(format!(
+                "`{}` is neither started by the queue nor light: `co {name}` starts at once only {}, and a help, a \
+                 version or a list",
+                judged.join(" "),
+                program.light().join(", ")
+            )));
         }
-        let command = iter::once(program.name().to_owned()).chain(words).collect();
+        let command = asked.command;
         let add = AddArgs {
             task,
             row,
