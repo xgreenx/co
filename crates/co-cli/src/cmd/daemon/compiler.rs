@@ -40,7 +40,10 @@ use co_sys::{
     FreeSpace as _,
     Size,
 };
-use co_watch::callersindex::Compiles;
+use co_watch::callersindex::{
+    CodeOf,
+    Compiles,
+};
 
 /// How long one may take: cargo ends its own steps before.
 const LONGEST: Duration = Duration::from_secs(90 * 60);
@@ -82,10 +85,16 @@ impl Compiles for OwnCompiler {
         }
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+    fn index(
+        &self,
+        repo: &Repo,
+        whose: CodeOf,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, String> {
         let folder = self.folder.join(repo.to_string());
         let made = self
-            .make(&folder, copy, commit)
+            .make(&folder, whose, copy, commit)
             .map_err(|error| error.to_string());
         if let Err(error) = self.give_back(&folder) {
             tracing::warn!(%repo, %error, "what the build of an index left stays");
@@ -95,7 +104,13 @@ impl Compiles for OwnCompiler {
 }
 
 impl OwnCompiler {
-    fn make(&self, folder: &Path, copy: &Path, commit: &Sha) -> Result<Index, Refusal> {
+    fn make(
+        &self,
+        folder: &Path,
+        whose: CodeOf,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, Refusal> {
         let failed =
             |error: io::Error| Refusal::new(format!("{}: {error}", folder.display()));
         fs::create_dir_all(folder).map_err(failed)?;
@@ -107,14 +122,18 @@ impl OwnCompiler {
         }
         let began = Instant::now();
         let file = folder.join("index.json");
-        let words = ["nice", "-n", "19"].map(str::to_owned).into_iter().chain([
+        let lead = ["nice", "-n", "19"].map(str::to_owned).into_iter().chain([
             self.program.display().to_string(),
             "callers".to_owned(),
             "make".to_owned(),
-            folder.display().to_string(),
-            commit.to_string(),
-            file.display().to_string(),
         ]);
+        let words = lead
+            .chain((whose == CodeOf::Others).then(|| "--others".to_owned()))
+            .chain([
+                folder.display().to_string(),
+                commit.to_string(),
+                file.display().to_string(),
+            ]);
         let command = Command::new(words, LONGEST).cwd(copy).env(self.env());
         let done = System::default().run(&command)?;
         if !done.succeeded() {

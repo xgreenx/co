@@ -44,6 +44,7 @@ use co_github::{
 use co_watch::{
     callersindex::{
         CallersIndex,
+        CodeOf,
         Compiles,
         IndexNews,
         KeepsNothing,
@@ -87,11 +88,17 @@ struct Given {
     items: String,
     /// The first letters of each commit it was asked for, with its repository.
     asked: Vec<(String, String)>,
+    /// Whose code each of them was compiled as.
+    whose: Vec<CodeOf>,
 }
 
 impl Noted {
     fn set(&self, change: impl FnOnce(&mut Given)) {
         change(&mut self.0.lock().expect("it"));
+    }
+
+    fn whose(&self) -> Vec<CodeOf> {
+        self.0.lock().expect("it").whose.clone()
     }
 
     fn asked(&self) -> Vec<(String, String)> {
@@ -104,11 +111,18 @@ impl Compiles for Noted {
         self.0.lock().expect("it").busy
     }
 
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String> {
+    fn index(
+        &self,
+        repo: &Repo,
+        whose: CodeOf,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, String> {
         // The copy holds the commit.
         copy.to_owned().run(&["cat-file", "-e", commit.as_str()]);
         let mut given = self.0.lock().expect("it");
         given.asked.push((repo.to_string(), commit.to_string()));
+        given.whose.push(whose);
         match &given.refuses {
             Some(why) => Err(why.clone()),
             None => Ok(Index::read(Desk::index(commit, &given.items).as_bytes())
@@ -325,19 +339,17 @@ fn a_commit_that_does_not_compile_is_told_and_left_for_an_hour() {
     assert_eq!(desk.missing(), None);
 }
 
-/// Break: compile what anybody links: its build scripts run here.
+/// Break: compile what anybody links as our own: its build scripts would run without a fence.
 #[test]
-fn the_code_of_a_repository_of_no_project_is_never_compiled() {
-    let desk = Desk::new();
-    desk.main_of("o/r");
-    desk.project(&["o/other"]);
-    let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
-    duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
-    assert_eq!(desk.compiler.asked(), []);
-    assert_eq!(
-        desk.missing().as_deref(),
-        Some("its code is compiled for no project here")
-    );
+fn the_code_of_a_repository_of_no_project_is_compiled_as_that_of_others() {
+    for (project, whose) in [("o/other", CodeOf::Others), ("o/r", CodeOf::Company)] {
+        let desk = Desk::new();
+        desk.main_of("o/r");
+        desk.project(&[project]);
+        let mut duty = desk.duty(FakeGitHub::new(), &[Desk::commit("b")]);
+        duty.pass(&mut KeepsNothing, Desk::at(0)).expect("a pass");
+        assert_eq!(desk.compiler.whose(), [whose]);
+    }
 }
 
 /// Breaks: wait for an index of the head itself; or leave the request that waited for the first index to the next pass.

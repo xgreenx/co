@@ -20,6 +20,7 @@ mod checkout;
 mod commands;
 mod compiled;
 mod doors;
+mod fence;
 mod graph;
 mod index;
 mod join;
@@ -42,6 +43,10 @@ mod uses;
 mod walk;
 
 pub use build::BuildError;
+pub use fence::{
+    Bounds,
+    FenceError,
+};
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{
@@ -65,6 +70,7 @@ pub use reaches::{
 pub use reader::{
     Reader,
     Readers,
+    Whose,
 };
 pub use scip::NotScip;
 pub use shelf::{

@@ -74,7 +74,7 @@ const MISSING: &str = "missing.json";
 /// Why a repository's newest commit has no index.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Missing {
-    /// The commit; none where the repository is not compiled at all.
+    /// The commit; none in what an older version kept of a repository that it did not compile.
     pub commit: Option<Sha>,
     /// When that was found.
     pub at: Timestamp,

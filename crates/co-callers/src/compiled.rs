@@ -6,6 +6,14 @@ use crate::{
     Files,
     Index,
     Reader,
+    Whose,
+    fence::{
+        Fence,
+        FenceError,
+        Fenced,
+        Step,
+        Toolchain,
+    },
     lists::{
         COMPILER,
         ENDING,
@@ -22,19 +30,27 @@ use co_core::{
     Refuses,
     RunError,
 };
+use co_sys::PlainFile as _;
 use serde::Deserialize;
 use std::{
     collections::{
         BTreeMap,
         BTreeSet,
     },
+    fmt,
     fs,
-    io,
+    io::{
+        self,
+        Read as _,
+    },
     path::{
         Path,
         PathBuf,
     },
-    time::Duration,
+    time::{
+        Duration,
+        Instant,
+    },
 };
 
 /// How long the whole build may take.
@@ -63,6 +79,9 @@ pub(crate) enum CompileError {
     /// Cargo took a crate for built whose list is not there. All is built anew the next time.
     #[error("no list {} of this form: its build is taken away, so run it again", .0.display())]
     NoList(PathBuf),
+    /// The code is of other people, and no fence stands around its build.
+    #[error(transparent)]
+    Fence(#[from] FenceError),
     /// A file did not read or write.
     #[error("{}: {source}", path.display())]
     Io {
@@ -76,10 +95,14 @@ pub(crate) enum CompileError {
 impl Refuses for CompileError {}
 
 impl CompileError {
-    /// Why, in one line: of a compiler that refused the code, its first error and where.
-    fn sentence(&self) -> String {
+    /// Why, in one line: of a compiler that refused the code, its first error and where; none of the words of `others`.
+    fn sentence(&self, others: bool) -> String {
         let why = match self {
             CompileError::Run(refused) => refused.first_error(),
+            // The error quotes the file.
+            CompileError::Index(BuildError::Rules(_)) if others => {
+                "its callers.toml does not read".to_owned()
+            }
             other => other.to_string(),
         };
         why.lines().next().unwrap_or_default().to_owned()
@@ -139,6 +162,47 @@ struct Workspace {
     locked: bool,
 }
 
+/// A crate that did not compile, as cargo tells it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Uncompiled<'l> {
+    /// Its package.
+    package: &'l str,
+    /// Whether it is a test.
+    tests: bool,
+}
+
+impl<'l> Uncompiled<'l> {
+    /// The one that a line of cargo names.
+    pub(crate) fn of(line: &'l str) -> Option<Uncompiled<'l>> {
+        let (package, rest) = line.strip_prefix(REFUSED)?.split_once('`')?;
+        let target = rest.trim_start().trim_start_matches('(');
+        let target = target.split_once(')').map_or("", |(target, _)| target);
+        Some(Uncompiled {
+            package,
+            tests: target.starts_with("test ") || target.ends_with(" test"),
+        })
+    }
+}
+
+impl Uncompiled<'_> {
+    /// Whether its package has a name that cargo gives one, and none that is a text.
+    pub(crate) fn is_named(&self) -> bool {
+        let stands =
+            |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, '-' | '_');
+        self.package.len() < 65 && self.package.chars().all(stands)
+    }
+}
+
+impl fmt::Display for Uncompiled<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let target = match self.tests {
+            true => "lib test",
+            false => "lib",
+        };
+        write!(f, "{REFUSED}{}` ({target})", self.package)
+    }
+}
+
 /// What `cargo check` said.
 struct Checked {
     /// A line for each crate that it built or found built.
@@ -183,17 +247,8 @@ impl Workspace {
         };
         // Each package that did not compile, and whether that was so of its tests alone.
         let mut failed: BTreeMap<&str, bool> = BTreeMap::new();
-        for line in stderr.lines() {
-            let Some((name, rest)) = line
-                .strip_prefix(REFUSED)
-                .and_then(|rest| rest.split_once('`'))
-            else {
-                continue;
-            };
-            let target = rest.trim_start().trim_start_matches('(');
-            let target = target.split_once(')').map_or("", |(target, _)| target);
-            let is_test = target.starts_with("test ") || target.ends_with(" test");
-            *failed.entry(name).or_insert(true) &= is_test;
+        for Uncompiled { package, tests } in stderr.lines().filter_map(Uncompiled::of) {
+            *failed.entry(package).or_insert(true) &= tests;
         }
         let why = refused.first_error();
         let mut said: Vec<String> = failed
@@ -238,6 +293,8 @@ pub(crate) struct Build<'b> {
     pub folder: &'b Path,
     /// The program that writes the lists, which hands over to [`Compile::asked`](crate::lists::Compile::asked).
     pub program: &'b Path,
+    /// Whose code it is.
+    pub whose: Whose,
 }
 
 impl Reader for Build<'_> {
@@ -260,7 +317,27 @@ impl Reader for Build<'_> {
                 at.runner,
             )?)
         });
-        index.map_err(|error| Refusal::new(error.sentence()))
+        index.map_err(|error| Refusal::new(error.sentence(self.whose != Whose::Ours)))
+    }
+}
+
+/// A build under way.
+struct SoFar {
+    /// When it began.
+    began: Instant,
+    /// The workspaces that are compiled, each by its folder.
+    done: BTreeSet<PathBuf>,
+    /// What they gave.
+    compiled: Compiled,
+}
+
+impl SoFar {
+    fn from_now() -> SoFar {
+        SoFar {
+            began: Instant::now(),
+            done: BTreeSet::new(),
+            compiled: Compiled::default(),
+        }
     }
 }
 
@@ -269,14 +346,21 @@ impl Build<'_> {
     fn run(&self, at: &Files<'_>) -> Result<Compiled, CompileError> {
         let lists = self.lists();
         fs::create_dir_all(&lists).map_err(io_at(&lists))?;
-        let mut compiled = Compiled::default();
-        let mut done = BTreeSet::new();
+        let mut so_far = SoFar::from_now();
         let mut first = None;
         for (folder, locked) in Build::workspaces(at)? {
-            match self.compile(at, (&folder, locked), &mut done, &mut compiled) {
+            if let Whose::Others(bounds) = self.whose
+                && so_far.began.elapsed() >= bounds.time
+            {
+                so_far.compiled.missing.push(format!(
+                    "The code below `{folder}` was not read: the time for all of it was over."
+                ));
+                continue;
+            }
+            match self.compile(at, (&folder, locked), &mut so_far) {
                 Err(CompileError::Run(refused)) => {
                     let why = refused.first_error();
-                    compiled.missing.push(match folder.as_str() {
+                    so_far.compiled.missing.push(match folder.as_str() {
                         "" => format!("The code at the top was not read: {why}."),
                         folder => {
                             format!("The code below `{folder}` was not read: {why}.")
@@ -287,6 +371,7 @@ impl Build<'_> {
                 other => other?,
             }
         }
+        let mut compiled = so_far.compiled;
         if let (true, Some(refused)) = (compiled.lists.is_empty(), first) {
             return Err(refused.into());
         }
@@ -325,18 +410,33 @@ impl Build<'_> {
         Ok(folders)
     }
 
-    /// Compiles the workspace of `folder` into `compiled`; nothing where it is one of `done`.
+    /// Compiles the workspace of `folder` too; nothing where it is one of those done.
     fn compile(
         &self,
         at: &Files<'_>,
         (folder, locked): (&str, bool),
-        done: &mut BTreeSet<PathBuf>,
-        compiled: &mut Compiled,
+        so_far: &mut SoFar,
     ) -> Result<(), CompileError> {
         let (code, lists) = (at.clone.join(folder), self.lists());
-        let env = self.env(&code, &lists, at.runner)?;
+        let fence = self.fence(at, (folder, locked), so_far.began)?;
+        let compiles = fence
+            .as_ref()
+            .map(|fence| fence.step(Step::Compile, at.runner));
+        let runner = compiles
+            .as_ref()
+            .map_or(at.runner, |fenced| fenced as &dyn CommandRunner);
+        let env = self.env(&code, &lists, fence.as_ref(), runner)?;
+        if let Some(fence) = &fence {
+            let words = ["cargo", "fetch"]
+                .iter()
+                .chain(locked.then_some(&"--locked"));
+            let words = words.map(|word| (*word).to_owned());
+            let fetch = Command::new(words, BUILD).cwd(&code).env(env.clone());
+            fence.step(Step::Fetch, at.runner).run(&fetch)?.checked()?;
+        }
+        let at = &Files { runner, ..*at };
         let workspace = Build::workspace(at, (&code, locked), &env)?;
-        if done.contains(&workspace.folder) {
+        if so_far.done.contains(&workspace.folder) {
             return Ok(());
         }
         let Checked { messages, refused } = workspace.check(&env, at.runner)?;
@@ -356,14 +456,22 @@ impl Build<'_> {
                 .keys()
                 .map(|target| target.package.as_str())
                 .collect();
-            compiled.missing.extend(workspace.missing(&refused, &read));
+            so_far
+                .compiled
+                .missing
+                .extend(workspace.missing(&refused, &read));
         }
         for (target, lists) in own.lists {
-            compiled.lists.entry(target).or_default().extend(lists);
+            so_far
+                .compiled
+                .lists
+                .entry(target)
+                .or_default()
+                .extend(lists);
         }
-        compiled.packages.extend(own.packages);
-        compiled.outside.extend(own.outside);
-        done.insert(workspace.folder);
+        so_far.compiled.packages.extend(own.packages);
+        so_far.compiled.outside.extend(own.outside);
+        so_far.done.insert(workspace.folder);
         Ok(())
     }
 
@@ -405,14 +513,16 @@ impl Build<'_> {
                 .unwrap_or(stem)
         });
         let file = lists.join(format!("{}{ENDING}", stem.unwrap_or(&name)));
-        let text = fs::read_to_string(&file)
-            .ok()
-            .filter(|text| List::read(text).is_some());
+        let text = file.text().filter(|text| List::read(text).is_some());
         let Some(text) = text else {
             for folder in [lists, &self.target()] {
                 fs::remove_dir_all(folder).map_err(io_at(folder))?;
             }
-            return Err(CompileError::NoList(file));
+            // The file is named by what the build says of itself.
+            return Err(CompileError::NoList(match self.whose {
+                Whose::Ours => file,
+                Whose::Others(_) => lists.to_owned(),
+            }));
         };
         let target = Target {
             package,
@@ -432,20 +542,60 @@ impl Build<'_> {
         self.folder.join("target")
     }
 
-    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler.
+    /// The fence around the build of the workspace in `folder` of `at`, which has a lock file or gets one there; none around
+    /// our own code. What the project says of cargo and of the compiler leaves the checkout first: the version that it names
+    /// is read as text.
+    fn fence(
+        &self,
+        at: &Files<'_>,
+        (folder, locked): (&str, bool),
+        began: Instant,
+    ) -> Result<Option<Fence>, CompileError> {
+        let Whose::Others(bounds) = self.whose else {
+            return Ok(None);
+        };
+        let mut named = None;
+        for above in Path::new(folder).ancestors() {
+            let above = at.clone.join(above);
+            for file in ["rust-toolchain.toml", "rust-toolchain"] {
+                let file = above.join(file);
+                named = named.or_else(|| Channel::of(&file.text()?));
+                file.leave().map_err(io_at(&file))?;
+            }
+            let settings = above.join(".cargo");
+            settings.leave().map_err(io_at(&settings))?;
+        }
+        let named = named.as_ref().map(|Channel(named)| named.as_str());
+        let lock = at.clone.join(folder).join("Cargo.lock");
+        let fenced = Fenced {
+            folder: self.folder,
+            code: at.clone,
+            lock: (!locked).then_some(lock),
+            built: [self.target(), self.lists()],
+            program: self.program,
+            toolchain: Toolchain::of(named, self.folder, at.runner)?,
+            bounds,
+            began,
+        };
+        Ok(Some(fenced.fence(at.runner)?))
+    }
+
+    /// The environment of a build in the folder `at`, whose `rust-toolchain.toml` names the compiler where no `fence` does.
     fn env(
         &self,
         at: &Path,
         lists: &Path,
+        fence: Option<&Fence>,
         runner: &dyn CommandRunner,
     ) -> Result<Env, CompileError> {
-        let asked = Command::new(["rustc", "-vV"].map(str::to_owned), ASK).cwd(at);
+        let mut env = fence.map_or_else(|| Env::current().for_repo(), Fence::env);
+        let words = ["rustc", "-vV"].map(str::to_owned);
+        let asked = Command::new(words, ASK).cwd(at).env(env.clone());
         let told = runner.run(&asked)?.checked()?.stdout;
         let told = String::from_utf8_lossy(&told);
         let compiler = told
             .lines()
             .find_map(|line| line.strip_prefix("commit-hash: "));
-        let mut env = Env::current().for_repo();
         for (name, value) in [
             (COMPILER, compiler.unwrap_or("unknown").into()),
             (FOLDER, lists.as_os_str().to_owned()),
@@ -488,6 +638,62 @@ impl Build<'_> {
                 .flat_map(|package| &package.targets)
                 .any(Built::is_library),
         })
+    }
+}
+
+/// The version of the compiler that a `rust-toolchain.toml` names, as rustup knows its toolchains.
+struct Channel(String);
+
+impl Channel {
+    /// The one that `text` names: in TOML, or as its only line. None where it is no plain name, as a path is none.
+    fn of(text: &str) -> Option<Channel> {
+        #[derive(Deserialize)]
+        struct File {
+            toolchain: Named,
+        }
+        #[derive(Deserialize)]
+        struct Named {
+            channel: Option<String>,
+        }
+        let named = match toml::from_str::<File>(text) {
+            Ok(file) => file.toolchain.channel?,
+            Err(_) => text.trim().to_owned(),
+        };
+        let plain = |letter: char| {
+            letter.is_ascii_alphanumeric() || matches!(letter, '.' | '-' | '_')
+        };
+        let is_name = named.starts_with(|first: char| first.is_ascii_alphanumeric())
+            && named.len() < 64
+            && named.chars().all(plain);
+        is_name.then_some(Channel(named))
+    }
+}
+
+/// A path in a checkout or in what a build wrote: where others wrote it, it can lead anywhere.
+trait Written {
+    /// The text of the file; none where it is no plain file of this very path.
+    fn text(&self) -> Option<String>;
+
+    /// Takes it away, whatever it is; a link goes alone.
+    fn leave(&self) -> io::Result<()>;
+}
+
+impl Written for Path {
+    fn text(&self) -> Option<String> {
+        let mut text = String::new();
+        self.open_plain().ok()??.read_to_string(&mut text).ok()?;
+        Some(text)
+    }
+
+    fn leave(&self) -> io::Result<()> {
+        match fs::symlink_metadata(self) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            // Something above it is a file or leads nowhere, so nothing is read there either.
+            Err(error) if error.kind() == io::ErrorKind::NotADirectory => Ok(()),
+            Err(error) => Err(error),
+            Ok(held) if held.is_dir() => fs::remove_dir_all(self),
+            Ok(_) => fs::remove_file(self),
+        }
     }
 }
 

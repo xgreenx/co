@@ -26,6 +26,7 @@ use clap::{
 use co_callers::{
     Answer,
     Asked,
+    Bounds,
     Caller,
     Changed,
     Files,
@@ -38,6 +39,7 @@ use co_callers::{
     Step,
     Trace,
     Way,
+    Whose,
 };
 use co_core::{
     Build,
@@ -129,9 +131,12 @@ pub struct KeepArgs {
     commit: Sha,
 }
 
-/// `co callers make <folder> <commit> <index>`
+/// `co callers make [--others] <folder> <commit> <index>`
 #[derive(Debug, Args)]
 pub struct MakeArgs {
+    /// The code is of other people: its build runs in a fence of the system, or not at all.
+    #[arg(long)]
+    others: bool,
     /// The folder that keeps the build for the next commit, and holds nothing else.
     folder: PathBuf,
     /// The commit.
@@ -377,7 +382,11 @@ impl MakeArgs {
             commit: &self.commit,
             runner: &System::default(),
         };
-        let index = Readers::all(&folder, &program).index(&at)?;
+        let whose = match self.others {
+            true => Whose::Others(Bounds::default()),
+            false => Whose::Ours,
+        };
+        let index = Readers::all(&folder, &program, whose).index(&at)?;
         let index = index
             .written()
             .map_err(|error| Refusal::new(format!("co callers: the index: {error}")))?;

@@ -4,6 +4,8 @@
 mod code;
 mod compiled;
 mod doors;
+#[cfg(target_os = "macos")]
+mod fence;
 mod lists;
 mod newcode;
 mod page;

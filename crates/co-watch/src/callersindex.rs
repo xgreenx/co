@@ -75,8 +75,6 @@ const AGAIN: Duration = Duration::from_secs(60 * 60);
 const WAITS: Duration = Duration::from_secs(60 * 60);
 /// How long the newest commit of a repository beside stands without a push: a sample that repairs one nobody told of.
 const STANDS: Duration = Duration::from_secs(24 * 60 * 60);
-/// Why a repository of no project here has no index.
-const NOT_OURS: &str = "its code is compiled for no project here";
 
 /// A request under review.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,13 +109,28 @@ impl Reviewed for OpenRequests {
     }
 }
 
+/// Whose code a repository holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeOf {
+    /// A project of the company: each change of its main branch was reviewed.
+    Company,
+    /// Other people: what they merge, nobody here has read.
+    Others,
+}
+
 /// Makes the index of a commit on this machine.
 pub trait Compiles: Send {
     /// Whether runs of the queue go on or wait here, behind which a build stands.
     fn is_busy(&self) -> bool;
 
     /// The index of `commit` of `repo`, which the repository at `copy` holds; else why there is none, in one sentence.
-    fn index(&self, repo: &Repo, copy: &Path, commit: &Sha) -> Result<Index, String>;
+    fn index(
+        &self,
+        repo: &Repo,
+        whose: CodeOf,
+        copy: &Path,
+        commit: &Sha,
+    ) -> Result<Index, String>;
 }
 
 /// What tells the duty of a push.
@@ -306,10 +319,6 @@ impl<G: GitHub> CallersIndex<G> {
         if self.looked.get(repo).is_some_and(|at| *at + EVERY > now) {
             return Ok(());
         }
-        if projects.of_repo(repo).next().is_none() {
-            self.looked.insert(repo.clone(), now);
-            return Ok(self.watched(repo).lacks(None, NOT_OURS, now)?);
-        }
         let main = match self.mains.get(repo) {
             Some(main) => main.clone(),
             None => {
@@ -329,7 +338,11 @@ impl<G: GitHub> CallersIndex<G> {
         }
         self.waits.remove(repo);
         self.looked.insert(repo.clone(), now);
-        self.watched(repo).build(&newest, now)
+        let whose = match projects.of_repo(repo).next() {
+            Some(_) => CodeOf::Company,
+            None => CodeOf::Others,
+        };
+        self.watched(repo).build(whose, &newest, now)
     }
 
     fn watched<'d>(&'d self, repo: &'d Repo) -> Watched<'d, G> {
@@ -355,29 +368,29 @@ impl<G: GitHub> Watched<'_, G> {
     }
 
     /// Makes the index of `commit` and keeps it, or why there is none.
-    fn build(&self, commit: &Sha, now: Timestamp) -> Result<(), CallersIndexError> {
+    fn build(
+        &self,
+        whose: CodeOf,
+        commit: &Sha,
+        now: Timestamp,
+    ) -> Result<(), CallersIndexError> {
         let copy = Mirrors::git_dir(&self.duty.mirrors.folder, self.repo);
-        match self.duty.compiler.index(self.repo, &copy, commit) {
+        match self.duty.compiler.index(self.repo, whose, &copy, commit) {
             Ok(index) => {
                 self.shelf().keep(&index)?;
                 self.trace()
             }
             Err(why) => {
                 tracing::warn!(repo = %self.repo, %commit, why, "no index of callers");
-                Ok(self.lacks(Some(commit), &why, now)?)
+                Ok(self.lacks(commit, &why, now)?)
             }
         }
     }
 
-    /// Keeps `why` there is no index of `commit`, or of any where it names none.
-    fn lacks(
-        &self,
-        commit: Option<&Sha>,
-        why: &str,
-        now: Timestamp,
-    ) -> Result<(), ShelfError> {
+    /// Keeps `why` there is no index of `commit`.
+    fn lacks(&self, commit: &Sha, why: &str, now: Timestamp) -> Result<(), ShelfError> {
         self.shelf().keep_missing(&Missing {
-            commit: commit.cloned(),
+            commit: Some(commit.clone()),
             at: now,
             why: why.to_owned(),
         })

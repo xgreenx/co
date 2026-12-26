@@ -1,6 +1,7 @@
 //! What makes the index of a commit, one for each language.
 
 use crate::{
+    Bounds,
     Files,
     Index,
     compiled::Build,
@@ -23,23 +24,42 @@ pub trait Reader {
     fn index(&self, at: &Files<'_>) -> Result<Index, Refusal>;
 }
 
+/// Whose code is read: a compiler runs its build scripts and macros.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whose {
+    /// That of a repository whose changes are reviewed: it runs as any `cargo check` of it does.
+    Ours,
+    /// Other people's: it runs in a fence of the system, within these bounds.
+    Others(Bounds),
+}
+
 /// The readers that a commit is given to, each for its own language, with the checkout that they share.
 pub struct Readers<'r> {
     /// The folder that is kept for the next commit, and holds nothing else.
     folder: &'r Path,
+    /// Whose code it is.
+    whose: Whose,
     /// Each with what its code is called.
     each: Vec<(&'static str, Box<dyn Reader + 'r>)>,
 }
 
 impl<'r> Readers<'r> {
     /// All there are, which keep their files in `folder`. `program` is this one, which cargo calls in the compiler's place.
-    pub fn all(folder: &'r Path, program: &'r Path) -> Readers<'r> {
+    /// Of other people's code Rust alone is read: no fence stands around another reader.
+    pub fn all(folder: &'r Path, program: &'r Path, whose: Whose) -> Readers<'r> {
+        let rust = Build {
+            folder,
+            program,
+            whose,
+        };
+        let mut each: Vec<(&str, Box<dyn Reader + 'r>)> = vec![("Rust", Box::new(rust))];
+        if whose == Whose::Ours {
+            each.push(("JavaScript and TypeScript", Box::new(TypeScript { folder })));
+        }
         Readers {
             folder,
-            each: vec![
-                ("Rust", Box::new(Build { folder, program })),
-                ("JavaScript and TypeScript", Box::new(TypeScript { folder })),
-            ],
+            whose,
+            each,
         }
     }
 
@@ -56,7 +76,7 @@ impl<'r> Readers<'r> {
             return Err(Refusal::new("it holds no code that can be read here"));
         }
         let code = self.folder.join("code");
-        at.lay(&code)?;
+        at.lay(&code, self.whose)?;
         let there = Files {
             clone: &code,
             ..*at
@@ -81,6 +101,9 @@ impl<'r> Readers<'r> {
                 .iter()
                 .map(|(language, why)| format!("The {language} was not read: {why}.")),
         );
-        Ok(whole)
+        Ok(match self.whose {
+            Whose::Ours => whole,
+            Whose::Others(_) => whole.cut(),
+        })
     }
 }
