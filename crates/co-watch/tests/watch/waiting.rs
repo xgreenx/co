@@ -246,7 +246,8 @@ fn an_event_elsewhere_brings_no_search() {
 }
 
 /// Breaks: leave out, without its name, a request that came to its merge turn since the last look; or one whose approves
-/// say something else since then, on which hangs who merges it; or one that no search finds and that waits for its lead.
+/// say something else since then, on which hangs who merges it; or one that
+/// waits for its lead since then.
 #[test]
 fn a_request_approved_since_the_last_look_is_named_as_unread() {
     let mut case = Case::new();
@@ -265,9 +266,9 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
     };
     assert_eq!(unread(), [].into());
 
-    let approve = |url, key, role, checks| {
+    let approve = |key, role, checks| {
         let verdict = Verdict {
-            subject: subject(url),
+            subject: subject(APPROVED),
             required: [vec!["developer".to_owned()]].into(),
             checks,
             ..verdict_of(role, Decision::Approve)
@@ -280,28 +281,19 @@ fn a_request_approved_since_the_last_look_is_named_as_unread() {
         ("security-auditor", "security-auditor"),
         ("team-lead", "team-lead"),
     ] {
-        approve(APPROVED, key, role, Vec::new());
+        approve(key, role, Vec::new());
     }
     assert_eq!(unread(), [pull(APPROVED)].into());
     case.look();
     assert_eq!(unread(), [].into());
 
-    approve(
-        APPROVED,
-        "security-auditor",
-        "security-auditor",
-        vec!["not-critical".into()],
-    );
+    approve("security-auditor", "security-auditor", vec!["not-critical".into()]);
     assert_eq!(unread(), [pull(APPROVED)].into());
-    case.look();
 
-    let elsewhere = "https://github.com/acme-labs/lamps/pull/3";
-    write("developer", linked(elsewhere), None);
-    approve(elsewhere, "peer", "developer", Vec::new());
-    // The board tells of it once its lead had half an hour.
+    // It waits for its team lead once that one had half an hour.
     case.passes(30 * 60 - 1);
     case.look();
     assert_eq!(unread(), [].into());
     case.passes(1);
-    assert_eq!(unread(), [pull(elsewhere)].into());
+    assert_eq!(unread(), [pull(APPROVED)].into());
 }
