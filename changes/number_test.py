@@ -201,6 +201,16 @@ class Numbers(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "version-0.3.1", at=self.origin), left)
         self.assertIn(f"`main` at {served[:8]} served", self.gh.with_name("gh.opened").read_text())
 
+    def test_a_branch_that_names_no_state_is_not_opened(self) -> None:
+        """Break: open a request whose text names a state that its notes are not of."""
+        self.noted("a.changed.md")
+        self.git("push", "--quiet", "origin", "HEAD:refs/heads/version-0.3.1")
+
+        with self.assertRaisesRegex(number.Failed, "version-0.3.1 names no state"):
+            number.main([])
+
+        self.assertFalse(self.gh.with_name("gh.opened").exists())
+
     def test_nothing_is_cut_without_a_reason(self) -> None:
         with self.subTest("no state served"):
             self.released(("0.3.0", False))
