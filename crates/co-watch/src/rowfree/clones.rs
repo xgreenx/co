@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PushRef, Refusal, Repo};
+use co_core::{CommandRunner, OthersClone, PushRef, Refusal, Repo};
 use jiff::Timestamp;
 
 /// How long git has for each question about a clone.
@@ -96,11 +96,7 @@ impl<'r> Clones<'r> {
     }
 
     fn git(&self, clone: &Path, args: &[&str]) -> Result<Option<String>, Refusal> {
-        let argv = ["git", "--no-optional-locks"].iter().chain(args);
-        let command = Command::new(argv.map(|word| (*word).to_owned()), GIT_DEADLINE)
-            .cwd(clone)
-            .env(Env::current().real().for_repo());
-        let done = self.runner.run(&command)?;
+        let done = OthersClone::at(clone, self.runner, GIT_DEADLINE).git(args)?;
         let said = || String::from_utf8_lossy(&done.stdout).trim_end().to_owned();
         Ok(done.succeeded().then(said))
     }
