@@ -83,6 +83,7 @@ use co_watch::{
     followmain::MainNews,
     headchecks::HeadChecks,
     hook::GitHubSettlements,
+    hostedends::HostedNews,
     lastmerge::RipeLooks,
     mergelooks::MergeLooks,
     offers::OfferNews,
@@ -176,6 +177,10 @@ pub struct Common<'d> {
     pub indexes: Arc<IndexNews>,
     /// What it heard, for the duty.
     pub indexes_heard: IndexHeard,
+    /// What hears that GitHub ended the tests of a run on its Mac; none where the queue's folder can't be had.
+    pub hosted: Option<Arc<HostedNews>>,
+    /// What it heard, for the duty.
+    pub hosted_heard: Option<BellNews>,
     /// What hears of a release's workflow and of a push that may name another version.
     pub train: Arc<TrainNews>,
     /// What it heard, for the duty.
@@ -296,6 +301,7 @@ impl<'d> Common<'d> {
             clock: clock.clone(),
             runs: queue.clone(),
         };
+        let (hosted, hosted_heard) = queue.clone().map(HostedNews::of).unzip();
         let built = Provenance::here().commit().map(
             |commit| -> Result<Arc<dyn Program>, Refusal> {
                 let copies = daemon.mirrors(CopyUse::Programs);
@@ -332,6 +338,8 @@ impl<'d> Common<'d> {
             conflicts_heard,
             indexes: Arc::new(indexes),
             indexes_heard,
+            hosted: hosted.map(Arc::new),
+            hosted_heard,
             train: Arc::new(train),
             train_heard,
             main: Arc::new(main),

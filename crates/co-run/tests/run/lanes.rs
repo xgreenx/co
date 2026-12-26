@@ -8,7 +8,10 @@ use std::{
     },
 };
 
-use co_core::Build;
+use co_core::{
+    Build,
+    Repo,
+};
 use co_fixtures::github::Repo as _;
 use co_run::{
     Files,
@@ -318,6 +321,53 @@ fn the_runs_of_a_named_repository_leave_without_a_script() {
     };
     assert_eq!(folder("ada/other"), Some(PathBuf::from("work/other")));
     assert_eq!(folder("ada/engine"), None);
+}
+
+/// Breaks: send a project that no line names nowhere; send it where no machine is; or ask of it a reason that the list has.
+#[test]
+fn a_project_that_the_settings_name_nowhere_goes_to_the_machine_by_itself() {
+    let of = |repo: &str| repo.parse::<Repo>().expect("a repository");
+    let read = |machine: &str| {
+        let folder = TempDir::new().expect("a folder");
+        let leaves = format!(
+            "[leaves]\n{machine}repositories = [\"ada/other\"]\nprograms = []\nunseen = []\nthreads = 4\n"
+        );
+        let mac = "[mac]\nreasons = [\"store\"]\n";
+        fs::write(
+            folder.path().join("lanes.toml"),
+            format!("{SETTINGS}\n{leaves}\n{mac}"),
+        )
+        .expect("the settings");
+        Lanes::of(&Build::at(folder.path())).expect("they read")
+    };
+    let (with, without) = (read("machine = \"work/other\"\n"), read(""));
+    let machine = Machine::new();
+    let strange = What {
+        repo: Some(of("grace/loom")),
+        ..machine.what(&["cargo", "test"])
+    };
+    let alone = What {
+        server: Some("a stranger's code".to_owned()),
+        ..strange.clone()
+    };
+    for what in [&strange, &alone] {
+        assert!(with.leaves(what), "{what:?}");
+        assert!(!without.leaves(what), "{what:?}");
+    }
+    let here = What {
+        mac: Some("its tests ask this screen".to_owned()),
+        ..strange
+    };
+    assert!(!with.leaves(&here));
+
+    let words = "its tests ask this screen";
+    with.stays(words, Some(&of("grace/loom")))
+        .expect("any words do");
+    for named in [Some(of("ada/engine")), Some(of("ada/other")), None] {
+        let refused = with.stays(words, named.as_ref());
+        assert!(refused.is_err(), "{named:?}");
+        with.stays("store", named.as_ref()).expect("it is listed");
+    }
 }
 
 /// Breaks: read one crate or one suite alone; let a crate alone count as a run that picks nothing.

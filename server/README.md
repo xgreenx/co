@@ -7,10 +7,11 @@ A rented machine (Ubuntu 24.04) that runs the builds and tests of public reposit
 | Part | What it does |
 |---|---|
 | `setup.sh` | makes a fresh Ubuntu into the server; a second run brings it back to these files |
-| `host/door.py` | all that the queue's key can start: hands one job in, ten at once, and gives its answer back; further calls wait in a row |
+| `host/door.py` | all that the queue's key can start: hands one job in, twelve at once, and gives its answer back; further calls wait in a row |
 | `host/job.py`, `units/build-job*` | one job for each connection, each as a user made for it |
 | `host/machine.py` | a virtual machine from a throwaway copy of an image |
 | `host/base.py`, `units/build-base@*` | looks every 15 minutes: tries a repository's image anew once `main` or `guest/` has changed, and each day; tries it before a job gets it |
+| `host/stranger.py`, `units/build-stranger*` | makes the images of public projects without a recipe, as a user that can write no other image |
 | `guest/` | what goes into an image: the tools (`tools.sh`), `main` built, and the program that runs the job |
 | `end_test.py` | what a job makes of its own end, with a stand-in for qemu: `python3 -I server/end_test.py` |
 
@@ -41,6 +42,9 @@ The queue calls `ssh job@<server>` and sends one line of JSON, then the commit's
 - **The job's process on the server** has a user of its own, no network, and sees no file of another job.
 - **From outside** only port 22 answers, to two keys: the one that administers it, and the queue's, which starts `door.py` and nothing else.
 - **Making an image needs the network.** It reaches public web servers alone, and no job runs meanwhile in that machine.
+- **Other people's projects** have images of their own, below `/var/lib/build-server/strangers`. While such an image is made
+  with a network, nothing of the project runs: `guest/any.sh` first takes away the files that can name a program to cargo,
+  rustup or npm.
 
 ## Setting it up
 
@@ -49,3 +53,13 @@ Copy this folder to the server with two more things beside it: the queue's publi
 ## Repositories
 
 Each repository it builds is `guest/repositories/<owner>/<name>.sh`, which runs as `dev` in a fresh checkout of `main`, and `<name>.env` beside it with the variables of its builds. It writes the names of the Ubuntu packages that it lacks into `~/packages`, and root installs them (`browser_packages` in `tools.sh` does so for Playwright's browsers). `<name>.root.sh`, where the repository needs one, runs then as root, such as `postgres.sh`. `<name>.job.sh` makes anew what the repository builds outside git, in each job, from the job's own files: without it the tests would read what `main` made. Where it fails, the job ends with its code, and the command does not run. It ends with 75 where the image lacks what the files need, such as a package: such a job has no end line.
+
+## Projects without a recipe
+
+The first job of any other public repository on GitHub is refused, and has an image made at its commit by `guest/any.sh`. Later jobs run from it.
+
+- **What is in it:** the toolchain that `rust-toolchain.toml` names by its channel, else stable, with the packages of `Cargo.lock`; Node with those of `package-lock.json`. Nothing of the project is built, so each job builds it whole.
+- **One image for each set of packages:** its name holds a hash of the files that name them (`guest/locks.py`). A commit that changes one of these files gets an image of its own.
+- **Limits,** at the top of `host/stranger.py`: one is made at a time, in 20 minutes with 4 threads; 12 in a day; 8 stand, in 100 GB together, and the one used longest ago goes first. None is made with less than 100 GB free, or within a day of one that failed.
+- **No image** for a project with neither file at its top, with an npm package from git, or whose packages come through a registry that its own `.cargo` or `.npmrc` names. pnpm, yarn, foundry, submodules and further packages of Ubuntu need a recipe.
+- **What became of each:** `journalctl -u build-stranger`.

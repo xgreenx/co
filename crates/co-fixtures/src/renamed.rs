@@ -4,11 +4,15 @@ use std::{
     env,
     fs,
     io,
+    os::unix::fs::symlink,
     path::{
         Path,
         PathBuf,
     },
-    process::Command,
+    process::{
+        Command,
+        Output,
+    },
 };
 
 use tempfile::TempDir;
@@ -82,6 +86,18 @@ impl Renamed {
         Ok(company)
     }
 
+    /// The company without a repository on GitHub: its settings name none.
+    pub fn alone() -> io::Result<Renamed> {
+        let company = Renamed::open()?;
+        let file = company.at("bin/co.toml");
+        let settings = fs::read_to_string(&file)?;
+        let left = |line: &&str| !line.starts_with("repository = ");
+        let alone: Vec<&str> = settings.lines().filter(left).collect();
+        assert_eq!(alone.len() + 1, settings.lines().count(), "{settings}");
+        fs::write(&file, alone.join("\n"))?;
+        Ok(company)
+    }
+
     /// `name` in the company's folder.
     pub fn at(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
@@ -105,6 +121,33 @@ impl Renamed {
         folder.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         company.at("bin/co").copy_of(program)?;
         Ok(company)
+    }
+
+    /// Has a copy of `program` serve the company, as `co update` leaves a version: under a name of its own, with its
+    /// settings beside it, and `bin/co-current` a link to it. Its settings are the sample of its own version where that
+    /// lies beside it, `<program>.toml`, as a version reads only the keys it knows; else the company's.
+    pub fn serves(&self, program: &Path) -> io::Result<()> {
+        self.at("bin/co-serving").copy_of(program)?;
+        let own = program.with_extension("toml");
+        let settings = match fs::read_to_string(&own) {
+            Ok(sample) => sample.replacen("sample = true\n", "", 1),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::read_to_string(self.at("bin/co.toml"))?
+            }
+            Err(e) => return Err(e),
+        };
+        fs::write(self.at("bin/co-serving.toml"), settings)?;
+        symlink("co-serving", self.at("bin/co-current"))
+    }
+
+    /// The version that serves tries `bin/co` as it tries the next version before it installs it: by its own trial, on a
+    /// store under `home`.
+    pub fn tried_by_serving(&self, home: &Path) -> io::Result<Output> {
+        Command::new(self.at("bin/co-current"))
+            .args(["update", "try", "co"])
+            .current_dir(self.at("bin"))
+            .env("HOME", home)
+            .output()
     }
 
     /// Runs `tests` of the running suite, each by its whole name, as a program of this company.

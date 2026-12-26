@@ -34,6 +34,7 @@ use crate::{
         SetName,
         TouchedLine,
     },
+    design::DESIGNED,
     outside::{
         ChangedFile,
         Mode,
@@ -617,8 +618,10 @@ impl QuestionSets {
             if set.any != set.scopes.is_empty() {
                 return Err(QuestionsError::When(set.name.clone()));
             }
-            let held =
-                |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
+            let held = |scope: &&ScopeName| {
+                scope.to_string() == DESIGNED
+                    || scopes.is_some_and(|scopes| scopes.holds(scope))
+            };
             if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
                 return Err(QuestionsError::NoScope {
                     set: set.name.clone(),
