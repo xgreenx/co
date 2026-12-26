@@ -4,14 +4,18 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use co_core::regex::Regex;
 
-#[expect(clippy::unwrap_used, reason = "the pattern is a constant, which a test reads")]
-static HUNK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@").unwrap());
+static HUNK: LazyLock<Regex> = pattern!(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@");
 
 /// The files of a change, by their path at its head.
 #[derive(Debug, Default)]
-pub(crate) struct Change<'d>(pub(crate) BTreeMap<&'d str, Vec<Hunk<'d>>>);
+pub(crate) struct Change<'d>(pub(crate) BTreeMap<&'d str, Hunks<'d>>);
+
+/// What a change does to one file, from its first line down.
+#[derive(Debug, Default)]
+pub(crate) struct Hunks<'d>(pub(crate) Vec<Hunk<'d>>);
 
 /// Lines that a change puts in the place of others.
 #[derive(Debug, Default)]
@@ -29,13 +33,13 @@ pub(crate) struct Hunk<'d> {
 impl<'d> Change<'d> {
     /// The change that `diff` writes.
     pub(crate) fn read(diff: &'d str) -> Change<'d> {
-        let mut files: BTreeMap<&str, Vec<Hunk<'_>>> = BTreeMap::new();
+        let mut files: BTreeMap<&str, Hunks<'_>> = BTreeMap::new();
         let mut file = None;
         let (mut removed, mut added) = (0, 0);
         for line in diff.lines() {
             let hunk = file
                 .and_then(|file| files.get_mut(file))
-                .and_then(|hunks| hunks.last_mut());
+                .and_then(|hunks| hunks.0.last_mut());
             if removed > 0
                 && let Some(text) = line.strip_prefix('-')
             {
@@ -54,7 +58,7 @@ impl<'d> Change<'d> {
             } else if let Some(hunk) = Hunk::headed(line) {
                 (removed, added) = (hunk.old.end - hunk.old.start, hunk.new.end - hunk.new.start);
                 if let Some(hunks) = file.and_then(|file| files.get_mut(file)) {
-                    hunks.push(hunk);
+                    hunks.0.push(hunk);
                 }
             }
         }
@@ -105,12 +109,14 @@ impl Hunk<'_> {
     }
 }
 
-/// Where the line `line` stands after `hunks`; for a line that is taken out, where the new ones begin.
-pub(crate) fn moved(hunks: &[Hunk<'_>], line: u32) -> u32 {
-    let before = hunks.iter().take_while(|hunk| hunk.old.start <= line).last();
-    match before {
-        None => line,
-        Some(hunk) if hunk.old.contains(&line) => hunk.new.start,
-        Some(hunk) => line - hunk.old.end + hunk.new.end,
+impl Hunks<'_> {
+    /// Where the line `line` stands after them; for a line that is taken out, where the new ones begin.
+    pub(crate) fn moved(&self, line: u32) -> u32 {
+        let before = self.0.iter().take_while(|hunk| hunk.old.start <= line).last();
+        match before {
+            None => line,
+            Some(hunk) if hunk.old.contains(&line) => hunk.new.start,
+            Some(hunk) => line - hunk.old.end + hunk.new.end,
+        }
     }
 }

@@ -69,7 +69,7 @@ fn a_change_is_answered_once_its_base_has_an_index() -> Outcome {
 
     let answered = world.co(&["of"])?;
     let short = &world.base[..7];
-    let expected = format!("fresh, src/main.rs:3\n  nothing known calls it\nBy the index of {short}.\n");
+    let expected = format!("fresh, src/main.rs:3\n  no caller known\nBy the index of {short}.\n");
     assert_eq!(answered.stdout, expected, "{answered}");
     Ok(())
 }

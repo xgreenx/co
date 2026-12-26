@@ -33,6 +33,8 @@ pub enum Answer {
 pub struct Reaches {
     /// The commit whose index served: the change's base, or one before it.
     pub index: Sha,
+    /// How many commits the base holds that the index does not know: calls that they added are missing.
+    pub behind: u32,
     /// The changed names.
     pub changed: Vec<Changed>,
     /// The changed names there was no time for.
@@ -46,7 +48,7 @@ pub struct Changed {
     pub name: String,
     /// Where it stands at the change's head.
     pub at: Place,
-    /// The ways up to the entry points, the shortest first; none where nothing known calls it.
+    /// The ways up to the entry points, the shortest first; none where no caller is known.
     pub ways: Vec<Way>,
 }
 
