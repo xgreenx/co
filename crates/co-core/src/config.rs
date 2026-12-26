@@ -356,8 +356,8 @@ impl Build {
 
     /// The build file `name` as origin's main last held it.
     pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
-        let argv = ["git", "show", &format!("{ORIGIN_MAIN}:./{name}")].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
+        let argv = ["show", &format!("{ORIGIN_MAIN}:./{name}")];
+        let command = Command::git(argv, GIT_DEADLINE)
             .cwd(&self.root)
             .env(Env::current().real().for_repo());
         let shown = runner

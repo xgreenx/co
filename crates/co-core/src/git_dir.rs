@@ -64,8 +64,8 @@ impl GitDir {
         if let Some(git) = GitDir::of(path) {
             return Ok(git.common);
         }
-        let argv = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"].map(String::from);
-        let command = Command::new(argv, DEADLINE)
+        let argv = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let command = Command::git(argv, DEADLINE)
             .cwd(path)
             .env(Env::current().real().for_repo());
         let done = runner.run(&command)?.checked()?;

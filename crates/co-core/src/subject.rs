@@ -268,8 +268,8 @@ impl PushRef {
                 self.branch
             )));
         }
-        let argv = ["git", "check-ref-format", "--branch", self.branch.as_str()].map(String::from);
-        let checked = runner.run(&Command::new(argv, GIT_DEADLINE).env(Env::current().real()));
+        let argv = ["check-ref-format", "--branch", self.branch.as_str()];
+        let checked = runner.run(&Command::git(argv, GIT_DEADLINE).env(Env::current().real()));
         let accepted = checked
             .is_ok_and(|done| done.succeeded() && String::from_utf8_lossy(&done.stdout).trim() == self.branch.as_str());
         if accepted {
