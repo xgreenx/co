@@ -106,6 +106,7 @@ fn a_file_moved_under_github_shows_each_of_its_lines() {
     pair.commit("ci.yml", "on: push\n");
     git(&pair.clone(), &["push", "-q", "origin", "HEAD:main"]);
     git(&pair.clone(), &["switch", "-q", "-c", "fix"]);
+    fs::create_dir_all(pair.clone().join(".github/workflows")).expect("the folder");
     git(&pair.clone(), &["mv", "ci.yml", ".github/workflows/ci.yml"]);
     git(&pair.clone(), &["commit", "-q", "-m", "move"]);
     let sha = pair.at(&pair.clone(), "HEAD");

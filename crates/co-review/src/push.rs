@@ -95,7 +95,13 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let lacking: Vec<String> = groups
             .iter()
             .filter(|group| !group.iter().any(|role| roles.contains(&role.as_str())))
-            .map(|group| group.iter().map(|role| called(role)).collect::<Vec<_>>().join(" or "))
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|role| called(role).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            })
             .collect();
         if !lacking.is_empty() {
             return Err(Refusal::new(format!(

@@ -85,9 +85,7 @@ impl Command for PushArgs {
                 .print(format!("{push} stands at {sha} already: nothing to push.\n"))?;
             return Ok(ExitCode::SUCCESS);
         };
-        let pushable = place
-            .reviewing(&github)?
-            .pushable(&push, &sha, &shown.files(), decision)?;
+        let pushable = place.reviewing()?.pushable(&push, &sha, &shown.files(), decision)?;
         let unsure = shown.unsure();
         let digest = shown.digest();
         if seen.as_deref() != Some(digest.as_str()) {

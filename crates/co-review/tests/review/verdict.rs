@@ -1199,11 +1199,11 @@ fn a_manager_pushes_a_commit_its_author_and_the_gate_s_groups_approved() -> Outc
     judged("developer", Decision::Approve)?;
     let alone = pushable("manager", None).refused();
     assert!(alone.contains("lacks the approve of another member"), "{alone}");
-    assert!(alone.contains(&called(SECURITY_AUDITOR)), "{alone}");
+    assert!(alone.contains(&called(SECURITY_AUDITOR).to_string()), "{alone}");
     judged("security-auditor", Decision::Changes)?;
     let changes = pushable("manager", None).refused();
     assert!(changes.contains("asks for changes"), "{changes}");
-    for key in ["security-auditor", "team-lead", "manager"] {
+    for key in ["security-auditor", "team-lead", "manager", "peer"] {
         judged(key, Decision::Approve)?;
     }
     let pushed = pushable("manager", None)?;

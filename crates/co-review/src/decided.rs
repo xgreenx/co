@@ -252,7 +252,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         task: &str,
         push: &PushRef,
         sha: &Sha,
-    ) -> Result<(), CompanyError> {
+    ) -> Result<String, CompanyError> {
         let refused = |why: String| Refusal::new(format!("{push} is not pushed by {id}: {why}."));
         let store = self.store.as_ref();
         let ledger = Ledger::of(store)?;
