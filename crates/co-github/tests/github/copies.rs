@@ -337,7 +337,8 @@ fn github_tells_what_no_copy_does() {
 }
 
 /// Whoever writes a line into the copy's folder makes a request smaller than it is. Breaks: heed `info/grafts`, and a commit
-/// that brought a file counts as one of the base's; or heed `refs/replace`.
+/// that brought a file counts as one of the base's; heed `refs/replace`; or heed `shallow`, and the request's own commits end
+/// at the one it names.
 #[test]
 fn a_copy_heeds_no_other_parents_than_a_commit_has() {
     let shelf = Shelf::open();
@@ -350,10 +351,13 @@ fn a_copy_heeds_no_other_parents_than_a_commit_has() {
     let replaced = copy.join("refs/replace").join(head.as_str());
     fs::create_dir_all(replaced.parent().expect("a folder")).expect("a folder");
     fs::write(replaced, format!("{base}\n")).expect("another commit in its place");
+    fs::write(copy.join("shallow"), format!("{head}\n")).expect("a head without parents");
 
     assert_eq!(shelf.compared(&base, &head).expect("the copy tells"), whole);
     assert_eq!(parents(&base).expect("the copy tells"), []);
-    assert_eq!(parents(&head).expect("the copy tells"), [first]);
+    assert_eq!(parents(&head).expect("the copy tells"), [first.clone()]);
+    let commits = shelf.copies().commits(&repo(REPO), (&base, &head));
+    assert_eq!(commits.expect("the copy tells"), [first, head]);
 }
 
 /// Whoever writes a change says how long it is. Break: read every line of it, and one request fills the daemon's memory.
@@ -390,7 +394,7 @@ fn numbered(text: &str, lines: usize) -> String {
 
 /// Each kind of change reads as GitHub has it. Breaks, each in turn: decode a patch that is no text, and two binary files
 /// that differ read alike; give a file whose mode changes its patch, and the mode is hidden; or take the raw list's first path
-/// of a rename for the new one.
+/// of a rename for the new one; or read the lines of files that are only named.
 #[test]
 fn a_copy_tells_each_kind_of_change() {
     let shelf = Shelf::open();
@@ -482,6 +486,15 @@ fn a_copy_tells_each_kind_of_change() {
     assert_eq!(told("diff --git a.txt"), ("added", None, 2, true));
     assert_eq!(told("new link"), ("added as 120000", None, 1, true));
     assert_eq!(told("new.sh"), ("added as 100755", None, 1, true));
+
+    let listed = shelf.copies().listed(&repo(REPO), (&base, &head));
+    let listed = listed.expect("the copy tells").files;
+    let bare = compare.files.iter().map(|file| FileDiff {
+        patch: None,
+        changes: 0,
+        ..file.clone()
+    });
+    assert_eq!(listed, bare.collect::<Vec<_>>(), "the same files, no lines");
 
     let same = shelf.compared(&head, &head).expect("the copy tells");
     assert_eq!(
@@ -698,6 +711,10 @@ impl TellsCompares for Long {
             files: vec![file],
             merge_base: base.to_string(),
         })
+    }
+
+    fn listed(&self, repo: &Name, pair: (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+        self.compare(repo, pair)
     }
 
     fn holds(&self, _: &Name, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {

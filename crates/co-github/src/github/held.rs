@@ -70,7 +70,26 @@ impl Ends {
         copy: &dyn TellsCompares,
         pr: &PullRequestRef,
     ) -> Result<Vec<FileDiff>> {
-        let files = copy.compare(&pr.repo, (&self.base, &self.head))?.files;
+        let pair = (&self.base, &self.head);
+        self.counted(copy.compare(&pr.repo, pair)?.files, pr)
+    }
+
+    /// The same without their lines, for who asks only which they are.
+    pub(crate) fn listed(
+        &self,
+        copy: &dyn TellsCompares,
+        pr: &PullRequestRef,
+    ) -> Result<Vec<FileDiff>> {
+        let pair = (&self.base, &self.head);
+        self.counted(copy.listed(&pr.repo, pair)?.files, pr)
+    }
+
+    /// `files`, where they are as many as GitHub counts.
+    fn counted(
+        &self,
+        files: Vec<FileDiff>,
+        pr: &PullRequestRef,
+    ) -> Result<Vec<FileDiff>> {
         if files.len() as u64 != self.files {
             return Err(GitHubError::Miscounted {
                 url: pr.to_string(),
@@ -293,7 +312,7 @@ impl Gh {
                 Answers::of(self.api.each::<EndsRaw, Ends>(&here), &here).apart();
             unread = missing;
             for (pr, ends) in ends {
-                let files = self.copy_of(&pr.repo).map(|copy| ends.files(copy, &pr));
+                let files = self.copy_of(&pr.repo).map(|copy| ends.listed(copy, &pr));
                 match files {
                     Some(Ok(files)) => {
                         let paths = files.iter().flat_map(FileDiff::paths);

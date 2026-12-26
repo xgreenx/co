@@ -38,6 +38,9 @@ pub trait TellsCompares: Debug + Send + Sync {
     /// The compare of the base and the head of `pair` in `repo`.
     fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
 
+    /// The same without the lines of any file.
+    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare>;
+
     /// Whether the history of `newer` holds `older`.
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool>;
 
@@ -141,6 +144,10 @@ impl Copies {
 impl TellsCompares for Copies {
     fn compare(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare> {
         self.compared(repo, pair)
+    }
+
+    fn listed(&self, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compare> {
+        self.told(repo, &[base, head], |copy| copy.listed(base, head))
     }
 
     fn holds(&self, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {

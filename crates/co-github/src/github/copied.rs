@@ -58,7 +58,7 @@ impl Compare {
             while let Some(entry) = fields.next() {
                 let mut next = || match patched {
                     true => patches.next(),
-                    false => Some(Patch(Vec::new())),
+                    false => Some(Patch(&[])),
                 };
                 files.push(FileDiff::printed(entry, &mut fields, &mut next)?);
             }
@@ -73,28 +73,40 @@ impl Compare {
     }
 }
 
-/// The lines of one file's patch.
-struct Patch<'p>(Vec<&'p [u8]>);
+/// One file's patch, a part of what git printed: many short lines take no more room than their bytes.
+struct Patch<'p>(&'p [u8]);
 
 impl<'p> Patch<'p> {
+    /// How each begins.
+    const HEAD: &'static [u8] = b"diff --git ";
+
     /// Each patch of `printed`. A line of a file has a sign before it, so none starts as a patch does.
     fn each(printed: &'p [u8]) -> Vec<Patch<'p>> {
-        let mut patches: Vec<Patch<'p>> = Vec::new();
-        let printed = printed.strip_suffix(b"\n").unwrap_or(printed);
-        for line in printed.split(|byte| *byte == b'\n') {
-            match patches.last_mut() {
-                _ if line.starts_with(b"diff --git ") => patches.push(Patch(Vec::new())),
-                Some(patch) => patch.0.push(line),
-                None => {}
+        let mut patches = Vec::new();
+        let mut from = None;
+        let mut at = 0;
+        for line in printed.split_inclusive(|byte| *byte == b'\n') {
+            if line.starts_with(Patch::HEAD) {
+                patches.extend(from.replace(at).map(|from| Patch(&printed[from..at])));
             }
+            at += line.len();
         }
+        patches.extend(from.map(|from| Patch(&printed[from..])));
         patches
     }
 
     /// Its hunks; none where it has none, and where they are no text: two files that differ would read alike.
     fn text(&self) -> Option<String> {
-        let start = self.0.iter().position(|line| line.starts_with(b"@@ "))?;
-        String::from_utf8(self.0[start..].join(&b'\n')).ok()
+        let mut at = 0;
+        let mut lines = self.0.split_inclusive(|byte| *byte == b'\n');
+        lines.find(|line| {
+            let hunk = line.starts_with(b"@@ ");
+            at += if hunk { 0 } else { line.len() };
+            hunk
+        })?;
+        let hunks = &self.0[at..];
+        let hunks = hunks.strip_suffix(b"\n").unwrap_or(hunks);
+        str::from_utf8(hunks).ok().map(str::to_owned)
     }
 }
 

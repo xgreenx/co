@@ -88,6 +88,10 @@ impl TellsCompares for Alike {
         })
     }
 
+    fn listed(&self, repo: &Repo, pair: (&Sha, &Sha)) -> Result<Compare, GitHubError> {
+        self.compare(repo, pair)
+    }
+
     fn holds(&self, _: &Repo, _: &Sha, _: &Sha) -> Result<bool, GitHubError> {
         Ok(true)
     }

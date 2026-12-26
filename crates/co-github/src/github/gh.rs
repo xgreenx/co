@@ -594,8 +594,8 @@ impl GitHub for Gh {
                     head: pr.head_sha.clone(),
                     files: pr.changed_count,
                 }
-                .files(copy, &pr.reference),
-                None => self.ends(&pr.reference)?.files(copy, &pr.reference),
+                .listed(copy, &pr.reference),
+                None => self.ends(&pr.reference)?.listed(copy, &pr.reference),
             },
             |github| match open {
                 true => self.open_files(github, pr),

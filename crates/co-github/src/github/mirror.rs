@@ -8,6 +8,7 @@ use std::{
         HashMap,
         HashSet,
     },
+    ffi::OsStr,
     fs,
     io,
     iter,
@@ -63,6 +64,9 @@ use crate::{
 
 /// Where git looks for grafts: no file can stand there. Of one that opens, an empty one too, git prints a hint each time.
 const NO_GRAFTS: &str = "/dev/null/grafts";
+/// The variable that names git's list of commits whose parents a copy lacks, and a path where no file can stand.
+const SHALLOW: &str = "GIT_SHALLOW_FILE";
+const NOT_SHALLOW: &str = "/dev/null/shallow";
 /// How long one fetch may take, the first of a repository included.
 const DEADLINE: Duration = Duration::from_secs(300);
 /// How many bytes of files one read of a copy gives at most: whoever writes a change says how large they are.
@@ -129,6 +133,7 @@ impl Source {
         let alone = [
             ("GIT_GRAFT_FILE", NO_GRAFTS),
             ("GIT_NO_REPLACE_OBJECTS", "1"),
+            (SHALLOW, NOT_SHALLOW),
         ];
         let alone = alone.map(|(name, value)| (name.into(), value.into()));
         git.env.0.extend(alone);
@@ -393,7 +398,9 @@ impl Mirror<'_> {
 
     /// Fetches the newest commit of the repository's main branch alone, without what it stands on, as
     /// [`Mirror::NEWEST`].
-    pub fn fetch_newest(&self) -> Result<()> {
+    pub fn fetch_newest(mut self) -> Result<()> {
+        // git notes there that this commit's parents are left out.
+        self.git.env.0.remove(OsStr::new(SHALLOW));
         self.open()?;
         let call = [&FETCH[..], &["--depth", "1"]].concat();
         self.asks(&call, &[format!("+HEAD:{}", Mirror::NEWEST)])?;
@@ -655,6 +662,15 @@ impl Mirror<'_> {
 
     /// What `head` changes since it left `base`; none where it lacks one of them.
     pub fn compare(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        self.differ(base, head, true)
+    }
+
+    /// The same without the lines of any file: naming the files alone reads none of them.
+    pub fn listed(&self, base: &Sha, head: &Sha) -> Result<Option<Compare>> {
+        self.differ(base, head, false)
+    }
+
+    fn differ(&self, base: &Sha, head: &Sha, lines: bool) -> Result<Option<Compare>> {
         if !self.whole()? {
             return Ok(None);
         }
@@ -663,7 +679,7 @@ impl Mirror<'_> {
         };
         let failed = |command: String| move |source| GitHubError::Run { command, source };
         let odd = |answer: &str| self.odd(base, head, answer);
-        let patched = self.weight(&start, head)? <= COMPARED;
+        let patched = lines && self.weight(&start, head)? <= COMPARED;
         let patches: &[&str] = if patched { &PATCHES } else { &[] };
         let done =
             self.ran(&[&DIFF[..], patches, &[start.as_str(), head.as_str()]].concat());
