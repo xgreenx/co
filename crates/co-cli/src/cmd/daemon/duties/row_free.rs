@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
 use co_core::{Refusal, System, SystemClock};
-use co_run::Runs as Queue;
 use co_watch::rowfree::Rowfree;
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::present::{AtLimits, Present};
+use crate::cmd::daemon::present::AtLimits;
 use crate::cmd::msg::ring::Machine;
 
 impl Starting<'_> {
@@ -19,11 +18,11 @@ impl Starting<'_> {
             store: Arc::clone(daemon.store.reading()),
             sends: self.duties.sends.clone(),
             attendance: AtLimits {
-                present: Present(daemon.standings(room, daemon.limits()?)),
+                present: self.present()?,
                 machine: Machine::of(daemon.home.clone(), Arc::clone(staff), Arc::new(SystemClock)),
             },
             gives: daemon.looks(room, &daemon.github()),
-            runs: Queue::home(&daemon.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            runs: self.queue()?,
             work: daemon.home.work(),
             runner: Arc::new(System::default()),
             co: daemon.home.co(),

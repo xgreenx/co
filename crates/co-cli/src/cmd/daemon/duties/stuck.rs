@@ -5,7 +5,6 @@ use co_watch::stuck::Stuck;
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::present::Present;
 use crate::cmd::daemon::staffed::StoreStaffed;
 
 impl Starting<'_> {
@@ -15,7 +14,7 @@ impl Starting<'_> {
             daemon, room, staff, ..
         } = self.common;
         let stuck = Stuck {
-            attendance: Present(daemon.standings(room, daemon.limits()?)),
+            attendance: self.present()?,
             staff: StoreStaffed::of(&daemon.home, Arc::clone(staff), Arc::clone(daemon.store.reading())),
             room: Arc::clone(room),
             due: None,

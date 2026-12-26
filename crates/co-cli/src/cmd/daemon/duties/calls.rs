@@ -7,14 +7,12 @@ use co_watch::recalls::Pushes;
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::present::Present;
 
 impl Starting<'_> {
     /// Starts [`Calls`], where the settings have reviewers called.
     pub fn calls(&mut self) -> Result<(), Refusal> {
         let Common {
             daemon,
-            room,
             staff,
             calls,
             board,
@@ -28,7 +26,7 @@ impl Starting<'_> {
                 github: daemon.github(),
                 carry: Arc::clone(&daemon.carry),
                 config: daemon.config.clone(),
-                attendance: Present(daemon.standings(room, daemon.limits()?)),
+                attendance: self.present()?,
                 news: calls.clone(),
                 board: board.clone(),
                 pushes: Pushes(Records::of(&daemon.home, &daemon.id).folder.join(Pushes::FILE)),

@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use co_core::{Build, Refusal};
-use co_run::Runs as Queue;
 use co_watch::overtime::Overtime;
 
 use super::Starting;
@@ -16,7 +15,7 @@ impl Starting<'_> {
         let overtime = Overtime {
             store: Arc::clone(daemon.store.reading()),
             room: Arc::clone(room),
-            runs: Queue::home(&daemon.home).map_err(|error| Refusal::new(format!("co daemon: {error}")))?,
+            runs: self.queue()?,
             build,
         };
         self.start(overtime)

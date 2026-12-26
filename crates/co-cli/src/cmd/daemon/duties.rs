@@ -47,10 +47,12 @@ mod weekly;
 use std::sync::Arc;
 
 use co_core::{Refusal, SystemClock};
+use co_run::Runs;
 use co_watch::duty::{Duties, Duty, Records, Running};
 use co_watch::tried::Starts;
 
 use super::common::Common;
+use super::present::Present;
 
 /// The duties as they start.
 pub struct Starting<'c> {
@@ -133,6 +135,18 @@ impl<'c> Starting<'c> {
         let starts = starting.starts.clone();
         starting.start(starts)?;
         Ok(Some(starting.running))
+    }
+
+    /// Who of the standing members is present.
+    fn present(&self) -> Result<Present, Refusal> {
+        let Common { daemon, room, .. } = self.common;
+        Ok(Present(daemon.standings(room, daemon.limits()?)))
+    }
+
+    /// This machine's queue of builds and tests.
+    fn queue(&self) -> Result<Runs, Refusal> {
+        let queue = Runs::home(&self.common.daemon.home);
+        queue.map_err(|error| Refusal::new(format!("co daemon: {error}")))
     }
 
     /// Starts `duty` on its thread.

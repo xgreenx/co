@@ -5,23 +5,16 @@ use co_watch::unbegun::{Clocks, Unbegun};
 
 use super::Starting;
 use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::present::Present;
 
 impl Starting<'_> {
     /// Starts [`Unbegun`].
     pub fn unbegun(&mut self) -> Result<(), Refusal> {
-        let Common {
-            daemon,
-            room,
-            staff,
-            begun,
-            ..
-        } = self.common;
+        let Common { staff, begun, .. } = self.common;
         let unbegun = Unbegun {
             sends: self.duties.sends.clone(),
             begun: begun.clone(),
             staff: Arc::clone(staff),
-            attendance: Present(daemon.standings(room, daemon.limits()?)),
+            attendance: self.present()?,
             clocks: Clocks::default(),
         };
         self.start(unbegun)
