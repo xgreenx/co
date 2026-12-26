@@ -130,7 +130,9 @@ fn an_answer_at_a_row_is_read_there_or_in_the_whole_talk() {
     assert_eq!(desk.mail(), unread(2), "those of the other row and of none stay unread");
     desk.again();
     assert_eq!(desk.mail(), unread(2));
-    desk.reads(&last);
+    desk.answered_at(Some("Oven"), 4, "Still.");
+    assert_eq!(desk.mail(), unread(3));
+    desk.reads(&desk.newest());
     assert_eq!(desk.mail(), []);
 }
 
