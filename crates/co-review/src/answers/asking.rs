@@ -459,7 +459,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// Whether nobody of the staff wrote the pull request at `at`: its author reads no question of `co`, so none is put.
-    fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
+    pub(super) fn by_outsider(&self, at: AskedAt<'_>) -> Result<bool, CompanyError> {
         Ok(self
             .store
             .as_ref()
