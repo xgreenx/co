@@ -311,7 +311,8 @@ impl Shelf {
 }
 
 /// A change of a file's kind calls its reviewers again. Break: name each change of kind alike, and the file that was approved
-/// as one kind and stands as another is in no step.
+/// as one kind and stands as another is in no step; or count one whose kind first changes later as new, and the paths that
+/// call a reviewer back for what it read miss it.
 #[test]
 fn a_file_approved_as_one_kind_is_read_again_as_another() {
     use Stands::{Link, Plain, Program};
@@ -322,11 +323,13 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
         [Program, Link, Plain],
     ] {
         let shelf = Shelf::open();
+        shelf.stands("later", Plain);
         let tip = shelf.stands("run", start);
         shelf.origin().run(&["checkout", "-q", "-b", "feature"]);
         let read = shelf.stands("run", approved);
         shelf.write("beside.txt", "more\n");
         let kept = shelf.commit("beside it");
+        shelf.stands("later", Program);
         let head = shelf.stands("run", now);
         let approve = Verdict {
             sha: Some(read),
@@ -334,7 +337,7 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
             ..verdict_of("reviewer", Decision::Approve)
         };
         let brought = |sha: &Sha| {
-            let mut github = FakeGitHub::cloned(&shelf.origin());
+            let mut github = FakeGitHub::cloned(shelf.origin());
             github.add(URL, sha.as_str(), &["run"]);
             github.prs.get_mut(URL).expect("the request").base_sha = Some(tip.clone());
             let cache = TempDir::new().expect("a folder");
@@ -354,7 +357,7 @@ fn a_file_approved_as_one_kind_is_read_again_as_another() {
         );
         assert_eq!(
             brought(&head),
-            (names(&["run"]), names(&["beside.txt"])),
+            (names(&["later", "run"]), names(&["beside.txt"])),
             "{approved:?}, then {now:?}"
         );
     }
