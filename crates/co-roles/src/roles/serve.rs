@@ -274,7 +274,8 @@ impl Roles<'_> {
 
     /// SessionStart in the checkout at `root`: serves what is new, then checks the agent files. It never fails the
     /// session: its output reaches the model, so every problem is one line there. `url` is where the personality is
-    /// fetched from, GitHub when none. With nothing new it starts no git.
+    /// fetched from, GitHub when none. With a pin and nothing new it starts no git; texts without a pin are read from the
+    /// checkout's own commit, by one `git rev-parse` and one `git ls-tree` at each start.
     pub fn hook(root: &Path, pin_state: PinStates<'_>, url: Option<String>) -> String {
         let loaded = Catalog::load(&Build::at(root.join("build")))
             .map_err(|e| line(&e))
