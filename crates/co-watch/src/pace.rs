@@ -287,13 +287,10 @@ impl<S: Spending> Pace<S> {
 impl<S: Spending> Duty for Pace<S> {
     const REST: Duration = STORE_REST;
     const NAME: &'static str = "weekly-pace";
+    const EVERY: Duration = AGAIN;
 
     type Told = PaceTold;
     type Error = PaceError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        AGAIN
-    }
 
     fn follows(&self) -> Vec<PathBuf> {
         let files = [Some(&self.file), self.counted.as_ref()];

@@ -15,6 +15,9 @@ use crate::subject::Repo;
 #[serde(deny_unknown_fields)]
 pub(crate) struct SelfMerges {
     repos: Vec<Repo>,
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    #[serde(default)]
+    settings_check: bool,
     /// The importances of routing.toml that a person merges.
     by_hand: Vec<String>,
     /// The paths that a person merges whatever their importance.
@@ -71,22 +74,13 @@ pub enum ByHand {
 impl SelfMerges {
     /// The path rules of its importances, from `routing`. An error for an importance that is not there.
     fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
-        let unknown = self
-            .by_hand
-            .iter()
-            .filter(|name| !routing.importance.contains_key(*name));
-        let unknown: Vec<String> = unknown.cloned().collect();
-        if !unknown.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "[gate.merge.self] by_hand importance",
-                named: unknown,
-                known: routing.importance.keys().cloned().collect(),
-            });
-        }
-        let rules = routing
-            .paths
-            .iter()
-            .filter(|rule| self.by_hand.contains(&rule.importance));
+        ConfigError::unless_known(
+            "[gate.merge.self] by_hand importance",
+            &self.by_hand,
+            routing.importance.keys(),
+        )?;
+        let paths = routing.paths.iter();
+        let rules = paths.filter(|rule| self.by_hand.contains(&rule.importance));
         self.rules = Some(rules.cloned().collect());
         Ok(())
     }
@@ -134,6 +128,11 @@ impl MergeTable {
     /// The repositories whose complete merge lines may merge by themselves.
     pub fn by_itself(&self) -> &[Repo] {
         self.by_itself.as_ref().map_or(&[], |table| &table.repos)
+    }
+
+    /// Whether the settings check of a merge stands for a check on GitHub, where GitHub requires none.
+    pub fn takes_settings_check(&self) -> bool {
+        self.by_itself.as_ref().is_some_and(|table| table.settings_check)
     }
 
     /// How long after its line, and after the last verdict on it, a request merges by itself at the earliest.

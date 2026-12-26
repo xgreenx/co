@@ -15,9 +15,9 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Commit, Compare,
     FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, HeadRecord, Headline, HeldBack, Issue, IssueText,
-    JobAttempt, Landed, LinkState, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note,
-    OpenPull, Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
-    Seen, Settlement, TakenBack, Tips, Touched, WorkflowRun,
+    JobAttempt, Landed, Login, Look, MergeMethod, MergeMethods, MergeState, MergeStatus, Merged, Note, OpenPull,
+    Opened, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Seen,
+    Settlement, TakenBack, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -127,8 +127,6 @@ pub struct FakeGitHub {
     pub reverts: BTreeMap<String, (String, At)>,
     /// Each PR's state by its link.
     pub states: BTreeMap<String, PrState>,
-    /// Each PR's opener and whether it is a bot; a PR not here is the App's.
-    pub openers: BTreeMap<String, (Login, bool)>,
     /// The PRs GitHub marks drafts, by link.
     pub drafts: BTreeSet<String>,
     /// `gh search` results by kind and filter flags joined by a space.
@@ -809,30 +807,6 @@ impl GitHub for FakeGitHub {
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<PrState>> {
         self.by_pr(Batch::PrStates, &self.states, prs)
-    }
-
-    fn links(&self, prs: &[PullRequestRef]) -> Result<ByPr<LinkState>> {
-        let states = self.pr_states(prs)?;
-        let link = |pr: &PullRequestRef, state: PrState| {
-            let names = |url: &String| url.parse().is_ok_and(|named: PullRequestRef| named == *pr);
-            let opener = self
-                .openers
-                .iter()
-                .find(|(url, _)| names(url))
-                .map(|(_, opener)| opener.clone());
-            let (author, bot) = opener.unwrap_or((app(), true));
-            let draft = self.drafts.iter().any(names);
-            LinkState {
-                state,
-                draft,
-                author,
-                bot,
-            }
-        };
-        Ok(states
-            .into_iter()
-            .map(|(pr, state)| (pr.clone(), link(&pr, state)))
-            .collect())
     }
 
     fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {

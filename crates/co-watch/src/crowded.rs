@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{Build, Clock, ConfigError, PullRequestRef, Refusal, Repo, Subject, Whole as _};
+use co_core::{Build, Clock, PullRequestRef, Refusal, Repo, Subject, Whole as _};
 use co_github::crowd::{ALONE, Change, Few};
 use co_github::github::GitHub;
 use co_github::{GitHubError, MainRow, OpenPull};
@@ -20,10 +20,9 @@ use co_store::index::Index;
 use co_store::roster::Roster;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use crate::calls::{CallBoard, Followed};
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, PassError, Tell};
 use crate::event::GitHubEvent;
 use crate::prs::Hears;
 
@@ -234,7 +233,7 @@ impl fmt::Display for Nearest<'_> {
 impl<G: GitHub> Crowd<G> {
     /// Why the change of `ask` gets no pull request of its own now, where as many others as may be are ready or
     /// finished. None for one that says why it stands alone.
-    fn refusal(&self, ask: &CrowdAsk) -> Result<Option<String>, CrowdedError> {
+    fn refusal(&self, ask: &CrowdAsk) -> Result<Option<String>, PassError> {
         let now = self.clock.now();
         let few = Few::of(&MainRow::all(&self.build)?, ask.repo.as_str());
         if ask.own.is_some() {
@@ -290,20 +289,6 @@ pub struct Crowded<G>(pub Arc<Crowd<G>>);
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CrowdedTold(BTreeSet<PullRequestRef>);
 
-/// Why the open requests were not judged.
-#[derive(Debug, Error)]
-pub enum CrowdedError {
-    /// The rows did not read.
-    #[error(transparent)]
-    Rows(#[from] ConfigError),
-    /// The tasks did not read.
-    #[error(transparent)]
-    Staff(#[from] Refusal),
-    /// GitHub did not tell the requests.
-    #[error(transparent)]
-    GitHub(#[from] GitHubError),
-}
-
 impl Look<'_> {
     /// What the authors of all but the oldest `most` hear, each beside its request, of those `told` does not hold: which
     /// older one theirs goes into. Nothing while none takes another in.
@@ -333,14 +318,11 @@ impl Look<'_> {
 
 impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     const NAME: &'static str = "crowded";
+    const EVERY: Duration = PACE;
     type Told = CrowdedTold;
-    type Error = CrowdedError;
+    type Error = PassError;
 
-    fn every(&self, _: Timestamp) -> Duration {
-        PACE
-    }
-
-    fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, CrowdedError> {
+    fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
         let Crowded(crowd) = self;
         let mut tells = Vec::new();
         let mut unread = None;

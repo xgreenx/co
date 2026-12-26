@@ -82,12 +82,9 @@ pub struct LeftApprovalsDuty<A> {
 
 impl<A: Acting + Send + 'static> Duty for LeftApprovalsDuty<A> {
     const NAME: &'static str = "left-approvals";
+    const EVERY: Duration = EVERY;
     type Told = ();
     type Error = StoreError;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        EVERY
-    }
 
     fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, StoreError> {
         let tasks = self.store.tasks()?.tasks;

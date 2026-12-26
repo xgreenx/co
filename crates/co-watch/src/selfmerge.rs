@@ -315,12 +315,9 @@ pub struct Unmerged {
 
 impl Duty for Unmerged {
     const NAME: &'static str = "unmerged";
+    const EVERY: Duration = IDLE;
     type Told = ();
     type Error = Refusal;
-
-    fn every(&self, _: Timestamp) -> Duration {
-        IDLE
-    }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
         Ok(Some(Box::new(Moved::of(self.news.clone()))))
@@ -351,21 +348,18 @@ where
     A: Acting + Send + 'static,
 {
     const NAME: &'static str = "selfmerge";
+    const EVERY: Duration = IDLE;
+    const PAUSE: Duration = PAUSE;
     type Told = BTreeMap<PullRequestRef, Told>;
     type Error = Refusal;
 
-    fn every(&self, now: Timestamp) -> Duration {
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
         let open = self
             .sending
             .room
             .read(|mailroom| mailroom.open_self_merges().next().is_some());
-        if open {
-            return PAUSE;
-        }
-        let next = self.judged.reads.values().map(|read| read.again).min();
-        next.map_or(IDLE, |next| {
-            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.max(PAUSE))
-        })
+        let again = self.judged.reads.values().map(|read| read.again).min();
+        open.then_some(now).or(again)
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {

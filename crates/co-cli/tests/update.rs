@@ -850,6 +850,27 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
     assert_eq!(checkout.builds(), 2);
 }
 
+/// The build of an update starts the real cargo, past the stand-in that sends a member's cargo to the queue. Break: build
+/// with the caller's PATH as it is.
+#[test]
+fn an_update_builds_past_the_stand_in_of_cargo() {
+    let checkout = Checkout::open();
+    checkout.depend(r#"{ path = "../rust/crates/co-cli" }"#);
+    let stand_ins = checkout._folder.path().join("stand-ins");
+    fs::create_dir(&stand_ins).expect("a folder");
+    stand_ins
+        .join("cargo")
+        .script("#!/bin/sh\n# co shim\nexit 2\n")
+        .expect("a stand-in");
+    let path = checkout.env.0.get(&OsString::from("PATH")).cloned().unwrap_or_default();
+    let path = format!("{}:{}", stand_ins.display(), path.to_string_lossy());
+
+    let ran = checkout.update(&[("PATH", &path)]);
+
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(checkout.builds(), 1);
+}
+
 /// The program that serves lays git's hooks at each update, one that builds nothing too, so a hook that went missing
 /// comes back. Break: lay them only where the link turns, or with the program that ran the update.
 #[test]
@@ -1702,36 +1723,6 @@ fn only(checkout: &Checkout, env: &Env, only: Only) -> Result<String, Refusal> {
     Ok(String::from_utf8(out).expect("text"))
 }
 
-/// Break: name it by the pinned commit alone, by the settings of the last commit, or ask git for a path that is relative
-/// to another folder.
-#[test]
-fn a_checkout_s_program_is_named_as_an_update_names_it() {
-    let checkout = Checkout::open();
-    let name = || {
-        let checkout_of = checkout.root.clone();
-        only(&checkout, &checkout.env, Only::Name { checkout: checkout_of })
-    };
-    assert!(name().is_err(), "a checkout that pins no commit");
-    let rev = checkout.release(&release_of(RELEASED));
-    let server = Releases::open(vec![Releases::holds(RELEASED)]);
-    assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
-    let named = name().expect("a name");
-    assert_eq!(named, format!("{}\n", checkout.current()));
-
-    let done = Command::new(env!("CARGO_BIN_EXE_co"))
-        .args(["update", "name", "main"])
-        .current_dir(checkout.root.parent().expect("its folder"))
-        .env_clear()
-        .envs(&checkout.env.0)
-        .output()
-        .expect("co");
-    let said = String::from_utf8_lossy(&done.stderr);
-    assert_eq!(String::from_utf8_lossy(&done.stdout), named, "{said}");
-
-    fs::write(checkout.root.join("build").join("company.toml"), "two").expect("the settings");
-    assert_ne!(name().expect("a name"), named);
-}
-
 /// Breaks: print the lines, or leave the file, without the record; print a checksum that is not the file's, or a line
 /// that a pin does not read; or write over a file that stands there.
 #[test]
@@ -1761,11 +1752,6 @@ fn a_version_no_pin_names_is_fetched_with_its_record_and_its_lines() {
     let server = Releases::open(vec![Releases::holds(RELEASED)]);
     assert_eq!(checkout.fetch(&rev, &server, 0).result, Ok(()));
     assert_eq!(checkout.current(), format!("co-{}", checkout.fetched(&rev, RELEASED)));
-    let named = Only::Name {
-        checkout: checkout.root.clone(),
-    };
-    let named = only(&checkout, &checkout.env, named).expect("a name");
-    assert_eq!(named, format!("{}\n", checkout.current()));
 
     fs::write(&file, "mine").expect("a file");
     for proven in [true, false] {
