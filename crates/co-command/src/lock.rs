@@ -313,7 +313,7 @@ pub enum Remark {
     },
 }
 
-/// A path of the table that stood when the lock was laid and is gone, so what moved from there is open.
+/// A path of the table that stood when the lock was laid and is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[error("{0} stood there and is gone: write its new place into the table, or take its line out")]
 pub struct Gone(pub LockedPath);

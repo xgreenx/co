@@ -587,20 +587,20 @@ fn a_place_whose_link_leads_out_of_the_home_keeps_the_folders_above_it() -> Outc
 }
 
 /// Breaks, each in turn: ask no rule for `places` or for `kept`; take a rule for a folder's contents as one for a file; take a
-/// `Write` rule as one that closes; or leave out a wider rule.
+/// `Write` rule for an `Edit` rule; or leave out a wider rule.
 #[test]
-fn each_path_of_the_table_has_its_rule_for_the_tools_of_claude_code() -> Outcome {
+fn each_path_of_the_table_has_its_rule() -> Outcome {
     let home = Home::open()?;
     let lock: Lock = toml::from_str(TABLE)?;
     let open = |rules: &[&str]| -> Result<Vec<String>, Box<dyn Error>> {
         let rules: ToolRules = toml::from_str(&format!("[permissions]\ndeny = {rules:?}"))?;
-        let open = rules.leave_open(&lock, &HomeFolder::at(&home.folder));
+        let open = rules.unruled(&lock, &HomeFolder::at(&home.folder));
         Ok(open.iter().map(ToString::to_string).collect())
     };
-    let shut = "~/keys/shut is in `places` of the lock and open to Claude Code's own tools: add `\"Read(~/keys/shut/**)\"` to `permissions.deny`";
-    let tools = "~/tool* is in `places` of the lock and open to Claude Code's own tools: add `\"Read(~/tool*)\"` for a file or `\"Read(~/tool*/**)\"` for a folder to `permissions.deny`";
-    let kept = "~/settings.json is in `kept` of the lock and open to Claude Code's own tools: add `\"Edit(~/settings.json)\"` to `permissions.deny`";
-    let idle = "a `Write` rule for ~/settings.json closes nothing: Claude Code goes by `Edit` for each tool that writes a file";
+    let shut = "~/keys/shut is in `places` of the lock and has no rule of Claude Code's: add `\"Read(~/keys/shut/**)\"` to `permissions.deny`";
+    let tools = "~/tool* is in `places` of the lock and has no rule of Claude Code's: add `\"Read(~/tool*)\"` for a file or `\"Read(~/tool*/**)\"` for a folder to `permissions.deny`";
+    let kept = "~/settings.json is in `kept` of the lock and has no rule of Claude Code's: add `\"Edit(~/settings.json)\"` to `permissions.deny`";
+    let idle = "~/settings.json has a `Write` rule and no `Edit` rule: Claude Code goes by `Edit` for each tool that writes a file";
     assert_eq!(open(&[])?, [shut, tools, kept]);
     assert_eq!(
         open(&["Bash(ls ~/keys/shut)", "Read(/keys/shut/**)", "Read(~/**/shut)"])?,

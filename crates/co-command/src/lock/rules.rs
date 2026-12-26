@@ -1,5 +1,4 @@
-//! What Claude Code's own rules say of the lock's paths: its tools that read and write files start no command, so the lock
-//! does not hold them.
+//! What Claude Code's own rules say of the lock's paths.
 
 use std::fmt;
 use std::fs::FileType;
@@ -37,7 +36,7 @@ pub enum Tool {
     Read,
     /// It closes the path to each tool that writes a file.
     Edit,
-    /// Claude Code takes such a rule and holds no path by it.
+    /// Claude Code goes by `Edit` for such a path.
     Write,
 }
 
@@ -94,7 +93,7 @@ impl Denied {
     }
 }
 
-/// A path of the lock's table that no rule of Claude Code's closes to its own tools, or a rule that closes nothing.
+/// A path of the lock's table without a rule of Claude Code's, or a `Write` rule without its `Edit`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unruled {
     /// A path without its rule.
@@ -126,20 +125,20 @@ impl fmt::Display for Unruled {
                 };
                 write!(
                     f,
-                    "{place} is in `{list}` of the lock and open to Claude Code's own tools: add {lines} to `permissions.deny`"
+                    "{place} is in `{list}` of the lock and has no rule of Claude Code's: add {lines} to `permissions.deny`"
                 )
             }
             Unruled::Idle(path) => write!(
                 f,
-                "a `Write` rule for {path} closes nothing: Claude Code goes by `Edit` for each tool that writes a file"
+                "{path} has a `Write` rule and no `Edit` rule: Claude Code goes by `Edit` for each tool that writes a file"
             ),
         }
     }
 }
 
 impl ToolRules {
-    /// What of `lock` they leave open in `home`: a closed path needs a rule for `Read`, a kept one for `Edit` or `Read`.
-    pub fn leave_open(&self, lock: &Lock, home: &Home) -> Vec<Unruled> {
+    /// The paths of `lock` in `home` that have no rule here: a closed path needs a rule for `Read`, a kept one for `Edit` or `Read`.
+    pub fn unruled(&self, lock: &Lock, home: &Home) -> Vec<Unruled> {
         let home = home.path();
         let denied: Vec<Denied> = self
             .permissions
@@ -150,7 +149,7 @@ impl ToolRules {
         let stands = |place: &LockedPath| {
             let found = match place.0.contains('*') {
                 true => None,
-                // Under the lock a closed place tells nothing of itself.
+                // This process may not look into each place.
                 false => place.spelled(home).metadata().if_there().ok().flatten(),
             };
             found.map(|found| found.file_type())
