@@ -54,7 +54,7 @@ impl Case {
                 harness: "claude".to_owned(),
             });
         }
-        for folder in ["bin", "clone"] {
+        for folder in ["bin", "builds", "clone"] {
             fs::create_dir(case.path(folder)).expect("a folder");
         }
         case.path("clone").init("main");
@@ -181,14 +181,27 @@ impl Case {
     }
 
     fn command(&self, folder: &Path, name: &str, args: &[&str]) -> Command {
+        let mut command = self.co(folder, name);
+        command.arg("run").args(args);
+        command
+    }
+
+    /// `co` as the member `name` starts it in `folder`, with the stand-ins of `builds` and then the programs of `bin`
+    /// before the machine's PATH.
+    fn co(&self, folder: &Path, name: &str) -> Command {
         let path = std::env::var("PATH").expect("a PATH");
         let mut command = Command::new(&self.program);
         command
-            .arg("run")
-            .args(args)
             .current_dir(folder)
             .env_clear()
-            .env("PATH", format!("{}:{path}", self.path("bin").display()))
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}:{path}",
+                    self.path("builds").display(),
+                    self.path("bin").display()
+                ),
+            )
             .env("HOME", self.home.path())
             .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"));
@@ -1064,4 +1077,74 @@ fn a_public_clone_that_names_the_company_is_refused_before_it_waits() {
     for id in 1..=3 {
         case.ended(id);
     }
+}
+
+/// `co cargo` puts what the queue starts into it, its command read behind options and by its short name, and the run
+/// finds the real cargo behind its stand-in; a light command starts at once, past the stand-in too; what acts in the
+/// owner's name, and all else, is refused. Breaks: leave the stand-ins' folder on the PATH of a run, or of what starts at
+/// once; read the command as the second word; start at once what is not light; or let a publish through.
+#[test]
+fn co_cargo_queues_what_the_queue_starts_runs_light_commands_and_refuses_the_rest() {
+    let case = Case::new();
+    let stand_in = format!(
+        "#!/bin/sh\n# co shim\necho \"stand-in $*\" >> '{}'\nexit 2\n",
+        case.path("journal").display()
+    );
+    case.path("builds/cargo").script(&stand_in).expect("a stand-in");
+    let forge = format!("#!/bin/sh\necho \"forge $*\" >> '{}'\n", case.path("journal").display());
+    case.path("bin/forge").script(&forge).expect("a program");
+    let start = |program: &str, args: &[&str]| {
+        let mut command = case.co(&case.path("clone"), "ada");
+        command.arg(program).args(args).output().expect("co runs")
+    };
+    let cargo = |args: &[&str]| start("cargo", args);
+    let queued = cargo(&["-q", "t", "-p", "engine", "a_name"]);
+    assert!(queued.status.success(), "{}", String::from_utf8_lossy(&queued.stderr));
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test -q -p engine a_name\n");
+    let now = cargo(&["metadata", "--no-deps"]);
+    assert!(now.status.success(), "{}", String::from_utf8_lossy(&now.stderr));
+    let configured = start("forge", &["--root", "x", "config"]);
+    assert!(
+        configured.status.success(),
+        "{}",
+        String::from_utf8_lossy(&configured.stderr)
+    );
+    let ran = "cargo test -q -p engine a_name\ncargo metadata --no-deps\nforge --root x config\n";
+    assert_eq!(case.journal(), ran);
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert_eq!(
+        listed.lines().filter(|line| line.contains("cargo metadata")).count(),
+        0,
+        "{listed}"
+    );
+    let heavy: [(&str, &[&str]); 4] = [
+        ("cargo", &["install", "x"]),
+        ("cargo", &["--locked", "rustc"]),
+        ("cargo", &["fix"]),
+        ("forge", &["t"]),
+    ];
+    for (program, words) in heavy {
+        let refused = start(program, words);
+        assert!(!refused.status.success(), "{program} {words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(
+            said.contains("is neither started by the queue nor light"),
+            "{words:?}: {said}"
+        );
+    }
+    let owners: [&[&str]; 5] = [
+        &["publish"],
+        &["-q", "publish"],
+        &["--locked", "publish"],
+        &["--config", "x=1", "publish"],
+        &["--color", "never", "yank", "a"],
+    ];
+    for words in owners {
+        let refused = cargo(words);
+        assert!(!refused.status.success(), "{words:?}");
+        let said = String::from_utf8_lossy(&refused.stderr);
+        assert!(said.contains("acts in the owner's name"), "{words:?}: {said}");
+    }
+    assert_eq!(case.journal(), ran);
 }

@@ -3,6 +3,7 @@
 //! so, so no test waits for a time.
 
 mod away;
+mod builds;
 mod door;
 mod lanes;
 mod machine;

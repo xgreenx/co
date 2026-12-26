@@ -11,6 +11,7 @@
 )]
 
 mod away;
+mod builds;
 mod copies;
 mod entry;
 mod lanes;
@@ -25,9 +26,10 @@ mod tree;
 mod turn;
 
 pub use away::{Away, GITHUB, Goes, JOB, Job, Leaves, Machine, Parcel, Reach, Search, Sends, Stays};
+pub use builds::PastBuilds;
 pub use copies::{Copies, CopyError};
 pub use entry::{End, Entry, Out, Shut, State, What};
-pub use lanes::{Ci, Front, Lane, Lanes, NamedTests, Places, ProgramRun};
+pub use lanes::{Ci, CommandLine, Front, Lane, Lanes, NamedTests, Places, ProgramRun};
 pub use parts::Parts;
 pub use quiet::Quiet;
 pub use room::RoomError;

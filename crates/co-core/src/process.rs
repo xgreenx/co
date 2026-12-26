@@ -421,7 +421,7 @@ impl Env {
 }
 
 /// A program's file.
-trait Program {
+pub trait Program {
     /// Its first bytes, 256 at most.
     fn head(&self) -> io::Result<Vec<u8>>;
 

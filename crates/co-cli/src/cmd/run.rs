@@ -32,6 +32,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
+pub mod start;
 pub(crate) mod stopped;
 
 use stopped::Stopped;
