@@ -189,6 +189,10 @@ fn the_owner_of_a_row_asks_once_at_each_moment() -> Outcome {
         desk.posed("dev-9", "Oven", words)?.is_ok(),
         "no answer came"
     );
+    assert!(
+        desk.posed("arch-5", "Oven", words)?.is_ok(),
+        "an architect reviews it"
+    );
     desk.answered(None, Some(ANOTHER))?;
     assert!(refused("dev-9", "Oven", words)?.contains("it is asked once"));
     let pr = pull(ONE);
