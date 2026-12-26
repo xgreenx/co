@@ -1,6 +1,9 @@
 //! The members' writes of the store, which the daemon applies.
 
-use std::sync::Arc;
+use std::{
+    convert::Infallible,
+    sync::Arc,
+};
 
 use co_core::{
     Refusal,
@@ -91,6 +94,8 @@ impl Handler for Writes {
     }
 
     fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        WriteRoute::reply(ask, |handed| Ok(self.apply(caller, &handed)))
+        WriteRoute::reply(ask, |handed| {
+            Ok::<_, Infallible>(self.apply(caller, &handed))
+        })
     }
 }

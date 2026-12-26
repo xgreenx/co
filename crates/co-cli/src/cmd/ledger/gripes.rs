@@ -112,8 +112,8 @@ impl GripeArgs {
             let naming = Naming {
                 at: office.now,
                 by: office.caller()?,
-                row: self.row,
-                text: self.text,
+                row: self.row.clone(),
+                text: self.text.clone(),
                 minutes: self.lost,
             };
             let gripes = Gripes::of(write)?;

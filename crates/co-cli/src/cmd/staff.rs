@@ -379,8 +379,9 @@ impl CliCommand for StaffArgs {
                     }
                 };
                 let except = words.excepted("--except ", &hold.except)?;
-                let held = words
-                    .change(HOLD, |roster, proof, now| roster.hold(proof, except, now));
+                let held = words.change(HOLD, |roster, proof, now| {
+                    roster.hold(proof, except.clone(), now)
+                });
                 let held = held.map(|hold| hold.to_string());
                 let told = words.tell(ctx);
                 Words::print(ctx, held, told)
@@ -389,8 +390,9 @@ impl CliCommand for StaffArgs {
                 let words =
                     Words::of(ctx, &checked, letting.given()?, LETTING, Said::lifts)?;
                 let rows = words.excepted("", letting.rows()?)?;
-                let let_go = words
-                    .change(LET, |roster, proof, now| roster.let_go(proof, rows, now));
+                let let_go = words.change(LET, |roster, proof, now| {
+                    roster.let_go(proof, rows.clone(), now)
+                });
                 let told = words.tell(ctx);
                 let named = letting.rows.join(", ");
                 Words::print(ctx, let_go.map(|_| format!("{named} goes on")), told)

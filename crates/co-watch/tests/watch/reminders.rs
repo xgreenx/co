@@ -150,7 +150,7 @@ fn a_later_look_asks_its_member_each_day_from_its_day_on() {
     };
     let due = "2026-12-23".parse().unwrap();
     desk.remind(|open, now| {
-        open.add_look(due, "loaves a day, 40 before", look, now.into())
+        open.add_look(due, "loaves a day, 40 before", look.clone(), now.into())
             .unwrap()
             .1
     });

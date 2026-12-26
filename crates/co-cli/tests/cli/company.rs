@@ -635,7 +635,7 @@ impl Case {
         let line = change.line().expect("a roster line");
         self.folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("the staff's log");
     }
 
@@ -1251,7 +1251,7 @@ impl Desk {
         self.case
             .folder
             .store()
-            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line.clone()]))
             .expect("fired");
     }
 

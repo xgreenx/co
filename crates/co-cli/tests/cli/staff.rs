@@ -296,7 +296,7 @@ impl Hall {
         let line = change.line()?;
         self.folder
             .store()
-            .write(|write| write.add_lines(FOLDER, &[line], kind))?;
+            .write(|write| write.add_lines(FOLDER, &[line.clone()], kind))?;
         Ok(())
     }
 }

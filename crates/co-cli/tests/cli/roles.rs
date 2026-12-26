@@ -247,7 +247,7 @@ impl World {
         let line = hired.line()?;
         self.tasks
             .store()
-            .write(|write| write.add_lines(FOLDER, &[line], "staff hire"))?;
+            .write(|write| write.add_lines(FOLDER, &[line.clone()], "staff hire"))?;
         Ok(())
     }
 
