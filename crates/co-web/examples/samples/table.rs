@@ -1,0 +1,127 @@
+//! `page.table`: two tasks, one row at each of several stages.
+
+use std::fs;
+use std::sync::Arc;
+
+use co_core::daemon::Serves as _;
+use co_ledger::stages::{Stages, StagesRoute, Standing, StepsDone};
+use co_page::table::{Table, WorkTable};
+use co_store::Stage;
+
+use crate::{Company, MEMBERS, Outcome, TASKS, Told};
+
+const HEAD: &str =
+    "| task | owner | after | points | what | why | gives | state |\n|---|---|---|---|---|---|---|---|\n";
+/// The plan of the garden shop.
+const SHOP: &str = "\
+| Calendar **Days without delivery** | dev-1 (took; was free (developer)) | any | 5 | Customers see which days have no delivery and cannot choose them. | Three orders came for a holiday, and nobody could bring them. | No more calls about a delivery that never comes. | open |
+| Basket **Seeds by weight** | dev-2, rev-1 | any | 3 | A customer types how many grams of a seed they want. | Until now they could only buy whole bags. | Small gardens buy too. | open |
+| Receipt | dev-1 | any | 2 | | | | open |
+| Search | free (developer) | any | | | | | open |
+";
+/// The plan of the bus times.
+const BUSES: &str = "\
+| Stops **The next three buses** | rev-1 | any | 8 | Each stop shows when the next three buses come. | People waited without knowing how long. | | open |
+| Routes | dev-2 | any | 5 | | | | open |
+| Delays | free (developer) | Routes | 3 | | | | open |
+| Fares | dev-2 | any | 1 | | | | open |
+";
+/// The orders: a row of the garden shop stands first of all.
+const ORDERS: &str = r#"{"v":1,"at":"2026-05-03T10:00:00+00:00","by":"local_lead","kind":"tasks","base":0,"keys":["T-0001","T-0002"]}
+{"v":1,"at":"2026-05-03T10:00:00+00:00","by":"local_lead","kind":"subtasks","base":0,"of":"T-0002","keys":["T-0002/Stops","T-0002/Routes","T-0002/Delays"]}
+{"v":1,"at":"2026-05-03T10:00:00+00:00","by":"local_lead","kind":"set","base":0,"keys":[{"key":"T-0001/Basket","ahead":[]}]}
+"#;
+
+/// A row's key, its stage, what comes next, when it moved, and its requests, a draft with a `?` behind it.
+type Row = (
+    &'static str,
+    Stage,
+    &'static str,
+    Option<&'static str>,
+    &'static [&'static str],
+);
+
+/// Every row but the last, of which nobody told.
+const ROWS: [Row; 7] = [
+    (
+        "T-0001/Calendar",
+        Stage::InReview,
+        "approves by architect",
+        Some("2026-05-04T09:40:00+00:00"),
+        &["https://github.com/acme/site/pull/12"],
+    ),
+    (
+        "T-0001/Basket",
+        Stage::Working,
+        "dev-2 opens a request",
+        Some("2026-05-04T09:10:00+00:00"),
+        &[],
+    ),
+    (
+        "T-0001/Receipt",
+        Stage::Working,
+        "dev-1 makes the draft ready",
+        Some("2026-05-04T08:55:00+00:00"),
+        &["https://github.com/acme/site/pull/14?"],
+    ),
+    ("T-0001/Search", Stage::NotStarted, "free (developer)", None, &[]),
+    (
+        "T-0002/Stops",
+        Stage::ReadyToMerge,
+        "it is merged",
+        Some("2026-05-03T16:00:00+00:00"),
+        &["https://github.com/acme/app/pull/3"],
+    ),
+    (
+        "T-0002/Routes",
+        Stage::Stopped,
+        "the owner lifts the stop; it stood at: working",
+        None,
+        &[],
+    ),
+    ("T-0002/Delays", Stage::Waiting, "Routes is done", None, &[]),
+];
+
+pub(crate) fn sample() -> Outcome<Table> {
+    let company = Company::of(&MEMBERS)?;
+    let tasks = company.home.path().join("tasks");
+    for (nth, plan) in [SHOP, BUSES].into_iter().enumerate() {
+        company.open(&TASKS[nth], nth)?;
+        fs::write(tasks.join(TASKS[nth].id).join("plan.md"), format!("{HEAD}{plan}"))?;
+    }
+    fs::create_dir_all(tasks.join("order"))?;
+    fs::write(tasks.join("order/events.jsonl"), ORDERS)?;
+    let mut stages = Stages {
+        rows: [].into(),
+        failed: Some("https://github.com/acme/app/pull/8 is not read yet".to_owned()),
+        at: "2026-05-04T09:41:00+00:00".parse()?,
+    };
+    for (key, stage, next, moved, links) in ROWS {
+        let mut standing = Standing {
+            stage,
+            steps: (stage == Stage::InReview).then_some(StepsDone { done: 3, all: 5 }),
+            time: None,
+            next: next.to_owned(),
+            merged: 0,
+            requests: Vec::new(),
+            drafts: Vec::new(),
+            moved: moved.map(str::parse).transpose()?,
+        };
+        for link in links {
+            let pr = link.trim_end_matches('?').parse()?;
+            if link.ends_with('?') {
+                standing.drafts.push(link.trim_end_matches('?').parse()?);
+            }
+            standing.requests.push(pr);
+        }
+        stages.rows.insert(key.parse()?, standing);
+    }
+    let route = WorkTable {
+        store: Arc::clone(company.store().reading()),
+        staff: company.staff(),
+        questions: company.room(Vec::new())?,
+        screens: company.screens(),
+        stages: Arc::new(Told::<StagesRoute>(stages)),
+    };
+    Ok(route.serve(())?)
+}

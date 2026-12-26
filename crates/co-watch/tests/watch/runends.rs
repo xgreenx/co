@@ -3,13 +3,14 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::At;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Sent, Wake};
 use co_messages::messages::room::Part;
 use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
-use co_watch::duty::Passed;
+use co_watch::duty::{Duty as _, Passed};
 use co_watch::runends::RunEnds;
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
@@ -65,10 +66,15 @@ impl Case {
         }
     }
 
-    /// Ends a run as its process does: its file says how, then its lock goes.
+    /// Ends a run a minute ago, which nothing else joins any more.
     fn end(&self, place: Place, end: End) {
+        self.end_at("2026-12-17T23:59:00+00:00", place, end);
+    }
+
+    /// Ends a run at `when` as its process does: its file says how, then its lock goes.
+    fn end_at(&self, when: &str, place: Place, end: End) {
         let mut entry: Entry = place.entry().clone();
-        entry.ended = Some(now());
+        entry.ended = Some(when.parse().expect("a moment"));
         entry.end = Some(end);
         let file = self.folder.path().join(format!("{}.json", entry.id));
         fs::write(file, serde_json::to_string(&entry).expect("a document")).expect("its file");
@@ -83,13 +89,21 @@ impl Case {
 
     /// The messages of a pass.
     fn sent(&self) -> Vec<Sent> {
+        self.pass().0
+    }
+
+    /// The messages of a pass, and the duty after it.
+    fn pass(&self) -> (Vec<Sent>, RunEnds) {
         let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let runs = self.runs.clone();
         let room = Arc::clone(&self.desk.room);
-        let Passed::Told(ids) = self.desk.duties.turn(&mut RunEnds { runs, staff, room }) else {
+        let due = None;
+        let mut duty = RunEnds { runs, staff, room, due };
+        let Passed::Told(ids) = self.desk.duties.turn(&mut duty) else {
             panic!("the pass did not run")
         };
-        ids.into_iter().map(|id| self.desk.room.logged(id)).collect()
+        let sent = ids.into_iter().map(|id| self.desk.room.logged(id)).collect();
+        (sent, duty)
     }
 
     /// The text of the one notice after a run of `command` with this output ended.
@@ -112,6 +126,40 @@ impl Case {
 
 fn now() -> At {
     NOW.parse().expect("a moment")
+}
+
+/// Breaks: tell each end by itself; count the minute anew at each end, or let the next pass come after it; or keep an end
+/// though nothing else of its member is open.
+#[test]
+fn ends_within_a_minute_are_one_message_while_others_are_open() {
+    let case = Case::new();
+    let [first, second, third, last] = [ADA; 4].map(|owner| case.add(owner));
+    let texts = |notices: &[(u64, &str)]| -> Vec<String> {
+        let each = notices.iter().flat_map(|(id, state)| case.notice(*id, state));
+        vec![each.map(|(_, text)| text).collect::<Vec<_>>().join("\n\n")]
+    };
+    let pass = |at: &str| -> (Vec<String>, Duration) {
+        case.desk.at(at);
+        let (sent, duty) = case.pass();
+        let every = duty.every(at.parse().expect("a moment"));
+        (sent.into_iter().map(|sent| sent.text).collect(), every)
+    };
+    let failed = "failed, exit code 101";
+    pass("2026-12-18T00:00:00+00:00");
+    case.end_at("2026-12-18T00:00:00+00:00", first, End::Failed(Some(101)));
+    let within = |seconds| (Vec::<String>::new(), Duration::from_secs(seconds));
+    assert_eq!(pass("2026-12-18T00:00:10+00:00"), within(50));
+    case.end_at("2026-12-18T00:00:40+00:00", second, End::Failed(Some(101)));
+    assert_eq!(pass("2026-12-18T00:00:40+00:00"), within(20));
+    assert_eq!(pass("2026-12-18T00:01:00+00:00").0, texts(&[(1, failed), (2, failed)]));
+
+    case.end_at("2026-12-18T00:02:00+00:00", third, End::Failed(Some(101)));
+    assert_eq!(pass("2026-12-18T00:02:00+00:00"), within(60));
+    case.end_at("2026-12-18T00:02:05+00:00", last, End::Passed);
+    assert_eq!(
+        pass("2026-12-18T00:02:05+00:00").0,
+        texts(&[(3, failed), (4, "passed")])
+    );
 }
 
 /// Breaks: tell each passed run by itself; keep it past a failed one, past the last one, or for a run of another member;
@@ -344,6 +392,28 @@ fn a_failed_run_names_its_tests() {
             case.runs.log(2).display()
         )
     );
+}
+
+/// Breaks: leave the last line out, and its owner looks for where it hung; or quote one whose output may be private.
+#[test]
+fn a_run_that_fell_silent_is_told_with_its_last_line() {
+    let case = Case::new();
+    let output = "running 1 test\n\u{1b}[1mtest turns::waits\u{1b}[0m has been running for over 60 seconds\n\n";
+    let silent = || End::Silent(SignedDuration::from_mins(10));
+    let command = Case::what(ADA, &["cargo", "test"]);
+    assert_eq!(
+        case.told_of(command, output, silent()),
+        format!(
+            "**Run 1 ended: it said nothing for 10m:** `cargo test`; its last line: test turns::waits has been running for \
+             over 60 seconds; its output: {}",
+            case.runs.log(1).display()
+        )
+    );
+    let private = What {
+        front: Some("logs".to_owned()),
+        ..Case::what(ADA, &["cargo", "test"])
+    };
+    assert!(!case.told_of(private, output, silent()).contains("turns::waits"));
 }
 
 /// Break: leave out a count of nothing, and a name that no test has reads as a pass.

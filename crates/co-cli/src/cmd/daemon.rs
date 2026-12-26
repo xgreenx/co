@@ -11,9 +11,9 @@ pub mod moving;
 mod needing;
 pub mod news;
 pub mod now;
+mod open_files;
 pub mod own_runs;
 pub mod parts;
-pub mod passing;
 pub mod pieces;
 pub mod present;
 pub mod pressing;
@@ -23,6 +23,7 @@ pub mod serves;
 pub mod spent;
 pub mod staffed;
 pub mod states;
+pub mod untaken;
 
 use std::env;
 use std::fmt;
@@ -123,6 +124,7 @@ use co_watch::unjudged::Unjudged;
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
+use self::untaken::LeftFree;
 use super::listening::Listening;
 use super::msg::ring::Machine;
 use super::offer::LiveOffers;
@@ -137,6 +139,7 @@ use hearing::StoreHearing;
 use locked::LockedSessions;
 use needing::Needing;
 use now::Now;
+use open_files::OpenFiles;
 use parts::Parts;
 use present::{AtLimits, Present};
 use pressing::Tended;
@@ -550,6 +553,9 @@ impl Daemon {
     /// replace its socket.
     pub fn start(&self) -> Result<Started, Refusal> {
         let began = Instant::now();
+        if let Err(error) = OpenFiles::raise() {
+            tracing::warn!(%error, "co daemon: the limit of open files stays as it was");
+        }
         let writer = Writer::hold(&self.folder()).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let room = Arc::new(Room::opening());
         let tally = Arc::new(Tally::new(Places::of(
@@ -914,6 +920,14 @@ impl Daemon {
         }
     }
 
+    /// The duty over the free rows that nobody took, over `room` and the members of `kept`.
+    pub fn left_free(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LeftFree {
+        LeftFree {
+            offers: self.offers(room, kept),
+            next: None,
+        }
+    }
+
     /// The offers of the free rows, over `room` and the members of `kept`.
     fn offers(&self, room: &Arc<Room>, kept: &Arc<KeptStaff>) -> LiveOffers {
         LiveOffers {
@@ -1185,11 +1199,7 @@ impl Daemon {
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
         running.start(&duties, self.resolved(room, &kept)).map_err(started)?;
-        let overdue = passing::Overdue {
-            offers: self.offers(room, &kept),
-            next: None,
-        };
-        running.start(&duties, overdue).map_err(started)?;
+        running.start(&duties, self.left_free(room, &kept)).map_err(started)?;
         let unjudged = Unjudged {
             store: Arc::clone(self.store.reading()),
             sends: duties.sends.clone(),
@@ -1293,7 +1303,17 @@ impl Daemon {
             };
             running.start(&duties, over).map_err(started)?;
             let room = Arc::clone(room);
-            running.start(&duties, RunEnds { runs, staff, room }).map_err(started)?;
+            running
+                .start(
+                    &duties,
+                    RunEnds {
+                        runs,
+                        staff,
+                        room,
+                        due: None,
+                    },
+                )
+                .map_err(started)?;
         }
         running.start(&duties, starts).map_err(started)?;
         running

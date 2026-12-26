@@ -892,6 +892,31 @@ fn a_run_goes_quietly_while_the_file_stands_at_its_turn() {
     assert_eq!(quiet, [false, true], "{listed}");
 }
 
+/// Breaks: read no `[silent]`; or end a quiet run too, which works slowly.
+#[test]
+fn a_silent_run_ends_unless_it_goes_quietly() {
+    let (company, case) =
+        Case::copied("if [ \"$RUST_TEST_THREADS\" = 1 ]; then sleep 0.2; else read line < \"$HOME/never\"; fi");
+    case.settings(&company, "[silent]\nafter = \"1ms\"\n");
+    let (page, quiet) = (company.at("build/page.toml"), case.path("quiet"));
+    let look = fs::read_to_string(&page).expect("the page's settings");
+    fs::write(&page, format!("quiet = {quiet:?}\n{look}")).expect("the page's settings");
+    mkfifo(&case.path("never"), Mode::S_IRWXU).expect("a pipe");
+    let test = ["add", "--", "cargo", "test", "-p", "engine", "a_name"];
+    case.passes("ada", &test);
+    case.ended(1);
+    fs::write(&quiet, "").expect("the file");
+    case.passes("ada", &test);
+    case.ended(2);
+    let listed = case.passes("ada", &["list", "--all"]);
+    let silent: Vec<bool> = listed
+        .lines()
+        .map(|line| line.contains("ended: it said nothing for 1ms"))
+        .collect();
+    assert_eq!(silent, [true, false], "{listed}");
+    assert!(listed.contains("2 passed"), "{listed}");
+}
+
 /// Break: let git look for the copy's repository, and it takes the one around it and writes over its files.
 #[test]
 fn a_copy_without_its_git_leaves_the_repository_around_it_alone() {
