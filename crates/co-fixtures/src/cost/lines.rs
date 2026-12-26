@@ -357,6 +357,11 @@ const LINES: &[Line] = &[
         again: &[],
     },
     Line {
+        of: "selfmerge",
+        first: &[],
+        again: &[],
+    },
+    Line {
         of: "offers",
         first: &[
             LOG,
@@ -404,10 +409,6 @@ const UNMEASURED: &[(&str, &str)] = &[
     ("old-rehearsals", "it lists the folder of the rehearsals"),
     ("power", "it asks the machine for its battery"),
     ("safeguards", "it reads transcripts"),
-    (
-        "selfmerge",
-        "what judges a merge asks GitHub, and the tests would count a double of it",
-    ),
     (
         "slow-builds",
         "it reads the staff's log and one file, however many tasks there are",
