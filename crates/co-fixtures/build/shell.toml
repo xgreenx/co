@@ -1,5 +1,5 @@
-# `co hook write` puts a Bash command right that zsh would misread, for the members named here by their names; without
-# the list, for every standing member and the manager. One word, `on = false`, ends it for all of them from the next
+# `co hook write` labels the containers of the members named here, by the names `[container]` gives; without the list,
+# those of every standing member and the manager. One word, `on = false`, ends it for all of them from the next
 # command on.
 on = false
 members = []

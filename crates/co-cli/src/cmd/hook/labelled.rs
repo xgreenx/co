@@ -9,7 +9,7 @@ use co_store::Plan;
 use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 
-use crate::cmd::hook::misread::Simple;
+use crate::cmd::hook::simple::Simple;
 
 /// The words that may stand before a command's program.
 const BEFORE: [&str; 16] = [

@@ -1,6 +1,7 @@
 //! A member of a made-up company: what a call of it runs under, as the program and as the hook on a tool call.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -9,7 +10,8 @@ use std::process::{Command, ExitCode};
 
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
-use co_core::{Build, Clock, Env, SystemClock};
+use co_core::{Build, Clock, Env, SystemClock, TakeSaid, Taken};
+use co_fixtures::tasks::{TaskFolder, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 
@@ -83,5 +85,30 @@ impl Member<'_> {
             hired.line().expect("a roster line")
         )
         .expect("a line");
+    }
+}
+
+/// The rows that a developer takes in a folder of tasks.
+pub(crate) trait Takes {
+    /// Gives `name` the one row, whose state is `state`, of a new task `title`; the task.
+    fn takes(&self, name: &str, title: &str, state: &str) -> Result<String, Box<dyn Error>>;
+}
+
+impl Takes for TaskFolder {
+    fn takes(&self, name: &str, title: &str, state: &str) -> Result<String, Box<dyn Error>> {
+        let task = self.create(title, &session("local_manager")).id;
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: name.to_owned(),
+            row: "Shelf".to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        self.append(&task, &session("local_developer"), taken.into(), None)?;
+        let row = format!("| Shelf | {name} (took; was free (developer)) | {state} |");
+        let plan = format!("| task | owner | state |\n|---|---|---|\n{row}\n");
+        fs::write(self.root().join(&task).join("plan.md"), plan)?;
+        Ok(task)
     }
 }
