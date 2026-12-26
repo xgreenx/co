@@ -1,0 +1,13 @@
+# The commits of a PR behind the one that the cursor names, and its head, which tells whether a push came between two pages.
+query Commits($id: ID!, $after: String!) {
+  node(id: $id) {
+    ... on PullRequest {
+      headRefOid
+      commits(first: 100, after: $after) {
+        totalCount
+        nodes { commit { oid committedDate author { user { login } } } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+  }
+}
