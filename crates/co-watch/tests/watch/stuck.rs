@@ -1,18 +1,36 @@
 //! Members stuck at a question: when a note goes out, to whom, and what it says of the call.
 
-use std::fs;
-use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::{At, Presence, Refusal, StaffRow};
+use co_core::{
+    At,
+    Presence,
+    Refusal,
+    StaffRow,
+};
 use co_messages::messages::room::Part;
 use co_session::transcript::Transcript;
-use co_watch::duty::{Duty as _, Passed};
-use co_watch::safeguards::{Row, Staffed};
-use co_watch::stuck::Stuck;
-use co_watch::unbegun::Attendance;
+use co_watch::{
+    duty::{
+        Duty as _,
+        Passed,
+    },
+    safeguards::{
+        Row,
+        Staffed,
+    },
+    stuck::Stuck,
+    unbegun::Attendance,
+};
 use tempfile::TempDir;
 
 use crate::duties::Desk;
@@ -40,7 +58,12 @@ impl Staffed for Members {
     fn transcripts(&self) -> Vec<(String, Transcript)> {
         let folder = self.folder.iter();
         folder
-            .map(|folder| ("dry-peer".to_owned(), Transcript::at(folder.path().join("t.jsonl"))))
+            .map(|folder| {
+                (
+                    "dry-peer".to_owned(),
+                    Transcript::at(folder.path().join("t.jsonl")),
+                )
+            })
             .collect()
     }
 
@@ -82,7 +105,11 @@ impl Window {
             room: Arc::clone(&desk.room),
             due: None,
         };
-        Window { desk, members, duty }
+        Window {
+            desk,
+            members,
+            duty,
+        }
     }
 
     /// The member stands in `state` since `since`.
@@ -169,7 +196,11 @@ fn a_member_at_rest_or_at_work_is_not_stuck() {
         Presence::Off,
     ] {
         window.stands(state, Some("2026-12-18T10:00:00+00:00"));
-        assert_eq!(window.told("2026-12-18T12:00:00Z"), Vec::<String>::new(), "{state}");
+        assert_eq!(
+            window.told("2026-12-18T12:00:00Z"),
+            Vec::<String>::new(),
+            "{state}"
+        );
     }
 }
 

@@ -1,18 +1,41 @@
 //! The rehearsal of the watcher's duties: what counts as a fault, what its sandbox lets a program do, and one of this
 //! build over a small company's store.
 
-use std::fs;
-use std::io::ErrorKind;
-use std::time::{Duration, SystemTime};
+use std::{
+    fs,
+    io::ErrorKind,
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
-use co_cli::cmd::daemon::untaken::NOBODY_TOOK;
-use co_cli::cmd::offer::FREE;
-use co_cli::cmd::update::duties::{CopyInto as _, Fault, OldRehearsals, Said, Worked};
-use co_core::{At, Home, WATCHER};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_watch::diskspace::ABOUT_THE_DISK;
-use co_watch::duty::Duty as _;
-use co_watch::lastmerge::ASKS_OF_A_ROW;
+use co_cli::cmd::{
+    daemon::untaken::NOBODY_TOOK,
+    offer::FREE,
+    update::duties::{
+        CopyInto as _,
+        Fault,
+        OldRehearsals,
+        Said,
+        Worked,
+    },
+};
+use co_core::{
+    At,
+    Home,
+    WATCHER,
+};
+use co_messages::messages::record::{
+    MessageId,
+    Record,
+    Sent,
+};
+use co_watch::{
+    diskspace::ABOUT_THE_DISK,
+    duty::Duty as _,
+    lastmerge::ASKS_OF_A_ROW,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -55,7 +78,12 @@ fn faults(more: impl IntoIterator<Item = Record>) -> Vec<Fault> {
 #[test]
 fn eleven_messages_of_the_watcher_are_a_flood() {
     let others = |count: usize| (0..count).map(|n| sent(WATCHER, format!("News {n}.")));
-    let rows = (0..30).map(|n| sent(WATCHER, format!("{ASKS_OF_A_ROW}`Row{n}` of T-0001 is merged:")));
+    let rows = (0..30).map(|n| {
+        sent(
+            WATCHER,
+            format!("{ASKS_OF_A_ROW}`Row{n}` of T-0001 is merged:"),
+        )
+    });
     let member = (0..30).map(|n| sent("local_a", format!("Words {n}.")));
 
     assert_eq!(faults(others(10).chain(rows).chain(member)), []);
@@ -80,10 +108,18 @@ fn an_ask_that_nobody_began_is_told_of_once_or_twice() {
 /// Break: count the questions of all rows together.
 #[test]
 fn a_row_is_asked_at_most_twice_whether_it_is_done() {
-    let ask = |row: &str| sent(WATCHER, format!("{ASKS_OF_A_ROW}`{row}` of T-0001 is merged:"));
+    let ask = |row: &str| {
+        sent(
+            WATCHER,
+            format!("{ASKS_OF_A_ROW}`{row}` of T-0001 is merged:"),
+        )
+    };
 
     assert_eq!(faults([ask("A"), ask("A"), ask("B"), ask("B")]), []);
-    assert_eq!(faults([ask("A"), ask("A"), ask("A"), ask("B")]), [Fault::AskedAgain(1)]);
+    assert_eq!(
+        faults([ask("A"), ask("A"), ask("A"), ask("B")]),
+        [Fault::AskedAgain(1)]
+    );
 }
 
 /// Breaks: count offers with the others; count one row's offers to several members together.
@@ -100,7 +136,10 @@ fn a_free_row_is_offered_to_a_member_at_most_twice() {
 
     assert_eq!(faults(members.iter().map(|member| offer(member))), []);
     assert_eq!(faults([offer("a"), offer("a"), offer("b")]), []);
-    assert_eq!(faults([offer("a"), offer("a"), offer("a")]), [Fault::OfferedAgain(1)]);
+    assert_eq!(
+        faults([offer("a"), offer("a"), offer("a")]),
+        [Fault::OfferedAgain(1)]
+    );
 }
 
 /// Breaks: count either kind with the others; count what several members were told together.
@@ -121,7 +160,11 @@ fn the_disk_and_rows_that_nobody_took_are_told_to_a_member_at_most_twice() {
 
     assert_eq!(faults(others.chain(twice())), []);
     for kind in [ABOUT_THE_DISK, NOBODY_TOOK] {
-        assert_eq!(faults(twice().chain([told(kind, "a")])), [Fault::Repeated(1)], "{kind}");
+        assert_eq!(
+            faults(twice().chain([told(kind, "a")])),
+            [Fault::Repeated(1)],
+            "{kind}"
+        );
     }
 }
 
@@ -137,7 +180,10 @@ fn a_copy_passes_over_a_file_that_was_renamed_meanwhile() {
 
     from.copy_each(names, &to).expect("the copy");
 
-    assert_eq!(fs::read_to_string(to.join("deep/b")).expect("the file"), "two");
+    assert_eq!(
+        fs::read_to_string(to.join("deep/b")).expect("the file"),
+        "two"
+    );
     let missing = folder.path().join("missing").copy_into(&to.join("missing"));
     assert_eq!(missing.expect_err("no folder").kind(), ErrorKind::NotFound);
 }
@@ -146,7 +192,9 @@ fn a_copy_passes_over_a_file_that_was_renamed_meanwhile() {
 #[test]
 fn a_daemon_at_rest_takes_at_most_a_twentieth_of_a_core() {
     let rest = Duration::from_secs(100);
-    let took = |seconds: u64| Worked(Duration::from_secs(30 + seconds)).since(Worked(Duration::from_secs(30)));
+    let took = |seconds: u64| {
+        Worked(Duration::from_secs(30 + seconds)).since(Worked(Duration::from_secs(30)))
+    };
 
     assert_eq!(took(5).restless(rest), None);
     assert_eq!(took(6).restless(rest), Some(Fault::Restless(6)));
@@ -172,17 +220,37 @@ fn the_folder_of_a_failed_rehearsal_goes_after_a_week() {
 /// macOS alone has the sandbox, and names a daemon's callers.
 #[cfg(target_os = "macos")]
 mod sandboxed {
-    use std::fs;
-    use std::net::TcpListener;
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
-    use std::time::Duration;
+    use std::{
+        fs,
+        net::TcpListener,
+        path::{
+            Path,
+            PathBuf,
+        },
+        process::{
+            Command,
+            Stdio,
+        },
+        time::Duration,
+    };
 
-    use co_cli::cmd::update::duties::{Company, Fault, Handover, PROFILE, Pace, Rehearsed};
-    use co_core::{Home, Refusal};
-    use co_fixtures::Program as _;
-    use co_fixtures::github::Repo as _;
-    use co_fixtures::renamed::Renamed;
+    use co_cli::cmd::update::duties::{
+        Company,
+        Fault,
+        Handover,
+        PROFILE,
+        Pace,
+        Rehearsed,
+    };
+    use co_core::{
+        Home,
+        Refusal,
+    };
+    use co_fixtures::{
+        Program as _,
+        github::Repo as _,
+        renamed::Renamed,
+    };
     use tempfile::TempDir;
 
     use crate::ran::short_home;
@@ -204,7 +272,10 @@ mod sandboxed {
         for one in set {
             call.args(["-D", &one]);
         }
-        call.arg(program).args(args).stdout(Stdio::null()).stderr(Stdio::null());
+        call.arg(program)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         call.status().expect("a sandbox").success()
     }
 
@@ -219,14 +290,19 @@ mod sandboxed {
         let file = |folder: &Path| folder.join("file").display().to_string();
         let server = TcpListener::bind("127.0.0.1:0").expect("a server");
         let port = server.local_addr().expect("its address").port().to_string();
-        let mut other = Command::new("/bin/sleep").arg("60").spawn().expect("a process");
+        let mut other = Command::new("/bin/sleep")
+            .arg("60")
+            .spawn()
+            .expect("a process");
         let pid = other.id().to_string();
 
-        let wrote = [home.as_path(), &outside].map(|folder| passes(&home, "/usr/bin/touch", &[&file(folder)]));
+        let wrote = [home.as_path(), &outside]
+            .map(|folder| passes(&home, "/usr/bin/touch", &[&file(folder)]));
         for folder in [home.as_path(), &outside] {
             fs::write(file(folder), "x").expect("a file");
         }
-        let read = [home.as_path(), &outside].map(|folder| passes(&home, "/bin/cat", &[&file(folder)]));
+        let read = [home.as_path(), &outside]
+            .map(|folder| passes(&home, "/bin/cat", &[&file(folder)]));
         let listed = passes(&home, "/bin/ls", &[&outside.display().to_string()]);
         let connected = passes(&home, "/usr/bin/nc", &["-z", "127.0.0.1", &port]);
         let signalled = passes(&home, "/bin/kill", &["-0", &pid]);
@@ -247,12 +323,17 @@ mod sandboxed {
         }
         let staff = include_str!("duties/staff.jsonl");
         fs::write(store.path().join("staff/events.jsonl"), staff).expect("the staff");
-        std::os::unix::fs::symlink("/etc", store.path().join("staff/link")).expect("a link");
+        std::os::unix::fs::symlink("/etc", store.path().join("staff/link"))
+            .expect("a link");
         store
     }
 
     /// A rehearsal under `home` by `program` over a copy of `store`.
-    fn rehearsed(home: &Path, store: &Path, program: &Path) -> Result<Rehearsed, Refusal> {
+    fn rehearsed(
+        home: &Path,
+        store: &Path,
+        program: &Path,
+    ) -> Result<Rehearsed, Refusal> {
         let second = Duration::from_secs(1);
         let company = Company {
             home: &Home::at(home),
@@ -272,11 +353,16 @@ mod sandboxed {
     fn a_rehearsal_that_does_not_run_through_blames_the_daemon_alone_where_it_ended() {
         let company = Renamed::open().expect("a company");
         let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        program
+            .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+            .expect("the program");
         let (home, store) = (short_home(), store());
         let staff = store.path().join("staff/events.jsonl");
         let whole = fs::read_to_string(&staff).expect("the staff");
-        let alone: Vec<&str> = whole.lines().filter(|line| !line.contains("\"developer\"")).collect();
+        let alone: Vec<&str> = whole
+            .lines()
+            .filter(|line| !line.contains("\"developer\""))
+            .collect();
 
         fs::write(&staff, alone.join("\n") + "\n").expect("the staff");
         let nobody = rehearsed(home.path(), store.path(), &program);
@@ -296,7 +382,9 @@ mod sandboxed {
     fn a_rehearsal_serves_a_copy_and_says_what_it_found() {
         let company = Renamed::open().expect("a company");
         let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        program
+            .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+            .expect("the program");
         let (home, store) = (short_home(), store());
 
         let found = rehearsed(home.path(), store.path(), &program).expect("it ran");
@@ -309,9 +397,11 @@ mod sandboxed {
         let [copy] = left.as_slice() else {
             panic!("one folder stays: {left:?}");
         };
-        let there = ["staff/file", "staff/link", "private", "tokens"].map(|name| copy.join(name).exists());
+        let there = ["staff/file", "staff/link", "private", "tokens"]
+            .map(|name| copy.join(name).exists());
         assert_eq!(there, [true, false, false, false]);
-        let staff = fs::read_to_string(copy.join("staff/events.jsonl")).expect("the copy's staff");
+        let staff = fs::read_to_string(copy.join("staff/events.jsonl"))
+            .expect("the copy's staff");
         assert!(staff.contains("\"lifted\""), "{staff}");
         assert_eq!(copy.run(&["config", "--local", "user.name"]), "rehearsal");
     }
@@ -323,7 +413,9 @@ mod sandboxed {
     fn a_version_reads_the_records_that_the_one_before_left_or_says_whose_it_can_not() {
         let company = Renamed::open().expect("a company");
         let program = company.at("bin/co");
-        program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+        program
+            .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+            .expect("the program");
         let (home, store) = (short_home(), store());
         let folder = home.path().join("r");
         let handover = Handover {
@@ -332,14 +424,19 @@ mod sandboxed {
             turns: Duration::from_secs(5),
         };
 
-        let left = handover.left_by(&program, &program, &folder).expect("its records");
+        let left = handover
+            .left_by(&program, &program, &folder)
+            .expect("its records");
         assert!(left.read().expect("they read") > 3);
         assert!(!folder.exists());
 
-        let left = handover.left_by(&program, &program, &folder).expect("its records");
+        let left = handover
+            .left_by(&program, &program, &folder)
+            .expect("its records");
         let record = left.records().join("reminders.json");
         assert!(record.exists());
-        fs::write(record, r#"{"told":7,"posted":[]}"#).expect("a record of another shape");
+        fs::write(record, r#"{"told":7,"posted":[]}"#)
+            .expect("a record of another shape");
         let why = left.read().expect_err("it does not read").to_string();
         assert!(
             why.contains("the turn of reminders failed") && why.contains("invalid type"),
@@ -352,10 +449,15 @@ mod sandboxed {
     /// Here both are this build, so the second daemon refuses the key. Break: give both the next one's settings.
     #[test]
     fn the_version_before_reads_no_setting_of_the_next_one() {
-        let (serves, next) = (Renamed::open().expect("a company"), Renamed::open().expect("a company"));
+        let (serves, next) = (
+            Renamed::open().expect("a company"),
+            Renamed::open().expect("a company"),
+        );
         let [before, program] = [&serves, &next].map(|company| company.at("bin/co"));
         for program in [&before, &program] {
-            program.copy_of(env!("CARGO_BIN_EXE_co").as_ref()).expect("the program");
+            program
+                .copy_of(env!("CARGO_BIN_EXE_co").as_ref())
+                .expect("the program");
         }
         let routing = next.at("build/routing.toml");
         let known = fs::read_to_string(&routing).expect("the settings");
@@ -370,7 +472,10 @@ mod sandboxed {
         let left = handover
             .left_by(&before, &program, &home.path().join("r"))
             .expect("its records");
-        let why = left.read().expect_err("a key that it does not know").to_string();
+        let why = left
+            .read()
+            .expect_err("a key that it does not know")
+            .to_string();
         assert!(why.contains("unheard"), "{why}");
     }
 }

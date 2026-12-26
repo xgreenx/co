@@ -1,32 +1,89 @@
 //! `shims` and `gh-app`: the gh and git shims and the GitHub App token.
 
-use std::env;
-use std::fs;
-use std::io::{self, Read, Write};
-use std::iter;
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    env,
+    fs,
+    io::{
+        self,
+        Read,
+        Write,
+    },
+    iter,
+    os::unix::ffi::OsStrExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Subcommand;
-use co_command::ghapp::{AppConfig, Operation};
-use co_command::git::{GitSettings, PublicClones};
-use co_command::push::PushSearch;
-use co_command::reads::{ANSWER, Answered, Read as OwnersRead, ReadRoute, Shown};
-use co_command::shim::{Advice, Opening, OpeningKind, Public, Shim};
-use co_core::company::PUBLIC_REPOSITORIES;
-use co_core::daemon::ask;
-use co_core::{Acts, Build, Clock as _, Env, Home, Pid, Proc, Refusal, SystemClock};
-use co_core::{Command as Run, CommandRunner as _, System};
-use co_github::crowd::Few;
-use co_github::{GitHub, LoginFile as _, MainRow, PLACE, PullRequest};
+use co_command::{
+    ghapp::{
+        AppConfig,
+        Operation,
+    },
+    git::{
+        GitSettings,
+        PublicClones,
+    },
+    push::PushSearch,
+    reads::{
+        ANSWER,
+        Answered,
+        Read as OwnersRead,
+        ReadRoute,
+        Shown,
+    },
+    shim::{
+        Advice,
+        Opening,
+        OpeningKind,
+        Public,
+        Shim,
+    },
+};
+use co_core::{
+    Acts,
+    Build,
+    Clock as _,
+    Command as Run,
+    CommandRunner as _,
+    Env,
+    Home,
+    Pid,
+    Proc,
+    Refusal,
+    System,
+    SystemClock,
+    company::PUBLIC_REPOSITORIES,
+    daemon::ask,
+};
+use co_github::{
+    GitHub,
+    LoginFile as _,
+    MainRow,
+    PLACE,
+    PullRequest,
+    crowd::Few,
+};
 use co_messages::queue::QueueCheck;
-use co_watch::crowded::{CrowdAsk, CrowdRoute};
-use co_watch::placeline::Tip;
+use co_watch::{
+    crowded::{
+        CrowdAsk,
+        CrowdRoute,
+    },
+    placeline::Tip,
+};
 
-use crate::cmd::env_file::EnvFile;
-use crate::{Checked, Command, Company, Context};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    cmd::env_file::EnvFile,
+};
 
 mod git;
 mod push_stop;
@@ -55,11 +112,17 @@ impl Command for ShimsArgs {
         match self {
             // git and gh run it on every call, and they run with no gate or refusal; a session's start runs
             // `shims` before it reads anything.
-            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => QueueCheck::Read,
+            ShimsArgs::Shims | ShimsArgs::GhApp(_) | ShimsArgs::Git(_) => {
+                QueueCheck::Read
+            }
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             ShimsArgs::Shims => {
                 // Claude Code sets the session's variables from `.claude/settings.json` before SessionStart runs.
@@ -86,7 +149,8 @@ impl Command for ShimsArgs {
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 }
-                let checkout = Checkout::of_binary().map_err(|e| Refusal::new(format!("shims: {e}")))?;
+                let checkout = Checkout::of_binary()
+                    .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 if !checkout.shims().is_dir() {
                     if !app {
                         return Ok(ExitCode::SUCCESS);
@@ -99,9 +163,9 @@ impl Command for ShimsArgs {
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;
                 } else if let Some(env_file) = EnvFile::of(env) {
-                    env_file
-                        .append(&checkout.export())
-                        .map_err(|e| Refusal::new(format!("shims: {}: {e}", env_file.0.display())))?;
+                    env_file.append(&checkout.export()).map_err(|e| {
+                        Refusal::new(format!("shims: {}: {e}", env_file.0.display()))
+                    })?;
                 }
                 Ok(ExitCode::SUCCESS)
             }
@@ -122,7 +186,12 @@ impl Checkout {
             .parent()
             .and_then(Path::parent)
             .map(|checkout| Checkout(checkout.to_owned()))
-            .ok_or_else(|| io::Error::other(format!("{} lies in no checkout's bin", binary.display())))
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "{} lies in no checkout's bin",
+                    binary.display()
+                ))
+            })
     }
 
     /// The folder of the programs that stand before the real ones on PATH.
@@ -180,7 +249,9 @@ impl GhAppArgs {
     fn run(self, company: &Company<'_>) -> ExitCode {
         let (env, build) = (company.env(), company.build());
         let answered = match self {
-            GhAppArgs::GitCredential { operation } => Self::credential(&operation, company),
+            GhAppArgs::GitCredential { operation } => {
+                Self::credential(&operation, company)
+            }
             GhAppArgs::Gh { args } => {
                 return RealGh {
                     args,
@@ -211,10 +282,16 @@ impl GhAppArgs {
             .map_err(|e| Refusal::new(format!("git's request: {e}")))?;
         if *operation == Operation::Get {
             let search = PushSearch::of(build)?;
-            let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+            let cwd = env::current_dir()
+                .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
             search.check(&request, &cwd, company.env())?;
         }
-        Ok(operation.answer(&company.app(), &Acts::installed(build), &request, &mut io::stdout())?)
+        Ok(operation.answer(
+            &company.app(),
+            &Acts::installed(build),
+            &request,
+            &mut io::stdout(),
+        )?)
     }
 }
 
@@ -229,8 +306,15 @@ impl CoCommand {
     /// Whether it started the first of `chain`, a process and its ancestors: its parent is this command, run by the same
     /// executable. The kernel names both, so no argument or variable of a call says it.
     pub fn started(self, chain: &[Proc]) -> bool {
-        let [own, parent, ..] = chain else { return false };
-        let words = parent.argv.iter().skip(1).map(String::as_str).take(self.0.len());
+        let [own, parent, ..] = chain else {
+            return false
+        };
+        let words = parent
+            .argv
+            .iter()
+            .skip(1)
+            .map(String::as_str)
+            .take(self.0.len());
         !own.exe.is_empty() && parent.exe == own.exe && words.eq(self.0.iter().copied())
     }
 }
@@ -273,7 +357,9 @@ impl RealGh<'_> {
             Ok(cwd) => match (self.env.which_real("gh", &cwd), cwd.to_str()) {
                 (None, _) => Err("no gh on PATH besides its shim".to_owned()),
                 (_, None) => Err(format!("{} is no UTF-8 path", cwd.display())),
-                (Some(real), Some(folder)) => self.exec(&real.display().to_string(), folder),
+                (Some(real), Some(folder)) => {
+                    self.exec(&real.display().to_string(), folder)
+                }
             },
         };
         let why = match ran {
@@ -295,7 +381,11 @@ impl RealGh<'_> {
         };
         let public = match Public::of(self.build, &home) {
             Ok(public) => public,
-            Err(e) => return Err(format!("the public repositories, in build/company.toml: {e}")),
+            Err(e) => {
+                return Err(format!(
+                    "the public repositories, in build/company.toml: {e}"
+                ))
+            }
         };
         let mut env = self.env.clone();
         env.0.insert("HOME".into(), home.path().into());
@@ -307,7 +397,11 @@ impl RealGh<'_> {
             public: public.as_ref(),
             acts: &acts,
         };
-        let Advice { lines, text, mut input } = match shim.advice(&self.args, &mut io::stdin(), |args| {
+        let Advice {
+            lines,
+            text,
+            mut input,
+        } = match shim.advice(&self.args, &mut io::stdin(), |args| {
             match self.asked(&OwnersRead::of(args, &shim).ok()?) {
                 Ok(Answered::Shown(shown)) => Some(shown),
                 // A look at a login is not worth a wait for a place.
@@ -318,14 +412,18 @@ impl RealGh<'_> {
             Err(e) => return Err(format!("standard input could not be kept for gh: {e}")),
         };
         if self.is_a_members() {
-            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin()) {
+            let (opening, kept) = match shim.opening(&self.args, input, &mut io::stdin())
+            {
                 Ok(opening) => opening,
                 Err(e) => return Err(e.to_string()),
             };
             input = kept;
             if let Some(opening) = opening {
                 let text = text.unwrap_or_default();
-                if let Some(why) = self.stays_draft(&opening).or_else(|| self.goes_into(&opening, &text)) {
+                if let Some(why) = self
+                    .stays_draft(&opening)
+                    .or_else(|| self.goes_into(&opening, &text))
+                {
                     return Err(why);
                 }
             }
@@ -344,7 +442,9 @@ impl RealGh<'_> {
             ByDaemon::Not(why) => Err(why),
             ByDaemon::Own => {
                 let app = self.company.app();
-                Err(shim.exec_gh(&self.args, input, &mut io::stdin(), &app).to_string())
+                Err(shim
+                    .exec_gh(&self.args, input, &mut io::stdin(), &app)
+                    .to_string())
             }
         }
     }
@@ -398,7 +498,11 @@ impl RealGh<'_> {
     fn stays_draft(&self, opening: &Opening) -> Option<String> {
         self.unasked(opening).unwrap_or_else(|why| {
             // Standard error may be closed; gh still runs.
-            writeln!(io::stderr(), "gh-app: the author's questions were not looked at: {why}").ok();
+            writeln!(
+                io::stderr(),
+                "gh-app: the author's questions were not looked at: {why}"
+            )
+            .ok();
             None
         })
     }
@@ -425,14 +529,22 @@ impl RealGh<'_> {
         };
         let co = self.company.looking()?;
         let rows = MainRow::all(self.build)?;
-        let watched = rows.iter().any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+        let watched = rows
+            .iter()
+            .any(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
         if !watched && !co.works_in(repo)? {
             return Ok(None);
         }
-        let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
+        let cwd = env::current_dir()
+            .map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
         let (own, tip) = match &opening.kind {
             OpeningKind::Ready(named) => {
-                let own = self.opened(&self.company.github()?, opening, named.as_deref(), &cwd)?;
+                let own = self.opened(
+                    &self.company.github()?,
+                    opening,
+                    named.as_deref(),
+                    &cwd,
+                )?;
                 if let Some(why) = self.added(&own) {
                     return Ok(Some(format!("{} stays a draft: {why}", own.reference)));
                 }
@@ -442,7 +554,9 @@ impl RealGh<'_> {
                 };
                 (Some(own.reference), Some(tip))
             }
-            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => (None, self.tip(&cwd)?),
+            OpeningKind::Created | OpeningKind::Drafted | OpeningKind::Api => {
+                (None, self.tip(&cwd)?)
+            }
         };
         let files = match own {
             Some(_) => Vec::new(),
@@ -472,7 +586,8 @@ impl RealGh<'_> {
             Some(named) => named.to_owned(),
             None => {
                 let tip = self.tip(cwd)?;
-                tip.ok_or_else(|| Refusal::new("the folder is on no branch"))?.branch
+                tip.ok_or_else(|| Refusal::new("the folder is on no branch"))?
+                    .branch
             }
         };
         let repo = opening.repo.as_ref().map(|repo| repo.parse()).transpose()?;
@@ -487,7 +602,8 @@ impl RealGh<'_> {
 
     /// The branch that the folder `cwd` stands on, with its commit; none where it stands on none.
     fn tip(&self, cwd: &Path) -> Result<Option<Tip>, Refusal> {
-        let lines = self.git_lines(cwd, &["rev-parse", "HEAD", "--abbrev-ref", "HEAD"])?;
+        let lines =
+            self.git_lines(cwd, &["rev-parse", "HEAD", "--abbrev-ref", "HEAD"])?;
         let [head, branch] = lines.as_slice() else {
             return Ok(None);
         };
@@ -504,8 +620,11 @@ impl RealGh<'_> {
             .env
             .which_real("git", cwd)
             .ok_or_else(|| Refusal::new("no git on PATH besides its shim"))?;
-        let argv = iter::once(git.display().to_string()).chain(args.iter().map(|&arg| arg.to_owned()));
-        let done = System::default().run(&Run::new(argv, CHANGED).cwd(cwd))?.checked()?;
+        let argv = iter::once(git.display().to_string())
+            .chain(args.iter().map(|&arg| arg.to_owned()));
+        let done = System::default()
+            .run(&Run::new(argv, CHANGED).cwd(cwd))?
+            .checked()?;
         Ok(String::from_utf8_lossy(&done.stdout)
             .lines()
             .map(str::to_owned)

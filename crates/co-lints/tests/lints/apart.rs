@@ -1,11 +1,27 @@
 //! Files read in a process of their own, which some of them end.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{Done, RunError};
-use co_lints::{Answers, Edited, ReadError, Reader, Sides};
+use co_core::{
+    Done,
+    RunError,
+};
+use co_lints::{
+    Answers,
+    Edited,
+    ReadError,
+    Reader,
+    Sides,
+};
 
 /// A text at which the scripted process ends by a signal.
 const DEEP: &str = "deep";
@@ -36,10 +52,13 @@ impl Scripted {
 impl Answers for Scripted {
     fn answer(&self, given: Vec<u8>) -> Result<Done, RunError> {
         self.started.fetch_add(1, Ordering::Relaxed);
-        let files: Vec<(Option<String>, Option<String>)> = serde_json::from_slice(&given).expect("the files");
+        let files: Vec<(Option<String>, Option<String>)> =
+            serde_json::from_slice(&given).expect("the files");
         let ends = |file: &(Option<String>, Option<String>)| {
             let after = file.1.as_deref();
-            [DEEP, LONG, SHORT].into_iter().find(|end| after == Some(end))
+            [DEEP, LONG, SHORT]
+                .into_iter()
+                .find(|end| after == Some(end))
         };
         let at = files.iter().position(|file| ends(file).is_some());
         let read = &files[..at.unwrap_or(files.len())];
@@ -51,7 +70,11 @@ impl Answers for Scripted {
             });
         }
         let mut stdout = Vec::new();
-        Sides::answer(serde_json::to_vec(read).expect("the files").as_slice(), &mut stdout).expect("they are read");
+        Sides::answer(
+            serde_json::to_vec(read).expect("the files").as_slice(),
+            &mut stdout,
+        )
+        .expect("they are read");
         let signal = (end == Some(DEEP)).then_some(6);
         if signal.is_some() {
             stdout.extend(b"{\"before\":");
@@ -107,7 +130,9 @@ fn a_file_that_ends_the_process_does_not_read_and_the_others_do() {
 #[test]
 fn files_that_take_too_long_do_not_read() {
     let (reader, process) = Scripted::default().starts();
-    let added = reader.added(&[new("a.rs", LONG), new("b.rs", ADDS)]).expect("it ends");
+    let added = reader
+        .added(&[new("a.rs", LONG), new("b.rs", ADDS)])
+        .expect("it ends");
     assert_eq!((added.new.len(), added.unread.len()), (0, 2));
     assert_eq!(process.started.load(Ordering::Relaxed), 1);
 }
@@ -116,7 +141,10 @@ fn files_that_take_too_long_do_not_read() {
 #[test]
 fn a_process_that_leaves_files_out_has_read_nothing() {
     let read = Scripted::reader().added(&[new("a.rs", ADDS), new("b.rs", SHORT)]);
-    assert!(matches!(read, Err(ReadError::Short { told: 1, given: 2 })), "{read:?}");
+    assert!(
+        matches!(read, Err(ReadError::Short { told: 1, given: 2 })),
+        "{read:?}"
+    );
 }
 
 /// Break: start the process for a change without Rust.

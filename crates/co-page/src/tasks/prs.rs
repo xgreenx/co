@@ -1,11 +1,24 @@
 //! A task's open pull requests.
 
-use co_core::{At, MemberName, Repo};
-use co_store::task::{NoCarry, Task, Who};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    MemberName,
+    Repo,
+};
+use co_store::task::{
+    NoCarry,
+    Task,
+    Who,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
 /// A pull request a task links that is neither merged nor closed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,10 +83,17 @@ impl Reader {
             let registered_by = self.member(session);
             let by = registered_by.as_ref().map(MemberName::as_str);
             let url = pr.to_string();
-            if self.screen.names([task.id.as_str(), &url].into_iter().chain(by), repos) {
+            if self
+                .screen
+                .names([task.id.as_str(), &url].into_iter().chain(by), repos)
+            {
                 continue;
             }
-            let PrLink { owner, repo, number } = PrLink::from(pr.clone());
+            let PrLink {
+                owner,
+                repo,
+                number,
+            } = PrLink::from(pr.clone());
             let rows = task.rows_of(pr).iter();
             let rows = rows.filter(|row| !self.screen.names([row.as_str()], repos));
             open.push(OpenPr {

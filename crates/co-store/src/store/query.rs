@@ -1,25 +1,41 @@
 //! What the store's history answers about its files.
 
-use std::collections::BTreeMap;
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    fs,
+};
 
 use co_core::RunError;
 use jiff::Timestamp;
 
-use super::{ReadStore, StoreError};
-use crate::task::{TaskFile, Tasks as _};
+use super::{
+    ReadStore,
+    StoreError,
+};
+use crate::task::{
+    TaskFile,
+    Tasks as _,
+};
 
 impl ReadStore {
     /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
     /// change, in a store without git or before a commit holds the line.
-    pub fn line_added(&self, task_id: &str, name: TaskFile, line: &str) -> Result<Timestamp, StoreError> {
+    pub fn line_added(
+        &self,
+        task_id: &str,
+        name: TaskFile,
+        line: &str,
+    ) -> Result<Timestamp, StoreError> {
         let path = format!("{task_id}/{name}");
         let unread = |source| StoreError::Time {
             path: path.clone(),
             source,
         };
         if self.git {
-            let log = self.run(&["log", "--reverse", "--format=%cI", "-S", line, "--", &path], None)?;
+            let log = self.run(
+                &["log", "--reverse", "--format=%cI", "-S", line, "--", &path],
+                None,
+            )?;
             if let Some(first) = log.lines().next() {
                 return first.parse().map_err(unread);
             }
@@ -29,7 +45,11 @@ impl ReadStore {
 
     /// When each line of the task's `name`, trimmed, was last written: by the last commit that wrote it, or by
     /// the file's last change before a commit holds the line. A store without git knows of none.
-    pub fn lines_written(&self, task_id: &str, name: TaskFile) -> Result<BTreeMap<String, Timestamp>, StoreError> {
+    pub fn lines_written(
+        &self,
+        task_id: &str,
+        name: TaskFile,
+    ) -> Result<BTreeMap<String, Timestamp>, StoreError> {
         if !self.git {
             return Ok(BTreeMap::new());
         }
@@ -40,7 +60,11 @@ impl ReadStore {
         let blamed = match self.run(&["blame", "--line-porcelain", "--", &path], None) {
             Ok(blamed) => blamed,
             // git blames no file that its last commit does not hold.
-            Err(RunError::Failed { .. }) if self.run(&["ls-tree", "HEAD", "--", &path], None)?.is_empty() => {
+            Err(RunError::Failed { .. })
+                if self
+                    .run(&["ls-tree", "HEAD", "--", &path], None)?
+                    .is_empty() =>
+            {
                 return self.lines_since(task_id, name, &lines);
             }
             Err(error) => return Err(error.into()),

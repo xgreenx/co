@@ -1,16 +1,31 @@
 //! git's hooks that co lays in a repository: where git looks for them, and a hook written by a rename over the old one,
 //! never removed first, so a git that starts meanwhile finds the old text or the new one.
 
-use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
 use thiserror::Error;
 
-use co_core::replace::{SPARE, beside};
-use co_core::{Command, CommandRunner as _, Env, IfThere as _, RunError, System};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Env,
+    IfThere as _,
+    RunError,
+    System,
+    replace::{
+        SPARE,
+        beside,
+    },
+};
 
 /// The longest a git that reads a setting may take.
 const GIT: Duration = Duration::from_secs(10);
@@ -77,7 +92,9 @@ impl HookFolder {
             Some(within(hooks.parent()?)?.join(name))
         });
         match (found, within(&common)) {
-            (Some(found), Some(common)) if found.starts_with(&common) => Ok(HookFolder(found)),
+            (Some(found), Some(common)) if found.starts_with(&common) => {
+                Ok(HookFolder(found))
+            }
             _ => Err(Outside(hooks)),
         }
     }
@@ -91,9 +108,13 @@ impl HookFolder {
         let git = |args: &[&str]| {
             let folder = root.display().to_string();
             let command = Command::git(["-C", folder.as_str()].iter().chain(args), GIT);
-            System::default().run(&command.env(env.clone())).map_err(failed)
+            System::default()
+                .run(&command.env(env.clone()))
+                .map_err(failed)
         };
-        let common = git(&["rev-parse", "--git-common-dir"])?.checked().map_err(failed)?;
+        let common = git(&["rev-parse", "--git-common-dir"])?
+            .checked()
+            .map_err(failed)?;
         let set = git(&["config", "--show-origin", "--get-all", "core.hooksPath"])?;
         // git exits 1 where no setting names the path.
         let set = match set.code {
@@ -114,7 +135,9 @@ impl HookFolder {
     pub fn lay(&self, name: &str, text: &str) -> io::Result<Laying> {
         let path = self.path(name);
         match Hook::read(&path)? {
-            Some(standing) if standing.text == text && standing.runs => return Ok(Laying::Stood),
+            Some(standing) if standing.text == text && standing.runs => {
+                return Ok(Laying::Stood)
+            }
             Some(standing) if !standing.is_cos(text) => return Ok(Laying::Someone(path)),
             _ => {}
         }
@@ -145,7 +168,11 @@ impl Hook {
 
     /// Whether co laid it, as one text of co's or another, `text` being the newest.
     pub fn is_cos(&self, text: &str) -> bool {
-        let marked = self.text.lines().nth(1).is_some_and(|line| line.starts_with(MARK));
+        let marked = self
+            .text
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with(MARK));
         marked || code(&self.text).eq(code(text))
     }
 }

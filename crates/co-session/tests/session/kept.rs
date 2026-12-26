@@ -1,15 +1,31 @@
 //! What transcripts are read to is kept under one name, so a daemon that reads them alike takes over the reads of the
 //! last.
 
-use std::fs;
-use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::{
+    fs,
+    os::unix::fs::MetadataExt as _,
+    path::Path,
+};
 
-use co_session::conversation::Reads;
-use co_session::summon::Summon;
+use co_session::{
+    conversation::Reads,
+    summon::Summon,
+};
 
-use crate::asked::{CO, Fields, Shape};
-use crate::company::{Company, LATER, T, at, instant};
+use crate::{
+    asked::{
+        CO,
+        Fields,
+        Shape,
+    },
+    company::{
+        Company,
+        LATER,
+        T,
+        at,
+        instant,
+    },
+};
 
 /// Two conversations of a member and one of another, with a line for each rule by which a read judges one.
 struct Read {
@@ -21,15 +37,24 @@ impl Read {
         let mut company = Company::new();
         company.say("dev-1", &Read::lines());
         Company::touch(&company.path("dev-1"), T + 3.0);
-        company.restart("dev-1", &[Fields::peer("later", T + 60.0), Fields::cut("b", T + 61.0)]);
-        company.raw("dev-1", &Fields::typed("tail", "not ended", T + 62.0).written());
+        company.restart(
+            "dev-1",
+            &[Fields::peer("later", T + 60.0), Fields::cut("b", T + 61.0)],
+        );
+        company.raw(
+            "dev-1",
+            &Fields::typed("tail", "not ended", T + 62.0).written(),
+        );
         Company::touch(&company.path("dev-1"), T + 63.0);
         let no_entry = Fields {
             origin: Shape::text("human"),
             ..Fields::cut("no entry", T + 61.0)
         };
         company.say("dev-4", &[no_entry]);
-        company.raw("dev-4", "{\"type\":\"user\",\"x\":\"[Request interrupted by user]\"\n");
+        company.raw(
+            "dev-4",
+            "{\"type\":\"user\",\"x\":\"[Request interrupted by user]\"\n",
+        );
         Company::touch(&company.path("dev-4"), T + 64.0);
         Read { company }
     }
@@ -50,8 +75,16 @@ impl Read {
         ]);
         let lines = vec![
             typed("go on"),
-            Fields::typed("reminder", "look <system-reminder>aside</system-reminder> here", T),
-            Fields::typed("pasted", "<pasted_content id=\"1\">theirs</pasted_content> mine", T),
+            Fields::typed(
+                "reminder",
+                "look <system-reminder>aside</system-reminder> here",
+                T,
+            ),
+            Fields::typed(
+                "pasted",
+                "<pasted_content id=\"1\">theirs</pasted_content> mine",
+                T,
+            ),
             Fields::said("blocks", blocks, T, Some("human")),
             Fields::typed("command", "<command-name>/clear</command-name>", T),
             said("nobody", None),
@@ -113,7 +146,11 @@ impl Read {
     /// `text` with what differs from one run to the next, the folder and the inodes, by names; `back` puts them in again.
     fn named(&self, mut text: String, back: bool) -> String {
         let mut names = Vec::new();
-        for (member, conversation) in [("dev-1", "c-dev-1"), ("dev-1", "c-dev-1-2"), ("dev-4", "c-dev-4")] {
+        for (member, conversation) in [
+            ("dev-1", "c-dev-1"),
+            ("dev-1", "c-dev-1-2"),
+            ("dev-4", "c-dev-4"),
+        ] {
             let path = self.company.conversation(member, conversation);
             let file = fs::metadata(&path).expect("a transcript");
             let folder = path.parent().expect("its folder").display().to_string();
@@ -143,7 +180,11 @@ fn transcripts_are_read_to_what_the_name_says() {
     let file = folder.path().join("reads");
     let fresh = read.named(read.saved(&file), false);
 
-    fs::write(&file, read.named(include_str!("data/kept-reads.txt").to_owned(), true)).expect("a file");
+    fs::write(
+        &file,
+        read.named(include_str!("data/kept-reads.txt").to_owned(), true),
+    )
+    .expect("a file");
     let kept = Reads::saved(&file).expect("they read");
     kept.save(&file).expect("they save");
     let again = read.named(fs::read_to_string(&file).expect("the reads"), false);

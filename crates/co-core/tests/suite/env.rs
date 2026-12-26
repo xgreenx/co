@@ -1,15 +1,31 @@
 //! A child's environment as this process holds it, a value that is not UTF-8 included.
 
-use std::collections::BTreeMap;
-use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::Command as Spawn;
-use std::time::Duration;
-use std::{env, fs};
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::PermissionsExt,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command as Spawn,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, System};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    System,
+};
 use co_fixtures::Program as _;
 
 const NAME: &str = "CO_ENV_NOT_UTF8";
@@ -33,7 +49,10 @@ fn a_variable_that_is_not_utf8_reaches_the_child_unchanged() {
 #[ignore = "its parent test runs it with the variable set"]
 fn inherited_by_the_child() {
     let env = Env::current();
-    assert_eq!(env.0.get(OsStr::new(NAME)).map(|v| v.as_bytes()), Some(VALUE));
+    assert_eq!(
+        env.0.get(OsStr::new(NAME)).map(|v| v.as_bytes()),
+        Some(VALUE)
+    );
     let argv = ["/usr/bin/printenv", NAME].map(String::from);
     let done = System::default()
         .run(&Command::new(argv, Duration::from_secs(10)).env(env))
@@ -43,8 +62,14 @@ fn inherited_by_the_child() {
 
 /// The PATH `path`, as co's own gh and git get it on a machine whose developer tools stand in `tools`.
 fn real(path: &str, tools: &Path) -> OsString {
-    let env = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(path))]));
-    env.real_with(tools).0.remove(OsStr::new("PATH")).expect("a PATH")
+    let env = Env(BTreeMap::from([(
+        OsString::from("PATH"),
+        OsString::from(path),
+    )]));
+    env.real_with(tools)
+        .0
+        .remove(OsStr::new("PATH"))
+        .expect("a PATH")
 }
 
 /// The PATH for co's own gh and git keeps an empty entry wherever it stands. Break: write a separator only after a non-empty kept entry, and `:/usr/bin` loses its
@@ -63,7 +88,10 @@ fn the_developer_tools_git_stands_once_right_before_the_system_s() {
     let tools = tempfile::tempdir().expect("a folder");
     fs::File::create(tools.path().join("git")).expect("a git");
     let with = format!("/opt/homebrew/bin:{}:/usr/bin:/bin", tools.path().display());
-    assert_eq!(real("/opt/homebrew/bin:/usr/bin:/bin", tools.path()), with.as_str());
+    assert_eq!(
+        real("/opt/homebrew/bin:/usr/bin:/bin", tools.path()),
+        with.as_str()
+    );
     assert_eq!(real(&with, tools.path()), with.as_str());
 }
 
@@ -73,7 +101,10 @@ fn a_path_stays_as_it_is_where_no_tools_git_or_no_system_folder_stands() {
     let tools = tempfile::tempdir().expect("a folder");
     assert_eq!(real("/usr/bin:/bin", tools.path()), "/usr/bin:/bin");
     fs::File::create(tools.path().join("git")).expect("a git");
-    assert_eq!(real("/opt/homebrew/bin:/bin", tools.path()), "/opt/homebrew/bin:/bin");
+    assert_eq!(
+        real("/opt/homebrew/bin:/bin", tools.path()),
+        "/opt/homebrew/bin:/bin"
+    );
 }
 
 /// A company shim is no gh: its folder leaves the PATH of the gh co runs itself, and the search goes on to the program
@@ -83,7 +114,10 @@ fn a_path_stays_as_it_is_where_no_tools_git_or_no_system_folder_stands() {
 fn a_company_shim_is_never_the_real_tool() {
     let dir = tempfile::tempdir().expect("a folder");
     let [shims, bin] = ["shims", "bin"].map(|name| dir.path().join(name));
-    for (folder, text) in [(&shims, "#!/bin/sh\n# co shim\nexit 1\n"), (&bin, "#!/bin/sh\n")] {
+    for (folder, text) in [
+        (&shims, "#!/bin/sh\n# co shim\nexit 1\n"),
+        (&bin, "#!/bin/sh\n"),
+    ] {
         fs::create_dir(folder).expect("a folder");
         folder.join("gh").script(text).expect("a program");
     }
@@ -97,7 +131,10 @@ fn a_company_shim_is_never_the_real_tool() {
         PathBuf::from("git"),
         "none on this PATH"
     );
-    assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
+    assert_eq!(
+        env.real().0.get(OsStr::new("PATH")),
+        Some(&bin.into_os_string())
+    );
 }
 
 /// What co starts itself builds with the real cargo and forge, never the stand-ins that send a member's build to the
@@ -117,7 +154,10 @@ fn the_folders_of_the_stand_ins_of_cargo_and_forge_leave_the_path_of_what_co_sta
     let path = env::join_paths([&cargo, &forge, &bin]).expect("a PATH");
     let env = Env(BTreeMap::from([(OsString::from("PATH"), path)]));
 
-    assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
+    assert_eq!(
+        env.real().0.get(OsStr::new("PATH")),
+        Some(&bin.into_os_string())
+    );
 }
 
 /// Breaks: take a file that nobody may run; read a relative folder from this process's own; look a
@@ -129,7 +169,9 @@ fn a_bare_name_starts_the_program_its_own_path_names_first() {
         let folder = dir.path().join(folder);
         fs::create_dir(&folder).expect("a folder");
         let program = folder.join("told-by-path");
-        program.script(&format!("#!/bin/sh\necho {says}\n")).expect("a program");
+        program
+            .script(&format!("#!/bin/sh\necho {says}\n"))
+            .expect("a program");
     }
     let unfit = dir.path().join("first/told-by-path");
     fs::set_permissions(&unfit, fs::Permissions::from_mode(0o644)).expect("its mode");
@@ -154,7 +196,9 @@ fn a_bare_name_starts_the_program_its_own_path_names_first() {
 
 #[test]
 fn a_gh_on_its_own_login_gets_no_token_of_the_callers() {
-    let named = |names: &[&str]| Env(names.iter().map(|name| (name.into(), "x".into())).collect());
+    let named = |names: &[&str]| {
+        Env(names.iter().map(|name| (name.into(), "x".into())).collect())
+    };
     let env = named(&["GH_TOKEN", "GITHUB_TOKEN", "GH_HOST", "PATH"]);
     assert_eq!(env.without_tokens(), named(&["GH_HOST", "PATH"]));
 }

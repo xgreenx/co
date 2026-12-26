@@ -1,10 +1,18 @@
 //! The store lock and the count of its holders, by which a write tells whether what it saw before it took the lock still
 //! holds.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _};
-use std::os::unix::fs::FileExt as _;
-use std::path::Path;
+use std::{
+    fs::{
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Read as _,
+    },
+    os::unix::fs::FileExt as _,
+    path::Path,
+};
 
 use co_core::IfThere as _;
 

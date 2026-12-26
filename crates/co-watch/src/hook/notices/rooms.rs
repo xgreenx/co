@@ -1,16 +1,45 @@
 //! Where the notices go, and what waits on a pull request or a run.
 
-use co_core::{At, Clock, PrState, PullRequestRef, Refusal, RunRef, Sha};
-use co_github::{GitHub, RunStand, Settlement};
-use co_messages::messages::WatcherNotice;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::{Awaited, Ending, Merge, Record, Settling, Wake};
-use co_messages::messages::room::Room;
-use co_messages::send::Settlements;
+use co_core::{
+    At,
+    Clock,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    RunRef,
+    Sha,
+};
+use co_github::{
+    GitHub,
+    RunStand,
+    Settlement,
+};
+use co_messages::{
+    messages::{
+        WatcherNotice,
+        mailroom::Mailroom,
+        record::{
+            Awaited,
+            Ending,
+            Merge,
+            Record,
+            Settling,
+            Wake,
+        },
+        room::Room,
+    },
+    send::Settlements,
+};
 use co_store::task::Task;
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::slice;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        HashSet,
+    },
+    slice,
+    sync::Arc,
+};
 
 /// Where the watcher's notices go.
 pub trait Notify: Send + Sync {
@@ -53,7 +82,12 @@ pub trait Settles: Send + Sync {
 
     /// Logs that `ending` of `pr` came, at `at` as GitHub gives it, else now, and takes the items that wait on it off the
     /// owner's list, each manager who added one told in the same write.
-    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Refusal>;
+    fn unlisted(
+        &self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: Option<At>,
+    ) -> Result<(), Refusal>;
 
     /// Each workflow run whose approval or end somebody waits to read of.
     fn runs(&self) -> BTreeSet<RunRef>;
@@ -87,10 +121,12 @@ impl Merging for Settlement {
     fn settling(&self) -> Option<Settling> {
         match self.state {
             PrState::Open => None,
-            PrState::Merged => Some(Settling::Merged(self.commit.as_ref().map(|commit| Merge {
-                head: self.head.to_string(),
-                commit: commit.to_string(),
-            }))),
+            PrState::Merged => {
+                Some(Settling::Merged(self.commit.as_ref().map(|commit| Merge {
+                    head: self.head.to_string(),
+                    commit: commit.to_string(),
+                })))
+            }
             PrState::Closed => Some(Settling::Closed),
         }
     }
@@ -99,7 +135,11 @@ impl Merging for Settlement {
 /// Where a linked pull request's merge, close or reopening is recorded in an open task linking it.
 pub trait TaskSettles: Send + Sync {
     /// Records in `task` the state GitHub reports for each of its linked PRs in `states`, and the steps that decides.
-    fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal>;
+    fn settled(
+        &self,
+        task: &Task,
+        states: &[(&PullRequestRef, PrState)],
+    ) -> Result<(), Refusal>;
 }
 
 /// GitHub, read for how a pull request a park or an item on the owner's list would wait on ended already.
@@ -142,8 +182,11 @@ impl Settles for RoomNotices {
     }
 
     fn lined(&self, pr: &PullRequestRef, head: &Sha) -> bool {
-        self.room
-            .read(|mailroom| mailroom.merge_lines(pr).any(|line| line.sha == head.as_str()))
+        self.room.read(|mailroom| {
+            mailroom
+                .merge_lines(pr)
+                .any(|line| line.sha == head.as_str())
+        })
     }
 
     fn waited(&self) -> Vec<PullRequestRef> {
@@ -158,7 +201,12 @@ impl Settles for RoomNotices {
         asked: &BTreeSet<String>,
     ) -> Result<Vec<String>, Refusal> {
         let at = at.unwrap_or_else(|| self.clock.now().into());
-        let authors = |mailroom: &Mailroom| mailroom.merge_lines(pr).map(|line| line.by.clone()).collect();
+        let authors = |mailroom: &Mailroom| {
+            mailroom
+                .merge_lines(pr)
+                .map(|line| line.by.clone())
+                .collect()
+        };
         let answered = match &how {
             Settling::Merged(Some(_)) => self.room.read(authors),
             Settling::Merged(None) | Settling::Closed => Vec::new(),
@@ -170,8 +218,12 @@ impl Settles for RoomNotices {
     }
 
     fn listed(&self) -> BTreeSet<PullRequestRef> {
-        self.room
-            .read(|mailroom| mailroom.awaited_items().filter_map(|item| item.link.clone()).collect())
+        self.room.read(|mailroom| {
+            mailroom
+                .awaited_items()
+                .filter_map(|item| item.link.clone())
+                .collect()
+        })
     }
 
     fn listed_since(&self, pr: &PullRequestRef) -> Option<At> {
@@ -195,7 +247,12 @@ impl Settles for RoomNotices {
             .read(|mailroom| mailroom.merge_told(pr).map(str::to_owned).collect())
     }
 
-    fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Refusal> {
+    fn unlisted(
+        &self,
+        pr: &PullRequestRef,
+        ending: &Ending,
+        at: Option<At>,
+    ) -> Result<(), Refusal> {
         let at = at.unwrap_or_else(|| self.clock.now().into());
         self.room
             .end_items(pr, ending, at)

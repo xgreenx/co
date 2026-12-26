@@ -1,10 +1,22 @@
 //! The index: each piece of code that runs, and who names it.
 
-use crate::{Kind, Place, Source};
+use crate::{
+    Kind,
+    Place,
+    Source,
+};
 use co_core::Sha;
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::Not;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::Not,
+};
 
 /// The number of the form below, raised with each change of a field: a file of another form is passed over.
 pub(crate) const FORM: u32 = 2;

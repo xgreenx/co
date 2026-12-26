@@ -1,6 +1,9 @@
 //! Names a test gives by hand.
 
-use co_core::{CompanySession, MemberName};
+use co_core::{
+    CompanySession,
+    MemberName,
+};
 
 /// `name` as a member's name; a spelling no member has ends the test.
 pub fn member_name(name: &str) -> MemberName {

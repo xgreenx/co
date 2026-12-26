@@ -2,19 +2,45 @@
 //! as they were; and which verdicts read the PR's own lines as they are at a commit, whatever base they were
 //! given on.
 
-use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap};
-use std::convert::Infallible;
-use std::error::Error;
-use std::fs;
-use std::io;
-use std::num::NonZeroUsize;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+        hash_map::Entry,
+    },
+    convert::Infallible,
+    error::Error,
+    fs,
+    io,
+    num::NonZeroUsize,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        Mutex,
+        MutexGuard,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{NotASha, PullRequestRef, Refuses, Replace as _, Repo, ScopedAnswer, Sha, Verdict, Whole as _};
+use co_core::{
+    NotASha,
+    PullRequestRef,
+    Refuses,
+    Replace as _,
+    Repo,
+    ScopedAnswer,
+    Sha,
+    Verdict,
+    Whole as _,
+};
 use lru::LruCache;
 use thiserror::Error;
 
@@ -26,18 +52,41 @@ mod lent;
 mod second_look;
 
 use announced::Announced;
-pub use announced::{News, STANDS};
-pub use carried::{Carried, Recorder, Untold};
-pub use copies::{Copies, TellsCompares};
+pub use announced::{
+    News,
+    STANDS,
+};
+pub use carried::{
+    Carried,
+    Recorder,
+    Untold,
+};
+pub use copies::{
+    Copies,
+    TellsCompares,
+};
 pub use edits::Step;
-pub use lent::{CarryAnswer, CarryAsk, CarryQuestion, CarryRoute, Lent};
+pub use lent::{
+    CarryAnswer,
+    CarryAsk,
+    CarryQuestion,
+    CarryRoute,
+    Lent,
+};
 pub use second_look::SecondLook;
 
-use crate::github::answers::Answers;
-use crate::github::beside::Beside as _;
-use crate::github::error::GitHubError;
-use crate::github::pull_request::{Base, Compare, Tips};
-use crate::github::{GitHub, Result};
+use crate::github::{
+    GitHub,
+    Result,
+    answers::Answers,
+    beside::Beside as _,
+    error::GitHubError,
+    pull_request::{
+        Base,
+        Compare,
+        Tips,
+    },
+};
 
 /// How long a PR's base branch and a head's answer are reused where no event tells of a change, and how long a read that
 /// failed is.
@@ -52,7 +101,8 @@ pub const KEPT_PATCHES: usize = 32 << 20;
 /// write decides it.
 ///
 /// What a look judged by the copies counts for no merge.
-static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A merge judged: its repository, base branch and merge commit, and whether GitHub told that the branch holds it.
 type Judged = (Repo, String, Sha, bool);
@@ -101,11 +151,20 @@ impl Known {
 
     /// The same for who merges: whether a branch holds a commit is asked of GitHub, which merges into it.
     pub fn for_merges(self) -> Self {
-        Self { merges: true, ..self }
+        Self {
+            merges: true,
+            ..self
+        }
     }
 
     /// Whether the history of `newer` holds `older`.
-    fn holds(&self, github: &dyn GitHub, repo: &Repo, newer: &Sha, older: &Sha) -> Result<bool> {
+    fn holds(
+        &self,
+        github: &dyn GitHub,
+        repo: &Repo,
+        newer: &Sha,
+        older: &Sha,
+    ) -> Result<bool> {
         match self.copies() {
             Some(by) => by.holds(repo, newer, older),
             None => github.contains(repo, older, newer.as_str()),
@@ -119,11 +178,17 @@ impl Known {
 
     /// The same, whose commits `by` compares.
     pub fn compared_by(self, by: Arc<dyn TellsCompares>) -> Self {
-        Self { by: Some(by), ..self }
+        Self {
+            by: Some(by),
+            ..self
+        }
     }
 
     fn path(&self, repo: &Repo, sha: &Sha) -> PathBuf {
-        self.root.join("parents").join(repo.as_str()).join(sha.as_str())
+        self.root
+            .join("parents")
+            .join(repo.as_str())
+            .join(sha.as_str())
     }
 
     /// The parents kept for `sha`, or None. An entry with a word that is no full sha is none: only shas reach GitHub's
@@ -131,7 +196,8 @@ impl Known {
     pub fn parents(&self, repo: &Repo, sha: &Sha) -> Option<Vec<Sha>> {
         let path = self.path(repo, sha);
         let text = fs::read_to_string(&path).ok()?;
-        let parents: std::result::Result<Vec<Sha>, NotASha> = text.split_whitespace().map(str::parse).collect();
+        let parents: std::result::Result<Vec<Sha>, NotASha> =
+            text.split_whitespace().map(str::parse).collect();
         parents
             .inspect_err(|_| {
                 tracing::warn!(path = %path.display(), "the carry reads a kept parents entry that is no list of shas as none");
@@ -141,7 +207,12 @@ impl Known {
 
     /// The compare of `pair`, a base and a head: one between two commits never changes, so it is kept, and so is the
     /// answer that its list of files is cut short.
-    fn compare(&self, github: &dyn GitHub, repo: &Repo, (base, head): (&Sha, &Sha)) -> Result<Compared> {
+    fn compare(
+        &self,
+        github: &dyn GitHub,
+        repo: &Repo,
+        (base, head): (&Sha, &Sha),
+    ) -> Result<Compared> {
         let key = (repo.clone(), base.clone(), head.clone());
         if let Some(kept) = self.compares.enter().kept.get(&key) {
             return Ok(kept.clone());
@@ -161,16 +232,25 @@ impl Known {
 
     /// Whether the two compares of `pairs`, each from a base to a head, hold the same lines. `github` is asked for both
     /// at once.
-    fn alike(&self, github: &dyn GitHub, repo: &Repo, pairs: [(&Sha, &Sha); 2], whole: bool) -> Result<bool> {
+    fn alike(
+        &self,
+        github: &dyn GitHub,
+        repo: &Repo,
+        pairs: [(&Sha, &Sha); 2],
+        whole: bool,
+    ) -> Result<bool> {
         let [one, other] = pairs;
         let (one, other) = thread::scope(|scope| {
             // The same pair twice is one question.
-            let ahead = (one != other).then(|| scope.beside(|| self.compare(github, repo, other)));
+            let ahead = (one != other)
+                .then(|| scope.beside(|| self.compare(github, repo, other)));
             let one = self.compare(github, repo, one);
-            let other = ahead.map_or_else(|| self.compare(github, repo, other), ScopedAnswer::joined);
+            let other = ahead
+                .map_or_else(|| self.compare(github, repo, other), ScopedAnswer::joined);
             (one, other)
         });
-        let lines = |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
+        let lines =
+            |compared: Compared| Lines::of(&*compared.map_err(GitHubError::Kept)?, whole);
         Ok(lines(one?)? == lines(other?)?)
     }
 
@@ -226,7 +306,8 @@ impl Lines {
     /// other file GitHub gives no patch for (binary, too large, a mode change) hides what it changes, and so does a
     /// patch GitHub cut short, whose `+` and `-` lines are fewer than its count: both are errors.
     pub fn of(compare: &Compare, whole: bool) -> Result<Self> {
-        let first_five = |names: Vec<&str>| names.into_iter().take(5).collect::<Vec<_>>().join(", ");
+        let first_five =
+            |names: Vec<&str>| names.into_iter().take(5).collect::<Vec<_>>().join(", ");
         let missing: Vec<&str> = compare
             .files
             .iter()
@@ -245,7 +326,9 @@ impl Lines {
             .map(|f| f.filename.as_str())
             .collect();
         if !cut.is_empty() {
-            return Err(GitHubError::CutPatch { files: first_five(cut) });
+            return Err(GitHubError::CutPatch {
+                files: first_five(cut),
+            });
         }
         let files = compare
             .files
@@ -370,7 +453,10 @@ impl Compares {
     /// How many bytes the patches of `compared` hold.
     fn weight(compared: &Compared) -> usize {
         let files = compared.iter().flat_map(|compare| &compare.files);
-        files.filter_map(|file| file.patch.as_ref()).map(String::len).sum()
+        files
+            .filter_map(|file| file.patch.as_ref())
+            .map(String::len)
+            .sum()
     }
 
     /// Keeps `compared` for `pair`, and lets go of what goes past [`KEPT_COMPARES`] or [`KEPT_PATCHES`].
@@ -430,7 +516,11 @@ pub struct KeptCarry {
 
 impl KeptCarry {
     /// Nothing read yet of `github`, with parents kept in `known`, timed by `clock`.
-    pub fn new(github: Arc<dyn GitHub + Send + Sync>, known: Known, clock: SharedClock) -> KeptCarry {
+    pub fn new(
+        github: Arc<dyn GitHub + Send + Sync>,
+        known: Known,
+        clock: SharedClock,
+    ) -> KeptCarry {
         KeptCarry {
             github,
             known,
@@ -448,7 +538,10 @@ impl KeptCarry {
 
     /// The same, whose carries call a reviewer again as `second_look` says.
     pub fn looking(self, second_look: SecondLook) -> KeptCarry {
-        KeptCarry { second_look, ..self }
+        KeptCarry {
+            second_look,
+            ..self
+        }
     }
 
     /// A carry for one pass, which knows what the ones before it read and asks again for what failed before it began:
@@ -482,7 +575,11 @@ impl KeptCarry {
 
     /// `ask`'s answer from a carry for who merges: what it was told or read of a request and of a branch longer than
     /// `age` ago counts for nothing, and which commit a branch holds is asked of GitHub.
-    pub fn lend_anew<T>(&self, age: Duration, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
+    pub fn lend_anew<T>(
+        &self,
+        age: Duration,
+        ask: impl FnOnce(&mut Carry<'_>) -> T,
+    ) -> T {
         let known = self.known.clone().for_merges();
         ask(&mut Carry {
             since: (self.clock)().saturating_sub(age),
@@ -537,7 +634,10 @@ impl<'a> Carry<'a> {
 
     /// The same, which calls a reviewer again as `second_look` says.
     pub fn looking(self, second_look: SecondLook) -> Carry<'a> {
-        Carry { second_look, ..self }
+        Carry {
+            second_look,
+            ..self
+        }
     }
 
     /// While `held`, reuses each answer already read whatever its age, as a store write does with the answers read
@@ -563,10 +663,14 @@ impl<'a> Carry<'a> {
             let now = (carry.clock)();
             let mut bases = carry.read.bases.enter();
             let kept = bases.get(pr);
-            let named = kept.and_then(|(_, kept)| kept.as_ref().ok()).map(|kept| &kept.branch);
+            let named = kept
+                .and_then(|(_, kept)| kept.as_ref().ok())
+                .map(|kept| &kept.branch);
             let same = named == Some(&tips.base.branch);
             let moved = named.is_some() && !same;
-            if kept.is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked)) {
+            if kept
+                .is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked))
+            {
                 return;
             }
             bases.insert(pr.clone(), (asked, Ok(tips.base.clone())));
@@ -597,7 +701,11 @@ impl<'a> Carry<'a> {
 
     /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first; read again after `FRESH`
     /// unless held ([`Carry::hold`]).
-    pub fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
+    pub fn heads(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+    ) -> Result<Vec<Sha>, CarryError> {
         self.alone(pr, |carry| {
             let now = (carry.clock)();
             let key = (pr.clone(), sha.clone());
@@ -608,7 +716,9 @@ impl<'a> Carry<'a> {
                 return Ok(heads.clone());
             }
             carry.unfailed(pr, sha)?;
-            let heads = carry.chain(pr, sha).map_err(|error| carry.fail(pr, sha, error))?;
+            let heads = carry
+                .chain(pr, sha)
+                .map_err(|error| carry.fail(pr, sha, error))?;
             let kept = carry.kept_at((carry.clock)());
             let mut read = carry.read.heads.enter();
             read.retain(|_, (at, _)| kept(*at));
@@ -681,7 +791,9 @@ impl<'a> Carry<'a> {
             match self.carried(pr, &merge) {
                 Ok(None) => return Ok(heads),
                 // Only forged parents entries name a sha twice, and they carry nothing.
-                Ok(Some(earlier)) if earlier == *sha || heads.contains(&earlier) => return Ok(Vec::new()),
+                Ok(Some(earlier)) if earlier == *sha || heads.contains(&earlier) => {
+                    return Ok(Vec::new())
+                }
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
                     if self.first("chain", pr, &[sha]) {
@@ -702,7 +814,11 @@ impl<'a> Carry<'a> {
 
     /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
     /// failure of a read is kept with the commit the verdict was given at.
-    pub fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+    pub fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         let Some(read_on) = &verdict.base_sha else {
             return Ok(false);
         };
@@ -714,7 +830,12 @@ impl<'a> Carry<'a> {
 
     /// Whether the base tip `after` was given on holds the one `before` was given on; no where either names none. The
     /// failure of a read is kept with the commit `after` was given at.
-    pub fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+    pub fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, CarryError> {
         let (Some(old), Some(new)) = (&before.base_sha, &after.base_sha) else {
             return Ok(false);
         };
@@ -787,10 +908,14 @@ impl<'a> Carry<'a> {
         let key = (repo.clone(), branch.clone(), sha.clone());
         let now = (self.clock)();
         let apart = self.read.apart.enter().get(&key).map(|(asked, ())| *asked);
-        if apart.is_some_and(|asked| asked >= self.since && self.stood(repo, branch, asked, now)) {
+        if apart.is_some_and(|asked| {
+            asked >= self.since && self.stood(repo, branch, asked, now)
+        }) {
             return Ok(false);
         }
-        let held = self.github.contains(repo, sha, &format!("refs/heads/{branch}"))?;
+        let held = self
+            .github
+            .contains(repo, sha, &format!("refs/heads/{branch}"))?;
         if !held {
             let mut apart = self.read.apart.enter();
             apart.retain(|_, (asked, ())| now.saturating_sub(*asked) < STANDS);
@@ -819,14 +944,21 @@ impl<'a> Carry<'a> {
         };
         let base = self.base(pr)?;
         let by_github = self.known.copies().is_none();
-        let key = (repo.to_owned(), base.branch.clone(), merge.clone(), by_github);
+        let key = (
+            repo.to_owned(),
+            base.branch.clone(),
+            merge.clone(),
+            by_github,
+        );
         if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }
         // Nearly every merge took the base in, so its lines are asked for beside that.
         let (github, known) = (self.github, &self.known);
         let (held, alike) = thread::scope(|scope| {
-            let alike = scope.beside(|| known.alike(github, repo, [(merged, merge), (merged, head)], false));
+            let alike = scope.beside(|| {
+                known.alike(github, repo, [(merged, merge), (merged, head)], false)
+            });
             (self.in_branch(repo, &base, merged), alike.joined())
         });
         if !held? {
@@ -842,7 +974,12 @@ impl<'a> Carry<'a> {
     /// compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on
     /// (`same`), or against a PR below that has merged since (`landed`). A verdict with no recorded base tip, or an
     /// answer without those lines, is no.
-    pub fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+    pub fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         let Some(given) = &verdict.sha else {
             return Ok(false);
         };
@@ -879,7 +1016,13 @@ impl<'a> Carry<'a> {
     /// every line and hunk header is alike and the base changed no file of the PR between the two tips, or each line it
     /// adds or takes out stands where the base's own change moved it ([`Carry::placed`]). No for a verdict with no
     /// recorded base tip.
-    pub fn same(&mut self, repo: &Repo, tip: &Sha, head: &Sha, verdict: &Verdict) -> Result<bool> {
+    pub fn same(
+        &mut self,
+        repo: &Repo,
+        tip: &Sha,
+        head: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
@@ -899,16 +1042,34 @@ impl<'a> Carry<'a> {
     /// Whether the PR makes the same edits in both compares, each of a base tip and a head, where the later one starts
     /// from a commit that holds the start of the earlier one: a merge of the base whose conflicts were solved with no
     /// line of the PR changed.
-    fn placed(&mut self, repo: &Repo, then: (&Sha, &Sha), now: (&Sha, &Sha)) -> Result<bool> {
+    fn placed(
+        &mut self,
+        repo: &Repo,
+        then: (&Sha, &Sha),
+        now: (&Sha, &Sha),
+    ) -> Result<bool> {
         let read = self.told_apart(repo, then, now)?;
-        Ok(read.is_some_and(|[then, now, between]| then.makes_the_edits_of(&now, Some(&between))))
+        Ok(read.is_some_and(|[then, now, between]| {
+            then.makes_the_edits_of(&now, Some(&between))
+        }))
     }
 
     /// The two compares, each of a base tip and a head, and what the base changed between their starts; none where the
     /// later one starts from a commit that lacks the start of the earlier one.
-    fn told_apart(&mut self, repo: &Repo, then: (&Sha, &Sha), now: (&Sha, &Sha)) -> Result<Option<[Arc<Compare>; 3]>> {
-        let (then, now) = (self.compare(repo, then.0, then.1)?, self.compare(repo, now.0, now.1)?);
-        let (Ok(from), Ok(to)) = (then.merge_base.parse::<Sha>(), now.merge_base.parse::<Sha>()) else {
+    fn told_apart(
+        &mut self,
+        repo: &Repo,
+        then: (&Sha, &Sha),
+        now: (&Sha, &Sha),
+    ) -> Result<Option<[Arc<Compare>; 3]>> {
+        let (then, now) = (
+            self.compare(repo, then.0, then.1)?,
+            self.compare(repo, now.0, now.1)?,
+        );
+        let (Ok(from), Ok(to)) = (
+            then.merge_base.parse::<Sha>(),
+            now.merge_base.parse::<Sha>(),
+        ) else {
             return Ok(None);
         };
         let between = match from == to {
@@ -923,7 +1084,12 @@ impl<'a> Carry<'a> {
 
     /// What `pr` changes otherwise at `sha` than where `verdict` was given; none for a verdict with no recorded base
     /// tip, or where the answer does not show it.
-    pub fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
+    pub fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, CarryError> {
         let (Some(given), Some(base)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(None);
         };
@@ -965,7 +1131,13 @@ impl<'a> Carry<'a> {
     /// the base or `head` lacks what it merged as, since the patch then holds its lines too.
     /// The verdict was given on the base branch or on the other PR. Where two merged ones fit, nothing says which it
     /// stood on, so nothing is kept either.
-    fn landed(&mut self, pr: &PullRequestRef, base: &Base, head: &Sha, verdict: &Verdict) -> Result<bool> {
+    fn landed(
+        &mut self,
+        pr: &PullRequestRef,
+        base: &Base,
+        head: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool> {
         let (Some(given), Some(read_on)) = (&verdict.sha, &verdict.base_sha) else {
             return Ok(false);
         };
@@ -988,14 +1160,23 @@ impl<'a> Carry<'a> {
             }
             // It merged as it was read, with nothing edited on the way in.
             let (onto, merged) = (&below.onto, &below.landed);
-            if self.lines(repo, onto, merged, false)? != self.lines(repo, onto, &below.head, false)? {
+            if self.lines(repo, onto, merged, false)?
+                != self.lines(repo, onto, &below.head, false)?
+            {
                 continue;
             }
             // What else moved since the verdict: the PR below, the base before it merged, and the base after.
-            let moves = [(given, &below.head), (&below.head, onto), (merged, &base.tip)];
+            let moves = [
+                (given, &below.head),
+                (&below.head, onto),
+                (merged, &base.tip),
+            ];
             let mut apart = true;
             for (from, to) in moves {
-                apart &= self.compare(repo, from, to)?.paths().is_disjoint(&now.paths());
+                apart &= self
+                    .compare(repo, from, to)?
+                    .paths()
+                    .is_disjoint(&now.paths());
             }
             fits += usize::from(apart);
         }
@@ -1003,7 +1184,12 @@ impl<'a> Carry<'a> {
     }
 
     /// The other PRs merged into `base` that commits of `pr` belong to: a PR holds the commits of one it stood on.
-    fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &Sha) -> Result<Vec<Below>> {
+    fn below(
+        &mut self,
+        pr: &PullRequestRef,
+        base: &Base,
+        head: &Sha,
+    ) -> Result<Vec<Below>> {
         let key = (pr.clone(), head.clone(), base.tip.clone());
         if let Some(kept) = self.read.below.enter().get(&key) {
             return Ok(kept.clone());
@@ -1013,7 +1199,8 @@ impl<'a> Carry<'a> {
             if other.base != base.branch {
                 continue;
             }
-            if let Some(onto) = self.parents(&pr.repo, &other.landed)?.into_iter().next() {
+            if let Some(onto) = self.parents(&pr.repo, &other.landed)?.into_iter().next()
+            {
                 below.push(Below {
                     head: other.head,
                     landed: other.landed,
@@ -1043,7 +1230,12 @@ impl<'a> Carry<'a> {
     }
 
     /// The base of `pr` in `bases` that stands at `now`: past [`FRESH`] only one that the events bear out.
-    fn known_base<'b>(&self, bases: &'b Bases, pr: &PullRequestRef, now: Duration) -> Option<&'b KnownBase> {
+    fn known_base<'b>(
+        &self,
+        bases: &'b Bases,
+        pr: &PullRequestRef,
+        now: Duration,
+    ) -> Option<&'b KnownBase> {
         let (asked, base) = bases.get(pr)?;
         if base.is_err() && *asked < self.begun {
             return None;
@@ -1054,9 +1246,12 @@ impl<'a> Carry<'a> {
         let announced = self.read.announced.enter();
         let stands = || {
             let read = base.as_ref().ok();
-            announced.follows(&pr.repo, *asked, now) && read.is_some_and(|read| !announced.contradicts(pr, read))
+            announced.follows(&pr.repo, *asked, now)
+                && read.is_some_and(|read| !announced.contradicts(pr, read))
         };
-        let known = *asked >= self.since && !announced.moved(pr, *asked) && (self.fresh(*asked, now) || stands());
+        let known = *asked >= self.since
+            && !announced.moved(pr, *asked)
+            && (self.fresh(*asked, now) || stands());
         known.then_some(base)
     }
 
@@ -1111,7 +1306,13 @@ impl<'a> Carry<'a> {
         self.known.alike(self.github, repo, pairs, whole)
     }
 
-    fn lines(&mut self, repo: &Repo, base: &Sha, head: &Sha, whole: bool) -> Result<Lines> {
+    fn lines(
+        &mut self,
+        repo: &Repo,
+        base: &Sha,
+        head: &Sha,
+        whole: bool,
+    ) -> Result<Lines> {
         let compare = self.compare(repo, base, head)?;
         Lines::of(&compare, whole)
     }
@@ -1145,17 +1346,36 @@ pub trait Carries {
     /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first.
     fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Self::Error>;
     /// Whether `verdict`, given at another commit, still counts at `sha` of `pr`.
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, Self::Error>;
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, Self::Error>;
     /// What `pr` changes otherwise at `sha` than where `verdict` was given, where that tells who reads it again; none
     /// where every reviewer does.
-    fn step(&mut self, _pr: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<Option<Step>, Self::Error> {
+    fn step(
+        &mut self,
+        _pr: &PullRequestRef,
+        _sha: &Sha,
+        _verdict: &Verdict,
+    ) -> Result<Option<Step>, Self::Error> {
         Ok(None)
     }
     /// Whether the base `verdict` was given on is in the base branch `pr` has now. An approve given on
     /// another branch counts at no commit by its head alone.
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Self::Error>;
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, Self::Error>;
     /// Whether the base `after` was given on holds the one `before` was given on.
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
@@ -1172,22 +1392,41 @@ impl Carries for Carry<'_> {
         Carry::heads(self, pr, sha)
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         Carry::kept(self, pr, sha, verdict)
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, CarryError> {
         match self.second_look.enforce_reviews {
             true => Ok(None),
             false => Carry::step(self, pr, sha, verdict),
         }
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         Carry::on_base(self, pr, verdict)
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, CarryError> {
         Carry::reads_on(self, pr, before, after)
     }
 
@@ -1214,19 +1453,38 @@ impl Carries for Measured<'_, '_> {
         self.0.heads(pr, sha)
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         self.0.kept(pr, sha, verdict)
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, CarryError> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, CarryError> {
         Carry::step(self.0, pr, sha, verdict)
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, CarryError> {
         self.0.on_base(pr, verdict)
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, CarryError> {
         self.0.reads_on(pr, before, after)
     }
 
@@ -1250,20 +1508,38 @@ pub struct NoCarry;
 impl Carries for NoCarry {
     type Error = Infallible;
 
-    fn heads(&mut self, _pr: &PullRequestRef, _sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+    fn heads(
+        &mut self,
+        _pr: &PullRequestRef,
+        _sha: &Sha,
+    ) -> Result<Vec<Sha>, Infallible> {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _pr: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(
+        &mut self,
+        _pr: &PullRequestRef,
+        _sha: &Sha,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(false)
     }
 
     /// It knows no base, so a verdict counts at its own commit whatever it was given on.
-    fn on_base(&mut self, _pr: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(
+        &mut self,
+        _pr: &PullRequestRef,
+        _verdict: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _pr: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(
+        &mut self,
+        _pr: &PullRequestRef,
+        _before: &Verdict,
+        _after: &Verdict,
+    ) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -1284,19 +1560,38 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
         (**self).heads(pr, sha)
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
         (**self).kept(pr, sha, verdict)
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, C::Error> {
         (**self).step(pr, sha, verdict)
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
         (**self).on_base(pr, verdict)
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, C::Error> {
         (**self).reads_on(pr, before, after)
     }
 
@@ -1318,22 +1613,45 @@ impl<C: Carries> Carries for Option<C> {
     type Error = C::Error;
 
     fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, C::Error> {
-        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(pr, sha))
+        self.as_mut()
+            .map_or(Ok(Vec::new()), |carry| carry.heads(pr, sha))
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(false), |carry| carry.kept(pr, sha, verdict))
+    fn kept(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
+        self.as_mut()
+            .map_or(Ok(false), |carry| carry.kept(pr, sha, verdict))
     }
 
-    fn step(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<Option<Step>, C::Error> {
-        self.as_mut().map_or(Ok(None), |carry| carry.step(pr, sha, verdict))
+    fn step(
+        &mut self,
+        pr: &PullRequestRef,
+        sha: &Sha,
+        verdict: &Verdict,
+    ) -> Result<Option<Step>, C::Error> {
+        self.as_mut()
+            .map_or(Ok(None), |carry| carry.step(pr, sha, verdict))
     }
 
-    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(true), |carry| carry.on_base(pr, verdict))
+    fn on_base(
+        &mut self,
+        pr: &PullRequestRef,
+        verdict: &Verdict,
+    ) -> Result<bool, C::Error> {
+        self.as_mut()
+            .map_or(Ok(true), |carry| carry.on_base(pr, verdict))
     }
 
-    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(
+        &mut self,
+        pr: &PullRequestRef,
+        before: &Verdict,
+        after: &Verdict,
+    ) -> Result<bool, C::Error> {
         self.as_mut()
             .map_or(Ok(true), |carry| carry.reads_on(pr, before, after))
     }

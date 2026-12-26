@@ -1,23 +1,51 @@
 //! The releases that rows and parked asks wait for: each one GitHub shows as published is recorded in the task whose
 //! plan names it and returns the asks parked until it, and a lead hears of one in a repository that GitHub does not show.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{MANAGER, Published, ReleaseRef};
-use co_github::{GitHub, GitHubError};
-use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::Room;
-use co_store::settings::Settings;
-use co_store::store::Store;
-use co_store::task::{LoadError, Tasks as _};
-use co_store::{Need, Needed, Stands, What};
+use co_core::{
+    MANAGER,
+    Published,
+    ReleaseRef,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+};
+use co_messages::messages::{
+    mailroom::MailroomError,
+    record::Wake,
+    room::Room,
+};
+use co_store::{
+    Need,
+    Needed,
+    Stands,
+    What,
+    settings::Settings,
+    store::Store,
+    task::{
+        LoadError,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 
-use crate::awaited::Awaited as _;
-use crate::duty::{Duty, PassError, Tell};
+use crate::{
+    awaited::Awaited as _,
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+};
 
 /// How long a release may be out before the rows that wait for it hear.
 const PACE: Duration = Duration::from_secs(60 * 60);
@@ -51,7 +79,9 @@ impl<G: GitHub> Releases<G> {
     /// Returns each ask parked until a release that is out, or that lies in a repository GitHub does not show, which
     /// nobody then hears of. One that did not read stays parked until the next pass.
     fn parked(&self, now: Timestamp) -> Result<(), MailroomError> {
-        let needs: Vec<Need> = self.room.read(|mailroom| mailroom.needs().cloned().collect());
+        let needs: Vec<Need> = self
+            .room
+            .read(|mailroom| mailroom.needs().cloned().collect());
         let stands = |need: Need| {
             let What::Release(release) = &need.what else {
                 return None;
@@ -82,7 +112,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
 
     /// A release that does not read is asked for again at the next pass. Its lead hears once that GitHub does not show its
     /// repository, and once more where it was shown in between.
-    fn pass(&mut self, hidden: &mut BTreeSet<ReleaseRef>, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        hidden: &mut BTreeSet<ReleaseRef>,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         self.parked(now)?;
         let awaited = self.awaited()?;
         hidden.retain(|release| awaited.contains_key(release));
@@ -94,8 +128,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                 }
                 Ok(true) => {
                     hidden.remove(&release);
-                    self.store
-                        .came(&task, Published { release }.into(), &self.settings.now().config.routing)?;
+                    self.store.came(
+                        &task,
+                        Published { release }.into(),
+                        &self.settings.now().config.routing,
+                    )?;
                 }
                 Err(GitHubError::Unreadable { repo }) => {
                     if hidden.insert(release.clone()) {
@@ -110,7 +147,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Releases<G> {
                         tells.push(Tell::ask(lead, text, Wake::Now));
                     }
                 }
-                Err(error) => tracing::warn!(%error, %release, %task, "a release that a row waits for did not read"),
+                Err(error) => {
+                    tracing::warn!(%error, %release, %task, "a release that a row waits for did not read")
+                }
             }
         }
         Ok(tells)

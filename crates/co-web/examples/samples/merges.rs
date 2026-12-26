@@ -1,17 +1,49 @@
 //! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
 //! `page.merge_titles`: what one of each is called.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{PullRequestRef, Refusal, Repo};
-use co_github::{Act, Before, MergeMethod, Seen};
-use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeStarted, Switch};
-use co_page::merges::{ListedTitles, MergeTitles, Merges, MergesAlone, RequestMerges, Titles};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Repo,
+    daemon::Serves as _,
+};
+use co_github::{
+    Act,
+    Before,
+    MergeMethod,
+    Seen,
+};
+use co_messages::messages::record::{
+    Merged,
+    PrHold,
+    Record,
+    SelfMergeEnded,
+    SelfMergeStarted,
+    Switch,
+};
+use co_page::merges::{
+    ListedTitles,
+    MergeTitles,
+    Merges,
+    MergesAlone,
+    RequestMerges,
+    Titles,
+};
 use co_shown::Line;
 
-use crate::{Company, Hand, LEAD, MEMBERS, NOW, Outcome};
+use crate::{
+    Company,
+    Hand,
+    LEAD,
+    MEMBERS,
+    NOW,
+    Outcome,
+};
 
 /// The settings' one repository.
 struct Site;
@@ -71,7 +103,10 @@ fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
 struct Named(BTreeMap<PullRequestRef, Line>);
 
 impl Titles for Named {
-    fn titles(&self, _: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+    fn titles(
+        &self,
+        _: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -87,7 +122,8 @@ pub(crate) fn titles() -> Outcome<MergeTitles> {
     let screen = merges.screens.screen()?;
     let named = |number, title: &str| -> Outcome<(PullRequestRef, Line)> {
         let pr = pull(number)?;
-        let title = Line::of(title, &screen, std::slice::from_ref(&pr.repo)).map_err(|_| "the title is hidden")?;
+        let title = Line::of(title, &screen, std::slice::from_ref(&pr.repo))
+            .map_err(|_| "the title is hidden")?;
         Ok((pr, title))
     };
     let titles = [

@@ -1,8 +1,10 @@
 //! Where a program that launchd or git started finds cargo.
 
-use std::env;
-use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::{
+    env,
+    ffi::OsStr,
+    path::PathBuf,
+};
 
 use co_core::Env;
 
@@ -14,7 +16,11 @@ pub(crate) trait FindsCargo {
 
 impl FindsCargo for Env {
     fn with_cargo(mut self) -> Env {
-        let named = |name: &str| self.0.get(OsStr::new(name)).filter(|value| !value.is_empty());
+        let named = |name: &str| {
+            self.0
+                .get(OsStr::new(name))
+                .filter(|value| !value.is_empty())
+        };
         let home = named("CARGO_HOME").map(PathBuf::from);
         let home = home.or_else(|| Some(PathBuf::from(named("HOME")?).join(".cargo")));
         let path = named("PATH").into_iter().flat_map(env::split_paths);

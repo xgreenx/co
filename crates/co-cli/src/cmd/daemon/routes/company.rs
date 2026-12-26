@@ -1,36 +1,55 @@
 //! The page's views of the company: its members, days, decisions and requests.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+};
 
 use co_core::Clock;
-use co_ledger::Projects;
-use co_ledger::notes::Showings;
-use co_messages::members::KeptStaff;
-use co_messages::msg::notices::WatcherSends;
-use co_page::day::Days;
-use co_page::decisions::EveryDecision;
-use co_page::follow::Follows;
-use co_page::gripes::GripeList;
-use co_page::look::Looks;
-use co_page::notes::LiveNotes;
-use co_page::roles::{Commits, RoleSetups};
-use co_page::stumble::Stumbles;
-use co_page::switches::Switched;
-use co_review::company::CompanyError;
-use co_review::decided::Holdings as _;
-use co_store::board::Boards;
-use co_store::publish::Logs;
+use co_ledger::{
+    Projects,
+    notes::Showings,
+};
+use co_messages::{
+    members::KeptStaff,
+    msg::notices::WatcherSends,
+};
+use co_page::{
+    day::Days,
+    decisions::EveryDecision,
+    follow::Follows,
+    gripes::GripeList,
+    look::Looks,
+    notes::LiveNotes,
+    roles::{
+        Commits,
+        RoleSetups,
+    },
+    stumble::Stumbles,
+    switches::Switched,
+};
+use co_review::{
+    company::CompanyError,
+    decided::Holdings as _,
+};
+use co_store::{
+    board::Boards,
+    publish::Logs,
+};
 use co_watch::queues::Queues;
 
 use super::Handlers;
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    Daemon,
+    common::Common,
+};
 
 impl Common<'_> {
     /// The handlers of the board, the queue, the staff list and what the page shows of the whole company.
     pub fn company(&self) -> Handlers {
-        let Daemon { home, store, id, .. } = self.daemon;
+        let Daemon {
+            home, store, id, ..
+        } = self.daemon;
         let setups = RoleSetups {
             main: self.daemon.main.clone(),
             settings: self.daemon.settings.clone(),

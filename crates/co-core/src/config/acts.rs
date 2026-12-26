@@ -2,22 +2,45 @@
 //! one folder with the company's own programs that do some.
 
 use crate::Refuses;
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
-use std::str::FromStr;
-use std::{fmt, fs, io};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt,
+    fs,
+    io,
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+};
 
 use crate::IfThere as _;
 use serde::Deserialize;
 use thiserror::Error;
 use toml::de::Error as TomlError;
 
-use super::Build;
-use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
-use crate::company::{OWNER_WORD, running};
-use crate::heard::{Seen, heard};
-use crate::subject::Repo;
+use super::{
+    Build,
+    merge::{
+        Account,
+        ByRepo,
+        ByRepoError,
+        UnknownWord,
+    },
+};
+use crate::{
+    company::{
+        OWNER_WORD,
+        running,
+    },
+    heard::{
+        Seen,
+        heard,
+    },
+    subject::Repo,
+};
 
 /// The tables, in the folder of the programs.
 const ACTS: &str = "acts.toml";
@@ -59,7 +82,9 @@ impl ProgramFile {
 
 /// Text that is no program's file name.
 #[derive(Debug, Error)]
-#[error("{0:?} is no name of a program's file: a bare name, with no dot or dash at its start")]
+#[error(
+    "{0:?} is no name of a program's file: a bare name, with no dot or dash at its start"
+)]
 pub struct NoProgramFile(String);
 
 impl TryFrom<String> for ProgramFile {
@@ -69,7 +94,9 @@ impl TryFrom<String> for ProgramFile {
         let mut parts = Path::new(&name).components();
         match (parts.next(), parts.next()) {
             (Some(Component::Normal(only)), None)
-                if only == name.as_str() && !name.starts_with(['.', '-']) && !name.contains(char::is_control) =>
+                if only == name.as_str()
+                    && !name.starts_with(['.', '-'])
+                    && !name.contains(char::is_control) =>
             {
                 Ok(ProgramFile(name))
             }
@@ -125,7 +152,8 @@ impl FromStr for Doer {
         };
         let of_github = |login: &str| {
             let name = login.strip_suffix("[bot]").unwrap_or(login);
-            (1..=LONGEST_LOGIN).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            (1..=LONGEST_LOGIN).contains(&name.len())
+                && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         };
         if let Some(login) = login.filter(|login| !of_github(login)) {
             return Err(NoDoer::Login(login.to_owned()));
@@ -144,7 +172,9 @@ impl fmt::Display for Doer {
             Doer::Account(Account::Owner) => f.write_str(OWNER_WORD),
             Doer::Program { file, login } => {
                 write!(f, "{PROGRAM}{}", file.0)?;
-                login.iter().try_for_each(|login| write!(f, "{LOGIN}{login}"))
+                login
+                    .iter()
+                    .try_for_each(|login| write!(f, "{LOGIN}{login}"))
             }
         }
     }
@@ -221,7 +251,8 @@ impl Named {
             .map(|(repo, doer)| Ok((repo, read(doer)?)))
             .collect::<Result<BTreeMap<_, _>, NoDoer>>()
             .map_err(|source| ActsError::Doer { place, source })?;
-        rows.try_into().map_err(|source| ActsError::Repos { place, source })
+        rows.try_into()
+            .map_err(|source| ActsError::Repos { place, source })
     }
 }
 
@@ -317,10 +348,13 @@ impl Doers {
 
     fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
         let kinds = [&self.merge, &self.approve, &self.apply, &self.release];
-        kinds.into_iter().flat_map(ByRepo::sets).filter_map(|doer| match doer {
-            Doer::Account(_) => None,
-            Doer::Program { file, .. } => Some(file),
-        })
+        kinds
+            .into_iter()
+            .flat_map(ByRepo::sets)
+            .filter_map(|doer| match doer {
+                Doer::Account(_) => None,
+                Doer::Program { file, .. } => Some(file),
+            })
     }
 }
 
@@ -364,7 +398,9 @@ impl Acts {
     /// account.
     pub fn has_app(folder: &Path, build: &Path) -> Result<bool, ActsError> {
         let stands = |path: PathBuf| {
-            let seen = |&stands: &bool| heard(&path, if stands { Seen::Stands } else { Seen::Missing });
+            let seen = |&stands: &bool| {
+                heard(&path, if stands { Seen::Stands } else { Seen::Missing })
+            };
             let stands = path.try_exists().inspect(seen);
             stands.map_err(|source| ActsError::Unread { path, source })
         };
@@ -380,7 +416,9 @@ impl Acts {
 
     /// The company's own programs that do some act, one named twice listed twice.
     pub fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
-        [&self.members, &self.press].into_iter().flat_map(Doers::programs)
+        [&self.members, &self.press]
+            .into_iter()
+            .flat_map(Doers::programs)
     }
 
     /// The tables in `folder`, for a company that has an App or none.
@@ -392,10 +430,12 @@ impl Acts {
             heard(&path, text.map_or(Seen::Missing, Seen::Text));
         }
         let file: ActsFile = match read {
-            Ok(Some(text)) => toml::from_str(&text).map_err(|source| ActsError::Unparsed {
-                path,
-                source: Box::new(source),
-            })?,
+            Ok(Some(text)) => {
+                toml::from_str(&text).map_err(|source| ActsError::Unparsed {
+                    path,
+                    source: Box::new(source),
+                })?
+            }
             Ok(None) => ActsFile::default(),
             Err(source) => return Err(ActsError::Unread { path, source }),
         };
@@ -409,15 +449,25 @@ impl Acts {
         Ok(Acts {
             members: Doers {
                 merge: act.merge.doers("[act] merge", owner.clone(), doer)?,
-                approve: act.approve.doers("[act] approve", Doer::Account(members), |word| {
-                    accounts.approver(word).map(Doer::Account)
-                })?,
-                apply: act.apply.doers("[act] apply", Doer::Account(members), login)?,
-                release: act.release.doers("[act] release", Doer::Account(members), login)?,
+                approve: act.approve.doers(
+                    "[act] approve",
+                    Doer::Account(members),
+                    |word| accounts.approver(word).map(Doer::Account),
+                )?,
+                apply: act
+                    .apply
+                    .doers("[act] apply", Doer::Account(members), login)?,
+                release: act.release.doers(
+                    "[act] release",
+                    Doer::Account(members),
+                    login,
+                )?,
             },
             press: Doers {
                 merge: press.merge.doers("[press] merge", owner.clone(), doer)?,
-                approve: press.approve.doers("[press] approve", owner.clone(), doer)?,
+                approve: press
+                    .approve
+                    .doers("[press] approve", owner.clone(), doer)?,
                 apply: press.apply.doers("[press] apply", owner.clone(), doer)?,
                 release: press.release.doers("[press] release", owner, doer)?,
             },

@@ -2,45 +2,114 @@
 //! quiet window of a member's roles, a person's stop in its transcript, and a watcher's wake of it; and the members'
 //! transcripts and rows the daemon's safeguard stops duty reads over the same company.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::error::Error;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufRead as _, BufReader, Write as _};
-use std::os::unix::fs::{FileExt, symlink};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::LazyLock;
-use std::sync::{Arc, mpsc};
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    error::Error,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Write as _,
+    },
+    os::unix::fs::{
+        FileExt,
+        symlink,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        LazyLock,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_cli::cmd::daemon::gaps::LockGaps;
-use co_cli::cmd::daemon::hearing::StoreHearing;
-use co_cli::cmd::daemon::locked::LockedSessions;
-use co_cli::cmd::daemon::staffed::StoreStaffed;
-use co_cli::cmd::msg::ANSWER;
+use co_cli::cmd::{
+    daemon::{
+        gaps::LockGaps,
+        hearing::StoreHearing,
+        locked::LockedSessions,
+        staffed::StoreStaffed,
+    },
+    msg::ANSWER,
+};
 use co_command::lock::LockFolder;
-use co_core::company::OWNER;
-use co_core::{Home, Pid, SessionRecord, SystemClock, TEAM_LEAD};
-use co_fixtures::company_session;
-use co_fixtures::staff::{held, hired};
-use co_fixtures::tasks::TaskFolder;
-use co_fixtures::transcript::StopMark;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::Sent;
-use co_messages::messages::{HELD, LIFTED, PANEL, WATCHER};
-use co_messages::msg::held::Present;
-use co_messages::msg::wait::Hearing;
+use co_core::{
+    Home,
+    Pid,
+    SessionRecord,
+    SystemClock,
+    TEAM_LEAD,
+    company::OWNER,
+};
+use co_fixtures::{
+    company_session,
+    staff::{
+        held,
+        hired,
+    },
+    tasks::TaskFolder,
+    transcript::StopMark,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        HELD,
+        LIFTED,
+        PANEL,
+        WATCHER,
+        record::Sent,
+    },
+    msg::{
+        held::Present,
+        wait::Hearing,
+    },
+};
 use co_session::conversation::Reads;
 use co_store::store::Store;
-use co_watch::duty::Duty as _;
-use co_watch::ring::{RingState, Waking};
-use co_watch::safeguards::{Row, Staffed};
-use co_watch::state::StateFile;
-use jiff::{SignedDuration, Timestamp};
-use nix::sys::stat::{Mode, utimes};
-use nix::sys::time::TimeVal;
-use nix::unistd::mkfifo;
+use co_watch::{
+    duty::Duty as _,
+    ring::{
+        RingState,
+        Waking,
+    },
+    safeguards::{
+        Row,
+        Staffed,
+    },
+    state::StateFile,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use nix::{
+    sys::{
+        stat::{
+            Mode,
+            utimes,
+        },
+        time::TimeVal,
+    },
+    unistd::mkfifo,
+};
 use tempfile::TempDir;
 
 const MANAGER: &str = "local_mgr";
@@ -61,7 +130,8 @@ static HIRED: LazyLock<[String; 2]> = LazyLock::new(|| {
         hired("2026-12-17T10:33:00+00:00", DEV, "dev-1", "developer"),
     ]
 });
-static HOLD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
+static HOLD: LazyLock<String> =
+    LazyLock::new(|| held("2026-12-17T10:40:01.482113+00:00", "u-1", "stop all"));
 
 /// A company of a manager and a developer in a home of its own, and the hearing over it.
 struct Company {
@@ -80,7 +150,9 @@ impl Company {
     fn sent(sender: &str, text: &str) -> Sent {
         Sent {
             id: "M-0001".parse().unwrap_or_else(|e| panic!("{e}")),
-            at: "2026-12-17T10:50:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            at: "2026-12-17T10:50:00+00:00"
+                .parse()
+                .unwrap_or_else(|e| panic!("{e}")),
             sender: sender.to_owned(),
             name: String::new(),
             to: vec![DEV.to_owned()],
@@ -113,7 +185,10 @@ impl Company {
 
     /// The roster's log.
     fn roster(&self, lines: &[&str]) {
-        Company::write(&self.path("tasks/staff/events.jsonl"), &(lines.join("\n") + "\n"));
+        Company::write(
+            &self.path("tasks/staff/events.jsonl"),
+            &(lines.join("\n") + "\n"),
+        );
     }
 
     fn hearing(&self) -> StoreHearing {
@@ -162,7 +237,8 @@ impl Company {
 
     /// A person's stop `ago`: the marker Claude Code writes when a turn is cut, without its newline.
     fn marker(ago: Duration) -> String {
-        let at = Timestamp::now() - SignedDuration::try_from(ago).unwrap_or_else(|e| panic!("{e}"));
+        let at = Timestamp::now()
+            - SignedDuration::try_from(ago).unwrap_or_else(|e| panic!("{e}"));
         StopMark::at(at).to_string()
     }
 
@@ -184,7 +260,8 @@ impl Company {
     /// A live claude of the developer's, started with `env`, and its record: this test binary running
     /// [`a_claude_asleep`]. A macOS platform binary such as `/bin/sleep` hides its environment from every reader.
     fn claude(&self, env: &[(&str, &str)]) -> Running {
-        let mut command = Command::new(std::env::current_exe().unwrap_or_else(|e| panic!("{e}")));
+        let mut command =
+            Command::new(std::env::current_exe().unwrap_or_else(|e| panic!("{e}")));
         command
             .args([ASLEEP, "--exact", "--ignored", "--nocapture"])
             .env_remove("CLAUDECODE")
@@ -197,14 +274,18 @@ impl Company {
         let pid = child.id();
         let raw = i32::try_from(pid).unwrap_or_else(|e| panic!("{e}"));
         // Until it runs past exec, the process shows this one's arguments and environment.
-        let said = child.stdout.take().unwrap_or_else(|| panic!("the claude's output"));
+        let said = child
+            .stdout
+            .take()
+            .unwrap_or_else(|| panic!("the claude's output"));
         let runs = BufReader::new(said)
             .lines()
             .map_while(Result::ok)
             .any(|line| line.ends_with(RUNS));
         assert!(runs, "the claude {pid} ended before it ran");
         let shown = Pid(raw).read().filter(|shown| shown.env.is_some());
-        let shown = shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
+        let shown =
+            shown.unwrap_or_else(|| panic!("the claude {pid} shows no environment"));
         let record = SessionRecord {
             pid: Some(raw),
             proc_start: Some(shown.start().started),
@@ -246,8 +327,10 @@ impl Held {
         };
         let old = TimeVal::new(1_767_225_600, 0);
         for pipe in [&held.first, &held.second] {
-            mkfifo(pipe, Mode::S_IRUSR | Mode::S_IWUSR).unwrap_or_else(|e| panic!("{}: {e}", pipe.display()));
-            utimes(pipe, &old, &old).unwrap_or_else(|e| panic!("{}: {e}", pipe.display()));
+            mkfifo(pipe, Mode::S_IRUSR | Mode::S_IWUSR)
+                .unwrap_or_else(|e| panic!("{}: {e}", pipe.display()));
+            utimes(pipe, &old, &old)
+                .unwrap_or_else(|e| panic!("{}: {e}", pipe.display()));
         }
         held
     }
@@ -275,11 +358,19 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
     let company = Company::new();
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
     let hearing = company.hearing();
-    assert!(hearing.look().heard(&Company::sent("W-0001", "is the oven off?")));
+    assert!(
+        hearing
+            .look()
+            .heard(&Company::sent("W-0001", "is the oven off?"))
+    );
     assert!(hearing.look().heard(&Company::sent(MANAGER, "merge it")));
     assert!(hearing.look().heard(&Company::sent(WATCHER, &HELD)));
     assert!(!hearing.look().heard(&Company::sent(WATCHER, "a PR moved")));
-    assert!(!hearing.look().heard(&Company::sent(DEV, "a review, please")));
+    assert!(
+        !hearing
+            .look()
+            .heard(&Company::sent(DEV, "a review, please"))
+    );
 }
 
 /// The owner's hold reaches a hearing at its next look, with no earlier read of the roster left to age out. Break: the
@@ -288,9 +379,17 @@ fn under_a_hold_only_the_owner_the_managers_and_the_watchers_word_of_it_are_hear
 fn a_hold_appended_since_the_last_look_is_heard_at_once() {
     let company = Company::new();
     let hearing = company.hearing();
-    assert!(hearing.look().heard(&Company::sent(DEV, "a review, please")));
+    assert!(
+        hearing
+            .look()
+            .heard(&Company::sent(DEV, "a review, please"))
+    );
     company.roster(&[&HIRED[0], &HIRED[1], &HOLD]);
-    assert!(!hearing.look().heard(&Company::sent(DEV, "a review, please")));
+    assert!(
+        !hearing
+            .look()
+            .heard(&Company::sent(DEV, "a review, please"))
+    );
 }
 
 #[test]
@@ -309,15 +408,26 @@ fn a_managers_line_the_owners_an_answer_and_the_word_of_a_hold_end_the_window_at
     let company = Company::new();
     let hearing = company.hearing();
     assert!(hearing.look().rushes(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().rushes(&Company::sent(&PANEL, "what is next?")));
-    assert!(hearing.look().rushes(&Company::sent("W-0001", "is the oven off?")));
+    assert!(
+        hearing
+            .look()
+            .rushes(&Company::sent(&PANEL, "what is next?"))
+    );
+    assert!(
+        hearing
+            .look()
+            .rushes(&Company::sent("W-0001", "is the oven off?"))
+    );
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &HELD)));
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &LIFTED)));
     let answer = Sent {
         answer: true,
         ..Company::sent(DEV, "the key is in place")
     };
-    assert!(hearing.look().rushes(&answer), "an answer to the recipient's own ask");
+    assert!(
+        hearing.look().rushes(&answer),
+        "an answer to the recipient's own ask"
+    );
     let hand = Sent {
         reply: Some("M-0002".parse().unwrap_or_else(|e| panic!("{e}"))),
         ..Company::sent(DEV, "yours now")
@@ -327,7 +437,11 @@ fn a_managers_line_the_owners_an_answer_and_the_word_of_a_hold_end_the_window_at
         "a hand passes an ask on and answers none of the recipient's"
     );
     assert!(!hearing.look().rushes(&Company::sent(WATCHER, "a PR moved")));
-    assert!(!hearing.look().rushes(&Company::sent(DEV, "a review, please")));
+    assert!(
+        !hearing
+            .look()
+            .rushes(&Company::sent(DEV, "a review, please"))
+    );
 }
 
 #[test]
@@ -379,11 +493,17 @@ fn a_members_stop_is_judged_while_another_members_transcript_read_is_held() {
 fn a_kept_hearing_reads_no_byte_before_the_saved_place() {
     let company = Company::new();
     let marker = Company::marker(Duration::from_secs(120));
-    let filler = format!(r#"{{"pad":"{}"}}"#, " ".repeat(marker.len() - r#"{"pad":""}"#.len()));
+    let filler = format!(
+        r#"{{"pad":"{}"}}"#,
+        " ".repeat(marker.len() - r#"{"pad":""}"#.len())
+    );
     let transcript = company.conversation(&format!("{filler}\n{TURN}\n"));
     let saved = company.path("transcript-reads");
     let before = company.hearing();
-    assert!(!before.look().stopped(&company_session(DEV)), "no stop before the save");
+    assert!(
+        !before.look().stopped(&company_session(DEV)),
+        "no stop before the save"
+    );
     before.save(&saved).unwrap_or_else(|e| panic!("{e}"));
 
     let file = OpenOptions::new()
@@ -420,15 +540,24 @@ fn msg_stands_reads_a_persons_stop_as_its_line() {
     let company = Company::new();
     assert_eq!(company.hearing().stop_line(&company_session(DEV)), None);
     company.stop(Duration::from_secs(120));
-    let line = company.hearing().stop_line(&company_session(DEV)).unwrap_or_default();
+    let line = company
+        .hearing()
+        .stop_line(&company_session(DEV))
+        .unwrap_or_default();
     assert!(line.starts_with("a stop of yours at "), "{line}");
-    assert!(line.ends_with(&format!(" stands (alone): wait for {OWNER}")), "{line}");
+    assert!(
+        line.ends_with(&format!(" stands (alone): wait for {OWNER}")),
+        "{line}"
+    );
 }
 
 #[test]
 fn a_watchers_wake_of_the_member_keeps_it() {
     let company = Company::new();
-    let _wake = company.claude(&[("CO_WATCHER_WAKE", "1"), ("CLAUDE_CODE_HOST_SESSION_ID", DEV)]);
+    let _wake = company.claude(&[
+        ("CO_WATCHER_WAKE", "1"),
+        ("CLAUDE_CODE_HOST_SESSION_ID", DEV),
+    ]);
     assert!(company.hearing().look().kept(&company_session(DEV)));
     assert!(!company.hearing().look().kept(&company_session(MANAGER)));
 }
@@ -460,7 +589,10 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
         line.starts_with("cannot tell whether a stop of yours stands: the store "),
         "{line}"
     );
-    assert!(line.ends_with(&format!(" does not read; wait for {OWNER}")), "{line}");
+    assert!(
+        line.ends_with(&format!(" does not read; wait for {OWNER}")),
+        "{line}"
+    );
 }
 
 /// With no session records read, nobody can tell whether a stop stands or a wake runs, so the member is kept from its
@@ -477,7 +609,9 @@ fn session_records_that_do_not_read_keep_the_member_and_are_told() {
     assert!(hearing.look().in_wake(&company_session(DEV)));
     let line = hearing.stop_line(&company_session(DEV)).unwrap_or_default();
     assert!(
-        line.starts_with("cannot tell whether a stop of yours stands: the session records in "),
+        line.starts_with(
+            "cannot tell whether a stop of yours stands: the session records in "
+        ),
         "{line}"
     );
     assert!(Present::live(&hearing, &BTreeSet::from([DEV.to_owned()])).is_err());
@@ -491,11 +625,17 @@ fn present_names_the_live_members_and_the_running_wakes() {
     let company = Company::new();
     let members: BTreeSet<String> = [MANAGER, DEV].map(str::to_owned).into();
     company.stop(Duration::from_secs(1));
-    assert_eq!(Present::live(&company.hearing(), &members).ok(), Some(BTreeSet::new()));
+    assert_eq!(
+        Present::live(&company.hearing(), &members).ok(),
+        Some(BTreeSet::new())
+    );
     let _claude = company.claude(&[("CLAUDE_CODE_HOST_SESSION_ID", DEV)]);
     let live = Present::live(&company.hearing(), &members).ok();
     assert_eq!(live, Some([DEV.to_owned()].into()));
-    assert_eq!(Present::wakes(&company.hearing()).ok(), Some(BTreeSet::new()));
+    assert_eq!(
+        Present::wakes(&company.hearing()).ok(),
+        Some(BTreeSet::new())
+    );
     let waking = Waking {
         unread: vec!["M-0001".parse().unwrap()],
         claude: CLAUDE.parse().unwrap(),
@@ -545,7 +685,10 @@ fn the_safeguards_duty_reads_each_member_s_current_transcript_by_name() {
     let manager = company.path(&format!(".claude/projects/-mgr/{MANAGER_CLAUDE}.jsonl"));
     assert_eq!(
         read,
-        [("dev-1".to_owned(), transcript), ("manager".to_owned(), manager)]
+        [
+            ("dev-1".to_owned(), transcript),
+            ("manager".to_owned(), manager)
+        ]
     );
 }
 
@@ -560,7 +703,8 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
                 | **S2. two** | dry-developer (took; was free (developer)) | open |\n\
                 | **S3. three** | dry-developer | done |\n\
                 | **S4. four** | dry-peer | open |\n";
-    fs::write(folder.root().join(&task.id).join("plan.md"), plan).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(folder.root().join(&task.id).join("plan.md"), plan)
+        .unwrap_or_else(|e| panic!("{e}"));
     let store = Arc::clone(folder.shared());
     let staffed = StoreStaffed::of(
         &Home::at(folder.suite().root()),
@@ -594,7 +738,8 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
         looked: None,
     };
     let (mut told, start) = (BTreeSet::new(), Timestamp::UNIX_EPOCH);
-    let mut pass = |hours: i64| duty.pass(&mut told, start + SignedDuration::from_hours(hours));
+    let mut pass =
+        |hours: i64| duty.pass(&mut told, start + SignedDuration::from_hours(hours));
     assert_eq!(pass(0)?, []);
 
     let copy = company.path("copy");
@@ -606,24 +751,37 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     let tells = pass(2)?;
     let to: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(to, [co_core::MANAGER, TEAM_LEAD]);
-    let count = |ways: &str| format!("{ways} into closed places: `co lock check` prints them");
-    assert!(tells.iter().all(|tell| tell.text == count("2 new ways")), "{tells:?}");
+    let count =
+        |ways: &str| format!("{ways} into closed places: `co lock check` prints them");
+    assert!(
+        tells.iter().all(|tell| tell.text == count("2 new ways")),
+        "{tells:?}"
+    );
     assert_eq!(pass(30)?, []);
 
     fs::remove_file(&copy)?;
     assert_eq!(pass(60)?, []);
     fs::hard_link(shut.join("word"), &copy)?;
     let tells = pass(90)?;
-    assert!(tells.iter().all(|tell| tell.text == count("1 new way")), "{tells:?}");
-    let sum = |word: &str| word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit());
-    assert!(told.len() == 2 && told.iter().all(|one| sum(one)), "{told:?}");
+    assert!(
+        tells.iter().all(|tell| tell.text == count("1 new way")),
+        "{tells:?}"
+    );
+    let sum = |word: &str| {
+        word.len() == 64 && word.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    assert!(
+        told.len() == 2 && told.iter().all(|one| sum(one)),
+        "{told:?}"
+    );
     Ok(())
 }
 
 /// Under the lock are the app's session and each conversation of a member the table names, a manager too, and a table that
 /// names nobody of the staff empties the list. Break: let a manager run free, or leave out the look at the records.
 #[test]
-fn the_lock_lists_the_sessions_of_the_members_its_table_names() -> Result<(), Box<dyn Error>> {
+fn the_lock_lists_the_sessions_of_the_members_its_table_names()
+-> Result<(), Box<dyn Error>> {
     let company = Company::new();
     let record = SessionRecord {
         host_session_id: Some(DEV.to_owned()),
@@ -642,17 +800,29 @@ fn the_lock_lists_the_sessions_of_the_members_its_table_names() -> Result<(), Bo
         let table = format!("[lock]\non = true\nwho = {{ {who} }}\nplaces = []\n");
         Company::write(&company.path("build/shell.toml"), &table);
         duty.pass(&mut (), Timestamp::now())?;
-        Ok(fs::read_to_string(&list)?.lines().map(str::to_owned).collect())
+        Ok(fs::read_to_string(&list)?
+            .lines()
+            .map(str::to_owned)
+            .collect())
     };
     let dev = BTreeSet::from([DEV.to_owned(), CLAUDE.to_owned()]);
 
     assert_eq!(listed("only = [\"dev-1\"]")?, dev);
     assert_eq!(listed("only = [\"developer\"]")?, dev);
-    assert_eq!(listed("all-but = [\"developer\", \"manager\"]")?, BTreeSet::new());
+    assert_eq!(
+        listed("all-but = [\"developer\", \"manager\"]")?,
+        BTreeSet::new()
+    );
     assert!(listed("all-but = [\"dev-9\"]")?.is_superset(&dev));
     assert_eq!(listed("all-but = [\"manager\"]")?, dev);
-    assert_eq!(listed("all-but = [\"dev-1\", \"manager\"]")?, BTreeSet::new());
+    assert_eq!(
+        listed("all-but = [\"dev-1\", \"manager\"]")?,
+        BTreeSet::new()
+    );
     let manager = listed("only = [\"manager\"]")?;
-    assert!(!manager.is_empty() && manager.is_disjoint(&dev), "{manager:?}");
+    assert!(
+        !manager.is_empty() && manager.is_disjoint(&dev),
+        "{manager:?}"
+    );
     Ok(())
 }

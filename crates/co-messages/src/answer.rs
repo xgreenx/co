@@ -1,11 +1,20 @@
 //! How the daemon answers one route: a typed [`Answer`] for the member [`Identify`] names, served as that route's
 //! [`Handler`] by [`Served`]. An answer sees neither JSON nor the socket's peer.
 
-use std::marker::PhantomData;
-use std::sync::Arc;
+use std::{
+    marker::PhantomData,
+    sync::Arc,
+};
 
-use co_core::Refusal;
-use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{
+    Refusal,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
 use serde_json::value::RawValue;
 
 pub use crate::envelope::Asking;
@@ -50,6 +59,8 @@ impl<R: Route, A: Answer<R>> Handler for Served<R, A> {
 
     /// Parses the ask before naming its member, so a malformed line costs no walk of the caller's processes.
     fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        R::reply(ask, |ask| self.answer.answer(&self.identify.asking(caller)?, ask))
+        R::reply(ask, |ask| {
+            self.answer.answer(&self.identify.asking(caller)?, ask)
+        })
     }
 }

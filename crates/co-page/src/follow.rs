@@ -1,15 +1,41 @@
 //! `page.follow`: which parts of the page changed since its caller last read them.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal};
-use co_messages::envelope::Seq;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::room::{Part, Room};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Refusal,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_messages::{
+    envelope::Seq,
+    messages::{
+        mailroom::Mailroom,
+        room::{
+            Part,
+            Room,
+        },
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Why nothing is told once the changes are heard no more: what stands still would pass an old page off as the present one.
 pub(crate) const DEAF: &str = "the daemon hears no change of the tasks and the sessions any more; its log says why, and a \
@@ -149,7 +175,11 @@ impl Waiting<'_> {
                 (taken < most).then_some(taken + 1)
             })
             .map(|_| Waiting(waiting))
-            .map_err(|_| Refusal::new(format!("{most} asks follow the page already; ask again once one ended")))
+            .map_err(|_| {
+                Refusal::new(format!(
+                    "{most} asks follow the page already; ask again once one ended"
+                ))
+            })
     }
 }
 

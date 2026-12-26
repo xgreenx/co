@@ -2,23 +2,42 @@
 //! only once it lies there. This duty has it moved at each push to main, and asks a team lead once where something holds
 //! it back that a person has to end.
 
-use std::collections::BTreeSet;
-use std::io;
-use std::process::Child;
-use std::sync::Arc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    io,
+    process::Child,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
 
-use co_core::{Refusal, Repo, Sha, TEAM_LEAD};
+use co_core::{
+    Refusal,
+    Repo,
+    Sha,
+    TEAM_LEAD,
+};
 use co_messages::messages::record::Wake;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::news::{Bell, BellNews};
-use crate::duty::{Duty, News, Tell};
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        Tell,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+};
 
 /// How often it looks with no news, for a push that nobody told of.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -83,7 +102,10 @@ impl MainNews {
 
 impl Hears for MainNews {
     fn hear(&self, event: &GitHubEvent) {
-        if event.kind == Kind::Push && event.repo == self.company && event.branch.as_deref() == Some(MAIN) {
+        if event.kind == Kind::Push
+            && event.repo == self.company
+            && event.branch.as_deref() == Some(MAIN)
+        {
             self.bell.ring();
         }
     }
@@ -132,7 +154,10 @@ impl<F: Follows> FollowMain<F> {
             return Vec::new();
         };
         let strangers: BTreeSet<String> = strangers.into_iter().collect();
-        let new: Vec<&str> = strangers.difference(&told.strangers).map(String::as_str).collect();
+        let new: Vec<&str> = strangers
+            .difference(&told.strangers)
+            .map(String::as_str)
+            .collect();
         let tells = (!new.is_empty()).then(|| {
             let text = format!(
                 "**The settings on main name somebody the staff lacks.** `co settings check` tells it and refuses \
@@ -160,7 +185,11 @@ impl<F: Follows> Duty for FollowMain<F> {
         Ok(self.rung.taken())
     }
 
-    fn pass(&mut self, told: &mut FollowTold, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+    fn pass(
+        &mut self,
+        told: &mut FollowTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
         let followed = self.follows.follow()?;
         self.behind = followed != Followed::AtMain;
         let held = match followed {

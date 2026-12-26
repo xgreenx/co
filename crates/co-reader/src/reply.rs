@@ -1,21 +1,45 @@
 //! The answer to a question from outside the team: a session whose only tools are the look-ups over a [`Shelf`] writes
 //! a text and names the lines that show it, and code checks both before the text may leave.
 
-use std::collections::BTreeSet;
-use std::io::{self, Write as _};
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    io::{
+        self,
+        Write as _,
+    },
+    time::Duration,
+};
 
 use crate::source::SlackLevel;
-use co_core::{Approvals, Command, RunError};
+use co_core::{
+    Approvals,
+    Command,
+    RunError,
+};
 use co_usage::Tokens;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use tempfile::NamedTempFile;
 use thiserror::Error;
 
-use crate::asks::Answerer;
-use crate::leaving::{Leaving, Proof, Stays};
-use crate::session::{Bounds, Heard, cut, input, served};
-use crate::sources::Shelf;
+use crate::{
+    asks::Answerer,
+    leaving::{
+        Leaving,
+        Proof,
+        Stays,
+    },
+    session::{
+        Bounds,
+        Heard,
+        cut,
+        input,
+        served,
+    },
+    sources::Shelf,
+};
 
 /// The session's system prompt, before the rules of whoever runs it, and its answer's schema.
 const PROMPT: &str = include_str!("reply.md");
@@ -183,8 +207,11 @@ impl<'q> Asking<'q> {
             Kind::Unknown => Reply::Unknown,
             Kind::Security => Reply::Security,
             Kind::Told => {
-                let place = |shown: &Shown| shelf.place(heard.answered.get(&shown.look)?, shown.line);
-                let proofs: Option<Vec<Proof>> = written.proof.iter().map(place).collect();
+                let place = |shown: &Shown| {
+                    shelf.place(heard.answered.get(&shown.look)?, shown.line)
+                };
+                let proofs: Option<Vec<Proof>> =
+                    written.proof.iter().map(place).collect();
                 let Some(mut proofs) = proofs.filter(|proofs| !proofs.is_empty()) else {
                     return Err(ReplyError::Unproved { spent });
                 };
@@ -211,10 +238,11 @@ impl Answerer {
         file.flush()?;
         let mut server = asking.server.to_vec();
         server.push(file.path().display().to_string());
-        let command = Command::new(self.replying(asking, &served(&server)?), asking.within)
-            .env(self.key.session(&self.env, &self.home))
-            .cwd(&self.home)
-            .input(input(&asking.given(&shelf))?);
+        let command =
+            Command::new(self.replying(asking, &served(&server)?), asking.within)
+                .env(self.key.session(&self.env, &self.home))
+                .cwd(&self.home)
+                .input(input(&asking.given(&shelf))?);
         let done = self.runner.run(&command)?;
         let heard = Heard::<Written>::of(&done.stdout)?;
         let Some(ending) = &heard.ending else {
@@ -224,7 +252,11 @@ impl Answerer {
             });
         };
         let spent = ending.spent();
-        tracing::info!(usd = spent.usd, looked = heard.answered.len(), "co answerer: replied");
+        tracing::info!(
+            usd = spent.usd,
+            looked = heard.answered.len(),
+            "co answerer: replied"
+        );
         if !heard.served {
             return Err(ReplyError::Unserved { spent });
         }

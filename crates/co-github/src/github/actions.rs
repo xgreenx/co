@@ -2,8 +2,16 @@
 
 use std::fmt;
 
-use co_core::{At, Conclusion, PullRequestRef, Sha};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Conclusion,
+    PullRequestRef,
+    Sha,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 use crate::github::stamp::Stamp;
 
@@ -72,7 +80,10 @@ impl ActionsRun {
     pub fn moved(&self, attempt: u32, head: &Sha) -> Vec<String> {
         let mut stops = Vec::new();
         if self.attempt != u64::from(attempt) {
-            stops.push(format!("The run is at attempt {} now, not {attempt}.", self.attempt));
+            stops.push(format!(
+                "The run is at attempt {} now, not {attempt}.",
+                self.attempt
+            ));
         }
         if self.head_sha != *head {
             stops.push(format!("The run is of {}, not of {head}.", self.head_sha));
@@ -248,7 +259,10 @@ pub enum RunEvent {
 impl RunEvent {
     /// Whether the run was given something that GitHub doesn't tell.
     pub fn hides_inputs(self) -> bool {
-        matches!(self, RunEvent::WorkflowDispatch | RunEvent::RepositoryDispatch)
+        matches!(
+            self,
+            RunEvent::WorkflowDispatch | RunEvent::RepositoryDispatch
+        )
     }
 }
 

@@ -1,21 +1,68 @@
 //! What the application in Slack is told that it may answer from.
 
-use std::collections::BTreeMap;
-use std::error::Error;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::slice;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_cli::cmd::slack::merged::{Merged, SETTINGS};
-use co_cli::cmd::slack::shelf::{LACKING, PERIOD, Pages, ShelfSources, TellsShelf, ToldPages};
-use co_core::daemon::Serves as _;
-use co_core::{At, Clock, Env, PrState, Refusal, Whole as _};
-use co_fixtures::github::{Answer, FakeGitHub, Repo as _, ScriptedGh};
-use co_fixtures::tasks::AT;
-use co_github::{Association, Counts, FetchLogin, GitHub, Headline, Login, Mirrors, Part, Source};
-use co_reader::{Page, SlackLevel};
+use co_cli::cmd::slack::{
+    merged::{
+        Merged,
+        SETTINGS,
+    },
+    shelf::{
+        LACKING,
+        PERIOD,
+        Pages,
+        ShelfSources,
+        TellsShelf,
+        ToldPages,
+    },
+};
+use co_core::{
+    At,
+    Clock,
+    Env,
+    PrState,
+    Refusal,
+    Whole as _,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    github::{
+        Answer,
+        FakeGitHub,
+        Repo as _,
+        ScriptedGh,
+    },
+    tasks::AT,
+};
+use co_github::{
+    Association,
+    Counts,
+    FetchLogin,
+    GitHub,
+    Headline,
+    Login,
+    Mirrors,
+    Part,
+    Source,
+};
+use co_reader::{
+    Page,
+    SlackLevel,
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -80,9 +127,13 @@ impl Company {
     /// One whose settings open `repositories`, with the pull requests of both its own people and a stranger.
     fn that_opens(repositories: &[&str]) -> Result<Company, Box<dyn Error>> {
         let newest = |repository: &&str| {
-            let headline = |number: u64, author: &str, association: Association| -> Result<Headline, Box<dyn Error>> {
+            let headline = |number: u64,
+                            author: &str,
+                            association: Association|
+             -> Result<Headline, Box<dyn Error>> {
                 Ok(Headline {
-                    pr: format!("https://github.com/{repository}/pull/{number}").parse()?,
+                    pr: format!("https://github.com/{repository}/pull/{number}")
+                        .parse()?,
                     title: format!("Change {number}"),
                     state: PrState::Merged,
                     since: AT.parse::<At>()?,
@@ -118,7 +169,10 @@ impl<G: GitHub + Send + Sync> Company<G> {
             copies: Mirrors {
                 folder: folder.path().join("copies"),
                 source: Source {
-                    address: format!("file://{}/", folder.path().join("github").display()),
+                    address: format!(
+                        "file://{}/",
+                        folder.path().join("github").display()
+                    ),
                     protocol: "file",
                     login: FetchLogin::Nobody,
                 },
@@ -169,7 +223,11 @@ impl<G: GitHub + Send + Sync> Company<G> {
 
     /// GitHub has `repository`, with one commit; its id.
     fn hosts(&self, repository: &str) -> Result<String, Box<dyn Error>> {
-        let at: PathBuf = self.folder.path().join("github").join(format!("{repository}.git"));
+        let at: PathBuf = self
+            .folder
+            .path()
+            .join("github")
+            .join(format!("{repository}.git"));
         fs::create_dir_all(&at)?;
         at.init("main");
         commits(&at, "docs/fees.md", "A fee is paid once.")?;
@@ -184,7 +242,11 @@ impl<G: GitHub + Send + Sync> Company<G> {
             files
                 .map(|of| format!("{} {}", of.source.repository, of.commit))
                 .collect(),
-            shelf.requests.iter().map(|one| one.link.to_string()).collect(),
+            shelf
+                .requests
+                .iter()
+                .map(|one| one.link.to_string())
+                .collect(),
             shelf
                 .pages
                 .iter()
@@ -204,7 +266,8 @@ pub(crate) fn commits(root: &Path, path: &str, text: &str) -> Result<(), Box<dyn
 
 /// Break: drop the filter on who opened a pull request.
 #[test]
-fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling() -> Result<(), Box<dyn Error>> {
+fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling()
+-> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&["acme/shop"])?;
     let commit = company.hosts("acme/shop")?;
     company.merges("told/fees.md", "Fees are late today.")?;
@@ -217,7 +280,8 @@ fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling
 
 /// Break: start the threads that read the sources without the part they work for.
 #[test]
-fn the_calls_for_the_shelf_count_for_the_part_that_asks_for_it() -> Result<(), Box<dyn Error>> {
+fn the_calls_for_the_shelf_count_for_the_part_that_asks_for_it()
+-> Result<(), Box<dyn Error>> {
     let script = ScriptedGh::new(&[Answer::failed("gh: Not Found (HTTP 404)")]);
     let counts = Counts::default();
     let company = Company::over(&["acme/shop"], script.gh().counted_in(counts.clone()))?;
@@ -268,7 +332,9 @@ fn a_live_source_stays_out() -> Result<(), Box<dyn Error>> {
     let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
     company.hosts("acme/site")?;
     let source = |repository: &str, at: &str| {
-        format!("[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"{at}\"\nlevel = \"company\"\n")
+        format!(
+            "[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"{at}\"\nlevel = \"company\"\n"
+        )
     };
     let sources = [source("acme/site", "live"), source("acme/shop", "main")].concat();
     company.merges(SETTINGS, &format!("{LIMITS}{sources}"))?;
@@ -278,7 +344,8 @@ fn a_live_source_stays_out() -> Result<(), Box<dyn Error>> {
 
 /// Break: keep a shelf by its age alone.
 #[test]
-fn a_source_taken_out_of_the_settings_is_gone_with_the_merge() -> Result<(), Box<dyn Error>> {
+fn a_source_taken_out_of_the_settings_is_gone_with_the_merge()
+-> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&["acme/shop"])?;
     company.hosts("acme/shop")?;
     assert_eq!(company.told()?[0].len(), 1);

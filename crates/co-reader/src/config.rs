@@ -1,9 +1,15 @@
 //! `build/reader.toml`: the model that reads a note, what one reading may cost, and the clones it opens.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+};
 
-use co_core::{Build, ConfigError, Home};
+use co_core::{
+    Build,
+    ConfigError,
+    Home,
+};
 use jiff::civil::Date;
 use regex::Regex;
 use serde::Deserialize;
@@ -29,7 +35,8 @@ impl ReaderToml {
     /// The model that reads the days, and how; none where the file has no `[day]`, or there is no file.
     pub fn days(build: &Build) -> Result<Option<(String, DayToml)>, ConfigError> {
         let file = build.read_if_there::<ReaderToml>(FILE)?;
-        let Some((model, day)) = file.and_then(|file| Some((file.model, file.day?))) else {
+        let Some((model, day)) = file.and_then(|file| Some((file.model, file.day?)))
+        else {
             return Ok(None);
         };
         day.left_out()?;

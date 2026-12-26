@@ -3,12 +3,19 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
 use co_review::company::Assignment;
 
 use super::Post;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 
 /// Give a session a role on a task (manager).
 #[derive(Debug, Args)]
@@ -35,7 +42,11 @@ impl Command for AssignArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let AssignArgs {
             id,
             role,

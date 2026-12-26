@@ -1,14 +1,22 @@
 //! What Claude Code's own rules say of the lock's paths.
 
-use std::fmt;
-use std::fs::FileType;
-use std::path::Path;
+use std::{
+    fmt,
+    fs::FileType,
+    path::Path,
+};
 
-use co_core::{Home, IfThere as _};
+use co_core::{
+    Home,
+    IfThere as _,
+};
 use regex::Regex;
 use serde::Deserialize;
 
-use super::{Lock, LockedPath};
+use super::{
+    Lock,
+    LockedPath,
+};
 
 /// The end of a rule for a folder and all that is in it.
 const FOLDER: &str = "/**";
@@ -89,7 +97,8 @@ impl Denied {
     /// Whether it closes `place` in `home`, which stands on the disk as `stands` says.
     fn closes(&self, place: &LockedPath, stands: Option<FileType>, home: &Path) -> bool {
         let file = stands.is_some_and(|stands| !stands.is_dir());
-        self.reach.is_match(&place.spelled(home).to_string_lossy()) && !(self.inside && file && self.path == *place)
+        self.reach.is_match(&place.spelled(home).to_string_lossy())
+            && !(self.inside && file && self.path == *place)
     }
 }
 
@@ -112,12 +121,20 @@ pub enum Unruled {
 impl fmt::Display for Unruled {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Unruled::Place { place, tool, folder } => {
+            Unruled::Place {
+                place,
+                tool,
+                folder,
+            } => {
                 let line = |end: &str| format!("`\"{tool}({place}{end})\"`");
                 let lines = match folder {
                     Some(true) => line(FOLDER),
                     Some(false) => line(""),
-                    None => format!("{} for a file or {} for a folder", line(""), line(FOLDER)),
+                    None => format!(
+                        "{} for a file or {} for a folder",
+                        line(""),
+                        line(FOLDER)
+                    ),
                 };
                 let list = match tool {
                     Tool::Read => "places",
@@ -169,9 +186,9 @@ impl ToolRules {
             .collect()
         };
         let writers = [Tool::Read, Tool::Edit];
-        let idle = denied
-            .iter()
-            .filter(|rule| rule.tool == Tool::Write && !closed(&rule.path, stands(&rule.path), &writers));
+        let idle = denied.iter().filter(|rule| {
+            rule.tool == Tool::Write && !closed(&rule.path, stands(&rule.path), &writers)
+        });
         let mut left = open(&lock.places, Tool::Read, &[Tool::Read]);
         left.extend(open(&lock.kept, Tool::Edit, &writers));
         left.extend(idle.map(|rule| Unruled::Idle(rule.path.clone())));

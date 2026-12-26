@@ -20,11 +20,16 @@ impl Asks<'_> {
     pub(crate) fn args(&self) -> Vec<String> {
         match self {
             Asks::Route(route) => vec!["api".to_owned(), (*route).to_owned()],
-            Asks::Pages(route) => vec!["api".to_owned(), "--paginate".to_owned(), (*route).to_owned()],
+            Asks::Pages(route) => vec![
+                "api".to_owned(),
+                "--paginate".to_owned(),
+                (*route).to_owned(),
+            ],
             Asks::Query { query, texts } => {
                 // gh keeps the last value of a repeated field, so the query goes last: no variable can stand in for it.
                 let fields = texts.iter().copied().chain([("query", *query)]);
-                let fields = fields.flat_map(|(name, text)| ["-f".to_owned(), format!("{name}={text}")]);
+                let fields = fields
+                    .flat_map(|(name, text)| ["-f".to_owned(), format!("{name}={text}")]);
                 ["api", "graphql"]
                     .map(str::to_owned)
                     .into_iter()
@@ -39,7 +44,10 @@ impl Asks<'_> {
         match self {
             Asks::Route(route) => (*route).to_owned(),
             Asks::Pages(route) if route.contains("per_page=") => (*route).to_owned(),
-            Asks::Pages(route) => format!("{route}{}per_page=100", if route.contains('?') { '&' } else { '?' }),
+            Asks::Pages(route) => format!(
+                "{route}{}per_page=100",
+                if route.contains('?') { '&' } else { '?' }
+            ),
             Asks::Query { .. } => "graphql".to_owned(),
         }
     }

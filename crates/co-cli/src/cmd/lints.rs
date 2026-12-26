@@ -1,22 +1,42 @@
 //! What the lint says of a pull request: the daemon's answer for a member's, the reviewer's own read for one from
 //! outside the company, and the process in which either reads the files.
 
-use std::env;
-use std::io;
-use std::path::Path;
-use std::process::ExitCode;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    env,
+    io,
+    path::Path,
+    process::ExitCode,
+    sync::Arc,
+    time::Duration,
+};
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{Refusal, Sha};
+use co_core::{
+    Refusal,
+    Sha,
+    daemon::ask,
+};
 use co_github::github::pull_request::PullRequest;
-use co_lints::{Program, Reader, Sides};
+use co_lints::{
+    Program,
+    Reader,
+    Sides,
+};
 use co_review::diff::Whole;
-use co_watch::lints::{LintAsk, LintRoute, Linted, Linter};
+use co_watch::lints::{
+    LintAsk,
+    LintRoute,
+    Linted,
+    Linter,
+};
 
-use crate::{Checked, Command, Company, Context, QueueCheck};
+use crate::{
+    Checked,
+    Command,
+    Company,
+    Context,
+    QueueCheck,
+};
 
 /// How long the daemon may take: it may have to fetch the repository first.
 const JUDGED: Duration = Duration::from_secs(60);
@@ -43,16 +63,23 @@ pub(crate) trait LintsHere {
 impl LintsHere for Whole {
     fn linted_here(&self, clone: &Path) -> String {
         let read = (|| {
-            let reader = FreeFunctionsArgs::reader().map_err(|e| format!("this binary's path: {e}"))?;
+            let reader = FreeFunctionsArgs::reader()
+                .map_err(|e| format!("this binary's path: {e}"))?;
             let (start, head) = self.sides();
             let sha = |text: &str| text.parse::<Sha>().map_err(|e| e.to_string());
             let (start, head) = (sha(start)?, sha(head)?);
             let sides = self.paths().map(|path| (path, path));
-            Linter::read(&reader, clone, (&start, &head), sides).map_err(|e| e.to_string())
+            Linter::read(&reader, clone, (&start, &head), sides)
+                .map_err(|e| e.to_string())
         })();
         match read.map(|added| added.to_string()) {
-            Ok(says) if says.is_empty() => "the lint finds no free function in the Rust this request adds\n".to_owned(),
-            Ok(says) => format!("what the lint finds in the Rust this request adds, to post with your review:\n{says}"),
+            Ok(says) if says.is_empty() => {
+                "the lint finds no free function in the Rust this request adds\n"
+                    .to_owned()
+            }
+            Ok(says) => format!(
+                "what the lint finds in the Rust this request adds, to post with your review:\n{says}"
+            ),
             Err(why) => format!("the lint did not read this request: {why}\n"),
         }
     }
@@ -68,7 +95,10 @@ impl FreeFunctionsArgs {
 
     /// The lint's reader that starts this binary's `co free-functions` for each file it parses.
     pub(crate) fn reader() -> io::Result<Reader> {
-        let words = vec![env::current_exe()?.display().to_string(), Self::NAME.to_owned()];
+        let words = vec![
+            env::current_exe()?.display().to_string(),
+            Self::NAME.to_owned(),
+        ];
         Ok(Reader(Arc::new(Program(words))))
     }
 }
@@ -79,7 +109,11 @@ impl Command for FreeFunctionsArgs {
         QueueCheck::Read
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         Sides::answer(io::stdin().lock(), &mut ctx.out)
             .map_err(|e| Refusal::new(format!("co {}: {e}", FreeFunctionsArgs::NAME)))?;
         Ok(ExitCode::SUCCESS)

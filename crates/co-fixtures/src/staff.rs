@@ -1,7 +1,12 @@
 //! Lines of the staff log, each without its line end, as the store writes them.
 
-use co_store::log::LogRow as _;
-use co_store::roster::{CLAUDE, Change};
+use co_store::{
+    log::LogRow as _,
+    roster::{
+        CLAUDE,
+        Change,
+    },
+};
 
 /// `session` hired at `at` as `name` in `role`, in Claude Code.
 pub fn hired(at: &str, session: &str, name: &str, role: &str) -> String {

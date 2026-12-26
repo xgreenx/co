@@ -1,10 +1,25 @@
 //! co-growth's suite: which counts a line lets pass, and what a counter hears.
 
-use std::io::{Read as _, Write as _};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::thread;
+use std::{
+    io::{
+        Read as _,
+        Write as _,
+    },
+    net::{
+        SocketAddr,
+        TcpListener,
+        TcpStream,
+    },
+    thread,
+};
 
-use co_growth::{Counter, Counts, Grows, Line, Sizes};
+use co_growth::{
+    Counter,
+    Counts,
+    Grows,
+    Line,
+    Sizes,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum What {
@@ -34,7 +49,10 @@ const EACH: Grows<What> = Grows {
 
 fn counts(calls: u64, queries: u64) -> Counts<What> {
     let counted = [(What::Calls, calls), (What::Queries, queries)];
-    counted.into_iter().filter(|(_, count)| *count > 0).collect()
+    counted
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .collect()
 }
 
 fn faults(few: [(u64, u64); 2], many: [(u64, u64); 2]) -> Vec<String> {
@@ -45,10 +63,15 @@ fn faults(few: [(u64, u64); 2], many: [(u64, u64); 2]) -> Vec<String> {
 /// Break: let a kind grow by less than its line says, and a mend leaves the old number standing.
 #[test]
 fn a_line_names_the_growth_exactly() {
-    assert_eq!(faults([(1, 11), (0, 10)], [(1, 301), (0, 300)]), [] as [&str; 0]);
+    assert_eq!(
+        faults([(1, 11), (0, 10)], [(1, 301), (0, 300)]),
+        [] as [&str; 0]
+    );
     assert_eq!(
         faults([(1, 1), (0, 10)], [(1, 1), (0, 300)]),
-        ["Queries grow by 0 for each, from 1 to 1; the line says 1: breach: a query for each price"]
+        [
+            "Queries grow by 0 for each, from 1 to 1; the line says 1: breach: a query for each price"
+        ]
     );
     assert_eq!(
         faults([(10, 10), (0, 10)], [(300, 300), (0, 300)]),
@@ -103,7 +126,9 @@ fn a_stand_in_server_counts_the_calls_it_gets() {
             stream.read_exact(&mut [0; 18]).expect("the call's text");
             counting.add(What::Calls, 1);
             stream
-                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
                 .expect("an answer");
         }
     });

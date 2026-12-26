@@ -2,8 +2,11 @@
 
 use std::collections::BTreeSet;
 
-use co_core::details::Details;
-use co_core::{Fold as _, PullRequestRef};
+use co_core::{
+    Fold as _,
+    PullRequestRef,
+    details::Details,
+};
 
 /// What may make the owner ask back about whole details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -12,7 +15,9 @@ pub enum Hint {
     #[error("step {0} says to read, open or approve something: give its link there")]
     Unlinked(usize),
     /// The steps link this many pull requests, and one answer is for all of them.
-    #[error("the steps link {0} pull requests: one answer is for all of them, so give each its own item")]
+    #[error(
+        "the steps link {0} pull requests: one answer is for all of them, so give each its own item"
+    )]
     Several(usize),
     /// A text sends the owner to the chat for a reason.
     #[error("a text points to the chat: say it here in full")]
@@ -30,7 +35,9 @@ impl Hint {
         let steps = (1..)
             .zip(&details.act)
             .take_while(|(_, step)| !step.contains("https://"));
-        let unlinked = steps.filter(|(_, step)| asks(step)).map(|(n, _)| Hint::Unlinked(n));
+        let unlinked = steps
+            .filter(|(_, step)| asks(step))
+            .map(|(n, _)| Hint::Unlinked(n));
         let linked: BTreeSet<String> = details
             .act
             .iter()

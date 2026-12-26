@@ -1,15 +1,39 @@
 //! `page.deploys`: a deployment that goes on, and the one before it, which failed.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{At, Conclusion, Deployed, RunRef};
-use co_messages::underway::{Running, Step, StepStands, Underway, Usual};
-use co_page::OneTask;
-use co_page::deploys::{Deploys, TaskDeploys};
+use co_core::{
+    At,
+    Conclusion,
+    Deployed,
+    RunRef,
+    daemon::Serves as _,
+};
+use co_messages::underway::{
+    Running,
+    Step,
+    StepStands,
+    Underway,
+    Usual,
+};
+use co_page::{
+    OneTask,
+    deploys::{
+        Deploys,
+        TaskDeploys,
+    },
+};
 
-use crate::{Company, HEAD, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    HEAD,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 /// A step that went on from `from` to `to`, both times of the day the sample runs on, and passed.
 fn passed(name: &str, from: &str, to: &str) -> Outcome<Step> {
@@ -40,7 +64,12 @@ pub(crate) fn sample() -> Outcome<Deploys> {
         started: "2026-05-03T16:00:00+00:00".parse()?,
         ended: "2026-05-03T16:09:00+00:00".parse()?,
     };
-    company.log("T-0001", "2026-05-03T16:10:00+00:00", "co-watch", failed.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-03T16:10:00+00:00",
+        "co-watch",
+        failed.into(),
+    )?;
     let built = || -> Outcome<[Step; 2]> {
         Ok([
             passed("Build", "08:00:10", "08:06:40")?,

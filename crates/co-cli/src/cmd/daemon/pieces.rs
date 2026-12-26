@@ -1,17 +1,36 @@
 //! Which piece of work a member starts next, as the daemon answers it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc,
+    Mutex,
+};
 
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Refusal, Whole as _};
+use co_core::{
+    Refusal,
+    Whole as _,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
 use co_messages::answer::Identify;
-use co_review::next_piece::{GivenPiece, Looking, OnTheWay, PieceAsk, PieceRoute};
+use co_review::next_piece::{
+    GivenPiece,
+    Looking,
+    OnTheWay,
+    PieceAsk,
+    PieceRoute,
+};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 
-use super::moving::Moving;
-use super::pressing::LiveLooks;
+use super::{
+    moving::Moving,
+    pressing::LiveLooks,
+};
 
 /// Names members their next pieces, each written into the log of its task once the member has it.
 pub struct Pieces {
@@ -29,7 +48,11 @@ pub struct Pieces {
 
 impl Pieces {
     /// The next piece of the member that `caller` asks for.
-    fn next(&self, caller: &Caller, ask: PieceAsk) -> Result<Option<GivenPiece>, Refusal> {
+    fn next(
+        &self,
+        caller: &Caller,
+        ask: PieceAsk,
+    ) -> Result<Option<GivenPiece>, Refusal> {
         let asking = self.identify.asking(caller)?;
         let now = Timestamp::now();
         let store = self.store.reading();
@@ -47,7 +70,10 @@ impl Pieces {
             on_the_way: &on_the_way,
             now,
         };
-        let piece = self.looks.company(&self.looks.settings()).next_piece(&looking)?;
+        let piece = self
+            .looks
+            .company(&self.looks.settings())
+            .next_piece(&looking)?;
         let piece = piece.map(|piece| piece.given(member));
         if let Some(piece) = &piece {
             on_the_way.add(piece.clone(), now);
@@ -67,10 +93,14 @@ impl Handler for Pieces {
 
     fn reached(&self, _: &str, answer: &RawValue) {
         let recorded = serde_json::from_str::<Option<GivenPiece>>(answer.get())
-            .map_err(|error| Refusal::new(format!("the named piece does not read: {error}")))
+            .map_err(|error| {
+                Refusal::new(format!("the named piece does not read: {error}"))
+            })
             .and_then(|piece| match piece {
                 Some(piece) => {
-                    self.looks.company(&self.looks.settings()).piece_reached(&piece)?;
+                    self.looks
+                        .company(&self.looks.settings())
+                        .piece_reached(&piece)?;
                     let mut on_the_way = self.on_the_way.lock().whole();
                     on_the_way.reached(&piece);
                     Ok(())

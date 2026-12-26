@@ -2,31 +2,89 @@
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
-use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::Duration;
-
-use co_core::company::OWNER;
-use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Refusal, TaskId};
-use co_fixtures::clock::StoppedAt;
-use co_fixtures::member_name;
-use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::envelope::{
-    FindAsk, FindRoute, InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute,
+use std::{
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            SyncSender,
+        },
+    },
+    thread,
+    time::Duration,
 };
-use co_messages::members::{Reach, Staff};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::Room;
-use co_messages::messages::{HELD, PANEL, WATCHER};
-use co_messages::msg::delivered::Deliveries;
-use co_messages::msg::reads::Reading;
-use co_messages::queue::{Item, OpenRoute, Owing};
+
+use co_core::{
+    At,
+    Refusal,
+    TaskId,
+    company::OWNER,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route,
+    },
+};
+use co_fixtures::{
+    clock::StoppedAt,
+    member_name,
+};
+use co_messages::{
+    answer::{
+        Answer,
+        Asking,
+        Identify,
+        Served,
+    },
+    envelope::{
+        FindAsk,
+        FindRoute,
+        InboxAsk,
+        InboxRoute,
+        Kind,
+        MessageId,
+        ReadRoute,
+        Received,
+        Sender,
+        ShowRoute,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+    messages::{
+        HELD,
+        PANEL,
+        WATCHER,
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Record,
+            Sent,
+            Wake,
+        },
+        room::Room,
+    },
+    msg::{
+        delivered::Deliveries,
+        reads::Reading,
+    },
+    queue::{
+        Item,
+        OpenRoute,
+        Owing,
+    },
+};
 use co_store::roster::Directory;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
@@ -50,7 +108,11 @@ fn directory() -> Directory {
             .iter()
             .map(|(id, name)| (id.to_string(), name.to_string()))
             .collect(),
-        roles: [("developer".to_owned(), [ME, OTHER].map(str::to_owned).into())].into(),
+        roles: [(
+            "developer".to_owned(),
+            [ME, OTHER].map(str::to_owned).into(),
+        )]
+        .into(),
         aliases: Default::default(),
         former: Default::default(),
         staff: [(ME, "developer"), (LEAD, "team-lead"), (OTHER, "developer")]
@@ -68,7 +130,9 @@ struct Fixed {
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
-        if let Some((entered, release)) = self.gate.lock().unwrap_or_else(|e| panic!("{e}")).take() {
+        if let Some((entered, release)) =
+            self.gate.lock().unwrap_or_else(|e| panic!("{e}")).take()
+        {
             entered.send(()).unwrap_or_else(|e| panic!("{e}"));
             release.recv().unwrap_or_else(|e| panic!("{e}"));
         }
@@ -111,7 +175,9 @@ impl Identify for Me {
 }
 
 fn at() -> At {
-    "2026-12-17T20:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}"))
+    "2026-12-17T20:00:00+00:00"
+        .parse()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
@@ -151,14 +217,19 @@ impl Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let log: String = messages
             .iter()
-            .map(|sent| Record::Sent(sent.clone()).line().unwrap_or_else(|e| panic!("{e}")) + "\n")
+            .map(|sent| {
+                Record::Sent(sent.clone())
+                    .line()
+                    .unwrap_or_else(|e| panic!("{e}"))
+                    + "\n"
+            })
             .collect();
         let history = History {
             tasks: "9a8b7c".into(),
             log: log.into_bytes(),
         };
-        let mailroom =
-            Mailroom::start(&folder.path().join("messages"), &history, at()).unwrap_or_else(|e| panic!("{e}"));
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at())
+            .unwrap_or_else(|e| panic!("{e}"));
         let room = Arc::new(Room::of(mailroom));
         let staff = Arc::new(Fixed {
             reach: Reach {
@@ -196,7 +267,9 @@ impl Desk {
         let served = Served::<R, _>::of(self.reading.clone(), Arc::new(Me));
         let ask = to_raw_value(ask).unwrap_or_else(|e| panic!("{e}"));
         match served.handle(&CALLER, R::NAME, &ask) {
-            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"))),
+            Reply::Answer(answer) => {
+                Ok(serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}")))
+            }
             Reply::Refused(reason) => Err(reason),
         }
     }
@@ -226,16 +299,28 @@ fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
     assert_eq!(both.message.envelope.kind, Kind::Ask);
     assert_eq!(both.message.text, "both of us");
     assert_eq!(both.labels, ["me", "other"]);
-    let every = InboxAsk { all: true, after: None };
-    let all = desk.ask::<InboxRoute>(&every).unwrap_or_else(|e| panic!("{e}"));
+    let every = InboxAsk {
+        all: true,
+        after: None,
+    };
+    let all = desk
+        .ask::<InboxRoute>(&every)
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&all), [id(1), id(3), id(4)]);
     let after = |all: bool| InboxAsk {
         all,
         after: Some(id(1)),
     };
-    let unread_after = desk.ask::<InboxRoute>(&after(false)).unwrap_or_else(|e| panic!("{e}"));
-    let all_after = desk.ask::<InboxRoute>(&after(true)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((ids(&unread_after), ids(&all_after)), (vec![id(4)], vec![id(3), id(4)]));
+    let unread_after = desk
+        .ask::<InboxRoute>(&after(false))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let all_after = desk
+        .ask::<InboxRoute>(&after(true))
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(
+        (ids(&unread_after), ids(&all_after)),
+        (vec![id(4)], vec![id(3), id(4)])
+    );
 }
 
 /// Breaks: drop one condition of `FindAsk::describes`; leave the words as they are typed; pop the newest message past
@@ -243,7 +328,9 @@ fn the_inbox_holds_the_caller_s_unread_messages_and_all_of_them_with_its_own() {
 #[test]
 fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition() {
     let late = Sent {
-        at: "2026-12-18T09:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        at: "2026-12-18T09:00:00+00:00"
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
         ..sent(5, OTHER, &[ME, LEAD], "the shape of the DOOR")
     };
     let desk = Desk::new(&[
@@ -329,12 +416,17 @@ fn a_search_finds_the_newest_of_the_caller_s_messages_that_meet_every_condition(
             &[1, 3, 4, 5],
         ),
     ] {
-        let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
-        let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
+        let found = desk
+            .ask::<FindRoute>(&ask)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let numbers: Vec<MessageId> =
+            found.newest.iter().map(|r| r.message.envelope.id).collect();
         let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
         assert_eq!((found.more, numbers), (more, expected), "{ask:?}");
     }
-    let unread = desk.room.read(|mailroom| mailroom.inbox(ME).unread().count());
+    let unread = desk
+        .room
+        .read(|mailroom| mailroom.inbox(ME).unread().count());
     assert_eq!(unread, 3, "a search marks nothing read");
 }
 
@@ -353,20 +445,28 @@ fn a_search_since_a_moment_ends_at_a_message_an_hour_older() {
         with: None,
         from: None,
         to: None,
-        since: Some("2026-12-18T09:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"))),
+        since: Some(
+            "2026-12-18T09:00:00Z"
+                .parse()
+                .unwrap_or_else(|e| panic!("{e}")),
+        ),
         limit: 20,
     };
     for (second, newest) in [("08:00", &[1, 3][..]), ("07:59", &[3])] {
         let desk = Desk::new(&[at(1, "09:10"), at(2, second), at(3, "09:20")]);
-        let found = desk.ask::<FindRoute>(&ask).unwrap_or_else(|e| panic!("{e}"));
-        let numbers: Vec<MessageId> = found.newest.iter().map(|r| r.message.envelope.id).collect();
+        let found = desk
+            .ask::<FindRoute>(&ask)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let numbers: Vec<MessageId> =
+            found.newest.iter().map(|r| r.message.envelope.id).collect();
         let expected: Vec<MessageId> = newest.iter().copied().map(id).collect();
         assert_eq!((found.more, numbers), (false, expected), "{second}");
     }
 }
 
 #[test]
-fn a_read_marks_only_the_caller_s_unread_messages_and_the_inbox_then_holds_none_of_them() {
+fn a_read_marks_only_the_caller_s_unread_messages_and_the_inbox_then_holds_none_of_them()
+{
     let desk = Desk::new(&[
         sent(1, LEAD, &[ME], "one"),
         sent(2, LEAD, &[OTHER], "theirs"),
@@ -381,15 +481,23 @@ fn a_read_marks_only_the_caller_s_unread_messages_and_the_inbox_then_holds_none_
             .unwrap_or_else(|e| panic!("{e}")),
         Vec::new()
     );
-    let others = desk.room.read(|mailroom| mailroom.inbox(OTHER).unread().count());
+    let others = desk
+        .room
+        .read(|mailroom| mailroom.inbox(OTHER).unread().count());
     assert_eq!(others, 1);
 }
 
 #[test]
 fn show_finds_the_caller_s_message_and_refuses_another_s_as_a_missing_one() {
-    let desk = Desk::new(&[sent(1, LEAD, &[ME], "mine"), sent(2, LEAD, &[OTHER], "theirs")]);
-    desk.ask::<ReadRoute>(&vec![id(1)]).unwrap_or_else(|e| panic!("{e}"));
-    let shown = desk.ask::<ShowRoute>(&id(1)).unwrap_or_else(|e| panic!("{e}"));
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "mine"),
+        sent(2, LEAD, &[OTHER], "theirs"),
+    ]);
+    desk.ask::<ReadRoute>(&vec![id(1)])
+        .unwrap_or_else(|e| panic!("{e}"));
+    let shown = desk
+        .ask::<ShowRoute>(&id(1))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(shown.message.text, "mine");
     assert_eq!(
         desk.ask::<ShowRoute>(&id(2)),
@@ -427,7 +535,8 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
         },
         sent(8, "nobody at all", &[ME], "its sender is no member"),
     ]);
-    desk.ask::<ReadRoute>(&vec![id(5)]).unwrap_or_else(|e| panic!("{e}"));
+    desk.ask::<ReadRoute>(&vec![id(5)])
+        .unwrap_or_else(|e| panic!("{e}"));
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
     let unread = |n: u32, from: &str, wake: Wake, quiet: bool| Item::Unread {
         id: id(n),
@@ -554,11 +663,18 @@ fn an_inbox_reads_the_staff_with_the_mailroom_s_lock_let_go() {
     });
     let logged = done.recv_timeout(BOUND).map_err(|e| e.to_string());
     release.send(()).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(logged, Ok(Ok(())), "the append waited on the inbox's staff read");
-    let answer = inbox.join().unwrap_or_else(|_| panic!("the inbox panicked"));
+    assert_eq!(
+        logged,
+        Ok(Ok(())),
+        "the append waited on the inbox's staff read"
+    );
+    let answer = inbox
+        .join()
+        .unwrap_or_else(|_| panic!("the inbox panicked"));
     let Reply::Answer(answer) = answer else {
         panic!("the inbox refused: {answer:?}")
     };
-    let unread: Vec<Received> = serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
+    let unread: Vec<Received> =
+        serde_json::from_str(answer.get()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ids(&unread), [id(1), id(200_000)]);
 }

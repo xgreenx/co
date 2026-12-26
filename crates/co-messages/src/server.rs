@@ -1,16 +1,45 @@
 //! The co daemon's socket: each connection's requests answered in order, one JSON line each way, by the handler that
 //! owns the request's route, for the process the socket's peer names.
 
-use std::collections::HashMap;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    io::{
+        self,
+        BufRead,
+        BufReader,
+        Read,
+        Write,
+    },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    sync::{
+        Arc,
+        atomic::{
+            AtomicUsize,
+            Ordering,
+        },
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::{self, Caller, Handler, Reply, Request, Stamp};
-use co_github::{Part, Work};
+use co_core::daemon::{
+    self,
+    Caller,
+    Handler,
+    Reply,
+    Request,
+    Stamp,
+};
+use co_github::{
+    Part,
+    Work,
+};
 #[cfg(target_os = "linux")]
 use co_sys::Process;
 #[cfg(target_os = "macos")]
@@ -58,7 +87,10 @@ pub struct Server {
 
 impl Server {
     /// The server answering each route its handler names; a route named twice refuses.
-    pub fn of(handlers: impl IntoIterator<Item = Arc<dyn Handler>>, limits: Limits) -> Result<Server, ServerError> {
+    pub fn of(
+        handlers: impl IntoIterator<Item = Arc<dyn Handler>>,
+        limits: Limits,
+    ) -> Result<Server, ServerError> {
         let mut routes = HashMap::new();
         for handler in handlers {
             for &route in handler.routes() {
@@ -109,17 +141,19 @@ impl Server {
         };
         let pid = caller.as_ref().map_or(0, |caller| caller.pid);
         let server = Arc::clone(self);
-        let spawned = thread::Builder::new().name("co connection".to_owned()).spawn(move || {
-            Work::of_this_thread();
-            let answered = match &caller {
-                Ok(caller) => server.answer(stream, caller),
-                Err(error) => server.turn_away(stream, error),
-            };
-            if let Err(error) = answered {
-                tracing::warn!(pid, %error, "co daemon: a connection failed");
-            }
-            drop(slot);
-        });
+        let spawned = thread::Builder::new()
+            .name("co connection".to_owned())
+            .spawn(move || {
+                Work::of_this_thread();
+                let answered = match &caller {
+                    Ok(caller) => server.answer(stream, caller),
+                    Err(error) => server.turn_away(stream, error),
+                };
+                if let Err(error) = answered {
+                    tracing::warn!(pid, %error, "co daemon: a connection failed");
+                }
+                drop(slot);
+            });
         if let Err(error) = spawned {
             // The unspawned closure dropped the connection and its slot with it.
             tracing::warn!(pid, %error, "co daemon: no thread for a connection");
@@ -148,7 +182,10 @@ impl Server {
                     })?;
                 }
                 Next::TooLong => {
-                    let reason = format!("a request is one line of at most {} bytes", self.limits.line);
+                    let reason = format!(
+                        "a request is one line of at most {} bytes",
+                        self.limits.line
+                    );
                     return connection.send(&Reply::Refused(reason));
                 }
                 Next::Closed => return Ok(()),
@@ -161,9 +198,9 @@ impl Server {
         tracing::warn!(%error, "co daemon: a connection's peer cannot be read");
         let mut connection = Connection::of(stream, self.limits)?;
         match connection.next()? {
-            Next::Request(_) | Next::TooLong => {
-                connection.send(&Reply::Refused(format!("the daemon can't tell who calls: {error}")))
-            }
+            Next::Request(_) | Next::TooLong => connection.send(&Reply::Refused(
+                format!("the daemon can't tell who calls: {error}"),
+            )),
             Next::Closed => Ok(()),
         }
     }
@@ -187,12 +224,18 @@ impl Server {
     /// The answer of the handler that owns `request`'s route, for `caller`. A handler that took longer than the
     /// `deadline` the caller waits is logged with its route, the caller and how long it took, since the caller gave
     /// up on the answer before it came.
-    fn dispatch(&self, caller: &Caller, request: Request<Box<RawValue>>, deadline: Option<Duration>) -> Replied<'_> {
+    fn dispatch(
+        &self,
+        caller: &Caller,
+        request: Request<Box<RawValue>>,
+        deadline: Option<Duration>,
+    ) -> Replied<'_> {
         let Some(handler) = self.routes.get(request.route.as_str()) else {
             return Replied::refused(format!("no route {}", request.route));
         };
         let started = Instant::now();
-        let reply = Part::route(&request.route).does(|| handler.handle(caller, &request.route, &request.ask));
+        let reply = Part::route(&request.route)
+            .does(|| handler.handle(caller, &request.route, &request.ask));
         let took = started.elapsed();
         if let Some(deadline) = deadline.filter(|deadline| took > *deadline) {
             tracing::warn!(
@@ -284,7 +327,12 @@ impl Connection {
             Ok(_) if line.ends_with(b"\n") => Ok(Next::Request(line)),
             Ok(read) if read == self.limits.line => Ok(Next::TooLong),
             Ok(_) => Ok(Next::Closed),
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
                 Ok(Next::Closed)
             }
             Err(error) => Err(error),
@@ -313,7 +361,10 @@ pub trait Peer: Sized {
 impl Peer for Caller {
     #[cfg(target_os = "macos")]
     fn peer(stream: &UnixStream) -> io::Result<Caller> {
-        use nix::sys::socket::{getsockopt, sockopt::LocalPeerToken};
+        use nix::sys::socket::{
+            getsockopt,
+            sockopt::LocalPeerToken,
+        };
 
         Ok(Caller::of_token(&getsockopt(stream, LocalPeerToken)?))
     }

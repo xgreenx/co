@@ -1,10 +1,19 @@
 //! Docker's own words: which options take a value, what a container may mount, and whose name and labels it gets.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::symlink,
+};
 
-use co_docker::{DockerRules, DockerWords, Ground, Labels, RunOptions, Starter};
+use co_docker::{
+    DockerRules,
+    DockerWords,
+    Ground,
+    Labels,
+    RunOptions,
+    Starter,
+};
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -91,7 +100,10 @@ fn a_mount_is_read_in_each_spelling_and_only_before_the_image() -> Outcome {
         "run -v ../linked:/x postgres",
     ] {
         let why = yard.refuses(line).ok_or(line)?;
-        assert!(why.ends_with("They see ~/work, ~/data (read only)"), "{line}: {why}");
+        assert!(
+            why.ends_with("They see ~/work, ~/data (read only)"),
+            "{line}: {why}"
+        );
     }
     for line in [
         "run -v @/work/shop:/x postgres",
@@ -180,14 +192,21 @@ fn a_container_gets_the_name_and_the_labels_of_its_starter_first() {
         task: task.map(str::to_owned),
         start: "101500-7".to_owned(),
     };
-    let whose = "--name ada-T-0001-101500-7 --label shop.test-of=T-0001 --label shop.member=ada";
+    let whose =
+        "--name ada-T-0001-101500-7 --label shop.test-of=T-0001 --label shop.member=ada";
     for (typed, given) in [
-        ("run --name db postgres", format!("run {whose} --name db postgres")),
+        (
+            "run --name db postgres",
+            format!("run {whose} --name db postgres"),
+        ),
         (
             "container create postgres",
             format!("container create {whose} postgres"),
         ),
-        ("-l debug run postgres", format!("-l debug run {whose} postgres")),
+        (
+            "-l debug run postgres",
+            format!("-l debug run {whose} postgres"),
+        ),
         ("ps -a", "ps -a".to_owned()),
         ("exec db run", "exec db run".to_owned()),
         ("compose run web", "compose run web".to_owned()),
@@ -204,5 +223,8 @@ fn a_container_gets_the_name_and_the_labels_of_its_starter_first() {
         words("run --name ada-101500-7 --label shop.member=ada postgres")
     );
     let without_labels = words("run postgres").of_member(&ada(Some("T-0001")), None);
-    assert_eq!(without_labels, words("run --name ada-T-0001-101500-7 postgres"));
+    assert_eq!(
+        without_labels,
+        words("run --name ada-T-0001-101500-7 postgres")
+    );
 }

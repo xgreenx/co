@@ -1,20 +1,39 @@
 //! What the lock of macOS closes and leaves open all the same: a file with a second name, or a link that leads out of a
 //! closed place. The manager and a team lead hear once how many are new.
 
-use std::collections::BTreeSet;
-use std::io;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    io,
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_command::lock::{LockFolder, Turned};
-use co_core::{Build, Home, Refusal};
-use co_watch::duty::{Duty, Tell};
+use co_command::lock::{
+    LockFolder,
+    Turned,
+};
+use co_core::{
+    Build,
+    Home,
+    Refusal,
+};
+use co_watch::duty::{
+    Duty,
+    Tell,
+};
 use jiff::Timestamp;
-use sha2::{Digest as _, Sha256};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 
-use crate::cmd::hook::closed::Places;
-use crate::cmd::hook::repaired::ShellToml;
-use crate::cmd::lock::Ways;
+use crate::cmd::{
+    hook::{
+        closed::Places,
+        repaired::ShellToml,
+    },
+    lock::Ways,
+};
 
 /// How long after a look the next one is.
 const EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -49,8 +68,15 @@ impl Duty for LockGaps {
         folder.into_iter().collect()
     }
 
-    fn pass(&mut self, told: &mut BTreeSet<String>, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        let Some(lock) = ShellToml::of(&Build::at(self.build.clone())).map_err(Refusal::of)?.lock else {
+    fn pass(
+        &mut self,
+        told: &mut BTreeSet<String>,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, Refusal> {
+        let Some(lock) = ShellToml::of(&Build::at(self.build.clone()))
+            .map_err(Refusal::of)?
+            .lock
+        else {
             return Ok(Vec::new());
         };
         // An error of the system names the path, which belongs in no log.
@@ -69,7 +95,9 @@ impl Duty for LockGaps {
         {
             return Ok(Vec::new());
         }
-        let gaps = lock.gaps(folder.home(), &Places::walked(&self.state)).map_err(unread)?;
+        let gaps = lock
+            .gaps(folder.home(), &Places::walked(&self.state))
+            .map_err(unread)?;
         self.looked = Some((now, turned));
         let gaps: BTreeSet<String> = gaps
             .iter()

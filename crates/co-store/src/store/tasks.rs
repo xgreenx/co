@@ -1,20 +1,63 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io::ErrorKind;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    io::ErrorKind,
+    sync::Arc,
+};
 
-use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
+use co_core::{
+    At,
+    Body,
+    Build,
+    Created,
+    Event,
+    FileStamp,
+    IfThere as _,
+    Routing,
+    Whole as _,
+};
 use co_github::NoCarry;
 use co_sys::Used;
 
-use super::{CURRENT, HEADS, ROTATE_AT, ReadStore, Store, StoreError, UNSEEN, Write};
-use crate::Template;
-use crate::index::{Closed, Index};
-use crate::plan::Plan;
-use crate::roster::{FOLDER, Roster, RosterError, Session};
-use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, TaskFile, Tasks};
+use super::{
+    CURRENT,
+    HEADS,
+    ROTATE_AT,
+    ReadStore,
+    Store,
+    StoreError,
+    UNSEEN,
+    Write,
+};
+use crate::{
+    Template,
+    index::{
+        Closed,
+        Index,
+    },
+    plan::Plan,
+    roster::{
+        FOLDER,
+        Roster,
+        RosterError,
+        Session,
+    },
+    task::{
+        Carries,
+        Entry,
+        Judged,
+        Listing,
+        LoadError,
+        Task,
+        TaskFile,
+        Tasks,
+    },
+};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -58,7 +101,12 @@ impl Tasks for ReadStore {
             source,
         };
         let mut parts = Vec::new();
-        for entry in fs::read_dir(&folder).if_there().map_err(unread)?.into_iter().flatten() {
+        for entry in fs::read_dir(&folder)
+            .if_there()
+            .map_err(unread)?
+            .into_iter()
+            .flatten()
+        {
             let entry = entry.map_err(unread)?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(number) = TaskFile::log_part(&name) else {
@@ -95,7 +143,8 @@ impl Tasks for ReadStore {
         let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
         let mut kept = self.read_plans.lock().whole();
         // Looked at before the read: a write between the two makes the next ask read again.
-        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        let stamp =
+            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
         if let Some((at, plan)) = kept.get(task_id)
             && *at == stamp
         {
@@ -117,10 +166,19 @@ impl Tasks for ReadStore {
                 source,
             };
             let mut entries = match fs::read_dir(&folder) {
-                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(false),
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::NotFound | ErrorKind::NotADirectory
+                    ) =>
+                {
+                    return Ok(false)
+                }
                 entries => entries.map_err(unread)?,
             };
-            let names = entries.try_fold(false, |found, entry| Ok(found || entry?.file_name() == part));
+            let names = entries.try_fold(false, |found, entry| {
+                Ok(found || entry?.file_name() == part)
+            });
             if !names.map_err(unread)? {
                 return Ok(false);
             }
@@ -195,14 +253,18 @@ impl Tasks for Write<'_> {
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         let path = format!("{task_id}/{}", TaskFile::Plan);
         match self.changed_paths().any(|changed| changed == path) {
-            true => Ok(Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()))),
+            true => Ok(Arc::new(Plan::from(
+                self.text(task_id, TaskFile::Plan)?.as_str(),
+            ))),
             false => self.store.plan(task_id),
         }
     }
 
     /// The task as the store keeps it; read through this write where it changed it.
     fn shared(&self, task_id: &str) -> Result<Arc<Task>, LoadError> {
-        let mut changed = self.changed_paths().filter_map(|path| path.split('/').next());
+        let mut changed = self
+            .changed_paths()
+            .filter_map(|path| path.split('/').next());
         match changed.any(|task| task == task_id) {
             true => self.load(task_id).map(Arc::new),
             false => self.store.shared(task_id),
@@ -220,8 +282,13 @@ impl Tasks for Write<'_> {
             }
         };
         let mut listing = index.listing();
-        let changed = self.changed_paths().filter_map(|path| path.split('/').next());
-        let own: BTreeSet<String> = changed.filter(|name| Task::is_id(name)).map(str::to_owned).collect();
+        let changed = self
+            .changed_paths()
+            .filter_map(|path| path.split('/').next());
+        let own: BTreeSet<String> = changed
+            .filter(|name| Task::is_id(name))
+            .map(str::to_owned)
+            .collect();
         listing.tasks.retain(|task| !own.contains(&task.id));
         for id in own {
             listing.broken.remove(&id);
@@ -255,7 +322,8 @@ impl ReadStore {
         }
         let path = self.root.join(FOLDER).join(CURRENT);
         let mut kept = self.roster.lock().whole();
-        let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
+        let stamp =
+            FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
         if let Some((at, roster)) = kept.as_ref()
             && *at == stamp
         {
@@ -296,7 +364,11 @@ impl ReadStore {
             Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
             Ok(_) => Ok(None),
             // A name that is no folder holds no log.
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
+            Err(e)
+                if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                Ok(None)
+            }
             Err(e) => Err(e),
         };
         read.map_err(|source| StoreError::Io { path, source })
@@ -305,16 +377,25 @@ impl ReadStore {
     /// The task `task_id` as the index keeps it, and what of its log is closed: a last line without its end counts once it
     /// reads as an event, since a write still under way leaves half of one. The closed parts are not read again where
     /// `before`, the task as the index had it, holds their events.
-    pub(crate) fn kept(&self, task_id: &str, before: Option<(&Task, &Closed)>) -> Result<(Task, Closed), LoadError> {
+    pub(crate) fn kept(
+        &self,
+        task_id: &str,
+        before: Option<(&Task, &Closed)>,
+    ) -> Result<(Task, Closed), LoadError> {
         let path = format!("{task_id}/{CURRENT}");
         let own = |mut data: Vec<u8>| {
-            let ended = data.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+            let ended = data
+                .iter()
+                .rposition(|byte| *byte == b'\n')
+                .map_or(0, |end| end + 1);
             if Event::from_json(&String::from_utf8_lossy(&data[ended..])).is_err() {
                 data.truncate(ended);
             }
             self.events_in(path.clone(), &data)
         };
-        if let Some((task, closed)) = before.filter(|(_, closed)| !closed.parts.is_empty()) {
+        if let Some((task, closed)) =
+            before.filter(|(_, closed)| !closed.parts.is_empty())
+        {
             let data = self.disk(&path)?.ok_or_else(|| self.no_task(task_id))?;
             if self.parts(task_id)? == closed.parts {
                 let mut events = task.events[..closed.events].to_vec();
@@ -339,10 +420,13 @@ impl ReadStore {
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an
     /// error, so a reader never takes an unreadable store for an empty one.
     fn names(&self) -> Result<Vec<String>, StoreError> {
-        let Some(entries) = fs::read_dir(&self.root).if_there().map_err(|source| StoreError::Io {
-            path: self.root.clone(),
-            source,
-        })?
+        let Some(entries) =
+            fs::read_dir(&self.root)
+                .if_there()
+                .map_err(|source| StoreError::Io {
+                    path: self.root.clone(),
+                    source,
+                })?
         else {
             return Ok(Vec::new());
         };
@@ -424,7 +508,12 @@ impl Store {
         }
         // Nobody else writes while the lock holds, so the commit after `held` is the one with the statuses.
         let since = self.run(
-            &["rev-list", "--reverse", "--first-parent", &format!("{held}..{HEADS}")],
+            &[
+                "rev-list",
+                "--reverse",
+                "--first-parent",
+                &format!("{held}..{HEADS}"),
+            ],
             None,
         )?;
         Ok(since.lines().next().map_or(held, str::to_owned))
@@ -432,7 +521,11 @@ impl Store {
 
     /// The closed part that takes over `held`, what the task's log at `path` holds, once that passed [`ROTATE_AT`]: the
     /// one a cut that never ended left, else the next free number. None for any other file.
-    pub(crate) fn closes(&self, path: &str, held: &[u8]) -> Result<Option<String>, StoreError> {
+    pub(crate) fn closes(
+        &self,
+        path: &str,
+        held: &[u8],
+    ) -> Result<Option<String>, StoreError> {
         let Some((task_id, CURRENT)) = path.split_once('/') else {
             return Ok(None);
         };
@@ -442,7 +535,10 @@ impl Store {
         let last = self.parts(task_id)?.pop();
         if let Some(name) = &last {
             let part = format!("{task_id}/{name}");
-            if self.disk(&part)?.is_some_and(|half| held.starts_with(&half)) {
+            if self
+                .disk(&part)?
+                .is_some_and(|half| held.starts_with(&half))
+            {
                 return Ok(Some(part));
             }
         }
@@ -485,15 +581,19 @@ impl Write<'_> {
             ("repos", repos_text.as_str()),
         ];
         for template in templates {
-            let text = fs::read_to_string(&template).map_err(|source| StoreError::Io {
-                path: template.clone(),
-                source,
-            })?;
+            let text =
+                fs::read_to_string(&template).map_err(|source| StoreError::Io {
+                    path: template.clone(),
+                    source,
+                })?;
             let name = template
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            self.add(&format!("{task_id}/{name}"), &Template(&text).safe_substitute(&values))?;
+            self.add(
+                &format!("{task_id}/{name}"),
+                &Template(&text).safe_substitute(&values),
+            )?;
         }
         let created = Created {
             title: title.to_owned(),
@@ -550,18 +650,25 @@ impl Write<'_> {
         };
         if let Some(entry) = Entry::of(&event) {
             let before = self.load(&task_id)?;
-            let pr = entry.subject().pull_request().filter(|pr| before.prs.contains_key(*pr));
+            let pr = entry
+                .subject()
+                .pull_request()
+                .filter(|pr| before.prs.contains_key(*pr));
             if let Some(pr) = pr {
                 let path = format!("{task_id}/{}", Task::thread_path(pr));
                 let new = Write::read(self, &path)?.is_none();
-                self.add(&path, &before.thread_entry(&entry, text.unwrap_or_default(), new))?;
+                self.add(
+                    &path,
+                    &before.thread_entry(&entry, text.unwrap_or_default(), new),
+                )?;
             }
         }
         let line = event.to_json().map_err(LoadError::Unwritten)?;
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
         let task = self.load(&task_id)?;
         if !self.store.publishes() {
-            let status = task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
+            let status =
+                task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
             self.status.insert(task_id.clone(), status.into_bytes());
         }
         self.kinds.push(format!("{task_id}: {}", event.body.kind()));
@@ -582,10 +689,15 @@ impl Write<'_> {
         let highest = names
             .iter()
             .filter(|name| Task::is_id(name))
-            .filter_map(|name| name.get(2..).and_then(|digits| digits.parse::<u64>().ok()))
+            .filter_map(|name| {
+                name.get(2..).and_then(|digits| digits.parse::<u64>().ok())
+            })
             .max();
-        highest.unwrap_or(0).checked_add(1).ok_or_else(|| StoreError::NoNumber {
-            root: self.store.root.clone(),
-        })
+        highest
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| StoreError::NoNumber {
+                root: self.store.root.clone(),
+            })
     }
 }

@@ -3,11 +3,18 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::msg::Print;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::msg::Print,
+};
 
 /// End one member's role on a running task (manager).
 #[derive(Debug, Args)]
@@ -23,7 +30,11 @@ impl Command for UnassignArgs {
         QueueCheck::Forward
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let UnassignArgs { id, member } = self;
         let place = &ctx.company;
         let store = place.store(&checked)?;

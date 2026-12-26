@@ -8,29 +8,83 @@
 mod clones;
 mod still;
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-use std::mem;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    cell::RefCell,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    mem,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{At, Body, CommandRunner, Event, Left, MANAGER, Presence, Refusal, StaffRow, TaskId, WATCHER};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_run::{Entry, Runs};
-use co_store::raised::{Stands, TaskQuestions, TellsQuestions as _};
-use co_store::roster::{EndedHold, Hold, Roster};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
-use co_store::{OwnerCell, Row, Waits};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    At,
+    Body,
+    CommandRunner,
+    Event,
+    Left,
+    MANAGER,
+    Presence,
+    Refusal,
+    StaffRow,
+    TaskId,
+    WATCHER,
+};
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_run::{
+    Entry,
+    Runs,
+};
+use co_store::{
+    OwnerCell,
+    Row,
+    Waits,
+    raised::{
+        Stands,
+        TaskQuestions,
+        TellsQuestions as _,
+    },
+    roster::{
+        EndedHold,
+        Hold,
+        Roster,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::{Duty, PassError, Tell};
-use crate::rowfree::clones::{Clones, Worked};
-use crate::rowfree::still::Still;
-use crate::unbegun::Attendance;
+use crate::{
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+    rowfree::{
+        clones::{
+            Clones,
+            Worked,
+        },
+        still::Still,
+    },
+    unbegun::Attendance,
+};
 
 /// How long a member could work and nothing shows work on its row until it is asked.
 const QUIET: SignedDuration = SignedDuration::from_hours(4);
@@ -51,7 +105,12 @@ pub trait Limits: Attendance {
 pub trait TakesBack: Send + 'static {
     /// Writes into the plan of `task` the owner cell that the take of `left.name` at `taken` replaced, and `left` into
     /// its log; refused where that take no longer holds the row.
-    fn take_back(&self, task: &TaskId, taken: Option<At>, left: Left) -> Result<(), Refusal>;
+    fn take_back(
+        &self,
+        task: &TaskId,
+        taken: Option<At>,
+        left: Left,
+    ) -> Result<(), Refusal>;
 }
 
 /// The duty: one pass an hour over the taken rows of the open tasks.
@@ -191,7 +250,11 @@ impl<'l> Taken<'l> {
         };
         let named = task.names.iter().find(|(_, name)| *name == by);
         let mut still = look.still.and(look.members.get(by));
-        for ended in look.ended_holds.iter().filter(|ended| ended.holds(&task.id, row.id())) {
+        for ended in look
+            .ended_holds
+            .iter()
+            .filter(|ended| ended.holds(&task.id, row.id()))
+        {
             still.add(ended.began.into(), ended.ended.into());
         }
         Some(Taken {
@@ -215,21 +278,30 @@ impl<'l> Taken<'l> {
             session,
             ..
         } = self;
-        let request = task.unsettled_links().any(|(pr, by)| match task.rows_of(pr) {
-            [] => Some(by) == *session,
-            named => named.iter().any(|named| named == row.id()),
-        });
+        let request = task
+            .unsettled_links()
+            .any(|(pr, by)| match task.rows_of(pr) {
+                [] => Some(by) == *session,
+                named => named.iter().any(|named| named == row.id()),
+            });
         let asks = |stands: &Stands| matches!(stands, Stands::Open { asker, .. } if Some(asker.as_str()) == *session);
-        look.hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id()))
+        look.hold
+            .as_ref()
+            .is_some_and(|hold| hold.holds(&task.id, row.id()))
             || request
             || task.merged_rows(None).contains_key(row.id())
             || look.waits.wait(&task.id, row).is_some()
-            || look.questions.asked(&task.id).any(|raised| asks(&raised.stands))
+            || look
+                .questions
+                .asked(&task.id)
+                .any(|raised| asks(&raised.stands))
     }
 
     /// The taker on the staff; none once it left.
     fn taker(&self) -> Option<&'l StaffRow> {
-        let known = |one: &&StaffRow| one.name == self.by || Some(one.session.as_str()) == self.session;
+        let known = |one: &&StaffRow| {
+            one.name == self.by || Some(one.session.as_str()) == self.session
+        };
         self.look.staff.iter().find(known)
     }
 
@@ -240,7 +312,8 @@ impl<'l> Taken<'l> {
 
     /// The taker's last step in the task.
     fn step(&self) -> Option<&'l Event> {
-        let own = |event: &&Event| Some(self.task.member_id(&event.session)) == self.session;
+        let own =
+            |event: &&Event| Some(self.task.member_id(&event.session)) == self.session;
         self.task.events.iter().rfind(own)
     }
 
@@ -256,7 +329,10 @@ impl<'l> Taken<'l> {
     /// When the store last saw the taker at work on the task; none where the take is not known.
     fn stepped(&self) -> Option<Timestamp> {
         let step = self.step().map(|step| step.at);
-        step.into_iter().chain([self.at()?]).max().map(Timestamp::from)
+        step.into_iter()
+            .chain([self.at()?])
+            .max()
+            .map(Timestamp::from)
     }
 
     /// When the queue last did.
@@ -283,11 +359,25 @@ impl<'l> Taken<'l> {
         });
         let mut done: Vec<String> = place.iter().map(ToString::to_string).collect();
         if let Some(run) = self.run() {
-            let end = run.end.as_ref().map_or("not ended".to_owned(), ToString::to_string);
-            done.push(format!("run {} of `{}`: {end}", run.id, run.what.command.join(" ")));
+            let end = run
+                .end
+                .as_ref()
+                .map_or("not ended".to_owned(), ToString::to_string);
+            done.push(format!(
+                "run {} of `{}`: {end}",
+                run.id,
+                run.what.command.join(" ")
+            ));
         }
-        if let Some(step) = self.step().filter(|step| !matches!(step.body, Body::Taken(_))) {
-            done.push(format!("last step in the task: {} at {}", step.body.kind(), step.at));
+        if let Some(step) = self
+            .step()
+            .filter(|step| !matches!(step.body, Body::Taken(_)))
+        {
+            done.push(format!(
+                "last step in the task: {} at {}",
+                step.body.kind(),
+                step.at
+            ));
         }
         Left {
             name: self.by.to_owned(),
@@ -329,19 +419,26 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         told: &RowfreeTold,
         now: Timestamp,
     ) -> Result<Look, PassError> {
-        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let ids: Vec<TaskId> = open
+            .iter()
+            .filter_map(|task| task.id.parse().ok())
+            .collect();
         let questions = self.sends.room.of(&ids)?;
         let steps = all.iter().flat_map(|task| &task.events);
-        let steps = steps.filter(|step| step.session != WATCHER).map(|step| step.at.into());
+        let steps = steps
+            .filter(|step| step.session != WATCHER)
+            .map(|step| step.at.into());
         let still = Still::between(steps, now);
         let roster = self.store.roster()?;
         let staff = self.attendance.rows()?;
         let waits = Waits::of(all, |id| self.store.plan(id), &questions)?;
         let rows = open.iter().flat_map(|task| waits.rows(&task.id));
-        let takers = rows.filter(|row| row.unfinished()).filter_map(|row| match row.cell() {
-            Some(OwnerCell::Took { by, .. }) => Some(by),
-            _ => None,
-        });
+        let takers =
+            rows.filter(|row| row.unfinished())
+                .filter_map(|row| match row.cell() {
+                    Some(OwnerCell::Took { by, .. }) => Some(by),
+                    _ => None,
+                });
         Ok(Look {
             still,
             hold: roster.hold.clone(),
@@ -368,12 +465,18 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     ) -> Result<BTreeMap<String, Still>, PassError> {
         let mut members = told.still.clone();
         members.retain(|name, _| takers.contains(name.as_str()));
-        for member in staff.iter().filter(|member| takers.contains(member.name.as_str())) {
+        for member in staff
+            .iter()
+            .filter(|member| takers.contains(member.name.as_str()))
+        {
             let stops = match member.state {
                 Presence::Stuck => true,
                 Presence::Idle => self.attendance.limited(member),
                 // The rows of one that is off are free.
-                Presence::Off | Presence::Working | Presence::Headless | Presence::Down => false,
+                Presence::Off
+                | Presence::Working
+                | Presence::Headless
+                | Presence::Down => false,
             };
             if !stops {
                 continue;
@@ -381,7 +484,12 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             let still = members.entry(member.name.clone()).or_default();
             // One that the last pass found stopped as well was so all the while.
             let before = told.looked.filter(|looked| still.end() == Some(*looked));
-            let since = member.since.map(Timestamp::from).into_iter().chain(before).min();
+            let since = member
+                .since
+                .map(Timestamp::from)
+                .into_iter()
+                .chain(before)
+                .min();
             still.add(since.unwrap_or(now), now);
         }
         Ok(members)
@@ -389,14 +497,22 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
 
     /// Whether the taker of `taken` still works on it, `asked` being what an earlier pass asked it. A clone that does
     /// not read is an error, and the row stays.
-    fn find(&self, taken: &Taken<'_>, mut asked: Option<Asked>) -> Result<Found, Refusal> {
+    fn find(
+        &self,
+        taken: &Taken<'_>,
+        mut asked: Option<Asked>,
+    ) -> Result<Found, Refusal> {
         let now = taken.look.now;
         let clones = Clones::of(&self.work, taken.by, &*self.runner);
         let take = taken.task.row_takes.get(taken.row.id());
         let repos = take.map_or(&[][..], |take| &take.repos);
         let over = |because: &str| {
             let worked = clones.worked(repos).unwrap_or_default();
-            Ok(Found::Over(taken.left(because.to_owned(), &clones, &worked)))
+            Ok(Found::Over(taken.left(
+                because.to_owned(),
+                &clones,
+                &worked,
+            )))
         };
         let Some(taker) = taken.taker() else {
             return over("is no longer on the staff");
@@ -404,15 +520,20 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         if taker.state == Presence::Off {
             return over("is set to off");
         }
-        let ended = |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked);
+        let ended =
+            |asked: &&mut Asked| asked.answered.is_none() && !self.stands(taker, asked);
         if let Some(asked) = asked.as_mut().filter(ended) {
             asked.answered = Some(now);
         }
         let answered = asked.as_ref().and_then(|asked| asked.answered);
-        let quiet = |seen: &Timestamp| taken.quiet(answered.map_or(*seen, |at| at.max(*seen)));
+        let quiet =
+            |seen: &Timestamp| taken.quiet(answered.map_or(*seen, |at| at.max(*seen)));
         // The queue is read for a row alone that the store knows no work on.
         let stepped = taken.stepped().filter(quiet);
-        let Some(seen) = stepped.map(|seen| seen.max(taken.ran().unwrap_or(seen))).filter(quiet) else {
+        let Some(seen) = stepped
+            .map(|seen| seen.max(taken.ran().unwrap_or(seen)))
+            .filter(quiet)
+        else {
             return Ok(Found::Worked(asked));
         };
         let worked = clones.worked(repos)?;
@@ -421,14 +542,21 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             true => clones.written()?,
             false => None,
         };
-        let shown = worked.iter().map(|clone| clone.last).chain(written).chain(answered);
+        let shown = worked
+            .iter()
+            .map(|clone| clone.last)
+            .chain(written)
+            .chain(answered);
         let last = shown.fold(seen, Timestamp::max);
         if !taken.quiet(last) {
             return Ok(Found::Worked(asked));
         }
         match asked.filter(|asked| asked.answered.is_none()) {
             Some(asked) if taken.unanswered(&asked) => {
-                let because = format!("shows no work on it since {} and did not answer", At::from(last));
+                let because = format!(
+                    "shows no work on it since {} and did not answer",
+                    At::from(last)
+                );
                 Ok(Found::Over(taken.left(because, &clones, &worked)))
             }
             Some(asked) => Ok(Found::Quiet(asked, None)),
@@ -453,13 +581,27 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     }
 
     /// Notes in `told` who of the takers stands at a question, and tells each lead of their rows of one that stood a day.
-    fn stuck(&self, look: &Look, open: &[Arc<Task>], roster: &Roster, told: &mut RowfreeTold) -> Vec<Tell> {
+    fn stuck(
+        &self,
+        look: &Look,
+        open: &[Arc<Task>],
+        roster: &Roster,
+        told: &mut RowfreeTold,
+    ) -> Vec<Tell> {
         let mut before = mem::take(&mut told.stuck);
         let mut tells = Vec::new();
-        for member in look.staff.iter().filter(|member| member.state == Presence::Stuck) {
+        for member in look
+            .staff
+            .iter()
+            .filter(|member| member.state == Presence::Stuck)
+        {
             let mut rows: BTreeMap<&str, Vec<String>> = BTreeMap::new();
             for task in open {
-                let taken = look.waits.rows(&task.id).iter().filter(|row| row.unfinished());
+                let taken = look
+                    .waits
+                    .rows(&task.id)
+                    .iter()
+                    .filter(|row| row.unfinished());
                 let taken = taken.filter_map(|row| Taken::of(look, task, row));
                 for taken in taken.filter(|taken| taken.by == member.name) {
                     let lead = task.standing_lead(roster).unwrap_or(MANAGER);
@@ -470,7 +612,9 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
             if rows.is_empty() {
                 continue;
             }
-            let same = before.remove(&member.name).filter(|was| was.since == member.since);
+            let same = before
+                .remove(&member.name)
+                .filter(|was| was.since == member.since);
             let mut question = same.unwrap_or(AtQuestion {
                 since: member.since,
                 seen: look.now,
@@ -497,7 +641,9 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
         }
         // While another session of a member runs a turn it is at work, and its question may stand on. One without a moment
         // can't be told from the next.
-        before.retain(|name, was| was.since.is_some() && look.staff.iter().any(|member| member.name == *name));
+        before.retain(|name, was| {
+            was.since.is_some() && look.staff.iter().any(|member| member.name == *name)
+        });
         told.stuck.append(&mut before);
         tells
     }
@@ -511,18 +657,29 @@ impl<A: Limits, B: TakesBack> Rowfree<A, B> {
     }
 
     /// The notices of `left`, a row of `task`.
-    fn tells(&self, task: &Task, left: &Left, roster: &Roster, staff: &[StaffRow]) -> Vec<Tell> {
-        let Left { name, row, done, .. } = left;
+    fn tells(
+        &self,
+        task: &Task,
+        left: &Left,
+        roster: &Roster,
+        staff: &[StaffRow],
+    ) -> Vec<Tell> {
+        let Left {
+            name, row, done, ..
+        } = left;
         let (id, why) = (&task.id, left.because.as_deref().unwrap_or_default());
         let known = match done.is_empty() {
             true => "Nothing is known of the work.".to_owned(),
             false => format!("What is known of the work: {done}."),
         };
         let lead = task.standing_lead(roster).unwrap_or(MANAGER);
-        let text = format!("{id} row `{row}` is free again: {name} took it and {why}. {known}");
+        let text =
+            format!("{id} row `{row}` is free again: {name} took it and {why}. {known}");
         let mut tells = vec![Tell::notice(lead, text, Wake::Ride)];
         // No message goes to one that is off.
-        let here = |one: &&StaffRow| one.name == *name && one.session != lead && one.state != Presence::Off;
+        let here = |one: &&StaffRow| {
+            one.name == *name && one.session != lead && one.state != Presence::Off
+        };
         if let Some(member) = staff.iter().find(here) {
             let text = format!(
                 "{id} row `{row}`, which you took, is free again: {why}. If you go on with it, take it back: `{} take \
@@ -541,21 +698,31 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
     type Told = RowfreeTold;
     type Error = PassError;
 
-    fn pass(&mut self, told: &mut RowfreeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut RowfreeTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let counts = |tasks: &[Arc<Task>]| -> BTreeMap<String, usize> {
             let open = tasks.iter().filter(|task| task.open());
-            open.map(|task| (task.id.clone(), task.given_back().count())).collect()
+            open.map(|task| (task.id.clone(), task.given_back().count()))
+                .collect()
         };
         let all = self.store.tasks()?.tasks;
         let heard = told.heard.take().unwrap_or_else(|| counts(&all));
-        let open: Vec<Arc<Task>> = all.iter().filter(|task| task.open()).cloned().collect();
+        let open: Vec<Arc<Task>> =
+            all.iter().filter(|task| task.open()).cloned().collect();
         let look = self.look(&open, &all, told, now)?;
         let mut before = mem::take(&mut told.asked);
         let mut tells = Vec::new();
         let mut took_back = BTreeSet::new();
         for task in open.iter().filter(|task| task.paused.is_none()) {
             let mut asked = before.remove(&task.id).unwrap_or_default();
-            let rows = look.waits.rows(&task.id).iter().filter(|row| row.unfinished());
+            let rows = look
+                .waits
+                .rows(&task.id)
+                .iter()
+                .filter(|row| row.unfinished());
             for taken in rows
                 .filter_map(|row| Taken::of(&look, task, row))
                 .filter(|taken| !taken.held())
@@ -569,7 +736,9 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
                     tracing::warn!(task = %task.id, row, %error, "rowfree: a row stays with its member");
                 };
                 let next = match self.find(&taken, was.clone()) {
-                    Ok(Found::Worked(asked)) => Ok(asked.filter(|asked| asked.answered.is_some())),
+                    Ok(Found::Worked(asked)) => {
+                        Ok(asked.filter(|asked| asked.answered.is_some()))
+                    }
                     Ok(Found::Quiet(asked, tell)) => {
                         tells.extend(tell);
                         Ok(Some(asked))
@@ -592,7 +761,9 @@ impl<A: Limits, B: TakesBack> Duty for Rowfree<A, B> {
                             .or_default()
                             .insert(row.to_owned(), next);
                     }
-                    None => was.iter().try_for_each(|was| self.sends.take_back(&was.text))?,
+                    None => was
+                        .iter()
+                        .try_for_each(|was| self.sends.take_back(&was.text))?,
                 }
             }
             before.insert(task.id.clone(), asked);

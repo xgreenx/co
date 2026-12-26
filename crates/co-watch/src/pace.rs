@@ -1,23 +1,52 @@
 //! The weekly budget's duty: tells the manager while the accounts a file lists have used more of their week's budget
 //! than of the week has passed, with the tasks that used the most. It stops nothing.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display, Formatter};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, ConfigError, MANAGER, Refusal};
+use co_core::{
+    Build,
+    ConfigError,
+    MANAGER,
+    Refusal,
+};
 use co_messages::messages::record::Wake;
-use co_usage::Document;
-use co_usage::stamp::UtcDay as _;
-use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use co_usage::{
+    Document,
+    stamp::UtcDay as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::Date,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
-use crate::duty::{Duty, STORE_REST, Tell};
+use crate::duty::{
+    Duty,
+    STORE_REST,
+    Tell,
+};
 
 /// The table in the build folder.
 const FILE: &str = "budget.toml";
@@ -173,15 +202,23 @@ struct Standing {
 
 impl Standing {
     /// Of `accounts` at `now`: of those `named` alone where there is a list.
-    fn of(Accounts { mut accounts }: Accounts, named: Option<BTreeSet<String>>, now: Timestamp) -> Standing {
+    fn of(
+        Accounts { mut accounts }: Accounts,
+        named: Option<BTreeSet<String>>,
+        now: Timestamp,
+    ) -> Standing {
         let mut standing = Standing {
             counted: Vec::new(),
             uncounted: Vec::new(),
         };
         if let Some(named) = named {
             accounts.retain(|name, _| named.contains(name));
-            let absent = named.into_iter().filter(|name| !accounts.contains_key(name));
-            standing.uncounted.extend(absent.map(|name| (name, Uncounted::Absent)));
+            let absent = named
+                .into_iter()
+                .filter(|name| !accounts.contains_key(name));
+            standing
+                .uncounted
+                .extend(absent.map(|name| (name, Uncounted::Absent)));
         }
         for (name, account) in accounts {
             match account.shares(now) {
@@ -196,8 +233,18 @@ impl Standing {
     fn mean(&self) -> Option<Shares> {
         let count = self.counted.len() as f64;
         (count > 0.0).then(|| Shares {
-            used: self.counted.iter().map(|(_, shares)| shares.used).sum::<f64>() / count,
-            passed: self.counted.iter().map(|(_, shares)| shares.passed).sum::<f64>() / count,
+            used: self
+                .counted
+                .iter()
+                .map(|(_, shares)| shares.used)
+                .sum::<f64>()
+                / count,
+            passed: self
+                .counted
+                .iter()
+                .map(|(_, shares)| shares.passed)
+                .sum::<f64>()
+                / count,
         })
     }
 }
@@ -246,7 +293,10 @@ impl<S: Spending> Pace<S> {
         let Some(path) = &self.counted else {
             return Ok(None);
         };
-        let named: BTreeSet<String> = PaceError::text(path)?.split_whitespace().map(str::to_owned).collect();
+        let named: BTreeSet<String> = PaceError::text(path)?
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
         if named.is_empty() {
             return Err(PaceError::NoneCount { path: path.clone() });
         }
@@ -276,7 +326,9 @@ impl<S: Spending> Pace<S> {
             0 => String::new(),
             pending => format!(" ({pending} logs are still to be read)"),
         };
-        let mut text = format!("The tasks that used the most since {since}, at list prices{partly}:");
+        let mut text = format!(
+            "The tasks that used the most since {since}, at list prices{partly}:"
+        );
         for (task, usd) in tasks {
             text += &format!("\n- {task}: ${usd:.0}");
         }
@@ -297,14 +349,20 @@ impl<S: Spending> Duty for Pace<S> {
         files.into_iter().flatten().cloned().collect()
     }
 
-    fn pass(&mut self, told: &mut PaceTold, now: Timestamp) -> Result<Vec<Tell>, PaceError> {
-        let accounts: Accounts =
-            serde_json::from_str(&PaceError::text(&self.file)?).map_err(|source| PaceError::Accounts {
+    fn pass(
+        &mut self,
+        told: &mut PaceTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PaceError> {
+        let accounts: Accounts = serde_json::from_str(&PaceError::text(&self.file)?)
+            .map_err(|source| PaceError::Accounts {
                 path: self.file.clone(),
                 source,
             })?;
         let standing = Standing::of(accounts, self.named()?, now);
-        let Some(Shares { used, passed }) = standing.mean().filter(|mean| mean.used > mean.passed) else {
+        let Some(Shares { used, passed }) =
+            standing.mean().filter(|mean| mean.used > mean.passed)
+        else {
             return Ok(Vec::new());
         };
         // One message a day, so a use that wavers about the pace is not told at each crossing.

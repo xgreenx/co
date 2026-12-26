@@ -1,18 +1,33 @@
 //! The lock of macOS that a member's commands start under: what stands in a closed place is not read, listed, written
 //! or renamed, however a command spells it. co writes its files into one folder; a script there starts each command.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
-use std::fmt;
-use std::fs;
-use std::io;
-use std::iter;
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
-use std::time::SystemTime;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ffi::OsStr,
+    fmt,
+    fs,
+    io,
+    iter,
+    os::unix::fs::{
+        MetadataExt as _,
+        PermissionsExt as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::FromStr,
+    time::SystemTime,
+};
 
-use co_core::{Home, IfThere as _, Replace as _};
+use co_core::{
+    Home,
+    IfThere as _,
+    Replace as _,
+};
 use co_store::hooks::ReplaceAs as _;
 use regex::Regex;
 use serde::Deserialize;
@@ -69,7 +84,9 @@ impl TryFrom<String> for Variable {
 
     fn try_from(text: String) -> Result<Variable, NoVariable> {
         let names = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-        match text.starts_with(|c: char| c.is_ascii_uppercase()) && text.chars().all(names) {
+        match text.starts_with(|c: char| c.is_ascii_uppercase())
+            && text.chars().all(names)
+        {
             true => Ok(Variable(text)),
             false => Err(NoVariable(text)),
         }
@@ -111,7 +128,8 @@ pub enum LockedMembers {
 impl LockedMembers {
     /// Whether the commands of the member `name` are, whose role is `role`.
     pub fn holds(&self, name: &str, role: &str) -> bool {
-        let named = |names: &BTreeSet<String>| names.contains(name) || names.contains(role);
+        let named =
+            |names: &BTreeSet<String>| names.contains(name) || names.contains(role);
         match self {
             LockedMembers::Only(names) => named(names),
             LockedMembers::AllBut(names) => !named(names),
@@ -167,14 +185,17 @@ impl FromStr for LockedPath {
     type Err = LockedPathError;
 
     fn from_str(text: &str) -> Result<LockedPath, LockedPathError> {
-        let Some(names) = text.strip_prefix("~/").or_else(|| text.strip_prefix('/')) else {
+        let Some(names) = text.strip_prefix("~/").or_else(|| text.strip_prefix('/'))
+        else {
             return Err(LockedPathError::Relative(text.to_owned()));
         };
         if text.chars().any(|c| c.is_control() || "\"\\'".contains(c)) {
             return Err(LockedPathError::Misread(text.to_owned()));
         }
         let names: Vec<&str> = names.split('/').collect();
-        let odd = |name: &&str| ["", ".", ".."].contains(name) || name.contains("**") && *name != "**";
+        let odd = |name: &&str| {
+            ["", ".", ".."].contains(name) || name.contains("**") && *name != "**"
+        };
         let all = |name: &&str| ["*", "**"].contains(name);
         if names.iter().any(odd)
             || names.windows(2).any(|two| two == ["**", "**"])
@@ -282,7 +303,12 @@ impl LockedPath {
             let whole = Regex::new(&whole).map_err(io::Error::other)?;
             let mut next = Vec::new();
             for folder in found.iter().filter(|path| path.is_dir()) {
-                for entry in fs::read_dir(folder).if_there().of(folder)?.into_iter().flatten() {
+                for entry in fs::read_dir(folder)
+                    .if_there()
+                    .of(folder)?
+                    .into_iter()
+                    .flatten()
+                {
                     let entry = entry.of(folder)?.path();
                     if whole.is_match(&entry.to_string_lossy()) {
                         next.push(entry);
@@ -308,7 +334,11 @@ impl LockedPath {
 
     /// Its real paths where they are others than it: that of each thing in `stands`, and its own, for what is made there
     /// later. That one follows the links in as much of its fixed start as is there.
-    fn real(&self, home: &Path, stands: &[(PathBuf, PathBuf)]) -> io::Result<BTreeSet<LockedPath>> {
+    fn real(
+        &self,
+        home: &Path,
+        stands: &[(PathBuf, PathBuf)],
+    ) -> io::Result<BTreeSet<LockedPath>> {
         let mut real = BTreeSet::new();
         for (path, leads) in stands {
             if path != leads {
@@ -353,7 +383,10 @@ impl LockedPath {
         let (fixed, names) = self.split(home);
         match names.is_empty() {
             true => format!("(subpath \"{}\")", fixed.display()),
-            false => format!("(regex #\"{}(/|$)\")", LockedPath::expression(&fixed, &names)),
+            false => format!(
+                "(regex #\"{}(/|$)\")",
+                LockedPath::expression(&fixed, &names)
+            ),
         }
     }
 
@@ -361,7 +394,9 @@ impl LockedPath {
     /// they stand, those among them.
     fn above(&self, home: &Path) -> BTreeSet<String> {
         // A file beside them has no place below it, and programs replace one by a rename.
-        let folders = |folder: String| format!("(require-all (regex #\"{folder}$\") (vnode-type DIRECTORY))");
+        let folders = |folder: String| {
+            format!("(require-all (regex #\"{folder}$\") (vnode-type DIRECTORY))")
+        };
         if let Some(names) = self.anywhere() {
             return (1..names.len())
                 .map(|count| folders(LockedPath::names(&names[..count])))
@@ -369,7 +404,10 @@ impl LockedPath {
         }
         let (fixed, names) = self.split(home);
         let own = usize::from(names.is_empty());
-        let fixed_ones = fixed.ancestors().skip(own).filter(|path| path.parent().is_some());
+        let fixed_ones = fixed
+            .ancestors()
+            .skip(own)
+            .filter(|path| path.parent().is_some());
         let mut above: BTreeSet<String> = fixed_ones
             .map(|path| format!("(literal \"{}\")", path.display()))
             .collect();
@@ -401,7 +439,9 @@ pub enum Remark {
 
 /// A path of the table that stood when the lock was laid and is gone.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0} stood there and is gone: write its new place into the table, or take its line out")]
+#[error(
+    "{0} stood there and is gone: write its new place into the table, or take its line out"
+)]
 pub struct Gone(pub LockedPath);
 
 /// Something that the table closes and that can be read under the lock all the same, so that a person has to decide.
@@ -445,7 +485,12 @@ impl Looked {
                 continue;
             };
             if meta.is_dir() {
-                for entry in fs::read_dir(&path).if_there().of(&path)?.into_iter().flatten() {
+                for entry in fs::read_dir(&path)
+                    .if_there()
+                    .of(&path)?
+                    .into_iter()
+                    .flatten()
+                {
                     left.push(entry.of(&path)?.path());
                 }
             } else if meta.is_symlink() {
@@ -507,7 +552,9 @@ impl Lock {
         let mut there = Vec::new();
         for place in &self.places {
             // Each by the path it was found at: a link there leads out of the place itself.
-            let deep = walked.iter().filter(|path| place.is_deep() && place.holds(path, home));
+            let deep = walked
+                .iter()
+                .filter(|path| place.is_deep() && place.holds(path, home));
             let stands = place.stands(home)?.into_iter().map(|(_, real)| real);
             there.push((place, stands.chain(deep.cloned()).collect::<Vec<PathBuf>>()));
         }
@@ -516,7 +563,8 @@ impl Lock {
             .flat_map(|(_, roots)| roots)
             .map(PathBuf::as_path)
             .collect();
-        let harmless = |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
+        let harmless =
+            |path: &PathBuf| self.harmless.iter().any(|one| one.holds(path, home));
         let mut gaps = Vec::new();
         for (place, roots) in &there {
             let looked = Looked::through(roots, &held)?;
@@ -539,10 +587,14 @@ impl Lock {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
 pub enum Idle {
     /// Somebody switched it off, or an earlier table did.
-    #[error("the lock is switched off, though its table says it is on: `co lock on` puts it back")]
+    #[error(
+        "the lock is switched off, though its table says it is on: `co lock on` puts it back"
+    )]
     Off,
     /// The daemon has written no list of sessions.
-    #[error("no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute")]
+    #[error(
+        "no list of locked sessions stands yet, so the lock holds nobody: co's daemon writes it within a minute"
+    )]
     Unlisted,
 }
 
@@ -663,7 +715,10 @@ impl LockFolder {
         for (name, text, mode) in self.files(lock) {
             let path = self.folder.join(name);
             let stands = match fs::read(&path).if_there()? {
-                Some(bytes) => bytes == text.as_bytes() && fs::metadata(&path)?.permissions().mode() & 0o777 == mode,
+                Some(bytes) => {
+                    bytes == text.as_bytes()
+                        && fs::metadata(&path)?.permissions().mode() & 0o777 == mode
+                }
                 None => false,
             };
             if !stands {
@@ -716,7 +771,9 @@ impl LockFolder {
     /// The text of the profile for `lock`.
     fn profile(&self, lock: &Lock) -> String {
         let filters = |paths: &mut dyn Iterator<Item = &LockedPath>| -> String {
-            paths.map(|path| format!(" {}", path.filter(&self.home))).collect()
+            paths
+                .map(|path| format!(" {}", path.filter(&self.home)))
+                .collect()
         };
         let each = |paths: &[LockedPath]| filters(&mut paths.iter());
         let deep = filters(&mut lock.places.iter().filter(|place| place.is_deep()));
@@ -729,7 +786,11 @@ impl LockFolder {
             .chain(&lock.kept)
             .flat_map(|path| path.above(&self.home))
             .collect();
-        let own_ones = self.folder.ancestors().skip(1).filter(|path| path.parent().is_some());
+        let own_ones = self
+            .folder
+            .ancestors()
+            .skip(1)
+            .filter(|path| path.parent().is_some());
         above.extend(own_ones.map(|path| format!("(literal \"{}\")", path.display())));
         let above: String = above.iter().map(|filter| format!(" {filter}")).collect();
         let steered: String = lock
@@ -751,7 +812,10 @@ impl LockFolder {
             rule("allow file-write* file-read-metadata", &deep),
             rule("deny file-write-data file-write-unlink", &deep),
             rule("deny file* file-write* file-read-metadata", &places),
-            rule("deny file-write*", &format!(" (subpath \"{own}\"){}", each(&lock.kept))),
+            rule(
+                "deny file-write*",
+                &format!(" (subpath \"{own}\"){}", each(&lock.kept)),
+            ),
             rule("deny file-write-unlink", &above),
             format!("(deny file-read-data (literal \"{own}/sign\"))\n"),
             rule("deny process-exec*", &each(&lock.outside)),
@@ -761,7 +825,10 @@ impl LockFolder {
             "(deny network-outbound (remote tcp6 \"*:22\"))\n".to_owned(),
             "(deny job-creation)\n(deny appleevent-send)\n".to_owned(),
             rule("allow appleevent-send", &steered),
-            rule("allow process-exec* (with no-sandbox)", &each(&lock.free_programs)),
+            rule(
+                "allow process-exec* (with no-sandbox)",
+                &each(&lock.free_programs),
+            ),
         ]
         .concat()
     }

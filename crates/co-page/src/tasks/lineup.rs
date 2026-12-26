@@ -1,14 +1,27 @@
 //! Where each open task and each open row stands in the orders of the work.
 
-use std::collections::HashMap;
-use std::hash::Hash;
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    hash::Hash,
+    sync::Arc,
+};
 
-use co_core::{Refusal, TaskId};
-use co_store::order::{Base, Orders, Placed, Places, Subtask};
-use co_store::raised::TaskQuestions;
-use co_store::store::ReadStore;
-use co_store::task::Task;
+use co_core::{
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    order::{
+        Base,
+        Orders,
+        Placed,
+        Places,
+        Subtask,
+    },
+    raised::TaskQuestions,
+    store::ReadStore,
+    task::Task,
+};
 
 use crate::plans::RowsNow;
 
@@ -52,9 +65,11 @@ impl Lineup {
             }
         }
         Ok(Lineup {
-            tasks: Lineup::spots(orders.placed_tasks(open().map(|task| &**task))).collect(),
+            tasks: Lineup::spots(orders.placed_tasks(open().map(|task| &**task)))
+                .collect(),
             rows,
-            global: orders.places(open().map(|task| (&**task, now.rows(&task.id).to_vec()))),
+            global: orders
+                .places(open().map(|task| (&**task, now.rows(&task.id).to_vec()))),
             now,
             orders,
         })

@@ -1,12 +1,17 @@
 //! A transcript's entries read from its end.
 
-use std::fs::File;
-use std::io;
-use std::marker::PhantomData;
-use std::mem;
-use std::os::unix::fs::FileExt;
+use std::{
+    fs::File,
+    io,
+    marker::PhantomData,
+    mem,
+    os::unix::fs::FileExt,
+};
 
-use memchr::{memmem, memrchr};
+use memchr::{
+    memmem,
+    memrchr,
+};
 use serde::de::DeserializeOwned;
 
 use crate::loose::JsonLine;
@@ -54,7 +59,11 @@ impl Chunk {
 impl<'a, T> Backwards<'a, T> {
     /// The entries of the lines of `file` before the line that starts at `offset`, nearest first; those of a file cut
     /// shorter than `offset` from its end.
-    pub(crate) fn before(file: File, offset: u64, kinds: &'a [&'a [u8]]) -> io::Result<Self> {
+    pub(crate) fn before(
+        file: File,
+        offset: u64,
+        kinds: &'a [&'a [u8]],
+    ) -> io::Result<Self> {
         let end = offset.min(file.metadata()?.len()).checked_sub(1);
         Ok(Self {
             file,
@@ -82,7 +91,11 @@ impl<'a, T> Backwards<'a, T> {
             let from = newline.map_or(0, |at| at + 1);
             let mut seen = chunk[from..].to_vec();
             seen.extend_from_slice(&after);
-            holds = holds || self.kinds.iter().any(|kind| memmem::find(&seen, kind).is_some());
+            holds = holds
+                || self
+                    .kinds
+                    .iter()
+                    .any(|kind| memmem::find(&seen, kind).is_some());
             if let Some(at) = newline {
                 return Ok((start + at as u64 + 1, holds));
             }

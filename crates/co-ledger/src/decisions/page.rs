@@ -1,14 +1,38 @@
 //! The decisions that hold for a task or a wider level, those that are over, and the task's page of them.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::LazyLock;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::LazyLock,
+};
 
-use co_core::company::OWNER;
-use co_core::{DecisionId, EveryLine};
-use co_store::task::{Task, TaskFile, Tasks};
+use co_core::{
+    DecisionId,
+    EveryLine,
+    company::OWNER,
+};
+use co_store::task::{
+    Task,
+    TaskFile,
+    Tasks,
+};
 
-use super::asker::{Nearness, Work};
-use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
+use super::{
+    Decision,
+    Hold,
+    Ledger,
+    Level,
+    Moment,
+    Over,
+    Reach,
+    RowName,
+    asker::{
+        Nearness,
+        Work,
+    },
+};
 
 use crate::projects::Projects;
 
@@ -78,16 +102,20 @@ impl Ledger {
 
     /// The decisions that are not over at `moment`, by each task they were recorded in or hold for alone, in the order
     /// they were recorded. One that nobody has sorted is among them.
-    pub fn standing_by_task(&self, moment: &Moment<'_, impl Tasks + ?Sized>) -> BTreeMap<&str, Vec<&Decision>> {
+    pub fn standing_by_task(
+        &self,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> BTreeMap<&str, Vec<&Decision>> {
         let mut standing: BTreeMap<&str, Vec<&Decision>> = BTreeMap::new();
         for decision in self.current() {
             if matches!(self.hold(decision, moment), Hold::Over(_)) {
                 continue;
             }
-            let tasks: BTreeSet<&str> = [decision.task.as_deref(), decision.reaches_only()]
-                .into_iter()
-                .flatten()
-                .collect();
+            let tasks: BTreeSet<&str> =
+                [decision.task.as_deref(), decision.reaches_only()]
+                    .into_iter()
+                    .flatten()
+                    .collect();
             for task in tasks {
                 standing.entry(task).or_default().push(decision);
             }
@@ -96,10 +124,18 @@ impl Ledger {
     }
 
     /// The decisions of `level` alone at `moment`: a repository, a project, the company, or a task's same rows.
-    pub fn holding_for<'l>(&'l self, level: &Level, moment: &Moment<'_, impl Tasks + ?Sized>) -> Holding<'l> {
+    pub fn holding_for<'l>(
+        &'l self,
+        level: &Level,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Holding<'l> {
         let mut holding = Holding::default();
         for decision in self.every().into_values() {
-            if decision.reach.as_ref().is_some_and(|reach| reach.level() == level) {
+            if decision
+                .reach
+                .as_ref()
+                .is_some_and(|reach| reach.level() == level)
+            {
                 holding.take(decision, self.hold(decision, moment));
             }
         }
@@ -123,7 +159,10 @@ impl<'l> Holding<'l> {
 
     /// The decision `id` where it holds for a member with `rows`, a wider one too.
     pub fn holds_for(&self, id: DecisionId, rows: &[RowName]) -> Option<&'l Decision> {
-        let mut holding = self.for_rows(rows).chain(&self.wider).map(|held| held.decision);
+        let mut holding = self
+            .for_rows(rows)
+            .chain(&self.wider)
+            .map(|held| held.decision);
         holding.find(|decision| decision.id == id)
     }
 
@@ -136,7 +175,10 @@ impl<'l> Holding<'l> {
     pub fn wider_counts(&self) -> Vec<(&'l Level, usize)> {
         let mut counts: Vec<(&Level, usize)> = Vec::new();
         for held in &self.wider {
-            match counts.iter_mut().find(|(level, _)| *level == held.reach.level()) {
+            match counts
+                .iter_mut()
+                .find(|(level, _)| *level == held.reach.level())
+            {
                 Some((_, count)) => *count += 1,
                 None => counts.push((held.reach.level(), 1)),
             }
@@ -150,7 +192,10 @@ impl<'l> Holding<'l> {
         let mut page = vec![
             format!("# {OWNER}'s decisions for {} {}", task.id, task.title),
             String::new(),
-            format!("co writes this page. What holds now: `co decision list {}`.", task.id),
+            format!(
+                "co writes this page. What holds now: `co decision list {}`.",
+                task.id
+            ),
             String::new(),
             format!("## Holding: {}", self.own.len()),
             String::new(),
@@ -171,8 +216,15 @@ impl<'l> Holding<'l> {
             .filter(|held| *held.reach.level() == Level::Company)
             .count();
         if !self.wider.is_empty() {
-            page.extend([String::new(), format!("## Wider: {}", self.wider.len()), String::new()]);
-            let named = self.wider.iter().filter(|held| *held.reach.level() != Level::Company);
+            page.extend([
+                String::new(),
+                format!("## Wider: {}", self.wider.len()),
+                String::new(),
+            ]);
+            let named = self
+                .wider
+                .iter()
+                .filter(|held| *held.reach.level() != Level::Company);
             page.extend(named.map(|held| format!("- {}", held.line())));
             if company > 0 {
                 page.push(format!(
@@ -181,9 +233,15 @@ impl<'l> Holding<'l> {
             }
         }
         if !self.over.is_empty() {
-            page.extend([String::new(), format!("## Over: {}", self.over.len()), String::new()]);
+            page.extend([
+                String::new(),
+                format!("## Over: {}", self.over.len()),
+                String::new(),
+            ]);
             let over = self.over.iter();
-            page.extend(over.map(|(decision, why)| format!("- {} ({why})", decision.settled())));
+            page.extend(
+                over.map(|(decision, why)| format!("- {} ({why})", decision.settled())),
+            );
         }
         if self.unsorted > 0 {
             page.extend([
@@ -209,7 +267,9 @@ impl Held<'_> {
 
     fn is_for(&self, rows: &[RowName]) -> bool {
         match self.reach.level() {
-            Level::Task { rows: own, .. } => own.is_empty() || own.iter().any(|row| rows.contains(row)),
+            Level::Task { rows: own, .. } => {
+                own.is_empty() || own.iter().any(|row| rows.contains(row))
+            }
             _ => true,
         }
     }

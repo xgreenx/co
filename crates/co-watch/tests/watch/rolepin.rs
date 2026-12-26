@@ -1,15 +1,41 @@
 //! The check of the roles' pin: what it tells of one that trails its branch, and what of one it can't compare.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_core::{Build, Env, Home, MANAGER, System};
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::roles::{ORG, REVIEWER, ROLES};
+use co_core::{
+    Build,
+    Env,
+    Home,
+    MANAGER,
+    System,
+};
+use co_fixtures::{
+    github::FakeGitHub,
+    roles::{
+        ORG,
+        REVIEWER,
+        ROLES,
+    },
+};
 use co_messages::messages::record::Wake;
 use co_store::store::ReadStore;
-use co_watch::checks::{Check, Checks, ChecksTold, OwnChecks, OwnCosts, TestsOf};
-use co_watch::duty::{Duty as _, Tell};
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+    },
+    duty::{
+        Duty as _,
+        Tell,
+    },
+};
 
 /// The repository and the commit that [`ROLES`] pins.
 const REPO: &str = "ada/personality";
@@ -47,7 +73,13 @@ fn look(ahead: Option<u64>) -> (Vec<Tell>, Option<String>) {
         github: Arc::new(github),
     };
     let checks = Check::all(&build).expect("the check");
-    let mut duty = Checks::new(checks, root.path().to_owned(), System::default(), Env::current(), own);
+    let mut duty = Checks::new(
+        checks,
+        root.path().to_owned(),
+        System::default(),
+        Env::current(),
+        own,
+    );
     let noon = "2026-12-08T12:00:00Z".parse().expect("a time");
     let told = duty.pass(&mut ChecksTold::default(), noon).expect("a pass");
     (told, duty.tried()[0].failed.clone())

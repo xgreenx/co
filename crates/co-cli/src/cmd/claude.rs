@@ -1,16 +1,25 @@
 //! `co claude`: Claude Code, started as co itself starts it.
 
-use std::ffi::OsString;
-use std::os::unix::process::CommandExt as _;
-use std::process::{self, ExitCode};
+use std::{
+    ffi::OsString,
+    os::unix::process::CommandExt as _,
+    process::{
+        self,
+        ExitCode,
+    },
+};
 
 use clap::Args;
 use co_core::Refusal;
 use co_messages::queue::QueueCheck;
 use co_usage::SignedIn as _;
 
-use crate::cmd::roles::CHECKOUT;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::roles::CHECKOUT,
+};
 
 /// `co claude [<argument>]...`
 #[derive(Debug, Args)]
@@ -27,7 +36,11 @@ impl Command for ClaudeArgs {
     }
 
     /// Puts Claude Code in this process's place; it returns only when that fails.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let program = ctx.company.home()?.claude();
         // `bin/co` set the variable for this call alone: a co that claude runs from another checkout serves its own.
         let failed = process::Command::new(&program)
@@ -35,6 +48,9 @@ impl Command for ClaudeArgs {
             .envs(ctx.company.env().clone().signed_in().0)
             .env_remove(CHECKOUT)
             .exec();
-        Err(Refusal::new(format!("co claude: {}: {failed}", program.display())))
+        Err(Refusal::new(format!(
+            "co claude: {}: {failed}",
+            program.display()
+        )))
     }
 }

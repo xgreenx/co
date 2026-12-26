@@ -1,13 +1,30 @@
 //! The virtual machine itself: whether it runs, its start and its stop, each a call of `colima`.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Home,
+    IfThere as _,
+    RunError,
+};
 use serde::Deserialize;
-use yaml_rust2::{ScanError, Yaml, YamlLoader};
+use yaml_rust2::{
+    ScanError,
+    Yaml,
+    YamlLoader,
+};
 
 use crate::rules::DockerRules;
 
@@ -63,7 +80,9 @@ pub enum MachineError {
         error: ScanError,
     },
     /// Its own file names commands that a start would run.
-    #[error("{0} holds a `provision`, whose commands would run at the start: take it out")]
+    #[error(
+        "{0} holds a `provision`, whose commands would run at the start: take it out"
+    )]
     Provision(PathBuf),
     /// Its own file takes keys from elsewhere, so what a start would run is not known.
     #[error("{0} takes keys from another place by `<<`: write them out")]
@@ -72,7 +91,9 @@ pub enum MachineError {
     #[error("{0} does not say which folders its containers can see")]
     Mounts(PathBuf),
     /// Lima adds this file to every start.
-    #[error("{0} is there, and lima adds its commands and folders to every start: take it away")]
+    #[error(
+        "{0} is there, and lima adds its commands and folders to every start: take it away"
+    )]
     Added(PathBuf),
 }
 
@@ -98,10 +119,15 @@ enum Status {
 impl Machine<'_> {
     /// The names of the machines that are not off.
     pub fn running(&self) -> Result<Vec<String>, MachineError> {
-        let printed = self.colima(["list", "--json"].map(str::to_owned), LOOK)?.stdout;
-        let machines = serde_json::Deserializer::from_slice(&printed).into_iter::<Listed>();
+        let printed = self
+            .colima(["list", "--json"].map(str::to_owned), LOOK)?
+            .stdout;
+        let machines =
+            serde_json::Deserializer::from_slice(&printed).into_iter::<Listed>();
         let machines = machines.collect::<Result<Vec<_>, _>>()?;
-        let on = machines.into_iter().filter(|machine| machine.status == Status::On);
+        let on = machines
+            .into_iter()
+            .filter(|machine| machine.status == Status::On);
         Ok(on.map(|machine| machine.name).collect())
     }
 
@@ -121,7 +147,10 @@ impl Machine<'_> {
         for mount in &rules.mounts {
             let path = self.home.path().join(mount.path.as_path());
             let writable = if mount.writable { ":w" } else { "" };
-            argv.extend(["--mount".to_owned(), format!("{}{writable}", path.display())]);
+            argv.extend([
+                "--mount".to_owned(),
+                format!("{}{writable}", path.display()),
+            ]);
         }
         self.colima(argv, START)?;
         Ok(())
@@ -135,7 +164,10 @@ impl Machine<'_> {
 
     /// Ends the machine `name` without waiting for the system within it.
     pub fn force(&self, name: &str) -> Result<(), MachineError> {
-        self.colima(["stop", "--force", "--profile", name].map(str::to_owned), FORCE)?;
+        self.colima(
+            ["stop", "--force", "--profile", name].map(str::to_owned),
+            FORCE,
+        )?;
         Ok(())
     }
 
@@ -169,7 +201,10 @@ impl Machine<'_> {
             Ok(documents) => documents,
             Err(error) => return Err(MachineError::Shape { path, error }),
         };
-        if documents.iter().any(|document| !document["<<"].is_badvalue()) {
+        if documents
+            .iter()
+            .any(|document| !document["<<"].is_badvalue())
+        {
             return Err(MachineError::Merged(path));
         }
         Ok(Some((path, documents)))
@@ -207,11 +242,13 @@ impl Machine<'_> {
         let Some((path, documents)) = self.own()? else {
             return Ok(());
         };
-        let none = documents.iter().all(|document| match &document["provision"] {
-            Yaml::BadValue | Yaml::Null => true,
-            Yaml::Array(commands) => commands.is_empty(),
-            _ => false,
-        });
+        let none = documents
+            .iter()
+            .all(|document| match &document["provision"] {
+                Yaml::BadValue | Yaml::Null => true,
+                Yaml::Array(commands) => commands.is_empty(),
+                _ => false,
+            });
         match none {
             true => Ok(()),
             false => Err(MachineError::Provision(path)),
@@ -220,12 +257,20 @@ impl Machine<'_> {
 
     /// What `colima` with `args` did. It tells how far it came first and the cause last, so an error holds its last
     /// line and the log all of them.
-    fn colima(&self, args: impl IntoIterator<Item = String>, deadline: Duration) -> Result<Done, RunError> {
+    fn colima(
+        &self,
+        args: impl IntoIterator<Item = String>,
+        deadline: Duration,
+    ) -> Result<Done, RunError> {
         let argv = ["colima".to_owned()].into_iter().chain(args);
         let command = Command::new(argv, deadline).env(Env::current().real());
         let done = self.runner.run(&command).and_then(Done::checked);
         done.map_err(|error| match error {
-            RunError::Failed { program, code, stderr } => {
+            RunError::Failed {
+                program,
+                code,
+                stderr,
+            } => {
                 tracing::warn!(?code, %stderr, "docker: colima failed");
                 let cause = stderr.lines().rfind(|line| !line.trim().is_empty());
                 RunError::Failed {

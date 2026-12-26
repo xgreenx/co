@@ -1,17 +1,43 @@
 //! The store link duty: what it tells when git loses the store's work tree, and the change that brings its pass.
 
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
-use std::time::Duration;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc,
+        mpsc::{
+            self,
+            Sender,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{MANAGER, TEAM_LEAD};
-use co_fixtures::store::{Clones, git};
+use co_core::{
+    MANAGER,
+    TEAM_LEAD,
+};
+use co_fixtures::store::{
+    Clones,
+    git,
+};
 use co_messages::messages::record::Wake;
-use co_store::store::{Store, StoreError, Writers};
-use co_watch::duty::{Duty, Running, Tell};
-use co_watch::storelink::{StoreLink, StoreLinkTold};
+use co_store::store::{
+    Store,
+    StoreError,
+    Writers,
+};
+use co_watch::{
+    duty::{
+        Duty,
+        Running,
+        Tell,
+    },
+    storelink::{
+        StoreLink,
+        StoreLinkTold,
+    },
+};
 use jiff::Timestamp;
 
 use crate::duties::Desk;
@@ -33,7 +59,9 @@ impl Linked {
         let main = clones.clone("main");
         let store = Arc::new(clones.store(&main, Writers::Any));
         store
-            .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
+            .log("reminders", "reminder", |_| {
+                Ok::<_, StoreError>(vec!["1".to_owned()])
+            })
             .expect("the write");
         let entry = git(&main.join(".tasks"), &["rev-parse", "--absolute-git-dir"]);
         Linked {
@@ -106,7 +134,11 @@ impl Duty for Said {
         self.duty.follows()
     }
 
-    fn pass(&mut self, told: &mut StoreLinkTold, now: Timestamp) -> Result<Vec<Tell>, StoreError> {
+    fn pass(
+        &mut self,
+        told: &mut StoreLinkTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, StoreError> {
         let tells = self.duty.pass(told, now)?;
         self.passes.send(tells.len()).expect("the test listens");
         Ok(tells)
@@ -124,7 +156,9 @@ fn the_entry_going_brings_the_pass_that_tells_it() {
         duty: linked.duty(),
         passes,
     };
-    running.start(&desk.duties, duty).expect("the duty's thread");
+    running
+        .start(&desk.duties, duty)
+        .expect("the duty's thread");
     assert_eq!(passed.recv_timeout(BOUND), Ok(0));
     fs::rename(&linked.entry, linked.aside()).expect("the entry goes");
     while passed.recv_timeout(BOUND).expect("a pass at the change") == 0 {}

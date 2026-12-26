@@ -1,10 +1,21 @@
 //! Who uses a folder now: a process with a file open in it, or a container that mounts it.
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-use std::{fs, process};
+use std::{
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+};
 use co_docker::Docker;
 use serde::Deserialize;
 
@@ -85,7 +96,10 @@ impl Open {
         links
             .filter(|packages| packages.is_symlink())
             .filter_map(|link| fs::canonicalize(link).ok())
-            .map(|path| Open { path, ..self.clone() })
+            .map(|path| Open {
+                path,
+                ..self.clone()
+            })
     }
 }
 
@@ -93,7 +107,10 @@ impl Users {
     /// Who uses what now, as `lsof` and Docker say through `runner`. `next` are the folders that containers can see once
     /// Docker's machine, off now, starts again; none where nobody knows. With them no Docker has to be there, and one
     /// that answers is another.
-    pub fn now(runner: &dyn CommandRunner, next: Option<Vec<PathBuf>>) -> Result<Users, UsersError> {
+    pub fn now(
+        runner: &dyn CommandRunner,
+        next: Option<Vec<PathBuf>>,
+    ) -> Result<Users, UsersError> {
         let docker = Docker::of_account(runner);
         let lsof = ["lsof", "-nP", "-w", "-Fpcfn"].map(str::to_owned);
         // It exits with 1 where one process of many could not be read.
@@ -125,9 +142,13 @@ impl Users {
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
         if !ids.is_empty() {
-            let asked = ["inspect", "--format", "{{.Image}} {{.Name}} {{json .Mounts}}"]
-                .into_iter()
-                .chain(ids);
+            let asked = [
+                "inspect",
+                "--format",
+                "{{.Image}} {{.Name}} {{json .Mounts}}",
+            ]
+            .into_iter()
+            .chain(ids);
             let printed = docker.call(asked, DEADLINE).map_err(UsersError::Docker)?;
             users.containers(&String::from_utf8_lossy(&printed.stdout))?;
         }
@@ -197,8 +218,13 @@ impl Users {
 
     /// What containers have to do with `folder`, something in it, or a folder above it.
     pub(crate) fn container_near(&self, folder: &Path) -> Option<String> {
-        let near = |mount: &PathBuf| mount.starts_with(folder) || folder.starts_with(mount);
-        if let Some(container) = self.containers.iter().find(|one| one.mounts.iter().any(near)) {
+        let near =
+            |mount: &PathBuf| mount.starts_with(folder) || folder.starts_with(mount);
+        if let Some(container) = self
+            .containers
+            .iter()
+            .find(|one| one.mounts.iter().any(near))
+        {
             return Some(format!("the container {} mounts it", container.name));
         }
         self.next

@@ -12,32 +12,66 @@
 //! It sees Write, Edit and MultiEdit, and in a Bash line `>`, `>>`, `tee`, `cp` and `mv`, past a `cd` and the variables
 //! the line sets. A script that opens a file itself is not seen.
 
-use std::borrow::Cow;
-use std::collections::BTreeMap;
-use std::io::{self, Read as _, Write as _};
-use std::panic::{self, AssertUnwindSafe};
-use std::path::{Component, Path, PathBuf};
-use std::process::ExitCode;
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    panic::{
+        self,
+        AssertUnwindSafe,
+    },
+    path::{
+        Component,
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::{Refusal, ToolUseId};
+use co_core::{
+    Refusal,
+    ToolUseId,
+};
 use co_memory::MemoryToml;
 use co_run::Lanes;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 
-use crate::Context;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::closed::{Closed, Refused};
-use crate::cmd::hook::pastqueue::PastQueue;
-use crate::cmd::hook::post::Event;
-use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
+use crate::{
+    Context,
+    cmd::hook::{
+        call::ToolCall,
+        closed::{
+            Closed,
+            Refused,
+        },
+        pastqueue::PastQueue,
+        post::Event,
+        repaired::{
+            self,
+            Repaired,
+            ShellToml,
+        },
+    },
+};
 use co_usage::shell::Ran;
 
 /// The Claude projects' folder under a home.
 const PROJECTS: &str = ".claude/projects";
 /// What a refused call reads.
-pub const LINE: &str = "Notes go through `co memory propose`; this folder takes no new notes.";
+pub const LINE: &str =
+    "Notes go through `co memory propose`; this folder takes no new notes.";
 
 /// What a command reads whose check crashed.
 pub const CRASHED: &str = "co could not check this command: its own check crashed, so the command did not run. Nothing says \
@@ -134,7 +168,9 @@ impl PreInput {
             (None, Ok(_)) => changed,
             (None, Err(why)) => {
                 goes_on(&why);
-                let told = format!("No command is checked for closed paths: {why}. Tell your lead.");
+                let told = format!(
+                    "No command is checked for closed paths: {why}. Tell your lead."
+                );
                 Some(match changed {
                     Some(Decision::Changed {
                         hook_event_name,
@@ -156,7 +192,11 @@ impl PreInput {
 
     /// Labels each container that the Bash line starts, `text` being the input as it came: the call as it runs, or none
     /// when nothing changes.
-    fn labelled(&mut self, ctx: &Context<'_>, text: &str) -> Result<Option<Decision>, Refusal> {
+    fn labelled(
+        &mut self,
+        ctx: &Context<'_>,
+        text: &str,
+    ) -> Result<Option<Decision>, Refusal> {
         if !SHELL.contains(&self.call.tool_name.as_str()) {
             return Ok(None);
         }
@@ -168,14 +208,16 @@ impl PreInput {
             conversation: self.session_id.as_deref(),
             id: self.tool_use_id.as_ref(),
         };
-        let unread = |e: serde_json::Error| Refusal::new(format!("the call's input: {e}"));
+        let unread =
+            |e: serde_json::Error| Refusal::new(format!("the call's input: {e}"));
         let mut given: Given = serde_json::from_str(text).map_err(unread)?;
         let Some((repaired, told)) = Repaired::of(&ctx.company, &call)? else {
             return Ok(None);
         };
-        given
-            .tool_input
-            .insert("command".to_owned(), to_raw_value(&repaired.ran).map_err(unread)?);
+        given.tool_input.insert(
+            "command".to_owned(),
+            to_raw_value(&repaired.ran).map_err(unread)?,
+        );
         self.call.tool_input.command = Some(repaired.ran);
         Ok(Some(Decision::Changed {
             hook_event_name: Event::PreToolUse,
@@ -185,13 +227,19 @@ impl PreInput {
     }
 
     /// Why the call may not run, when it writes into a memory folder. A switch that does not read counts as on.
-    fn is_refused(&self, ctx: &Context<'_>) -> Result<Option<Cow<'static, str>>, Refusal> {
+    fn is_refused(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Option<Cow<'static, str>>, Refusal> {
         if !self.writes_memory(ctx.company.home()?.path()) {
             return Ok(None);
         }
         Ok(match MemoryToml::of(ctx.company.build()) {
             Ok(config) => config.only_way().then_some(LINE.into()),
-            Err(why) => Some(format!("{LINE} Whether it may does not read: {why}. Tell your lead.").into()),
+            Err(why) => Some(
+                format!("{LINE} Whether it may does not read: {why}. Tell your lead.")
+                    .into(),
+            ),
         })
     }
 
@@ -218,7 +266,8 @@ impl PreInput {
             return Ok(None);
         }
         let home = ctx.company.home()?.path();
-        let closed = Closed::of(&ctx.company.main_checkout()?, home)?.listed_in(ctx.company.state_dir().ok());
+        let closed = Closed::of(&ctx.company.main_checkout()?, home)?
+            .listed_in(ctx.company.state_dir().ok());
         let Some(refused) = closed.refused(line, folder, home) else {
             return Ok(None);
         };
@@ -240,11 +289,13 @@ impl PreInput {
         let Some(lanes) = Lanes::if_there(ctx.company.build())? else {
             return Ok(None);
         };
-        let Some(past) = PastQueue::of(&lanes, line, ctx.company.home()?.path(), folder) else {
+        let Some(past) = PastQueue::of(&lanes, line, ctx.company.home()?.path(), folder)
+        else {
             return Ok(None);
         };
         let store = ctx.company.reader()?;
-        let member = ctx.company.staff_member(store).is_some() || ctx.company.manager(store)?.is_some();
+        let member = ctx.company.staff_member(store).is_some()
+            || ctx.company.manager(store)?.is_some();
         Ok(member.then(|| past.to_string()))
     }
 
@@ -335,13 +386,16 @@ impl WriteHook {
         let mut input = match serde_json::from_str::<PreInput>(text) {
             Ok(input) => input,
             Err(e) => {
-                goes_on(&Refusal::new(format!("standard input is no input of this hook: {e}")));
+                goes_on(&Refusal::new(format!(
+                    "standard input is no input of this hook: {e}"
+                )));
                 return Ok(ExitCode::SUCCESS);
             }
         };
         let judged = panic::catch_unwind(AssertUnwindSafe(|| input.judged(ctx, text)));
         let decision = judged.unwrap_or_else(|_| {
-            let refuses = ShellToml::of(ctx.company.build()).is_ok_and(|shell| shell.refuse_crashed);
+            let refuses = ShellToml::of(ctx.company.build())
+                .is_ok_and(|shell| shell.refuse_crashed);
             let refuses = refuses && input.call.tool_input.command.is_some();
             refuses.then_some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,
@@ -350,9 +404,12 @@ impl WriteHook {
             })
         });
         if let Some(hook_specific_output) = decision {
-            let line = serde_json::to_string(&Answer { hook_specific_output })
-                .map_err(|e| Refusal::new(format!("the output: {e}")))?;
-            writeln!(ctx.out, "{line}").map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
+            let line = serde_json::to_string(&Answer {
+                hook_specific_output,
+            })
+            .map_err(|e| Refusal::new(format!("the output: {e}")))?;
+            writeln!(ctx.out, "{line}")
+                .map_err(|e| Refusal::new(format!("the output did not print: {e}")))?;
         }
         Ok(ExitCode::SUCCESS)
     }

@@ -1,15 +1,38 @@
 //! What the daemon writes down of an act on GitHub that a manager orders by a command: before its start, and what
 //! became of it.
 
-use co_core::daemon::Route;
-use co_core::{Refusal, Refuses, RunRef};
-use co_github::{Act, Before, Seen};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Refusal,
+    Refuses,
+    RunRef,
+    daemon::Route,
+};
+use co_github::{
+    Act,
+    Before,
+    Seen,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MessageId, OrderEnded, OrderStarted, Record};
-use crate::send::Sending;
+use crate::{
+    messages::{
+        mailroom::{
+            Mailroom,
+            MailroomError,
+        },
+        record::{
+            MessageId,
+            OrderEnded,
+            OrderStarted,
+            Record,
+        },
+    },
+    send::Sending,
+};
 
 /// What a manager orders of a workflow run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,11 +85,19 @@ impl Refuses for NotOrdered {}
 impl Sending {
     /// Writes down `act`, which manager `by` orders from what stood `before` on GitHub, and gives its number. Refused,
     /// with nothing written, while another order on the same page has no end.
-    pub fn starts_order(&self, by: &str, act: Act, before: Before, re: Option<MessageId>) -> Result<u32, NotOrdered> {
+    pub fn starts_order(
+        &self,
+        by: &str,
+        act: Act,
+        before: Before,
+        re: Option<MessageId>,
+    ) -> Result<u32, NotOrdered> {
         let at = self.clock.now().into();
         let page = act.page();
         let staged = |mailroom: &Mailroom| {
-            let same = |open: &&OrderStarted| open.act.as_ref().is_some_and(|open| open.page() == page);
+            let same = |open: &&OrderStarted| {
+                open.act.as_ref().is_some_and(|open| open.page() == page)
+            };
             if let Some(open) = mailroom.open_orders().find(same) {
                 return Err(NotOrdered::Busy {
                     n: open.n,
@@ -105,8 +136,8 @@ impl Sending {
             };
             Ok::<_, Refusal>((records, ()))
         };
-        self.room
-            .append(staged, |_, ()| ())
-            .map_err(|e| e.or(|e| Refusal::new(format!("the end of order {n} did not log: {e}"))))
+        self.room.append(staged, |_, ()| ()).map_err(|e| {
+            e.or(|e| Refusal::new(format!("the end of order {n} did not log: {e}")))
+        })
     }
 }

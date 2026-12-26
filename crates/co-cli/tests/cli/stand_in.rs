@@ -1,15 +1,29 @@
 //! A stand-in for the daemon: it listens at the socket of a store under a home and answers each request as its test says.
 
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
-use std::path::Path;
-use std::thread;
+use std::{
+    fs,
+    io::{
+        BufRead,
+        BufReader,
+        Write,
+    },
+    os::unix::net::UnixListener,
+    path::Path,
+    thread,
+};
 
-use co_core::Home;
-use co_core::daemon::{Reply, Request, StoreId};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    Home,
+    daemon::{
+        Reply,
+        Request,
+        StoreId,
+    },
+};
+use serde::{
+    Serialize,
+    de::DeserializeOwned,
+};
 
 /// What the stand-in answers one request: a reply line.
 #[derive(Clone)]
@@ -41,16 +55,22 @@ pub(crate) struct StandIn<'a> {
 
 impl StandIn<'_> {
     /// Listens before it returns, and answers each request with what `reply` says of it for as long as the test runs.
-    pub(crate) fn serve<A: DeserializeOwned>(&self, mut reply: impl FnMut(Request<A>) -> Answer + Send + 'static) {
+    pub(crate) fn serve<A: DeserializeOwned>(
+        &self,
+        mut reply: impl FnMut(Request<A>) -> Answer + Send + 'static,
+    ) {
         let id = StoreId::of(self.tasks).expect("the store's id");
         let path = Home::at(self.home).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
+        fs::create_dir_all(path.parent().expect("a folder"))
+            .expect("the socket's folder");
         let listener = UnixListener::bind(&path).expect("the socket binds");
         thread::spawn(move || {
             for stream in listener.incoming().map_while(Result::ok) {
                 let mut line = String::new();
                 // A command that ends before it asks leaves an empty line.
-                if BufReader::new(&stream).read_line(&mut line).is_err() || line.is_empty() {
+                if BufReader::new(&stream).read_line(&mut line).is_err()
+                    || line.is_empty()
+                {
                     continue;
                 }
                 // A route its test has no word for is refused, as an older daemon refuses it.

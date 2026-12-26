@@ -1,22 +1,39 @@
 //! The runs that rows and parked asks wait for: each one that is over is recorded in the task whose plan names it, and
 //! returns the asks parked until it.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::RunOver;
 use co_messages::messages::room::Room;
-use co_run::{Runs, RunsError};
-use co_store::settings::Settings;
-use co_store::store::Store;
-use co_store::task::LoadError;
-use co_store::{Need, Needed, Stands, What};
+use co_run::{
+    Runs,
+    RunsError,
+};
+use co_store::{
+    Need,
+    Needed,
+    Stands,
+    What,
+    settings::Settings,
+    store::Store,
+    task::LoadError,
+};
 use jiff::Timestamp;
 
-use crate::awaited::Awaited as _;
-use crate::duty::{Duty, PassError, STORE_REST, Tell};
+use crate::{
+    awaited::Awaited as _,
+    duty::{
+        Duty,
+        PassError,
+        STORE_REST,
+        Tell,
+    },
+};
 
 /// How long after a pass the next one looks: a plan that names a run which is over, and a run whose process died, change
 /// no file of the queue.
@@ -73,7 +90,9 @@ impl Duty for RunsOver {
     }
 
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, PassError> {
-        let parked: Vec<Need> = self.room.read(|mailroom| mailroom.needs().cloned().collect());
+        let parked: Vec<Need> = self
+            .room
+            .read(|mailroom| mailroom.needs().cloned().collect());
         let over = |need: &Need| matches!(need.what, What::Run(run) if self.over(run));
         let ended = parked.into_iter().filter(over).map(|need| Needed {
             need,
@@ -82,8 +101,11 @@ impl Duty for RunsOver {
         self.room.meet(&ended.collect::<Vec<_>>(), now.into())?;
         for (run, task) in self.awaited()? {
             if self.over(run) {
-                self.store
-                    .came(&task, RunOver { run }.into(), &self.settings.now().config.routing)?;
+                self.store.came(
+                    &task,
+                    RunOver { run }.into(),
+                    &self.settings.now().config.routing,
+                )?;
             }
         }
         Ok(Vec::new())

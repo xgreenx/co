@@ -3,12 +3,37 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Assigned, Body, Conclusion, Deployed, Every, Finished, ForWhom, KeptBack, StepTaken, TaskId, Told};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
-use co_review::news::{Looking, News};
+use co_core::{
+    Assigned,
+    Body,
+    Conclusion,
+    Deployed,
+    Every,
+    Finished,
+    ForWhom,
+    KeptBack,
+    StepTaken,
+    TaskId,
+    Told,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    Ledger,
+    Level,
+    Reach,
+};
+use co_review::news::{
+    Looking,
+    News,
+};
 use co_store::roster::Roster;
 
-use crate::fixture::{Desk, LATER, Outcome};
+use crate::fixture::{
+    Desk,
+    LATER,
+    Outcome,
+};
 
 /// Three hours after [`LATER`]: the line of the task's opening holds the next one back no more.
 const AFTER: &str = "2026-12-17T14:00:00+00:00";
@@ -28,7 +53,8 @@ fn desk() -> Outcome<Desk> {
     desk.hire("team-lead", "team-lead", "claude")?;
     desk.hire("developer", "developer", "claude")?;
     let mut desk = desk.telling(ForWhom::Every(Every::All));
-    desk.news("team-lead")?.ok_or("the task's opening is no news")?;
+    desk.news("team-lead")?
+        .ok_or("the task's opening is no news")?;
     desk.go_to(AFTER.parse()?);
     Ok(desk)
 }
@@ -37,7 +63,9 @@ impl Desk {
     /// The news named now to the member `key`, where the page never shows the tasks `hidden`, which the member then has.
     fn news_beside(&self, key: &str, hidden: &BTreeSet<String>) -> Outcome<Option<News>> {
         let roster = Roster::of(self.store())?;
-        let member = roster.by_session(&format!("local_{key}")).ok_or("no member")?;
+        let member = roster
+            .by_session(&format!("local_{key}"))
+            .ok_or("no member")?;
         let looking = Looking {
             member,
             hidden,
@@ -53,7 +81,9 @@ impl Desk {
 
     /// The lines named now to the member `key`.
     fn news(&self, key: &str) -> Outcome<Option<String>> {
-        Ok(self.news_beside(key, &BTreeSet::new())?.map(|news| news.to_string()))
+        Ok(self
+            .news_beside(key, &BTreeSet::new())?
+            .map(|news| news.to_string()))
     }
 
     /// A decision of the owner for the task, recorded now.
@@ -66,7 +96,13 @@ impl Desk {
             task: Some(self.task.clone()),
             source: "chat:1".parse()?,
             supersedes: None,
-            reach: Some(Reach::of(Level::Task { task, rows: Vec::new() }, Ends::Task)?),
+            reach: Some(Reach::of(
+                Level::Task {
+                    task,
+                    rows: Vec::new(),
+                },
+                Ends::Task,
+            )?),
             word: None,
             keeps: None,
             wanted: None,
@@ -213,7 +249,10 @@ fn the_next_news_waits_three_hours_but_what_went_live_brings_it_at_once() -> Out
     assert_eq!(desk.news("team-lead")?, None);
     desk.write_as("manager", deployed("shop 1.2", Conclusion::Success)?)?;
     let lines = desk.news("team-lead")?.ok_or("no news")?;
-    assert!(lines.contains(&format!("- {other} Kiln: row Oven done\n")), "{lines}");
+    assert!(
+        lines.contains(&format!("- {other} Kiln: row Oven done\n")),
+        "{lines}"
+    );
     assert!(lines.contains(": shop 1.2 live\n"), "{lines}");
     desk.go_to(MINUTE_ON.parse()?);
     desk.write_to(&other, "developer", finished("Lamp", None))?;

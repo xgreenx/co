@@ -2,11 +2,20 @@
 
 use std::ops::Range;
 
-use co_ledger::gripes::Minutes;
-use co_ledger::times::Times;
-use co_store::Row;
-use co_store::roster::Roster;
-use co_store::task::{Beside, Clock, Take, Task};
+use co_ledger::{
+    gripes::Minutes,
+    times::Times,
+};
+use co_store::{
+    Row,
+    roster::Roster,
+    task::{
+        Beside,
+        Clock,
+        Take,
+        Task,
+    },
+};
 use jiff::Timestamp;
 
 /// The rows that one member took together: they have one time.
@@ -36,7 +45,13 @@ impl<'t> Taken<'t> {
     }
 
     /// What the time of its `row` went to until `until`; `turns` tells when its runs waited.
-    pub(crate) fn clock(&self, row: &Row, roster: &Roster, turns: Vec<Range<Timestamp>>, until: Timestamp) -> Clock {
+    pub(crate) fn clock(
+        &self,
+        row: &Row,
+        roster: &Roster,
+        turns: Vec<Range<Timestamp>>,
+        until: Timestamp,
+    ) -> Clock {
         let held = roster.held_times(&self.task.id, row.id());
         let since = self.take.at.into()..until;
         self.task.clock(row.id(), &since, &Beside { turns, held })

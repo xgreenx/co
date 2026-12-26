@@ -2,9 +2,27 @@
 
 use std::path::PathBuf;
 
-use co_command::aws::{AwsAccounts, AwsError, FILE, Session, SessionRoute, Sessions, Wanted};
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Clock, CommandRunner, Env, Refusal};
+use co_command::aws::{
+    AwsAccounts,
+    AwsError,
+    FILE,
+    Session,
+    SessionRoute,
+    Sessions,
+    Wanted,
+};
+use co_core::{
+    Clock,
+    CommandRunner,
+    Env,
+    Refusal,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
 use serde_json::value::RawValue;
 
 use super::installed::Installed;
@@ -42,10 +60,14 @@ impl<R: CommandRunner, C: Clock> AwsSessions<R, C> {
             return Ok(session);
         }
         let accounts = main.newest().and_then(|head| Self::accounts(&main, &head));
-        let session = accounts.and_then(|accounts| Ok(sessions.session(&accounts, &member, &wanted.profile)?));
+        let session = accounts.and_then(|accounts| {
+            Ok(sessions.session(&accounts, &member, &wanted.profile)?)
+        });
         // Who asked for what, never the session.
         match &session {
-            Ok(_) => tracing::info!(%member, profile = %wanted.profile, "co daemon: a session of AWS is handed out"),
+            Ok(_) => {
+                tracing::info!(%member, profile = %wanted.profile, "co daemon: a session of AWS is handed out")
+            }
             Err(error) => {
                 tracing::warn!(%member, profile = %wanted.profile, %error, "co daemon: a session of AWS is refused");
             }

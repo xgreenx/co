@@ -1,15 +1,25 @@
 //! The `co` commands and options that the company's texts name, each held against this program's command line.
 
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use clap::{Arg, Command};
+use clap::{
+    Arg,
+    Command,
+};
 
 /// The text of a skill, in each skill's folder.
 const SKILL: &str = "SKILL.md";
 /// The words a command may stand behind at the start of a shell's command, besides none.
-const BEFORE: [&str; 11] = ["&&", "||", "|", ";", "(", "$(", "!", "then", "do", "exec", "time"];
+const BEFORE: [&str; 11] = [
+    "&&", "||", "|", ";", "(", "$(", "!", "then", "do", "exec", "time",
+];
 
 /// The texts that name commands, each with the path it is told by.
 pub(crate) struct Texts(Vec<(String, PathBuf)>);
@@ -72,7 +82,9 @@ impl Texts {
         cli.build();
         let mut unknown = Vec::new();
         for (told, file) in &self.0 {
-            let Ok(text) = fs::read_to_string(file) else { continue };
+            let Ok(text) = fs::read_to_string(file) else {
+                continue
+            };
             for (number, code) in Texts::code(&text) {
                 for named in Named::in_code(code) {
                     if let Some(why) = named.wrong(&cli) {
@@ -102,7 +114,12 @@ impl Texts {
                 code.push((index + 1, line));
                 continue;
             }
-            code.extend(line.split('`').skip(1).step_by(2).map(|span| (index + 1, span)));
+            code.extend(
+                line.split('`')
+                    .skip(1)
+                    .step_by(2)
+                    .map(|span| (index + 1, span)),
+            );
         }
         code
     }
@@ -143,7 +160,11 @@ pub(crate) struct Unknown {
 
 impl fmt::Display for Unknown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}: `{}`: {}", self.file, self.line, self.named, self.why)
+        write!(
+            f,
+            "{}:{}: `{}`: {}",
+            self.file, self.line, self.named, self.why
+        )
     }
 }
 
@@ -159,12 +180,18 @@ impl<'a> Named<'a> {
         let mut named = Vec::new();
         for (at, word) in words.iter().enumerate() {
             // A brief writes `$co` for the program's path.
-            let program = matches!(*word, "co" | "$co" | "${co}") || word.ends_with("bin/co");
-            let first = at == 0 || BEFORE.contains(&words[at - 1]) || words[at - 1].contains('=');
+            let program =
+                matches!(*word, "co" | "$co" | "${co}") || word.ends_with("bin/co");
+            let first =
+                at == 0 || BEFORE.contains(&words[at - 1]) || words[at - 1].contains('=');
             if program && first {
                 let line = words[at + 1..]
                     .iter()
-                    .take_while(|word| !BEFORE.contains(word) && !word.starts_with('>') && !word.starts_with("2>"))
+                    .take_while(|word| {
+                        !BEFORE.contains(word)
+                            && !word.starts_with('>')
+                            && !word.starts_with("2>")
+                    })
                     .copied()
                     .collect();
                 named.push(Named { words: line });
@@ -193,7 +220,10 @@ impl<'a> Named<'a> {
                     Some((name, _)) => (name, true),
                     None => (long, false),
                 };
-                let Some(arg) = command.get_arguments().find(|arg| arg.longs().any(|one| one == name)) else {
+                let Some(arg) = command
+                    .get_arguments()
+                    .find(|arg| arg.longs().any(|one| one == name))
+                else {
                     return Some(format!("{} has no option --{name}", path.join(" ")));
                 };
                 if arg.get_action().takes_values() && !valued {
@@ -225,7 +255,9 @@ impl<'a> Named<'a> {
 
     /// A word that stands for a value the reader fills in: `<task>`, `…`, `$TASK`, `"text"`.
     fn placeholder(word: &str) -> bool {
-        word.starts_with(['<', '[', '{', '$', '"', '\'']) || word.contains('…') || word.contains("...")
+        word.starts_with(['<', '[', '{', '$', '"', '\''])
+            || word.contains('…')
+            || word.contains("...")
     }
 }
 
@@ -239,7 +271,8 @@ trait Takes {
 impl Takes for Command {
     fn passes_on(&self) -> bool {
         // A command behind `--`, as `co run add` takes one, ends the walk there; the words before it are co's.
-        self.get_positionals().any(|arg| arg.is_trailing_var_arg_set())
+        self.get_positionals()
+            .any(|arg| arg.is_trailing_var_arg_set())
     }
 }
 

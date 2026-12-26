@@ -4,8 +4,16 @@
 use co_core::StoreJson;
 use serde::Serialize;
 
-use crate::store::{CURRENT, StoreError};
-use crate::task::{TaskFile, Tasks};
+use crate::{
+    store::{
+        CURRENT,
+        StoreError,
+    },
+    task::{
+        TaskFile,
+        Tasks,
+    },
+};
 
 /// A row of a log outside every task. The type names its log, so [`Write::add_rows`] takes no folder and a row can't go
 /// into another log.

@@ -1,18 +1,39 @@
 //! A process that has no descriptor left as a connection comes: macOS drops the connection, Linux keeps it waiting.
 
-use std::env;
-use std::fs::File;
-use std::io;
-use std::net::SocketAddr;
-use std::os::fd::{AsRawFd as _, OwnedFd};
-use std::path::Path;
-use std::process::Command;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    env,
+    fs::File,
+    io,
+    net::SocketAddr,
+    os::fd::{
+        AsRawFd as _,
+        OwnedFd,
+    },
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        Mutex,
+        mpsc::{
+            self,
+            Receiver,
+            Sender,
+        },
+    },
+    time::Duration,
+};
 
 use co_core::Whole as _;
-use nix::sys::socket::{SockFlag, SockType, SockaddrIn, SockaddrIn6, SockaddrLike, UnixAddr, connect, socket};
+use nix::sys::socket::{
+    SockFlag,
+    SockType,
+    SockaddrIn,
+    SockaddrIn6,
+    SockaddrLike,
+    UnixAddr,
+    connect,
+    socket,
+};
 
 /// Set in the child a test runs itself in.
 const CHILD: &str = "CO_CROWDED_CHILD";
@@ -67,7 +88,10 @@ impl Crowded {
                 .output()
                 .expect("the child starts");
             let said = String::from_utf8_lossy(&ran.stdout);
-            assert!(ran.status.success() && said.contains("1 passed"), "the child: {said}");
+            assert!(
+                ran.status.success() && said.contains("1 passed"),
+                "the child: {said}"
+            );
             return None;
         }
         let (sender, lines) = mpsc::channel();
@@ -90,7 +114,8 @@ impl Crowded {
         // The connection's own end is open before every other descriptor is taken: one freed for it later could go to
         // the listener's accept instead.
         let family = address.family().expect("an address's family");
-        let knock = socket(family, SockType::Stream, SockFlag::empty(), None).expect("a socket");
+        let knock =
+            socket(family, SockType::Stream, SockFlag::empty(), None).expect("a socket");
         let mut held = Vec::new();
         while let Ok(file) = File::open("/dev/null") {
             held.push(file);

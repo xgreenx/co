@@ -1,10 +1,18 @@
 //! The functions of a repository that stood before the rule, beside those that its files hold.
 
-use crate::free::{Free, NotRust};
+use crate::free::{
+    Free,
+    NotRust,
+};
 use co_core::Refuses;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt;
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeMap,
+    fmt,
+};
 
 /// A repository's own list, `free-functions.toml` in its root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,7 +49,10 @@ impl Standing {
     pub const FILE: &str = "free-functions.toml";
 
     /// What `files`, each with its text, say beside the list.
-    pub fn judge<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Judged {
+    pub fn judge<'f>(
+        &self,
+        files: impl IntoIterator<Item = (&'f str, &'f str)>,
+    ) -> Judged {
         let mut left = self.standing.clone();
         let mut judged = Judged::default();
         for (file, text) in files {
@@ -67,15 +78,17 @@ impl Standing {
                 }
             }
         }
-        let gone = left
-            .into_iter()
-            .flat_map(|(file, names)| names.into_iter().map(move |name| (file.clone(), name)));
+        let gone = left.into_iter().flat_map(|(file, names)| {
+            names.into_iter().map(move |name| (file.clone(), name))
+        });
         judged.gone = gone.collect();
         judged
     }
 
     /// The first list of a repository, with every function that `files` hold.
-    pub fn first<'f>(files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
+    pub fn first<'f>(
+        files: impl IntoIterator<Item = (&'f str, &'f str)>,
+    ) -> Result<Standing, Unread> {
         let mut first = Standing::default();
         for (file, free) in first.judge(files).read()?.new {
             first.standing.entry(file).or_default().push(free.name);
@@ -84,7 +97,10 @@ impl Standing {
     }
 
     /// The list without the functions that are gone from `files`. It takes none in, also where it names none.
-    pub fn without_gone<'f>(&self, files: impl IntoIterator<Item = (&'f str, &'f str)>) -> Result<Standing, Unread> {
+    pub fn without_gone<'f>(
+        &self,
+        files: impl IntoIterator<Item = (&'f str, &'f str)>,
+    ) -> Result<Standing, Unread> {
         let mut anew = self.clone();
         for (file, name) in self.judge(files).read()?.gone {
             if let Some(names) = anew.standing.get_mut(&file)
@@ -99,7 +115,8 @@ impl Standing {
 }
 
 /// What to do with a function that belongs on a type.
-pub(crate) const MEND: &str = "make it a method, or a trait's where the type is another crate's";
+pub(crate) const MEND: &str =
+    "make it a method, or a trait's where the type is another crate's";
 
 impl Judged {
     /// The same where every file reads as Rust, else the first that doesn't.
@@ -127,7 +144,9 @@ pub struct OnGitHub<'j>(&'j Judged);
 impl OnGitHub<'_> {
     /// `text` on the one line that an error has.
     fn text(text: &str) -> String {
-        text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
+        text.replace('%', "%25")
+            .replace('\r', "%0D")
+            .replace('\n', "%0A")
     }
 
     /// `text` in a field of an error, whose signs of its own GitHub reads otherwise.
@@ -135,7 +154,12 @@ impl OnGitHub<'_> {
         OnGitHub::text(text).replace(':', "%3A").replace(',', "%2C")
     }
 
-    fn show(f: &mut fmt::Formatter<'_>, file: &str, line: usize, says: &str) -> fmt::Result {
+    fn show(
+        f: &mut fmt::Formatter<'_>,
+        file: &str,
+        line: usize,
+        says: &str,
+    ) -> fmt::Result {
         let (file, says) = (OnGitHub::field(file), OnGitHub::text(says));
         writeln!(f, "::error file={file},line={line}::{says}")
     }
@@ -151,7 +175,10 @@ impl fmt::Display for OnGitHub<'_> {
             OnGitHub::show(f, file, free.line, &format!("{free}: {MEND}"))?;
         }
         for (file, name) in gone {
-            let says = format!("fn {name} is free no more: take it out of {}", Standing::FILE);
+            let says = format!(
+                "fn {name} is free no more: take it out of {}",
+                Standing::FILE
+            );
             OnGitHub::show(f, file, 1, &says)?;
         }
         Ok(())

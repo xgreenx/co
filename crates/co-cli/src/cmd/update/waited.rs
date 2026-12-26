@@ -1,15 +1,25 @@
 //! How long the changes of a version waited between their merge and the moment it served.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::str::FromStr as _;
+use std::{
+    fmt,
+    fs,
+    io,
+    str::FromStr as _,
+};
 
-use co_core::{IfThere as _, Refusal, Sha};
+use co_core::{
+    IfThere as _,
+    Refusal,
+    Sha,
+};
 use co_github::Commit;
 use jiff::Timestamp;
 
-use super::version::{LIVE, Passed, Way};
+use super::version::{
+    LIVE,
+    Passed,
+    Way,
+};
 use crate::git_in::GitIn;
 
 /// The minutes of each change, the shortest first.
@@ -18,7 +28,10 @@ pub struct Waited(Vec<i64>);
 
 impl Waited {
     /// Those of the changes that merged at `merged`, where their version serves since `served`; none without a change.
-    pub fn of(served: Timestamp, merged: impl IntoIterator<Item = Timestamp>) -> Option<Waited> {
+    pub fn of(
+        served: Timestamp,
+        merged: impl IntoIterator<Item = Timestamp>,
+    ) -> Option<Waited> {
         let mut minutes: Vec<i64> = merged
             .into_iter()
             .map(|merged| (served.as_second() - merged.as_second()).max(0) / 60)
@@ -55,8 +68,10 @@ impl Way<'_> {
         let range = format!("{}..{}", before.rev, version.rev);
         let told = there.git(&["log", "--first-parent", "--format=%ct", &range])?;
         let merged = told.lines().map(|line| {
-            let second = i64::from_str(line).map_err(|e| Refusal::new(format!("{line}: {e}")))?;
-            Timestamp::from_second(second).map_err(|e| Refusal::new(format!("{line}: {e}")))
+            let second =
+                i64::from_str(line).map_err(|e| Refusal::new(format!("{line}: {e}")))?;
+            Timestamp::from_second(second)
+                .map_err(|e| Refusal::new(format!("{line}: {e}")))
         });
         Ok(Waited::of(served, merged.collect::<Result<Vec<_>, _>>()?))
     }
@@ -66,10 +81,16 @@ impl Way<'_> {
         let folder = self.folder();
         let unread = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let mut last: Option<(Timestamp, Commit)> = None;
-        for entry in fs::read_dir(&folder).if_there().map_err(unread)?.into_iter().flatten() {
+        for entry in fs::read_dir(&folder)
+            .if_there()
+            .map_err(unread)?
+            .into_iter()
+            .flatten()
+        {
             let name = entry.map_err(unread)?.file_name();
             // The folder holds more than the versions.
-            let Some(rev) = name.to_str().and_then(|name| name.parse::<Sha>().ok()) else {
+            let Some(rev) = name.to_str().and_then(|name| name.parse::<Sha>().ok())
+            else {
                 continue;
             };
             let commit = Commit {

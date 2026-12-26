@@ -1,21 +1,35 @@
 use std::fs;
 
-use co_session::session::SessionId;
-use co_session::transcript::Transcript;
-use co_session::turns::By;
+use co_session::{
+    session::SessionId,
+    transcript::Transcript,
+    turns::By,
+};
 
-use crate::fixture::{Line, Transcripts};
+use crate::fixture::{
+    Line,
+    Transcripts,
+};
 
 #[test]
 fn a_session_is_found_in_any_project_folder_and_a_missing_root_holds_none() {
     let written = Transcripts::new();
     let id: SessionId = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2".parse().unwrap();
-    assert!(Transcript::of_session(written.projects(), &id).unwrap().is_none());
+    assert!(
+        Transcript::of_session(written.projects(), &id)
+            .unwrap()
+            .is_none()
+    );
     written.session("other-project", &id, &[Line::answer("a-1")]);
-    let found = Transcript::of_session(written.projects(), &id).unwrap().unwrap();
+    let found = Transcript::of_session(written.projects(), &id)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         found.path(),
-        written.projects().join("other-project").join(id.file_name())
+        written
+            .projects()
+            .join("other-project")
+            .join(id.file_name())
     );
     assert!(
         Transcript::of_session(&written.projects().join("absent"), &id)
@@ -60,7 +74,9 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
     let transcript = written.empty();
     let human = r#""origin":{"kind":"human"},"message":{"content":"Merge\n  it."}"#;
     let queued = r#""attachment":{"type":"queued_command","prompt":"And this.","origin":{"kind":"human"}}"#;
-    let answer = |text: &str| format!(r#""message":{{"content":[{{"type":"text","text":"{text}"}}]}}"#);
+    let answer = |text: &str| {
+        format!(r#""message":{{"content":[{{"type":"text","text":"{text}"}}]}}"#)
+    };
     let lines = [
         said("user", "u-1", "2026-12-25T05:00:00Z", human),
         said(
@@ -75,8 +91,18 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
             "2026-12-25T05:02:00Z",
             r#""message":{"content":[{"type":"tool_result","content":"ls"}]}"#,
         ),
-        said("assistant", "a-1", "2026-12-25T06:00:00Z", &answer("Merged.")),
-        said("assistant", "a-1", "2026-12-25T06:00:00Z", &answer("Merged.")),
+        said(
+            "assistant",
+            "a-1",
+            "2026-12-25T06:00:00Z",
+            &answer("Merged."),
+        ),
+        said(
+            "assistant",
+            "a-1",
+            "2026-12-25T06:00:00Z",
+            &answer("Merged."),
+        ),
         said(
             "assistant",
             "a-2",
@@ -88,7 +114,9 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
     ];
     fs::write(transcript.path(), lines.join("\n") + "\n").unwrap();
     let turns = |from: &str, to: &str| {
-        let turns = transcript.turns(from.parse().unwrap(), to.parse().unwrap()).unwrap();
+        let turns = transcript
+            .turns(from.parse().unwrap(), to.parse().unwrap())
+            .unwrap();
         let shown = turns.into_iter().map(|turn| (turn.by, turn.text));
         shown.collect::<Vec<_>>()
     };
@@ -98,7 +126,10 @@ fn the_turns_of_some_hours_are_what_a_person_and_the_model_said_as_written() {
         (By::Person, "And this.".to_owned()),
     ];
     assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), day);
-    assert_eq!(turns("2026-12-25T05:00:01Z", "2026-12-25T07:00:00Z"), day[1..2]);
+    assert_eq!(
+        turns("2026-12-25T05:00:01Z", "2026-12-25T07:00:00Z"),
+        day[1..2]
+    );
     fs::remove_file(transcript.path()).unwrap();
     assert_eq!(turns("2026-12-25T05:00:00Z", "2026-12-26T05:00:00Z"), []);
 }

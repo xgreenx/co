@@ -1,14 +1,22 @@
 //! The question after a command that ran long in the background: which runs are asked about, and how often.
 
-use std::cell::Cell;
-use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::{
+    cell::Cell,
+    error::Error,
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    path::PathBuf,
+};
 
 use co_cli::cmd::hook::triggers::Table;
 use co_core::Build;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::lines::Desk;
 
@@ -33,8 +41,11 @@ impl Session {
 
     /// What the hook `hook` adds, `more` the fields of its input beside the conversation's.
     fn hook(&self, hook: &str, more: &str) -> Result<String, Box<dyn Error>> {
-        let (transcript, folder) = (self.transcript.display(), self.desk.home.path().display());
-        let input = format!(r#"{{"session_id":"5f1c-a7","transcript_path":"{transcript}","cwd":"{folder}",{more}}}"#);
+        let (transcript, folder) =
+            (self.transcript.display(), self.desk.home.path().display());
+        let input = format!(
+            r#"{{"session_id":"5f1c-a7","transcript_path":"{transcript}","cwd":"{folder}",{more}}}"#
+        );
         self.desk.hook(hook, &input)
     }
 
@@ -61,13 +72,19 @@ impl Session {
         let line = format!(
             r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"{at}","sessionId":"5f1c-a7","content":{told}}}"#
         );
-        let mut transcript = OpenOptions::new().create(true).append(true).open(&self.transcript)?;
+        let mut transcript = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.transcript)?;
         Ok(writeln!(transcript, "{line}")?)
     }
 
     /// What the hook adds to the next prompt.
     fn prompt(&self) -> Result<String, Box<dyn Error>> {
-        self.hook("prompt", r#""hook_event_name":"UserPromptSubmit","prompt":"go on""#)
+        self.hook(
+            "prompt",
+            r#""hook_event_name":"UserPromptSubmit","prompt":"go on""#,
+        )
     }
 
     /// What the next prompt gets after `command` ran for 52 minutes.
@@ -98,7 +115,10 @@ fn a_long_run_is_asked_about_once_at_the_next_hook() -> Tested {
     session.ends(&call, "completed", minutes(52))?;
     let asked = session.prompt()?;
     let question = "ran for 52 minutes. What took so long, and can it be made faster?";
-    assert!(asked.contains("Your command `make all`, started at "), "{asked}");
+    assert!(
+        asked.contains("Your command `make all`, started at "),
+        "{asked}"
+    );
     assert!(asked.contains(question), "{asked} at {start}");
     session.ends(&call, "completed", minutes(53))?;
     assert_eq!(session.prompt()?, "", "once");
@@ -190,7 +210,12 @@ fn a_script_is_read_for_what_it_does() -> Tested {
 fn what_does_not_read_asks_nothing_and_holds_no_prompt() -> Tested {
     let session = Session::open()?;
     let call = session.starts("make all", 0)?;
-    let kept = session.desk.home.path().join(".cache/co/long-run/5f1c-a7").join(&call);
+    let kept = session
+        .desk
+        .home
+        .path()
+        .join(".cache/co/long-run/5f1c-a7")
+        .join(&call);
     fs::write(&kept, "{")?;
     session.ends(&call, "completed", minutes(52))?;
     assert_eq!(session.prompt()?, "", "a kept command that does not read");

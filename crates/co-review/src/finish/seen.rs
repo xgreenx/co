@@ -1,14 +1,23 @@
 //! What was seen live of a row that changes a program: the line that `co finish` ends it with.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{Refusal, Refuses};
+use co_core::{
+    Refusal,
+    Refuses,
+};
 use thiserror::Error;
 
-use super::met::Asked;
-use super::whole::Whole;
-use super::{Done, Ending, Proof};
+use super::{
+    Done,
+    Ending,
+    Proof,
+    met::Asked,
+    whole::Whole,
+};
 
 /// The fewest words that tell what was looked at and what it showed, its links aside.
 const FEWEST: usize = 3;
@@ -19,7 +28,9 @@ pub struct LiveLook(String);
 
 /// A text that says nothing of what was seen.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0:?} does not say what was seen: in one line, what you ran or looked at, where, and what it showed")]
+#[error(
+    "{0:?} does not say what was seen: in one line, what you ran or looked at, where, and what it showed"
+)]
 pub struct LiveLookError(String);
 
 impl Refuses for LiveLookError {}
@@ -57,17 +68,31 @@ impl Ending<'_> {
 
     /// Refuses the end that `done` tells of, by which its row leaves `results`, while a word of what was seen, of a
     /// sentence of `whole` or of what `asked` tells is missing, with the command to send: the one typed, and what it lacks.
-    pub(crate) fn told(&self, done: Done<'_>, results: &[String], whole: &Whole, asked: &Asked) -> Result<(), Refusal> {
+    pub(crate) fn told(
+        &self,
+        done: Done<'_>,
+        results: &[String],
+        whole: &Whole,
+        asked: &Asked,
+    ) -> Result<(), Refusal> {
         let unseen = done.seen.is_none() && self.changes_a_program(results);
         if !unseen && whole.open.is_empty() && asked.answered() {
             return Ok(());
         }
         let (task, id) = (&self.task.id, self.row.id());
         let mut why = String::new();
-        let quoted = |flag, text: String| format!(" --{flag} {}", shlex::try_quote(&text).unwrap_or_default());
-        let left = done.results.iter().map(|proof| quoted("result", proof.to_string()));
+        let quoted = |flag, text: String| {
+            format!(" --{flag} {}", shlex::try_quote(&text).unwrap_or_default())
+        };
+        let left = done
+            .results
+            .iter()
+            .map(|proof| quoted("result", proof.to_string()));
         let parts = done.parts.iter().map(|part| format!(" --part {part}"));
-        let met = done.met.iter().map(|answer| quoted("met", answer.to_string()));
+        let met = done
+            .met
+            .iter()
+            .map(|answer| quoted("met", answer.to_string()));
         let mut typed: String = left.chain(parts).chain(met).collect();
         typed.extend(done.seen.map(|seen| quoted("seen", seen.to_string())));
         if unseen {

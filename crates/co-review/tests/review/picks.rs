@@ -3,13 +3,37 @@
 
 use std::iter;
 
-use co_core::{Assigned, PrLinked, PrRow, Sha, Verdict};
-use co_fixtures::tasks::{HEAD, URL, pull};
-use co_review::answers::{AskedAt, NoCallers};
+use co_core::{
+    Assigned,
+    PrLinked,
+    PrRow,
+    Sha,
+    Verdict,
+};
+use co_fixtures::tasks::{
+    HEAD,
+    URL,
+    pull,
+};
+use co_review::answers::{
+    AskedAt,
+    NoCallers,
+};
 
-use crate::answers::{Case, OwnEntry};
-use crate::findings::{DROPPED, Found};
-use crate::fixture::{Outcome, approve};
+use crate::{
+    answers::{
+        Case,
+        OwnEntry,
+    },
+    findings::{
+        DROPPED,
+        Found,
+    },
+    fixture::{
+        Outcome,
+        approve,
+    },
+};
 
 /// Seven questions of a developer, three at a time and the first two first, and the one that ends every review.
 const PICKS: &str = r#"
@@ -58,7 +82,11 @@ added = ['SELECT']
 "#;
 /// The change with a stored shape, and with a statement beside it.
 const SHAPE: &[&str] = &["#[derive(Serialize)]", "struct Row;"];
-const STATEMENT: &[&str] = &["#[derive(Serialize)]", "struct Row;", "const Q: &str = \"SELECT 1\";"];
+const STATEMENT: &[&str] = &[
+    "#[derive(Serialize)]",
+    "struct Row;",
+    "const Q: &str = \"SELECT 1\";",
+];
 
 /// The head called by the digit `n`.
 fn head(n: u8) -> String {
@@ -121,7 +149,10 @@ fn names(said: &str) -> Vec<String> {
 #[test]
 fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outcome {
     let case = Case::picks()?;
-    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "claim"]
+    );
     Ok(())
 }
 
@@ -130,7 +161,10 @@ fn a_first_review_is_asked_the_role_s_first_then_what_fits_the_change() -> Outco
 fn two_reviewers_at_one_head_share_no_question_but_the_closing_one() -> Outcome {
     let case = Case::picks()?;
     case.names("peer", URL)?;
-    assert_eq!(case.names("second", URL)?, ["simpler", "names", "hack", "claim"]);
+    assert_eq!(
+        case.names("second", URL)?,
+        ["simpler", "names", "hack", "claim"]
+    );
 
     let case = Case::picks()?;
     let peer = names(&case.own_refused("peer", &[], &[])?);
@@ -148,10 +182,16 @@ fn each_later_head_is_asked_what_was_not_asked_yet_then_the_longest_ago() -> Out
     case.names("peer", URL)?;
     case.approved("peer", &case.head)?;
     case.push(&head(1), STATEMENT);
-    assert_eq!(case.names("peer", URL)?, ["plan", "simpler", "names", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["plan", "simpler", "names", "claim"]
+    );
     case.approved("peer", &case.head)?;
     case.push(&head(2), STATEMENT);
-    assert_eq!(case.names("peer", URL)?, ["hack", "caller", "same", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["hack", "caller", "same", "claim"]
+    );
     Ok(())
 }
 
@@ -164,7 +204,10 @@ fn a_question_of_another_scope_is_never_asked() -> Outcome {
         case.approved(key, &case.head)?;
     }
     case.push(&head(1), SHAPE);
-    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "claim"]
+    );
     Ok(())
 }
 
@@ -174,7 +217,10 @@ fn a_head_left_without_a_verdict_uses_up_no_question() -> Outcome {
     let mut case = Case::picks()?;
     case.names("peer", URL)?;
     case.push(&head(1), SHAPE);
-    assert_eq!(case.names("second", URL)?, ["caller", "same", "shape", "claim"]);
+    assert_eq!(
+        case.names("second", URL)?,
+        ["caller", "same", "shape", "claim"]
+    );
     Ok(())
 }
 
@@ -186,7 +232,11 @@ fn a_reviewer_keeps_its_questions_at_one_head() -> Outcome {
     case.names("second", URL)?;
     assert_eq!(case.names("peer", URL)?, first);
     assert_eq!(names(&case.own_refused("peer", &[], &[])?), first);
-    assert_eq!(case.recorded("review-asked")?.len(), 2, "once for each reviewer");
+    assert_eq!(
+        case.recorded("review-asked")?.len(),
+        2,
+        "once for each reviewer"
+    );
     Ok(())
 }
 
@@ -205,19 +255,23 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
         finding: Some(1),
     };
     let asked = case.names("peer", URL)?;
-    let rest = asked.iter().filter(|name| *name != "same").map(|name| OwnEntry {
-        question: name.as_str(),
-        shown: None,
-        cannot: Some("no line shows it"),
-        finding: None,
-    });
+    let rest = asked
+        .iter()
+        .filter(|name| *name != "same")
+        .map(|name| OwnEntry {
+            question: name.as_str(),
+            shown: None,
+            cannot: Some("no line shows it"),
+            finding: None,
+        });
     let answers: Vec<OwnEntry<'_>> = iter::once(led).chain(rest).collect();
     case.own("peer", &[found], &answers)?;
     let at = case.head.clone();
     case.push(&head(1), SHAPE);
     let said = case.before("second")?.ok_or("nothing")?;
-    let mended =
-        format!("- same (by it dry-peer found \"drops the row.\" at {at}: is it mended?): Is it there already?");
+    let mended = format!(
+        "- same (by it dry-peer found \"drops the row.\" at {at}: is it mended?): Is it there already?"
+    );
     assert!(said.contains(&mended), "{said}");
     assert_eq!(names(&said), ["same", "simpler", "names", "claim"]);
     assert_eq!(case.before("second")?, Some(said), "the same head");
@@ -234,7 +288,8 @@ fn a_question_that_led_to_a_finding_comes_back_once() -> Outcome {
 #[test]
 fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome {
     let mut case = Case::picks()?;
-    let [ten, eleven, twelve] = [10, 11, 12].map(|n| URL.replace("/pull/9", &format!("/pull/{n}")));
+    let [ten, eleven, twelve] =
+        [10, 11, 12].map(|n| URL.replace("/pull/9", &format!("/pull/{n}")));
     for (url, row) in [
         (URL, Some("A")),
         (&ten, Some("A")),
@@ -260,7 +315,10 @@ fn another_pull_request_of_the_row_goes_on_where_the_first_stopped() -> Outcome 
     }
     let first = ["caller", "same", "shape", "claim"];
     assert_eq!(case.names("peer", URL)?, first);
-    assert_eq!(case.names("peer", &ten)?, ["simpler", "names", "hack", "claim"]);
+    assert_eq!(
+        case.names("peer", &ten)?,
+        ["simpler", "names", "hack", "claim"]
+    );
     assert_eq!(case.names("peer", &eleven)?, first, "another row");
     assert_eq!(case.names("peer", &twelve)?, first, "no row");
     Ok(())
@@ -273,7 +331,10 @@ fn questions_of_older_settings_make_no_review_the_later_one() -> Outcome {
     case.names("peer", URL)?;
     case.set("questions.toml", PICKS)?;
     case.set("scopes.toml", SCOPES)?;
-    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "claim"]
+    );
     Ok(())
 }
 
@@ -281,10 +342,17 @@ fn questions_of_older_settings_make_no_review_the_later_one() -> Outcome {
 #[test]
 fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
     let case = Case::picks()?;
-    case.set("questions.toml", &PICKS.replace("review = 3", "review = 30"))?;
-    let all = ["caller", "same", "shape", "simpler", "names", "hack", "claim"];
+    case.set(
+        "questions.toml",
+        &PICKS.replace("review = 3", "review = 30"),
+    )?;
+    let all = [
+        "caller", "same", "shape", "simpler", "names", "hack", "claim",
+    ];
     assert_eq!(case.names("peer", URL)?, all);
-    let again = ["caller", "same", "simpler", "shape", "names", "hack", "claim"];
+    let again = [
+        "caller", "same", "simpler", "shape", "names", "hack", "claim",
+    ];
     assert_eq!(case.names("second", URL)?, again, "in the file's order");
     Ok(())
 }
@@ -301,14 +369,23 @@ fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
         ["caller", "same", "shape", "simpler", "claim"]
     );
 
-    case.set("questions.toml", &half.replace("any = true", "scopes = [\"sql\"]"))?;
+    case.set(
+        "questions.toml",
+        &half.replace("any = true", "scopes = [\"sql\"]"),
+    )?;
     case.push(&head(1), SHAPE);
     let said = case.before("peer")?.ok_or("nothing")?;
-    assert_eq!(names(&said), ["shape", "caller", "same", "simpler", "claim"]);
+    assert_eq!(
+        names(&said),
+        ["shape", "caller", "same", "simpler", "claim"]
+    );
     let unfit = "(it does not fit the change: one word answers it)";
     assert!(said.contains(&format!("- caller {unfit}")), "{said}");
     assert_eq!(said.matches(unfit).count(), 3, "{said}");
-    assert_eq!(case.names("second", URL)?, ["shape", "plan", "names", "hack", "claim"]);
+    assert_eq!(
+        case.names("second", URL)?,
+        ["shape", "plan", "names", "hack", "claim"]
+    );
     Ok(())
 }
 
@@ -319,7 +396,10 @@ fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> 
     let last = "name = \"own-last\"\n";
     let each = PICKS.replace(last, &format!("{last}each_review = true\n"));
     case.set("questions.toml", &each.replace("review = 3", "review = 4"))?;
-    assert_eq!(case.names("peer", URL)?, ["names", "hack", "caller", "same", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["names", "hack", "caller", "same", "claim"]
+    );
     assert_eq!(
         case.names("second", URL)?,
         ["names", "hack", "shape", "simpler", "claim"]
@@ -339,7 +419,10 @@ fn a_question_for_each_review_waits_for_a_change_that_it_fits() -> Outcome {
         "questions.toml",
         &PICKS.replace(sql, &format!("{sql}\neach_review = true")),
     )?;
-    assert_eq!(case.names("peer", URL)?, ["caller", "same", "shape", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["caller", "same", "shape", "claim"]
+    );
     Ok(())
 }
 
@@ -350,8 +433,14 @@ fn a_question_for_each_review_of_no_role_is_asked_of_every_role() -> Outcome {
                  question = [{ name = \"ways\", text = \"Which other ways?\", card = \"cards/developer.md:8\" }]\n";
     let case = Case::picks()?;
     case.set("questions.toml", &format!("{PICKS}{every}"))?;
-    assert_eq!(case.names("peer", URL)?, ["ways", "caller", "same", "claim"]);
-    assert_eq!(case.names("second", URL)?, ["ways", "shape", "simpler", "claim"]);
+    assert_eq!(
+        case.names("peer", URL)?,
+        ["ways", "caller", "same", "claim"]
+    );
+    assert_eq!(
+        case.names("second", URL)?,
+        ["ways", "shape", "simpler", "claim"]
+    );
 
     let case = Case::picks()?;
     let of_others = PICKS.replace("role = \"developer\"", "role = \"architect\"");

@@ -1,29 +1,84 @@
 //! `github.read`: what a command reads of GitHub on the owner's login, asked of the daemon, which alone holds it.
 
-use std::collections::HashMap;
-use std::fmt::Display;
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    path::Path,
+    time::Duration,
+};
 
-use co_core::daemon::{self, Daemon, Route, Unanswered};
-use co_core::{Clock as _, PrState, PullRequestRef, ReleaseRef, Repo, RunRef, Sha, SystemClock};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
+use co_core::{
+    Clock as _,
+    PrState,
+    PullRequestRef,
+    ReleaseRef,
+    Repo,
+    RunRef,
+    Sha,
+    SystemClock,
+    daemon::{
+        self,
+        Daemon,
+        Route,
+        Unanswered,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use thiserror::Error;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
-use crate::github::answers::Answers;
-use crate::github::commit::Commit;
-use crate::github::error::{Cause, GitHubError};
-use crate::github::gh::Gh;
-use crate::github::pull_request::{
-    Activity, Ci, Compare, FileDiff, GitHubReview, Head, Headline, Look, MergeState, Merged, Note, OpenPull, Opened,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, Tips,
+use crate::github::{
+    GitHub,
+    Result,
+    actions::{
+        ActionsRun,
+        Annotation,
+        Issue,
+        IssueText,
+        JobAttempt,
+        Landed,
+        RunStand,
+        WorkflowRun,
+    },
+    answers::Answers,
+    commit::Commit,
+    error::{
+        Cause,
+        GitHubError,
+    },
+    gh::Gh,
+    pull_request::{
+        Activity,
+        Ci,
+        Compare,
+        FileDiff,
+        GitHubReview,
+        Head,
+        Headline,
+        Look,
+        MergeState,
+        Merged,
+        Note,
+        OpenPull,
+        Opened,
+        PostId,
+        PrText,
+        PullRequest,
+        SearchHit,
+        SearchKind,
+        Settlement,
+        Tips,
+    },
+    record::HeadRecord,
+    touched::Touched,
 };
-use crate::github::record::HeadRecord;
-use crate::github::touched::Touched;
-use crate::github::{GitHub, Result};
 
 /// How long a command waits for the daemon's answer: it looks at who may read the repository before the read, which
 /// takes several calls of GitHub.
@@ -67,7 +122,9 @@ pub enum Told {
 impl From<GitHubError> for Told {
     fn from(error: GitHubError) -> Told {
         match error {
-            GitHubError::Capped { what, listed, cap } => Told::Capped { what, listed, cap },
+            GitHubError::Capped { what, listed, cap } => {
+                Told::Capped { what, listed, cap }
+            }
             error => Told::Unread(Cause::from(&error)),
         }
     }
@@ -100,8 +157,11 @@ impl TryFrom<String> for RefName {
     type Error = NoRefName;
 
     fn try_from(name: String) -> Result<RefName, NoRefName> {
-        let apart = |c: char| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c);
-        let step = |step: &str| !step.is_empty() && !step.starts_with('.') && !step.ends_with(".lock");
+        let apart =
+            |c: char| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c);
+        let step = |step: &str| {
+            !step.is_empty() && !step.starts_with('.') && !step.ends_with(".lock")
+        };
         let whole = !name.contains(apart)
             && !name.contains("..")
             && !name.contains("@{")
@@ -109,7 +169,11 @@ impl TryFrom<String> for RefName {
             && !name.ends_with('.')
             && name != "@"
             && name.split('/').all(step);
-        if whole { Ok(RefName(name)) } else { Err(NoRefName(name)) }
+        if whole {
+            Ok(RefName(name))
+        } else {
+            Err(NoRefName(name))
+        }
     }
 }
 
@@ -268,7 +332,9 @@ impl Read {
 
     fn answer(&self, github: &impl GitHub) -> Result<Told> {
         match self {
-            Read::PullRequest { repo, named } => Told::whole(&Self::pull_request(github, repo, named)?),
+            Read::PullRequest { repo, named } => {
+                Told::whole(&Self::pull_request(github, repo, named)?)
+            }
             Read::Touched { pr } => Told::whole(&github.touched(pr)?),
             Read::Checks { prs } => Told::whole(&github.checks(prs)?),
             Read::MergeStates { prs } => Told::whole(&github.merge_states(prs)?),
@@ -276,20 +342,34 @@ impl Read {
             Read::PrStates { prs } => Told::whole(&github.pr_states(prs)?),
             Read::Looks { prs } => Told::whole(&github.looks(prs)?),
             Read::Settlements { prs } => Told::whole(&github.settlements(prs)?),
-            Read::ChangedFiles { pr, head } => Told::whole(&Self::changed_files(github, pr, head)?),
+            Read::ChangedFiles { pr, head } => {
+                Told::whole(&Self::changed_files(github, pr, head)?)
+            }
             Read::PrFiles { pr } => Told::whole(&github.pr_files(pr)?),
-            Read::Compare { repo, base, head } => Told::whole(&github.compare(repo, base.as_str(), head.as_str())?),
+            Read::Compare { repo, base, head } => {
+                Told::whole(&github.compare(repo, base.as_str(), head.as_str())?)
+            }
             Read::PrCommits { pr } => Told::whole(&github.pr_commits(pr)?),
             Read::MergedBelow { pr } => Told::whole(&github.merged_below(pr)?),
             Read::Reviews { pr } => Told::whole(&github.reviews(pr)?),
             Read::Conversation { pr } => Told::whole(&github.conversation(pr)?),
-            Read::ByInsider { pr, posted } => Told::whole(&github.by_insider(pr, *posted)?),
+            Read::ByInsider { pr, posted } => {
+                Told::whole(&github.by_insider(pr, *posted)?)
+            }
             Read::PrText { pr } => Told::whole(&github.pr_text(pr)?),
-            Read::RepoDefaultBranch { repo } => Told::whole(&github.repo_default_branch(repo)?),
-            Read::Guarded { repo, branch } => Told::whole(&github.guarded(repo, branch.as_str())?),
-            Read::OpenPr { repo, branch } => Told::whole(&github.open_pr(repo, branch.as_str())?),
+            Read::RepoDefaultBranch { repo } => {
+                Told::whole(&github.repo_default_branch(repo)?)
+            }
+            Read::Guarded { repo, branch } => {
+                Told::whole(&github.guarded(repo, branch.as_str())?)
+            }
+            Read::OpenPr { repo, branch } => {
+                Told::whole(&github.open_pr(repo, branch.as_str())?)
+            }
             Read::OpenPulls { repo } => Told::whole(&github.open_pulls(repo)?),
-            Read::Annotations { repo, check_run } => Told::whole(&github.annotations(repo, *check_run)?),
+            Read::Annotations { repo, check_run } => {
+                Told::whole(&github.annotations(repo, *check_run)?)
+            }
             Read::FileTexts { repo, paths, at } => {
                 let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
                 Told::whole(&github.file_texts(repo, &paths, at.as_str())?)
@@ -299,7 +379,11 @@ impl Read {
     }
 
     /// The paths at `head`. The request is read here: `github` may keep the list by its base, so no caller names that.
-    fn changed_files(github: &impl GitHub, pr: &PullRequestRef, head: &Sha) -> Result<Vec<String>> {
+    fn changed_files(
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &Sha,
+    ) -> Result<Vec<String>> {
         let url = pr.to_string();
         let read = github.pull_request(Some(&url), None, Path::new("/"))?;
         if read.head_sha != *head {
@@ -312,26 +396,33 @@ impl Read {
         github.changed_files(&read)
     }
 
-    fn pull_request(github: &impl GitHub, repo: &Repo, named: &Named) -> Result<PullRequest> {
-        let pr = match named {
-            Named::Number(number) => PullRequestRef {
-                repo: repo.clone(),
-                number: *number,
-            },
-            Named::Branch(branch) => github
-                .open_pr(repo, branch.as_str())?
-                .ok_or_else(|| GitHubError::NoRef {
+    fn pull_request(
+        github: &impl GitHub,
+        repo: &Repo,
+        named: &Named,
+    ) -> Result<PullRequest> {
+        let pr =
+            match named {
+                Named::Number(number) => PullRequestRef {
                     repo: repo.clone(),
-                    refs: format!("open pull request of {}", branch.as_str()),
-                })?,
-        };
+                    number: *number,
+                },
+                Named::Branch(branch) => github
+                    .open_pr(repo, branch.as_str())?
+                    .ok_or_else(|| GitHubError::NoRef {
+                        repo: repo.clone(),
+                        refs: format!("open pull request of {}", branch.as_str()),
+                    })?,
+            };
         github.pull_request(Some(&pr.to_string()), None, Path::new("/"))
     }
 }
 
 impl Told {
     fn whole(answer: &impl Serialize) -> Result<Told> {
-        Ok(Told::Read(to_raw_value(answer).map_err(GitHubError::untold)?))
+        Ok(Told::Read(
+            to_raw_value(answer).map_err(GitHubError::untold)?,
+        ))
     }
 }
 
@@ -378,7 +469,9 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
         read: impl Fn(&G, &[PullRequestRef]) -> Result<Answers<T>>,
         ask: impl Fn(Vec<PullRequestRef>) -> Read,
     ) -> Result<Answers<T>> {
-        let owners = |prs: &[PullRequestRef]| self.owners(|github| read(github, prs), || Ok(ask(prs.to_vec())));
+        let owners = |prs: &[PullRequestRef]| {
+            self.owners(|github| read(github, prs), || Ok(ask(prs.to_vec())))
+        };
         Self::each(read(&self.app, prs), prs, owners)
     }
 
@@ -444,7 +537,8 @@ impl<D: Daemon, G: GitHub> DaemonReads<D, G> {
     /// The daemon's answer to `ask`, or why it gave none.
     fn told(&self, ask: &Read) -> Result<Told> {
         let daemon = self.daemon.as_ref();
-        let daemon = daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
+        let daemon =
+            daemon.ok_or_else(|| GitHubError::untold("there is no daemon to ask"))?;
         loop {
             match daemon::ask::<GitHubReadRoute>(daemon, ask, ANSWERS)? {
                 Told::Full => SystemClock.sleep(PLACE),
@@ -458,25 +552,39 @@ impl Told {
     /// The answer as the type of the method it was asked for.
     fn read<T: DeserializeOwned>(self) -> Result<T> {
         match self {
-            Told::Read(answer) => serde_json::from_str(answer.get()).map_err(GitHubError::untold),
-            Told::Full => Err(GitHubError::untold("as many of your reads run as may at once")),
-            Told::Capped { what, listed, cap } => Err(GitHubError::Capped { what, listed, cap }),
+            Told::Read(answer) => {
+                serde_json::from_str(answer.get()).map_err(GitHubError::untold)
+            }
+            Told::Full => Err(GitHubError::untold(
+                "as many of your reads run as may at once",
+            )),
+            Told::Capped { what, listed, cap } => {
+                Err(GitHubError::Capped { what, listed, cap })
+            }
             Told::Unread(cause) => Err(GitHubError::Told(cause)),
         }
     }
 }
 
 impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
-    fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest> {
+    fn pull_request(
+        &self,
+        pr: Option<&str>,
+        repo: Option<&Repo>,
+        cwd: &Path,
+    ) -> Result<PullRequest> {
         self.read(
             |github| github.pull_request(pr, repo, cwd),
             || {
-                let text = pr.ok_or_else(|| GitHubError::untold("name the pull request"))?;
+                let text =
+                    pr.ok_or_else(|| GitHubError::untold("name the pull request"))?;
                 if let Ok(PullRequestRef { repo, number }) = text.parse() {
                     let named = Named::Number(number);
                     return Ok(Read::PullRequest { repo, named });
                 }
-                let repo = repo.ok_or_else(|| GitHubError::untold("name the pull request's repository"))?;
+                let repo = repo.ok_or_else(|| {
+                    GitHubError::untold("name the pull request's repository")
+                })?;
                 let repo = repo.clone();
                 let named = match text.parse() {
                     Ok(number) => Named::Number(number),
@@ -487,7 +595,12 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
-    fn search(&self, kind: SearchKind, owners: &[&str], flags: &[&str]) -> Result<Vec<SearchHit>> {
+    fn search(
+        &self,
+        kind: SearchKind,
+        owners: &[&str],
+        flags: &[&str],
+    ) -> Result<Vec<SearchHit>> {
         // The daemon takes none: a filter's text could lead out of the repositories a member may read.
         self.alone(|github| github.search(kind, owners, flags))
     }
@@ -497,7 +610,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
-        self.read(|github| github.touched(pr), || Ok(Read::Touched { pr: pr.clone() }))
+        self.read(
+            |github| github.touched(pr),
+            || Ok(Read::Touched { pr: pr.clone() }),
+        )
     }
 
     fn head_record(&self, pr: &PullRequestRef) -> Result<HeadRecord> {
@@ -505,7 +621,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<Answers<Ci>> {
-        self.read_each(prs, |github, prs| github.checks(prs), |prs| Read::Checks { prs })
+        self.read_each(
+            prs,
+            |github, prs| github.checks(prs),
+            |prs| Read::Checks { prs },
+        )
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<Answers<MergeState>> {
@@ -517,23 +637,38 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn heads(&self, prs: &[PullRequestRef]) -> Result<Answers<Head>> {
-        self.read_each(prs, |github, prs| github.heads(prs), |prs| Read::Heads { prs })
+        self.read_each(
+            prs,
+            |github, prs| github.heads(prs),
+            |prs| Read::Heads { prs },
+        )
     }
 
     fn pr_states(&self, prs: &[PullRequestRef]) -> Result<Answers<PrState>> {
-        self.read_each(prs, |github, prs| github.pr_states(prs), |prs| Read::PrStates { prs })
+        self.read_each(
+            prs,
+            |github, prs| github.pr_states(prs),
+            |prs| Read::PrStates { prs },
+        )
     }
 
     fn tips(&self, prs: &[PullRequestRef]) -> Result<Answers<Tips>> {
         self.alone_each(prs, |github, prs| github.tips(prs))
     }
 
-    fn changed_paths(&self, prs: &[PullRequestRef]) -> Result<Answers<Option<Vec<String>>>> {
+    fn changed_paths(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<Answers<Option<Vec<String>>>> {
         self.alone_each(prs, |github, prs| github.changed_paths(prs))
     }
 
     fn looks(&self, prs: &[PullRequestRef]) -> Result<Answers<Look>> {
-        self.read_each(prs, |github, prs| github.looks(prs), |prs| Read::Looks { prs })
+        self.read_each(
+            prs,
+            |github, prs| github.looks(prs),
+            |prs| Read::Looks { prs },
+        )
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<Answers<Settlement>> {
@@ -557,7 +692,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>> {
-        self.read(|github| github.pr_files(pr), || Ok(Read::PrFiles { pr: pr.clone() }))
+        self.read(
+            |github| github.pr_files(pr),
+            || Ok(Read::PrFiles { pr: pr.clone() }),
+        )
     }
 
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>> {
@@ -604,7 +742,10 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
-        self.read(|github| github.reviews(pr), || Ok(Read::Reviews { pr: pr.clone() }))
+        self.read(
+            |github| github.reviews(pr),
+            || Ok(Read::Reviews { pr: pr.clone() }),
+        )
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
@@ -617,12 +758,20 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     fn by_insider(&self, pr: &PullRequestRef, posted: PostId) -> Result<bool> {
         self.read(
             |github| github.by_insider(pr, posted),
-            || Ok(Read::ByInsider { pr: pr.clone(), posted }),
+            || {
+                Ok(Read::ByInsider {
+                    pr: pr.clone(),
+                    posted,
+                })
+            },
         )
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText> {
-        self.read(|github| github.pr_text(pr), || Ok(Read::PrText { pr: pr.clone() }))
+        self.read(
+            |github| github.pr_text(pr),
+            || Ok(Read::PrText { pr: pr.clone() }),
+        )
     }
 
     fn repo_default_branch(&self, repo: &Repo) -> Result<String> {
@@ -676,7 +825,13 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.job_log(repo, job))
     }
 
-    fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
+    fn runs(
+        &self,
+        repo: &Repo,
+        workflow: &str,
+        event: &str,
+        branch: Option<&str>,
+    ) -> Result<Vec<WorkflowRun>> {
         self.alone(|github| github.runs(repo, workflow, event, branch))
     }
 
@@ -684,7 +839,12 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         self.alone(|github| github.workflow_run(run, workflow))
     }
 
-    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+    fn merged(
+        &self,
+        repo: &Repo,
+        head: &Sha,
+        after: Option<&Sha>,
+    ) -> Result<Vec<Landed>> {
         self.alone(|github| github.merged(repo, head, after))
     }
 
@@ -719,7 +879,12 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
         )
     }
 
-    fn file_texts(&self, repo: &Repo, paths: &[&str], git_ref: &str) -> Result<HashMap<String, Option<String>>> {
+    fn file_texts(
+        &self,
+        repo: &Repo,
+        paths: &[&str],
+        git_ref: &str,
+    ) -> Result<HashMap<String, Option<String>>> {
         self.read(
             |github| github.file_texts(repo, paths, git_ref),
             || {
@@ -747,7 +912,11 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText> {
         self.read(
             |github| github.issue_text(issue),
-            || Ok(Read::IssueText { issue: issue.clone() }),
+            || {
+                Ok(Read::IssueText {
+                    issue: issue.clone(),
+                })
+            },
         )
     }
 }
@@ -755,7 +924,9 @@ impl<D: Daemon + Sync, G: GitHub> GitHub for DaemonReads<D, G> {
 impl From<Unanswered> for GitHubError {
     fn from(why: Unanswered) -> GitHubError {
         match why {
-            Unanswered::Deadline(_) | Unanswered::Late(_) => GitHubError::Late(why.to_string()),
+            Unanswered::Deadline(_) | Unanswered::Late(_) => {
+                GitHubError::Late(why.to_string())
+            }
             why => GitHubError::untold(why),
         }
     }

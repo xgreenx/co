@@ -1,23 +1,63 @@
 //! `page.notes`: what it says of each live note, and what it keeps off the page.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::sync::Arc;
-
-use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Home, NoteId};
-use co_ledger::Signature;
-use co_ledger::notes::Showing;
-use co_ledger::notes::{
-    AnyOf, Ending, Event, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Place, Program, Showings, Shown,
-    Source, Topic, Without,
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    sync::Arc,
 };
-use co_page::notes::{Learned, LiveNotes};
-use co_shown::Line;
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, ReadStore, Store};
 
-use crate::day::{OPEN, Page, at};
+use co_core::{
+    Build,
+    Config,
+    Home,
+    NoteId,
+    daemon::Serves as _,
+};
+use co_ledger::{
+    Signature,
+    notes::{
+        AnyOf,
+        Ending,
+        Event,
+        Form,
+        Line as NoteLine,
+        Move,
+        Moving,
+        Needed,
+        Notes,
+        On,
+        Place,
+        Program,
+        Showing,
+        Showings,
+        Shown,
+        Source,
+        Topic,
+        Without,
+    },
+};
+use co_page::notes::{
+    Learned,
+    LiveNotes,
+};
+use co_shown::Line;
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        ReadStore,
+        Store,
+    },
+};
+
+use crate::day::{
+    OPEN,
+    Page,
+    at,
+};
 
 /// A note without an event, on the question where the price list stands.
 fn asked(text: &str) -> Form {
@@ -28,7 +68,9 @@ fn asked(text: &str) -> Form {
             question: "Where does the price list stand?".into(),
         }),
         program: None,
-        without: Without::Unshown { why: "a test".into() },
+        without: Without::Unshown {
+            why: "a test".into(),
+        },
         source: Source::Ruling { id: "D-001".into() },
         touches: Vec::new(),
         roles: Vec::new(),
@@ -51,7 +93,9 @@ fn locked() -> Form {
             has: vec![word(&["till is locked", "till was locked"])],
             lacks: vec!["till is open".into()],
             command: vec![word(&["till open"])],
-            seen: Shown::Unshown { why: "a test".into() },
+            seen: Shown::Unshown {
+                why: "a test".into(),
+            },
         }),
         program: Some(Program {
             command: "till open".into(),
@@ -68,7 +112,10 @@ impl Page {
     fn noted(&self, line: &str) {
         let folder = self.home.path().join("tasks").join(NoteLine::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
-        let log = OpenOptions::new().create(true).append(true).open(folder.join(CURRENT));
+        let log = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(folder.join(CURRENT));
         writeln!(log.expect("the log"), "{line}").expect("a line in the log");
     }
 
@@ -78,22 +125,35 @@ impl Page {
 
     /// Adds a note, which waits for its reader.
     fn proposes(&self, form: Form) -> NoteId {
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
         let checked = form.checked(&approvals).expect("a whole note");
-        let (standing, line) = self.notes().add(checked, "dev-1", None, at(10)).expect("a note");
+        let (standing, line) = self
+            .notes()
+            .add(checked, "dev-1", None, at(10))
+            .expect("a note");
         self.noted(&line.line().expect("a line"));
         standing.note.id
     }
 
     /// Moves the note `id`.
     fn moves(&self, id: NoteId, to: Move) {
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        let moving = Moving { to, because: "a test" };
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
+        let moving = Moving {
+            to,
+            because: "a test",
+        };
         let signature = Signature {
             by: "dev-2",
             at: at(20),
         };
-        let (_, line) = self.notes().move_to(id, moving, signature, &approvals).expect("a move");
+        let (_, line) = self
+            .notes()
+            .move_to(id, moving, signature, &approvals)
+            .expect("a move");
         self.noted(&line.line().expect("a line"));
     }
 
@@ -166,7 +226,10 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
     assert_eq!(lacks, ["till is open"]);
     let command: Vec<&str> = event.command.iter().flatten().map(Line::as_str).collect();
     assert_eq!(command, ["till open"]);
-    assert_eq!(note.program.as_ref().map(Line::as_str), Some("Unlocks the till first."));
+    assert_eq!(
+        note.program.as_ref().map(Line::as_str),
+        Some("Unlocks the till first.")
+    );
     assert_eq!(
         (note.shown.times, note.shown.members, note.shown.last),
         (3, 2, Some(at(90)))
@@ -192,7 +255,9 @@ fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
         quote: quote(),
     });
     rests(Source::Pull {
-        link: "https://github.com/acme/site/pull/12".parse().expect("a link"),
+        link: "https://github.com/acme/site/pull/12"
+            .parse()
+            .expect("a link"),
         quote: quote(),
     });
     rests(Source::Decision {
@@ -219,7 +284,9 @@ fn a_note_says_where_it_was_learned_and_what_it_rests_on() {
     assert_eq!(
         sources,
         [
-            Some("https://github.com/acme/site/blob/HEAD@%7B2026-12-18T00:00:10Z%7D/docs/the%20prices.md"),
+            Some(
+                "https://github.com/acme/site/blob/HEAD@%7B2026-12-18T00:00:10Z%7D/docs/the%20prices.md"
+            ),
             Some("https://github.com/acme/site/pull/12"),
             Some("P-0007"),
             Some("D-001"),
@@ -245,12 +312,22 @@ fn only_live_notes_are_listed_and_those_that_wait_are_counted() {
 
     let learned = page.learned();
 
-    let texts: Vec<&str> = learned.notes.iter().map(|note| note.text.as_str()).collect();
+    let texts: Vec<&str> = learned
+        .notes
+        .iter()
+        .map(|note| note.text.as_str())
+        .collect();
     assert_eq!(texts, ["It stands beside the till."]);
     assert_eq!(learned.waiting, 1);
-    let question = learned.notes.first().and_then(|note| note.question.as_ref());
+    let question = learned
+        .notes
+        .first()
+        .and_then(|note| note.question.as_ref());
     let question = question.map(|asked| (asked.topic.as_str(), asked.question.as_str()));
-    assert_eq!(question, Some(("Prices", "Where does the price list stand?")));
+    assert_eq!(
+        question,
+        Some(("Prices", "Where does the price list stand?"))
+    );
 }
 
 /// Break: judge the shown text alone, count a held note among the waiting, or leave out the pull request a note rests
@@ -267,14 +344,19 @@ fn a_note_that_names_a_held_thing_in_any_field_is_missing_whole() {
         quote: "as T-0008 says".into(),
     }));
     page.lives(held(Source::Pull {
-        link: "https://github.com/acme/shop/pull/70".parse().expect("a link"),
+        link: "https://github.com/acme/shop/pull/70"
+            .parse()
+            .expect("a link"),
         quote: "a second page".into(),
     }));
     page.proposes(asked("T-0008 moves the price list."));
 
     let learned = page.learned();
 
-    assert_eq!((learned.notes.len(), learned.waiting, learned.unread), (0, 0, 0));
+    assert_eq!(
+        (learned.notes.len(), learned.waiting, learned.unread),
+        (0, 0, 0)
+    );
 }
 
 /// Break: read a bare number by the repositories a note is for alone, or leave out one of the places it comes from.

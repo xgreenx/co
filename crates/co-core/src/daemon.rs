@@ -5,21 +5,43 @@
 //! daemon takes the [`Caller`] from the socket's peer.
 
 use crate::Refuses;
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
-use serde_json::value::{RawValue, to_raw_value};
-use std::fmt;
-use std::time::Duration;
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
+use std::{
+    fmt,
+    time::Duration,
+};
 
 mod build;
 mod restart;
 mod socket;
 mod store_id;
 
-pub use build::{OtherBuild, Stamp, Stamped, build};
+pub use build::{
+    OtherBuild,
+    Stamp,
+    Stamped,
+    build,
+};
 pub use restart::Restart;
-pub use socket::{NoSocket, SOCKET_PATH_MAX, Socket, StoreKind};
-pub use store_id::{BadStoreId, NoStoreId, StoreId};
+pub use socket::{
+    NoSocket,
+    SOCKET_PATH_MAX,
+    Socket,
+    StoreKind,
+};
+pub use store_id::{
+    BadStoreId,
+    NoStoreId,
+    StoreId,
+};
 
 /// One question the daemon answers: its name on the wire and the types it carries.
 pub trait Route {
@@ -41,11 +63,15 @@ pub trait Route {
     ) -> Reply<Box<RawValue>> {
         let ask = match serde_json::from_str(ask.get()) {
             Ok(ask) => ask,
-            Err(error) => return Reply::Refused(format!("no {} ask: {error}", Self::NAME)),
+            Err(error) => {
+                return Reply::Refused(format!("no {} ask: {error}", Self::NAME))
+            }
         };
         match answer(ask).map(|answer| to_raw_value(&answer)) {
             Ok(Ok(answer)) => Reply::Answer(answer),
-            Ok(Err(error)) => Reply::Refused(format!("no {} answer: {error}", Self::NAME)),
+            Ok(Err(error)) => {
+                Reply::Refused(format!("no {} answer: {error}", Self::NAME))
+            }
             Err(error) => Reply::Refused(error.to_string()),
         }
     }
@@ -83,7 +109,9 @@ pub enum Unanswered {
     NotRunning,
     /// The daemon closed or reset the connection after the whole ask was sent and before a whole reply line: it may
     /// have acted on the ask, so the caller reads what it changed before it asks again.
-    #[error("co daemon closed the connection after the ask, before a whole answer: it may have acted on it")]
+    #[error(
+        "co daemon closed the connection after the ask, before a whole answer: it may have acted on it"
+    )]
     Lost,
     /// The caller's deadline passed before the daemon took the whole ask, so before it could act on it.
     #[error("co daemon did not take the ask within {0:?}")]
@@ -116,7 +144,12 @@ pub struct Caller {
 /// The client side of the socket.
 pub trait Daemon {
     /// Sends one [`Request`] line for `route` and returns its [`Reply`] line, unparsed, within `deadline`.
-    fn ask_line(&self, route: &str, ask: &RawValue, deadline: Duration) -> Result<Box<RawValue>, Unanswered>;
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        deadline: Duration,
+    ) -> Result<Box<RawValue>, Unanswered>;
 
     /// The daemon's restart, watched from this call; none for a daemon no one restarts under its callers, such as a
     /// test's double, whose missing answer stands at once.
@@ -128,7 +161,11 @@ pub trait Daemon {
 /// Asks `daemon` one route, typed: serializes its ask and reads its answer. A daemon that did not take the ask, as one
 /// restarting, is asked again each time its socket's folder changes, for as long as its restart takes; so is one that
 /// cut the call after the ask of a route that writes nothing.
-pub fn ask<R: Route>(daemon: &dyn Daemon, ask: &R::Ask, deadline: Duration) -> Result<R::Answer, Unanswered> {
+pub fn ask<R: Route>(
+    daemon: &dyn Daemon,
+    ask: &R::Ask,
+    deadline: Duration,
+) -> Result<R::Answer, Unanswered> {
     let ask = to_raw_value(ask)?;
     let mut restart: Option<Restart> = None;
     let reply = loop {
@@ -161,7 +198,12 @@ pub trait Handler: Send + Sync {
     /// The [`Route::NAME`]s this handler answers.
     fn routes(&self) -> &'static [&'static str];
     /// Answers one request of `caller`'s; `ask` is parsed as the named route's [`Route::Ask`].
-    fn handle(&self, caller: &Caller, route: &str, ask: &RawValue) -> Reply<Box<RawValue>>;
+    fn handle(
+        &self,
+        caller: &Caller,
+        route: &str,
+        ask: &RawValue,
+    ) -> Reply<Box<RawValue>>;
     /// Its `answer` to an ask of `route` reached the caller while it still waited. What is true only of an answer that
     /// somebody read is recorded here; the caller waits for none of it.
     fn reached(&self, _route: &str, _answer: &RawValue) {}
@@ -174,7 +216,10 @@ pub trait Serves: Send + Sync {
     /// Why it has no answer, as the caller reads it.
     type Error: fmt::Display;
     /// The answer to `ask`.
-    fn serve(&self, ask: <Self::Route as Route>::Ask) -> Result<<Self::Route as Route>::Answer, Self::Error>;
+    fn serve(
+        &self,
+        ask: <Self::Route as Route>::Ask,
+    ) -> Result<<Self::Route as Route>::Answer, Self::Error>;
 }
 
 impl<S: Serves> Handler for S {

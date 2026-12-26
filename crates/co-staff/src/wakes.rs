@@ -2,11 +2,24 @@
 //! started with until it execs, so each process's environment is read once and kept; each look reads only the
 //! process table's entry of each recorded process.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Mutex;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+        HashSet,
+    },
+    sync::Mutex,
+};
 
-use co_core::{Pid, Sessions, Whole as _};
-use co_sys::{Entry, Process};
+use co_core::{
+    Pid,
+    Sessions,
+    Whole as _,
+};
+use co_sys::{
+    Entry,
+    Process,
+};
 
 use crate::wake::WakeEnv;
 
@@ -75,7 +88,8 @@ impl<P: Processes> Wakes<P> {
             .filter_map(|record| {
                 let pid = record.pid?;
                 let entry = self.processes.entry(pid)?;
-                (!entry.exited && record.started_at(entry.since)).then_some(Image { pid, entry })
+                (!entry.exited && record.started_at(entry.since))
+                    .then_some(Image { pid, entry })
             })
             .collect();
         let unread: Vec<Image> = {

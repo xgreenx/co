@@ -3,31 +3,91 @@
 
 pub(crate) mod pieces;
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
-
-use co_core::daemon::{Route, Serves};
-use co_core::{
-    At, Build, Clock, DecisionId, MemberName, Presence, PullRequestRef, Refusal, Repo, StaffRoute, StaffRow, TaskId,
-    Told, WordId,
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
 };
-use co_ledger::decisions::{Decision, KeptLedger, RowName, Saying};
-use co_ledger::{Day, Projects};
-use co_messages::files::Attached;
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::MailroomError;
-use co_messages::messages::record::{Awaited, Sent, Until};
-use co_messages::messages::room::Room;
-use co_messages::word::{Said, Word, Words};
-use co_shown::{Line, Passage, Screens};
-use co_store::store::ReadStore;
-use co_store::task::{TaskFile, Tasks as _};
-use serde::{Deserialize, Serialize};
 
-use crate::decisions::Places;
-use crate::place::{Number, PartOf, Place};
-use crate::reader::Reader;
-use pieces::{Logged, Piece, Pieces, Recorded};
+use co_core::{
+    At,
+    Build,
+    Clock,
+    DecisionId,
+    MemberName,
+    Presence,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    StaffRoute,
+    StaffRow,
+    TaskId,
+    Told,
+    WordId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_ledger::{
+    Day,
+    Projects,
+    decisions::{
+        Decision,
+        KeptLedger,
+        RowName,
+        Saying,
+    },
+};
+use co_messages::{
+    files::Attached,
+    members::KeptStaff,
+    messages::{
+        mailroom::MailroomError,
+        record::{
+            Awaited,
+            Sent,
+            Until,
+        },
+        room::Room,
+    },
+    word::{
+        Said,
+        Word,
+        Words,
+    },
+};
+use co_shown::{
+    Line,
+    Passage,
+    Screens,
+};
+use co_store::{
+    store::ReadStore,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+
+use crate::{
+    decisions::Places,
+    place::{
+        Number,
+        PartOf,
+        Place,
+    },
+    reader::Reader,
+};
+use pieces::{
+    Logged,
+    Piece,
+    Pieces,
+    Recorded,
+};
 
 /// `page.talk`: what was said about a task, the newest first.
 pub struct TalkRoute;
@@ -300,34 +360,46 @@ impl<S: Serves<Route = StaffRoute>> Serves for TaskTalk<S> {
 
 impl<S> TaskTalk<S> {
     /// The words of `all` that belong to `task`, or to no task.
-    pub(crate) fn of_task<'w>(&self, task: Option<&TaskId>, all: &'w [Said]) -> Vec<&'w Said> {
+    pub(crate) fn of_task<'w>(
+        &self,
+        task: Option<&TaskId>,
+        all: &'w [Said],
+    ) -> Vec<&'w Said> {
         let mut tasks: BTreeMap<WordId, TaskId> = BTreeMap::new();
         self.room.read(|mailroom| {
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
-                    Word::Answer { item, .. } | Word::AskBack { item, .. } | Word::Later { item, .. } => {
-                        mailroom.task_of_item(*item).cloned()
-                    }
+                    Word::Answer { item, .. }
+                    | Word::AskBack { item, .. }
+                    | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
                     Word::Undo { word } => tasks.get(word).cloned(),
                     named => named.task().cloned(),
                 };
                 tasks.extend(of.map(|of| (said.id, of)));
             }
         });
-        all.iter().filter(|said| tasks.get(&said.id) == task).collect()
+        all.iter()
+            .filter(|said| tasks.get(&said.id) == task)
+            .collect()
     }
 
     /// Puts each answer to a word among `pieces` beside them.
-    pub(crate) fn add_answers<'p>(&self, pieces: &mut BTreeMap<Place, Piece<'p>>) -> Result<(), Refusal> {
+    pub(crate) fn add_answers<'p>(
+        &self,
+        pieces: &mut BTreeMap<Place, Piece<'p>>,
+    ) -> Result<(), Refusal> {
         let words: Vec<&'p Said> = pieces.values().filter_map(Piece::word).collect();
         for word in words {
             // The lines are found under the mailroom's lock and read off the disk without it.
             let (_, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
             for line in answers {
-                let message = Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
+                let message =
+                    Box::new(line.message().map_err(|error| Self::unread(word, &error))?);
                 let place = Place::logged(message.at, Number::Message(message.id));
-                pieces.entry(place).or_insert(Piece::Answer { to: word, message });
+                pieces
+                    .entry(place)
+                    .or_insert(Piece::Answer { to: word, message });
             }
         }
         Ok(())
@@ -349,10 +421,17 @@ impl<S> TaskTalk<S> {
     }
 
     /// The entry of `piece`; none where the page may not show it.
-    fn entry(&self, place: Place, piece: &Piece<'_>, judge: &Judge<'_>) -> Result<Option<Entry>, Refusal> {
+    fn entry(
+        &self,
+        place: Place,
+        piece: &Piece<'_>,
+        judge: &Judge<'_>,
+    ) -> Result<Option<Entry>, Refusal> {
         let (at, what) = match piece {
             Piece::Word { said, recorded } => {
-                let (Some(text), Some(settled)) = (judge.word(said), judge.settled(recorded)) else {
+                let (Some(text), Some(settled)) =
+                    (judge.word(said), judge.settled(recorded))
+                else {
                     return Ok(None);
                 };
                 let (readers, stands) = self.readers(said, judge)?;
@@ -368,10 +447,16 @@ impl<S> TaskTalk<S> {
                 };
                 (Some(said.at), Some(what))
             }
-            Piece::Saying { saying, recorded } => (saying.said.moment(), judge.saying(saying, recorded)),
-            Piece::Decided { first, recorded } => (first.said.moment(), judge.decided(first, recorded)),
+            Piece::Saying { saying, recorded } => {
+                (saying.said.moment(), judge.saying(saying, recorded))
+            }
+            Piece::Decided { first, recorded } => {
+                (first.said.moment(), judge.decided(first, recorded))
+            }
             Piece::Answer { message, .. } => (Some(message.at), judge.mail(piece)),
-            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => (Some(place.at()), judge.mail(piece)),
+            Piece::Note { .. } | Piece::Question(_) | Piece::Merged(_) => {
+                (Some(place.at()), judge.mail(piece))
+            }
         };
         Ok(what.map(|what| Entry {
             day: place.day(),
@@ -387,17 +472,25 @@ impl<S> TaskTalk<S> {
     }
 
     /// Who got `word` and how far each of them is, and how far the word itself.
-    fn readers(&self, word: &Said, judge: &Judge<'_>) -> Result<(Vec<WordReader>, Option<Stands>), Refusal> {
+    fn readers(
+        &self,
+        word: &Said,
+        judge: &Judge<'_>,
+    ) -> Result<(Vec<WordReader>, Option<Stands>), Refusal> {
         // The lines are found under the mailroom's lock and read off the disk without it.
         let (sent, answers) = self.room.read(|mailroom| mailroom.word_lines(word.id));
         let mut readers = Vec::new();
         let mut stands = sent.is_empty().then_some(Stands::Unsent { since: word.at });
         for line in sent {
-            let mut message = line.message().map_err(|error| Self::unread(word, &error))?;
+            let mut message =
+                line.message().map_err(|error| Self::unread(word, &error))?;
             if !message.notice {
-                let held = self.room.read(|mailroom| mailroom.line(mailroom.awaited(message.id)));
+                let held = self
+                    .room
+                    .read(|mailroom| mailroom.line(mailroom.awaited(message.id)));
                 if let Some(line) = held {
-                    message = line.message().map_err(|error| Self::unread(word, &error))?;
+                    message =
+                        line.message().map_err(|error| Self::unread(word, &error))?;
                 }
             }
             self.room.read(|mailroom| {
@@ -407,11 +500,21 @@ impl<S> TaskTalk<S> {
                         member: judge.reader.member(to),
                         asked: !message.notice,
                         read: !inbox.waits(message.id),
-                        until: inbox.parked(message.id).and_then(|until| judge.until(until)),
+                        until: inbox
+                            .parked(message.id)
+                            .and_then(|until| judge.until(until)),
                     };
                     if reader.asked {
-                        let stand = judge.stands(&reader, to, message.at, inbox.read_at(message.id));
-                        if stands.as_ref().is_none_or(|further| further.step() < stand.step()) {
+                        let stand = judge.stands(
+                            &reader,
+                            to,
+                            message.at,
+                            inbox.read_at(message.id),
+                        );
+                        if stands
+                            .as_ref()
+                            .is_none_or(|further| further.step() < stand.step())
+                        {
                             stands = Some(stand);
                         }
                     }
@@ -441,7 +544,11 @@ impl Judge<'_> {
         for file in &said.files {
             self.passage(&file.name.to_string(), &[], self.repos)?;
         }
-        self.passage(said.typed().unwrap_or(&said.sentence), &[&said.sentence], self.repos)
+        self.passage(
+            said.typed().unwrap_or(&said.sentence),
+            &[&said.sentence],
+            self.repos,
+        )
     }
 
     fn saying(&self, saying: &Saying, recorded: &[Recorded<'_>]) -> Option<What> {
@@ -487,7 +594,10 @@ impl Judge<'_> {
 
     /// Those of `files` whose names the page may show; none beside a text that is not shown.
     fn files(&self, text: Option<&Passage>, files: &[Attached]) -> Vec<Attached> {
-        let shown = |file: &&Attached| self.passage(&file.name.to_string(), &[], self.repos).is_some();
+        let shown = |file: &&Attached| {
+            self.passage(&file.name.to_string(), &[], self.repos)
+                .is_some()
+        };
         let files = files.iter().filter(|_| text.is_some());
         files.filter(shown).cloned().collect()
     }
@@ -532,10 +642,19 @@ impl Judge<'_> {
 
     /// How far a word is with `reader`, the member with session `session`, which it reached at `came` and who read it at
     /// `read`.
-    fn stands(&self, reader: &WordReader, session: &str, came: At, read: Option<At>) -> Stands {
+    fn stands(
+        &self,
+        reader: &WordReader,
+        session: &str,
+        came: At,
+        read: Option<At>,
+    ) -> Stands {
         let by = reader.member.clone();
         if !reader.read {
-            return Stands::Sent { to: by, since: came };
+            return Stands::Sent {
+                to: by,
+                since: came,
+            };
         }
         let row = self.staff.iter().find(|row| row.session == session);
         let role = row.and_then(|row| self.reader.line(&row.role, &[]));
@@ -543,7 +662,9 @@ impl Judge<'_> {
             .filter(|row| row.state == Presence::Working)
             .and_then(|row| row.since);
         match read {
-            Some(since) if turn.is_some_and(|began| began <= since) => Stands::Writing { by, role, since },
+            Some(since) if turn.is_some_and(|began| began <= since) => {
+                Stands::Writing { by, role, since }
+            }
             since => Stands::Taken { by, role, since },
         }
     }

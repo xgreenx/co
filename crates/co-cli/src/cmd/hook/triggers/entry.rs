@@ -1,15 +1,28 @@
 //! A line of a Claude Code transcript, the fields the triggers read, and the events it brings.
 
-use std::collections::HashMap;
-use std::io::{self, BufRead};
+use std::{
+    collections::HashMap,
+    io::{
+        self,
+        BufRead,
+    },
+};
 
 use co_session::Content;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
-use crate::cmd::hook::triggers::called::Call;
-use crate::cmd::hook::triggers::event::Event;
+use crate::cmd::hook::{
+    call::{
+        ToolCall,
+        ToolInput,
+        ToolResponse,
+    },
+    triggers::{
+        called::Call,
+        event::Event,
+    },
+};
 
 /// A transcript read one line at a time, each call held until its result.
 pub(crate) struct Lines<R> {
@@ -102,7 +115,9 @@ impl Entry {
         pending: &mut HashMap<String, (usize, Used)>,
         said: &mut Option<(usize, String)>,
     ) -> Vec<Event> {
-        let human = self.origin.is_some_and(|origin| origin.kind == "human") && !self.meta && !self.summary;
+        let human = self.origin.is_some_and(|origin| origin.kind == "human")
+            && !self.meta
+            && !self.summary;
         let blocks = match self.message.map(|message| message.content) {
             Some(Content::Blocks(blocks)) => blocks,
             Some(Content::Text(text)) => vec![Block::Text { text }],
@@ -110,7 +125,11 @@ impl Entry {
         };
         let mut events = Vec::new();
         if let Some(Attachment::HookAdditionalContext { content }) = self.attachment {
-            events.extend(content.iter().flat_map(|added| Event::messages(added, line)));
+            events.extend(
+                content
+                    .iter()
+                    .flat_map(|added| Event::messages(added, line)),
+            );
         }
         for block in blocks {
             match (&self.kind, block) {
@@ -131,7 +150,9 @@ impl Entry {
                     }
                 }
                 (Kind::Assistant, Block::Text { text }) => *said = Some((line, text)),
-                (Kind::User, Block::Text { text }) if human && !text.starts_with("<system-reminder>") => {
+                (Kind::User, Block::Text { text })
+                    if human && !text.starts_with("<system-reminder>") =>
+                {
                     events.extend(said.take().map(|(at, reply)| Event::Reply {
                         line: at,
                         delivered: line,

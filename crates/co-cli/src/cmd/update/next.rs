@@ -3,24 +3,61 @@
 //! It waits for an answer where a version failed its trial, where the company went back from one or closed its request,
 //! and where a note says that a company has something to do.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::slice;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    fs,
+    io::Write,
+    path::{
+        Path,
+        PathBuf,
+    },
+    slice,
+};
 
-use co_core::{IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Replace as _, Sha};
-use co_github::{Answers, Commit};
-use co_watch::train::{End, LastCall};
+use co_core::{
+    IfThere as _,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    ReleaseRef,
+    Replace as _,
+    Sha,
+};
+use co_github::{
+    Answers,
+    Commit,
+};
+use co_watch::train::{
+    End,
+    LastCall,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::fetch::Version;
-use super::proofs::Proofs;
-use super::version::{At as _, BRANCH, Halt, Next, REQUEST, Stage, Stands, To, VersionArgs, Way};
-use crate::cmd::msg::Print as _;
-use crate::git_in::GitIn;
+use super::{
+    fetch::Version,
+    proofs::Proofs,
+    version::{
+        At as _,
+        BRANCH,
+        Halt,
+        Next,
+        REQUEST,
+        Stage,
+        Stands,
+        To,
+        VersionArgs,
+        Way,
+    },
+};
+use crate::{
+    cmd::msg::Print as _,
+    git_in::GitIn,
+};
 
 /// What stopped the way so far and what was done about it, in the folder of the trials.
 const KNOWN: &str = "known.json";
@@ -79,7 +116,11 @@ struct Out {
 
 impl Way<'_> {
     /// Goes on with what comes next.
-    pub(crate) fn next(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
+    pub(crate) fn next(
+        &self,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
         let stands = self.stands()?;
         if let Some(to) = self.under_way(&stands).at(Stage::Checks)? {
             if args.done.is_some() || args.again {
@@ -96,7 +137,8 @@ impl Way<'_> {
         if args.again {
             self.tries_again(&mut known).at(Stage::Checks)?;
         } else {
-            self.goes_past_left(&mut known, &mut answer).at(Stage::Answer)?;
+            self.goes_past_left(&mut known, &mut answer)
+                .at(Stage::Answer)?;
         }
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
@@ -130,7 +172,13 @@ impl Way<'_> {
         })
     }
 
-    fn to(&self, to: To, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
+    fn to(
+        &self,
+        to: To,
+        stands: &Stands,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
         out.print(format_args!("next: `co version {to}`\n"))?;
         let args = VersionArgs {
             to,
@@ -145,11 +193,17 @@ impl Way<'_> {
 
     /// Goes on with what comes next and writes how far it came, for the daemon that called it. While another call is
     /// under way that one writes.
-    pub fn reports(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
+    pub fn reports(
+        &self,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<(), Refusal> {
         let end = match self.goes(args, out) {
             Ok(None) => return Ok(()),
             Ok(Some(end)) => end,
-            Err(halt) if halt.stage.is_none_or(Stage::may_pass) => End::Missed(halt.why.to_string()),
+            Err(halt) if halt.stage.is_none_or(Stage::may_pass) => {
+                End::Missed(halt.why.to_string())
+            }
             Err(halt) => End::Stopped(halt.why.to_string()),
         };
         if let End::Stopped(why) | End::Missed(why) = &end {
@@ -178,11 +232,17 @@ impl Way<'_> {
     fn under_way(&self, stands: &Stands) -> Result<Option<To>, Refusal> {
         let main = self.main();
         let ours = main.repository()?;
-        let pushed = main.git(&["ls-remote", &main.address()?, &format!("refs/heads/{BRANCH}*")])?;
+        let pushed = main.git(&[
+            "ls-remote",
+            &main.address()?,
+            &format!("refs/heads/{BRANCH}*"),
+        ])?;
         for line in pushed.lines() {
             let branch = line.rsplit("refs/heads/").next().unwrap_or(line);
             // Another branch may begin alike.
-            let Some(to) = To::of_branch(branch) else { continue };
+            let Some(to) = To::of_branch(branch) else {
+                continue
+            };
             let open = self.update.github.open_pr(&ours, branch);
             if open.map_err(Refusal::of)?.is_some() {
                 return Ok(Some(to));
@@ -208,14 +268,24 @@ impl Way<'_> {
     }
 
     /// Refused while a version that was left has no answer.
-    fn goes_past_left(&self, known: &mut Known, answer: &mut Answer<'_>) -> Result<(), Refusal> {
-        let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
+    fn goes_past_left(
+        &self,
+        known: &mut Known,
+        answer: &mut Answer<'_>,
+    ) -> Result<(), Refusal> {
+        let open = known
+            .left
+            .iter_mut()
+            .filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
             return Ok(());
         }
         let Some(what) = answer.done.take() else {
-            let open: Vec<String> = open.iter().map(|(rev, left)| format!("{rev}: {}", left.why)).collect();
+            let open: Vec<String> = open
+                .iter()
+                .map(|(rev, left)| format!("{rev}: {}", left.why))
+                .collect();
             return Err(Refusal::new(format!("{}\n{WAITS}", open.join("\n"))));
         };
         for (_, left) in open {
@@ -245,7 +315,12 @@ impl Way<'_> {
         let history = self.history(named)?;
         let there = GitIn::of(&history, self.update.env);
         for rev in open {
-            let more = there.git(&["rev-list", "--count", rev.as_str(), &format!("^{}", named.rev)])?;
+            let more = there.git(&[
+                "rev-list",
+                "--count",
+                rev.as_str(),
+                &format!("^{}", named.rev),
+            ])?;
             if more.trim() == "0" {
                 known.left.remove(&rev);
             }
@@ -269,7 +344,11 @@ impl Way<'_> {
         let Some(what) = answer.done.take() else {
             let open: Vec<String> = open.iter().map(Note::to_string).collect();
             // An answer without `--again` would pass over the version that this call tries anew.
-            let words = if answer.again { "--again --done" } else { "--done" };
+            let words = if answer.again {
+                "--again --done"
+            } else {
+                "--done"
+            };
             return Err(Refusal::new(format!(
                 "{} asks something of the company:\n{}\n`co version next {words} \"<what you did>\"` goes on",
                 next.version,
@@ -288,9 +367,13 @@ impl Way<'_> {
         let main = self.main();
         let url = named.url();
         let tip = main.tip(&url, "main")?;
-        let tip = tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
+        let tip =
+            tip.ok_or_else(|| Refusal::new(format!("{} has no main", named.repo)))?;
         let tags = Tags::of(&main.git(&["ls-remote", "--tags", &url])?);
-        let merged = self.update.github.merged(&named.repo, &tip, Some(&named.rev));
+        let merged = self
+            .update
+            .github
+            .merged(&named.repo, &tip, Some(&named.rev));
         for landed in merged.map_err(Refusal::of)? {
             if known.left.contains_key(&landed.commit) {
                 return Ok(None);
@@ -302,7 +385,12 @@ impl Way<'_> {
                 repo: named.repo.clone(),
                 tag: version.to_string(),
             };
-            if !self.update.github.published(&release).map_err(Refusal::of)? {
+            if !self
+                .update
+                .github
+                .published(&release)
+                .map_err(Refusal::of)?
+            {
                 continue;
             }
             let commit = Commit {
@@ -312,7 +400,10 @@ impl Way<'_> {
             if let Some(why) = self.closed(&commit, &version)? {
                 known.leave(&landed.commit, why);
                 self.keep_known(known)?;
-                return Err(Refusal::new(format!("{} {WAITS}", known.left[&landed.commit].why)));
+                return Err(Refusal::new(format!(
+                    "{} {WAITS}",
+                    known.left[&landed.commit].why
+                )));
             }
             return Ok(Some(Out { commit, version }));
         }
@@ -321,7 +412,11 @@ impl Way<'_> {
 
     /// That somebody closed the request that this machine opened for `version`, made of `commit`. Refused where GitHub does
     /// not tell.
-    fn closed(&self, commit: &Commit, version: &Version) -> Result<Option<String>, Refusal> {
+    fn closed(
+        &self,
+        commit: &Commit,
+        version: &Version,
+    ) -> Result<Option<String>, Refusal> {
         let Some(request) = self.proofs().kept::<PullRequestRef>(commit, REQUEST)? else {
             return Ok(None);
         };
@@ -331,9 +426,13 @@ impl Way<'_> {
             .pr_states(slice::from_ref(&request))
             .and_then(Answers::whole);
         match states.map_err(Refusal::of)?.get(&request) {
-            Some(PrState::Closed) => Ok(Some(format!("{request}, the request of {version}, was closed."))),
+            Some(PrState::Closed) => Ok(Some(format!(
+                "{request}, the request of {version}, was closed."
+            ))),
             Some(PrState::Open | PrState::Merged) => Ok(None),
-            None => Err(Refusal::new(format!("GitHub does not tell what became of {request}"))),
+            None => Err(Refusal::new(format!(
+                "GitHub does not tell what became of {request}"
+            ))),
         }
     }
 
@@ -346,7 +445,12 @@ impl Way<'_> {
             main.git(&["init", "--quiet", "--bare", &history.display().to_string()])?;
         }
         let there = GitIn::of(&history, self.update.env);
-        there.git(&["fetch", "--quiet", address.trim(), "+refs/heads/main:refs/heads/main"])?;
+        there.git(&[
+            "fetch",
+            "--quiet",
+            address.trim(),
+            "+refs/heads/main:refs/heads/main",
+        ])?;
         Ok(history)
     }
 
@@ -379,9 +483,13 @@ impl Way<'_> {
     fn known(&self) -> Result<Known, Refusal> {
         let file = self.folder().join(KNOWN);
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = fs::read(&file).if_there().map_err(|e| unread(e.to_string()))?;
+        let text = fs::read(&file)
+            .if_there()
+            .map_err(|e| unread(e.to_string()))?;
         let known = text.map(|text| serde_json::from_slice(&text)).transpose();
-        Ok(known.map_err(|e| unread(e.to_string()))?.unwrap_or_default())
+        Ok(known
+            .map_err(|e| unread(e.to_string()))?
+            .unwrap_or_default())
     }
 
     fn keep_known(&self, known: &Known) -> Result<(), Refusal> {
@@ -417,7 +525,8 @@ impl Tags {
             };
             // The commit of a tag that is an object of its own stands on the line after it.
             let name = name.strip_suffix("^{}").unwrap_or(name);
-            if let (Ok(rev), Ok(version)) = (rev.parse::<Sha>(), name.parse::<Version>()) {
+            if let (Ok(rev), Ok(version)) = (rev.parse::<Sha>(), name.parse::<Version>())
+            {
                 commits.insert(version.to_string(), (rev, version));
             }
         }

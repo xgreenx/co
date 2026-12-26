@@ -2,16 +2,34 @@
 //! else is offered, taken, freed, asked about as quiet or merged while it stands, but the review of a request from
 //! outside the company. A hold without exceptions stops every turn.
 
-use std::collections::BTreeSet;
-use std::ops::Range;
+use std::{
+    collections::BTreeSet,
+    ops::Range,
+};
 
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::{
+    At,
+    PullRequestRef,
+    Refusal,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::{Hold, Roster, RosterError};
-use crate::plan::Row;
-use crate::task::{Task, Tasks};
+use super::{
+    Hold,
+    Roster,
+    RosterError,
+};
+use crate::{
+    plan::Row,
+    task::{
+        Task,
+        Tasks,
+    },
+};
 
 /// What goes on while the owner's hold stands: rows, each `T-0001/Row`, and whole tasks, each `T-0001`, whose rows
 /// written later go on too. A row of a task that goes on whole is not named beside it.
@@ -21,8 +39,15 @@ pub struct Except(BTreeSet<String>);
 
 impl From<BTreeSet<String>> for Except {
     fn from(mut named: BTreeSet<String>) -> Except {
-        let whole: BTreeSet<String> = named.iter().filter(|name| !name.contains('/')).cloned().collect();
-        named.retain(|name| name.split_once('/').is_none_or(|(task, _)| !whole.contains(task)));
+        let whole: BTreeSet<String> = named
+            .iter()
+            .filter(|name| !name.contains('/'))
+            .cloned()
+            .collect();
+        named.retain(|name| {
+            name.split_once('/')
+                .is_none_or(|(task, _)| !whole.contains(task))
+        });
         Except(named)
     }
 }
@@ -159,13 +184,15 @@ impl Hold {
     /// Whether it stops a pull request of `task` linked for `rows`: unless the whole task goes on, or it names at least
     /// one row and each is excepted, so a request linked for no row waits too.
     pub fn holds_request(&self, task: &str, rows: &[String]) -> bool {
-        !self.except.whole(task) && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
+        !self.except.whole(task)
+            && (rows.is_empty() || rows.iter().any(|row| self.holds(task, row)))
     }
 
     /// Whether it stops the work of `row` of `task`: as [`Hold::holds`] says, but for the review of a request that someone
     /// outside the company opened, which only a stop of every turn holds.
     pub fn stops(&self, task: &Task, row: &Row) -> bool {
-        self.holds(&task.id, row.id()) && (self.of_every_turn() || !task.reviews_outside(row))
+        self.holds(&task.id, row.id())
+            && (self.of_every_turn() || !task.reviews_outside(row))
     }
 
     /// Whether it stops the reviews of a pull request of `task` linked for `rows`: as [`Hold::holds_request`] says, but
@@ -228,7 +255,9 @@ impl Roster {
     /// The hold that stops the merge of `pr`, a pull request of `task`, while one stands ([`Hold::holds_request`]).
     pub fn hold_of_merge(&self, task: &Task, pr: &PullRequestRef) -> Option<&Hold> {
         let rows = task.pr_rows.get(pr).map_or(&[][..], Vec::as_slice);
-        self.hold.as_ref().filter(|hold| hold.holds_request(&task.id, rows))
+        self.hold
+            .as_ref()
+            .filter(|hold| hold.holds_request(&task.id, rows))
     }
 
     /// Refused where a stop holds one of `dropped`, rows of `task` that `pr` is for: without it the request could merge
@@ -240,7 +269,9 @@ impl Roster {
         mut dropped: impl Iterator<Item = &'r String>,
     ) -> Result<(), Refusal> {
         let held = self.hold.as_ref();
-        match held.and_then(|hold| Some((hold, dropped.find(|row| hold.holds(&task.id, row))?))) {
+        match held
+            .and_then(|hold| Some((hold, dropped.find(|row| hold.holds(&task.id, row))?)))
+        {
             Some((hold, row)) => Err(Refusal::new(format!(
                 "{pr} stays for row {row} of {}, since all work is {hold}.",
                 task.id

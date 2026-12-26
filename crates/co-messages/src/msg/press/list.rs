@@ -1,23 +1,54 @@
 //! A press on several buttons of the owner's list: written down as one, then run item by item, each through the same
 //! steps as a press on its button alone.
 
-use std::collections::BTreeSet;
-use std::iter;
+use std::{
+    collections::BTreeSet,
+    iter,
+};
 
 use co_core::At;
-use co_github::{Act, Before, Seen};
+use co_github::{
+    Act,
+    Before,
+    Seen,
+};
 
-use super::{Begun, Held, NotPressed, Origin, Pressing};
-use crate::awaited::Item;
-use crate::button::fixed::Look;
-use crate::button::list::{ListPress, NotNow, Pick, PressedList};
-use crate::button::{Grade, Mark, Press, Ready, Shown, Stand};
-use crate::door::Browser;
-use crate::messages::lists::{KeptList, ListLine};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::presses::PressedAct;
-use crate::messages::record::Record;
-use crate::queue::HeldPr;
+use super::{
+    Begun,
+    Held,
+    NotPressed,
+    Origin,
+    Pressing,
+};
+use crate::{
+    awaited::Item,
+    button::{
+        Grade,
+        Mark,
+        Press,
+        Ready,
+        Shown,
+        Stand,
+        fixed::Look,
+        list::{
+            ListPress,
+            NotNow,
+            Pick,
+            PressedList,
+        },
+    },
+    door::Browser,
+    messages::{
+        lists::{
+            KeptList,
+            ListLine,
+        },
+        mailroom::Mailroom,
+        presses::PressedAct,
+        record::Record,
+    },
+    queue::HeldPr,
+};
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
@@ -59,7 +90,12 @@ impl Pressing {
     /// button does something else than when it was read, refuses the whole list. Nothing of it is read from GitHub or
     /// started before [`Pressing::run_list`] with the list's number, which this gives: there each item is compared once
     /// more at its turn.
-    pub fn press_list(&self, press: &ListPress, browser: &Browser, grade: Grade) -> Result<u32, NotPressed> {
+    pub fn press_list(
+        &self,
+        press: &ListPress,
+        browser: &Browser,
+        grade: Grade,
+    ) -> Result<u32, NotPressed> {
         press.check()?;
         let at = self.now();
         let names = self.staff.reach();
@@ -73,7 +109,9 @@ impl Pressing {
                     return Err(NotPressed::InList(*n));
                 }
                 let act = item.button.clone().ok_or(NotPressed::NoButton(*n))?;
-                if Mark::of_button(&act, mailroom.press(*n).and_then(PressedAct::failed))? != *mark {
+                if Mark::of_button(&act, mailroom.press(*n).and_then(PressedAct::failed))?
+                    != *mark
+                {
                     return Err(NotPressed::Changed(*n));
                 }
                 acts.push(act);
@@ -82,18 +120,30 @@ impl Pressing {
             }
             let n = mailroom.next_list();
             let kept = KeptList {
-                list: PressedList::of(n, at, press.items.iter().cloned().zip(acts.iter().cloned())),
+                list: PressedList::of(
+                    n,
+                    at,
+                    press.items.iter().cloned().zip(acts.iter().cloned()),
+                ),
                 browser: browser.clone(),
                 grade,
                 went_on: None,
                 by: by.into_iter().collect(),
                 acts,
             };
-            let head = format!("The owner pressed these in {}, one after the other:", browser.name);
-            let lines = items.iter().map(|item| format!("item {}: {}", item.n, item.what));
+            let head = format!(
+                "The owner pressed these in {}, one after the other:",
+                browser.name
+            );
+            let lines = items
+                .iter()
+                .map(|item| format!("item {}: {}", item.n, item.what));
             let text = iter::once(head).chain(lines).collect::<Vec<_>>().join("\n");
             let notices = Self::to_each(mailroom, &kept.by, &text, at);
-            Ok((iter::once(Moved::line(kept, at)).chain(notices).collect(), n))
+            Ok((
+                iter::once(Moved::line(kept, at)).chain(notices).collect(),
+                n,
+            ))
         };
         self.room
             .append(staged, |_, n| n)
@@ -110,7 +160,13 @@ impl Pressing {
     }
 
     /// The owner's press on the item that list `list` stopped at. After [`Begun::finish`] comes [`Pressing::run_list`].
-    pub fn go_on(&self, list: u32, press: &Press, browser: &Browser, grade: Grade) -> Result<Begun, NotPressed> {
+    pub fn go_on(
+        &self,
+        list: u32,
+        press: &Press,
+        browser: &Browser,
+        grade: Grade,
+    ) -> Result<Begun, NotPressed> {
         let n = press.item;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
         let from = self.room.read(|mailroom| Self::numbered(mailroom, list))?;
@@ -150,10 +206,16 @@ impl Pressing {
 
     /// Starts no more of each list that a browser pressed which `is` picks.
     pub(crate) fn end_lists_of(&self, is: impl Fn(&Browser) -> bool) {
-        for kept in self.open_lists().into_iter().filter(|kept| is(&kept.browser)) {
+        for kept in self
+            .open_lists()
+            .into_iter()
+            .filter(|kept| is(&kept.browser))
+        {
             match self.end_list(kept.list.list) {
                 Ok(()) | Err(NotPressed::NotNow(NotNow::Ended)) => {}
-                Err(error) => tracing::error!(%error, "the list of a browser whose sign-in ended goes on"),
+                Err(error) => {
+                    tracing::error!(%error, "the list of a browser whose sign-in ended goes on")
+                }
             }
         }
     }
@@ -198,7 +260,9 @@ impl Pressing {
     /// `may` says no.
     fn next_of_list(&self, list: u32, may: &dyn Fn() -> bool) -> Option<Begun> {
         while may() {
-            let waits = |kept: &KeptList| Some(kept.list.turn()?.clone()).filter(|listed| listed.is_waiting());
+            let waits = |kept: &KeptList| {
+                Some(kept.list.turn()?.clone()).filter(|listed| listed.is_waiting())
+            };
             let n = waits(&self.list(list)?)?.item;
             let held = self.busy.wait(n);
             // Another thread may have taken the turn meanwhile.
@@ -241,13 +305,18 @@ impl Pressing {
             Err(gone) => (None, Self::stopped(&gone)),
         };
         let now = match (item, now) {
-            (Some(item), Stand::Ready(ready)) if Some(&ready.mark) == read_at.as_ref() => {
+            (Some(item), Stand::Ready(ready))
+                if Some(&ready.mark) == read_at.as_ref() =>
+            {
                 let mut to = from.clone();
                 to.list.start(n, Stand::Ready(ready.clone()), self.now())?;
                 let origin = Origin {
                     browser: &from.browser,
                     grade: from.grade,
-                    moved: Some(Moved { from: from.clone(), to }),
+                    moved: Some(Moved {
+                        from: from.clone(),
+                        to,
+                    }),
                     may: Some(&|| match may() {
                         true => self.may_start(&from),
                         false => Err(NotPressed::ListMoved),
@@ -255,17 +324,22 @@ impl Pressing {
                 };
                 match self.begin(item, ready, origin, held) {
                     Ok(begun) => return Ok(Some(begun)),
-                    Err(why @ (NotPressed::ListMoved | NotPressed::Unlogged(_))) => return Err(why),
+                    Err(why @ (NotPressed::ListMoved | NotPressed::Unlogged(_))) => {
+                        return Err(why)
+                    }
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
-                self.done_by_another(&from, n).unwrap_or(now)
-            }
+            (
+                _,
+                now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. }),
+            ) => self.done_by_another(&from, n).unwrap_or(now),
             (_, now) => now,
         };
         let now = match self.secrets.secret(&serde_json::to_string(&now)?) {
-            Some(_) => Self::stopped(&"what GitHub shows of it holds a credential, so its words are left out"),
+            Some(_) => Self::stopped(
+                &"what GitHub shows of it holds a credential, so its words are left out",
+            ),
             None => now,
         };
         let mut to = from.clone();
@@ -294,7 +368,9 @@ impl Pressing {
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.
     fn at_its_turn(&self, item: &Item) -> Stand {
         match self.ready_or_not(item, |act| self.look(act)) {
-            Ok(Some(Stand::Failed { next: Some(ready), .. })) => Stand::Ready(ready),
+            Ok(Some(Stand::Failed {
+                next: Some(ready), ..
+            })) => Stand::Ready(ready),
             Ok(Some(stand)) => stand,
             Ok(None) => Self::stopped(&NotPressed::NoButton(item.n)),
             Err(why) => Self::stopped(&why),
@@ -328,7 +404,10 @@ impl Pressing {
                 at: self.now(),
                 link: link.unwrap_or_else(|| act.page()),
             }),
-            Seen::Runs { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Runs { .. }
+            | Seen::Waits { .. }
+            | Seen::NotDone { .. }
+            | Seen::Unknown { .. } => None,
         }
     }
 
@@ -343,13 +422,23 @@ impl Pressing {
             }
             look => look,
         };
-        match self.ready_or_not(item, look)?.ok_or(NotPressed::NoButton(n))? {
-            Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
+        match self
+            .ready_or_not(item, look)?
+            .ok_or(NotPressed::NoButton(n))?
+        {
+            Stand::Ready(ready)
+            | Stand::Failed {
+                next: Some(ready), ..
+            } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
             Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
-            Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
+            Stand::Failed {
+                why, next: None, ..
+            } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
-            Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => Err(NotPressed::Already(n)),
+            Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => {
+                Err(NotPressed::Already(n))
+            }
         }
     }
 }

@@ -2,11 +2,24 @@
 
 use std::collections::BTreeSet;
 
-use co_usage::Tokens;
-use co_usage::refs::refs;
-use co_usage::tokens::{ClaudeUsage, PriceList};
+use co_usage::{
+    Tokens,
+    refs::refs,
+    tokens::{
+        ClaudeUsage,
+        PriceList,
+    },
+};
 
-use crate::fixture::{CacheCreation, Company, Line, MODEL, PR_7, Usage, co};
+use crate::fixture::{
+    CacheCreation,
+    Company,
+    Line,
+    MODEL,
+    PR_7,
+    Usage,
+    co,
+};
 
 impl Usage {
     /// It as Claude Code writes it, priced at `model`'s card.
@@ -19,7 +32,10 @@ impl Usage {
 }
 
 fn near(found: f64, expected: f64) {
-    assert!((found - expected).abs() < 1e-9, "{found} against {expected}");
+    assert!(
+        (found - expected).abs() < 1e-9,
+        "{found} against {expected}"
+    );
 }
 
 #[test]
@@ -55,7 +71,9 @@ fn a_long_prompt_is_priced_at_the_models_second_card_whole() {
         haiku,
         [
             format!("claude-haiku-5-5 0.100 0.125 0.200 0.010 0.500 {page}"),
-            format!("claude-haiku-5-5, prompt over 100000 0.500 0.625 1.000 0.050 2.500 {page}"),
+            format!(
+                "claude-haiku-5-5, prompt over 100000 0.500 0.625 1.000 0.050 2.500 {page}"
+            ),
         ]
     );
 }
@@ -124,7 +142,10 @@ fn a_model_without_a_card_costs_nothing_and_is_named() {
     );
     assert!(few.priced(MODEL, 0).unpriced.is_empty());
     // The records Claude Code writes itself name a model of their own and carry no tokens.
-    assert_eq!(Tokens::default().priced("<synthetic>", 0), Tokens::default());
+    assert_eq!(
+        Tokens::default().priced("<synthetic>", 0),
+        Tokens::default()
+    );
 }
 
 #[test]

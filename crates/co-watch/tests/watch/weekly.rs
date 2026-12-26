@@ -1,16 +1,29 @@
 //! The weekly runs: when a role is told of its run, what time the run covers, and what an `every` may say.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        OpenOptions,
+    },
+    io::Write as _,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::Build;
 use co_messages::members::KeptStaff;
 use co_run::Runs;
 use co_store::called::called;
-use co_watch::duty::{Duty, Passed};
-use co_watch::weekly::{WeeklyError, WeeklyRuns};
+use co_watch::{
+    duty::{
+        Duty,
+        Passed,
+    },
+    weekly::{
+        WeeklyError,
+        WeeklyRuns,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -31,7 +44,9 @@ impl Desk {
         fs::create_dir_all(&build).unwrap();
         fs::create_dir_all(&queue).unwrap();
         fs::write(build.join("times.toml"), TIMES).unwrap();
-        let roles = format!("[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n");
+        let roles = format!(
+            "[role.{ROLE}]\nbrief = \"x\"\nevery = \"{every}\"\n\n[role.developer]\n"
+        );
         fs::write(build.join("roles.toml"), roles).unwrap();
         WeeklyRuns::of(
             &Build::at(build),
@@ -51,7 +66,10 @@ impl Desk {
             .map(|id| self.room.logged(id))
             .map(|sent| {
                 assert!(sent.notice, "a run's notice asks no answer");
-                let covers = sent.text.strip_prefix("Weekly run due: cover ").expect("a run");
+                let covers = sent
+                    .text
+                    .strip_prefix("Weekly run due: cover ")
+                    .expect("a run");
                 let covers = covers
                     .strip_suffix(&format!(" UTC; report to the {}.", called("manager")))
                     .expect("a run");
@@ -77,7 +95,10 @@ fn each_holder_is_told_once_at_the_due_time_from_the_one_after_the_first_pass_on
     assert_eq!(desk.runs(every, DUE), vec![]);
     assert_eq!(desk.runs(every, "2026-12-15T06:44:59Z"), vec![]);
     let week = "2026-12-08 06:45 to 2026-12-15 06:45";
-    assert_eq!(desk.runs(every, NEXT), vec![told(FIRST, week), told(SECOND, week)]);
+    assert_eq!(
+        desk.runs(every, NEXT),
+        vec![told(FIRST, week), told(SECOND, week)]
+    );
     assert_eq!(desk.runs(every, "2026-12-15T06:45:01Z"), vec![]);
 }
 
@@ -88,10 +109,22 @@ fn a_run_counts_the_takes_of_its_week_and_quotes_their_answers() {
     desk.hire(FIRST, "first", ROLE);
     desk.runs("tuesday 06:45", DUE);
     let takes = [
-        ("2026-12-08T06:44:59+00:00", "Early", ",\"because\":\"too early\""),
-        ("2026-12-08T06:45:00+00:00", "Oven", ",\"because\":\"one\\narea\""),
+        (
+            "2026-12-08T06:44:59+00:00",
+            "Early",
+            ",\"because\":\"too early\"",
+        ),
+        (
+            "2026-12-08T06:45:00+00:00",
+            "Oven",
+            ",\"because\":\"one\\narea\"",
+        ),
         ("2026-12-10T06:45:00+00:00", "Door", ""),
-        ("2026-12-15T06:45:00+00:00", "Late", ",\"alone\":\"too late\""),
+        (
+            "2026-12-15T06:45:00+00:00",
+            "Late",
+            ",\"alone\":\"too late\"",
+        ),
     ];
     let mut log = OpenOptions::new()
         .append(true)
@@ -105,14 +138,18 @@ fn a_run_counts_the_takes_of_its_week_and_quotes_their_answers() {
         .unwrap();
     }
     desk.at(NEXT);
-    let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap()) else {
+    let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap())
+    else {
         panic!("the turn did not run")
     };
     let text = desk.room.logged(ids[0]).text;
     let (_, takes) = text.split_once("\n\n").expect("the takes");
     let counted = "Rows taken in that time: 2. Answers that takes asked for: 1 for several rows past the aim of points, 0 \
                    for less though others fitted, 0 for a big row kept whole.";
-    assert_eq!(takes, format!("{counted}\n- past the aim: {TASK} Oven, dev: one area"));
+    assert_eq!(
+        takes,
+        format!("{counted}\n- past the aim: {TASK} Oven, dev: one area")
+    );
 }
 
 /// Breaks: count a row that ended before the week; leave out the time behind the merge, or whether the row kept its time.
@@ -140,11 +177,17 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
             (
                 took,
                 "taken",
-                format!(r#""role":"developer","member":"local_dev","name":"dev","row":"{row}","repos":[]"#),
+                format!(
+                    r#""role":"developer","member":"local_dev","name":"dev","row":"{row}","repos":[]"#
+                ),
             ),
             (took, "pr", format!(r#""url":"{url}","author":"""#)),
             (took, "pr-row", format!(r#""url":"{url}","row":"{row}""#)),
-            (merged, "settled", format!(r#""url":"{url}","state":"merged""#)),
+            (
+                merged,
+                "settled",
+                format!(r#""url":"{url}","state":"merged""#),
+            ),
             (ended, "finished", format!(r#""row":"{row}","results":[]"#)),
         ] {
             writeln!(
@@ -155,7 +198,8 @@ fn a_run_counts_the_times_of_the_rows_that_ended_in_its_week() {
         }
     }
     desk.at(NEXT);
-    let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap()) else {
+    let Passed::Told(ids) = desk.duties.turn(&mut desk.weekly("tuesday 06:45").unwrap())
+    else {
         panic!("the turn did not run")
     };
     let text = desk.room.logged(ids[0]).text;
@@ -212,8 +256,17 @@ fn the_next_pass_is_at_the_next_due_time() {
 fn an_every_that_is_no_weekly_time_is_refused_by_its_text() {
     let desk = Desk::new();
     assert!(desk.weekly("Tuesday 06:45").is_ok());
-    for every in ["someday 06:45", "tuesday", "tuesday 24:45", "tuesday 06:45 CET"] {
-        let refused = desk.weekly(every).err().expect("no weekly time").to_string();
+    for every in [
+        "someday 06:45",
+        "tuesday",
+        "tuesday 24:45",
+        "tuesday 06:45 CET",
+    ] {
+        let refused = desk
+            .weekly(every)
+            .err()
+            .expect("no weekly time")
+            .to_string();
         assert!(
             refused.starts_with(&format!("every `{every}` is no weekday and UTC time")),
             "{refused}"

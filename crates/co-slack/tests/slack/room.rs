@@ -1,9 +1,18 @@
 //! Who is in a place, and whether only the company reads there.
 
-use co_core::{SlackConversation, SlackPerson};
-use co_slack::{Room, SlackStanding};
+use co_core::{
+    SlackConversation,
+    SlackPerson,
+};
+use co_slack::{
+    Room,
+    SlackStanding,
+};
 
-use crate::made_up::{MadeUp, Reply};
+use crate::made_up::{
+    MadeUp,
+    Reply,
+};
 
 const USERS: &str = "users.list?limit=200";
 const MORE: &str = "users.list?limit=200&cursor=next%3D%3D";
@@ -61,7 +70,10 @@ fn a_channel_is_the_company_s_own_while_all_in_it_are_its_members_or_its_program
         (r#"{"ok":true,"members":["U0ADA","U0BOT","U0GUS"]}"#, false),
         (r#"{"ok":true,"members":["U0ADA","U0BOT","U0EVE"]}"#, false),
         (r#"{"ok":true,"members":["U0ADA","U0BOT","U0NIL"]}"#, false),
-        (r#"{"ok":true,"members":["U0ADA","U0BOT","U0NOBODY"]}"#, false),
+        (
+            r#"{"ok":true,"members":["U0ADA","U0BOT","U0NOBODY"]}"#,
+            false,
+        ),
         (r#"{"ok":true,"members":[]}"#, false),
     ] {
         assert_eq!(room(CHANNEL, members).is_closed(), closed, "{members}");
@@ -87,7 +99,11 @@ fn only_a_full_member_stands_as_one() {
     let room = room(CHANNEL, r#"{"ok":true,"members":["U0ADA","U0BOT"]}"#);
     assert_eq!(room.standing(&person("U0ADA")), SlackStanding::Member);
     for user in ["U0BOT", "U0GUS", "U0EVE", "U0NIL", "U0NOBODY"] {
-        assert_eq!(room.standing(&person(user)), SlackStanding::Outside, "{user}");
+        assert_eq!(
+            room.standing(&person(user)),
+            SlackStanding::Outside,
+            "{user}"
+        );
     }
 }
 
@@ -108,6 +124,10 @@ fn a_direct_message_is_read_by_the_one_it_is_with() {
     assert!(!direct(
         r#"{"ok":true,"channel":{"id":"D0ONE","is_im":true,"user":"U0GUS"}}"#
     ));
-    assert!(!direct(r#"{"ok":true,"channel":{"id":"D0ONE","is_im":true}}"#));
-    assert!(!direct(r#"{"ok":true,"channel":{"id":"D0ONE","user":"U0ADA"}}"#));
+    assert!(!direct(
+        r#"{"ok":true,"channel":{"id":"D0ONE","is_im":true}}"#
+    ));
+    assert!(!direct(
+        r#"{"ok":true,"channel":{"id":"D0ONE","user":"U0ADA"}}"#
+    ));
 }

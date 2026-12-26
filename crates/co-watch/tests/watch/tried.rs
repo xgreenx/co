@@ -3,8 +3,13 @@
 use std::collections::BTreeSet;
 
 use co_messages::messages::record::Wake;
-use co_watch::duty::Tell;
-use co_watch::tried::{Failing, Tried};
+use co_watch::{
+    duty::Tell,
+    tried::{
+        Failing,
+        Tried,
+    },
+};
 use jiff::Timestamp;
 
 const START: &str = "2026-12-08T12:00:00Z";
@@ -88,9 +93,17 @@ fn what_fails_together_is_one_message_for_each_address() {
             let lines = tell.text.lines().filter_map(|line| line.strip_prefix("- "));
             (
                 tell.address.as_str(),
-                lines.filter_map(|line| Some(line.split_once(',')?.0)).collect(),
+                lines
+                    .filter_map(|line| Some(line.split_once(',')?.0))
+                    .collect(),
             )
         })
         .collect();
-    assert_eq!(named, [("on-call", vec!["two"]), ("team-lead", vec!["one", "three"])]);
+    assert_eq!(
+        named,
+        [
+            ("on-call", vec!["two"]),
+            ("team-lead", vec!["one", "three"])
+        ]
+    );
 }

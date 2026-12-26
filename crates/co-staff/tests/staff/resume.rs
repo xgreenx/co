@@ -1,28 +1,62 @@
 //! A member's wake, run against a `claude` script on its `PATH`.
 
-use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Read};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::LazyLock;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read,
+    },
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+    sync::{
+        LazyLock,
+        mpsc,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::{Build, Home, Pid, RoleSettings};
-use co_fixtures::Program;
-use co_fixtures::logs::Warnings;
-use co_fixtures::staff::hired;
-use co_fixtures::store::GitStore;
-use co_staff::profile::Profile;
-use co_staff::servers::WakeServers;
-use co_staff::wake::{Resume, WAKE_DEADLINE, WakeError, Woken};
-use co_store::roster::FOLDER;
-use co_store::store::{Store, StoreError};
-use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
+use co_core::{
+    Build,
+    Home,
+    Pid,
+    RoleSettings,
+};
+use co_fixtures::{
+    Program,
+    logs::Warnings,
+    staff::hired,
+    store::GitStore,
+};
+use co_staff::{
+    profile::Profile,
+    servers::WakeServers,
+    wake::{
+        Resume,
+        WAKE_DEADLINE,
+        WakeError,
+        Woken,
+    },
+};
+use co_store::{
+    roster::FOLDER,
+    store::{
+        Store,
+        StoreError,
+    },
+};
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
 
 /// A folder with `bin/claude` in it, a resume whose wakes find that claude first, and a store whose staff holds
 /// `local_peer` as the developer dev-2.
@@ -80,7 +114,9 @@ impl Fake {
     /// Adds `line` to `store`'s staff log.
     fn log(store: &Store, line: &str) {
         store
-            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![line.to_owned()]))
+            .log(FOLDER, "hire", |_| {
+                Ok::<_, StoreError>(vec![line.to_owned()])
+            })
             .expect("a staff line");
     }
 
@@ -130,11 +166,19 @@ impl Fake {
 
 /// Records each run's arguments in `argv.<pid>`, its environment in `env`, and prints `result`.
 fn recording(result: &str) -> String {
-    format!("printf '%s\\n' \"$@\" > \"$OUT/argv.$$\"\nenv > \"$OUT/env\"\nprintf '%s' '{result}'")
+    format!(
+        "printf '%s\\n' \"$@\" > \"$OUT/argv.$$\"\nenv > \"$OUT/env\"\nprintf '%s' '{result}'"
+    )
 }
 
-static HIRED: LazyLock<String> =
-    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
+static HIRED: LazyLock<String> = LazyLock::new(|| {
+    hired(
+        "2026-12-17T10:33:00+00:00",
+        "local_peer",
+        "dev-2",
+        "developer",
+    )
+});
 
 const PROMPT: &str = "1 unread company messages (M-0001). Run `co msg inbox`, act on them, and answer with `co msg send \
                       <sender> --body-file -`; a notice needs no answer.";
@@ -188,24 +232,44 @@ fn a_wake_reads_its_roles_settings_and_falls_back_to_the_defaults() {
 }
 
 #[test]
-fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its_own_environment() {
+fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its_own_environment()
+ {
     let fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(answer, Ok(Some("c-next".to_owned())));
     assert_eq!(pids.len(), 1);
-    let flags = Profile::new("dev-2", RoleSettings::default()).argv(&fake.resume.home, &fake.resume.servers);
-    assert!(!flags.is_empty(), "a developer's wake refuses its unused tools");
-    assert!(!fake.resume.servers.is_empty(), "the wake is handed a server");
-    let mut expected: Vec<String> = ["-p", "--resume", "c-peer", "--model", "m", "--output-format", "json"]
-        .map(String::from)
-        .into();
+    let flags = Profile::new("dev-2", RoleSettings::default())
+        .argv(&fake.resume.home, &fake.resume.servers);
+    assert!(
+        !flags.is_empty(),
+        "a developer's wake refuses its unused tools"
+    );
+    assert!(
+        !fake.resume.servers.is_empty(),
+        "the wake is handed a server"
+    );
+    let mut expected: Vec<String> = [
+        "-p",
+        "--resume",
+        "c-peer",
+        "--model",
+        "m",
+        "--output-format",
+        "json",
+    ]
+    .map(String::from)
+    .into();
     expected.extend(flags.iter().map(|flag| flag.to_string_lossy().into_owned()));
     expected.extend(["--thinking-display", "summarized", PROMPT].map(String::from));
     assert_eq!(fake.argvs(), [expected]);
     let mut env: Vec<String> = fs::read_to_string(fake.path("env"))
         .expect("the environment")
         .lines()
-        .filter(|line| !line.starts_with("PWD=") && !line.starts_with("SHLVL=") && !line.starts_with("_="))
+        .filter(|line| {
+            !line.starts_with("PWD=")
+                && !line.starts_with("SHLVL=")
+                && !line.starts_with("_=")
+        })
         .map(String::from)
         .collect();
     env.sort();
@@ -225,7 +289,11 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
         .expect("the wakes folder")
         .permissions()
         .mode();
-    assert_eq!(mode & 0o077, 0, "a wake's output is its own account's alone");
+    assert_eq!(
+        mode & 0o077,
+        0,
+        "a wake's output is its own account's alone"
+    );
 }
 
 #[test]
@@ -242,7 +310,11 @@ fn a_wake_runs_again_without_the_thinking_flags_once_claude_refuses_them() {
         );
         let fake = Fake::claude(&body);
         let (answer, pids) = fake.wake("local_peer");
-        assert_eq!(answer, Ok(Some("c-next".to_owned())), "the wake runs either way");
+        assert_eq!(
+            answer,
+            Ok(Some("c-next".to_owned())),
+            "the wake runs either way"
+        );
         assert_eq!(pids.len(), 2);
         let argvs = fake.argvs();
         let thinking: Vec<bool> = argvs
@@ -251,7 +323,9 @@ fn a_wake_runs_again_without_the_thinking_flags_once_claude_refuses_them() {
             .collect();
         assert_eq!(thinking, [true, false]);
         assert!(
-            argvs.iter().all(|argv| argv.last().map(String::as_str) == Some(PROMPT)),
+            argvs
+                .iter()
+                .all(|argv| argv.last().map(String::as_str) == Some(PROMPT)),
             "the prompt stays last"
         );
     }
@@ -284,14 +358,18 @@ fn a_late_claude_is_stopped_and_an_unlaunchable_one_is_a_failed_wake() {
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(
         answer,
-        Err(WakeError::Failed("claude ran past 1 s and was stopped".to_owned()))
+        Err(WakeError::Failed(
+            "claude ran past 1 s and was stopped".to_owned()
+        ))
     );
     let pid = i32::try_from(pids[0]).expect("a pid");
     assert!(Pid(pid).read().is_none(), "the late claude is gone");
     let mut fake = Fake::claude("");
     fake.resume.env.retain(|(name, _)| name != "PATH");
     fake.resume.env.push(("PATH".into(), "/nowhere".into()));
-    assert!(matches!(fake.wake("local_peer").0, Err(WakeError::Failed(why)) if why.starts_with("cannot run claude: ")));
+    assert!(
+        matches!(fake.wake("local_peer").0, Err(WakeError::Failed(why)) if why.starts_with("cannot run claude: "))
+    );
 }
 
 #[test]
@@ -299,7 +377,8 @@ fn a_late_claude_is_stopped_with_the_commands_it_runs() {
     // A command claude runs in the background, in claude's group, as a Bash command or an MCP server runs. It holds
     // the write end of `held` while it runs, and claude hands its pid through `child`: both are FIFOs, so each open
     // waits for the test's, and the deadline counts only once the command runs.
-    let mut fake = Fake::claude("sleep 30 > \"$OUT/held\" &\necho $! > \"$OUT/child\"\nwait");
+    let mut fake =
+        Fake::claude("sleep 30 > \"$OUT/held\" &\necho $! > \"$OUT/child\"\nwait");
     for fifo in ["child", "held"] {
         mkfifo(&fake.path(fifo), Mode::S_IRWXU).expect("a FIFO");
     }
@@ -319,7 +398,9 @@ fn a_late_claude_is_stopped_with_the_commands_it_runs() {
     });
     assert_eq!(
         answer,
-        Err(WakeError::Failed("claude ran past 1 s and was stopped".to_owned()))
+        Err(WakeError::Failed(
+            "claude ran past 1 s and was stopped".to_owned()
+        ))
     );
     let (child, mut held) = ran.expect("claude handed its command's pid");
     // The FIFO reads to its end once its one writer, the command, has exited.
@@ -360,7 +441,10 @@ fn a_wake_whose_process_is_not_recorded_is_stopped() {
 
 #[test]
 fn a_wake_leads_a_process_group_of_its_own() {
-    let fake = Fake::claude(&format!("ps -o pgid= -p $$ > \"$OUT/pgid\"\n{}", recording("{}")));
+    let fake = Fake::claude(&format!(
+        "ps -o pgid= -p $$ > \"$OUT/pgid\"\n{}",
+        recording("{}")
+    ));
     let (_, pids) = fake.wake("local_peer");
     let pgid = fs::read_to_string(fake.path("pgid")).expect("its group");
     assert_eq!(
@@ -386,13 +470,17 @@ fn a_gone_wake_answers_by_the_result_it_printed() {
         ),
         (
             r#"{"is_error": true}"#,
-            Err(WakeError::Failed("claude: an error with no result".to_owned())),
+            Err(WakeError::Failed(
+                "claude: an error with no result".to_owned(),
+            )),
         ),
         (r#"{"session_id": "c-next"}"#, Ok(Some("c-next".to_owned()))),
         (r#"{"type": "result"}"#, Ok(None)),
         (
             r#"{"is_error": true, "result": ["x"]}"#,
-            Err(WakeError::Failed("claude: an error with no result".to_owned())),
+            Err(WakeError::Failed(
+                "claude: an error with no result".to_owned(),
+            )),
         ),
         (r#"{"is_error": null}"#, Ok(None)),
         (r#"{"session_id": 7}"#, Ok(None)),
@@ -477,6 +565,8 @@ fn a_member_id_that_is_no_plain_file_name_wakes_nothing() {
 #[test]
 fn the_fake_claude_runs() {
     let fake = Fake::claude("echo ran");
-    let out = Command::new(fake.path("bin/claude")).output().expect("the script runs");
+    let out = Command::new(fake.path("bin/claude"))
+        .output()
+        .expect("the script runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "ran\n");
 }

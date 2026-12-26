@@ -4,32 +4,89 @@
 //! block of its task links only once the block has ended, or while the owner's list has a button that merges it: the
 //! press may be what ends the block, and it needs the conflict mended.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::io;
-use std::mem;
-use std::ops::Not;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    io,
+    mem,
+    ops::Not,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::company::OWNER;
-use co_core::{MANAGER, PrState, PullRequestRef, Refuses, Repo, Sha, Whole as _, WrittenOut};
-use co_github::{Act, Answers, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors, Refs, Unread};
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::{Mending, Room};
-use co_store::called::called;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    MANAGER,
+    PrState,
+    PullRequestRef,
+    Refuses,
+    Repo,
+    Sha,
+    Whole as _,
+    WrittenOut,
+    company::OWNER,
+};
+use co_github::{
+    Act,
+    Answers,
+    GitHub,
+    GitHubError,
+    Head,
+    Landed,
+    Merging,
+    Mirror,
+    Mirrors,
+    Refs,
+    Unread,
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::{
+        record::Wake,
+        room::{
+            Mending,
+            Room,
+        },
+    },
+};
+use co_store::{
+    called::called,
+    index::Index,
+    raised::TaskQuestions,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::duty::news::{Bell, BellNews};
-use crate::duty::{Duty, News, PassError, Tell};
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        PassError,
+        Tell,
+        news::{
+            Bell,
+            BellNews,
+        },
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+};
 
 pub mod given;
 
@@ -195,7 +252,10 @@ impl ConflictsTold {
 
     /// Whether a block keeps any conflict back.
     fn untold(&self) -> bool {
-        let mut conflicts = self.0.values().filter_map(|request| request.conflict.as_ref());
+        let mut conflicts = self
+            .0
+            .values()
+            .filter_map(|request| request.conflict.as_ref());
         conflicts.any(|conflict| conflict.untold)
     }
 }
@@ -204,7 +264,8 @@ impl Conflict {
     /// The first of `files`, one line each whatever a name holds, and how many more there are.
     fn files(files: &[String]) -> (Vec<String>, usize) {
         let shown = files.iter().take(NAMED);
-        let line = |file: &String| WrittenOut(&file.replace(char::is_control, "?")).to_string();
+        let line =
+            |file: &String| WrittenOut(&file.replace(char::is_control, "?")).to_string();
         (shown.map(line).collect(), files.len().saturating_sub(NAMED))
     }
 }
@@ -289,10 +350,17 @@ struct Owned {
 
 impl Owned {
     /// The open requests of `index`'s open tasks that a member linked, none that was opened outside the company.
-    fn all(index: &Index, gone: &BTreeSet<String>, questions: &TaskQuestions) -> BTreeMap<PullRequestRef, Owned> {
+    fn all(
+        index: &Index,
+        gone: &BTreeSet<String>,
+        questions: &TaskQuestions,
+    ) -> BTreeMap<PullRequestRef, Owned> {
         let mut owned = BTreeMap::new();
         for task in index.open() {
-            for pr in task.unsettled().filter(|pr| task.self_reviewer(pr).is_some()) {
+            for pr in task
+                .unsettled()
+                .filter(|pr| task.self_reviewer(pr).is_some())
+            {
                 let blocked = questions.blocks(task, pr);
                 owned.entry(pr.clone()).or_insert_with(|| Owned {
                     task: task.id.clone(),
@@ -347,11 +415,16 @@ impl<G: GitHub> Conflicts<G> {
 
     /// Reads what GitHub says of each of `asked` into `told`: one that is closed, or whose head another's push can move,
     /// leaves it. One that is not read stands as it was told before; it answers those.
-    fn read(&mut self, asked: Vec<PullRequestRef>, told: &mut ConflictsTold) -> Result<Unread, GitHubError> {
+    fn read(
+        &mut self,
+        asked: Vec<PullRequestRef>,
+        told: &mut ConflictsTold,
+    ) -> Result<Unread, GitHubError> {
         if asked.is_empty() {
             return Ok(Unread::default());
         }
-        let (mut heads, unread) = Answers::past_limit(self.github.heads(&asked), &asked)?.apart();
+        let (mut heads, unread) =
+            Answers::past_limit(self.github.heads(&asked), &asked)?.apart();
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::conflicts: they are asked about again");
         }
@@ -364,8 +437,10 @@ impl<G: GitHub> Conflicts<G> {
             };
             self.aside.remove(&pr);
             let before = told.0.remove(&pr).filter(|before| before.base == read.base);
-            let (clean, tried, conflict) =
-                before.map_or_else(Default::default, |before| (before.clean, before.tried, before.conflict));
+            let (clean, tried, conflict) = before
+                .map_or_else(Default::default, |before| {
+                    (before.clean, before.tried, before.conflict)
+                });
             let request = Request {
                 base: read.base,
                 head: read.sha,
@@ -396,7 +471,9 @@ impl<G: GitHub> Conflicts<G> {
     ) -> Result<Vec<PullRequestRef>, GitHubError> {
         let mirror = self.mirrors.of(repo);
         let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
-        let (requests, bases) = held.map(|(pr, held)| (pr.number, held.base.clone())).unzip();
+        let (requests, bases) = held
+            .map(|(pr, held)| (pr.number, held.base.clone()))
+            .unzip();
         let gone = mirror.fetch(&bases, &requests)?;
         // GitHub gives a request whose base is deleted another one, so it is asked anew where each of them stands.
         let held = told.0.iter().filter(|(pr, _)| pr.repo == *repo);
@@ -429,7 +506,10 @@ impl<G: GitHub> Conflicts<G> {
             }
             false
         });
-        let pairs: Vec<(&Sha, &Sha)> = open.iter().map(|(_, merge)| (&merge.base, &merge.head)).collect();
+        let pairs: Vec<(&Sha, &Sha)> = open
+            .iter()
+            .map(|(_, merge)| (&merge.base, &merge.head))
+            .collect();
         let merges = match mirror.merges(&pairs) {
             Ok(merges) => merges,
             // The drafts found ready above are told all the same.
@@ -477,9 +557,11 @@ impl<G: GitHub> Conflicts<G> {
             self.aside.clear();
         }
         self.aside.retain(|pr| owned.contains_key(pr));
-        let asked = owned
-            .keys()
-            .filter(|pr| whole || due.requests.contains(*pr) || !told.0.contains_key(*pr) && !self.aside.contains(*pr));
+        let asked = owned.keys().filter(|pr| {
+            whole
+                || due.requests.contains(*pr)
+                || !told.0.contains_key(*pr) && !self.aside.contains(*pr)
+        });
         let asked: Vec<PullRequestRef> = asked.cloned().collect();
         let unread = self.read(asked.clone(), told)?;
         self.heard.shared.lock().whole().watched = told
@@ -489,8 +571,13 @@ impl<G: GitHub> Conflicts<G> {
             .collect();
         let mut looked: BTreeMap<Repo, BTreeSet<PullRequestRef>> = BTreeMap::new();
         for (pr, request) in &told.0 {
-            if asked.contains(pr) || due.bases.contains(&(pr.repo.clone(), request.base.clone())) {
-                looked.entry(pr.repo.clone()).or_default().insert(pr.clone());
+            if asked.contains(pr)
+                || due.bases.contains(&(pr.repo.clone(), request.base.clone()))
+            {
+                looked
+                    .entry(pr.repo.clone())
+                    .or_default()
+                    .insert(pr.clone());
             }
         }
         *due = Due::default();
@@ -507,17 +594,23 @@ impl<G: GitHub> Conflicts<G> {
         let button = |pr: &PullRequestRef| {
             self.room.read(|mailroom| {
                 let mut items = mailroom.items_on(pr);
-                let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
+                let item =
+                    items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
                 Some(item.n)
             })
         };
         let mut tells = Vec::new();
-        for (pr, request) in told.0.iter_mut().filter(|(pr, _)| !due.requests.contains(*pr)) {
+        for (pr, request) in told
+            .0
+            .iter_mut()
+            .filter(|(pr, _)| !due.requests.contains(*pr))
+        {
             let Some(conflict) = &mut request.conflict else {
                 continue;
             };
             let news = conflict.untold || found.contains(pr);
-            conflict.untold = owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
+            conflict.untold =
+                owned.get(pr).is_some_and(|owned| owned.blocked) && button(pr).is_none();
             if news && !conflict.untold {
                 tells.push(pr.clone());
             }
@@ -558,7 +651,8 @@ impl<G: GitHub> Conflicts<G> {
 impl Request {
     /// The merge that says whether it has a conflict now, by `refs` of the copy that holds it as `pr`.
     fn stands(&self, refs: &Refs, pr: &PullRequestRef) -> Result<Tried, Untried> {
-        let (Some(base), Some(fetched)) = (refs.base(&self.base), refs.head(pr.number)) else {
+        let (Some(base), Some(fetched)) = (refs.base(&self.base), refs.head(pr.number))
+        else {
             return Err(Untried::NotHeld(pr.clone()));
         };
         if *fetched != self.head {
@@ -585,7 +679,13 @@ impl Request {
 
     /// Keeps what `tried` gave in `mirror`, and answers whether its author has to hear of a conflict: a new one, or one
     /// of a draft that is a draft no longer.
-    fn look(&mut self, mirror: &Mirror<'_>, tried: Tried, merging: Merging, now: Timestamp) -> bool {
+    fn look(
+        &mut self,
+        mirror: &Mirror<'_>,
+        tried: Tried,
+        merging: Merging,
+        now: Timestamp,
+    ) -> bool {
         let base = tried.base.clone();
         self.tried = Some(tried);
         let files = match merging {
@@ -619,9 +719,17 @@ impl Request {
     /// What brought its conflict with `base`: its own push where the base it last merged into conflicts too, else the
     /// first commit on the base's own line since then that does. One never seen without a conflict is followed from
     /// where its head left the base.
-    fn cause(&self, mirror: &Mirror<'_>, base: &Sha) -> Result<Option<Cause>, GitHubError> {
-        let conflicts =
-            |at: &Sha| Ok::<_, GitHubError>(matches!(mirror.merge(at, &self.head)?, Merging::Conflicts { .. }));
+    fn cause(
+        &self,
+        mirror: &Mirror<'_>,
+        base: &Sha,
+    ) -> Result<Option<Cause>, GitHubError> {
+        let conflicts = |at: &Sha| {
+            Ok::<_, GitHubError>(matches!(
+                mirror.merge(at, &self.head)?,
+                Merging::Conflicts { .. }
+            ))
+        };
         let since = match &self.clean {
             Some(clean) if conflicts(clean)? => return Ok(Some(Cause::Push)),
             Some(clean) => clean.clone(),
@@ -630,7 +738,9 @@ impl Request {
                 None => return Ok(None),
             },
         };
-        for Landed { commit, pr } in mirror.landings(&since, base)?.into_iter().take(TRIED) {
+        for Landed { commit, pr } in
+            mirror.landings(&since, base)?.into_iter().take(TRIED)
+        {
             if conflicts(&commit)? {
                 return Ok(Some(Cause::Landed { commit, pr }));
             }
@@ -652,7 +762,8 @@ impl Again {
     /// After one more try, at `now`, in which the same did not read. A try that an event brought on before the wait ran
     /// out makes no wait longer.
     fn failed(self, now: Timestamp) -> Again {
-        let waited = Duration::try_from(now.duration_since(self.since)).is_ok_and(|past| past >= self.wait);
+        let waited = Duration::try_from(now.duration_since(self.since))
+            .is_ok_and(|past| past >= self.wait);
         let longest = Duration::try_from(WHOLE).unwrap_or(AGAIN);
         Again {
             since: now,
@@ -694,7 +805,11 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Conflicts<G> {
         Ok(self.heard.rung.taken())
     }
 
-    fn pass(&mut self, told: &mut ConflictsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut ConflictsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let mut due = mem::take(&mut self.heard.shared.lock().whole().due);
         let last = self
             .left

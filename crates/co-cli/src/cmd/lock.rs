@@ -1,18 +1,36 @@
 //! `lock`: the switch of the lock of macOS that members' commands start under, and the look for what it leaves open.
 
-use std::error::Error;
-use std::fmt;
-use std::process::ExitCode;
+use std::{
+    error::Error,
+    fmt,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_command::lock::{Gap, Lock, LockFolder};
-use co_core::{Build, Refusal};
+use co_command::lock::{
+    Gap,
+    Lock,
+    LockFolder,
+};
+use co_core::{
+    Build,
+    Refusal,
+};
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::hook::closed::Places;
-use crate::cmd::hook::repaired::ShellToml;
-use crate::cmd::msg::Print as _;
-use crate::{Checked, Command, Context, NO};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    NO,
+    cmd::{
+        hook::{
+            closed::Places,
+            repaired::ShellToml,
+        },
+        msg::Print as _,
+    },
+};
 
 /// `co lock on`, `co lock off` and `co lock check`.
 #[derive(Debug, Args)]
@@ -58,7 +76,11 @@ pub(crate) struct Gaps {
 
 impl Gaps {
     /// What `lock` leaves open in the home of `folder`. Where nobody can tell who asks, the places are only counted.
-    pub(crate) fn of(ctx: &Context<'_>, lock: Option<&Lock>, folder: &LockFolder) -> Result<Gaps, Refusal> {
+    pub(crate) fn of(
+        ctx: &Context<'_>,
+        lock: Option<&Lock>,
+        folder: &LockFolder,
+    ) -> Result<Gaps, Refusal> {
         let named = ctx.company.is_lead_or_terminal().unwrap_or_else(|error| {
             tracing::warn!(%error, "co lock: nobody can tell who asks, so the places are counted");
             false
@@ -69,11 +91,16 @@ impl Gaps {
             .state_dir()
             .map(|state| Places::walked(&state))
             .unwrap_or_default();
-        let found = lock.map(|lock| lock.gaps(folder.home(), &walked)).transpose();
+        let found = lock
+            .map(|lock| lock.gaps(folder.home(), &walked))
+            .transpose();
         let work = ctx.company.home()?.work();
         let found = found.map_err(|error| match named {
             true => LockArgs::refused(&error),
-            false => Refusal::new(format!("co lock: a closed place did not read: {}", error.kind())),
+            false => Refusal::new(format!(
+                "co lock: a closed place did not read: {}",
+                error.kind()
+            )),
         })?;
         Ok(Gaps {
             found: found.unwrap_or_default(),
@@ -96,7 +123,9 @@ impl Gaps {
             (true, _) => self.found.iter().map(ToString::to_string).collect(),
             (false, count) => {
                 let ways = Ways { count, new: false };
-                vec![format!("{ways}: `co lock check` prints them to a team lead")]
+                vec![format!(
+                    "{ways}: `co lock check` prints them to a team lead"
+                )]
             }
         }
     }
@@ -124,13 +153,19 @@ impl Command for LockArgs {
     }
 
     /// A command under the lock can neither write the switch nor look into a closed place, so macOS refuses a member.
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let folder = LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))?;
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
+        let folder =
+            LockFolder::of(ctx.company.home()?).map_err(|e| LockArgs::refused(&e))?;
         let switch = |on| folder.switch(on).map_err(|e| LockArgs::refused(&e));
         match self.act {
             Act::Off => {
                 switch(false)?;
-                ctx.out.print("the lock is off from the next command on\n")?;
+                ctx.out
+                    .print("the lock is off from the next command on\n")?;
                 return Ok(ExitCode::SUCCESS);
             }
             Act::On => {
@@ -156,7 +191,8 @@ impl Command for LockArgs {
         Ok(match self.act {
             Act::Check if !gaps.is_empty() => ExitCode::from(NO),
             Act::Check => {
-                ctx.out.print("nothing in the closed places reads under the lock\n")?;
+                ctx.out
+                    .print("nothing in the closed places reads under the lock\n")?;
                 ExitCode::SUCCESS
             }
             Act::On | Act::Off => ExitCode::SUCCESS,

@@ -1,18 +1,48 @@
 //! What became of each message, in a file of the application's own: a line a step, each on the disk before what it
 //! names is done. It keeps questions and answers for thirty days.
 
-use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        ErrorKind,
+        Write as _,
+    },
+    os::unix::fs::OpenOptionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{At, ChatMessage, ChatPerson, IfThere as _, SlackConversation, SlackPerson, SlackTime};
+use co_core::{
+    At,
+    ChatMessage,
+    ChatPerson,
+    IfThere as _,
+    SlackConversation,
+    SlackPerson,
+    SlackTime,
+};
 use co_sys::FileLock;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::event::Heard;
-use crate::record::{ChatRecord, ChatRecordError, ChatStep};
+use crate::{
+    event::Heard,
+    record::{
+        ChatRecord,
+        ChatRecordError,
+        ChatStep,
+    },
+};
 
 /// Its name in the application's folder.
 const FILE: &str = "record.jsonl";
@@ -81,16 +111,25 @@ impl Book {
             let path = path.to_owned();
             move |source| BookError::Disk { path, source }
         };
-        let held = File::open(folder).and_then(FileLock::try_of).map_err(disk(folder))?;
+        let held = File::open(folder)
+            .and_then(FileLock::try_of)
+            .map_err(disk(folder))?;
         let held = held.ok_or_else(|| BookError::Held(folder.to_owned()))?;
         let path = folder.join(FILE);
-        let mut written = fs::read(&path).if_there().map_err(disk(&path))?.unwrap_or_default();
+        let mut written = fs::read(&path)
+            .if_there()
+            .map_err(disk(&path))?
+            .unwrap_or_default();
         // A death can leave a last line without its end, cut even inside a letter. What it names was not done, so it
         // goes before the rest is read as text.
-        let whole = written.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+        let whole = written
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |end| end + 1);
         written.truncate(whole);
-        let text =
-            String::from_utf8(written).map_err(|error| disk(&path)(io::Error::new(ErrorKind::InvalidData, error)))?;
+        let text = String::from_utf8(written).map_err(|error| {
+            disk(&path)(io::Error::new(ErrorKind::InvalidData, error))
+        })?;
         let mut messages: BTreeMap<ChatMessage, Vec<ChatRecord>> = BTreeMap::new();
         for (at, line) in text.lines().enumerate() {
             let record: ChatRecord = line.parse().map_err(|source| BookError::Line {
@@ -98,11 +137,17 @@ impl Book {
                 line: at + 1,
                 source,
             })?;
-            messages.entry(record.message.clone()).or_default().push(record);
+            messages
+                .entry(record.message.clone())
+                .or_default()
+                .push(record);
         }
         // A death while the file was written anew leaves the new one beside it.
         Book::cleared(&Book::spare(&path)).map_err(disk(&path))?;
-        let file = Book::options().create(true).open(&path).map_err(disk(&path))?;
+        let file = Book::options()
+            .create(true)
+            .open(&path)
+            .map_err(disk(&path))?;
         file.set_len(whole as u64)
             .and_then(|()| held.file().sync_all())
             .map_err(disk(&path))?;
@@ -159,9 +204,16 @@ impl Book {
     }
 
     /// Writes down the next `step` of `message`.
-    pub fn step(&mut self, message: &ChatMessage, step: ChatStep, at: At) -> Result<(), BookError> {
+    pub fn step(
+        &mut self,
+        message: &ChatMessage,
+        step: ChatStep,
+        at: At,
+    ) -> Result<(), BookError> {
         match self.messages.get(message) {
-            Some(steps) if !Book::is_forgotten(steps) => self.write(ChatRecord::new(at, message.clone(), step)),
+            Some(steps) if !Book::is_forgotten(steps) => {
+                self.write(ChatRecord::new(at, message.clone(), step))
+            }
             Some(_) | None => Err(BookError::Unheard),
         }
     }
@@ -176,7 +228,10 @@ impl Book {
                 .inspect_err(|_| drop(file.set_len(before)))
         };
         write(&mut self.file).map_err(|source| self.disk(source))?;
-        self.messages.entry(record.message.clone()).or_default().push(record);
+        self.messages
+            .entry(record.message.clone())
+            .or_default()
+            .push(record);
         Ok(())
     }
 
@@ -206,7 +261,10 @@ impl Book {
 
     /// Each thread in which something was answered, or waits for it, since `since`, with the time of the newest message
     /// heard there. A message outside every thread is the first of its own.
-    pub(crate) fn threads(&self, since: Timestamp) -> BTreeMap<(SlackConversation, SlackTime), SlackTime> {
+    pub(crate) fn threads(
+        &self,
+        since: Timestamp,
+    ) -> BTreeMap<(SlackConversation, SlackTime), SlackTime> {
         let mut threads = BTreeMap::new();
         for steps in self.messages.values() {
             let is_silent = matches!(steps.last(), Some(last) if last.step == ChatStep::Done { answer: None });
@@ -235,11 +293,22 @@ impl Book {
     }
 
     /// How many messages `person` wrote within the `span` that ends with `last`, itself among them.
-    pub(crate) fn written_by(&self, person: &SlackPerson, last: SlackTime, span: SignedDuration) -> usize {
+    pub(crate) fn written_by(
+        &self,
+        person: &SlackPerson,
+        last: SlackTime,
+        span: SignedDuration,
+    ) -> usize {
         let since = Timestamp::from(last) - span;
-        let is_theirs =
-            |heard: &Heard| heard.from == *person && heard.time <= last && Timestamp::from(heard.time) > since;
-        let heard = self.messages.values().filter_map(|steps| Heard::again(steps));
+        let is_theirs = |heard: &Heard| {
+            heard.from == *person
+                && heard.time <= last
+                && Timestamp::from(heard.time) > since
+        };
+        let heard = self
+            .messages
+            .values()
+            .filter_map(|steps| Heard::again(steps));
         heard.filter(is_theirs).count()
     }
 
@@ -249,19 +318,27 @@ impl Book {
             let ChatStep::Taken { from, .. } = &steps.first()?.step else {
                 return None;
             };
-            let asked = |record: &ChatRecord| record.step == ChatStep::Asked && Timestamp::from(record.at) >= since;
+            let asked = |record: &ChatRecord| {
+                record.step == ChatStep::Asked && Timestamp::from(record.at) >= since
+            };
             steps.iter().any(asked).then_some(from)
         })
     }
 
     /// Whether something was answered in `conversation` since `since`.
-    pub(crate) fn answered(&self, conversation: &SlackConversation, since: Timestamp) -> bool {
+    pub(crate) fn answered(
+        &self,
+        conversation: &SlackConversation,
+        since: Timestamp,
+    ) -> bool {
         self.messages.iter().any(|(message, steps)| {
             let ChatMessage::Slack {
-                conversation: there, ..
+                conversation: there,
+                ..
             } = message;
             let is_answer = |record: &ChatRecord| {
-                matches!(record.step, ChatStep::Done { answer: Some(_) }) && Timestamp::from(record.at) >= since
+                matches!(record.step, ChatStep::Done { answer: Some(_) })
+                    && Timestamp::from(record.at) >= since
             };
             there == conversation && steps.last().is_some_and(is_answer)
         })
@@ -300,20 +377,25 @@ impl Book {
     /// Deletes what is kept no more at `now`.
     pub fn expire(&mut self, now: At) -> Result<(), BookError> {
         let is_kept = |steps: &[ChatRecord]| {
-            steps
-                .first()
-                .is_some_and(|heard| Timestamp::from(now).duration_since(heard.at.into()) < KEPT)
+            steps.first().is_some_and(|heard| {
+                Timestamp::from(now).duration_since(heard.at.into()) < KEPT
+            })
         };
         if self.messages.values().all(|steps| is_kept(steps)) {
             return Ok(());
         }
         let kept = self.messages.iter().filter(|(_, steps)| is_kept(steps));
-        let kept = kept.map(|(message, steps)| (message.clone(), steps.clone())).collect();
+        let kept = kept
+            .map(|(message, steps)| (message.clone(), steps.clone()))
+            .collect();
         self.rewrite(kept)
     }
 
     /// Writes the file anew with `messages` alone, and holds them once it stands.
-    fn rewrite(&mut self, messages: BTreeMap<ChatMessage, Vec<ChatRecord>>) -> Result<(), BookError> {
+    fn rewrite(
+        &mut self,
+        messages: BTreeMap<ChatMessage, Vec<ChatRecord>>,
+    ) -> Result<(), BookError> {
         // Whole messages in the order they were heard: a clock set back would part the steps of one.
         let mut whole: Vec<&Vec<ChatRecord>> = messages.values().collect();
         whole.sort_by_key(|steps| steps.first().map(|heard| heard.at));
@@ -335,6 +417,9 @@ impl Book {
         self.file = write().map_err(|source| self.disk(source))?;
         self.messages = messages;
         // Before this the old file can come back after a power cut.
-        self.folder.file().sync_all().map_err(|source| self.disk(source))
+        self.folder
+            .file()
+            .sync_all()
+            .map_err(|source| self.disk(source))
     }
 }

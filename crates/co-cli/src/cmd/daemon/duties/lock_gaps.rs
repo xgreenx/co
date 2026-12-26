@@ -1,9 +1,11 @@
 use co_core::Refusal;
 
 use super::Starting;
-use crate::cmd::daemon::BUILD;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::gaps::LockGaps;
+use crate::cmd::daemon::{
+    BUILD,
+    common::Common,
+    gaps::LockGaps,
+};
 
 impl Starting<'_> {
     /// Starts [`LockGaps`].

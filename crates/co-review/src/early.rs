@@ -1,14 +1,30 @@
 //! The words of a review that came while its request was a draft, kept until its reviewer gives a verdict on it.
 
-use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs,
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::daemon::Route;
-use co_core::{At, Decision, IfThere as _, PullRequestRef, Refuses, Replace as _, Sha};
+use co_core::{
+    At,
+    Decision,
+    IfThere as _,
+    PullRequestRef,
+    Refuses,
+    Replace as _,
+    Sha,
+    daemon::Route,
+};
 use co_sys::OwnFolder as _;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 /// The folder of the kept words. The folder `early` of versions up to 0.8 is not read.
@@ -49,7 +65,10 @@ impl fmt::Display for Early {
         if let Some(decision) = self.decision {
             writeln!(f, "{decision}")?;
         }
-        let said = [Some(&self.note).filter(|note| !note.is_empty()), self.text.as_ref()];
+        let said = [
+            Some(&self.note).filter(|note| !note.is_empty()),
+            self.text.as_ref(),
+        ];
         for text in said.into_iter().flatten() {
             writeln!(f, "{}", text.trim_end())?;
         }
@@ -119,7 +138,11 @@ impl EarlyWords {
     }
 
     /// Does what `ask` says for `reviewer`, and tells the words that are kept where it reads them.
-    pub fn does(&self, reviewer: &str, ask: &EarlyAsk) -> Result<Option<Early>, EarlyError> {
+    pub fn does(
+        &self,
+        reviewer: &str,
+        ask: &EarlyAsk,
+    ) -> Result<Option<Early>, EarlyError> {
         let file = self.file(reviewer, ask);
         let done = match &ask.does {
             EarlyDoes::Keep(early) => EarlyWords::keep(&file, early).map(|()| None),
@@ -136,7 +159,8 @@ impl EarlyWords {
             .map(|position| format!("{position}-"))
             .collect::<String>();
         let name = format!("{position}{}-{}.json", pr.repo, pr.number);
-        let [reviewer, name] = [reviewer, &name].map(|part| part.replace(['/', ':'], "-"));
+        let [reviewer, name] =
+            [reviewer, &name].map(|part| part.replace(['/', ':'], "-"));
         self.0.join(reviewer).join(name)
     }
 

@@ -4,8 +4,10 @@ use co_core::Refusal;
 use co_watch::conflicts::Conflicts;
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::copies::CopyUse;
+use crate::cmd::daemon::{
+    common::Common,
+    copies::CopyUse,
+};
 
 impl Starting<'_> {
     /// Starts [`Conflicts`].

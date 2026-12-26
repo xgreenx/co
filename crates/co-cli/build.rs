@@ -2,11 +2,16 @@
 //! and whether it is the latest state of `main` instead of a numbered version. A development build reads no commit, so
 //! none builds the crate again.
 
-use std::env;
-use std::error::Error;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    env,
+    error::Error,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
 /// Set for a build of `main` between two numbers.
 const OF_MAIN: &str = "CO_OF_MAIN";
@@ -36,10 +41,15 @@ impl Checkout {
         let top = fs::canonicalize(self.told(&["rev-parse", "--show-toplevel"])?).ok()?;
         (top == fs::canonicalize(&self.0).ok()?).then_some(())?;
         // Each commit and each checkout adds a line there.
-        let log = self.0.join(self.told(&["rev-parse", "--git-path", "logs/HEAD"])?);
+        let log = self
+            .0
+            .join(self.told(&["rev-parse", "--git-path", "logs/HEAD"])?);
         println!("cargo::rerun-if-changed={}", log.display());
         let name = self.told(&["rev-parse", "--short=8", "HEAD"])?;
-        Some((name, self.told(&["show", "--no-patch", "--format=%cI", "HEAD"])?))
+        Some((
+            name,
+            self.told(&["show", "--no-patch", "--format=%cI", "HEAD"])?,
+        ))
     }
 }
 
@@ -55,7 +65,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let (built_as, commit) = if env::var("PROFILE")? == "release" {
         let commit = Checkout(root.to_owned()).commit();
         if of_main && commit.is_none() {
-            return Err(format!("{OF_MAIN} is set, and git names no commit for these sources").into());
+            return Err(format!(
+                "{OF_MAIN} is set, and git names no commit for these sources"
+            )
+            .into());
         }
         (if of_main { "main" } else { "version" }, commit)
     } else {

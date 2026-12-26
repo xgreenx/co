@@ -1,10 +1,28 @@
 //! The answers of `co memory propose`, as a member writes them: `name: answer`, one line each.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use co_core::{DecisionId, NoteId, PullRequestRef, Repo};
-use co_ledger::notes::{AnyOf, Event, How, Known, NoForm, On, Program, Shown, Text, Touch};
+use co_core::{
+    DecisionId,
+    NoteId,
+    PullRequestRef,
+    Repo,
+};
+use co_ledger::notes::{
+    AnyOf,
+    Event,
+    How,
+    Known,
+    NoForm,
+    On,
+    Program,
+    Shown,
+    Text,
+    Touch,
+};
 
 /// Opens the answer of a member who can't show the line asked for.
 const UNSHOWN: &str = "can't show it";
@@ -71,7 +89,11 @@ const FIELDS: [(Field, &str, &str); 15] = [
         "seen",
         "! [remote rejected] … (refusing to allow a GitHub App to create or update workflow …)",
     ),
-    (Field::Program, "program", "git push: refuse a branch behind its remote"),
+    (
+        Field::Program,
+        "program",
+        "git push: refuse a branch behind its remote",
+    ),
     (
         Field::Without,
         "without",
@@ -203,9 +225,13 @@ impl From<&str> for Answers {
     /// first field is the note itself.
     fn from(form: &str) -> Answers {
         let mut answers: Vec<(Field, String)> = Vec::new();
-        for line in form.lines().filter(|line| !line.trim_start().starts_with("```")) {
+        for line in form
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("```"))
+        {
             let named = line.split_once(':').and_then(|(name, answer)| {
-                let (field, ..) = FIELDS.iter().find(|(_, known, _)| *known == name.trim())?;
+                let (field, ..) =
+                    FIELDS.iter().find(|(_, known, _)| *known == name.trim())?;
                 Some((*field, answer.trim().to_owned()))
             });
             match (named, answers.last_mut()) {
@@ -294,9 +320,9 @@ impl Answers {
         if NONE.contains(&said.to_lowercase().as_str()) {
             return Ok(None);
         }
-        let (command, does) = said
-            .split_once(": ")
-            .ok_or_else(|| Field::Program.wrong("name the command, a colon, and what it would do"))?;
+        let (command, does) = said.split_once(": ").ok_or_else(|| {
+            Field::Program.wrong("name the command, a colon, and what it would do")
+        })?;
         Ok(Some(Program {
             command: command.trim().to_owned(),
             does: does.trim().to_owned(),
@@ -312,7 +338,8 @@ impl Answers {
                 Ok(id) => Harm::Said(id),
                 Err(_) => Harm::Line(Line::of(line)),
             }),
-            _ => Err(Field::Without.wrong("give the line that shows it, or a search's first and last line")),
+            _ => Err(Field::Without
+                .wrong("give the line that shows it, or a search's first and last line")),
         }
     }
 
@@ -345,9 +372,14 @@ impl Answers {
                     "extends" => How::Extends,
                     "replaces" => How::Replaces,
                     "repeats" => {
-                        return Err(Field::Touches.wrong("a note that says the same as one we have is not kept"));
+                        return Err(Field::Touches.wrong(
+                            "a note that says the same as one we have is not kept",
+                        ));
                     }
-                    _ => return Err(Field::Touches.wrong(format!("{touch:?} neither extends nor replaces"))),
+                    _ => {
+                        return Err(Field::Touches
+                            .wrong(format!("{touch:?} neither extends nor replaces")))
+                    }
                 };
                 let what = what
                     .trim()
@@ -366,13 +398,20 @@ impl Answers {
 
     /// The repositories it is about; none for every one, which a form without the line means too.
     pub fn repositories(&self) -> Result<Vec<String>, Wrong> {
-        if self.first(Field::Repositories).unwrap_or_default().is_empty() {
+        if self
+            .first(Field::Repositories)
+            .unwrap_or_default()
+            .is_empty()
+        {
             return Ok(Vec::new());
         }
         let named = self.everyone(Field::Repositories)?;
-        let is_one = |name: &String| name.split('/').filter(|part| !part.is_empty()).count() == 2;
+        let is_one =
+            |name: &String| name.split('/').filter(|part| !part.is_empty()).count() == 2;
         match named.iter().find(|name| !is_one(name)) {
-            Some(name) => Err(Field::Repositories.wrong(format!("{name:?} is no owner/repository"))),
+            Some(name) => {
+                Err(Field::Repositories.wrong(format!("{name:?} is no owner/repository")))
+            }
             None => Ok(named),
         }
     }
@@ -409,12 +448,20 @@ impl Answers {
             match (*named == field, under == Some(field), all.last_mut()) {
                 (true, ..) => all.push(vec![answer.clone()]),
                 (false, true, Some(forms)) => forms.push(answer.clone()),
-                (false, true, None) => return Err(Field::Or.wrong(format!("no `{}` stands above it", field.name()))),
+                (false, true, None) => {
+                    return Err(
+                        Field::Or.wrong(format!("no `{}` stands above it", field.name()))
+                    )
+                }
                 (false, false, _) => {}
             }
         }
         all.into_iter()
-            .map(|forms| forms.try_into().map_err(|error: NoForm| field.wrong(error.to_string())))
+            .map(|forms| {
+                forms
+                    .try_into()
+                    .map_err(|error: NoForm| field.wrong(error.to_string()))
+            })
             .collect()
     }
 
@@ -451,11 +498,15 @@ impl Line {
         let opened = answer
             .get(..UNSHOWN.len())
             .filter(|said| said.eq_ignore_ascii_case(UNSHOWN));
-        match opened.map(|_| answer[UNSHOWN.len()..].trim_start_matches([':', ',', '.', ' '])) {
+        match opened
+            .map(|_| answer[UNSHOWN.len()..].trim_start_matches([':', ',', '.', ' ']))
+        {
             Some("") => Line::Unshown {
                 why: "no reason given".to_owned(),
             },
-            Some(why) => Line::Unshown { why: why.to_owned() },
+            Some(why) => Line::Unshown {
+                why: why.to_owned(),
+            },
             None => Line::Quoted(answer.to_owned()),
         }
     }
@@ -471,8 +522,9 @@ impl Said {
             return Some(Said::Pull(link));
         }
         let numbered = |letter: &str| {
-            name.strip_prefix(letter)
-                .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+            name.strip_prefix(letter).is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
         };
         if numbered("D-") {
             return Some(Said::Ruling(name.to_owned()));
@@ -483,7 +535,10 @@ impl Said {
         let mut parts = name.splitn(3, '/');
         let (owner, repository, path) = (parts.next()?, parts.next()?, parts.next()?);
         let spelt = !path.is_empty() && !path.contains(char::is_whitespace);
-        let repository = format!("{owner}/{repository}").parse().ok().filter(|_| spelt)?;
+        let repository = format!("{owner}/{repository}")
+            .parse()
+            .ok()
+            .filter(|_| spelt)?;
         Some(Said::File {
             repository,
             path: path.to_owned(),

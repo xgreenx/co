@@ -1,17 +1,37 @@
 //! The button of an item on the owner's list: what a manager names of it, the act GitHub gives for that, and how it stands
 //! now.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+};
 
-use clap::{Args, ValueEnum};
-use co_core::{PullRequestRef, Refusal, RunRef};
-use co_github::{Lent, WorkflowRef};
-use co_messages::awaited::Link;
-use co_messages::button::fixed::{Fixed, Look};
-use co_messages::button::{Act, Buttons};
-use co_messages::queue::HeldPr;
+use clap::{
+    Args,
+    ValueEnum,
+};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    RunRef,
+};
+use co_github::{
+    Lent,
+    WorkflowRef,
+};
+use co_messages::{
+    awaited::Link,
+    button::{
+        Act,
+        Buttons,
+        fixed::{
+            Fixed,
+            Look,
+        },
+    },
+    queue::HeldPr,
+};
 use co_review::company::CompanyError;
 
 /// What a button does.
@@ -139,9 +159,13 @@ impl ButtonArgs {
             return Ok(None);
         };
         if environment.is_some() && does != Does::ApproveRun {
-            return Err(Refusal::new("--environment goes with `--button approve-run` alone."));
+            return Err(Refusal::new(
+                "--environment goes with `--button approve-run` alone.",
+            ));
         }
-        if does != Does::StartWorkflow && (workflow.is_some() || branch.is_some() || !inputs.is_empty()) {
+        if does != Does::StartWorkflow
+            && (workflow.is_some() || branch.is_some() || !inputs.is_empty())
+        {
             return Err(Refusal::new(
                 "--workflow, --input and --branch go with `--button start-workflow` alone.",
             ));
@@ -218,7 +242,12 @@ impl Acts for crate::Company<'_> {
                 return Ok(Look::Stopped(HeldPr::closes(&holds)));
             }
         }
-        Ok(co.look_at(&github, self.carry()?.map(Lent::anew), &Buttons::of(self.build())?, act)?)
+        Ok(co.look_at(
+            &github,
+            self.carry()?.map(Lent::anew),
+            &Buttons::of(self.build())?,
+            act,
+        )?)
     }
 }
 
@@ -236,9 +265,13 @@ impl fmt::Display for Now {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let shown = match &self.0 {
             None => return Ok(()),
-            Some(Err(unread)) => return writeln!(f, "button: how it stands now was not read: {unread}"),
+            Some(Err(unread)) => {
+                return writeln!(f, "button: how it stands now was not read: {unread}")
+            }
             Some(Ok(Look::Stopped(why))) => {
-                return why.iter().try_for_each(|why| writeln!(f, "button, closed now: {why}"));
+                return why
+                    .iter()
+                    .try_for_each(|why| writeln!(f, "button, closed now: {why}"));
             }
             Some(Ok(Look::Held { by, why })) => {
                 let mut why = HeldPr::closes(by).into_iter().chain(why.iter().cloned());

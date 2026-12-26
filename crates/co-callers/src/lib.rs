@@ -39,14 +39,49 @@ mod uses;
 mod walk;
 
 pub use build::BuildError;
-pub use compiled::{Build, CompileError, Compiled};
+pub use compiled::{
+    Build,
+    CompileError,
+    Compiled,
+};
 pub use index::Index;
 pub use names::NameKind;
 pub use reaches::{
-    Answer, Asked, Caller, Changed, Entries, Entry, EntryTraces, Kind, Place, Reaches, Source, Step, Trace, WIDE, Way,
+    Answer,
+    Asked,
+    Caller,
+    Changed,
+    Entries,
+    Entry,
+    EntryTraces,
+    Kind,
+    Place,
+    Reaches,
+    Source,
+    Step,
+    Trace,
+    WIDE,
+    Way,
 };
 pub use scip::NotScip;
-pub use shelf::{Shelf, ShelfError, TraceShelf};
+pub use shelf::{
+    Shelf,
+    ShelfError,
+    TraceShelf,
+};
 pub use texts::Files;
-pub use traces::{COUNTED, Count, Each, Pick, Traces};
-pub use uses::{Beside, Found, TooManyNames, Use, Used, Uses};
+pub use traces::{
+    COUNTED,
+    Count,
+    Each,
+    Pick,
+    Traces,
+};
+pub use uses::{
+    Beside,
+    Found,
+    TooManyNames,
+    Use,
+    Used,
+    Uses,
+};

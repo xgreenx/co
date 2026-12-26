@@ -1,7 +1,9 @@
 //! The prompt that sends a session to its unread company messages.
 
-use std::fmt;
-use std::sync::LazyLock;
+use std::{
+    fmt,
+    sync::LazyLock,
+};
 
 use co_core::pattern;
 use regex::Regex;
@@ -24,7 +26,9 @@ impl Summon<'_> {
     pub fn is(text: &str, co: &str) -> bool {
         let ids = MESSAGE.find_iter(text).map(|id| id.as_str()).collect();
         let summon = Summon { ids, co };
-        let meeting = format!("; a meeting's message in its meeting, `{co} meet say <G-…> --body-file -`");
+        let meeting = format!(
+            "; a meeting's message in its meeting, `{co} meet say <G-…> --body-file -`"
+        );
         summon.text("") == text || summon.text(&meeting) == text
     }
 

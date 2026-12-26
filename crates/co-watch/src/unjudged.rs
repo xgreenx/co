@@ -1,20 +1,40 @@
 //! The unjudged notes duty: the notes that wait for a reader's word go to one member a day, who has them read.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::BTreeSet,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{CompanyRoles, DEVELOPER, NoteId, Presence, Refusal, StaffRow};
+use co_core::{
+    CompanyRoles,
+    DEVELOPER,
+    NoteId,
+    Presence,
+    Refusal,
+    StaffRow,
+};
 use co_ledger::notes::Notes;
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
+use co_messages::{
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
 use co_store::store::ReadStore;
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::day::DAY;
-use crate::duty::{Duty, PassError, Tell};
-use crate::unbegun::Attendance;
+use crate::{
+    day::DAY,
+    duty::{
+        Duty,
+        PassError,
+        Tell,
+    },
+    unbegun::Attendance,
+};
 
 /// How often a pass looks whether the notes it handed out are read.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -45,7 +65,10 @@ pub struct Handed {
 impl Handed {
     /// `notes` for `reader`, handed over at `now`.
     fn over(reader: &StaffRow, notes: BTreeSet<NoteId>, now: Timestamp) -> Handed {
-        let commands: Vec<String> = notes.iter().map(|id| format!("- `bin/co memory read {id}`")).collect();
+        let commands: Vec<String> = notes
+            .iter()
+            .map(|id| format!("- `bin/co memory read {id}`"))
+            .collect();
         let text = format!(
             "{} waits for a reader's word, and none of it is yours. Please run each, one after the other: the reader \
              judges it against today's code, and the note goes live or out.\n{}\nWhat is still unread tomorrow goes to \
@@ -68,13 +91,25 @@ impl Handed {
 impl<A: Attendance> Unjudged<A> {
     /// The member that `waiting`, each note with its writer, go to: a developer, first the one who wrote the fewest of
     /// them, then one at rest, then the next by name after `last`.
-    fn reader(&self, waiting: &[(NoteId, String)], last: Option<&str>) -> Result<Option<StaffRow>, Refusal> {
+    fn reader(
+        &self,
+        waiting: &[(NoteId, String)],
+        last: Option<&str>,
+    ) -> Result<Option<StaffRow>, Refusal> {
         let mut staff = self.attendance.rows()?;
-        staff.retain(|member| CompanyRoles::position_of(&member.role) == DEVELOPER && member.state != Presence::Off);
+        staff.retain(|member| {
+            CompanyRoles::position_of(&member.role) == DEVELOPER
+                && member.state != Presence::Off
+        });
         let first = staff.into_iter().min_by_key(|member| {
             let own = waiting.iter().filter(|(_, by)| *by == member.name).count();
             let before = last.is_some_and(|last| member.name.as_str() <= last);
-            (own, member.state != Presence::Idle, before, member.name.clone())
+            (
+                own,
+                member.state != Presence::Idle,
+                before,
+                member.name.clone(),
+            )
         });
         Ok(first)
     }
@@ -88,7 +123,11 @@ impl<A: Attendance> Duty for Unjudged<A> {
 
     /// A start of the daemon brings no second ask: the day runs from the last one. Under a stop that leaves some rows out
     /// nobody is asked either.
-    fn pass(&mut self, told: &mut Option<Handed>, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut Option<Handed>,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         let notes = Notes::of(&*self.store)?;
         let waiting: Vec<(NoteId, String)> = notes
             .waiting()

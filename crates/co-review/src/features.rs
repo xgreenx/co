@@ -1,22 +1,44 @@
 //! A task's features as its rows name them: each name a row gives stands in a `spec.md`, no line goes while an open row
 //! names it, and a sentence that asks for something else is on record as said anew.
 
-use std::collections::BTreeSet;
-use std::str::FromStr as _;
+use std::{
+    collections::BTreeSet,
+    str::FromStr as _,
+};
 
-use co_core::{FeatureSaid, Refusal, TaskId};
-use co_store::Plan;
-use co_store::spec::{Building, Spec};
-use co_store::store::Write;
-use co_store::task::{TaskFile, Tasks};
+use co_core::{
+    FeatureSaid,
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    Plan,
+    spec::{
+        Building,
+        Spec,
+    },
+    store::Write,
+    task::{
+        TaskFile,
+        Tasks,
+    },
+};
 
-use crate::company::{Company, CompanyError};
-use crate::plan::Rewrite;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    plan::Rewrite,
+};
 
 impl Company<'_> {
     /// Why a plan is not written over the one `write` holds: an open row it adds or changes names a feature that stands
     /// in no `spec.md`.
-    pub(crate) fn unknown_features(write: &Write<'_>, rewrite: &Rewrite<'_>) -> Result<Option<Refusal>, CompanyError> {
+    pub(crate) fn unknown_features(
+        write: &Write<'_>,
+        rewrite: &Rewrite<'_>,
+    ) -> Result<Option<Refusal>, CompanyError> {
         let held = write.text(rewrite.task_id.as_str(), TaskFile::Plan)?;
         let before: BTreeSet<String> = Plan::from(held.as_str())
             .rows()
@@ -31,7 +53,8 @@ impl Company<'_> {
             for name in &row.features {
                 let task = name.task(rewrite.task_id.as_str());
                 let spec = Spec::from_str(&write.text(task, TaskFile::Spec)?);
-                let spec = spec.map_err(|error| Refusal::new(format!("{task} spec.md: {error}.")))?;
+                let spec = spec
+                    .map_err(|error| Refusal::new(format!("{task} spec.md: {error}.")))?;
                 if spec.feature(&name.name).is_none() {
                     unknown.push(format!("{} names `{name}`", row.id()));
                 }
@@ -49,14 +72,25 @@ impl Company<'_> {
 
     /// The features of `task_id` in `tasks` that are missing, as another task names them; none where its file cannot be
     /// read.
-    pub fn unbuilt(tasks: &impl Tasks, task_id: &TaskId) -> Result<Vec<String>, CompanyError> {
+    pub fn unbuilt(
+        tasks: &impl Tasks,
+        task_id: &TaskId,
+    ) -> Result<Vec<String>, CompanyError> {
         let id = task_id.as_str();
         let spec = Spec::from_str(&tasks.text(id, TaskFile::Spec)?).unwrap_or_else(|error| {
             tracing::warn!(task = id, %error, "co-review: a task's features are not read");
             Spec::default()
         });
-        let missing = Building::unbuilt(id, &spec, || Ok(tasks.tasks()?.tasks), |id| tasks.plan(id))?;
-        Ok(missing.into_iter().map(|name| format!("{id}/{name}")).collect())
+        let missing = Building::unbuilt(
+            id,
+            &spec,
+            || Ok(tasks.tasks()?.tasks),
+            |id| tasks.plan(id),
+        )?;
+        Ok(missing
+            .into_iter()
+            .map(|name| format!("{id}/{name}"))
+            .collect())
     }
 
     /// Checks the features `after` against `before`, texts of the `spec.md` that `write` replaced, and records each
@@ -68,7 +102,8 @@ impl Company<'_> {
         (before, after): (&str, &str),
     ) -> Result<(), CompanyError> {
         let task_id = rewrite.task_id;
-        let after = Spec::from_str(after).map_err(|error| Refusal::new(format!("{error}.")))?;
+        let after =
+            Spec::from_str(after).map_err(|error| Refusal::new(format!("{error}.")))?;
         // A file that could not be read is mended by this write, and tells nothing of what was asked for before.
         let before = Spec::from_str(before).unwrap_or_default();
         let gone: Vec<&str> = before
@@ -80,7 +115,8 @@ impl Company<'_> {
         if !gone.is_empty() {
             let tasks = write.tasks()?.tasks;
             let plan = |id: &str| write.plan(id);
-            let building = Building::of(&BTreeSet::from([task_id.as_str()]), &tasks, plan)?;
+            let building =
+                Building::of(&BTreeSet::from([task_id.as_str()]), &tasks, plan)?;
             let named: Vec<String> = gone
                 .iter()
                 .flat_map(|name| {
@@ -101,7 +137,11 @@ impl Company<'_> {
         let changed: BTreeSet<String> = after
             .features()
             .iter()
-            .filter(|now| before.feature(&now.name).is_some_and(|was| was.says != now.says))
+            .filter(|now| {
+                before
+                    .feature(&now.name)
+                    .is_some_and(|was| was.says != now.says)
+            })
             .map(|now| now.name.clone())
             .collect();
         if let Some(name) = rewrite.same.iter().find(|name| !changed.contains(*name)) {

@@ -1,16 +1,38 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
-use std::fmt::Display;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    fmt::Display,
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner as _, Config, Env, GitDir, ORIGIN_MAIN, Refusal, Repo, System, WATCHER};
-use co_github::{Git, GitReads as _, MainRow};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Config,
+    Env,
+    GitDir,
+    ORIGIN_MAIN,
+    Refusal,
+    Repo,
+    System,
+    WATCHER,
+};
+use co_github::{
+    Git,
+    GitReads as _,
+    MainRow,
+};
 use co_page::merges::MergesAlone;
 use co_store::settings::Settings;
 
-use crate::cmd::update::version::Trials;
-use crate::git_in::GitIn;
+use crate::{
+    cmd::update::version::Trials,
+    git_in::GitIn,
+};
 
 /// How long a fetch of main's head, or a read of it, may take.
 pub(crate) const FETCH: Duration = Duration::from_secs(60);
@@ -40,7 +62,8 @@ impl<'m> MainHead<'m> {
     /// The commit origin/main names, fetched first only when the checkout has none: a card's pin. The checkout's ref
     /// files answer it, and git only where they do not.
     pub fn pin(&self) -> Result<String, Refusal> {
-        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN)) {
+        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN))
+        {
             return Ok(head.into());
         }
         if let Ok(Some(head)) = self.git.commit(self.main, ORIGIN_MAIN) {
@@ -61,7 +84,9 @@ impl<'m> MainHead<'m> {
         let show = Command::git(["show", &format!("{head}:{path}")], FETCH)
             .cwd(self.main)
             .env(self.env.clone());
-        let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
+        let unread = |why: &dyn Display| {
+            Refusal::new(format!("cannot read {path} in origin/main: {why}"))
+        };
         let done = System::default().run(&show).and_then(|done| done.checked());
         let done = done.map_err(|e| unread(&e))?;
         String::from_utf8(done.stdout).map_err(|e| unread(&e))
@@ -69,11 +94,24 @@ impl<'m> MainHead<'m> {
 
     /// The files in `folder` of the checkout's root, and in the folders below it, as `head` holds them.
     pub fn files(&self, head: &str, folder: &str) -> Result<Vec<String>, Refusal> {
-        let argv = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", head, folder];
-        let list = Command::git(argv, FETCH).cwd(self.main).env(self.env.clone());
-        let unread = |why: &dyn Display| Refusal::new(format!("cannot list {folder} in origin/main: {why}"));
+        let argv = [
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            "--full-tree",
+            head,
+            folder,
+        ];
+        let list = Command::git(argv, FETCH)
+            .cwd(self.main)
+            .env(self.env.clone());
+        let unread = |why: &dyn Display| {
+            Refusal::new(format!("cannot list {folder} in origin/main: {why}"))
+        };
         let done = System::default().run(&list).and_then(|done| done.checked());
-        let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout).map_err(|e| unread(&e))?;
+        let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout)
+            .map_err(|e| unread(&e))?;
         Ok(names.split_terminator('\0').map(str::to_owned).collect())
     }
 
@@ -84,7 +122,11 @@ impl<'m> MainHead<'m> {
     }
 
     /// [`MainHead::gated`] at `head`, a commit of origin/main.
-    pub(crate) fn gated_at(&self, head: &str, config: &Config) -> Result<Config, Refusal> {
+    pub(crate) fn gated_at(
+        &self,
+        head: &str,
+        config: &Config,
+    ) -> Result<Config, Refusal> {
         let approvals = self.file(head, "build/approvals.toml")?;
         let routing = self.file(head, "build/routing.toml")?;
         Ok(config.with_merge_gate(&approvals, &routing)?)
@@ -92,11 +134,17 @@ impl<'m> MainHead<'m> {
 
     /// Whether the daemon brings the versions of co, by `version.toml` in `head`, a commit of origin/main, and so the one
     /// whose request `linked_by` linked.
-    pub(crate) fn brings(&self, head: &str, linked_by: Option<&str>) -> Result<bool, Refusal> {
+    pub(crate) fn brings(
+        &self,
+        head: &str,
+        linked_by: Option<&str>,
+    ) -> Result<bool, Refusal> {
         if linked_by != Some(WATCHER) {
             return Ok(false);
         }
-        Ok(Trials::read(&self.file(head, Trials::FILE)?)?.next.is_some())
+        Ok(Trials::read(&self.file(head, Trials::FILE)?)?
+            .next
+            .is_some())
     }
 
     /// The main branches whose checks `head`, a commit of origin/main, has watched.

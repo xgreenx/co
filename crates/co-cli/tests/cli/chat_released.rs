@@ -1,19 +1,40 @@
 //! What the application may tell of the company's tasks, over a real store.
 
-use std::fs;
-use std::sync::Arc;
+use std::{
+    fs,
+    sync::Arc,
+};
 
-use co_cli::cmd::slack::released::ReleasedTasks;
-use co_cli::cmd::slack::shelf::Pages as _;
-use co_core::{Build, KeptBack, PrLinked, Released, StaffLimits};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{URL, session};
+use co_cli::cmd::slack::{
+    released::ReleasedTasks,
+    shelf::Pages as _,
+};
+use co_core::{
+    Build,
+    KeptBack,
+    PrLinked,
+    Released,
+    StaffLimits,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        URL,
+        session,
+    },
+};
 use co_ledger::decisions::KeptLedger;
 use co_page::tasks::OpenTasks;
 use co_reader::SlackLevel;
 use co_watch::unnamed::StoreScreens;
 
-use crate::chat_tasks::{ADA, Office, Outcome, message, words};
+use crate::chat_tasks::{
+    ADA,
+    Office,
+    Outcome,
+    message,
+    words,
+};
 
 impl Office {
     fn released(&self) -> Outcome<ReleasedTasks> {
@@ -44,7 +65,10 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
     office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
     let id = office.opens(&message(1))?;
     let folder = office.company.root().join(id.to_string());
-    fs::write(folder.join("intake.md"), "- **Goal**: A red door. It costs little.\n")?;
+    fs::write(
+        folder.join("intake.md"),
+        "- **Goal**: A red door. It costs little.\n",
+    )?;
     let released = office.released()?;
     assert_eq!(released.pages()?, []);
 
@@ -67,7 +91,11 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
     let lines: Vec<&str> = page.text.lines().skip(1).collect();
     assert_eq!(
         lines,
-        ["goal: A red door.", "step: intake", &format!("open change: {URL}")]
+        [
+            "goal: A red door.",
+            "step: intake",
+            &format!("open change: {URL}")
+        ]
     );
 
     office.writes(&id.to_string(), KeptBack::default())?;
@@ -82,7 +110,10 @@ fn a_text_that_names_a_task_nobody_released_is_not_told() -> Outcome {
     let manager = session("local_manager");
     let (goal, title) = (
         office.company.create("Paint the door", &manager).id,
-        office.company.create("Paint what T-0001 built", &manager).id,
+        office
+            .company
+            .create("Paint what T-0001 built", &manager)
+            .id,
     );
     let intake = office.company.root().join(&goal).join("intake.md");
     fs::write(intake, "- **Goal**: A red door once t-0001 is done.\n")?;
@@ -90,13 +121,21 @@ fn a_text_that_names_a_task_nobody_released_is_not_told() -> Outcome {
         office.writes(task, Released {})?;
     }
     let released = office.released()?;
-    let told = || -> Outcome<Vec<String>> { Ok(released.pages()?.into_iter().map(|page| page.text).collect()) };
+    let told = || -> Outcome<Vec<String>> {
+        Ok(released
+            .pages()?
+            .into_iter()
+            .map(|page| page.text)
+            .collect())
+    };
     assert_eq!(told()?, [format!("{goal}: Paint the door\nstep: intake\n")]);
 
     office.writes("T-0001", Released {})?;
     let told = told()?;
     let whole = [
-        format!("{goal}: Paint the door\ngoal: A red door once t-0001 is done.\nstep: intake\n"),
+        format!(
+            "{goal}: Paint the door\ngoal: A red door once t-0001 is done.\nstep: intake\n"
+        ),
         format!("{title}: Paint what T-0001 built\nstep: intake\n"),
     ];
     assert!(whole.iter().all(|page| told.contains(page)), "{told:?}");

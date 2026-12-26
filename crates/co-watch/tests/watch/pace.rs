@@ -1,16 +1,39 @@
 //! The weekly budget's duty: when it tells, which accounts count, and what `budget.toml` may hold.
 
-use std::fs;
-use std::path::Path;
+use std::{
+    fs,
+    path::Path,
+};
 
-use co_core::{Build, ConfigError, MANAGER, Refusal};
+use co_core::{
+    Build,
+    ConfigError,
+    MANAGER,
+    Refusal,
+};
 use co_messages::messages::record::Wake;
-use co_usage::Document;
-use co_usage::document::TaskSpend;
-use co_watch::duty::{Duty, Tell};
-use co_watch::pace::{Budget, Pace, PaceError, PaceTold, Spending};
-use jiff::civil::Date;
-use jiff::{SignedDuration, Timestamp};
+use co_usage::{
+    Document,
+    document::TaskSpend,
+};
+use co_watch::{
+    duty::{
+        Duty,
+        Tell,
+    },
+    pace::{
+        Budget,
+        Pace,
+        PaceError,
+        PaceTold,
+        Spending,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+    civil::Date,
+};
 use tempfile::TempDir;
 
 const NOON: &str = "2026-12-23T12:00:00Z";
@@ -57,7 +80,11 @@ impl Desk {
 
     /// A pass at `now` over a file whose accounts are `rows`.
     fn pass(&mut self, rows: &str, now: Timestamp) -> Vec<Tell> {
-        fs::write(&self.duty.file, format!(r#"{{"accounts": {{{rows}}}, "updated": 1}}"#)).expect("the file");
+        fs::write(
+            &self.duty.file,
+            format!(r#"{{"accounts": {{{rows}}}, "updated": 1}}"#),
+        )
+        .expect("the file");
         self.duty.pass(&mut self.told, now).expect("a pass")
     }
 
@@ -70,7 +97,9 @@ impl Desk {
 /// An account that used `used` and whose week ends `left` hours after noon.
 fn week(name: &str, used: f64, left: i64) -> String {
     let reset = (noon() + HOUR * i32::try_from(left).expect("hours")).as_second();
-    format!(r#""{name}": {{"error": null, "7d": {{"utilization": {used}, "reset": {reset}, "status": "x"}}}}"#)
+    format!(
+        r#""{name}": {{"error": null, "7d": {{"utilization": {used}, "reset": {reset}, "status": "x"}}}}"#
+    )
 }
 
 fn noon() -> Timestamp {
@@ -95,16 +124,25 @@ fn the_manager_hears_once_a_day_while_more_is_used_than_has_passed() {
                 is stopped. The accounts, each counted alike:\n\n- `a`: 90% used, 50% passed\n- `b`: 20% used, 50% \
                 passed\n\nThe tasks that used the most since 2026-12-17, at list prices:\n- T-2: $90\n- T-4: $20\n- \
                 T-5: $7";
-    assert_eq!(desk.pass(&ahead, noon()), [Tell::notice(MANAGER, text, Wake::Now)]);
+    assert_eq!(
+        desk.pass(&ahead, noon()),
+        [Tell::notice(MANAGER, text, Wake::Now)]
+    );
     assert_eq!(desk.pass(&ahead, noon() + HOUR), [], "told");
     assert_eq!(desk.pass(&even, noon() + HOUR), [], "behind again");
-    assert_eq!(desk.pass(&ahead, noon() + HOUR * 2), [], "a use that wavers");
+    assert_eq!(
+        desk.pass(&ahead, noon() + HOUR * 2),
+        [],
+        "a use that wavers"
+    );
     desk.duty.spending = Spent(None);
     desk.told.at = Some(noon() - HOUR * 24);
     let tells = desk.pass(&ahead, noon());
     assert_eq!(tells.len(), 1, "a day later");
     assert!(
-        tells[0].text.ends_with("What the tasks used does not read: no tally"),
+        tells[0]
+            .text
+            .ends_with("What the tasks used does not read: no tally"),
         "{}",
         tells[0].text
     );
@@ -124,7 +162,10 @@ fn an_account_without_a_week_that_runs_is_named_and_not_counted() {
     ];
     let tells = desk.pass(&rows.join(","), noon());
     let text = &tells.first().expect("a message").text;
-    assert!(text.contains("60.0% of it is used, and 50.0% of the week"), "{text}");
+    assert!(
+        text.contains("60.0% of it is used, and 50.0% of the week"),
+        "{text}"
+    );
     for line in [
         "- `over`: not counted, its week is over",
         "- `far`: not counted, no week",
@@ -135,7 +176,11 @@ fn an_account_without_a_week_that_runs_is_named_and_not_counted() {
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
-    assert_eq!(desk.pass(&rows[3..].join(","), noon() + HOUR * 48), [], "none counts");
+    assert_eq!(
+        desk.pass(&rows[3..].join(","), noon() + HOUR * 48),
+        [],
+        "none counts"
+    );
 }
 
 /// Where a list names the accounts that count, the others are neither counted nor named, and one the accounts' file
@@ -150,8 +195,14 @@ fn a_list_names_the_accounts_that_count() {
     let rows = [week("a", 0.8, 84), week("b", 0.4, 84), week("c", 0.0, 84)].join(",");
     let tells = desk.pass(&rows, noon());
     let text = &tells.first().expect("a message").text;
-    assert!(text.contains("60.0% of it is used, and 50.0% of the week"), "{text}");
-    assert!(text.contains("- `gone`: not counted, its use is not known"), "{text}");
+    assert!(
+        text.contains("60.0% of it is used, and 50.0% of the week"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- `gone`: not counted, its use is not known"),
+        "{text}"
+    );
     assert!(!text.contains("`c`"), "{text}");
     assert_eq!(desk.duty.follows(), [desk.duty.file.clone(), list.clone()]);
     fs::write(&list, "\n").expect("the list");
@@ -167,20 +218,31 @@ fn it_follows_the_accounts_file_and_fails_without_it() {
     let error = desk.duty.pass(&mut desk.told, noon()).expect_err("no file");
     assert!(matches!(error, PaceError::Unread { .. }), "{error}");
     fs::write(&desk.duty.file, "[]").expect("the file");
-    let error = desk.duty.pass(&mut desk.told, noon()).expect_err("no accounts");
+    let error = desk
+        .duty
+        .pass(&mut desk.told, noon())
+        .expect_err("no accounts");
     assert!(matches!(error, PaceError::Accounts { .. }), "{error}");
 }
 
 #[test]
 fn the_settings_name_the_file_or_none() {
     let desk = Desk::new(None);
-    let missing = Budget::of(&Build::at(desk.folder.path())).expect("no file is no budget");
+    let missing =
+        Budget::of(&Build::at(desk.folder.path())).expect("no file is no budget");
     assert_eq!(missing, Budget::default());
-    let budget = desk.budget("accounts = \"a/b.json\"").expect("the settings");
+    let budget = desk
+        .budget("accounts = \"a/b.json\"")
+        .expect("the settings");
     assert_eq!(budget.accounts.as_deref(), Some(Path::new("a/b.json")));
     assert_eq!(budget.counted, None);
-    let listed = desk.budget("accounts = \"a\"\ncounted = \"b\"").expect("the settings");
+    let listed = desk
+        .budget("accounts = \"a\"\ncounted = \"b\"")
+        .expect("the settings");
     assert_eq!(listed.counted.as_deref(), Some(Path::new("b")));
     assert_eq!(desk.budget("# none").expect("the settings").accounts, None);
-    assert!(matches!(desk.budget("file = \"a\""), Err(ConfigError::Toml { .. })));
+    assert!(matches!(
+        desk.budget("file = \"a\""),
+        Err(ConfigError::Toml { .. })
+    ));
 }

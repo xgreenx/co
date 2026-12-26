@@ -1,33 +1,100 @@
 //! `co webhook`: deliveries sent over TCP to a listener on an ephemeral port, signed with a secret written to a
 //! temp folder, handed to a daemon that records each event it takes.
 
-use std::fs::{self, Permissions};
-use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    io::{
+        ErrorKind,
+        Read,
+        Write,
+    },
+    net::{
+        SocketAddr,
+        TcpListener,
+        TcpStream,
+    },
+    os::unix::fs::{
+        PermissionsExt,
+        symlink,
+    },
+    path::PathBuf,
+    process::Command,
+    sync::{
+        Arc,
+        Condvar,
+        Mutex,
+        atomic::{
+            AtomicBool,
+            Ordering,
+        },
+        mpsc,
+    },
+    thread,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::company::APP_LOGIN;
-use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
-use co_fixtures::crowded::{At, Crowded};
+use co_core::{
+    company::APP_LOGIN,
+    daemon::{
+        Caller,
+        Daemon,
+        Handler,
+        Reply,
+        Route,
+        Unanswered,
+    },
+};
+use co_fixtures::crowded::{
+    At,
+    Crowded,
+};
 use co_github::PostId;
-use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost, PrChange};
-use co_watch::hook::{Arrivals, BODIES, BODY_MAX, CONNECTIONS, Deadlines, Kind, Listener, Secret, SecretError, Status};
-use co_watch::prs::Hears;
-use hmac::{Hmac, KeyInit, Mac};
-use serde_json::value::{RawValue, to_raw_value};
+use co_watch::{
+    event::{
+        By,
+        GitHubEvent,
+        GitHubRoute,
+        MissedRoute,
+        OutsidePost,
+        PrChange,
+    },
+    hook::{
+        Arrivals,
+        BODIES,
+        BODY_MAX,
+        CONNECTIONS,
+        Deadlines,
+        Kind,
+        Listener,
+        Secret,
+        SecretError,
+        Status,
+    },
+    prs::Hears,
+};
+use hmac::{
+    Hmac,
+    KeyInit,
+    Mac,
+};
+use serde_json::value::{
+    RawValue,
+    to_raw_value,
+};
 use sha2::Sha256;
 use tempfile::TempDir;
 
 /// The secret the suite's listener holds.
 const KEY: &str = "5c1f0e3a9b7d24681ace0f9e8d7c6b5a49382716051f2e3d4c5b6a7980a1b2c3";
 /// A secret GitHub was never given.
-const OTHER_KEY: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+const OTHER_KEY: &str =
+    "0000000000000000000000000000000000000000000000000000000000000000";
 const DELIVERY: &str = "72d3162e-cc78-11e3-81ab-4c9367dc0958";
 const PULL_REQUEST: &str = include_str!("fixtures/hook/pull_request.json");
 const CHECK_SUITE: &str = include_str!("fixtures/hook/check_suite.json");
@@ -119,7 +186,12 @@ impl Hold {
 
 impl Daemon for Taken {
     /// The trait carries the ask and the reply as JSON lines, so the event is read back into its type here.
-    fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+    fn ask_line(
+        &self,
+        route: &str,
+        ask: &RawValue,
+        _deadline: Duration,
+    ) -> Result<Box<RawValue>, Unanswered> {
         if route == MissedRoute::NAME {
             *self.missed.told.lock().unwrap() += 1;
             self.missed.came.notify_all();
@@ -127,7 +199,9 @@ impl Daemon for Taken {
         }
         assert_eq!(route, "watch.github");
         self.hold.pass();
-        if self.down.load(Ordering::SeqCst) || self.refuse_next.swap(false, Ordering::SeqCst) {
+        if self.down.load(Ordering::SeqCst)
+            || self.refuse_next.swap(false, Ordering::SeqCst)
+        {
             return Err(Unanswered::NotRunning);
         }
         self.events
@@ -248,7 +322,10 @@ impl<'a> Sent<'a> {
 fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
     let hook = Hook::start();
 
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Accepted.answer()
+    );
 
     let taken = hook.taken();
     assert_eq!(taken.len(), 1);
@@ -275,7 +352,10 @@ fn a_signed_delivery_reaches_the_daemon_as_its_kind_repo_number_and_head() {
 fn a_check_suite_names_its_commit_and_its_one_pull_request() {
     let hook = Hook::start();
 
-    assert_eq!(hook.deliver("check_suite", CHECK_SUITE), Status::Accepted.answer());
+    assert_eq!(
+        hook.deliver("check_suite", CHECK_SUITE),
+        Status::Accepted.answer()
+    );
 
     let taken = hook.taken();
     assert_eq!(taken.len(), 1);
@@ -303,7 +383,10 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
         let body = CHECK_SUITE
             .replacen("completed", action, 1)
             .replace(r#""check_suite""#, &format!(r#""{kind}""#))
-            .replace(r#""conclusion": "failure""#, &format!(r#""conclusion": {conclusion}"#));
+            .replace(
+                r#""conclusion": "failure""#,
+                &format!(r#""conclusion": {conclusion}"#),
+            );
         let hook = Hook::start();
         assert_eq!(hook.deliver(kind, &body), Status::Accepted.answer());
         let taken = hook.taken();
@@ -324,7 +407,10 @@ fn a_run_names_the_file_of_its_workflow() {
         let ended = r#""conclusion": "failure""#;
         run.replacen(ended, &format!(r#"{ended}, "path": "{path}""#), 1)
     };
-    let (plain, on_branch) = (at(".github/workflows/ship.yml"), at(".github/workflows/ship.yml@a/b"));
+    let (plain, on_branch) = (
+        at(".github/workflows/ship.yml"),
+        at(".github/workflows/ship.yml@a/b"),
+    );
     for (kind, body, workflow) in [
         ("workflow_run", plain.as_str(), Some("ship.yml")),
         ("workflow_run", on_branch.as_str(), Some("ship.yml")),
@@ -332,7 +418,11 @@ fn a_run_names_the_file_of_its_workflow() {
     ] {
         let hook = Hook::start();
         assert_eq!(hook.deliver(kind, body), Status::Accepted.answer());
-        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.workflow).collect();
+        let taken: Vec<_> = hook
+            .taken()
+            .into_iter()
+            .map(|event| event.workflow)
+            .collect();
         assert_eq!(taken, [workflow.map(str::to_owned)], "{kind}");
     }
 }
@@ -346,7 +436,9 @@ fn a_push_names_the_branch_it_moved() {
         ("refs/tags/v1", None),
     ] {
         let after = "a".repeat(40);
-        let body = format!(r#"{{"ref": "{moved}", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#);
+        let body = format!(
+            r#"{{"ref": "{moved}", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#
+        );
         let hook = Hook::start();
         assert_eq!(hook.deliver("push", &body), Status::Accepted.answer());
         let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
@@ -366,9 +458,16 @@ fn a_pull_request_s_event_says_what_it_did() {
         ("edited", PrChange::Aside),
         ("review_requested", PrChange::Aside),
     ] {
-        let body = PULL_REQUEST.replacen(r#""action": "closed""#, &format!(r#""action": "{action}""#), 1);
+        let body = PULL_REQUEST.replacen(
+            r#""action": "closed""#,
+            &format!(r#""action": "{action}""#),
+            1,
+        );
         let hook = Hook::start();
-        assert_eq!(hook.deliver("pull_request", &body), Status::Accepted.answer());
+        assert_eq!(
+            hook.deliver("pull_request", &body),
+            Status::Accepted.answer()
+        );
         let taken: Vec<_> = hook.taken().iter().map(|event| event.change).collect();
         assert_eq!(taken, [Some(change)], "{action}");
     }
@@ -469,10 +568,16 @@ fn heads_with_no_body_hold_no_room_from_a_delivery() {
             sender
         })
         .collect();
-    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a head")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the listener read a head"
+    )]
     thread::sleep(HEADS_READ);
 
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Accepted.answer()
+    );
 
     assert_eq!(hook.taken().len(), 1);
     drop(held);
@@ -496,10 +601,16 @@ fn a_delivery_the_bodies_leave_no_room_for_answers_503_and_the_daemon_is_told() 
             sender
         })
         .collect();
-    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a body")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the listener read a body"
+    )]
     thread::sleep(HEADS_READ);
 
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Unavailable.answer()
+    );
 
     // The two bodies end before their time does, so the word is of the delivery.
     drop(held);
@@ -524,8 +635,14 @@ fn a_header_given_twice_is_refused() {
 fn a_redelivery_is_accepted_and_handed_on_once() {
     let hook = Hook::start();
 
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Accepted.answer()
+    );
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Accepted.answer()
+    );
 
     assert_eq!(hook.taken().len(), 1);
 }
@@ -590,10 +707,16 @@ fn a_delivery_the_daemon_does_not_take_answers_503_and_its_redelivery_is_handed_
     let hook = Hook::start();
     hook.taken.down.store(true, Ordering::SeqCst);
 
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Unavailable.answer()
+    );
     hook.taken.missed.wait(1);
     hook.taken.down.store(false, Ordering::SeqCst);
-    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
+    assert_eq!(
+        hook.deliver("pull_request", PULL_REQUEST),
+        Status::Accepted.answer()
+    );
 
     assert_eq!(hook.taken().len(), 1);
 }
@@ -606,17 +729,24 @@ fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
     let mut held: Vec<TcpStream> = (0..CONNECTIONS)
         .map(|_| {
             let mut sender = TcpStream::connect(hook.addr).unwrap();
-            sender.write_all(&request.as_bytes()[..request.len() - 10]).unwrap();
+            sender
+                .write_all(&request.as_bytes()[..request.len() - 10])
+                .unwrap();
             sender
         })
         .collect();
     let mut waiting = TcpStream::connect(hook.addr).unwrap();
     waiting.write_all(request.as_bytes()).unwrap();
-    waiting.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    waiting
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
 
     let unanswered = waiting.read(&mut [0; 1]).unwrap_err();
     assert!(
-        matches!(unanswered.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+        matches!(
+            unanswered.kind(),
+            ErrorKind::WouldBlock | ErrorKind::TimedOut
+        ),
         "{unanswered}"
     );
     assert_eq!(hook.taken(), []);
@@ -651,7 +781,10 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     assert_eq!(answer, Status::NotFound.answer());
     // Without a deadline of its own the head is refused with the body, at the read deadline.
     let elapsed = started.elapsed();
-    assert!((deadlines.head..deadlines.read).contains(&elapsed), "{elapsed:?}");
+    assert!(
+        (deadlines.head..deadlines.read).contains(&elapsed),
+        "{elapsed:?}"
+    );
     hook.taken.missed.wait(1);
 }
 
@@ -667,7 +800,9 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
     let started = Instant::now();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
-    stream.write_all(&request.as_bytes()[..request.len() - 10]).unwrap();
+    stream
+        .write_all(&request.as_bytes()[..request.len() - 10])
+        .unwrap();
 
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
@@ -675,7 +810,10 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
     assert_eq!(answer, Status::NotFound.answer());
     let elapsed = started.elapsed();
     // Without a deadline of its own the body is refused at the head's.
-    assert!((deadlines.read..deadlines.head).contains(&elapsed), "{elapsed:?}");
+    assert!(
+        (deadlines.read..deadlines.head).contains(&elapsed),
+        "{elapsed:?}"
+    );
     assert_eq!(hook.taken(), []);
     hook.taken.missed.wait(1);
 }
@@ -683,7 +821,8 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
 /// Break: take the author's type for none, and our App's comment is one from outside; read no `private`, and in a
 /// private repository a member who shows the membership to nobody is one.
 #[test]
-fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its_writer_s_tie() {
+fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its_writer_s_tie()
+ {
     let hook = Hook::start();
     let comment = |private: bool, login: &str, kind: &str, association: &str| {
         format!(
@@ -703,8 +842,14 @@ fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its
         (comment(false, "bo", "User", "MEMBER"), None),
         (comment(false, &format!("{app}[bot]"), "Bot", "NONE"), None),
         (comment(false, app, "User", "NONE"), from(By::Other)),
-        (comment(false, "tool[bot]", "Bot", "CONTRIBUTOR"), from(By::Bot)),
-        (comment(false, "cy", "User", "CONTRIBUTOR"), from(By::Contributor(41))),
+        (
+            comment(false, "tool[bot]", "Bot", "CONTRIBUTOR"),
+            from(By::Bot),
+        ),
+        (
+            comment(false, "cy", "User", "CONTRIBUTOR"),
+            from(By::Contributor(41)),
+        ),
         (comment(false, "cy", "User", "NONE"), from(By::Other)),
         (comment(true, "cy", "User", "NONE"), None),
     ];
@@ -714,10 +859,17 @@ fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its
             delivery: &delivery,
             ..Sent::github("issue_comment", body)
         };
-        assert_eq!(hook.send(sent.request().as_bytes()), Status::Accepted.answer());
+        assert_eq!(
+            hook.send(sent.request().as_bytes()),
+            Status::Accepted.answer()
+        );
         let taken = hook.taken();
         let event = taken.last().unwrap();
-        assert_eq!((event.number, event.outside), (Some(67), *outside), "{body}");
+        assert_eq!(
+            (event.number, event.outside),
+            (Some(67), *outside),
+            "{body}"
+        );
     }
     assert_eq!(hook.taken().len(), cases.len());
 }
@@ -758,8 +910,14 @@ fn a_secret_that_is_a_pipe_or_a_folder_is_refused_without_waiting() {
     let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
     assert!(made.success());
 
-    assert!(matches!(Secret::read(&pipe), Err(SecretError::NotAFile { .. })));
-    assert!(matches!(Secret::read(dir.path()), Err(SecretError::NotAFile { .. })));
+    assert!(matches!(
+        Secret::read(&pipe),
+        Err(SecretError::NotAFile { .. })
+    ));
+    assert!(matches!(
+        Secret::read(dir.path()),
+        Err(SecretError::NotAFile { .. })
+    ));
 }
 
 #[test]
@@ -807,14 +965,20 @@ struct Heard(Mutex<Vec<GitHubEvent>>);
 
 impl Hears for Heard {
     fn hear(&self, event: &GitHubEvent) {
-        self.0.lock().expect("an unpoisoned list").push(event.clone());
+        self.0
+            .lock()
+            .expect("an unpoisoned list")
+            .push(event.clone());
     }
 }
 
 #[test]
 fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     let (arrived, heard) = mpsc::sync_channel(1);
-    let caller = Caller { pid: 1, pid_version: 1 };
+    let caller = Caller {
+        pid: 1,
+        pid_version: 1,
+    };
     let prs = Arc::new(Heard::default());
     let buttons = Arc::new(Heard::default());
     let route = Arrivals {
@@ -838,7 +1002,11 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     assert_eq!(heard.try_iter().count(), 1);
     drop(heard);
     say("fourth");
-    assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [], "a text is no event");
+    assert_eq!(
+        *prs.0.lock().expect("an unpoisoned list"),
+        [],
+        "a text is no event"
+    );
 
     let event = GitHubEvent {
         delivery: Some(DELIVERY.parse().expect("a delivery id")),
@@ -855,7 +1023,10 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {
-        assert_eq!(*one.0.lock().expect("an unpoisoned list"), std::slice::from_ref(&event));
+        assert_eq!(
+            *one.0.lock().expect("an unpoisoned list"),
+            std::slice::from_ref(&event)
+        );
     }
 }
 

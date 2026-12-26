@@ -3,16 +3,62 @@
 
 use std::sync::Arc;
 
-use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Body, Decision, Group, MergesWithoutOwner, PrLinked, PrState, StaffLimits, Verdict};
-use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
-use co_github::{Head, Known, Login, MergeState, MergeStatus};
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::{PrHold, Record, Wake};
-use co_watch::approved::Approved;
-use co_watch::duty::{Duty as _, Passed, RETRY};
+use co_core::{
+    Body,
+    Decision,
+    Group,
+    MergesWithoutOwner,
+    PrLinked,
+    PrState,
+    StaffLimits,
+    Verdict,
+    company::{
+        APP_LOGIN,
+        OWNER,
+    },
+};
+use co_fixtures::{
+    github::{
+        ALL_METHODS,
+        Batch,
+        FakeGitHub,
+    },
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        blocker,
+        commit_id,
+        pull,
+        resolved,
+        session,
+        subject,
+        verdict_of,
+    },
+};
+use co_github::{
+    Head,
+    Known,
+    Login,
+    MergeState,
+    MergeStatus,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::record::{
+        PrHold,
+        Record,
+        Wake,
+    },
+};
+use co_watch::{
+    approved::Approved,
+    duty::{
+        Duty as _,
+        Passed,
+        RETRY,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -77,7 +123,9 @@ impl Merges {
         github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.files.insert(URL.into(), vec!["src/lib.rs".into()]);
-        github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
+        github
+            .merge_state
+            .insert(URL.into(), state(MergeStatus::Clean));
         Merges {
             desk: Desk::planned(&[]),
             github: Arc::new(github),
@@ -94,7 +142,10 @@ impl Merges {
 
     fn write(&self, by: &str, body: impl Into<Body>) {
         let by = session(&format!("local_{by}"));
-        self.desk.tasks.append(TASK, &by, body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &by, body.into(), None)
+            .unwrap();
     }
 
     /// `by`'s verdict on PR 9, which requires a developer and the team lead.
@@ -138,7 +189,11 @@ impl Merges {
     }
 
     /// The same of `duty`.
-    fn told_by(&self, duty: &mut Approved<FakeGitHub>, now: &str) -> Vec<(String, String)> {
+    fn told_by(
+        &self,
+        duty: &mut Approved<FakeGitHub>,
+        now: &str,
+    ) -> Vec<(String, String)> {
         self.desk.at(now);
         let passed = self.desk.duties.turn(duty);
         let Passed::Told(ids) = passed else {
@@ -160,7 +215,10 @@ impl Merges {
         let [(_, line)] = told.as_slice() else {
             panic!("one line: {told:?}")
         };
-        let (_, waits) = line.trim_end().split_once("waits for ").expect("what it waits for");
+        let (_, waits) = line
+            .trim_end()
+            .split_once("waits for ")
+            .expect("what it waits for");
         waits.to_owned()
     }
 }
@@ -169,7 +227,8 @@ impl Merges {
 #[test]
 fn an_approved_pr_is_told_to_its_lead_a_day_later_and_then_weekly() {
     let merges = Merges::approved();
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for its merge line\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for its merge line\n");
     let told = vec![(LEAD.to_owned(), line)];
     assert_eq!(merges.told(EARLY), vec![]);
     assert_eq!(merges.told(DUE), told);
@@ -201,7 +260,8 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
         .github()
         .files
         .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
-    let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 
@@ -215,7 +275,8 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
         word: None,
     };
     merges.write("developer", asks);
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 
@@ -223,14 +284,16 @@ fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
 /// week passes on a guess; or judge without the checks its approves say, and the managers hear of what the auditor
 /// cleared.
 #[test]
-fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read() {
+fn a_pr_of_the_companys_repo_with_a_path_the_owner_keeps_is_told_to_the_managers_once_its_files_are_read()
+ {
     let gate = || vec!["build/routing.toml".to_owned()];
     let mut merges = Merges::approved();
     merges.github().files.insert(URL.into(), gate());
     let files = std::mem::take(&mut merges.github().files);
     assert_eq!(merges.told(DUE), vec![]);
     merges.github().files = files;
-    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    let line =
+        format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 
     let mut cleared = Merges::approved();
@@ -296,9 +359,9 @@ fn a_held_pr_is_told_with_who_holds_it_since_when_and_why() {
         .insert(URL.into(), state(MergeStatus::Dirty));
     let next = merges.told("2026-12-25T10:00:00Z");
     assert!(
-        next[0]
-            .1
-            .contains(&format!("a merge of main, which it conflicts with and {held}")),
+        next[0].1.contains(&format!(
+            "a merge of main, which it conflicts with and {held}"
+        )),
         "{next:?}"
     );
 }
@@ -427,9 +490,13 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     let github = merges.github();
     github.add(OWNERS, HEAD, &[]);
     github.head_states.insert(OWNERS.into(), open());
-    github.files.insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
+    github
+        .files
+        .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
     github.paused.insert("ada".to_owned());
-    let whom = |told: Vec<(String, String)>| told.into_iter().map(|(to, _)| to).collect::<Vec<_>>();
+    let whom = |told: Vec<(String, String)>| {
+        told.into_iter().map(|(to, _)| to).collect::<Vec<_>>()
+    };
     let mut duty = merges.duty();
     assert_eq!(whom(merges.told_by(&mut duty, DUE)), [MANAGER]);
     let now = DUE.parse().expect("a moment");

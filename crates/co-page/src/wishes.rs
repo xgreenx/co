@@ -2,19 +2,49 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::{Route, Serves};
-use co_core::{Build, PullRequestRef, Refusal, Repo, TaskId};
+use co_core::{
+    Build,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    TaskId,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_messages::members::KeptStaff;
-use co_shown::{Line, PageFile, Screens};
-use co_store::raised::TellsQuestions;
-use co_store::store::ReadStore;
-use co_store::task::Tasks as _;
-use co_store::{Plan, TableLine};
-use serde::{Deserialize, Serialize};
+use co_shown::{
+    Line,
+    PageFile,
+    Screens,
+};
+use co_store::{
+    Plan,
+    TableLine,
+    raised::TellsQuestions,
+    store::ReadStore,
+    task::Tasks as _,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::plans::{Named, Places, Plans, Progress, RowsNow, TaskRow, named, tasks};
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    plans::{
+        Named,
+        Places,
+        Plans,
+        Progress,
+        RowsNow,
+        TaskRow,
+        named,
+        tasks,
+    },
+    reader::Reader,
+};
 
 /// `page.wishes`: the list `page.toml` names, in its order.
 pub struct WishesRoute;
@@ -124,9 +154,12 @@ impl Serves for WishList {
         };
         let refused = |why: String| Refusal::new(format!("page.wishes: {path}: {why}"));
         let text = self.store.read(&path).map_err(|e| refused(e.to_string()))?;
-        let text = text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
+        let text =
+            text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
         let list = Plan::from(String::from_utf8_lossy(&text).as_ref());
-        let cells = list.lines().filter_map(|line| line.cell(ROW).map(str::to_owned));
+        let cells = list
+            .lines()
+            .filter_map(|line| line.cell(ROW).map(str::to_owned));
         let cells: Vec<String> = cells.collect();
         let places = self.staff.read(|index, _| Places::of(index))?;
         let plans = Plans::of(&self.store, cells.iter().flat_map(|cell| tasks(cell)));
@@ -160,7 +193,12 @@ struct Sources {
 
 impl Reader {
     /// The wish `line` of the list holds; none for a line that holds none, or names what the page never shows.
-    fn wish(&self, line: &TableLine<'_>, sources: &Sources, repos: &[Repo]) -> Option<Wish> {
+    fn wish(
+        &self,
+        line: &TableLine<'_>,
+        sources: &Sources,
+        repos: &[Repo],
+    ) -> Option<Wish> {
         let Sources { plans, places, now } = sources;
         let (kind, wish) = match (line.cell(ACTION), line.cell(WISH)) {
             (Some(action), _) => (Kind::Action, action),
@@ -187,9 +225,10 @@ impl Reader {
             match plan.row(&id).filter(|_| found) {
                 None => lost.extend(row.map(|row| LostRow { task, row })),
                 Some(written)
-                    if self
-                        .screen
-                        .names([task.as_str(), &written.line], &places.repos(task.as_str())) => {}
+                    if self.screen.names(
+                        [task.as_str(), &written.line],
+                        &places.repos(task.as_str()),
+                    ) => {}
                 Some(written) => {
                     let state = now.progress(&task, written);
                     rows.extend(row.map(|row| TaskRow { task, row, state }));
@@ -224,7 +263,9 @@ impl Reader {
 /// merge. All rows done says nothing of whether the thing is live, so the written state stands and differs.
 fn reckoned<'w>(written: &'w str, rows: &[TaskRow]) -> (&'w str, bool) {
     let states = rows.iter().map(|row| row.state);
-    let mut counted = states.filter(|state| *state != Progress::Dropped).peekable();
+    let mut counted = states
+        .filter(|state| *state != Progress::Dropped)
+        .peekable();
     if counted.peek().is_none() || ![PLANNED, IN_WORK].contains(&written) {
         return (written, false);
     }

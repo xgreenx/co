@@ -2,11 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use co_usage::Tokens;
-use co_usage::document::Ask;
-use co_usage::ledger::{Charge, Ledger, Member, Use};
-use jiff::Timestamp;
-use jiff::civil::date;
+use co_usage::{
+    Tokens,
+    document::Ask,
+    ledger::{
+        Charge,
+        Ledger,
+        Member,
+        Use,
+    },
+};
+use jiff::{
+    Timestamp,
+    civil::date,
+};
 
 #[test]
 fn a_standing_member_on_a_brief_counts_under_its_role_and_a_reviewer_as_review() {
@@ -34,11 +43,16 @@ fn a_standing_member_on_a_brief_counts_under_its_role_and_a_reviewer_as_review()
             agent: false,
         });
     }
-    let tasks = ledger.document(&Ask::default(), Timestamp::UNIX_EPOCH).tasks;
+    let tasks = ledger
+        .document(&Ask::default(), Timestamp::UNIX_EPOCH)
+        .tasks;
     let kinds: Vec<(&str, u64)> = tasks["T-0310"]
         .kinds
         .iter()
         .map(|(kind, tokens)| (kind.as_str(), tokens.input))
         .collect();
-    assert_eq!(kinds, vec![("assistant", 5), ("process-contractor", 3), ("review", 7)]);
+    assert_eq!(
+        kinds,
+        vec![("assistant", 5), ("process-contractor", 3), ("review", 7)]
+    );
 }

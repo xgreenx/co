@@ -1,11 +1,22 @@
 //! Who holds the machine, until when, and what is due at a moment: a reminder, the end of a hold, or the machine's own.
 
-use co_core::{MemberName, TaskId};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_core::{
+    MemberName,
+    TaskId,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::routes::Because;
-use crate::rules::DockerRules;
+use crate::{
+    routes::Because,
+    rules::DockerRules,
+};
 
 /// Whose a hold is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +97,11 @@ impl Holds {
     }
 
     /// The end a hold of `span` from `now` has.
-    fn end(span: SignedDuration, now: Timestamp, rules: &DockerRules) -> Result<Timestamp, HoldError> {
+    fn end(
+        span: SignedDuration,
+        now: Timestamp,
+        rules: &DockerRules,
+    ) -> Result<Timestamp, HoldError> {
         if !span.is_positive() {
             return Err(HoldError::NoTime);
         }
@@ -131,7 +146,9 @@ impl Holds {
     ) -> Result<Timestamp, HoldError> {
         let until = Self::end(span, now, rules)?;
         let mut held = self.holds.iter_mut();
-        let hold = held.find(|hold| hold.holder == *holder).ok_or(HoldError::NotHeld)?;
+        let hold = held
+            .find(|hold| hold.holder == *holder)
+            .ok_or(HoldError::NotHeld)?;
         if until > hold.until {
             hold.until = until;
             hold.reminded = span <= rules.remind;
@@ -156,7 +173,9 @@ impl Holds {
             false => None,
         };
         // A sum past the end of time never comes due.
-        let at = |from: Timestamp, span: SignedDuration| from.checked_add(span).unwrap_or(Timestamp::MAX);
+        let at = |from: Timestamp, span: SignedDuration| {
+            from.checked_add(span).unwrap_or(Timestamp::MAX)
+        };
         let off = self.unheld.map(|since| at(since, rules.grace));
         let mut remind = Vec::new();
         for hold in &mut self.holds {

@@ -1,16 +1,56 @@
 //! The approval that a manager's `co pr merge` gives from the owner's account ahead of its merge, where GitHub lacks
 //! that alone and the company names the repository for it.
 
-use std::{fmt, slice};
+use std::{
+    fmt,
+    slice,
+};
 
-use co_core::company::OWNER;
-use co_core::{Account, Decision, Doer, MANAGER, Message, PrState, RoleKey, Sha};
-use co_github::{Answers, Before, GitHubReview, MergeState};
-use co_store::store::{Store, Write};
+use co_core::{
+    Account,
+    Decision,
+    Doer,
+    MANAGER,
+    Message,
+    PrState,
+    RoleKey,
+    Sha,
+    company::OWNER,
+};
+use co_github::{
+    Answers,
+    Before,
+    GitHubReview,
+    MergeState,
+};
+use co_store::store::{
+    Store,
+    Write,
+};
 
 use super::{
-    Act, ActError, Acting, AskedAt, Blocked, Company, CompanyError, GitHub, MergeMethod, MergeRequest, MergeStatus,
-    Merged, Merging, Reading, Refusal, Seen, State, Stop, StopKind, Tasks as _, Yes, called,
+    Act,
+    ActError,
+    Acting,
+    AskedAt,
+    Blocked,
+    Company,
+    CompanyError,
+    GitHub,
+    MergeMethod,
+    MergeRequest,
+    MergeStatus,
+    Merged,
+    Merging,
+    Reading,
+    Refusal,
+    Seen,
+    State,
+    Stop,
+    StopKind,
+    Tasks as _,
+    Yes,
+    called,
 };
 use crate::answers::NoCallers;
 
@@ -34,7 +74,10 @@ struct Given<'r> {
 
 impl MergeRequest {
     fn unapproved(&self, why: impl fmt::Display) -> Refusal {
-        Refusal::new(format!("{} is not approved from {OWNER}'s account: {why}.", self.pr))
+        Refusal::new(format!(
+            "{} is not approved from {OWNER}'s account: {why}.",
+            self.pr
+        ))
     }
 }
 
@@ -66,10 +109,13 @@ impl Company<'_, Store> {
         // What was read before may be another run's past.
         let Approvable { state, task, yes } = self.approvable(by, request)?;
         if !state.asks_approval() {
-            return Err(request.unapproved("GitHub asks for no approval any more; merge it again"));
+            return Err(request
+                .unapproved("GitHub asks for no approval any more; merge it again"));
         }
         if self.approval_stands(by.github, request)? {
-            return Err(request.unapproved(format!("one stands at {sha}, and GitHub still asks for another")));
+            return Err(request.unapproved(format!(
+                "one stands at {sha}, and GitHub still asks for another"
+            )));
         }
         // Checked ahead of the approval, so faulty files are never approved; `land` looks again, as main may move.
         self.files_pass(by, request)?;
@@ -101,9 +147,11 @@ impl Company<'_, Store> {
                 self.records(&given, &format!("It was not approved: {why}."))?;
                 return Err(request.unapproved(why));
             }
-            Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => {
-                Err(request.unapproved(format!("whether it is, GitHub doesn't tell: {}", first.unwrap_or(why))))
-            }
+            Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => Err(request
+                .unapproved(format!(
+                    "whether it is, GitHub doesn't tell: {}",
+                    first.unwrap_or(why)
+                ))),
         };
         let merged = merged
             .map(|merged| Merged {
@@ -150,7 +198,11 @@ impl Company<'_, Store> {
     }
 
     /// Whether an approval from the owner's account stands at the commit that `request` names.
-    fn approval_stands(&self, github: &impl GitHub, request: &MergeRequest) -> Result<bool, CompanyError> {
+    fn approval_stands(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+    ) -> Result<bool, CompanyError> {
         let reviews = github.reviews(&request.pr)?;
         Ok(reviews
             .iter()
@@ -214,7 +266,9 @@ impl Company<'_, Store> {
         }
         let named = by.acts.passed_checks(&pr.repo);
         let record = github.head_record(pr)?;
-        record.proves(sha, named).map_err(|why| no(why.to_string()))?;
+        record
+            .proves(sha, named)
+            .map_err(|why| no(why.to_string()))?;
         Ok(Approvable {
             task: task.id.clone(),
             state,
@@ -233,11 +287,14 @@ impl Company<'_, Store> {
         };
         let store = self.store;
         store
-            .write(|write: &mut Write<'_>| self.append(write, &given.task, said.into(), Some(text)))
+            .write(|write: &mut Write<'_>| {
+                self.append(write, &given.task, said.into(), Some(text))
+            })
             .map_err(|why: CompanyError| {
-                given
-                    .request
-                    .unapproved(format!("its thread can't be written: {}", Refusal::from(why).reason()))
+                given.request.unapproved(format!(
+                    "its thread can't be written: {}",
+                    Refusal::from(why).reason()
+                ))
             })?;
         Ok(())
     }
@@ -255,11 +312,17 @@ impl Company<'_, Store> {
             .github
             .merge_states(slice::from_ref(pr))
             .and_then(Answers::whole)
-            .is_ok_and(|states| states.get(pr).is_some_and(|merge| merge.state == PrState::Merged));
+            .is_ok_and(|states| {
+                states
+                    .get(pr)
+                    .is_some_and(|merge| merge.state == PrState::Merged)
+            });
         let ends = match merged {
             true => format!("GitHub shows {pr} as merged now, so its approval stays."),
             false => match by.acting.withdraw(&given.act) {
-                Ok(()) => format!("The approval of {sha} that `co` gave from {OWNER}'s account stands no more."),
+                Ok(()) => format!(
+                    "The approval of {sha} that `co` gave from {OWNER}'s account stands no more."
+                ),
                 Err(error) => format!(
                     "{sha} STAYS APPROVED from {OWNER}'s account, so anybody who may merge there can merge it: {error}. \
                      Dismiss that approval on {pr} now."
@@ -268,7 +331,9 @@ impl Company<'_, Store> {
         };
         let entry = format!("{} {ends}", why.reason());
         let unwritten = self.records(given, &entry).err();
-        let unwritten = unwritten.map(|why| format!("\n{}", why.reason())).unwrap_or_default();
+        let unwritten = unwritten
+            .map(|why| format!("\n{}", why.reason()))
+            .unwrap_or_default();
         Refusal::new(format!("{}\n{ends}{unwritten}", why.reason()))
     }
 }
@@ -284,9 +349,13 @@ impl State {
     fn approved_elsewhere(&self, head: &Sha) -> Option<String> {
         let others: Vec<String> = self
             .counted()
-            .filter(|verdict| verdict.decision != Decision::Approve || verdict.sha.as_ref() != Some(head))
+            .filter(|verdict| {
+                verdict.decision != Decision::Approve
+                    || verdict.sha.as_ref() != Some(head)
+            })
             .map(|verdict| format!("{} {}", called(verdict.role.as_str()), verdict.by))
             .collect();
-        (!others.is_empty()).then(|| format!("not approved at this very commit by {}", others.join(", ")))
+        (!others.is_empty())
+            .then(|| format!("not approved at this very commit by {}", others.join(", ")))
     }
 }

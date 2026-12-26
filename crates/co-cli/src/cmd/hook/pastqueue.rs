@@ -1,23 +1,45 @@
 //! A build or a test that a line starts past the queue, though the queue starts it, itself or through a script.
 
-use std::cell::{Cell, RefCell};
-use std::fmt::{self, Display, Formatter};
-use std::fs;
-use std::iter;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::{
+    cell::{
+        Cell,
+        RefCell,
+    },
+    fmt::{
+        self,
+        Display,
+        Formatter,
+    },
+    fs,
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    sync::LazyLock,
+};
 
 use co_core::pattern;
-use co_run::{Lanes, ProgramRun};
-use co_usage::shell::{Heredoc, Ran, Script};
+use co_run::{
+    Lanes,
+    ProgramRun,
+};
+use co_usage::shell::{
+    Heredoc,
+    Ran,
+    Script,
+};
 use regex::Regex;
 
-use crate::cmd::hook::closed::Text;
-use crate::cmd::hook::heard::SHELLS;
-use crate::cmd::hook::write::at;
+use crate::cmd::hook::{
+    closed::Text,
+    heard::SHELLS,
+    write::at,
+};
 
 /// A program that a line asks the shell the place of, as `"$(command -v cargo)"`.
-static LOOKED_UP: LazyLock<Regex> = pattern!(r"(?:\$\(|`)\s*(?:command -v|which)\s+([\w./-]+)\s*[)`]");
+static LOOKED_UP: LazyLock<Regex> =
+    pattern!(r"(?:\$\(|`)\s*(?:command -v|which)\s+([\w./-]+)\s*[)`]");
 
 /// A program that starts the command behind its own arguments.
 struct Starter {
@@ -37,13 +59,24 @@ const STARTERS: [Starter; 8] = [
     Starter::new(
         "xargs",
         "EIJLPRSns",
-        &["arg-file", "delimiter", "max-args", "max-chars", "max-procs"],
+        &[
+            "arg-file",
+            "delimiter",
+            "max-args",
+            "max-chars",
+            "max-procs",
+        ],
         0,
     ),
     Starter::new("stdbuf", "ioe", &["error", "input", "output"], 0),
     Starter::new("script", "tT", &[], 1),
     Starter::new("rustup", "", &[], 2),
-    Starter::new("sudo", "CDRTUghpu", &["chdir", "group", "host", "prompt", "user"], 0),
+    Starter::new(
+        "sudo",
+        "CDRTUghpu",
+        &["chdir", "group", "host", "prompt", "user"],
+        0,
+    ),
 ];
 /// A shell's long options that take the word after them.
 const SHELL_VALUED: [&str; 2] = ["--init-file", "--rcfile"];
@@ -126,7 +159,12 @@ impl Written {
 }
 
 impl Starter {
-    const fn new(name: &'static str, valued: &'static str, long: &'static [&'static str], own: usize) -> Starter {
+    const fn new(
+        name: &'static str,
+        valued: &'static str,
+        long: &'static [&'static str],
+        own: usize,
+    ) -> Starter {
         Starter {
             name,
             valued,
@@ -141,8 +179,12 @@ impl Starter {
         while let Some(option) = args.get(at).and_then(|word| word.strip_prefix('-')) {
             let mut letters = option.chars();
             let alone = letters.next().filter(|_| letters.next().is_none());
-            let long = option.strip_prefix('-').is_some_and(|name| self.long.contains(&name));
-            at += 1 + usize::from(long || alone.is_some_and(|letter| self.valued.contains(letter)));
+            let long = option
+                .strip_prefix('-')
+                .is_some_and(|name| self.long.contains(&name));
+            at += 1 + usize::from(
+                long || alone.is_some_and(|letter| self.valued.contains(letter)),
+            );
         }
         let set = args
             .iter()
@@ -160,7 +202,9 @@ impl<'w> Started<'w> {
         let name = PastQueue::name(program);
         if SHELLS.contains(&name) {
             let (mut first, mut inline, mut fed) = (0, false, false);
-            while let Some(option) = args.get(first).filter(|arg| arg.starts_with(['-', '+'])) {
+            while let Some(option) =
+                args.get(first).filter(|arg| arg.starts_with(['-', '+']))
+            {
                 let long = option.starts_with("--");
                 if !long && option.starts_with('-') && option.contains('n') {
                     return None;
@@ -214,7 +258,9 @@ impl Look<'_> {
             .or_else(|| self.scripts(&named, folder))
             .or_else(|| {
                 let inner = Text::Line.inner(&line);
-                inner.into_iter().find_map(|inner| self.line(inner.line, folder))
+                inner
+                    .into_iter()
+                    .find_map(|inner| self.line(inner.line, folder))
             })
     }
 
@@ -278,7 +324,9 @@ impl Look<'_> {
             }
             let set = ran.set.clone();
             let words = Look::words(ran);
-            if let Some(past) = Started::of(&words).and_then(|started| find(started, &folder)) {
+            if let Some(past) =
+                Started::of(&words).and_then(|started| find(started, &folder))
+            {
                 let set = set.into_iter().chain(past.set).collect();
                 return Some(PastQueue { set, ..past });
             }
@@ -346,7 +394,12 @@ impl ScriptText for Path {
 impl PastQueue {
     /// What `line`, run in `folder`, starts past the queue whose settings are `lanes`: a shell's own line in it, what
     /// stands in a `$(…)` and a script's commands included.
-    pub fn of(lanes: &Lanes, line: &str, home: &Path, folder: &Path) -> Option<PastQueue> {
+    pub fn of(
+        lanes: &Lanes,
+        line: &str,
+        home: &Path,
+        folder: &Path,
+    ) -> Option<PastQueue> {
         let look = Look {
             lanes,
             home,
@@ -378,7 +431,9 @@ impl PastQueue {
             }
         }
         if words[0] == "pnpm" {
-            if let Some(folder) = words.get(1).and_then(|word| word.strip_prefix("--dir=")) {
+            if let Some(folder) =
+                words.get(1).and_then(|word| word.strip_prefix("--dir="))
+            {
                 let folder = folder.to_owned();
                 words.splice(1..2, ["-C".to_owned(), folder]);
             }
@@ -389,13 +444,17 @@ impl PastQueue {
                 words[1] = "-C".to_owned();
             }
             let verb = if within { 3 } else { 1 };
-            if words.get(verb..verb + 2).is_some_and(|said| said == ["run", "test"]) {
+            if words
+                .get(verb..verb + 2)
+                .is_some_and(|said| said == ["run", "test"])
+            {
                 words.remove(verb);
             }
         }
-        let spelled = SPELLED
-            .iter()
-            .find(|(said, _)| words.len() >= said.len() && words.iter().zip(*said).all(|(word, said)| word == said));
+        let spelled = SPELLED.iter().find(|(said, _)| {
+            words.len() >= said.len()
+                && words.iter().zip(*said).all(|(word, said)| word == said)
+        });
         if let Some((said, meant)) = spelled {
             words.splice(..said.len(), meant.iter().map(|word| (*word).to_owned()));
         }
@@ -427,12 +486,15 @@ impl Display for PastQueue {
         }
         f.write_str("co run add --task <task> -- ")?;
         let queued = run.as_ref().map_or(&self.command, |run| &run.build);
-        f.write_str(&shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default())?;
+        f.write_str(
+            &shlex::try_join(queued.iter().map(String::as_str)).unwrap_or_default(),
+        )?;
         match &run {
             Some(run) => write!(f, "`. {}", run.start())?,
             None => f.write_str("`. It tells you when the run has ended.")?,
         }
-        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()]) {
+        if run.is_none() && queued.starts_with(&["cargo".to_owned(), "build".to_owned()])
+        {
             f.write_str(" Where you need no program, `cargo check` there is quicker.")?;
         }
         if !self.set.is_empty() {

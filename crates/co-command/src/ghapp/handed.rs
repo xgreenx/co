@@ -1,14 +1,30 @@
 //! The App's tokens as the daemon hands them out: a program of the company asks for one by its repository and what the
 //! call does there, and sees neither the App's key nor another's token.
 
-use std::fmt;
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    fmt,
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::daemon::{Daemon, Route, Unanswered, ask};
-use serde::{Deserialize, Serialize};
+use co_core::daemon::{
+    Daemon,
+    Route,
+    Unanswered,
+    ask,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::{Age, AppError, LONGEST, Mint, Scope};
+use super::{
+    Age,
+    AppError,
+    LONGEST,
+    Mint,
+    Scope,
+};
 
 /// How long a call waits for a token: longer than the daemon takes at most.
 const ANSWER: Duration = LONGEST.saturating_add(Duration::from_secs(5));
@@ -100,7 +116,9 @@ impl From<Result<String, AppError>> for Handed {
     fn from(minted: Result<String, AppError>) -> Handed {
         match minted {
             Ok(token) => Handed::Token(Secret(token)),
-            Err(AppError::NotInstalled { owner, installed }) => Handed::NotInstalled { owner, installed },
+            Err(AppError::NotInstalled { owner, installed }) => {
+                Handed::NotInstalled { owner, installed }
+            }
             Err(AppError::NoKey(key)) => Handed::NoKey(key),
             Err(AppError::NotHanded(why)) => Handed::None(why),
             Err(error) if error.unanswered() => Handed::Unanswered(error.to_string()),
@@ -113,7 +131,9 @@ impl From<Handed> for Result<String, AppError> {
     fn from(handed: Handed) -> Result<String, AppError> {
         Err(match handed {
             Handed::Token(Secret(token)) => return Ok(token),
-            Handed::NotInstalled { owner, installed } => AppError::NotInstalled { owner, installed },
+            Handed::NotInstalled { owner, installed } => {
+                AppError::NotInstalled { owner, installed }
+            }
             Handed::NoKey(key) => AppError::NoKey(key),
             Handed::Unanswered(why) => AppError::Unanswered(why),
             Handed::None(why) => AppError::NotHanded(why),
@@ -147,7 +167,9 @@ impl<D: Daemon, M: Mint> ByDaemon<D, M> {
             Ok(answer) => answered(answer),
             Err(why) => own(&self.own).map_err(|error| match error {
                 // The key is closed to this program, so the daemon's word is the one that helps.
-                AppError::KeyUnread { .. } | AppError::Sign { .. } => AppError::NotHanded(why.to_string()),
+                AppError::KeyUnread { .. } | AppError::Sign { .. } => {
+                    AppError::NotHanded(why.to_string())
+                }
                 error => error,
             }),
         }
@@ -168,7 +190,9 @@ impl<D: Daemon, M: Mint> Mint for ByDaemon<D, M> {
             account: account.to_owned(),
             age,
         };
-        self.or_own::<TokenRoute, _>(&wanted, Result::from, |own| own.reading(account, age))
+        self.or_own::<TokenRoute, _>(&wanted, Result::from, |own| {
+            own.reading(account, age)
+        })
     }
 
     fn forget(&self, repo: &str, token: &str) -> Result<(), AppError> {

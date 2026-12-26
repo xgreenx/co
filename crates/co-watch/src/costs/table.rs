@@ -1,10 +1,16 @@
 //! An hour as `co costs` prints it.
 
-use std::cmp::Reverse;
-use std::fmt;
+use std::{
+    cmp::Reverse,
+    fmt,
+};
 
-use super::compared::Middle;
-use super::{Compared, Cost, Hour};
+use super::{
+    Compared,
+    Cost,
+    Hour,
+    compared::Middle,
+};
 
 /// The hour, what costs the most first, and what costs clearly more than in the version before.
 pub struct Table {
@@ -43,7 +49,11 @@ impl fmt::Display for Table {
             commands,
             ..
         } = &self.hour;
-        writeln!(f, "co {version}, {} min from {began:.0}\n", served_ms / 60_000)?;
+        writeln!(
+            f,
+            "co {version}, {} min from {began:.0}\n",
+            served_ms / 60_000
+        )?;
         writeln!(
             f,
             "{:<34} {:>8} {:>9} {:>9} {:>8} {:>9}",
@@ -69,7 +79,10 @@ impl fmt::Display for Table {
             writeln!(f, "{name:<34} {runs:>8} {middle:>9} {slowest:>10}")?;
         }
         let Some(compared) = &self.compared else {
-            return writeln!(f, "\nNo version before this one has a full hour to compare with.");
+            return writeln!(
+                f,
+                "\nNo version before this one has a full hour to compare with."
+            );
         };
         let costlier = compared.costlier();
         let (now, before) = (&compared.now.version, &compared.before.version);
@@ -79,7 +92,10 @@ impl fmt::Display for Table {
                 "\nIn its first full hour {now} costs nowhere clearly more than {before}."
             );
         }
-        writeln!(f, "\nIn its first full hour {now} costs clearly more than {before}:")?;
+        writeln!(
+            f,
+            "\nIn its first full hour {now} costs clearly more than {before}:"
+        )?;
         for one in costlier {
             writeln!(f, "{one}")?;
         }

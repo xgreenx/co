@@ -1,7 +1,15 @@
 //! Who touched a pull request, from a `gh` that prints recorded answers.
 
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{GitHub, GitHubError, Login, Touched};
+use co_fixtures::github::{
+    Answer,
+    ScriptedGh,
+};
+use co_github::{
+    GitHub,
+    GitHubError,
+    Login,
+    Touched,
+};
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
 const FIRST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -64,27 +72,63 @@ fn each_commit_and_note_comes_with_who_made_it_and_when_it_last_changed() {
     let bo = Login::from("bo");
     assert_eq!(
         commits.collect::<Vec<_>>(),
-        [(FIRST.to_owned(), Some(bo.clone())), (MERGE.to_owned(), None)]
+        [
+            (FIRST.to_owned(), Some(bo.clone())),
+            (MERGE.to_owned(), None)
+        ]
     );
     let [comment, review] = touched.notes.as_slice() else {
-        panic!("a comment and the review that was sent: {:?}", touched.notes);
+        panic!(
+            "a comment and the review that was sent: {:?}",
+            touched.notes
+        );
     };
     assert_eq!(
         (&comment.author, comment.member, comment.says),
         (&Login::from("eve"), false, true)
     );
-    assert_eq!((&review.author, review.member, review.says), (&bo, true, true));
-    assert_eq!(review.since(), "2026-10-07T09:00:00+00:00".parse().expect("a time"));
+    assert_eq!(
+        (&review.author, review.member, review.says),
+        (&bo, true, true)
+    );
+    assert_eq!(
+        review.since(),
+        "2026-10-07T09:00:00+00:00".parse().expect("a time")
+    );
 }
 
 /// Break: answer the nodes GitHub gave without their count.
 #[test]
 fn a_list_that_github_cuts_is_an_error_and_never_a_shorter_list() {
     let cuts = [
-        ("the commits", Counts { commits: 3, ..WHOLE }),
-        ("the comments", Counts { comments: 101, ..WHOLE }),
-        ("the reviews", Counts { reviews: 101, ..WHOLE }),
-        ("the inline comments", Counts { inline: 51, ..WHOLE }),
+        (
+            "the commits",
+            Counts {
+                commits: 3,
+                ..WHOLE
+            },
+        ),
+        (
+            "the comments",
+            Counts {
+                comments: 101,
+                ..WHOLE
+            },
+        ),
+        (
+            "the reviews",
+            Counts {
+                reviews: 101,
+                ..WHOLE
+            },
+        ),
+        (
+            "the inline comments",
+            Counts {
+                inline: 51,
+                ..WHOLE
+            },
+        ),
     ];
     for (list, counts) in cuts {
         let told = read(counts).expect_err(list).to_string();
@@ -133,13 +177,27 @@ fn a_request_of_many_commits_is_read_page_by_page() {
         let further = (100..all)
             .step_by(100)
             .map(|from| further(from, all.min(from + 100), all, MERGE));
-        let script = ScriptedGh::new(&[first(all)].into_iter().chain(further).collect::<Vec<_>>());
+        let script =
+            ScriptedGh::new(&[first(all)].into_iter().chain(further).collect::<Vec<_>>());
         let commits = touched(&script).expect("who touched it").commits;
-        let read: Vec<String> = commits.iter().map(|commit| commit.sha.to_string()).collect();
-        assert_eq!(read, (0..all).map(|n| format!("{n:040x}")).collect::<Vec<_>>(), "{all}");
+        let read: Vec<String> = commits
+            .iter()
+            .map(|commit| commit.sha.to_string())
+            .collect();
+        assert_eq!(
+            read,
+            (0..all).map(|n| format!("{n:040x}")).collect::<Vec<_>>(),
+            "{all}"
+        );
         let after = script.calls().concat();
-        let after: Vec<&str> = after.iter().filter_map(|word| word.strip_prefix("after=")).collect();
-        let expected: Vec<String> = (100..all).step_by(100).map(|from| format!("c-{from}")).collect();
+        let after: Vec<&str> = after
+            .iter()
+            .filter_map(|word| word.strip_prefix("after="))
+            .collect();
+        let expected: Vec<String> = (100..all)
+            .step_by(100)
+            .map(|from| format!("c-{from}"))
+            .collect();
         assert_eq!(after, expected, "{all}");
     }
 }

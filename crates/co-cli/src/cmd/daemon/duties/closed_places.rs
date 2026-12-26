@@ -1,8 +1,10 @@
 use co_core::Refusal;
 
 use super::Starting;
-use crate::cmd::daemon::closedplaces::ClosedPlaces;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    closedplaces::ClosedPlaces,
+    common::Common,
+};
 
 impl Starting<'_> {
     /// Starts [`ClosedPlaces`].

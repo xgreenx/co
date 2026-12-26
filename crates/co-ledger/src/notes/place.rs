@@ -1,8 +1,17 @@
 //! Where the words a note rests on stand.
 
-use co_core::{At, DecisionId, PullRequestRef, Repo, UrlPath};
+use co_core::{
+    At,
+    DecisionId,
+    PullRequestRef,
+    Repo,
+    UrlPath,
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// An entry of a session's transcript and the words in it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -69,16 +78,22 @@ impl Source {
         match (self, other) {
             (Source::Decision { id }, Source::Decision { id: other }) => id == other,
             (Source::Ruling { id }, Source::Ruling { id: other })
-            | (Source::Message { id, .. }, Source::Message { id: other, .. }) => id == other,
+            | (Source::Message { id, .. }, Source::Message { id: other, .. }) => {
+                id == other
+            }
             (
-                Source::File { repository, path, .. },
+                Source::File {
+                    repository, path, ..
+                },
                 Source::File {
                     repository: other_repository,
                     path: other_path,
                     ..
                 },
             ) => (repository, path) == (other_repository, other_path),
-            (Source::Pull { link, .. }, Source::Pull { link: other, .. }) => link == other,
+            (Source::Pull { link, .. }, Source::Pull { link: other, .. }) => {
+                link == other
+            }
             (Source::Session(place), Source::Session(other)) => {
                 (&place.session, &place.entry) == (&other.session, &other.entry)
             }
@@ -91,7 +106,10 @@ impl Source {
         match self {
             Source::File { repository, .. } => Some(repository),
             Source::Pull { link, .. } => Some(&link.repo),
-            Source::Decision { .. } | Source::Ruling { .. } | Source::Message { .. } | Source::Session(_) => None,
+            Source::Decision { .. }
+            | Source::Ruling { .. }
+            | Source::Message { .. }
+            | Source::Session(_) => None,
         }
     }
 
@@ -100,7 +118,10 @@ impl Source {
         match self {
             Source::Decision { id } => Some(id.to_string()),
             Source::Pull { link, .. } => Some(link.to_string()),
-            Source::Ruling { .. } | Source::Message { .. } | Source::File { .. } | Source::Session(_) => None,
+            Source::Ruling { .. }
+            | Source::Message { .. }
+            | Source::File { .. }
+            | Source::Session(_) => None,
         }
     }
 
@@ -109,7 +130,9 @@ impl Source {
     /// moment in the place of a commit.
     pub fn found_at(&self, written: At) -> Option<String> {
         match self {
-            Source::File { repository, path, .. } => {
+            Source::File {
+                repository, path, ..
+            } => {
                 let written = Timestamp::from(written);
                 Some(format!(
                     "https://github.com/{repository}/blob/HEAD@%7B{written}%7D/{}",
@@ -117,7 +140,10 @@ impl Source {
                 ))
             }
             Source::Ruling { id } => Some(id.clone()),
-            Source::Decision { .. } | Source::Pull { .. } | Source::Message { .. } | Source::Session(_) => self.link(),
+            Source::Decision { .. }
+            | Source::Pull { .. }
+            | Source::Message { .. }
+            | Source::Session(_) => self.link(),
         }
     }
 

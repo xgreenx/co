@@ -1,8 +1,10 @@
 //! How busy the machine is.
 
-use std::fmt;
-use std::num::NonZeroUsize;
-use std::thread;
+use std::{
+    fmt,
+    num::NonZeroUsize,
+    thread,
+};
 
 /// How many threads ran or waited for a core over the last minute, beside the cores there are.
 #[derive(Clone, Copy, Debug, PartialEq)]

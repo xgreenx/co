@@ -1,6 +1,12 @@
 //! What a function takes first: an object, or plain data.
 
-use syn::{GenericArgument, Ident, PathArguments, ReturnType, Type};
+use syn::{
+    GenericArgument,
+    Ident,
+    PathArguments,
+    ReturnType,
+    Type,
+};
 
 /// The types of the standard library and of common crates that hold plain data: a text, a number, a list, a moment.
 const PLAIN: [&str; 60] = [
@@ -93,7 +99,10 @@ impl Taken {
     pub(crate) fn of(ty: &Type, generics: &[&Ident]) -> Option<Taken> {
         match ty {
             Type::Reference(reference) => {
-                Taken::of(&reference.elem, generics).map(|taken| Taken { lent: true, ..taken })
+                Taken::of(&reference.elem, generics).map(|taken| Taken {
+                    lent: true,
+                    ..taken
+                })
             }
             Type::Paren(inner) => Taken::of(&inner.elem, generics),
             Type::Group(inner) => Taken::of(&inner.elem, generics),
