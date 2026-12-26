@@ -11,22 +11,28 @@ use co_core::{
     Refusal, Routing, Sha, StaffLimits, StaffRow, Subject, TakeSaid, Taken, TaskId, Verdict,
 };
 use co_fixtures::AnySystem;
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::cost::{Cost, FEW, Line, MANY};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, app, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, linked, pull, session, step, verdict_of};
 use co_github::{
-    Act, ActError, Acting, Activity, Before, GitHub as _, Head, HeldBack, Known, MergeState, MergeStatus, RollupState,
-    Seen,
+    Act, ActError, Acting, Activity, Before, GitHub as _, Head, HeldBack, Known, MergeState, MergeStatus, OpenPull,
+    RollupState, Seen,
 };
+use co_messages::doubles::{NoSecret, OpenPrs, Unasked};
 use co_messages::members::KeptStaff;
+use co_messages::messages::record::{MergeLine, Record};
 use co_messages::msg::begun::Begun;
+use co_messages::msg::merge::Whose;
 use co_messages::question::Asking;
+use co_messages::send::Sending;
 use co_run::Runs;
 use co_store::task::{KeptFiles, NoCarry, Step, Tasks as _};
 use co_watch::approved::Approved;
 use co_watch::authorless::Authorless;
 use co_watch::calls::{CallBoard, CallNews, Calls, Looked as CallsLooked};
+use co_watch::crowded::Crowded;
 use co_watch::duty::{Duty, Passed};
 use co_watch::event::GitHubEvent;
 use co_watch::gripes::TopGripes;
@@ -36,6 +42,7 @@ use co_watch::leadlast::{LeadLast, Looked};
 use co_watch::leadless::Leadless;
 use co_watch::leftapprovals::LeftApprovalsDuty;
 use co_watch::leftrows::LeftRows;
+use co_watch::offers::{Judges, OfferNews, Offers};
 use co_watch::overtime::Overtime;
 use co_watch::published::Releases;
 use co_watch::recalls::Pushes;
@@ -51,6 +58,7 @@ use co_watch::unbegun::{Attendance, Clocks, Unbegun};
 use co_watch::unjudged::Unjudged;
 use co_watch::weekly::WeeklyRuns;
 
+use crate::crowded::{self, Judge};
 use crate::duties::Desk;
 
 const NOW: &str = "2026-12-17T10:05:00Z";
@@ -113,6 +121,15 @@ struct KeepsRows;
 impl TakesBack for KeepsRows {
     fn take_back(&self, _: &TaskId, _: Option<At>, _: Left) -> Result<(), Refusal> {
         Err(Refusal::new("no row is given back here"))
+    }
+}
+
+/// Tells of each merge line that the company merges it.
+struct OfTheCompany;
+
+impl Judges for OfTheCompany {
+    fn whose(&self, _: &MergeLine) -> Result<Whose, Refusal> {
+        Ok(Whose::Company)
     }
 }
 
@@ -225,6 +242,12 @@ impl Company {
                 desk.tasks.append(&task, &member, body, None).unwrap();
             }
         }
+        let open = (0..size as u64).map(|number| OpenPull {
+            pr: pull(&format!("https://github.com/{REPO}/pull/{}", 100 + number)),
+            // Its number is the second at which it opened.
+            ..crowded::open(number % 60, "docs/menu.md")
+        });
+        github.open_in.insert(REPO.to_owned(), open.collect());
         let github = Arc::new(github);
         Company { desk, github }
     }
@@ -472,6 +495,40 @@ impl Company {
         }
     }
 
+    fn crowded(&self) -> Crowded<FakeGitHub> {
+        Judge::over(&self.desk, Arc::clone(&self.github), CallBoard::default()).duty()
+    }
+
+    /// The duty over a merge line on each request.
+    fn offers(&self) -> Offers<FakeGitHub, OfTheCompany> {
+        for (number, url) in self.github.head_states.keys().enumerate() {
+            let line = MergeLine {
+                id: format!("M-{}", 900_000 + number).parse().unwrap(),
+                by: MEMBER.to_owned(),
+                pr: pull(url),
+                sha: self.github.head_states[url].sha.to_string(),
+                tested_on: None,
+                joint: false,
+                unnamed: None,
+                by_itself: None,
+                what: None,
+            };
+            self.desk.room.add(vec![Record::MergeLine(line)]).unwrap();
+        }
+        let sending = Sending {
+            room: Arc::clone(&self.desk.room),
+            staff: self.staff(),
+            secrets: Arc::new(NoSecret),
+            settlements: Arc::new(OpenPrs),
+            hearing: Arc::new(Unasked),
+            clock: Arc::new(StoppedAt(NOW.parse().unwrap())),
+            limits: Arc::default(),
+            roles: Arc::new(Build::compiled().roles().unwrap()),
+        };
+        let news = OfferNews::of(Arc::clone(&self.desk.room));
+        Offers::of(self.staff(), sending, Arc::clone(&self.github), OfTheCompany, news)
+    }
+
     fn left_approvals(&self) -> LeftApprovalsDuty<NothingLeft> {
         LeftApprovalsDuty {
             acting: NothingLeft,
@@ -680,4 +737,14 @@ fn the_left_approvals_duty_reads_each_task_once() {
 #[test]
 fn the_weekly_duty_reads_an_unchanged_store_once() {
     holds(Company::weekly);
+}
+
+#[test]
+fn the_crowded_duty_asks_for_the_open_requests_of_a_repository_at_once() {
+    holds(Company::crowded);
+}
+
+#[test]
+fn the_offers_duty_asks_for_the_heads_of_all_lines_at_once() {
+    holds(Company::offers);
 }

@@ -378,6 +378,24 @@ const LINES: &[Line] = &[
         first: &[],
         again: &[],
     },
+    Line {
+        of: "crowded",
+        first: &[LOG, STAMP],
+        again: &[],
+    },
+    Line {
+        of: "offers",
+        first: &[
+            LOG,
+            STAMP,
+            Grows {
+                what: What::Asked,
+                each: 1,
+                why: "the head of each merge line, all in one call",
+            },
+        ],
+        again: &[],
+    },
 ];
 
 /// The duties without a line: one that gets its line leaves, and none comes in.
@@ -386,14 +404,12 @@ const UNMEASURED: &[&str] = &[
     "company-checks",
     "conflicts",
     "costs",
-    "crowded",
     "daily",
     "dayreader",
     "deploys",
     "left-free",
     "locked sessions",
     "note-sources",
-    "offers",
     "old-rehearsals",
     "power",
     "safeguards",
