@@ -137,8 +137,6 @@ const REPO: &str = "your-login/your-company";
 const FIRST: &str = "https://github.com/your-login/your-company/pull/1";
 /// The branch of it.
 const BRANCH: &str = "hello";
-/// The commit `roles.toml` names until the company has one.
-const NO_COMMIT: &str = "0000000000000000000000000000000000000000";
 
 /// Nobody holds a pull request and nobody asked a question.
 struct Quiet;
@@ -284,14 +282,10 @@ impl Small {
     /// One that serves: its settings filled in and its prompts written on `main`.
     fn serving() -> Outcome<Small> {
         let small = Small::open()?;
-        let commit = small.push(&["build", "docs", "agents"], "The company");
-        for (file, from, to) in [
-            ("roles.toml", NO_COMMIT, commit.as_str()),
-            ("company.toml", "sample = true\n", ""),
-        ] {
-            let path = small.root().join("build").join(file);
-            fs::write(&path, fs::read_to_string(&path)?.replace(from, to))?;
-        }
+        small.push(&["build", "docs", "agents"], "The company");
+        let settings = small.root().join("build/company.toml");
+        let filled = fs::read_to_string(&settings)?.replace("sample = true\n", "");
+        fs::write(&settings, filled)?;
         small.co(&["roles", "gen"])?;
         small.push(&["build", ".claude"], "The prompts");
         Ok(small)
@@ -546,12 +540,7 @@ pub(crate) fn github(
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let small = Small::open()?;
-    let commit = small.push(&["build", "docs", "agents"], "The company");
-    let roles = small.root().join("build/roles.toml");
-    fs::write(
-        &roles,
-        fs::read_to_string(&roles)?.replace(NO_COMMIT, &commit),
-    )?;
+    small.push(&["build", "docs", "agents"], "The company");
     let refused = small
         .co(&["settings"])
         .expect_err("nobody filled it in")
@@ -656,10 +645,10 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     edit("build/company.toml", &|text| {
         Some(text.replace("sample = true\n", ""))
     })?;
-    let commit = small.push(&["build", "docs", "agents"], "The company");
+    small.push(&["build", "docs", "agents"], "The company");
     edit("build/roles.toml", &|text| {
         let (before, _) = text.split_once("[role.reviewer]")?;
-        Some(before.replace(NO_COMMIT, &commit))
+        Some(before.to_owned())
     })?;
     small.co(&["settings"])?;
     small.co(&["roles", "gen"])?;

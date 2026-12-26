@@ -117,6 +117,29 @@ impl Pinned {
         Ok(company)
     }
 
+    /// The same company with the texts in its own repository and no pin, and no `origin` that anything could come from.
+    pub(crate) fn unpinned() -> Outcome<Pinned> {
+        let company = Pinned::open()?;
+        for folder in ["agents", "roles"] {
+            let copied = Command::new("cp")
+                .arg("-R")
+                .arg(company.remote.join(folder))
+                .arg(&company.root)
+                .status()?;
+            assert!(copied.success(), "{folder}");
+        }
+        let pin = format!(
+            "repo = \"ada/personality\"\ncommit = \"{}\"\n",
+            company.commit
+        );
+        company.edit_roles(&pin, "")?;
+        company
+            .root
+            .commit_paths(&["agents", "roles", "build", "docs"], "texts");
+        fs::remove_dir_all(&company.remote)?;
+        Ok(company)
+    }
+
     /// The temporary folder holding the remote and the company.
     pub(crate) fn tmp(&self) -> &Path {
         self.folder.path()
@@ -178,9 +201,10 @@ impl Pinned {
         Ok(Catalog::load(&Build::at(self.root.join("build")))?)
     }
 
-    /// The personality the catalog pins, fetched from the remote.
+    /// The texts the catalog names, pinned ones fetched from the remote.
     pub(crate) fn personality(&self, catalog: &Catalog) -> Personality {
-        Personality::new(&self.root, catalog.pin.clone(), Some(self.url()))
+        Personality::new(&self.root, catalog.texts.clone(), Some(self.url()))
+            .expect("the version of the texts")
     }
 
     /// The composer of the company's files.
