@@ -56,15 +56,20 @@ impl Proofs<'_> {
         if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
             return Err(Refusal::new(format!("no trial of this machine passed {head}")));
         }
-        let changed = self
-            .main
-            .git(&["diff", "--name-only", &format!("{ORIGIN_MAIN}...{head}")])?;
-        if let Some(other) = changed.lines().find(|path| ![PIN, LOCKED].contains(path)) {
+        if let Some(other) = self.beside_pin(head)?.first() {
             return Err(Refusal::new(format!(
                 "{head} changes {other}, which is no part of the pin"
             )));
         }
         self.sound(&commit, head)
+    }
+
+    /// The files beside the pin that `head`, the request of a version, changes: the texts that the version lays.
+    pub(crate) fn beside_pin(&self, head: &Sha) -> Result<Vec<String>, Refusal> {
+        let range = format!("{ORIGIN_MAIN}...{head}");
+        let changed = self.main.git(&["diff", "--name-only", &range])?;
+        let beside = changed.lines().filter(|path| ![PIN, LOCKED].contains(path));
+        Ok(beside.map(str::to_owned).collect())
     }
 
     /// Refused unless what `head` pins is `commit`, on main with its checks passed, and a program of the pinned checksum

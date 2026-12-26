@@ -466,7 +466,9 @@ impl Way<'_> {
                 // As it was opened: the call that did ended before it told the daemon, which makes it ready.
                 out.print(format_args!("{request} is open and not offered yet\n"))?;
                 let trials = Trials::of(&Build::at(main.main.join(BUILT))).at(Stage::Request)?;
+                let laid = self.proofs().beside_pin(&open.head_sha).at(Stage::Request)?;
                 return Ok(End::Opened(Opened {
+                    laid,
                     pr: open.reference,
                     head: open.head_sha,
                     passed: trials.commands(),

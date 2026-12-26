@@ -4189,6 +4189,9 @@ fn a_version_brings_the_texts_that_it_lays() {
         body.contains("`build/laid.txt` is the text that this version lays"),
         "{body}"
     );
+    // A draft that no call of the daemon offered yet is told of with the same texts.
+    versions.drafts = true;
+    assert_eq!(versions.end(), End::Opened(opened));
     let refused = versions.merges(&head).expect_err("more than the pin").to_string();
     assert!(
         refused.ends_with("changes build/laid.txt, which is no part of the pin"),
