@@ -1,0 +1,1 @@
+- **A push to an address is searched for what is new there.** `co names push` read the whole history where a push names its remote by the address and not by its name, and refused for words that the remote has held for long: so no run reached GitHub's macOS machines. It now knows the remote by its address too.

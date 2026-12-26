@@ -485,6 +485,7 @@ fn told() -> Outcome<Told> {
             kind: FileKind::Png,
             size: 48_200,
         }],
+        late: None,
     };
     company.log("T-0001", "2026-05-04T08:40:00+00:00", LEAD, note.into())?;
 

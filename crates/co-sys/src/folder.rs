@@ -1,6 +1,7 @@
 //! A folder that only its owner reads, and one held open, whose files are reached through no link.
 
 use std::{
+    collections::hash_map::RandomState,
     ffi::{
         OsStr,
         OsString,
@@ -8,13 +9,25 @@ use std::{
     fs::{
         DirBuilder,
         File,
+        Permissions,
     },
-    io,
+    hash::{
+        BuildHasher as _,
+        Hasher as _,
+    },
+    io::{
+        self,
+        Write as _,
+    },
     os::{
         fd::OwnedFd,
         unix::{
             ffi::OsStringExt as _,
-            fs::DirBuilderExt as _,
+            fs::{
+                DirBuilderExt as _,
+                MetadataExt as _,
+                PermissionsExt as _,
+            },
         },
     },
     path::{
@@ -27,16 +40,21 @@ use std::{
     },
 };
 
-use rustix::fs::{
-    AtFlags,
-    Dir,
-    FileType,
-    Mode,
-    OFlags,
-    open,
-    openat,
-    statat,
-    unlinkat,
+use rustix::{
+    fs::{
+        AtFlags,
+        Dir,
+        FileType,
+        Mode,
+        OFlags,
+        mkdirat,
+        open,
+        openat,
+        renameat,
+        statat,
+        unlinkat,
+    },
+    io::Errno,
 };
 
 /// A folder of this user's own.
@@ -59,9 +77,27 @@ impl PlainFolder {
     const FOLDER: OFlags = OFlags::RDONLY
         .union(OFlags::DIRECTORY)
         .union(OFlags::CLOEXEC);
+    /// The mode 0o644.
+    const SHARED: Mode = Mode::RUSR
+        .union(Mode::WUSR)
+        .union(Mode::RGRP)
+        .union(Mode::ROTH);
+    const WRITTEN: OFlags = OFlags::WRONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
 
     /// The folder `below` the folder `base`, each part of `below` no link: one is an error, as a part that is no name.
     pub fn below(base: &Path, below: &Path) -> io::Result<PlainFolder> {
+        PlainFolder::walk(base, below, false)
+    }
+
+    /// The same, where each missing part is made.
+    pub fn made_below(base: &Path, below: &Path) -> io::Result<PlainFolder> {
+        PlainFolder::walk(base, below, true)
+    }
+
+    fn walk(base: &Path, below: &Path, makes: bool) -> io::Result<PlainFolder> {
         let mut folder = open(base, PlainFolder::FOLDER, Mode::empty())?;
         for part in below.components() {
             let Component::Normal(name) = part else {
@@ -70,6 +106,12 @@ impl PlainFolder {
                     "a part of the path is no name",
                 ));
             };
+            if makes {
+                match mkdirat(&folder, name, Mode::RWXU | Mode::RWXG | Mode::RWXO) {
+                    Ok(()) | Err(Errno::EXIST) => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
             folder = openat(
                 &folder,
                 name,
@@ -111,6 +153,73 @@ impl PlainFolder {
             (FileType::from_raw_mode(found.st_mode) != FileType::Directory)
                 .then_some(SystemTime::UNIX_EPOCH + since),
         )
+    }
+
+    /// Adds `data` to the end of its file `name`, by one system call where the system takes it whole; a missing one is made
+    /// for everybody to read. A link is an error, a second name of a file as well, and no pipe is waited on.
+    pub fn append(&self, name: &OsStr, data: &[u8]) -> io::Result<()> {
+        let end = PlainFolder::WRITTEN
+            .union(OFlags::APPEND)
+            .union(OFlags::CREATE);
+        let file = openat(&self.0, name, end, PlainFolder::SHARED)?;
+        PlainFolder::alone(file)?.write_all(data)
+    }
+
+    /// Puts `data` in the place of its file `name`, whole and for everybody to read whatever the umask, by a file beside it
+    /// whose name begins with `spare`. A link of that name is replaced, never written through.
+    pub fn replace(&self, name: &OsStr, spare: &str, data: &[u8]) -> io::Result<()> {
+        let new = PlainFolder::WRITTEN
+            .union(OFlags::CREATE)
+            .union(OFlags::EXCL);
+        let (beside, file) = loop {
+            let beside = OsString::from(format!("{spare}{:016x}", PlainFolder::any()));
+            match openat(&self.0, &beside, new, PlainFolder::SHARED) {
+                Err(Errno::EXIST) => {}
+                made => break (beside, File::from(made?)),
+            }
+        };
+        let written = (|| {
+            (&file).write_all(data)?;
+            file.set_permissions(Permissions::from_mode(0o644))?;
+            Ok(renameat(&self.0, &beside, &self.0, name)?)
+        })();
+        if written.is_err() {
+            // The first error is the one to tell.
+            unlinkat(&self.0, &beside, AtFlags::empty()).ok();
+        }
+        written
+    }
+
+    /// Cuts its file `name` to `length` bytes. A link is an error, and a second name of a file as well.
+    pub fn cut(&self, name: &OsStr, length: u64) -> io::Result<()> {
+        let file = openat(&self.0, name, PlainFolder::WRITTEN, Mode::empty())?;
+        PlainFolder::alone(file)?.set_len(length)
+    }
+
+    /// The file `opened`, refused where it has another name too: a write would change what stands there.
+    fn alone(opened: OwnedFd) -> io::Result<File> {
+        let file = File::from(opened);
+        match file.metadata()?.nlink() {
+            0 | 1 => Ok(file),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the file has another name too",
+            )),
+        }
+    }
+
+    /// Deletes the folder `name` in it, where that is empty; whether it was.
+    pub fn remove_empty(&self, name: &OsStr) -> io::Result<bool> {
+        match unlinkat(&self.0, name, AtFlags::REMOVEDIR) {
+            Ok(()) => Ok(true),
+            Err(Errno::NOTEMPTY | Errno::EXIST) => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// A number that no other call is likely to give: the standard library seeds its hashers by chance.
+    fn any() -> u64 {
+        RandomState::new().build_hasher().finish()
     }
 
     /// Deletes `name` in it, which is no folder.

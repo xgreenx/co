@@ -14,6 +14,7 @@ mod givesback;
 pub mod hearing;
 pub mod idlelints;
 pub mod installed;
+pub mod live;
 pub mod locked;
 pub mod managers;
 pub mod moving;
@@ -38,6 +39,7 @@ pub mod taking;
 pub mod tokens;
 pub mod train;
 pub mod untaken;
+pub mod writes;
 
 use std::{
     env,

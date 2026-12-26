@@ -103,7 +103,7 @@ impl Company<'_> {
         let planned = store.write(|write| {
             let held = write.text(task.as_str(), HandFile::Plan.file())?;
             let text = &row.over(&held)?;
-            self.written(write, &Rewrite { text, ..rewrite }, known)
+            self.written(write, &Rewrite { text, ..rewrite }, known.clone())
         });
         planned.map_err(|error| self.counted(error))
     }

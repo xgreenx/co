@@ -26,12 +26,20 @@ use crate::github::{
     gh::Gh,
     pause::Quota,
     process::Run as _,
+    rate::{
+        Rate,
+        Rates,
+    },
     work::Working,
 };
 
-/// The calls since they were last taken. Its clones share them. A list read through all its pages is one call.
+/// The calls since they were last taken, and what the heads of their answers said of the limits. Its clones share both.
+/// A list that `gh` reads through all its pages is one call.
 #[derive(Clone, Debug, Default)]
-pub struct Counts(Arc<Mutex<BTreeMap<Counted, Times>>>);
+pub struct Counts {
+    calls: Arc<Mutex<BTreeMap<Counted, Times>>>,
+    rates: Arc<Rates>,
+}
 
 impl Counts {
     /// Counts `gh <args>`, asked for `payer`, which ended as `answer`.
@@ -59,7 +67,7 @@ impl Counts {
             part: Part::here(),
             route: Route::of(args),
         };
-        let mut counts = self.0.lock().whole();
+        let mut counts = self.calls.lock().whole();
         let times = counts.entry(asked).or_default();
         times.calls += 1;
         times.refused += u64::from(refused);
@@ -67,7 +75,22 @@ impl Counts {
 
     /// The calls so far; the count begins again.
     pub fn take(&self) -> BTreeMap<Counted, Times> {
-        mem::take(&mut *self.0.lock().whole())
+        mem::take(&mut *self.calls.lock().whole())
+    }
+
+    /// Counts one more page of the list `gh <args>`, asked for `payer`, whose first [`Counts::note`] counts.
+    pub(crate) fn turns(&self, payer: Payer, args: &[&str]) {
+        self.adds(payer, args, false);
+    }
+
+    /// Notes what the head of an answer to the App on `account`, or to the login `gh` holds, said.
+    pub(crate) fn hears(&self, account: Option<&str>, rate: Rate) {
+        self.rates.note(account, rate);
+    }
+
+    /// What the answers to `payer` said of its limits since this was last asked, each counter by itself.
+    pub fn told(&self, payer: &Payer) -> BTreeMap<Quota, Vec<Limit>> {
+        self.rates.take(payer)
     }
 }
 
@@ -279,6 +302,26 @@ pub struct Limit {
     pub reset: i64,
 }
 
+impl Limit {
+    /// GitHub names the end of one count a second or two apart.
+    const APART: u64 = 60;
+
+    /// Whether both are of one count.
+    pub fn counts_with(&self, other: &Limit) -> bool {
+        self.reset.abs_diff(other.reset) <= Limit::APART
+    }
+
+    /// Puts it in the place of what `counters` hold of its count, or beside them. Answers overtake each other, so the
+    /// higher number stands.
+    pub fn heard_among(self, counters: &mut Vec<Limit>) {
+        match counters.iter_mut().find(|held| held.counts_with(&self)) {
+            Some(held) if held.used < self.used => *held = self,
+            Some(_) => {}
+            None => counters.push(self),
+        }
+    }
+}
+
 /// What GitHub says of a login's limits.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Limits {
@@ -307,11 +350,6 @@ struct RateLimit {
 }
 
 impl Gh {
-    /// What the answers said of the limits of `payer` since this was last asked; it asks GitHub nothing.
-    pub fn told(&self, payer: &Payer) -> BTreeMap<Quota, Limit> {
-        self.api.rates.take(payer)
-    }
-
     /// What GitHub says of the limits of `payer`; none where the App gives no token for it. The question takes from no
     /// limit, so it is neither counted nor held by a pause.
     pub fn limits(&self, payer: &Payer) -> Result<Option<Limits>> {
@@ -319,7 +357,8 @@ impl Gh {
             let Some(app) = self.api.app(account) else {
                 return Ok(None);
             };
-            let reply = connections.read(&Asks::Route("rate_limit"), &app.token)?;
+            let reply =
+                connections.read(&Asks::Route("rate_limit"), &app.token, |_| ())?;
             let answer: RateLimit = Api::read("rate_limit", &reply.body)?;
             return Ok(Some(answer.resources));
         }

@@ -633,7 +633,7 @@ impl Changes<'_> {
                 base,
                 word: Some(said.id),
             };
-            let change = put.change(write, &orders, written)?;
+            let change = put.clone().change(write, &orders, written)?;
             Ok(write.add_rows(&[change], "order")?)
         })
     }

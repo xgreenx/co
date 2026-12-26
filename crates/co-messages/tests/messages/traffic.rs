@@ -410,6 +410,23 @@ fn an_answer_that_follows_another_counts_the_old_asks_and_lists_the_others() {
     assert_eq!((next.older, Desk::ids(&next)), (Some(1), vec![new]));
 }
 
+/// Break: list the asks for a caller of the messages alone, or count the old ones.
+#[test]
+fn who_asks_for_the_messages_alone_gets_no_ask() {
+    let desk = Desk::open();
+    let first = desk.send(MINUTE * 2, "the lamp", |_| ());
+    let second = desk.send(MINUTE, "another lamp", |_| ());
+
+    let since = desk.ask(Start::MessagesSince(ago(MINUTE * 5)));
+    let after = desk.ask(Start::MessagesAfter(first));
+    for (moves, ids) in [(since, vec![first, second]), (after, vec![second])] {
+        let moves = moves.expect("an answer");
+        assert_eq!(Desk::ids(&moves), ids);
+        assert_eq!((moves.asks, moves.older), (vec![], None));
+    }
+    assert_eq!(desk.moves().asks.len(), 2);
+}
+
 /// Break: drop the moment of a read, of one logged ahead of its message too, or take the last read for the first.
 #[test]
 fn an_open_ask_says_when_it_was_read() {

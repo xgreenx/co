@@ -74,6 +74,17 @@ pub struct Writer<'w, C: Carries + ?Sized> {
     pub carry: &'w mut C,
 }
 
+impl<C: Carries + ?Sized> Writer<'_, C> {
+    /// The same writer, for one write more.
+    pub fn again(&mut self) -> Writer<'_, C> {
+        Writer {
+            session: self.session,
+            routing: self.routing,
+            carry: &mut *self.carry,
+        }
+    }
+}
+
 impl Tasks for ReadStore {
     fn place(&self) -> String {
         self.root.display().to_string()
@@ -142,6 +153,7 @@ impl Tasks for ReadStore {
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
         let mut kept = self.read_plans.lock().whole();
+        self.see(&format!("{task_id}/{}", TaskFile::Plan))?;
         // Looked at before the read: a write between the two makes the next ask read again.
         let stamp =
             FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
@@ -320,6 +332,7 @@ impl ReadStore {
         if self.git {
             self.check_out()?;
         }
+        self.see(&format!("{FOLDER}/{CURRENT}"))?;
         let path = self.root.join(FOLDER).join(CURRENT);
         let mut kept = self.roster.lock().whole();
         let stamp =
@@ -340,7 +353,9 @@ impl ReadStore {
             self.check_out()?;
         }
         let mut stamps = BTreeMap::new();
-        for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
+        let names = self.names()?;
+        self.see_names(&names);
+        for id in names.into_iter().filter(|name| Task::is_id(name)) {
             if let Some(stamp) = self.stamp_at(&id)? {
                 stamps.insert(id, stamp);
             }
@@ -359,6 +374,7 @@ impl ReadStore {
     }
 
     fn stamp_at(&self, id: &str) -> Result<Option<FileStamp>, StoreError> {
+        self.see(&format!("{id}/{CURRENT}"))?;
         let path = self.root.join(id).join(CURRENT);
         let read = match fs::metadata(&path) {
             Ok(file) if file.is_file() => FileStamp::told_by(&file).map(Some),
@@ -419,7 +435,7 @@ impl ReadStore {
 
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an
     /// error, so a reader never takes an unreadable store for an empty one.
-    fn names(&self) -> Result<Vec<String>, StoreError> {
+    pub(crate) fn names(&self) -> Result<Vec<String>, StoreError> {
         let Some(entries) =
             fs::read_dir(&self.root)
                 .if_there()
@@ -449,13 +465,13 @@ impl Store {
     pub fn append<E: From<LoadError> + From<StoreError>>(
         &self,
         task_id: &str,
-        decide: impl FnOnce(&Task) -> Result<Body, E>,
-        writer: Writer<'_, impl Carries + ?Sized>,
+        mut decide: impl FnMut(&Task) -> Result<Body, E>,
+        mut writer: Writer<'_, impl Carries + ?Sized>,
         text: Option<&str>,
     ) -> Result<Task, E> {
         self.write(|write| {
             let body = decide(&write.load(task_id)?)?;
-            Ok(write.append(task_id, body, writer, text)?)
+            Ok(write.append(task_id, body, writer.again(), text)?)
         })
     }
 
@@ -465,10 +481,10 @@ impl Store {
     pub fn advance<E: From<LoadError> + From<StoreError>>(
         &self,
         task_id: &str,
-        decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
-        writer: Writer<'_, impl Carries + ?Sized>,
+        mut decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
+        mut writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
-        self.write(|write| write.advance(task_id, decide, writer))
+        self.write(|write| write.advance(task_id, &mut decide, writer.again()))
     }
 
     /// Leaves the `status.md` of each task that has an event origin's branch lacks, as the task now reads, in one commit;
@@ -477,7 +493,7 @@ impl Store {
     pub(crate) fn leave_statuses(&self, routing: &Routing) -> Result<String, StoreError> {
         let mut args = vec!["log", "--format=", "--name-only"];
         args.extend(UNSEEN);
-        let (held, left) = self.write(|write| {
+        let (held, left) = self.write_here(|write| {
             // Read under the store's lock, so no event is in the one and not in the other.
             let held = self.run(&["rev-parse", HEADS], None)?.trim().to_owned();
             let paths = self.run(&args, None)?;
@@ -610,25 +626,11 @@ impl Write<'_> {
         &mut self,
         task_id: &str,
         mut decide: impl FnMut(&Write<'_>, &Task) -> Result<Option<Body>, E>,
-        writer: Writer<'_, impl Carries + ?Sized>,
+        mut writer: Writer<'_, impl Carries + ?Sized>,
     ) -> Result<Task, E> {
         let mut task = self.load(task_id)?;
-        let Writer {
-            session,
-            routing,
-            carry,
-        } = writer;
         while let Some(body) = decide(self, &task)? {
-            task = self.append(
-                task_id,
-                body,
-                Writer {
-                    session,
-                    routing,
-                    carry: &mut *carry,
-                },
-                None,
-            )?;
+            task = self.append(task_id, body, writer.again(), None)?;
         }
         Ok(task)
     }
@@ -649,7 +651,7 @@ impl Write<'_> {
             body,
         };
         if let Some(entry) = Entry::of(&event) {
-            let before = self.load(&task_id)?;
+            let before = self.store.aside(|| self.load(&task_id))?;
             let pr = entry
                 .subject()
                 .pull_request()
@@ -665,7 +667,7 @@ impl Write<'_> {
         }
         let line = event.to_json().map_err(LoadError::Unwritten)?;
         self.add(&format!("{task_id}/{CURRENT}"), &format!("{line}\n"))?;
-        let task = self.load(&task_id)?;
+        let task = self.store.aside(|| self.load(&task_id))?;
         if !self.store.publishes() {
             let status =
                 task.status(writer.routing, &mut Judged::of(&event.body, writer.carry));
@@ -685,6 +687,7 @@ impl Write<'_> {
     /// One more than the highest task number on disk or in this write; none past the highest a number can be.
     fn next_number(&self) -> Result<u64, StoreError> {
         let mut names = self.store.names()?;
+        self.store.see_names(&names);
         names.extend(self.added_folders());
         let highest = names
             .iter()

@@ -62,12 +62,30 @@ pub struct Directory {
     pub aliases: IndexMap<String, String>,
     /// The standing members, each with the role it has on the staff.
     pub staff: BTreeMap<String, String>,
-    /// The sessions that left the staff, each by the name it was last hired under.
-    pub former: BTreeMap<String, String>,
+    /// The sessions that left the staff, as [`Roster::left`] tells of each.
+    pub former: BTreeMap<String, Former>,
     /// What the company calls its roles.
     pub called: RoleNames,
     /// The member who goes on with each pull request that an open task links.
     pub authors: BTreeMap<PullRequestRef, String>,
+}
+
+/// What a directory keeps of a session that left the staff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Former {
+    /// The name it was last hired under.
+    pub name: String,
+    /// The standing session that has its name now.
+    pub heir: Option<String>,
+}
+
+impl From<Left<'_>> for Former {
+    fn from(left: Left<'_>) -> Former {
+        Former {
+            name: left.name.to_owned(),
+            heir: left.heir.map(str::to_owned),
+        }
+    }
 }
 
 /// The store could not say who the members are.
@@ -90,10 +108,10 @@ impl Directory {
         tasks: impl IntoIterator<Item = &'t Task>,
         roster: &Roster,
     ) -> Directory {
-        let former = roster.former();
         let mut directory = Directory {
-            former: former
-                .map(|(session, name)| (session.to_owned(), name.to_owned()))
+            former: roster
+                .former()
+                .map(|left| (left.session.to_owned(), left.into()))
                 .collect(),
             ..Directory::default()
         };
@@ -245,11 +263,11 @@ impl Directory {
 
     /// `session`, when it left the staff.
     pub fn left(&self, session: &str) -> Option<Left<'_>> {
-        let (session, name) = self.former.get_key_value(session)?;
+        let (session, former) = self.former.get_key_value(session)?;
         Some(Left {
             session,
-            name,
-            heir: self.standing(name),
+            name: &former.name,
+            heir: former.heir.as_deref(),
         })
     }
 
@@ -284,8 +302,9 @@ impl Directory {
     /// The session that answers for `member` now: when it left the staff, the standing member that has its name, if any
     /// does; else its own.
     pub fn heir<'a>(&'a self, member: &'a str) -> &'a str {
-        let name = self.former.get(member);
-        name.and_then(|name| self.standing(name)).unwrap_or(member)
+        self.left(member)
+            .and_then(|left| left.heir)
+            .unwrap_or(member)
     }
 
     /// Whether a session runs as a manager: of an open task, or the standing one.
@@ -373,7 +392,7 @@ impl Directory {
     pub fn label<'a>(&'a self, member: &'a str) -> &'a str {
         self.names
             .get(member)
-            .or_else(|| self.former.get(member))
+            .or_else(|| Some(&self.former.get(member)?.name))
             .filter(|name| !name.is_empty())
             .map_or(member, String::as_str)
     }
