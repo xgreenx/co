@@ -472,11 +472,23 @@ impl Store {
         Ok(set.succeeded().then(address))
     }
 
-    /// Whether the repository in the store's folder has the checkout's origin. A copy names none, so the repository around
-    /// it is somebody else's.
-    fn is_companys(&self) -> Result<bool, RunError> {
+    /// Whether the repository in the store's folder is the checkout's: both have one origin. Where neither has any, the
+    /// checkout's git still holds the store's first commit from before the move. A copy names no origin, so a checkout with
+    /// one is somebody else's.
+    fn is_companys(&self) -> Result<bool, StoreError> {
         let own = self.address(&self.root)?;
-        Ok(own.is_some() && own == self.address(&self.checkout())?)
+        if own != self.address(&self.checkout())? {
+            return Ok(false);
+        }
+        if own.is_some() {
+            return Ok(true);
+        }
+        let first = ["rev-list", "--max-parents=0", HEADS];
+        let first = self.git_in(&self.root).run(&first, None)?;
+        match first.lines().next() {
+            Some(commit) => self.has(&format!("{commit}^{{commit}}")),
+            None => Ok(false),
+        }
     }
 
     /// Whether the checkout's fetches leave the store's branch out.
