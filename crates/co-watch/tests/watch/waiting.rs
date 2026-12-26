@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::{Body, Build, Config, Decision, PrState, Verdict};
@@ -155,7 +156,8 @@ fn an_event_has_what_it_moved_read_again() {
     assert_eq!(case.look(), BTreeMap::from([("search", 5)]));
 }
 
-/// Breaks: keep a merge state that GitHub was still working out until an event or five minutes; or ask on once it is told.
+/// Breaks: keep a merge state that GitHub was still working out until an event or five minutes, in the look or in the wait
+/// for it; or ask on once it is told.
 #[test]
 fn a_merge_state_still_worked_out_is_asked_for_at_the_next_look() {
     let mut case = Case::new();
@@ -163,12 +165,14 @@ fn a_merge_state_still_worked_out_is_asked_for_at_the_next_look() {
         .merge_state
         .insert(APPROVED.to_owned(), told(MergeStatus::Unknown));
     case.look();
+    assert_eq!(case.waiting.rest(), Duration::from_secs(15));
     let again = BTreeMap::from([("merge_states", 1)]);
     assert_eq!(case.look(), again);
     case.github
         .merge_state
         .insert(APPROVED.to_owned(), told(MergeStatus::Clean));
     assert_eq!(case.look(), again);
+    assert_eq!(case.waiting.rest(), Duration::from_secs(300));
     assert_eq!(case.look(), BTreeMap::new());
 }
 
@@ -218,6 +222,7 @@ fn a_failed_look_leaves_the_last_board_for_ten_minutes() {
     case.github.failing.insert(Batch::MergeStates);
     case.passes(599);
     assert!(case.tries().is_err());
+    assert_eq!(case.waiting.rest(), Duration::from_secs(60));
     assert_eq!(merge(&case).expect("the board"), before);
     case.passes(1);
     assert!(matches!(merge(&case), Err(NeedsError::Behind(_))));
@@ -243,7 +248,10 @@ fn an_event_elsewhere_brings_no_search() {
 /// Break: leave out, without its name, a request that came to its merge turn since the last look.
 #[test]
 fn a_request_approved_since_the_last_look_is_named_as_unread() {
-    let case = Case::new();
+    let mut case = Case::new();
+    case.github
+        .files
+        .insert(APPROVED.to_owned(), vec!["menu.md".to_owned()]);
     let write = |key: &str, body: Body, text| {
         let member = session(&format!("local_{key}"));
         case.folder.append(&case.task, &member, body, text).expect("an entry");

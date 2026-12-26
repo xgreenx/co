@@ -17,7 +17,8 @@ use co_cli::cmd::ledger::decision::{
 };
 use co_cli::cmd::ledger::gripes::{GripeArgs, GripesArgs, GripesEnd};
 use co_cli::cmd::ledger::{
-    KeptNeeds, NeedsArgs, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove, TellsNeeds,
+    KeptNeeds, NeedsArgs, NeedsForm, Office, Pen, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove,
+    TellsNeeds,
 };
 use co_cli::cmd::memory::propose::Told;
 use co_cli::cmd::msg::BodyFile;
@@ -251,8 +252,9 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
+        let form = if json { NeedsForm::Json } else { NeedsForm::Text };
         self.kept_needs()?
-            .told(Some("local_developer"), self.mail.listed.clone(), json)
+            .told(Some("local_developer"), self.mail.listed.clone(), form)
     }
 
     /// What the daemon keeps for `co needs` once it looked at GitHub.

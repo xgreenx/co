@@ -38,7 +38,7 @@ use crate::prs::Hears;
 pub(crate) const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// How soon GitHub is asked again for a merge state it was working out, whose end it does not announce, and after a read
 /// that failed.
-const SOON: Duration = Duration::from_secs(15);
+pub(crate) const SOON: Duration = Duration::from_secs(15);
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(2);
 

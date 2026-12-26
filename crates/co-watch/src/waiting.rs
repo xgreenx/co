@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use std::{io, mem, slice, thread};
@@ -22,7 +22,7 @@ use jiff::Timestamp;
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
-use crate::standings::{OpenRequests, PERIOD, Standing, Told};
+use crate::standings::{OpenRequests, PERIOD, SOON, Standing, Told};
 
 /// The shortest time from the start of one look to the next, so that a burst of events is read once.
 const REST: Duration = Duration::from_secs(10);
@@ -96,6 +96,8 @@ pub struct Waiting {
     moved: Mutex<Moved>,
     /// How many events came.
     heard: AtomicU64,
+    /// Whether the last look did not end well.
+    failed: AtomicBool,
 }
 
 /// What the thread of [`Waiting`] reads.
@@ -131,6 +133,7 @@ impl Waiting {
             whole: Mutex::default(),
             moved: Mutex::default(),
             heard: AtomicU64::default(),
+            failed: AtomicBool::default(),
         }
     }
 
@@ -162,16 +165,14 @@ impl Waiting {
                     github: &*sources.github,
                 };
                 let looked = panic::catch_unwind(AssertUnwindSafe(|| self.look(outside)));
-                match &looked {
+                match looked {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "co_watch::waiting: the look failed"),
                     Err(_) => tracing::error!("co_watch::waiting: the look panicked"),
                 }
                 self.room.wait(began + REST, |_| None::<()>);
-                let owed = !matches!(looked, Ok(Ok(()))) || self.moved.lock().whole().found;
-                let until = if owed { SEARCHES } else { PERIOD };
                 self.room
-                    .wait(began + until, |_| (self.changes() != seen).then_some(()));
+                    .wait(began + self.rest(), |_| (self.changes() != seen).then_some(()));
             }
         })?;
         Ok(())
@@ -180,6 +181,7 @@ impl Waiting {
     /// One look: forgets what moved or is old, and reads what `co needs` then lacks.
     pub fn look(&self, outside: Outside<'_>) -> Result<(), NeedsError> {
         let now = outside.store.now();
+        self.failed.store(true, Ordering::SeqCst);
         self.forget(now);
         let look = Look {
             kept: self,
@@ -193,7 +195,21 @@ impl Waiting {
         Needs::of(&reads, now.into())?;
         let memory = Arc::new(self.memory().clone());
         *self.whole.lock().whole() = Some((memory, now));
+        self.failed.store(false, Ordering::SeqCst);
         Ok(())
+    }
+
+    /// How long after the start of a look the next one is due that nothing calls for.
+    pub fn rest(&self) -> Duration {
+        let working =
+            |known: &Known| matches!(&known.state, Heard::Said(state) if state.status == MergeStatus::Unknown);
+        if self.memory().requests.values().any(working) {
+            SOON
+        } else if self.failed.load(Ordering::SeqCst) || self.moved.lock().whole().found {
+            SEARCHES
+        } else {
+            PERIOD
+        }
     }
 
     /// Takes out what an event moved and what is older than [`PERIOD`] at `now`.

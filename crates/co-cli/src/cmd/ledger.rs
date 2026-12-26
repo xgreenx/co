@@ -38,7 +38,7 @@ use co_watch::waiting::Waiting;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
@@ -568,14 +568,24 @@ struct Pane<B> {
     board: B,
 }
 
-/// `needs.read`: what waits on the owner now, as `co needs` prints it, or as JSON for the board's pane where it is asked.
+/// `needs.read`: what waits on the owner now, as `co needs` prints it.
 pub struct NeedsRoute;
 
 impl Route for NeedsRoute {
     const NAME: &'static str = "needs.read";
-    type Ask = bool;
+    type Ask = NeedsForm;
     type Answer = String;
     const WRITES: bool = false;
+}
+
+/// Which form of `co needs` to print.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsForm {
+    /// The JSON document of the board's pane.
+    Json,
+    /// The text for a chat.
+    Text,
 }
 
 /// What `co needs` prints, from what the daemon keeps: it asks GitHub nothing.
@@ -591,7 +601,7 @@ pub struct KeptNeeds {
 impl KeptNeeds {
     /// It for the member with the id `reader`, `waits` being the owner's list, as JSON for the pane or as text. Without a
     /// member no task that stays with its members shows a text.
-    pub fn told(&self, reader: Option<&str>, waits: Option<Vec<Item>>, json: bool) -> Result<String, Refusal> {
+    pub fn told(&self, reader: Option<&str>, waits: Option<Vec<Item>>, form: NeedsForm) -> Result<String, Refusal> {
         let staffed = Staffed::of(&self.store, &self.build)?;
         let session = reader.map(|id| Session {
             id: id.to_owned(),
@@ -602,7 +612,7 @@ impl KeptNeeds {
             None => staffed.closed.named(task).is_none(),
         };
         let needs = self.waiting.needs(&self.store)?.shown(shows);
-        if !json {
+        if form == NeedsForm::Text {
             return Ok(format!("{}{}", Listed(waits.as_deref()), needs.text()));
         }
         let pane = Pane {
@@ -631,13 +641,13 @@ impl Handler for TellsNeeds {
     }
 
     fn handle(&self, caller: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
-        NeedsRoute::reply(ask, |json| {
+        NeedsRoute::reply(ask, |form| {
             let reader = self.identify.asking(caller).ok();
             let waits = reader
                 .as_ref()
                 .map(|_| self.room.read(|mailroom| mailroom.items().collect()));
             let member = reader.as_ref().map(|reader| reader.member.as_str());
-            self.kept.told(member, waits, json)
+            self.kept.told(member, waits, form)
         })
     }
 }
@@ -645,6 +655,7 @@ impl Handler for TellsNeeds {
 impl NeedsArgs {
     /// What waits on the owner now, as JSON for the pane or as text for a chat, as `daemon` keeps it.
     pub fn run(self, daemon: &dyn Daemon) -> Result<String, Refusal> {
-        Ok(ask::<NeedsRoute>(daemon, &self.json, ANSWER)?)
+        let form = if self.json { NeedsForm::Json } else { NeedsForm::Text };
+        Ok(ask::<NeedsRoute>(daemon, &form, ANSWER)?)
     }
 }
