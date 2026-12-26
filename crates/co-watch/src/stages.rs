@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::Serves;
-use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, TaskId, Whole as _};
+use co_core::{At, Build, Clock, PrState, PullRequestRef, Refusal, Repo, TaskId, Whole as _};
 use co_github::{Checks, GitHub};
 use co_ledger::stages::{Ask, Stages, StagesRoute, Standing, TimeUsed};
 use co_ledger::times::Times;
@@ -20,7 +20,7 @@ use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::room::{Part, Room};
 use co_store::order::Subtask;
 use co_store::raised::TellsQuestions as _;
-use co_store::roster::Roster;
+use co_store::roster::{Hold, Roster};
 use co_store::settings::Settings;
 use co_store::steps::RowSteps;
 use co_store::store::{ReadStore, StoreError};
@@ -108,6 +108,67 @@ pub(crate) fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'
     })
 }
 
+/// A member at work in a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Author<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) repo: &'a Repo,
+}
+
+impl Author<'_> {
+    /// Whether `row` of `task` is theirs there and has no request yet.
+    pub(crate) fn may_send(self, task: &Task, row: &Row) -> bool {
+        let theirs = task.take_of(row).is_some_and(|take| {
+            let there = take.repos.is_empty() || take.repos.iter().any(|one| one == self.repo.as_str());
+            take.name == self.name && there
+        });
+        theirs && requests(task, row.id()).next().is_none()
+    }
+}
+
+/// The rows whose finished branch waits for a place and has no request yet, each by its task and its id.
+struct Resting<'t>(BTreeSet<(&'t str, &'t str)>);
+
+impl<'t> Resting<'t> {
+    /// Those of the branches in `waiting`, by the open `tasks` and what each row `waits` for. The row of a branch that
+    /// joined the line while its author had several without a request is known once no more of them are left to write
+    /// than such branches wait. A row that `hold` stops is not to be written.
+    fn of(waiting: &'t [Finished], tasks: &'t [Arc<Task>], waits: &'t Waits, hold: Option<&Hold>) -> Resting<'t> {
+        let mut rows = BTreeSet::new();
+        let mut unclear: BTreeMap<Author<'t>, usize> = BTreeMap::new();
+        for one in waiting.iter().filter(|one| one.own.is_none()) {
+            let author = Author {
+                name: &one.name,
+                repo: &one.repo,
+            };
+            match &one.row {
+                Some(row) => drop(rows.insert((row.task.as_str(), row.row.as_str()))),
+                None => *unclear.entry(author).or_default() += 1,
+            }
+        }
+        for (author, branches) in unclear {
+            let left = tasks.iter().filter(|task| task.open()).flat_map(|task| {
+                let left = waits.rows(&task.id).iter().filter(|row| {
+                    row.unfinished()
+                        && author.may_send(task, row)
+                        && Next::of(&waits.state(&task.id, row), &[], None) == Next::Write
+                        && !hold.is_some_and(|hold| hold.holds(&task.id, row.id()))
+                });
+                left.map(|row| (task.id.as_str(), row.id()))
+            });
+            let left: Vec<_> = left.filter(|row| !rows.contains(row)).collect();
+            if left.len() <= branches {
+                rows.extend(left);
+            }
+        }
+        Resting(rows)
+    }
+
+    fn holds(&self, task: &Task, row: &Row) -> bool {
+        self.0.contains(&(task.id.as_str(), row.id()))
+    }
+}
+
 /// When something of `row` last changed: its take, a link, a verdict or the end of a request.
 fn moved(task: &Task, row: &Row, requests: &[&PullRequestRef]) -> Option<At> {
     let taken = task.row_takes.get(row.id()).map(|take| take.at);
@@ -135,14 +196,6 @@ impl OpenRow<'_> {
         let author = author.map(|member| self.task.names.get(member).map_or(member, String::as_str));
         let theirs = |row: &String| taker(row).is_some_and(|taker| Some(taker) == author);
         taker(self.row.id()).is_some_and(|own| Some(own) != author) && self.task.rows_of(pr).iter().any(theirs)
-    }
-
-    /// Whether one of `waiting` is its finished branch, which has no request yet.
-    fn is_in_line(&self, waiting: &[Finished]) -> bool {
-        let is_this = |row: &Subtask| self.task.id == row.task.as_str() && self.row.id() == row.row;
-        waiting
-            .iter()
-            .any(|one| one.own.is_none() && one.row.as_ref().is_some_and(is_this))
     }
 
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it
@@ -330,6 +383,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             }
         }
         let waiting = self.line.waiting();
+        let resting = Resting::of(&waiting, &tasks, &waits, hold.as_ref());
         self.open(&open, &kept, &waiting, &mut told)?;
         self.merged(&merged, &mut told);
 
@@ -370,7 +424,7 @@ impl<G: Send + Sync> Serves for StageReads<G> {
             };
             let steps = steps.get(task.id.as_str()).and_then(|steps| steps.of_row(row.id()));
             let mut stood = Stood::of(&waits.state(&task.id, row), &requests, steps, moved(task, row, prs));
-            if stood.next == Next::Write && one.is_in_line(&waiting) {
+            if stood.next == Next::Write && resting.holds(task, row) {
                 stood.next = Next::Place;
             }
             if hold.as_ref().is_some_and(|hold| hold.holds(&task.id, row.id())) {
