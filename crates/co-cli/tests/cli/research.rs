@@ -59,8 +59,8 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let plan = fs::read_to_string(&file)?
         .replace("question = \"\"", "question = \"Which question helps?\"")
         .replace("# [bar]", "[bar]")
-        .replace("# hits", "hits")
-        .replace("# false", "false");
+        .replace("# hits_percent", "hits_percent")
+        .replace("# false_alarms", "false_alarms");
     let key = "key = \"cases/better-known/key.md\"\n";
     fs::write(&file, plan.replace(key, "good = true\n"))?;
 
@@ -74,9 +74,9 @@ fn a_research_is_refused_for_want_of_a_hit_and_then_shown_with_its_price() -> Ou
     let shown = desk.co(&["show", "wallet"])?;
     assert_eq!(
         String::from_utf8(shown.stdout)?,
-        "Which question helps?\nThe first round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
+        "Which question helps?\nThe next round asks for 20 answers at once, for about $26.00:\n- today, 5 times on each \
          of better-known, right-as-it-is\n- new-way, 5 times on each of better-known, right-as-it-is\nThat is above \
-         $25.00, so the manager says yes first.\n"
+         the $25.00 of one round, so the manager says yes first.\n"
     );
     Ok(())
 }

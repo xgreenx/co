@@ -1347,6 +1347,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "run stop --re M-0002",
                 "run call",
                 "agent",
+                "research new wallet",
+                "research show wallet",
                 "memory look",
                 "slack look --git git shelf.json",
             ][..],

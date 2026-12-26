@@ -73,6 +73,13 @@ impl TryFrom<u8> for Percent {
     }
 }
 
+impl Name {
+    /// The name as it is written.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl Percent {
     /// The number.
     pub fn get(self) -> u8 {

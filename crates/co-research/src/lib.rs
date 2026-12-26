@@ -19,6 +19,7 @@ mod folder;
 mod lacks;
 mod plan;
 mod round;
+mod seal;
 
 pub use config::ResearchToml;
 pub use folder::{
@@ -43,5 +44,14 @@ pub use plan::{
 };
 pub use round::{
     Ask,
+    NoRound,
+    Over,
+    Part,
+    Past,
+    Price,
     Round,
+};
+pub use seal::{
+    Broken,
+    Seal,
 };

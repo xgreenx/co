@@ -216,6 +216,8 @@ pub(super) const TYPED: &[Typed] = &[
     typed("manager", "task needed --because used $TASK").may(&[NAMED]),
     typed("manager", "task move $TASK now").may(&[LOGS, STAMPS]),
     typed("manager", "task release $TASK").may(&[NAMED]),
+    typed("developer", "research new wallet"),
+    typed("developer", "research show wallet"),
     typed("manager", "remind add 2027-01-02 look").may(&[LOGS, STAMPS]),
     typed("manager", "remind move R-0001 2027-01-03").may(&[LOGS, STAMPS]),
     typed("manager", "remind done R-0001").may(&[LOGS, STAMPS]),

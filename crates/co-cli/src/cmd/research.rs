@@ -7,6 +7,9 @@ use co_core::Refusal;
 use co_messages::queue::QueueCheck;
 use co_research::{
     Name,
+    NoRound,
+    Part,
+    Past,
     Plan,
     Research,
     ResearchToml,
@@ -27,7 +30,7 @@ pub enum ResearchCommand {
         /// Its name: lowercase letters, digits and dashes.
         name: Name,
     },
-    /// Prints what the first round of a research asks at once and costs, or all that its plan lacks.
+    /// Prints what the next round of a research asks at once and costs, or all that its plan lacks.
     Show {
         /// Its name.
         name: Name,
@@ -65,52 +68,55 @@ impl Command for ResearchCommand {
                 ))?;
             }
             ResearchCommand::Show { name } => {
-                let plan = Research::at(&researches, &name).plan(&build.roles()?)?;
-                ctx.out
-                    .print(format_args!("{}", FirstRound(&plan).told(&settings)))?;
+                let research = Research::at(&researches, &name);
+                let plan = research.plan(&build.roles()?)?;
+                let next = Next {
+                    past: Past::of(&research, &plan)?,
+                    plan: &plan,
+                };
+                ctx.out.print(next.told(&settings)?)?;
             }
         }
         Ok(ExitCode::SUCCESS)
     }
 }
 
-/// What `co research show` prints of a plan before its first round.
-struct FirstRound<'p>(&'p Plan);
+/// The next round of a plan, as `co research show` prints it.
+struct Next<'p> {
+    plan: &'p Plan,
+    past: Past,
+}
 
-impl FirstRound<'_> {
-    fn told(&self, settings: &ResearchToml) -> String {
-        let plan = self.0;
-        let round = plan.first_round();
-        let dollars = round.dollars(settings);
+impl Next<'_> {
+    fn told(&self, settings: &ResearchToml) -> Result<String, NoRound> {
+        let Next { plan, past } = self;
+        let round = plan.round(&Part::default(), past)?;
+        let price = round.price(past, settings);
         let mut told = format!(
-            "{}\nThe first round asks for {} answers at once, for about ${dollars:.2}:\n",
+            "{}\nThe next round asks for {} answers at once, for about ${:.2}:\n",
             plan.question.trim(),
-            round.asks().len()
+            round.asks().count(),
+            price.round
         );
-        let [first, kept]: [Vec<String>; 2] = [false, true].map(|decides| {
-            let cases = plan.cases.iter().filter(|case| case.decides == decides);
-            cases.map(|case| case.name.to_string()).collect()
-        });
         for arm in &plan.arms {
-            told += &format!(
-                "- {}, {} times on each of {}\n",
-                arm.name,
-                arm.runs,
-                first.join(", ")
-            );
+            let pairs = round.pairs().iter().filter(|ask| ask.arm == arm);
+            let cases: Vec<&str> = pairs.map(|ask| ask.case.name.as_str()).collect();
+            if !cases.is_empty() {
+                let (arm, runs, cases) = (&arm.name, arm.runs, cases.join(", "));
+                told += &format!("- {arm}, {runs} times on each of {cases}\n");
+            }
         }
+        let kept = plan.cases.iter().filter(|case| case.decides);
+        let kept: Vec<&str> = kept.map(|case| case.name.as_str()).collect();
         if !kept.is_empty() {
             told += &format!("Kept back: {}\n", kept.join(", "));
         }
         if let Some(why) = &plan.beside {
             told += &format!("Not all beside each other: {}\n", why.trim());
         }
-        if dollars > settings.round_dollars {
-            told += &format!(
-                "That is above ${:.2}, so the manager says yes first.\n",
-                settings.round_dollars
-            );
+        if let Some(over) = price.over(settings) {
+            told += &format!("That is {over}, so the manager says yes first.\n");
         }
-        told
+        Ok(told)
     }
 }
