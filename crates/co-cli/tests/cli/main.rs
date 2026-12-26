@@ -77,6 +77,7 @@ mod trial;
 mod triggers;
 mod unlisted;
 mod unwound;
+mod vectors;
 mod watch;
 mod whole_task;
 mod word;

@@ -15,7 +15,7 @@ test = false
 
 [dependencies]
 co-core.workspace = true
-# candle: bge-small-en-v1.5, the dense half of the search, on the Apple GPU where there is one.
+# candle: bge-small-en-v1.5, the dense half of the search.
 candle-core.workspace = true
 candle-nn.workspace = true
 candle-transformers.workspace = true
@@ -29,10 +29,8 @@ thiserror.workspace = true
 # tokenizers: bge-small's word pieces from its own tokenizer.json.
 tokenizers.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-candle-core = { workspace = true, features = ["metal"] }
-candle-nn = { workspace = true, features = ["metal"] }
-candle-transformers = { workspace = true, features = ["metal"] }
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

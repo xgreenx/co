@@ -5,6 +5,7 @@ pub mod decision;
 pub mod gripes;
 mod known;
 mod remind;
+pub mod vectors;
 
 use self::decision::{Added, DecisionCommand};
 use self::gripes::{GripeArgs, GripesArgs, GripesCommand};
@@ -535,7 +536,7 @@ impl RecallArgs {
         let units = office.units(&staffed, mail.as_deref())?;
         let ledger = Ledger::of(office.store)?.shown(|task| staffed.shows(task, office.session));
         let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
-        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
+        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref(), daemon);
         let mut printed = notes.nearest + &hits.to_string();
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);

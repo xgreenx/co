@@ -18,4 +18,4 @@ pub mod search;
 
 pub use config::MemoryToml;
 pub use rank::{Ranked, Scored, SearchError};
-pub use search::{Backend, Passage, Search, SearchFiles};
+pub use search::{Encodes, KeptEncoder, Passage, Search, SearchFiles};

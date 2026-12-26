@@ -1,5 +1,4 @@
-//! The search of passages in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's
-//! passages, the two rankings fused by reciprocal rank. Each half is as deep as the fused list.
+//! The search of passages: bge-small-en-v1.5 vectors and BM25 over the store's passages, the two rankings fused by reciprocal rank. Each half is as deep as the fused list.
 
 mod bm25;
 mod encoder;
@@ -11,7 +10,7 @@ use co_core::Home;
 use indexmap::IndexMap;
 
 pub use bm25::{Bm25, Terms};
-pub use encoder::{Backend, Encoder};
+pub use encoder::{Encodes, KeptEncoder};
 
 use self::vectors::Vectors;
 use crate::rank::{Ranked, Scored, SearchError};
@@ -22,6 +21,8 @@ const FUSION: f64 = 60.0;
 const LEAST: usize = 100;
 /// The model whose vectors the folder keeps: bge-small-en-v1.5 at the revision in the name's end.
 const MODEL: &str = "bge-small-en-v1.5-5c38ec7c";
+/// The length of each of its vectors.
+pub const WIDTH: usize = 384;
 /// The model's tokenizer in its folder.
 const TOKENIZER: &str = "tokenizer.json";
 
@@ -48,28 +49,31 @@ impl SearchFiles {
     /// folder.
     pub fn of(home: &Home, store: &Path) -> SearchFiles {
         SearchFiles {
-            model: home.cache("co/memory/models").join(MODEL),
+            model: SearchFiles::model_of(home),
             folder: store.to_owned(),
         }
+    }
+
+    /// The model's folder under `home`.
+    pub fn model_of(home: &Home) -> PathBuf {
+        home.cache("co/memory/models").join(MODEL)
     }
 }
 
 /// The passages, their vectors and their BM25 index.
-pub struct Search {
-    encoder: Encoder,
+pub struct Search<'e> {
+    encoder: &'e dyn Encodes,
     keys: Vec<usize>,
     /// Each passage's unit vector, laid end to end in the keys' order.
     dense: Vec<f32>,
     words: Bm25,
 }
 
-impl Search {
-    /// The search of `passages`, whose order breaks ties, on `backend`. A passage without a kept vector is encoded
-    /// and kept, so one passage more encodes that one alone.
-    pub fn open(passages: &[Passage], files: &SearchFiles, backend: Backend) -> Result<Search, SearchError> {
-        let encoder = Encoder::load(&files.model, backend)?;
-        let path = files.folder.join(format!("{MODEL}-{backend}.vectors"));
-        let mut vectors = Vectors::read(path, encoder.width())?;
+impl<'e> Search<'e> {
+    /// The search of `passages`, whose order breaks ties, their vectors by `encoder` and kept in `folder`. A passage
+    /// without a kept vector is encoded and kept, so one passage more encodes that one alone.
+    pub fn open(passages: &[Passage], folder: &Path, encoder: &'e dyn Encodes) -> Result<Search<'e>, SearchError> {
+        let mut vectors = Vectors::read(folder.join(format!("{MODEL}.vectors")))?;
         let missing = passages
             .iter()
             .map(|passage| passage.text.as_str())
@@ -79,7 +83,7 @@ impl Search {
             let found = encoder.encode(&missing)?;
             vectors.keep(&missing, &found)?;
         }
-        let mut dense = Vec::with_capacity(passages.len() * encoder.width());
+        let mut dense = Vec::with_capacity(passages.len() * WIDTH);
         for passage in passages {
             dense.extend_from_slice(vectors.get(&passage.text).ok_or(SearchError::Unkept)?);
         }
@@ -120,7 +124,7 @@ impl Search {
     }
 }
 
-impl Search {
+impl Search<'_> {
     /// Each text's best `depth` passages by dense nearness and BM25 together, in the texts' order, run as one batch. Each
     /// half ranks 3 × `depth` passages (100 at least) before the fusion.
     pub fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError> {
@@ -129,7 +133,7 @@ impl Search {
         let half = LEAST.max(3 * depth);
         Ok(texts
             .iter()
-            .zip(found.chunks_exact(self.encoder.width()))
+            .zip(found.chunks_exact(WIDTH))
             .map(|(text, vector)| {
                 let words = self
                     .words

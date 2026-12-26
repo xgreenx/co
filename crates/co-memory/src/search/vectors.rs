@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use co_core::{IfThere as _, Replace as _};
 use sha2::{Digest, Sha256};
 
+use super::WIDTH;
 use crate::rank::SearchError;
 
 /// A passage's SHA-256.
@@ -16,21 +17,19 @@ type Sum = [u8; 32];
 /// The file and the vectors it holds.
 pub(crate) struct Vectors {
     path: PathBuf,
-    /// Each vector's length.
-    width: usize,
     known: HashMap<Sum, Vec<f32>>,
 }
 
 impl Vectors {
-    /// The vectors at `path`, each `width` long; none when the file is missing.
-    pub(crate) fn read(path: PathBuf, width: usize) -> Result<Vectors, SearchError> {
+    /// The vectors at `path`; none when the file is missing.
+    pub(crate) fn read(path: PathBuf) -> Result<Vectors, SearchError> {
         let bytes = fs::read(&path)
             .if_there()
             .map_err(|source| SearchError::file(&path, source))?
             .unwrap_or_default();
-        let record = 32 + 4 * width;
+        let record = 32 + 4 * WIDTH;
         if bytes.len() % record != 0 {
-            return Err(SearchError::Vectors { path, width });
+            return Err(SearchError::Vectors { path, width: WIDTH });
         }
         let known = bytes
             .chunks_exact(record)
@@ -47,7 +46,7 @@ impl Vectors {
                 (key, vector)
             })
             .collect();
-        Ok(Vectors { path, width, known })
+        Ok(Vectors { path, known })
     }
 
     /// The passage's vector, when kept.
@@ -58,10 +57,10 @@ impl Vectors {
     /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
     /// the new one, never part of one.
     pub(crate) fn keep(&mut self, passages: &[&str], vectors: &[f32]) -> Result<(), SearchError> {
-        for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
+        for (passage, vector) in passages.iter().zip(vectors.chunks_exact(WIDTH)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }
-        let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * self.width));
+        let mut bytes = Vec::with_capacity(self.known.len() * (32 + 4 * WIDTH));
         for (sum, vector) in &self.known {
             bytes.extend_from_slice(sum);
             vector.iter().for_each(|x| bytes.extend_from_slice(&x.to_le_bytes()));

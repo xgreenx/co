@@ -32,19 +32,12 @@ accepted = [
 # mit:     the crate allows MIT and its repository holds no text either: mit.txt, with the authors its Cargo.toml names.
 
 [same_as]
-"candle-metal-kernels 0.11.1" = "candle-core"
 "candle-nn 0.11.1" = "candle-core"
 "candle-transformers 0.11.1" = "candle-core"
 "pulp-wasm-simd-flag 0.1.1" = "pulp"
 
 [mit]
 crates = [
-    "block2 0.6.2",
-    "dispatch2 0.3.1",
-    "objc2 0.6.5",
     "objc2-core-foundation 0.3.2",
-    "objc2-encode 4.1.0",
-    "objc2-foundation 0.3.2",
     "objc2-io-kit 0.3.2",
-    "objc2-metal 0.3.2",
 ]

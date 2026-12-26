@@ -2,14 +2,18 @@
 //! topics of those for the roles of the member who asks.
 
 use std::fmt;
+use std::path::Path;
 
+use co_core::daemon::Daemon;
 use co_core::{Home, HookRoom, Refusal, Repo};
 use co_ledger::notes::{Line, Notes, Source, Standing};
-use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
+use co_memory::{Encodes, KeptEncoder, Passage, Search, SearchError, SearchFiles};
 use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::ReadStore;
+
+use super::vectors::Lent;
 
 /// The folder that keeps the notes' vectors, in the home's cache.
 const VECTORS: &str = "co/notes";
@@ -63,13 +67,19 @@ impl<'k> Known<'k> {
     /// The `limit` notes nearest to `question` of those that may answer it, whoever asks, each with its roles, its
     /// places and its source; with `repo`, those of that repository alone. By words and by meaning; by words where the
     /// model is missing or does not run. One line where none answers, and nothing while no note is shown.
-    pub(crate) fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>) -> Answered {
+    pub(crate) fn answer(&self, question: &str, limit: usize, repo: Option<&Repo>, daemon: &dyn Daemon) -> Answered {
         let about =
             |standing: &&Standing| repo.is_none_or(|repo| standing.note.places().any(|place| place == repo.as_str()));
         let mut seen = self.notes.answering(question);
         seen.retain(about);
         let files = SearchFiles::of(self.home, &self.home.cache(VECTORS));
-        let meant = (!seen.is_empty() && files.model.is_dir()).then(|| Self::meant(&seen, question, limit, &files));
+        let meant = (!seen.is_empty() && files.model.is_dir()).then(|| {
+            let encoder = Lent {
+                daemon,
+                own: KeptEncoder::of(files.model.clone()),
+            };
+            Self::meant(&seen, question, limit, &files.folder, &encoder)
+        });
         let near = match meant {
             Some(Ok(near)) => near,
             unmeant => {
@@ -107,7 +117,8 @@ impl<'k> Known<'k> {
         seen: &[&'n Standing],
         question: &str,
         limit: usize,
-        files: &SearchFiles,
+        folder: &Path,
+        encoder: &dyn Encodes,
     ) -> Result<Vec<&'n Standing>, SearchError> {
         let passages: Vec<Passage> = seen
             .iter()
@@ -117,12 +128,7 @@ impl<'k> Known<'k> {
                 text: standing.searched(),
             })
             .collect();
-        let backend = if cfg!(target_os = "macos") {
-            Backend::Metal
-        } else {
-            Backend::Cpu
-        };
-        let search = Search::open(&passages, files, backend)?;
+        let search = Search::open(&passages, folder, encoder)?;
         let found = search.search(&[question.to_owned()], limit)?;
         let places = found.iter().flat_map(|ranked| &ranked.0);
         Ok(places.filter_map(|scored| seen.get(scored.number).copied()).collect())

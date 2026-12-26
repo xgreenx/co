@@ -22,6 +22,7 @@ use co_github::{FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::decisions::KeptLedger;
 use co_ledger::notes::Showings;
+use co_memory::{KeptEncoder, SearchFiles};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
@@ -122,6 +123,7 @@ use super::now::Now;
 use super::present::{AtLimits, Present, RestingAtLimits};
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon, MIRRORS};
+use crate::cmd::ledger::vectors::Lends;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::slack::members::Members;
 use crate::cmd::slack::released::ReleasedTasks;
@@ -845,6 +847,7 @@ impl<'d> Routes<'d> {
             prs,
             stages,
             self.versions.clone(),
+            Arc::new(Lends(KeptEncoder::of(SearchFiles::model_of(home)))),
             Arc::new(wakes),
             Arc::new(titles),
             Arc::new(self.crews(Arc::clone(&runs))),
