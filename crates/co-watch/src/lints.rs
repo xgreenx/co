@@ -1,6 +1,8 @@
 //! The lints at the head of a request, in any repository: they read the files that the request
 //! changes from the daemon's copy, wherever they lie, and starts none of their code.
 
+mod contracts;
+
 use std::{
     collections::BTreeMap,
     path::{
@@ -47,6 +49,7 @@ use co_lints::{
     LintsError,
     ReadError,
     Reader,
+    Tree,
 };
 use co_messages::{
     members::KeptStaff,
@@ -72,8 +75,16 @@ use crate::{
     },
 };
 
+pub use self::contracts::{
+    Contracts,
+    Given,
+    NoClone,
+};
+
 /// How often the heads of the open requests are compared with those that were read: that asks nobody anything.
 const EVERY: Duration = Duration::from_secs(60);
+/// The most bytes of code that are read at once, of a change or of a repository: they are held in memory several times.
+const MOST: u64 = 64 * 1024 * 1024;
 
 /// Reads what a request adds.
 #[derive(Clone)]
@@ -120,8 +131,12 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                let mut linted =
-                    Linter::read(&self.reader, &rules, clone, (start, head), sides)?;
+                let mut linted = Linter::read(
+                    (&rules, &self.reader),
+                    (repo, clone),
+                    (start, head),
+                    sides,
+                )?;
                 let mut files = compare.files.iter();
                 let runs = rules.mode(Lint::NO_CALLER.name) != LintMode::Off;
                 if runs && files.any(|file| Lint::NO_CALLER.reads(&file.filename)) {
@@ -161,13 +176,13 @@ impl Linter {
         }
     }
 
-    /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
-    /// before and after. Files that no lint reads are passed
-    /// over, and `rules` tell which run.
+    /// What the lints say of the change of `repo` in `clone` from `start` to `head`, by `sides`: the path of each changed
+    /// file before and after. Files that no lint reads are passed over, and `rules` tell which run. Those of the whole
+    /// repository are read where a lint runs that compares the change with them. A lint that the settings give nothing to
+    /// look with counts as one that looked, and so does one whose repository is too large: no approve waits for it.
     pub fn read<'p>(
-        reader: &Reader,
-        rules: &LintRules,
-        clone: &Path,
+        (rules, reader): (&LintRules, &Reader),
+        (repo, clone): (&Repo, &Path),
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
     ) -> Result<Linted, LintError> {
@@ -181,6 +196,20 @@ impl Linter {
             commit,
             runner: &runner,
         };
+        let stood = files(start).sizes(sides.iter().map(|(old, _)| *old))?;
+        let stands = files(head).sizes(sides.iter().map(|(_, new)| *new))?;
+        let total: u64 = stood.values().chain(stands.values()).sum();
+        if total > MOST {
+            let mut linted = Linted::default();
+            linted.unread.push(format!(
+                "the change was not read: its files have {total} bytes, and at most {MOST} are read"
+            ));
+            return Ok(linted);
+        }
+        let is_long = |size: Option<&u64>| size.is_some_and(|size| *size > Tree::LONGEST);
+        let (long, sides): (Vec<_>, Vec<_>) = sides
+            .into_iter()
+            .partition(|(old, new)| is_long(stood.get(old)) || is_long(stands.get(new)));
         let before = files(start).texts(sides.iter().map(|(old, _)| *old))?;
         let after = files(head).texts(sides.iter().map(|(_, new)| *new))?;
         let edited: Vec<Edited<'_>> = sides
@@ -191,7 +220,44 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        Ok(reader.added(&edited, rules.by_text())?.linted())
+        let mut linted = reader.added(&edited, rules.by_text())?.linted();
+        linted.unread.extend(long.iter().map(|(_, path)| {
+            format!("{path} was not read: it has over {} bytes", Tree::LONGEST)
+        }));
+        let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
+        let over_tree = rules.over_tree(repo, &paths);
+        for (lint, why) in &over_tree.lacks {
+            linted.read.insert(lint.clone());
+            linted.unread.push(why.clone());
+        }
+        if over_tree.lints.is_empty() {
+            return Ok(linted);
+        }
+        let paths = files(head).paths()?;
+        let mut sizes =
+            files(head).sizes(paths.lines().filter(|path| Tree::reads(path)))?;
+        sizes.retain(|_, size| *size <= Tree::LONGEST);
+        let total: u64 = sizes.values().sum();
+        if total > MOST {
+            linted.unread.push(format!(
+                "the repository was not compared with the change: its code has {total} bytes, and at most {MOST} are read"
+            ));
+            linted.read.extend(over_tree.lints);
+            return Ok(linted);
+        }
+        let tree = files(head).texts(sizes.into_keys())?;
+        match reader.over_tree(&over_tree, &edited, tree) {
+            Ok(finds) => {
+                linted.finds.extend(finds);
+                linted.read.extend(over_tree.lints);
+            }
+            Err(why) => {
+                let why =
+                    format!("the repository was not compared with the change: {why}");
+                linted.unread.push(why);
+            }
+        }
+        Ok(linted)
     }
 }
 

@@ -49,6 +49,8 @@ candle-nn = "0.11.1"
 candle-transformers = "0.11.1"
 clap = { version = "4.6.7", features = ["derive"] }
 command-fds = "0.3.4"
+# cpd-core: how jscpd finds copies among words that co-lints cuts itself, so its JavaScript parser stays out.
+cpd-core = "0.1.24"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 globset = "0.4.22"
 heck = "0.5.0"
@@ -94,6 +96,10 @@ tokenizers = { version = "0.23.2", default-features = false, features = ["fancy-
 toml = { version = "0.9.12", features = ["preserve_order"] }
 tracing = { version = "0.1.44", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# tree-sitter: the syntax of TypeScript and JavaScript, read without Node and without a level of the call stack for each
+# level of the text.
+tree-sitter = "0.27.3"
+tree-sitter-typescript = "0.23.2"
 tungstenite = { version = "0.30.0", features = ["rustls-tls-native-roots"] }
 unicode-normalization = "0.1.26"
 yaml-rust2 = { version = "0.13.2", default-features = false }

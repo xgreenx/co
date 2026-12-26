@@ -48,16 +48,16 @@ use crate::{
 /// A gripe's id.
 pub type GripeId = RowId<'G'>;
 
-/// Time lost, in whole minutes.
+/// A time that a member names, such as one lost, in whole minutes.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
 #[serde(transparent)]
 pub struct Minutes(pub u32);
 
-/// A text that is no time lost.
+/// A text that is no such time.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0:?} is no time lost, such as 40m or 1h30m")]
+#[error("{0:?} is no time, such as 40m or 1h30m")]
 pub struct MinutesError(String);
 
 impl FromStr for Minutes {

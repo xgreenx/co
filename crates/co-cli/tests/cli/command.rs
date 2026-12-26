@@ -1407,6 +1407,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "pr push push:ada/company@fix --sha 0123456789abcdef0123456789abcdef01234567 --from .",
                 "pr tag https://github.com/ada/company/pull/9 security",
                 "pr tag https://github.com/ada/company/pull/9 security --off",
+                "pr helped https://github.com/ada/company/pull/9 mended --took 10m",
                 "pr unhold https://github.com/ada/company/pull/9",
                 "pr unhold https://github.com/ada/company/pull/9 --yes M-0012",
                 "self-merge on",

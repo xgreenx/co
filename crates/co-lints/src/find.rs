@@ -61,6 +61,21 @@ pub struct Find {
     pub says: String,
 }
 
+impl Find {
+    /// How many characters of the code a find repeats.
+    const SHOWN: usize = 60;
+
+    /// The first characters of `code`, on one line.
+    pub(crate) fn short(code: &str) -> String {
+        let line: Vec<&str> = code.split_whitespace().collect();
+        let line = line.join(" ");
+        match line.char_indices().nth(Find::SHOWN) {
+            Some((end, _)) => format!("{}…", &line[..end]),
+            None => line,
+        }
+    }
+}
+
 /// A find with its file and the lint that made it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {
@@ -96,6 +111,14 @@ pub struct Linted {
 }
 
 impl Linted {
+    /// It and what `other` lints say of the same change.
+    pub fn join(mut self, other: Linted) -> Linted {
+        self.read.extend(other.read);
+        self.finds.extend(other.finds);
+        self.unread.extend(other.unread);
+        self
+    }
+
     /// The finds that keep the request a draft by `rules`, a line each; none where there are none.
     pub fn refused(&self, rules: &LintRules) -> Option<String> {
         let refused = self

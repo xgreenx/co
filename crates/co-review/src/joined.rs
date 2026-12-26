@@ -70,6 +70,37 @@ impl Joined {
         joined
     }
 
+    /// The requests of `task` that a change of somebody else than their author went into after their link, by the rows' last
+    /// takes, each with when. `tasks` are all, of which one may have joined its row to another's request.
+    pub(crate) fn from_others<'t>(
+        task: &'t Task,
+        tasks: &'t [Arc<Task>],
+    ) -> Vec<(&'t PullRequestRef, At)> {
+        let mut pieces = Vec::new();
+        for (pr, rows) in Carried::of(task).0 {
+            let own = rows.joined().map(|(row, at)| (task, row, at));
+            pieces.extend(own.map(|piece| (pr, piece)));
+        }
+        for other in tasks
+            .iter()
+            .map(Arc::as_ref)
+            .filter(|one| one.id != task.id)
+        {
+            for (pr, rows) in &other.joins {
+                let rows = rows.iter().map(|(row, mark)| (other, &**row, mark.at));
+                pieces.extend(rows.map(|piece| (pr, piece)));
+            }
+        }
+        let by_another =
+            |(pr, (of, row, at)): (&'t PullRequestRef, (&Task, &str, At))| {
+                let author = task.prs.get(pr)?;
+                let author = task.names.get(author).unwrap_or(author);
+                let taker = &of.row_takes.get(row)?.name;
+                (taker != author).then_some((pr, at))
+            };
+        pieces.into_iter().filter_map(by_another).collect()
+    }
+
     /// Whether `pr` ended as `state`.
     fn ended(task: &Task, pr: &PullRequestRef, state: PrState) -> bool {
         task.settled
