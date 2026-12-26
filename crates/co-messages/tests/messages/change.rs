@@ -1,31 +1,103 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
-use std::collections::BTreeSet;
-use std::fs;
-use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use co_core::company::OWNER;
-use co_core::{
-    At, Body, Event, MemberName, Moved, Orbit, Paused, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
-    Resumed, RowCancelled, RowMoved, StaffLimits, TakeSaid, Taken, TaskId, WordId,
+use std::{
+    collections::BTreeSet,
+    fs,
+    num::NonZeroUsize,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
 };
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
-use co_messages::awaited::Item;
-use co_messages::envelope::SentTo;
-use co_messages::files::Sum;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
-use co_messages::messages::room::Room;
-use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, Said, Word, Words, WorkNotices};
-use co_store::Plan;
-use co_store::log::LogRow as _;
-use co_store::order::{Base, Change as Order, Orders, Placed, Stamp, Subtask};
-use co_store::roster::{Change, FOLDER, Roster};
-use co_store::store::StoreError;
-use co_store::task::{Step, Task, TaskFile, Tasks as _};
+
+use co_core::{
+    At,
+    Body,
+    Event,
+    MemberName,
+    Moved,
+    Orbit,
+    Paused,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Resumed,
+    RowCancelled,
+    RowMoved,
+    StaffLimits,
+    TakeSaid,
+    Taken,
+    TaskId,
+    WordId,
+    company::OWNER,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::{
+        AT,
+        Stopped,
+        TaskFolder,
+        session,
+        step,
+    },
+};
+use co_messages::{
+    awaited::Item,
+    envelope::SentTo,
+    files::Sum,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::{
+            Awaited,
+            AwaitedDone,
+            Ending,
+            Record,
+        },
+        room::Room,
+    },
+    word::{
+        Applied,
+        Changes,
+        Company,
+        NotChanged,
+        NotSaid,
+        Said,
+        Word,
+        Words,
+        WorkNotices,
+    },
+};
+use co_store::{
+    Plan,
+    log::LogRow as _,
+    order::{
+        Base,
+        Change as Order,
+        Orders,
+        Placed,
+        Stamp,
+        Subtask,
+    },
+    roster::{
+        Change,
+        FOLDER,
+        Roster,
+    },
+    store::StoreError,
+    task::{
+        Step,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -36,7 +108,8 @@ struct Open(Arc<Room>);
 
 impl Company for Open {
     fn item(&self, n: u32) -> Option<Item> {
-        self.0.read(|mailroom| mailroom.items().find(|item| item.n == n))
+        self.0
+            .read(|mailroom| mailroom.items().find(|item| item.n == n))
     }
 
     fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
@@ -83,7 +156,9 @@ impl Desk {
             log: Vec::new(),
         };
         let start = AT.parse::<Timestamp>().expect("a moment");
-        let mailroom = Mailroom::start(&log.path().join("messages"), &history, start.into()).expect("a mailroom");
+        let mailroom =
+            Mailroom::start(&log.path().join("messages"), &history, start.into())
+                .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         Desk {
             tasks,
@@ -121,7 +196,9 @@ impl Desk {
 
     /// Appends `record` to the messages log.
     fn logs(&self, record: Record) {
-        let logged = self.room.append(|_| Ok::<_, Refusal>((vec![record], ())), |_, ()| ());
+        let logged = self
+            .room
+            .append(|_| Ok::<_, Refusal>((vec![record], ())), |_, ()| ());
         logged.unwrap_or_else(|_| panic!("a record in the log"));
     }
 
@@ -163,10 +240,14 @@ impl Desk {
             .tell(said, &self.applied(said).expect("the change"))
             .expect("the notices");
         let logged = |sent: &SentTo| {
-            let line = self.room.read(|mailroom| mailroom.line(sent.id)).expect("a line");
+            let line = self
+                .room
+                .read(|mailroom| mailroom.line(sent.id))
+                .expect("a line");
             line.message().expect("a message").text
         };
-        let to = |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
+        let to =
+            |sent: &SentTo| sent.to.iter().map(|to| to.session.to_string()).collect();
         sent.map(|sent| (logged(&sent), to(&sent)))
     }
 
@@ -176,12 +257,17 @@ impl Desk {
     }
 
     fn write(&self, writer: &str, body: Body) {
-        let written = self.tasks.append(&self.task.to_string(), &session(writer), body, None);
+        let written =
+            self.tasks
+                .append(&self.task.to_string(), &session(writer), body, None);
         written.expect("a line in the log");
     }
 
     fn stands(&self) -> Task {
-        self.tasks.store().load(&self.task.to_string()).expect("the task")
+        self.tasks
+            .store()
+            .load(&self.task.to_string())
+            .expect("the task")
     }
 
     fn orbit(&self, to: Orbit) -> Word {
@@ -198,7 +284,11 @@ impl Desk {
     fn plans(&self, rows: &[&str]) {
         let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
         let text = format!("| task | owner | state |\n|---|---|---|\n{rows}");
-        let path = self.tasks.root().join(self.task.to_string()).join("plan.md");
+        let path = self
+            .tasks
+            .root()
+            .join(self.task.to_string())
+            .join("plan.md");
         fs::write(path, text).expect("a plan");
     }
 
@@ -241,11 +331,19 @@ fn each_word_changes_its_task_under_its_number() {
     assert_eq!(last(&task), ("owner", &Moved { to, word }.into()));
 
     let task = desk.press(2, desk.pause(true)).expect("the pause");
-    assert_eq!(last(&task), ("owner", &Paused { word: id("W-0002") }.into()));
+    assert_eq!(
+        last(&task),
+        ("owner", &Paused { word: id("W-0002") }.into())
+    );
     assert!(task.pause_refusal().is_some());
 
-    let task = desk.press(3, desk.pause(false)).expect("the end of the pause");
-    assert_eq!(last(&task), ("owner", &Resumed { word: id("W-0003") }.into()));
+    let task = desk
+        .press(3, desk.pause(false))
+        .expect("the end of the pause");
+    assert_eq!(
+        last(&task),
+        ("owner", &Resumed { word: id("W-0003") }.into())
+    );
     assert!(task.pause_refusal().is_none());
 
     let task = desk.press(4, desk.free(false)).expect("the switch");
@@ -285,10 +383,14 @@ fn a_press_moves_its_task_and_its_row_in_the_orders_that_stand() {
     lines.expect("two orders");
 
     let later = desk.orbit(Orbit::Later);
-    let said = desk.words.press("this Mac, Safari", 1, later).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, later)
+        .expect("a word");
     desk.apply(&said).expect("the move");
     desk.apply(&said).expect("the same word again");
-    desk.press(2, desk.row_orbit("B", Orbit::Now)).expect("the row's move");
+    desk.press(2, desk.row_orbit("B", Orbit::Now))
+        .expect("the row's move");
     desk.press(3, desk.row_orbit("C", Orbit::Next))
         .expect("the next one's move");
 
@@ -348,7 +450,10 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
         },
     ];
     for (form, word) in (1..).zip(words) {
-        let said = desk.words.press("this Mac, Safari", form, word).expect("a word");
+        let said = desk
+            .words
+            .press("this Mac, Safari", form, word)
+            .expect("a word");
         for _ in 0..2 {
             assert_eq!(desk.applied(&said).expect("the order"), Applied::Order);
         }
@@ -357,11 +462,15 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
         let store = desk.tasks.store();
         let orders = Orders::of(&**store.reading()).expect("the orders");
         let tasks = orders.placed_tasks(store.tasks().expect("the tasks").iter());
-        let plan = store.text(&task.to_string(), TaskFile::Plan).expect("the plan");
+        let plan = store
+            .text(&task.to_string(), TaskFile::Plan)
+            .expect("the plan");
         let rows = Plan::from(plan.as_str()).rows();
         let own = orders.placed_rows(&desk.stands(), &task, rows.clone());
         let all = orders.placed_all([(&desk.stands(), rows)]);
-        let names = |rows: Vec<Placed<Subtask>>| rows.into_iter().map(|one| one.key.row).collect::<Vec<_>>();
+        let names = |rows: Vec<Placed<Subtask>>| {
+            rows.into_iter().map(|one| one.key.row).collect::<Vec<_>>()
+        };
         (
             tasks.into_iter().map(|one| one.key).collect::<Vec<_>>(),
             names(own),
@@ -372,7 +481,11 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
     let tasks = vec![other, task.clone()];
     assert_eq!(
         placed(),
-        (tasks.clone(), texts(["A", "C", "B"]), texts(["B", "A", "C"]))
+        (
+            tasks.clone(),
+            texts(["A", "C", "B"]),
+            texts(["B", "A", "C"])
+        )
     );
 
     let back = Word::UnsetRow {
@@ -380,10 +493,20 @@ fn a_press_puts_a_task_and_a_row_at_a_place() {
         row: row("B"),
         base: one,
     };
-    let said = desk.words.press("this Mac, Safari", 4, back).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 4, back)
+        .expect("a word");
     desk.applied(&said).expect("the order");
-    assert_eq!(placed(), (tasks, texts(["A", "C", "B"]), texts(["A", "C", "B"])));
-    let log = desk.tasks.store().text_at("order/events.jsonl").expect("the log");
+    assert_eq!(
+        placed(),
+        (tasks, texts(["A", "C", "B"]), texts(["A", "C", "B"]))
+    );
+    let log = desk
+        .tasks
+        .store()
+        .text_at("order/events.jsonl")
+        .expect("the log");
     assert_eq!(log.lines().count(), 4);
 }
 
@@ -399,22 +522,32 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
             at: NonZeroUsize::MIN,
             base: Base::default(),
         };
-        let said = desk.words.press("this Mac, Safari", form, word).expect("a word");
+        let said = desk
+            .words
+            .press("this Mac, Safari", form, word)
+            .expect("a word");
         desk.applied(&said).map_err(|why| why.to_string())
     };
     let closed = format!("{}/D is no open row", desk.task);
     assert_eq!(place(1, "D"), Err(closed));
     assert_eq!(place(2, "B"), Ok(Applied::Order));
-    let old = "the order changed since you read it; the list shows it as it is now".to_owned();
+    let old =
+        "the order changed since you read it; the list shows it as it is now".to_owned();
     assert_eq!(place(3, "A"), Err(old));
     let unset = Word::UnsetRow {
         task: desk.task.clone(),
         row: "B".parse().expect("a row"),
         base: Base::default(),
     };
-    let said = desk.words.press("this Mac, Safari", 4, unset).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 4, unset)
+        .expect("a word");
     let refused = desk.applied(&said).map_err(|why| why.to_string());
-    assert_eq!(refused, Err(format!("{}/B has no place of its own", desk.task)));
+    assert_eq!(
+        refused,
+        Err(format!("{}/B has no place of its own", desk.task))
+    );
 }
 
 /// The daemon can end between the word and its change, so the page sends the form again. Break: change whatever the log
@@ -423,7 +556,10 @@ fn a_press_from_an_older_list_and_one_for_a_closed_row_put_nothing() {
 fn a_word_changes_its_task_once() {
     let desk = Desk::open();
     let word = desk.orbit(Orbit::Now);
-    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, word)
+        .expect("a word");
     desk.apply(&said).expect("the move");
     desk.moved(Orbit::Next);
 
@@ -436,13 +572,19 @@ fn a_word_changes_its_task_once() {
 #[test]
 fn a_word_that_comes_again_after_a_newer_change_is_refused() {
     let desk = Desk::open();
-    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let say = |form, word| {
+        desk.words
+            .press("this Mac, Safari", form, word)
+            .expect("a word")
+    };
     let idle = say(1, desk.pause(false));
     desk.apply(&idle).expect("nothing to end");
     desk.press(2, desk.pause(true)).expect("the pause");
     let refused = desk.apply(&idle).expect_err("a refusal");
     assert!(
-        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        refused
+            .to_string()
+            .contains("(W-0002) changed it after W-0001"),
         "{refused}"
     );
     assert!(desk.stands().pause_refusal().is_some());
@@ -454,7 +596,9 @@ fn a_word_that_comes_again_after_a_newer_change_is_refused() {
     desk.moved(Orbit::Next);
     let refused = desk.apply(&unheard).expect_err("a refusal");
     assert!(
-        refused.to_string().starts_with("dry-team-lead changed it after W-0003"),
+        refused
+            .to_string()
+            .starts_with("dry-team-lead changed it after W-0003"),
         "{refused}"
     );
     assert_eq!(placed(&desk.stands()), Some(Orbit::Next));
@@ -464,7 +608,11 @@ fn a_word_that_comes_again_after_a_newer_change_is_refused() {
 #[test]
 fn a_word_is_not_held_back_by_an_earlier_one() {
     let desk = Desk::open();
-    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let say = |form, word| {
+        desk.words
+            .press("this Mac, Safari", form, word)
+            .expect("a word")
+    };
     let first = say(1, desk.orbit(Orbit::Later));
     let mut second = say(2, desk.orbit(Orbit::Now));
     second.at = "2026-12-17T09:00:00+00:00"
@@ -500,13 +648,16 @@ fn an_undo_sets_back_what_stood_before_the_word() {
     assert_eq!(placed(&task), Some(Orbit::Next));
 
     desk.press(3, desk.pause(true)).expect("the pause");
-    desk.press(4, desk.pause(false)).expect("the end of the pause");
+    desk.press(4, desk.pause(false))
+        .expect("the end of the pause");
     let task = desk.press(5, undo("W-0004")).expect("the end taken back");
     assert_eq!(task.paused.map(|pause| pause.word), Some(id("W-0005")));
 
     desk.press(6, desk.free(false)).expect("the switch");
     desk.press(7, desk.free(true)).expect("the switch again");
-    let task = desk.press(8, undo("W-0007")).expect("the switch taken back");
+    let task = desk
+        .press(8, undo("W-0007"))
+        .expect("the switch taken back");
     assert!(!task.merges_without_owner());
 }
 
@@ -515,7 +666,10 @@ fn an_undo_sets_back_what_stood_before_the_word() {
 fn an_undo_of_a_first_change_leaves_the_task_as_nobody_set_it() {
     let desk = Desk::open();
     desk.press(1, desk.orbit(Orbit::Later)).expect("the move");
-    assert_eq!(placed(&desk.press(2, undo("W-0001")).expect("taken back")), None);
+    assert_eq!(
+        placed(&desk.press(2, undo("W-0001")).expect("taken back")),
+        None
+    );
 
     desk.press(3, desk.pause(true)).expect("the pause");
     let task = desk.press(4, undo("W-0003")).expect("taken back");
@@ -534,15 +688,21 @@ fn an_undo_after_somebody_elses_change_is_refused_with_who() {
     desk.moved(Orbit::Later);
     let refused = desk.press(2, undo("W-0001")).expect_err("a refusal");
     assert!(
-        refused.to_string().starts_with("dry-team-lead changed it after W-0001"),
+        refused
+            .to_string()
+            .starts_with("dry-team-lead changed it after W-0001"),
         "{refused}"
     );
 
-    desk.press(3, desk.free(false)).expect("a change of something else");
-    desk.press(4, desk.orbit(Orbit::Now)).expect("a second move");
+    desk.press(3, desk.free(false))
+        .expect("a change of something else");
+    desk.press(4, desk.orbit(Orbit::Now))
+        .expect("a second move");
     let refused = desk.press(5, undo("W-0001")).expect_err("a refusal");
     assert!(
-        refused.to_string().contains("(W-0004) changed it after W-0001"),
+        refused
+            .to_string()
+            .contains("(W-0004) changed it after W-0001"),
         "{refused}"
     );
     assert_eq!(placed(&desk.stands()), Some(Orbit::Now));
@@ -553,9 +713,19 @@ fn an_undo_after_somebody_elses_change_is_refused_with_who() {
 fn a_closed_task_changes_no_more() {
     let desk = Desk::open();
     let word = desk.pause(true);
-    let said = desk.words.press("this Mac, Safari", 1, word).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, word)
+        .expect("a word");
     desk.write("local_manager", step(Step::Done, "stopped: test"));
-    let log = |desk: &Desk| fs::read_to_string(desk.tasks.root().join(desk.task.to_string()).join("events.jsonl"));
+    let log = |desk: &Desk| {
+        fs::read_to_string(
+            desk.tasks
+                .root()
+                .join(desk.task.to_string())
+                .join("events.jsonl"),
+        )
+    };
     let before = log(&desk).expect("the log");
 
     let refused = desk.apply(&said);
@@ -577,7 +747,11 @@ fn a_pause_and_its_end_are_told_once() {
         "local_team-lead",
     ]
     .map(String::from);
-    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let say = |form, word| {
+        desk.words
+            .press("this Mac, Safari", form, word)
+            .expect("a word")
+    };
 
     let paused = say(1, desk.pause(true));
     desk.apply(&paused).expect("the pause");
@@ -613,16 +787,24 @@ fn a_word_on_the_builds_is_written_once_and_taken_back() {
         (false, &*OWNER, Some(id("W-0001")))
     );
 
-    let said = desk.words.press("this Mac, Safari", 2, quiet(true)).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 2, quiet(true))
+        .expect("a word");
     for _ in 0..2 {
-        assert_eq!(desk.applied(&said).expect("slowly"), Applied::Builds { slow: true });
+        assert_eq!(
+            desk.applied(&said).expect("slowly"),
+            Applied::Builds { slow: true }
+        );
     }
     assert_eq!(log().len(), 2);
 
     assert!(!desk.builds(3, undo("W-0002")).expect("taken back"));
     let refused = desk.builds(4, undo("W-0002")).expect_err("a refusal");
     assert!(
-        refused.to_string().contains("(W-0003) changed it after W-0002"),
+        refused
+            .to_string()
+            .contains("(W-0003) changed it after W-0002"),
         "{refused}"
     );
 }
@@ -632,12 +814,17 @@ fn a_word_on_the_builds_is_written_once_and_taken_back() {
 fn a_word_on_the_builds_that_comes_after_a_newer_one_is_refused() {
     let desk = Desk::open();
     let quiet = |on| Word::Quiet { on };
-    let late = desk.words.press("this Mac, Safari", 1, quiet(true)).expect("a word");
+    let late = desk
+        .words
+        .press("this Mac, Safari", 1, quiet(true))
+        .expect("a word");
     assert!(!desk.builds(2, quiet(false)).expect("full speed"));
 
     let refused = desk.applied(&late).expect_err("a refusal");
     assert!(
-        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        refused
+            .to_string()
+            .contains("(W-0002) changed it after W-0001"),
         "{refused}"
     );
 }
@@ -669,7 +856,10 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
         until: at(hours),
     };
 
-    let said = desk.words.press("this Mac, Safari", 1, later(2)).expect("a word");
+    let said = desk
+        .words
+        .press("this Mac, Safari", 1, later(2))
+        .expect("a word");
     for _ in 0..2 {
         desk.applied(&said).expect("put off");
     }
@@ -680,18 +870,35 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
     assert_eq!(away.mark().expect("a mark"), mark);
     assert_eq!(desk.told().len(), 1, "the same word again tells nobody");
 
-    assert_eq!(desk.listed(2, later(5)).expect("put off").until, Some(at(5)));
+    assert_eq!(
+        desk.listed(2, later(5)).expect("put off").until,
+        Some(at(5))
+    );
     let refused = desk.listed(3, undo("W-0001")).expect_err("a refusal");
     assert!(
-        refused.to_string().contains("(W-0002) changed it after W-0001"),
+        refused
+            .to_string()
+            .contains("(W-0002) changed it after W-0001"),
         "{refused}"
     );
-    assert_eq!(desk.listed(4, undo("W-0002")).expect("taken back").until, Some(at(2)));
+    assert_eq!(
+        desk.listed(4, undo("W-0002")).expect("taken back").until,
+        Some(at(2))
+    );
 
-    let late = desk.words.press("this Mac, Safari", 6, later(3)).expect("a word");
-    assert_eq!(desk.listed(7, later(4)).expect("put off").until, Some(at(4)));
+    let late = desk
+        .words
+        .press("this Mac, Safari", 6, later(3))
+        .expect("a word");
+    assert_eq!(
+        desk.listed(7, later(4)).expect("put off").until,
+        Some(at(4))
+    );
     let refused = desk.applied(&late).expect_err("a refusal");
-    assert!(refused.to_string().contains("changed it after"), "{refused}");
+    assert!(
+        refused.to_string().contains("changed it after"),
+        "{refused}"
+    );
 
     desk.logs(Record::AwaitedDone(AwaitedDone {
         n: 1,
@@ -699,7 +906,10 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
         ending: Ending::Closed,
     }));
     let refused = desk.listed(5, undo("W-0001")).expect_err("a refusal");
-    assert!(matches!(refused, NotChanged::Word(NotSaid::Gone(_))), "{refused}");
+    assert!(
+        matches!(refused, NotChanged::Word(NotSaid::Gone(_))),
+        "{refused}"
+    );
 }
 
 /// Break: lift nothing; lift on a word said before the stop; or write a line again for a word that lifted, or where no
@@ -708,8 +918,17 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
 fn a_go_on_lifts_the_stop_before_it_once() {
     let desk = Desk::open();
     let roster = || Roster::of(desk.tasks.store()).expect("the staff log");
-    let said = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
-    let work = |said: &Said, held| assert_eq!(desk.applied(said).expect("a change"), Applied::Work { held });
+    let said = |form, word| {
+        desk.words
+            .press("this Mac, Safari", form, word)
+            .expect("a word")
+    };
+    let work = |said: &Said, held| {
+        assert_eq!(
+            desk.applied(said).expect("a change"),
+            Applied::Work { held }
+        )
+    };
 
     let idle = said(1, Word::GoOn);
     work(&idle, false);
@@ -742,7 +961,11 @@ fn a_stop_holds_all_work_once_and_is_not_taken_back() {
     let desk = Desk::open();
     let store = desk.tasks.store();
     let hold = || Roster::of(store).expect("the staff log").hold;
-    let stop = |form| desk.words.press("this Mac, Safari", form, Word::Stop).expect("a word");
+    let stop = |form| {
+        desk.words
+            .press("this Mac, Safari", form, Word::Stop)
+            .expect("a word")
+    };
     let held = |said: &Said| match desk.applied(said).expect("a stop") {
         Applied::Work { held } => held,
         other => panic!("a stop: {other:?}"),
@@ -751,15 +974,24 @@ fn a_stop_holds_all_work_once_and_is_not_taken_back() {
     let first = stop(1);
     assert!(held(&first));
     let stands = hold().expect("a hold");
-    assert_eq!((stands.entry.as_str(), &stands.words), ("W-0001", &first.sentence));
+    assert_eq!(
+        (stands.entry.as_str(), &stands.words),
+        ("W-0001", &first.sentence)
+    );
     let second = stop(2);
     for said in [&second, &first] {
         assert!(held(said));
         let stands = hold().expect("a hold");
-        assert_eq!((stands.entry.as_str(), &stands.words), ("W-0002", &second.sentence));
+        assert_eq!(
+            (stands.entry.as_str(), &stands.words),
+            ("W-0002", &second.sentence)
+        );
     }
     let refused = desk.press(3, undo("W-0001")).expect_err("a refusal");
-    assert!(matches!(refused, NotChanged::Word(NotSaid::Fixed(_))), "{refused}");
+    assert!(
+        matches!(refused, NotChanged::Word(NotSaid::Fixed(_))),
+        "{refused}"
+    );
 
     let lifted = Change::Lifted {
         at: at(1),
@@ -786,9 +1018,12 @@ fn a_word_moves_a_row_and_its_undo_sets_it_back() {
         "Menu. draw | free (developer) | open",
         "Till. count | free (developer) | open",
     ]);
-    let place = |task: &Task, row: &str| task.row_places.get(row).map(|place| place.orbit);
+    let place =
+        |task: &Task, row: &str| task.row_places.get(row).map(|place| place.orbit);
 
-    let task = desk.press(1, desk.row_orbit("Menu", Orbit::Later)).expect("the move");
+    let task = desk
+        .press(1, desk.row_orbit("Menu", Orbit::Later))
+        .expect("the move");
     let moved = RowMoved {
         row: "Menu".into(),
         to: Some(Orbit::Later),
@@ -807,7 +1042,9 @@ fn a_word_moves_a_row_and_its_undo_sets_it_back() {
 
     let task = desk.press(4, undo("W-0002")).expect("the undo");
     assert_eq!(place(&task, "Menu"), Some(Orbit::Later));
-    let task = desk.press(5, undo("W-0003")).expect("the undo of a first move");
+    let task = desk
+        .press(5, undo("W-0003"))
+        .expect("the undo of a first move");
     assert_eq!(place(&task, "Till"), None);
 }
 
@@ -820,7 +1057,10 @@ fn a_row_that_is_not_open_is_not_moved() {
         let refused = desk
             .press(form, desk.row_orbit(row, Orbit::Now))
             .expect_err("a refusal");
-        assert_eq!(refused.to_string(), format!("{} has no open row {row}", desk.task));
+        assert_eq!(
+            refused.to_string(),
+            format!("{} has no open row {row}", desk.task)
+        );
     }
     assert!(desk.stands().row_places.is_empty());
 }
@@ -840,7 +1080,11 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
         said: TakeSaid::default(),
     };
     desk.write("local_developer", taken.into());
-    let say = |form, word| desk.words.press("this Mac, Safari", form, word).expect("a word");
+    let say = |form, word| {
+        desk.words
+            .press("this Mac, Safari", form, word)
+            .expect("a word")
+    };
 
     let free = say(1, desk.row_orbit("Till", Orbit::Later));
     desk.apply(&free).expect("the move of a free row");
@@ -849,7 +1093,10 @@ fn the_move_of_a_begun_row_is_told_to_its_member_and_the_lead_once() {
     let begun = say(2, desk.row_orbit("Menu", Orbit::Later));
     desk.apply(&begun).expect("the move of a begun row");
     let (text, to) = desk.tell(&begun).expect("a notice");
-    assert!(text.contains("moved row Menu of T-0001 to later (W-0002)"), "{text}");
+    assert!(
+        text.contains("moved row Menu of T-0001 to later (W-0002)"),
+        "{text}"
+    );
     assert!(text.contains("It stays with dry-developer"), "{text}");
     assert_eq!(to, ["local_developer", "local_team-lead"]);
     assert_eq!(desk.tell(&begun), None);
@@ -868,9 +1115,14 @@ impl Desk {
 
     /// The state that the plan has of each row.
     fn states(&self) -> Vec<String> {
-        let text = self.tasks.store().text(&self.task.to_string(), TaskFile::Plan);
+        let text = self
+            .tasks
+            .store()
+            .text(&self.task.to_string(), TaskFile::Plan);
         let rows = Plan::from(text.expect("the plan").as_str()).rows();
-        rows.into_iter().map(|row| row.state.expect("a state")).collect()
+        rows.into_iter()
+            .map(|row| row.state.expect("a state"))
+            .collect()
     }
 }
 
@@ -879,7 +1131,10 @@ impl Desk {
 #[test]
 fn a_cancel_drops_its_row_and_the_undo_gives_it_its_state_back() {
     let desk = Desk::open();
-    desk.plans(&["Menu. draw | dev-1 | open", "Till. count | dev-1 | held (the bank)"]);
+    desk.plans(&[
+        "Menu. draw | dev-1 | open",
+        "Till. count | dev-1 | held (the bank)",
+    ]);
     let said = desk
         .words
         .press("this Mac, Safari", 1, desk.cancel("Till"))
@@ -914,7 +1169,9 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
         "Lamp. hang | dev-1 | open",
     ];
     desk.plans(&rows);
-    let url: PullRequestRef = "https://github.com/acme/shop/pull/7".parse().expect("a request");
+    let url: PullRequestRef = "https://github.com/acme/shop/pull/7"
+        .parse()
+        .expect("a request");
     let link = PrLinked {
         url: url.clone(),
         author: String::new(),
@@ -930,10 +1187,19 @@ fn a_cancel_that_the_plan_or_an_open_request_forbids_writes_nothing() {
     let states = || desk.states();
 
     let task = &desk.task;
-    assert_eq!(refused(1, desk.cancel("Menu")), format!("{task} has no open row Menu"));
-    assert_eq!(refused(2, desk.cancel("Door")), format!("{task} has no open row Door"));
+    assert_eq!(
+        refused(1, desk.cancel("Menu")),
+        format!("{task} has no open row Menu")
+    );
+    assert_eq!(
+        refused(2, desk.cancel("Door")),
+        format!("{task} has no open row Door")
+    );
     let open = refused(3, desk.cancel("Till"));
-    assert!(open.contains(&format!("Till has an open request: {url}")), "{open}");
+    assert!(
+        open.contains(&format!("Till has an open request: {url}")),
+        "{open}"
+    );
     assert_eq!(states(), ["done", "open", "open"]);
 
     let settled = PrSettled {
@@ -955,7 +1221,11 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
     let desk = Desk::open();
     let rows = "| Menu. draw | dry-developer (took; was free (developer)) |  | open |\n| Till. count | free (developer) | Menu | open |\n\
                 | Lamp. hang | free (developer) | any | open |\n";
-    let plan = desk.tasks.root().join(desk.task.to_string()).join("plan.md");
+    let plan = desk
+        .tasks
+        .root()
+        .join(desk.task.to_string())
+        .join("plan.md");
     fs::write(
         plan,
         format!("| task | owner | after | state |\n|---|---|---|---|\n{rows}"),
@@ -976,7 +1246,10 @@ fn a_cancel_is_told_to_the_rows_member_and_the_lead_once() {
         .expect("a word");
     desk.apply(&said).expect("the cancel");
     let (text, to) = desk.tell(&said).expect("a notice");
-    assert!(text.contains("cancelled row Menu of T-0001 (W-0001)"), "{text}");
+    assert!(
+        text.contains("cancelled row Menu of T-0001 (W-0001)"),
+        "{text}"
+    );
     assert!(text.ends_with("names it no more: T-0001/Till."), "{text}");
     assert_eq!(to, ["local_developer", "local_team-lead"]);
     assert_eq!(desk.tell(&said), None);

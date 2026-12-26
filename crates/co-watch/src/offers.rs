@@ -1,30 +1,78 @@
 //! The merges that wait for nothing but the owner's word: each goes onto the owner's list by its author's merge line, and
 //! comes off once the request's head is another one.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
-use std::{io, mem};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    io,
+    mem,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
+    },
+    time::Duration,
+};
 
-use co_core::{PrState, PullRequestRef, Refusal, Repo, Sha, Whole as _};
-use co_github::{Answers, ByPr, GitHub, Unread};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::presses::PressedAct;
-use co_messages::messages::record::{MergeLine, PrHold};
-use co_messages::messages::room::{Part, Room};
-use co_messages::msg::merge::{Returned, Whose};
-use co_messages::send::Sending;
+use co_core::{
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    Whole as _,
+};
+use co_github::{
+    Answers,
+    ByPr,
+    GitHub,
+    Unread,
+};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        mailroom::Mailroom,
+        presses::PressedAct,
+        record::{
+            MergeLine,
+            PrHold,
+        },
+        room::{
+            Part,
+            Room,
+        },
+    },
+    msg::merge::{
+        Returned,
+        Whose,
+    },
+    send::Sending,
+};
 use co_store::index::Index;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::conflicts::WHOLE;
-use crate::duty::news::CountNews;
-use crate::duty::{Duty, News, PassError, Tell};
-use crate::event::GitHubEvent;
-use crate::hook::Kind;
-use crate::prs::Hears;
+use crate::{
+    conflicts::WHOLE,
+    duty::{
+        Duty,
+        News,
+        PassError,
+        Tell,
+        news::CountNews,
+    },
+    event::GitHubEvent,
+    hook::Kind,
+    prs::Hears,
+};
 
 /// The shortest sleep. A read is overdue only where no pass could run, which is no reason to turn without a pause.
 const PAUSE: Duration = Duration::from_secs(60);
@@ -104,7 +152,8 @@ impl Hears for OfferNews {
         // Only what a line asks for is kept, so that what nobody follows does not add up.
         let asked = self.room.read(|mailroom| {
             let mut listed = mailroom.offers().filter_map(|item| item.link.as_ref());
-            let first = |line: &MergeLine| line.first().any(|first| first.repo == event.repo);
+            let first =
+                |line: &MergeLine| line.first().any(|first| first.repo == event.repo);
             listed.any(|pr| pr.repo == event.repo)
                 || mailroom
                     .last_lines()
@@ -118,7 +167,10 @@ impl Hears for OfferNews {
         if let Some(head) = &event.head {
             named.commits.insert((event.repo.clone(), head.clone()));
         }
-        let checks = matches!(event.kind, Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun);
+        let checks = matches!(
+            event.kind,
+            Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun
+        );
         if checks && event.number.is_none() {
             named.branches.insert(event.repo.clone());
         }
@@ -179,7 +231,11 @@ impl Subject {
     }
 
     /// `pr`, whether anybody asks for its merge or not, with what the tasks that `staff` holds say of it.
-    pub(crate) fn on(room: &Room, staff: &KeptStaff, pr: &PullRequestRef) -> Result<Subject, Refusal> {
+    pub(crate) fn on(
+        room: &Room,
+        staff: &KeptStaff,
+        pr: &PullRequestRef,
+    ) -> Result<Subject, Refusal> {
         let mut subject = room.read(|mailroom| Subject::told(mailroom, pr));
         staff.read(|index, _| subject.follow(index, pr))?;
         Ok(subject)
@@ -191,7 +247,10 @@ impl Subject {
     }
 
     /// The same with what the tasks that `staff` holds say of each.
-    pub(crate) fn followed(room: &Room, staff: &KeptStaff) -> Result<BTreeMap<PullRequestRef, Subject>, Refusal> {
+    pub(crate) fn followed(
+        room: &Room,
+        staff: &KeptStaff,
+    ) -> Result<BTreeMap<PullRequestRef, Subject>, Refusal> {
         let mut followed = room.read(Subject::logged);
         staff.read(|index, _| {
             for (pr, subject) in &mut followed {
@@ -205,7 +264,8 @@ impl Subject {
     pub(crate) fn is_named(&self, pr: &PullRequestRef, named: &Named) -> bool {
         let commit = |sha: Sha| named.commits.contains(&(pr.repo.clone(), sha));
         let of_line = |line: &MergeLine| {
-            line.first().any(|first| named.requests.contains(first)) || line.sha.parse().is_ok_and(commit)
+            line.first().any(|first| named.requests.contains(first))
+                || line.sha.parse().is_ok_and(commit)
         };
         named.requests.contains(pr) || self.line().is_some_and(of_line)
     }
@@ -236,7 +296,13 @@ pub struct Offers<G, J> {
 
 impl<G, J> Offers<G, J> {
     /// One that has read nothing yet.
-    pub fn of(staff: Arc<KeptStaff>, sending: Sending, github: Arc<G>, judge: J, news: OfferNews) -> Offers<G, J> {
+    pub fn of(
+        staff: Arc<KeptStaff>,
+        sending: Sending,
+        github: Arc<G>,
+        judge: J,
+        news: OfferNews,
+    ) -> Offers<G, J> {
         Offers {
             staff,
             sending,
@@ -248,7 +314,13 @@ impl<G, J> Offers<G, J> {
     }
 
     /// Whether GitHub is to be read for `pr` at `now`, after the events that `named` it.
-    fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
+    fn is_due(
+        &self,
+        pr: &PullRequestRef,
+        subject: &Subject,
+        named: &Named,
+        now: Timestamp,
+    ) -> bool {
         let Some(read) = self.read.get(pr).filter(|read| read.subject == *subject) else {
             return true;
         };
@@ -275,19 +347,28 @@ impl<G, J: Judges> Offers<G, J> {
         let Some(line) = line.filter(|line| line.sha == head.as_str()) else {
             return Ok(Some(WHOLE));
         };
-        if self.sending.room.read(|mailroom| mailroom.was_offered(pr, head)) {
+        if self
+            .sending
+            .room
+            .read(|mailroom| mailroom.was_offered(pr, head))
+        {
             return Ok(Some(WHOLE));
         }
         match self.judge.whose(line)? {
             Whose::Company => Ok(None),
             Whose::NotYet => Ok(Some(WHOLE)),
             Whose::Untold => Ok(Some(AGAIN)),
-            Whose::Unsaid => self.sending.return_merge(line, Returned::Unsaid).map(|()| Some(WHOLE)),
+            Whose::Unsaid => self
+                .sending
+                .return_merge(line, Returned::Unsaid)
+                .map(|()| Some(WHOLE)),
             Whose::Faulty(why) => self
                 .sending
                 .return_merge(line, Returned::Faulty(&why))
                 .map(|()| Some(WHOLE)),
-            Whose::Owner(offer) => self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE)),
+            Whose::Owner(offer) => {
+                self.sending.offer_merge(line, *offer).map(|_| Some(WHOLE))
+            }
         }
     }
 }
@@ -300,7 +381,10 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     type Error = PassError;
 
     fn next(&self, _: Timestamp) -> Option<Timestamp> {
-        self.read.values().filter_map(|read| Some(read.at + read.again?)).min()
+        self.read
+            .values()
+            .filter_map(|read| Some(read.at + read.again?))
+            .min()
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
@@ -316,13 +400,14 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
             return Ok(Vec::new());
         }
         let prs: Vec<PullRequestRef> = due.keys().cloned().collect();
-        let (heads, unread, failed) = match Answers::past_limit(self.github.heads(&prs), &prs) {
-            Ok(answers) => {
-                let (heads, unread) = answers.apart();
-                (heads, unread, None)
-            }
-            Err(error) => (ByPr::new(), Unread::default(), Some(error)),
-        };
+        let (heads, unread, failed) =
+            match Answers::past_limit(self.github.heads(&prs), &prs) {
+                Ok(answers) => {
+                    let (heads, unread) = answers.apart();
+                    (heads, unread, None)
+                }
+                Err(error) => (ByPr::new(), Unread::default(), Some(error)),
+            };
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::offers: they wait");
         }

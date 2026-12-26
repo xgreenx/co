@@ -1,13 +1,35 @@
 //! A reading against a `claude` that prints a stream a test wrote: what the session is given, and which answers are a
 //! verdict.
 
-use std::cell::RefCell;
-use std::io;
-use std::path::PathBuf;
+use std::{
+    cell::RefCell,
+    io,
+    path::PathBuf,
+};
 
-use co_core::company::OWNER;
-use co_core::{Build, Command, CommandRunner, Config, Done, Env, RunError, System};
-use co_reader::{Asked, Judged, Mended, Opened, ReadError, Reader, ReaderToml, Screen, Unproved, Verdict};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Config,
+    Done,
+    Env,
+    RunError,
+    System,
+    company::OWNER,
+};
+use co_reader::{
+    Asked,
+    Judged,
+    Mended,
+    Opened,
+    ReadError,
+    Reader,
+    ReaderToml,
+    Screen,
+    Unproved,
+    Verdict,
+};
 use serde::Serialize;
 
 use crate::caught::Caught;
@@ -18,7 +40,9 @@ struct Note {
     text: &'static str,
 }
 
-const NOTE: Note = Note { text: "run waits 30 s" };
+const NOTE: Note = Note {
+    text: "run waits 30 s",
+};
 const LIVE: Verdict = Verdict::Live { mended: None };
 
 /// A `claude` that prints `stream`, keeping the command lines it was given.
@@ -74,7 +98,9 @@ fn stream(said: &str) -> String {
 fn answer(checks: &[(&str, bool, &str)], say: &str, changes: &str) -> String {
     let checks: String = checks
         .iter()
-        .map(|(name, holds, proof)| format!(r#""{name}":{{"holds":{holds},"why":"w","proof":[{proof}]}},"#))
+        .map(|(name, holds, proof)| {
+            format!(r#""{name}":{{"holds":{holds},"why":"w","proof":[{proof}]}},"#)
+        })
         .collect();
     format!(
         r#"{{{checks}"places":[],"event":"","topic":{{"topic":"t","question":"q"}},"program":"","say":"{say}","changes":[{changes}]}}"#
@@ -86,14 +112,19 @@ fn read(said: &str) -> (Result<Judged, ReadError>, Vec<String>) {
 }
 
 /// The reading of `note`, which `replaces` others, by a session that prints `stream`, and its command line.
-fn run(stream: String, note: &Note, replaces: Vec<&Note>) -> (Result<Judged, ReadError>, Vec<String>) {
+fn run(
+    stream: String,
+    note: &Note,
+    replaces: Vec<&Note>,
+) -> (Result<Judged, ReadError>, Vec<String>) {
     let claude = Claude {
         stream,
         seen: RefCell::new(Vec::new()),
     };
     let config = ReaderToml::of(&Build::compiled()).expect("build/reader.toml");
     let mut env = Env::current();
-    env.0.extend(SECRETS.map(|(name, value)| (name.into(), value.into())));
+    env.0
+        .extend(SECRETS.map(|(name, value)| (name.into(), value.into())));
     let reader = Reader {
         runner: &claude,
         program: PathBuf::from("claude"),
@@ -141,7 +172,9 @@ fn a_notes_at_sign_is_escaped() -> io::Result<()> {
         env: claude.env(),
         folder: PathBuf::from("/"),
     };
-    let note = Note { text: "ask @ada first" };
+    let note = Note {
+        text: "ask @ada first",
+    };
     let asked = Asked {
         note: &note,
         text: note.text,
@@ -167,19 +200,30 @@ fn a_note_that_passes_goes_live_and_its_cost_is_told() {
         (judged.looked, judged.spent.usd, judged.spent.cache_write),
         (1, 0.12, 6)
     );
-    let after = |flag: &str| argv.iter().skip_while(|arg| *arg != flag).nth(1).map(String::as_str);
+    let after = |flag: &str| {
+        argv.iter()
+            .skip_while(|arg| *arg != flag)
+            .nth(1)
+            .map(String::as_str)
+    };
     let prompt = after("--system-prompt").expect("a prompt");
     assert!(
         prompt.contains(&format!("a decision of {OWNER}'s, the owner,")),
         "{prompt}"
     );
     assert!(!prompt.contains("{owner}"), "{prompt}");
-    assert_eq!(after("--tools"), Some(""), "the session has no tool but the look-ups");
+    assert_eq!(
+        after("--tools"),
+        Some(""),
+        "the session has no tool but the look-ups"
+    );
     assert_eq!(after("--allowedTools"), Some("mcp__look"));
     assert_eq!(after("--setting-sources"), Some(""));
     assert_eq!(
         after("--mcp-config"),
-        Some(r#"{"mcpServers":{"look":{"command":"/bin/co","args":["memory","look"],"alwaysLoad":true}}}"#)
+        Some(
+            r#"{"mcpServers":{"look":{"command":"/bin/co","args":["memory","look"],"alwaysLoad":true}}}"#
+        )
     );
 }
 
@@ -209,7 +253,9 @@ fn a_note_whose_event_mostly_fires_for_nobody_is_turned_away() {
         let places: Vec<String> = useful
             .iter()
             .zip(1..)
-            .map(|(useful, place)| format!(r#"{{"place":{place},"useful":{useful},"why":"w"}}"#))
+            .map(|(useful, place)| {
+                format!(r#"{{"place":{place},"useful":{useful},"why":"w"}}"#)
+            })
             .collect();
         let mut checks = ALL;
         checks[5].1 = moment;
@@ -249,7 +295,9 @@ fn an_answer_no_look_up_bears_out_is_no_verdict() {
     for (said, why) in cases {
         let (judged, _) = read(&said);
         match judged {
-            Err(ReadError::Unproved { source, spent }) => assert_eq!((source, spent.usd), (why, 0.12), "{said}"),
+            Err(ReadError::Unproved { source, spent }) => {
+                assert_eq!((source, spent.usd), (why, 0.12), "{said}")
+            }
             other => panic!("{said}: {other:?}"),
         }
     }
@@ -257,7 +305,8 @@ fn an_answer_no_look_up_bears_out_is_no_verdict() {
 
 #[test]
 fn an_answer_of_a_session_without_the_look_ups_is_no_verdict() {
-    let blind = stream(&answer(&ALL, "", "")).replace("mcp__look__read", "StructuredOutput");
+    let blind =
+        stream(&answer(&ALL, "", "")).replace("mcp__look__read", "StructuredOutput");
     match run(blind, &NOTE, Vec::new()).0 {
         Err(ReadError::Unserved { spent }) => assert_eq!(spent.usd, 0.12),
         other => panic!("{other:?}"),
@@ -266,7 +315,9 @@ fn an_answer_of_a_session_without_the_look_ups_is_no_verdict() {
 
 #[test]
 fn a_note_that_replaces_another_goes_live_only_on_a_yes_about_that_one() {
-    let old = Note { text: "run waits 10 s" };
+    let old = Note {
+        text: "run waits 10 s",
+    };
     let read = |replaces: &[(&str, bool, &str)]| {
         let checks = [&ALL[..], replaces].concat();
         run(
@@ -278,10 +329,13 @@ fn a_note_that_replaces_another_goes_live_only_on_a_yes_about_that_one() {
     };
 
     match read(&[]) {
-        Err(ReadError::Unproved { source, .. }) => assert_eq!(source, Unproved::Missing("replaces")),
+        Err(ReadError::Unproved { source, .. }) => {
+            assert_eq!(source, Unproved::Missing("replaces"))
+        }
         other => panic!("{other:?}"),
     }
-    let verdict = |holds: bool| read(&[("replaces", holds, "")]).expect("a verdict").verdict;
+    let verdict =
+        |holds: bool| read(&[("replaces", holds, "")]).expect("a verdict").verdict;
     assert_eq!(verdict(true), LIVE);
     let refused = Verdict::Refused {
         why: "It ends a note on another matter.".to_owned(),
@@ -300,7 +354,8 @@ fn a_note_that_says_what_we_have_goes_live_only_at_its_event() {
     };
 
     let turned = Verdict::Refused {
-        why: "We have it already, and its event does not bring it when it is needed: w".to_owned(),
+        why: "We have it already, and its event does not bring it when it is needed: w"
+            .to_owned(),
         text: None,
     };
     assert_eq!(read(false), turned);
@@ -313,10 +368,16 @@ fn a_half_right_note_goes_live_with_each_changed_part_shown() {
         let mut checks = ALL.to_vec();
         checks[3].1 = false;
         checks.extend(same.map(|same| ("same", same, "")));
-        run(stream(&answer(&checks, "It waits 60 s.", changes)), &NOTE, Vec::new()).0
+        run(
+            stream(&answer(&checks, "It waits 60 s.", changes)),
+            &NOTE,
+            Vec::new(),
+        )
+        .0
     };
-    let to =
-        |was: &str, now: &str, quote: &str| format!(r#"{{"was":"{was}","now":"{now}","proof":1,"quote":"{quote}"}}"#);
+    let to = |was: &str, now: &str, quote: &str| {
+        format!(r#"{{"was":"{was}","now":"{now}","proof":1,"quote":"{quote}"}}"#)
+    };
     let shown = to("30 s", "60 s", "fn run");
 
     let live = |text: &str| Verdict::Live {
@@ -350,7 +411,10 @@ fn a_half_right_note_goes_live_with_each_changed_part_shown() {
         unproved(&to("30 s", "60 s", "sleep(60)"), Some(true)),
         Unproved::Bare("a change")
     );
-    assert_eq!(unproved(&to("40 s", "60 s", "fn run"), Some(true)), Unproved::Unplaced);
+    assert_eq!(
+        unproved(&to("40 s", "60 s", "fn run"), Some(true)),
+        Unproved::Unplaced
+    );
     assert_eq!(unproved(&shown, None), Unproved::Missing("same"));
 }
 
@@ -371,7 +435,10 @@ fn an_opened_text_with_a_credential_is_left_out() {
 
     assert_eq!(shown("timed out"), "timed out");
     let said = shown(&format!("export TOKEN={token}"));
-    assert!(said.contains("credential") && !said.contains(&token), "{said}");
+    assert!(
+        said.contains("credential") && !said.contains(&token),
+        "{said}"
+    );
     for text in [
         "T-0008 says so",
         "cat lead-1/t8/notes.md",

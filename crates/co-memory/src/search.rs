@@ -5,16 +5,29 @@ mod bm25;
 mod encoder;
 mod vectors;
 
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 
 use co_core::Home;
 use indexmap::IndexMap;
 
-pub use bm25::{Bm25, Terms};
-pub use encoder::{Backend, Encoder};
+pub use bm25::{
+    Bm25,
+    Terms,
+};
+pub use encoder::{
+    Backend,
+    Encoder,
+};
 
 use self::vectors::Vectors;
-use crate::rank::{Ranked, Scored, SearchError};
+use crate::rank::{
+    Ranked,
+    Scored,
+    SearchError,
+};
 
 /// The fusion's constant: a passage at rank r of a ranking adds 1 / (60 + r).
 const FUSION: f64 = 60.0;
@@ -66,7 +79,11 @@ pub struct Search {
 impl Search {
     /// The search of `passages`, whose order breaks ties, on `backend`. A passage without a kept vector is encoded
     /// and kept, so one passage more encodes that one alone.
-    pub fn open(passages: &[Passage], files: &SearchFiles, backend: Backend) -> Result<Search, SearchError> {
+    pub fn open(
+        passages: &[Passage],
+        files: &SearchFiles,
+        backend: Backend,
+    ) -> Result<Search, SearchError> {
         let encoder = Encoder::load(&files.model, backend)?;
         let path = files.folder.join(format!("{MODEL}-{backend}.vectors"));
         let mut vectors = Vectors::read(path, encoder.width())?;
@@ -81,7 +98,9 @@ impl Search {
         }
         let mut dense = Vec::with_capacity(passages.len() * encoder.width());
         for passage in passages {
-            dense.extend_from_slice(vectors.get(&passage.text).ok_or(SearchError::Unkept)?);
+            dense.extend_from_slice(
+                vectors.get(&passage.text).ok_or(SearchError::Unkept)?,
+            );
         }
         Ok(Search {
             words: Bm25::of(passages.iter().map(|passage| passage.text.as_str())),
@@ -123,7 +142,11 @@ impl Search {
 impl Search {
     /// Each text's best `depth` passages by dense nearness and BM25 together, in the texts' order, run as one batch. Each
     /// half ranks 3 × `depth` passages (100 at least) before the fusion.
-    pub fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError> {
+    pub fn search(
+        &self,
+        texts: &[String],
+        depth: usize,
+    ) -> Result<Vec<Ranked>, SearchError> {
         let queries = texts.iter().map(String::as_str).collect::<Vec<_>>();
         let found = self.encoder.encode(&queries)?;
         let half = LEAST.max(3 * depth);
@@ -137,14 +160,15 @@ impl Search {
                     .into_iter()
                     .map(|(place, _)| place)
                     .collect();
-                let passages = Self::fused([self.dense_scored(vector, half), words], half)
-                    .into_iter()
-                    .map(|(place, score)| Scored {
-                        number: self.keys[place],
-                        score: score as f32,
-                    })
-                    .take(depth)
-                    .collect();
+                let passages =
+                    Self::fused([self.dense_scored(vector, half), words], half)
+                        .into_iter()
+                        .map(|(place, score)| Scored {
+                            number: self.keys[place],
+                            score: score as f32,
+                        })
+                        .take(depth)
+                        .collect();
                 Ranked(passages)
             })
             .collect())

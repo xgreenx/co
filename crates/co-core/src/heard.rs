@@ -1,7 +1,9 @@
 //! Each read of a setting, told to the one listener a long-running job names at its start.
 
-use std::path::Path;
-use std::sync::OnceLock;
+use std::{
+    path::Path,
+    sync::OnceLock,
+};
 
 /// What a read of a setting found.
 #[derive(Clone, Copy, Debug)]

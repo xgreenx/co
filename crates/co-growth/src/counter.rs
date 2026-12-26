@@ -1,8 +1,15 @@
 //! What a run asked for.
 
-use std::collections::BTreeMap;
-use std::mem;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    collections::BTreeMap,
+    mem,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        PoisonError,
+    },
+};
 
 /// How often each thing was asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -4,11 +4,22 @@
 use std::collections::BTreeMap;
 
 use co_core::At;
-use co_github::{Act, Seen};
+use co_github::{
+    Act,
+    Seen,
+};
 
-use crate::button::list::News;
-use crate::button::{Ready, Stand};
-use crate::messages::record::{PressSeen, Pressed};
+use crate::{
+    button::{
+        Ready,
+        Stand,
+        list::News,
+    },
+    messages::record::{
+        PressSeen,
+        Pressed,
+    },
+};
 
 /// The last press of an item's button.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,7 +48,12 @@ impl PressedAct {
     /// Whether more is to come of it, so that its item takes no press.
     pub fn is_open(&self) -> bool {
         match self.seen.as_ref().map(|read| &read.seen) {
-            None | Some(Seen::Runs { .. } | Seen::Waits { .. } | Seen::Unknown { until: Some(_), .. }) => true,
+            None
+            | Some(
+                Seen::Runs { .. }
+                | Seen::Waits { .. }
+                | Seen::Unknown { until: Some(_), .. },
+            ) => true,
             Some(Seen::Done { .. }) => self.goes_on(),
             Some(Seen::NotDone { .. } | Seen::Unknown { until: None, .. }) => false,
         }
@@ -45,24 +61,36 @@ impl PressedAct {
 
     /// Whether it waits for what holds it back.
     pub(crate) fn waits(&self) -> bool {
-        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::Waits { .. }))
+        matches!(
+            self.seen.as_ref().map(|read| &read.seen),
+            Some(Seen::Waits { .. })
+        )
     }
 
     /// Whether its last step did not happen, so that its item takes another press.
     pub(crate) fn is_failed(&self) -> bool {
-        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::NotDone { .. }))
+        matches!(
+            self.seen.as_ref().map(|read| &read.seen),
+            Some(Seen::NotDone { .. })
+        )
     }
 
     /// Whether all of it is done.
     pub(crate) fn is_done(&self) -> bool {
-        matches!(self.seen.as_ref().map(|read| &read.seen), Some(Seen::Done { .. })) && !self.goes_on()
+        matches!(
+            self.seen.as_ref().map(|read| &read.seen),
+            Some(Seen::Done { .. })
+        ) && !self.goes_on()
     }
 
     /// The run its step started, where one was seen.
     pub fn run(&self) -> Option<&str> {
         match &self.seen.as_ref()?.seen {
             Seen::Runs { link, .. } => Some(link),
-            Seen::Done { .. } | Seen::Waits { .. } | Seen::NotDone { .. } | Seen::Unknown { .. } => None,
+            Seen::Done { .. }
+            | Seen::Waits { .. }
+            | Seen::NotDone { .. }
+            | Seen::Unknown { .. } => None,
         }
     }
 
@@ -132,7 +160,10 @@ impl PressedAct {
 
     /// When it failed; none for one that did not.
     pub(crate) fn failed(&self) -> Option<At> {
-        self.seen.as_ref().filter(|_| self.is_failed()).map(|read| read.at)
+        self.seen
+            .as_ref()
+            .filter(|_| self.is_failed())
+            .map(|read| read.at)
     }
 
     /// `why` its last step failed, with what an earlier one did: an approval stands though its merge failed.
@@ -181,7 +212,10 @@ impl Presses {
     /// Folds in a step of an item that `by` added: the first of a press replaces the press before, and one that waited
     /// goes on.
     pub(crate) fn started(&mut self, step: &Pressed, by: Option<&str>) {
-        let earlier = self.0.remove(&step.n).filter(|press| step.step > 0 || press.waits());
+        let earlier = self
+            .0
+            .remove(&step.n)
+            .filter(|press| step.step > 0 || press.waits());
         let (since, by) = match earlier {
             Some(press) => (press.since, press.by),
             None => (step.at, by.map(str::to_owned)),

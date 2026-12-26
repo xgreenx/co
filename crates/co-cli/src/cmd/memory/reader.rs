@@ -1,20 +1,52 @@
 //! The reader of one note, in this company: its look-ups read the main checkouts, the task store and GitHub, and its
 //! verdict moves the note.
 
-use std::env;
-use std::fmt::Display;
-use std::io::{self, Write};
+use std::{
+    env,
+    fmt::Display,
+    io::{
+        self,
+        Write,
+    },
+};
 
-use co_core::{At, NoteId, Refusal, System};
+use co_core::{
+    At,
+    NoteId,
+    Refusal,
+    System,
+};
 use co_github::Gh;
-use co_ledger::Signature;
-use co_ledger::notes::{Ending, Move, Moving, Note, Notes, State, Text, TextError};
-use co_reader::{Asked, Judged, Opened, Reader, ReaderToml, Server, Verdict, World};
+use co_ledger::{
+    Signature,
+    notes::{
+        Ending,
+        Move,
+        Moving,
+        Note,
+        Notes,
+        State,
+        Text,
+        TextError,
+    },
+};
+use co_reader::{
+    Asked,
+    Judged,
+    Opened,
+    Reader,
+    ReaderToml,
+    Server,
+    Verdict,
+    World,
+};
 use co_store::store::Store;
 use co_usage::JobSpend;
 
-use crate::Company;
-use crate::cmd::msg::Print;
+use crate::{
+    Company,
+    cmd::msg::Print,
+};
 
 /// Who moves a note the reader read.
 const READER: &str = "reader";
@@ -44,7 +76,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
     pub(crate) fn of(company: &'c Company<'a>) -> Result<NoteReader<'c, 'a>, Refusal> {
         Ok(NoteReader {
             company,
-            config: ReaderToml::of(company.build()).map_err(|e| NoteReader::refused(&e))?,
+            config: ReaderToml::of(company.build())
+                .map_err(|e| NoteReader::refused(&e))?,
             runner: System::default(),
         })
     }
@@ -87,7 +120,10 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let notes = Notes::of(store).map_err(|e| NoteReader::refused(&e))?;
         let standing = notes.note(id)?;
         if standing.state != State::Waiting {
-            return Err(NoteReader::refused(&format!("{id} is {}, not waiting", standing.state)));
+            return Err(NoteReader::refused(&format!(
+                "{id} is {}, not waiting",
+                standing.state
+            )));
         }
         if standing.event().is_none() {
             return Err(NoteReader::refused(&format!(
@@ -119,7 +155,11 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             runner: &self.runner,
             program: self.company.home()?.claude(),
             config: &self.config,
-            server: vec![co.display().to_string(), "memory".to_owned(), "look".to_owned()],
+            server: vec![
+                co.display().to_string(),
+                "memory".to_owned(),
+                "look".to_owned(),
+            ],
             env: self.company.env().clone(),
             folder: self.company.home()?.path().to_owned(),
         };
@@ -139,7 +179,8 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 tracing::warn!(%error, "the note reader: `co usage` does not count this reading");
             }
         }
-        let judged = judged.map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
+        let judged = judged
+            .map_err(|e| NoteReader::refused(&format!("{id} stays waiting: {e}")))?;
         self.move_note(store, &asked, &judged, out)
     }
 
@@ -156,13 +197,16 @@ impl<'c, 'a> NoteReader<'c, 'a> {
         let (to, because) = match &judged.verdict {
             Verdict::Live { mended } => {
                 let text = mended.as_ref().map(|mended| mended.text.parse::<Text>());
-                let text = text.transpose().map_err(|e: TextError| NoteReader::refused(&e))?;
+                let text = text
+                    .transpose()
+                    .map_err(|e: TextError| NoteReader::refused(&e))?;
                 let because = match mended {
                     Some(mended) => format!("text put right. {}", mended.why),
                     None => format!("read: {} look-ups bear it out", judged.looked),
                 };
                 let given = &judged.answer.topic;
-                let whole = !given.topic.trim().is_empty() && !given.question.trim().is_empty();
+                let whole =
+                    !given.topic.trim().is_empty() && !given.question.trim().is_empty();
                 let found = whole.then(|| given.clone());
                 let topic = None;
                 (Move::Live { topic, found, text }, because)
@@ -172,15 +216,26 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                     Some(text) => format!("{why} Its text put right: {text}"),
                     None => why.clone(),
                 };
-                (Move::Ended { why: Ending::Refused }, because)
+                (
+                    Move::Ended {
+                        why: Ending::Refused,
+                    },
+                    because,
+                )
             }
         };
         let now = At::from(self.company.now());
         let approvals = &self.company.config()?.approvals;
         store.write(|write| {
             let notes = Notes::of(write)?;
-            let moving = Moving { to, because: &because };
-            let signature = Signature { by: READER, at: now };
+            let moving = Moving {
+                to,
+                because: &because,
+            };
+            let signature = Signature {
+                by: READER,
+                at: now,
+            };
             let (_, line) = notes.move_to(id, moving, signature, approvals)?;
             write.add_rows(&[line], "note read")?;
             Ok::<_, Refusal>(())
@@ -201,7 +256,9 @@ impl<'c, 'a> NoteReader<'c, 'a> {
                 }
                 self.company.note_tasks(store, out);
             }
-            Verdict::Refused { .. } => out.print(format_args!("{id} is turned away: {because}\n"))?,
+            Verdict::Refused { .. } => {
+                out.print(format_args!("{id} is turned away: {because}\n"))?
+            }
         }
         let program = judged.answer.program.trim();
         if !program.is_empty() {

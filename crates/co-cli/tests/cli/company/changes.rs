@@ -32,7 +32,12 @@ fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_el
         &body,
     ];
     let out = desk.verdict("manager", &args).expect("recorded");
-    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let task = desk
+        .case
+        .folder
+        .store()
+        .load(&desk.case.task)
+        .expect("the task");
     assert_eq!(
         task.events.len(),
         before + 1,
@@ -134,7 +139,11 @@ fn the_last_seats_approve_sends_the_changes_back() {
     desk.approve(&["peer"]);
     assert_eq!(
         desk.inbox("developer"),
-        [desk.fold("team-lead (dry-team-lead), security-auditor (dry-security-auditor)")]
+        [
+            desk.fold(
+                "team-lead (dry-team-lead), security-auditor (dry-security-auditor)"
+            )
+        ]
     );
 }
 
@@ -179,7 +188,10 @@ fn a_changes_on_a_fired_authors_pr_goes_to_the_team_lead() {
     desk.fire("developer");
     desk.approve(&["peer", "security-auditor", "team-lead"]);
     desk.judge("architect", &["changes", "--note", "lock order"]);
-    assert_eq!(desk.inbox("team-lead"), [desk.fold("architect (dry-architect)")]);
+    assert_eq!(
+        desk.inbox("team-lead"),
+        [desk.fold("architect (dry-architect)")]
+    );
 }
 
 /// test_with_the_author_and_the_team_lead_fired_the_manager_hears and test_a_manager_completing_the_head_for_another
@@ -194,7 +206,10 @@ fn with_the_author_and_the_team_lead_fired_the_manager_hears_the_changes() {
     desk.judge("peer", &["changes", "--note", "a race"]);
     assert_eq!(desk.inbox("manager"), [desk.fold("developer (dry-peer)")]);
     desk.judge("manager", &["changes", "--for", "team-lead"]);
-    assert_eq!(desk.inbox("manager"), [desk.fold("developer (dry-peer), team-lead")]);
+    assert_eq!(
+        desk.inbox("manager"),
+        [desk.fold("developer (dry-peer), team-lead")]
+    );
     assert_eq!(desk.inbox("team-lead"), Vec::<String>::new());
 }
 
@@ -203,7 +218,13 @@ fn with_the_author_and_the_team_lead_fired_the_manager_hears_the_changes() {
 #[test]
 fn a_changes_after_the_team_leads_approve_reaches_the_developer() {
     let desk = Desk::new();
-    desk.approve(&["developer", "peer", "security-auditor", "team-lead", "architect"]);
+    desk.approve(&[
+        "developer",
+        "peer",
+        "security-auditor",
+        "team-lead",
+        "architect",
+    ]);
     desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     assert_eq!(
         desk.inbox("developer"),
@@ -250,7 +271,13 @@ fn a_changes_after_the_team_leads_approve_waits_for_the_last_seat() {
 #[test]
 fn a_changes_on_a_merged_pr_asks_for_no_push() {
     let mut desk = Desk::new();
-    desk.approve(&["developer", "peer", "security-auditor", "team-lead", "architect"]);
+    desk.approve(&[
+        "developer",
+        "peer",
+        "security-auditor",
+        "team-lead",
+        "architect",
+    ]);
     desk.github.prs.get_mut(URL).expect("the PR").state = PrState::Merged;
     let out = desk.judge("security-auditor", &["changes", "--note", "lock order"]);
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");

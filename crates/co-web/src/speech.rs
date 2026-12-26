@@ -1,24 +1,55 @@
 //! The page's microphone: one process of the speech program for each recording, fed the sound as it arrives, and the one
 //! line of text it prints at the end. Nothing of the sound or the text is written to a file or a log.
 
-use std::fs;
-use std::io::{self, Read, Write as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Mutex, MutexGuard};
-use std::thread;
-use std::time::Duration;
+use std::{
+    fs,
+    io::{
+        self,
+        Read,
+        Write as _,
+    },
+    os::unix::{
+        fs::PermissionsExt as _,
+        net::UnixStream,
+    },
+    path::PathBuf,
+    process::{
+        Child,
+        Command,
+        Stdio,
+    },
+    sync::{
+        Mutex,
+        MutexGuard,
+        atomic::{
+            AtomicU64,
+            Ordering,
+        },
+        mpsc::{
+            self,
+            Receiver,
+            RecvTimeoutError,
+            SyncSender,
+        },
+    },
+    thread,
+    time::Duration,
+};
 
-use co_core::Whole as _;
-use co_core::attached::Sum;
+use co_core::{
+    Whole as _,
+    attached::Sum,
+};
 use co_shown::Speech;
-use co_watch::request::{Connection, RequestError};
+use co_watch::request::{
+    Connection,
+    RequestError,
+};
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use tempfile::TempDir;
 
 /// The largest piece of sound one request carries.
@@ -178,7 +209,8 @@ impl Recording {
     fn start(speech: &Speech, id: u64) -> Result<Recording, Unheard> {
         let program = Recording::pinned(&speech.program, &speech.sum)?;
         let profile = Recording::pinned(&speech.sandbox, &speech.sandbox_sum)?;
-        let profile = String::from_utf8(profile).map_err(|_| Unheard::Changed(speech.sandbox.clone()))?;
+        let profile = String::from_utf8(profile)
+            .map_err(|_| Unheard::Changed(speech.sandbox.clone()))?;
         // Its own, mode 700, under the server's temporary folder. The program runs from the bytes that were hashed,
         // copied there, so a write to its file meanwhile starts nothing else.
         let folder = tempfile::Builder::new().prefix("co-speech-").tempdir()?;
@@ -263,15 +295,22 @@ impl Recording {
         drop(self.sound.take());
         let text = match self.text.recv_timeout(WRITING) {
             Ok(read) => read?,
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => return Err(Unheard::Failed),
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                return Err(Unheard::Failed)
+            }
         };
         let status = self.child.wait()?;
         if !status.success() || text.len() as u64 > TEXT_MAX {
-            let line = self.fault.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+            let line = self
+                .fault
+                .recv_timeout(Duration::from_secs(1))
+                .unwrap_or_default();
             tracing::warn!(%status, fault = %String::from_utf8_lossy(&line).trim_end(), "co web: the speech program wrote no text");
             return Err(Unheard::Failed);
         }
-        let text = String::from_utf8_lossy(&text).trim_end_matches(['\r', '\n']).to_owned();
+        let text = String::from_utf8_lossy(&text)
+            .trim_end_matches(['\r', '\n'])
+            .to_owned();
         Ok(Spoken { text })
     }
 }

@@ -4,24 +4,59 @@
 //! Words are looked for as they stand: a line that quotes a command holds its words too. A call that speaks, one with
 //! `co msg` or another of [`SPEAKS`], says nothing of its own.
 
-use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
-use std::iter;
-use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, SystemTime};
+use std::{
+    collections::BTreeSet,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        BufRead as _,
+        BufReader,
+        Seek as _,
+        SeekFrom,
+    },
+    iter,
+    path::{
+        Path,
+        PathBuf,
+    },
+    thread,
+    time::{
+        Duration,
+        SystemTime,
+    },
+};
 
-use co_core::{Refusal, SessionRecords};
-use co_ledger::notes::{AnyOf, Event, On};
-use co_store::roster::Directory;
-use co_store::store::ReadStore;
+use co_core::{
+    Refusal,
+    SessionRecords,
+};
+use co_ledger::notes::{
+    AnyOf,
+    Event,
+    On,
+};
+use co_store::{
+    roster::Directory,
+    store::ReadStore,
+};
 use jiff::Timestamp;
 use thiserror::Error;
 
-use crate::Company;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
+use crate::{
+    Company,
+    cmd::hook::{
+        call::ToolCall,
+        triggers::{
+            EXITED,
+            Telling,
+            Tellings,
+            Told,
+        },
+    },
+};
 use co_usage::shell::Ran;
 
 /// The shells whose `-c` runs a line of commands.
@@ -96,12 +131,15 @@ impl Plain {
         let Plain(wanted) = words;
         let joins = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
         let (first, last) = (wanted.chars().next()?, wanted.chars().next_back()?);
-        self.0.match_indices(wanted.as_str()).map(|(at, _)| at).find(|&at| {
-            let before = self.0[..at].chars().next_back();
-            let after = self.0[at + wanted.len()..].chars().next();
-            !(first.is_alphanumeric() && before.is_some_and(joins)
-                || last.is_alphanumeric() && after.is_some_and(joins))
-        })
+        self.0
+            .match_indices(wanted.as_str())
+            .map(|(at, _)| at)
+            .find(|&at| {
+                let before = self.0[..at].chars().next_back();
+                let after = self.0[at + wanted.len()..].chars().next();
+                !(first.is_alphanumeric() && before.is_some_and(joins)
+                    || last.is_alphanumeric() && after.is_some_and(joins))
+            })
     }
 
     /// Where the first of `has` stands, when one form of each stands in it, found by `at`, and none of `lacks`.
@@ -134,8 +172,10 @@ pub struct Wanted {
 
 impl From<&Event> for Wanted {
     fn from(event: &Event) -> Wanted {
-        let plain = |words: &[String]| words.iter().map(|words| Plain::of(words)).collect();
-        let forms = |words: &[AnyOf]| words.iter().map(|any| plain(any.forms())).collect();
+        let plain =
+            |words: &[String]| words.iter().map(|words| Plain::of(words)).collect();
+        let forms =
+            |words: &[AnyOf]| words.iter().map(|any| plain(any.forms())).collect();
         Wanted {
             on: event.on,
             has: forms(&event.has),
@@ -199,25 +239,36 @@ impl Heard {
             None => {
                 let named = [&given.file_path, &given.path, &given.skill];
                 let named = named.into_iter().flatten().map(String::as_str);
-                let words: Vec<&str> = iter::once(call.tool_name.as_str()).chain(named).collect();
+                let words: Vec<&str> =
+                    iter::once(call.tool_name.as_str()).chain(named).collect();
                 words.join(" ")
             }
         };
         let asked = Plain::of(&whole);
-        let speaks = given.command.is_some() && SPEAKS.iter().any(|words| asked.at(&Plain::of(words)).is_some());
+        let speaks = given.command.is_some()
+            && SPEAKS
+                .iter()
+                .any(|words| asked.at(&Plain::of(words)).is_some());
         let lines = whole.replace(GOES_ON, " ");
         let lines = lines.lines().filter(|_| !speaks);
         // A refused call showed nothing, so its refusal counts whatever it would have shown.
-        let refused = call.error.as_deref().is_some_and(|error| !error.starts_with(EXITED));
+        let refused = call
+            .error
+            .as_deref()
+            .is_some_and(|error| !error.starts_with(EXITED));
         Heard {
             calls: lines.map(Plain::of).collect(),
             asked,
-            written: call.written().map(|path| Plain::of(&path.to_string_lossy())),
+            written: call
+                .written()
+                .map(|path| Plain::of(&path.to_string_lossy())),
             answer: call
                 .answered()
                 .filter(|_| refused || !speaks)
                 .map(|text| Plain::of(&text)),
-            created: call.created().map(|path| Plain::of(&path.to_string_lossy())),
+            created: call
+                .created()
+                .map(|path| Plain::of(&path.to_string_lossy())),
             message: None,
         }
     }
@@ -252,7 +303,8 @@ impl Heard {
                 on => Missed::Kind(on),
             });
         }
-        let stands = |words: &Plain, at: At| texts.iter().any(|text| at(text, words).is_some());
+        let stands =
+            |words: &Plain, at: At| texts.iter().any(|text| at(text, words).is_some());
         for (any, forms) in event.has.iter().zip(&wanted.has) {
             if forms.iter().any(|words| stands(words, at)) {
                 continue;
@@ -272,7 +324,11 @@ impl Heard {
         let together = texts
             .iter()
             .any(|text| text.holds(&wanted.has, &wanted.lacks, at).is_some());
-        Some(if together { Missed::Command } else { Missed::Apart })
+        Some(if together {
+            Missed::Command
+        } else {
+            Missed::Apart
+        })
     }
 
     /// The texts an event of the kind `on` is heard in, and how its words are found there.
@@ -289,9 +345,9 @@ impl Heard {
     /// The text around the first of the words `wanted` names, where they were heard.
     fn hears(&self, wanted: &Wanted) -> Option<String> {
         let (texts, at) = self.texts(wanted.on);
-        let mut found = texts
-            .iter()
-            .filter_map(|text| Some(text.around(text.holds(&wanted.has, &wanted.lacks, at)?)));
+        let mut found = texts.iter().filter_map(|text| {
+            Some(text.around(text.holds(&wanted.has, &wanted.lacks, at)?))
+        });
         let asked = wanted.on != On::Answer
             || wanted.command.is_empty()
             || self.asked.holds(&wanted.command, &[], Plain::at).is_some();
@@ -315,7 +371,9 @@ pub struct Step {
 impl Step {
     /// Gives `take` each step of the whole transcript at `transcript`, in order.
     pub fn each(transcript: &Path, mut take: impl FnMut(Step)) -> io::Result<()> {
-        for telling in Tellings::of(BufReader::with_capacity(1 << 20, File::open(transcript)?)) {
+        for telling in
+            Tellings::of(BufReader::with_capacity(1 << 20, File::open(transcript)?))
+        {
             take(Step::from(telling?));
         }
         Ok(())
@@ -329,7 +387,13 @@ impl From<Telling> for Step {
             Told::Call(call) => {
                 let (heard, answer) = (Heard::call(&call), call.answered());
                 let given = call.tool_input;
-                let said = [given.command, given.file_path, given.path, given.skill, answer];
+                let said = [
+                    given.command,
+                    given.file_path,
+                    given.path,
+                    given.skill,
+                    answer,
+                ];
                 (heard, said.into_iter().flatten().collect())
             }
         };
@@ -420,7 +484,9 @@ impl Asked for Ran {
                 .filter(|&last| args[last].contains(char::is_whitespace)),
             shell if SHELLS.contains(&shell) => args
                 .iter()
-                .position(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c'))
+                .position(|arg| {
+                    arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c')
+                })
                 .map(|flag| flag + 1)
                 .filter(|&script| script < args.len()),
             _ => None,
@@ -434,7 +500,9 @@ impl Asked for Ran {
                 .iter()
                 .any(|arg| arg.starts_with("-i") || arg.starts_with("-pi"));
         let mut named = self.args.iter().map(String::as_str);
-        named.rfind(|arg| !arg.starts_with(['-', '>'])).filter(|_| edits)
+        named
+            .rfind(|arg| !arg.starts_with(['-', '>']))
+            .filter(|_| edits)
     }
 }
 
@@ -480,9 +548,13 @@ pub struct Transcripts {
 
 impl Transcripts {
     /// Those of the members `store` names.
-    pub(crate) fn of(company: &Company<'_>, store: &ReadStore) -> Result<Transcripts, Refusal> {
+    pub(crate) fn of(
+        company: &Company<'_>,
+        store: &ReadStore,
+    ) -> Result<Transcripts, Refusal> {
         let home = company.records_home()?;
-        let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
+        let directory = Directory::load(store)
+            .map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
             projects: home.claude_projects(),
             members: directory.conversations(&SessionRecords(home.claude_sessions()))?,
@@ -492,7 +564,8 @@ impl Transcripts {
     /// Whether `path` is a member's transcript.
     fn holds(&self, path: &Path) -> bool {
         let session = path.file_stem().and_then(|name| name.to_str());
-        path.extension().is_some_and(|kind| kind == "jsonl") && session.is_some_and(|id| self.members.contains(id))
+        path.extension().is_some_and(|kind| kind == "jsonl")
+            && session.is_some_and(|id| self.members.contains(id))
     }
 }
 
@@ -529,9 +602,9 @@ impl Firings {
             threads
                 .into_iter()
                 .map(|thread| {
-                    thread
-                        .join()
-                        .map_err(|_| io::Error::other("a reader of the transcripts panicked"))
+                    thread.join().map_err(|_| {
+                        io::Error::other("a reader of the transcripts panicked")
+                    })
                 })
                 .collect::<io::Result<_>>()
         })?;
@@ -604,11 +677,17 @@ impl Tail {
     }
 
     /// Its calls since `since`, counted, and each place `wanted` happened at.
-    fn fires(&self, wanted: &Wanted, since: Timestamp) -> io::Result<(usize, Vec<Fired>)> {
+    fn fires(
+        &self,
+        wanted: &Wanted,
+        since: Timestamp,
+    ) -> io::Result<(usize, Vec<Fired>)> {
         let session = self.path.file_stem().unwrap_or_default().to_string_lossy();
         let (mut steps, mut fired) = (0, Vec::new());
         for telling in self.tellings()? {
-            let Telling { entry, at, told, .. } = telling?;
+            let Telling {
+                entry, at, told, ..
+            } = telling?;
             if at.is_some_and(|at| at < since) {
                 continue;
             }

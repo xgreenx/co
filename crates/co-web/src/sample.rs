@@ -1,17 +1,34 @@
 //! The samples of the program's answers, and whether a page was built for answers that this program still gives.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::fs;
-use std::io;
-use std::mem;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    fs,
+    io,
+    mem,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use co_core::IfThere as _;
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    Deserialize,
+    Deserializer,
+    MapAccess,
+    SeqAccess,
+    Visitor,
+};
 use thiserror::Error;
 
-use crate::question::{QUESTIONS, STREAM_BY_TOPIC};
+use crate::question::{
+    QUESTIONS,
+    STREAM_BY_TOPIC,
+};
 
 /// Where a page keeps its copy of the samples it was built with.
 const COPY: &str = "answers";
@@ -220,7 +237,12 @@ pub fn compared(folder: &Path) -> Result<usize, Misfit> {
     };
     let mut files = Vec::new();
     for file in found {
-        files.push(file.map_err(unread(&copy))?.file_name().to_string_lossy().into_owned());
+        files.push(
+            file.map_err(unread(&copy))?
+                .file_name()
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     files.sort();
     for file in &files {
@@ -236,9 +258,12 @@ pub fn compared(folder: &Path) -> Result<usize, Misfit> {
             .ok_or_else(|| Misfit::NoAnswer(route.to_owned()))?;
         let path = copy.join(file);
         let read = fs::read(&path).map_err(unread(&path))?;
-        let read: Shape = serde_json::from_slice(&read).map_err(|e| why(e.to_string()))?;
+        let read: Shape =
+            serde_json::from_slice(&read).map_err(|e| why(e.to_string()))?;
         let own: Shape = serde_json::from_str(own).map_err(|e| why(e.to_string()))?;
-        if let Some((field, instead)) = Shape::of(route, own).lacks(&Shape::of(route, read), "") {
+        if let Some((field, instead)) =
+            Shape::of(route, own).lacks(&Shape::of(route, read), "")
+        {
             return Err(Misfit::Field {
                 route: route.to_owned(),
                 field,

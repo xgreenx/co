@@ -1,24 +1,57 @@
 //! `co staff list`: each standing member's state by its live sessions, the watcher's wakes, its launcher or its
 //! pause, and its unread count from the daemon's mailroom, by role then name.
 
-use std::error::Error;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    error::Error,
+    fs,
+    sync::Arc,
+};
 
 use co_core::{
-    At, Build, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, RoleNames, SessionRecord, SessionRecords,
-    StaffLimits, StaffList, Wakes,
+    At,
+    Build,
+    LauncherRecord,
+    Limit,
+    Never,
+    Pid,
+    Presence,
+    ProcessStart,
+    RoleNames,
+    SessionRecord,
+    SessionRecords,
+    StaffLimits,
+    StaffList,
+    Wakes,
 };
-use co_fixtures::settings::settings;
-use co_fixtures::{Suite, member_name};
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{MessageId, Record, Sent};
-use co_messages::messages::room::Room;
-use co_staff::harness::Launchers;
-use co_staff::staff::{Standings, StandingsError};
-use co_store::log::LogRow as _;
-use co_store::roster::Change;
-use co_store::store::Store;
+use co_fixtures::{
+    Suite,
+    member_name,
+    settings::settings,
+};
+use co_messages::messages::{
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    record::{
+        MessageId,
+        Record,
+        Sent,
+    },
+    room::Room,
+};
+use co_staff::{
+    harness::Launchers,
+    staff::{
+        Standings,
+        StandingsError,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    roster::Change,
+    store::Store,
+};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -50,7 +83,10 @@ impl Staff {
             hire("kimi-1", "developer", "kimi"),
             hire("lead-1", "team-lead", "claude"),
         ];
-        let lines = changes.iter().map(Change::line).collect::<Result<Vec<_>, _>>()?;
+        let lines = changes
+            .iter()
+            .map(Change::line)
+            .collect::<Result<Vec<_>, _>>()?;
         store.write(|write| write.add_lines("staff", &lines, "hire"))?;
         let wakes = suite.root().join("wakes");
         fs::create_dir_all(&wakes)?;
@@ -158,13 +194,19 @@ fn a_member_at_work_lists_since_when() -> Outcome {
     };
     let records = &staff.standings.records.0;
     fs::create_dir_all(records)?;
-    fs::write(records.join(format!("{}.json", me.0)), serde_json::to_string(&record)?)?;
+    fs::write(
+        records.join(format!("{}.json", me.0)),
+        serde_json::to_string(&record)?,
+    )?;
 
     let list = staff.standings.list()?.staff;
 
     let timed: Vec<_> = list.iter().filter(|row| row.since.is_some()).collect();
     assert_eq!(timed.len(), 1);
-    assert_eq!((timed[0].name.as_str(), timed[0].state), ("lead-1", Presence::Working));
+    assert_eq!(
+        (timed[0].name.as_str(), timed[0].state),
+        ("lead-1", Presence::Working)
+    );
     assert_eq!(timed[0].since, Some("1970-01-01T00:00:01+00:00".parse()?));
     Ok(())
 }
@@ -217,8 +259,14 @@ fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
         suite.root().join("roles.toml"),
         "[role.architect]\ncalled = \"kimi-1\"\n[role.dev-1]\n",
     )?;
-    let table = staff.standings.list()?.table(&Build::at(suite.root()).role_names()?);
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains("role.")).collect();
+    let table = staff
+        .standings
+        .list()?
+        .table(&Build::at(suite.root()).role_names()?);
+    let lines: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("role."))
+        .collect();
     assert_eq!(
         lines,
         [
@@ -279,7 +327,10 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
         ..StaffLimits::default()
     });
     let table = staff.standings.list()?.table(&RoleNames::default());
-    let lines: Vec<&str> = table.lines().filter(|line| line.contains("a test")).collect();
+    let lines: Vec<&str> = table
+        .lines()
+        .filter(|line| line.contains("a test"))
+        .collect();
     assert_eq!(
         lines,
         [

@@ -1,17 +1,41 @@
 //! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
-use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, PrSettled, PrState, TEAM_LEAD};
-use co_fixtures::tasks::{REPO, URL, pull};
-use co_review::company::Assignment;
-use co_review::plan::HandFile;
+use co_core::{
+    ARCHITECT,
+    CODE_OWNER,
+    DEVELOPER,
+    Paused,
+    PrSettled,
+    PrState,
+    TEAM_LEAD,
+};
+use co_fixtures::tasks::{
+    REPO,
+    URL,
+    pull,
+};
+use co_review::{
+    company::Assignment,
+    plan::HandFile,
+};
 use co_store::task::Tasks;
 use tempfile::TempDir;
 
-use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+    SECOND_REPO,
+};
 
 impl Desk {
     /// `member`, named `name`, given `role` on the task.
-    fn assignment<'a>(&'a self, role: &'a str, member: &'a str, name: &'a str) -> Assignment<'a> {
+    fn assignment<'a>(
+        &'a self,
+        role: &'a str,
+        member: &'a str,
+        name: &'a str,
+    ) -> Assignment<'a> {
         Assignment {
             task_id: self.id(),
             role,
@@ -28,14 +52,21 @@ impl Desk {
 #[test]
 fn the_manager_assigns_a_team_lead_whose_plan_write_lands() -> Outcome {
     let desk = Desk::open()?;
-    let task = desk
-        .co("manager")
-        .assign(&desk.assignment(TEAM_LEAD, "local_lead", "lead-x"))?;
-    assert_eq!(task.members.get("local_lead").map(String::as_str), Some(TEAM_LEAD));
-    assert_eq!(task.names.get("local_lead").map(String::as_str), Some("lead-x"));
+    let task =
+        desk.co("manager")
+            .assign(&desk.assignment(TEAM_LEAD, "local_lead", "lead-x"))?;
+    assert_eq!(
+        task.members.get("local_lead").map(String::as_str),
+        Some(TEAM_LEAD)
+    );
+    assert_eq!(
+        task.names.get("local_lead").map(String::as_str),
+        Some("lead-x")
+    );
     let base = desk.held("plan.md")?;
     let plan = "# plan\n\n| a |\n";
-    desk.co("lead").plan(&desk.rewrite(HandFile::Plan, plan, Some(&base)))?;
+    desk.co("lead")
+        .plan(&desk.rewrite(HandFile::Plan, plan, Some(&base)))?;
     assert_eq!(desk.file("plan.md"), plan);
     Ok(())
 }
@@ -46,12 +77,17 @@ fn the_manager_assigns_a_team_lead_whose_plan_write_lands() -> Outcome {
 fn a_role_called_otherwise_is_assigned_and_planned_under_its_key() -> Outcome {
     let build = TempDir::new()?;
     let desk = Desk::open()?.calling(build.path(), TEAM_LEAD, "captain")?;
-    let task = desk
-        .co("manager")
-        .assign(&desk.assignment("captain", "local_lead", "lead-x"))?;
-    assert_eq!(task.members.get("local_lead").map(String::as_str), Some(TEAM_LEAD));
+    let task =
+        desk.co("manager")
+            .assign(&desk.assignment("captain", "local_lead", "lead-x"))?;
+    assert_eq!(
+        task.members.get("local_lead").map(String::as_str),
+        Some(TEAM_LEAD)
+    );
     let plan = |owner: &str| {
-        format!("| task | owner | state |\n|---|---|---|\n| A free (captain) in {REPO} | {owner} | open |\n")
+        format!(
+            "| task | owner | state |\n|---|---|---|\n| A free (captain) in {REPO} | {owner} | open |\n"
+        )
     };
     for (typed, kept) in [
         ("free (captain)", "free (team-lead)"),
@@ -73,9 +109,18 @@ fn a_member_who_is_not_the_manager_assigns_no_one() -> Outcome {
         desk.co("developer")
             .assign(&desk.assignment(TEAM_LEAD, "local_lead", "lead-x"))
             .refused(),
-        format!("this belongs to manager; this session is developer in {}.", desk.task)
+        format!(
+            "this belongs to manager; this session is developer in {}.",
+            desk.task
+        )
     );
-    assert!(!desk.store().load(&desk.task)?.members.contains_key("local_lead"));
+    assert!(
+        !desk
+            .store()
+            .load(&desk.task)?
+            .members
+            .contains_key("local_lead")
+    );
     Ok(())
 }
 
@@ -102,13 +147,17 @@ fn a_session_name_or_role_out_of_form_is_refused() -> Outcome {
             .assign(&desk.assignment(role, "local_lead", "lead-x"))
             .refused();
         assert!(
-            refused.starts_with(&format!("no assignable role {role:?}; roles: [\"architect\", ")),
+            refused.starts_with(&format!(
+                "no assignable role {role:?}; roles: [\"architect\", "
+            )),
             "{refused}"
         );
         assert!(!refused.contains("'manager',"), "{refused}");
     }
     let task = desk.store().load(&desk.task)?;
-    assert!(!task.members.contains_key("lead") && !task.members.contains_key("local_lead"));
+    assert!(
+        !task.members.contains_key("lead") && !task.members.contains_key("local_lead")
+    );
     Ok(())
 }
 
@@ -126,7 +175,9 @@ fn a_code_owner_names_a_repo_of_the_task_and_a_member_holds_one_role() -> Outcom
         "a code owner owns one repo: --repo <owner/name>"
     );
     assert_eq!(
-        desk.co("manager").assign(&owner(Some(SECOND_REPO))).refused(),
+        desk.co("manager")
+            .assign(&owner(Some(SECOND_REPO)))
+            .refused(),
         format!("{SECOND_REPO} is not a repo of {} ({REPO}).", desk.task)
     );
     let upper = REPO.to_uppercase();
@@ -157,16 +208,23 @@ fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
         "--reviews binds a peer developer to a member of {} that links PRs, by name; ",
         desk.task
     );
-    let linking = r#"["dry-architect", "dry-developer", "dry-peer", "dry-security-auditor"]"#;
+    let linking =
+        r#"["dry-architect", "dry-developer", "dry-peer", "dry-security-auditor"]"#;
     assert_eq!(
-        desk.co("manager").assign(&peer(DEVELOPER, "dry-team-lead")).refused(),
+        desk.co("manager")
+            .assign(&peer(DEVELOPER, "dry-team-lead"))
+            .refused(),
         format!("{none}\"dry-team-lead\" is none of {linking}")
     );
     assert_eq!(
-        desk.co("manager").assign(&peer(ARCHITECT, "dry-developer")).refused(),
+        desk.co("manager")
+            .assign(&peer(ARCHITECT, "dry-developer"))
+            .refused(),
         format!("{none}\"dry-developer\" is none of {linking}")
     );
-    let task = desk.co("manager").assign(&peer(DEVELOPER, "dry-developer"))?;
+    let task = desk
+        .co("manager")
+        .assign(&peer(DEVELOPER, "dry-developer"))?;
     assert_eq!(
         task.binds.get("local_peer2").map(String::as_str),
         Some("local_developer")
@@ -181,11 +239,17 @@ fn a_paused_task_takes_a_reviewer_alone_while_a_pull_request_is_open() -> Outcom
     let desk = Desk::open()?;
     let word = "W-0001".parse()?;
     desk.write_as("manager", Paused { word })?;
-    let assign = |role, member, name| desk.co("manager").assign(&desk.assignment(role, member, name));
+    let assign = |role, member, name| {
+        desk.co("manager")
+            .assign(&desk.assignment(role, member, name))
+    };
     let refused = assign(DEVELOPER, "local_writer", "writer-x").refused();
     assert!(refused.contains("W-0001"), "{refused}");
     let task = assign(ARCHITECT, "local_reader", "reader-x")?;
-    assert!(task.members.contains_key("local_reader") && !task.members.contains_key("local_writer"));
+    assert!(
+        task.members.contains_key("local_reader")
+            && !task.members.contains_key("local_writer")
+    );
 
     let (url, state) = (pull(URL), PrState::Merged);
     desk.write_as("developer", PrSettled { url, state })?;

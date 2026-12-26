@@ -1,20 +1,59 @@
 //! The program that GitHub built of a version of co, fetched from that version's release and taken only where its
 //! SHA-256 is the one the pin holds and GitHub's signed record says what built it of the pinned commit.
 
-use std::collections::BTreeMap;
-use std::env::consts::{ARCH, OS};
-use std::fmt;
-use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    env::consts::{
+        ARCH,
+        OS,
+    },
+    fmt,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+        Permissions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::{
+        OpenOptionsExt as _,
+        PermissionsExt as _,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    time::Duration,
+};
 
 use co_command::ghapp::CurlQuoted;
-use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
-use co_github::{Commit, GitHub, GitHubError};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
+use co_core::{
+    Command,
+    CommandRunner as _,
+    Env,
+    Hex as _,
+    IfThere as _,
+    Repo,
+    Sha,
+    System,
+    checked_text,
+};
+use co_github::{
+    Commit,
+    GitHub,
+    GitHubError,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use sha2::{
+    Digest as _,
+    Sha256,
+};
 use thiserror::Error;
 
 use super::Step;
@@ -64,9 +103,11 @@ impl Version {
         }
         let numbers: Vec<&str> = text.split('.').collect();
         numbers.len() == 3
-            && numbers
-                .iter()
-                .all(|number| number.parse::<u32>().is_ok_and(|n| n.to_string() == *number))
+            && numbers.iter().all(|number| {
+                number
+                    .parse::<u32>()
+                    .is_ok_and(|n| n.to_string() == *number)
+            })
     }
 
     /// Refuses `commit` where this is a state of `main` whose name has another one. A number says nothing of a commit.
@@ -93,9 +134,12 @@ impl Version {
 #[serde(try_from = "String")]
 pub struct Sum(String);
 
-checked_text!(Sum, |text| text.len() == 64 && text.is_hex(), String, |text| format!(
-    "{text:?} is no SHA-256 of 64 characters `0` to `9` and `a` to `f`"
-));
+checked_text!(
+    Sum,
+    |text| text.len() == 64 && text.is_hex(),
+    String,
+    |text| format!("{text:?} is no SHA-256 of 64 characters `0` to `9` and `a` to `f`")
+);
 
 impl Sum {
     fn of(bytes: &[u8]) -> Sum {
@@ -107,7 +151,9 @@ impl Sum {
 #[derive(Debug, Error)]
 pub(crate) enum FetchError {
     /// The release was built of another commit than the pinned one.
-    #[error("the release {version} the pin names was built of {commit}, not of the pinned commit")]
+    #[error(
+        "the release {version} the pin names was built of {commit}, not of the pinned commit"
+    )]
     Stale {
         /// The version.
         version: String,
@@ -198,7 +244,12 @@ struct Program(Vec<u8>);
 impl Program {
     /// Lays it at `to`, where nothing may stand, once `github` shows the signed record that a release built it of
     /// `commit`. Without one, no file stands there.
-    fn lay(&self, commit: &Commit, github: &dyn GitHub, to: &Path) -> Result<(), FetchError> {
+    fn lay(
+        &self,
+        commit: &Commit,
+        github: &dyn GitHub,
+        to: &Path,
+    ) -> Result<(), FetchError> {
         let unwritten = FetchError::unwritten(to);
         let file = OpenOptions::new()
             .write(true)
@@ -207,10 +258,12 @@ impl Program {
             .open(to)
             .map_err(&unwritten)?;
         let laid = self.write(file, to, || {
-            github.built(to, commit, WORKFLOW).map_err(|why| FetchError::Unsigned {
-                commit: commit.clone(),
-                why: Box::new(why),
-            })
+            github
+                .built(to, commit, WORKFLOW)
+                .map_err(|why| FetchError::Unsigned {
+                    commit: commit.clone(),
+                    why: Box::new(why),
+                })
         });
         if laid.is_err() {
             fs::remove_file(to).if_there().map_err(unwritten)?;
@@ -228,7 +281,8 @@ impl Program {
         let unwritten = FetchError::unwritten(to);
         file.write_all(&self.0).map_err(&unwritten)?;
         proven()?;
-        file.set_permissions(Permissions::from_mode(0o755)).map_err(unwritten)
+        file.set_permissions(Permissions::from_mode(0o755))
+            .map_err(unwritten)
     }
 }
 
@@ -246,9 +300,17 @@ impl Release {
     /// Lays the program of `commit` for this platform at `to`, fetched with `env`, once its SHA-256 is the pin's and
     /// `github` shows the signed record of what built it. Without both, no file stands there. One that an update cut
     /// short left there goes first.
-    pub(crate) fn lay(&self, commit: &Commit, github: &dyn GitHub, env: &Env, to: &Path) -> Result<(), FetchError> {
+    pub(crate) fn lay(
+        &self,
+        commit: &Commit,
+        github: &dyn GitHub,
+        env: &Env,
+        to: &Path,
+    ) -> Result<(), FetchError> {
         let program = self.fetch(&commit.repo, &commit.rev, env)?;
-        fs::remove_file(to).if_there().map_err(FetchError::unwritten(to))?;
+        fs::remove_file(to)
+            .if_there()
+            .map_err(FetchError::unwritten(to))?;
         program.lay(commit, github, to)
     }
 
@@ -267,7 +329,9 @@ impl Release {
             .map_err(FetchError::unwritten(to))?
             .is_some()
         {
-            return Err(FetchError::unwritten(to)(io::ErrorKind::AlreadyExists.into()));
+            return Err(FetchError::unwritten(to)(
+                io::ErrorKind::AlreadyExists.into(),
+            ));
         }
         version.names(&commit.rev)?;
         let program = Release::program(&version.program(&commit.repo), env)?;
@@ -281,7 +345,11 @@ impl Release {
 
     /// `manifest`, which pins `named`, as one that pins this release: its commit in the old one's place, and its lines in
     /// place of those of the release before.
-    pub(crate) fn pinned_in(&self, manifest: &str, named: &Commit) -> Result<String, String> {
+    pub(crate) fn pinned_in(
+        &self,
+        manifest: &str,
+        named: &Commit,
+    ) -> Result<String, String> {
         if manifest.matches(named.rev.as_str()).count() == 0 {
             return Err(format!("the manifest does not name {named}"));
         }
@@ -370,7 +438,9 @@ impl Release {
         let curl = Command::new(argv, FETCH + CONNECT)
             .env(env.clone())
             .input(asked.join("\n") + "\n");
-        let done = System::default().run(&curl).map_err(|e| absent(e.to_string()))?;
+        let done = System::default()
+            .run(&curl)
+            .map_err(|e| absent(e.to_string()))?;
         if !done.succeeded() {
             return Err(absent(done.said()));
         }

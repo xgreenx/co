@@ -7,30 +7,70 @@
 //! row ends, changes hands or has an open request again, and while a later look at it (`co remind`) is set for a day to come; one asked because the program held its merges stays when an
 //! older program serves again.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    io,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{At, PullRequestRef};
-use co_github::{Answers, GitHub, GitHubError};
+use co_core::{
+    At,
+    PullRequestRef,
+    company::PROGRAM_REPOSITORY,
+};
+use co_github::{
+    Answers,
+    GitHub,
+    GitHubError,
+};
 use co_ledger::Reminders;
-use co_messages::members::{KeptStaff, Staff as _};
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::steps::RowSteps;
-use co_store::store::ReadStore;
-use co_store::task::{Take, Task, Tasks as _};
-use co_store::{Label, Plan, Row};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Staff as _,
+    },
+    messages::record::Wake,
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    Label,
+    Plan,
+    Row,
+    steps::RowSteps,
+    store::ReadStore,
+    task::{
+        Take,
+        Task,
+        Tasks as _,
+    },
+};
 use co_usage::stamp::UtcDay as _;
 use indexmap::IndexMap;
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::duty::news::CountNews;
-use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
-use crate::program::Program;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        PassError,
+        STORE_REST,
+        Tell,
+        news::CountNews,
+    },
+    program::Program,
+};
 
 /// How the question to a row's owner begins; its row and task follow, then ` is merged`.
 pub const ASKS_OF_A_ROW: &str = "Each request linked for your row ";
@@ -116,7 +156,8 @@ impl Ask {
     /// Whether it asked for the look at a live row so long ago that it is due again.
     fn looks_again(&self, now: Timestamp) -> bool {
         let since = |looked: At| now.duration_since(looked.into());
-        self.with == Some(With::Held) && self.looked.is_none_or(|looked| since(looked) >= LOOK_AGAIN)
+        self.with == Some(With::Held)
+            && self.looked.is_none_or(|looked| since(looked) >= LOOK_AGAIN)
     }
 }
 
@@ -135,7 +176,10 @@ impl Merged {
     }
 
     /// The same once `coming`, a request and when it merged, is recorded.
-    pub(crate) fn with(task: &Task, coming: Option<(&PullRequestRef, At)>) -> Option<Merged> {
+    pub(crate) fn with(
+        task: &Task,
+        coming: Option<(&PullRequestRef, At)>,
+    ) -> Option<Merged> {
         if !task.open() {
             return None;
         }
@@ -153,7 +197,10 @@ impl Merged {
     }
 
     /// The merges of co's code among them, of rows whose ask is not yet settled by `told`.
-    fn of_co<'m>(&'m self, told: Option<&'m BTreeMap<String, Ask>>) -> impl Iterator<Item = &'m PullRequestRef> {
+    fn of_co<'m>(
+        &'m self,
+        told: Option<&'m BTreeMap<String, Ask>>,
+    ) -> impl Iterator<Item = &'m PullRequestRef> {
         let rows = self.rows.iter().filter(move |(id, merged)| {
             let held = told
                 .and_then(|asks| asks.get(*id))
@@ -165,7 +212,12 @@ impl Merged {
     }
 
     /// The members, by the names in the owner cells of `plan`, whose ask names `pr`.
-    pub(crate) fn askers_of(&self, pr: &PullRequestRef, plan: &Plan, moment: Moment<'_>) -> Vec<String> {
+    pub(crate) fn askers_of(
+        &self,
+        pr: &PullRequestRef,
+        plan: &Plan,
+        moment: Moment<'_>,
+    ) -> Vec<String> {
         let asks = self
             .asks(plan, moment, None)
             .into_values()
@@ -174,7 +226,12 @@ impl Merged {
     }
 
     /// The ask that each row of `plan` calls for at `moment`, after the asks `told` made.
-    fn asks(&self, plan: &Plan, moment: Moment<'_>, told: Option<&BTreeMap<String, Ask>>) -> BTreeMap<String, Ask> {
+    fn asks(
+        &self,
+        plan: &Plan,
+        moment: Moment<'_>,
+        told: Option<&BTreeMap<String, Ask>>,
+    ) -> BTreeMap<String, Ask> {
         let rows = plan.unfinished();
         let asks = self.rows.iter().filter_map(|(id, merged)| {
             let row = rows.iter().find(|row| row.id() == id)?;
@@ -186,16 +243,26 @@ impl Merged {
 
     /// The ask about `row`; none while nobody took it, a person holds it, or the program that serves lacks a merge of
     /// co's code that `before`, the ask made last, did not find held.
-    fn ask(&self, row: &Row, merged: &[(PullRequestRef, At)], moment: Moment<'_>, before: Option<&Ask>) -> Option<Ask> {
+    fn ask(
+        &self,
+        row: &Row,
+        merged: &[(PullRequestRef, At)],
+        moment: Moment<'_>,
+        before: Option<&Ask>,
+    ) -> Option<Ask> {
         let member = row.taker().filter(|_| row.on_hold().is_none())?;
         row.taken_in(&self.takes)?;
         let last = merged.iter().map(|(_, at)| *at).max()?;
-        let of_co = merged.iter().filter(|(pr, _)| pr.repo.as_str() == PROGRAM_REPOSITORY);
+        let of_co = merged
+            .iter()
+            .filter(|(pr, _)| pr.repo.as_str() == PROGRAM_REPOSITORY);
         let holds: Vec<Holds> = of_co
             .map(|(pr, _)| moment.holds.get(pr).copied().unwrap_or(Holds::No))
             .collect();
-        let merged: BTreeSet<PullRequestRef> = merged.iter().map(|(pr, _)| pr.clone()).collect();
-        let held = before.filter(|before| before.with == Some(With::Held) && before.merged == merged);
+        let merged: BTreeSet<PullRequestRef> =
+            merged.iter().map(|(pr, _)| pr.clone()).collect();
+        let held = before
+            .filter(|before| before.with == Some(With::Held) && before.merged == merged);
         let with = if held.is_some() {
             With::Held
         } else if holds.is_empty() {
@@ -212,7 +279,9 @@ impl Merged {
         }
         let (task, id) = (&self.task, row.id());
         let links: String = merged.iter().map(|pr| format!("- {pr}\n")).collect();
-        let finish = format!("`bin/co finish {task} {id} --seen \"<what, where, what it showed>\"`");
+        let finish = format!(
+            "`bin/co finish {task} {id} --seen \"<what, where, what it showed>\"`"
+        );
         let text = match with {
             With::Held if row.builds() == Some(false) => format!(
                 "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
@@ -225,7 +294,9 @@ impl Merged {
                     .sentences()
                     .into_iter()
                     .find(|sentence| sentence.starts_with("Done:"));
-                let look = done.map_or(String::new(), |done| format!(" {}.", done.trim_end_matches('.')));
+                let look = done.map_or(String::new(), |done| {
+                    format!(" {}.", done.trim_end_matches('.'))
+                });
                 format!(
                     "{ASKS_OF_A_ROW}`{id}` of {task} is merged, and the co that serves holds them:\n\
                      {links}Look at it live, once, 15 minutes: {}.{look} Seen it work? {finish} ends the row, what \
@@ -270,12 +341,24 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
         Ok(Some(Box::new(CountNews::of_the_store(&self.sends.room))))
     }
 
-    fn pass(&mut self, told: &mut LastMergeTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
-        let (tasks, hold) = self.staff.read(|index, roster| (index.shared(), roster.hold.clone()))?;
-        let merged: Vec<Merged> = tasks.iter().filter_map(|task| Merged::of(task)).collect();
+    fn pass(
+        &mut self,
+        told: &mut LastMergeTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
+        let (tasks, hold) = self
+            .staff
+            .read(|index, roster| (index.shared(), roster.hold.clone()))?;
+        let merged: Vec<Merged> =
+            tasks.iter().filter_map(|task| Merged::of(task)).collect();
         let directory = self.staff.reach()?.directory;
-        let of_co = merged.iter().flat_map(|merged| merged.of_co(told.0.get(&merged.task)));
-        let unknown: BTreeSet<PullRequestRef> = of_co.filter(|pr| !self.holds.contains_key(*pr)).cloned().collect();
+        let of_co = merged
+            .iter()
+            .flat_map(|merged| merged.of_co(told.0.get(&merged.task)));
+        let unknown: BTreeSet<PullRequestRef> = of_co
+            .filter(|pr| !self.holds.contains_key(*pr))
+            .cloned()
+            .collect();
         self.look_up(&unknown.into_iter().collect::<Vec<_>>())?;
         let moment = Moment {
             now,
@@ -301,7 +384,10 @@ impl<G: GitHub + Send + Sync + 'static> Duty for LastMerge<G> {
             {
                 for (row, ask) in due {
                     // Nothing is left of the row but the look at it live: no step of it that builds something is open.
-                    if steps.of_row(row).is_none_or(|steps| steps.to_build().is_none()) {
+                    if steps
+                        .of_row(row)
+                        .is_none_or(|steps| steps.to_build().is_none())
+                    {
                         ask.looked = Some(now.into());
                     }
                 }
@@ -353,7 +439,11 @@ impl<G: GitHub> LastMerge<G> {
     }
 
     /// Takes out of `asks` those for the look at a live row whose member set one for a later day.
-    fn rest(&self, asks: &mut BTreeMap<String, BTreeMap<String, Ask>>, now: Timestamp) -> Result<(), PassError> {
+    fn rest(
+        &self,
+        asks: &mut BTreeMap<String, BTreeMap<String, Ask>>,
+        now: Timestamp,
+    ) -> Result<(), PassError> {
         let looks = |ask: &Ask| ask.with == Some(With::Held);
         if !asks.values().flat_map(BTreeMap::values).any(looks) {
             return Ok(());
@@ -385,18 +475,22 @@ impl<G: GitHub> LastMerge<G> {
     /// commit GitHub does not tell yet, as just after the merge, is asked about at the next pass.
     fn look_up(&mut self, prs: &[PullRequestRef]) -> Result<(), GitHubError> {
         let Some(program) = &self.program else {
-            self.holds.extend(prs.iter().map(|pr| (pr.clone(), Holds::Unknown)));
+            self.holds
+                .extend(prs.iter().map(|pr| (pr.clone(), Holds::Unknown)));
             return Ok(());
         };
         if prs.is_empty() {
             return Ok(());
         }
-        let (settled, unread) = Answers::past_limit(self.github.settlements(prs), prs)?.apart();
+        let (settled, unread) =
+            Answers::past_limit(self.github.settlements(prs), prs)?.apart();
         if !unread.is_empty() {
             tracing::warn!(%unread, "co_watch::lastmerge: they are asked about at the next pass");
         }
         for pr in prs {
-            let Some(commit) = settled.get(pr).and_then(|settled| settled.commit.as_ref()) else {
+            let Some(commit) =
+                settled.get(pr).and_then(|settled| settled.commit.as_ref())
+            else {
                 continue;
             };
             let holds = match program.holds(commit)? {

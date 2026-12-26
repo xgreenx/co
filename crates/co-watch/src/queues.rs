@@ -1,17 +1,34 @@
 //! `co queue` answered from what the daemon keeps of the open requests: it asks GitHub nothing.
 
-use std::fmt;
-use std::sync::Arc;
+use std::{
+    fmt,
+    sync::Arc,
+};
 
-use co_core::PullRequestRef;
-use co_core::daemon::{Route, Serves};
-use co_store::queue::{Queue, QueueError};
-use co_store::settings::Settings;
-use co_store::store::ReadStore;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    PullRequestRef,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
+use co_store::{
+    queue::{
+        Queue,
+        QueueError,
+    },
+    settings::Settings,
+    store::ReadStore,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::next::Behind;
-use crate::standings::OpenRequests;
+use crate::{
+    next::Behind,
+    standings::OpenRequests,
+};
 
 /// `store.queue`: `co queue` in either form.
 pub struct QueueRoute;
@@ -66,7 +83,12 @@ impl Serves for Queues {
             ci.is_some_and(|ci| ci.draft)
         };
         Ok(Queued {
-            queue: Queue::read(&self.store, &self.settings.now().limits, &mut told.carried(), &draft)?,
+            queue: Queue::read(
+                &self.store,
+                &self.settings.now().limits,
+                &mut told.carried(),
+                &draft,
+            )?,
             behind: Behind::of(&told, self.store.now()),
         })
     }

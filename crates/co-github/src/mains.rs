@@ -2,11 +2,20 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Build, ConfigError, Repo};
+use co_core::{
+    Build,
+    ConfigError,
+    Repo,
+};
 use jiff::SignedDuration;
 use serde::Deserialize;
 
-use crate::{Ended, Gate, GitHub, GitHubError};
+use crate::{
+    Ended,
+    Gate,
+    GitHub,
+    GitHubError,
+};
 
 /// The workflow runs and the main branches that are watched.
 const RUNS: &str = "runs.toml";
@@ -47,7 +56,10 @@ impl MainRows {
             .find(|row| row.stops_merges && row.workflows.is_empty())
         {
             Some(row) => Err(ConfigError::Empty {
-                place: format!("{RUNS}: workflows of {}, which stops_merges needs,", row.repo),
+                place: format!(
+                    "{RUNS}: workflows of {}, which stops_merges needs,",
+                    row.repo
+                ),
             }),
             None => Ok(self.main),
         }
@@ -56,7 +68,10 @@ impl MainRows {
 
 impl MainRow {
     /// The link of the red run that stops the merges onto the branch, but for its mend; none where it stops none.
-    pub fn stopped_by(&self, github: &impl GitHub) -> Result<Option<String>, GitHubError> {
+    pub fn stopped_by(
+        &self,
+        github: &impl GitHub,
+    ) -> Result<Option<String>, GitHubError> {
         if !self.stops_merges {
             return Ok(None);
         }
@@ -78,7 +93,10 @@ impl MainRow {
 
     /// The rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
-        build.read_if_there::<MainRows>(RUNS)?.unwrap_or_default().judged()
+        build
+            .read_if_there::<MainRows>(RUNS)?
+            .unwrap_or_default()
+            .judged()
     }
 
     /// The rows in `text`, a runs file's.

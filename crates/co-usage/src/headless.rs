@@ -1,11 +1,15 @@
 //! One session of claude without a window: its command line, its environment, and the result it prints.
 
-use std::collections::BTreeMap;
-use std::ffi::OsStr;
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::Path,
+};
 
-use co_core::Env;
-use co_core::company::claude_env;
+use co_core::{
+    Env,
+    company::claude_env,
+};
 use serde::Deserialize;
 
 use crate::tokens::Tokens;
@@ -51,7 +55,10 @@ impl Headless<'_> {
             "--disable-slash-commands",
             "--no-session-persistence",
         ];
-        own.iter().chain(flags).map(|word| (*word).to_owned()).collect()
+        own.iter()
+            .chain(flags)
+            .map(|word| (*word).to_owned())
+            .collect()
     }
 
     /// Its environment: the variables of `caller` that `kept` names, and no other, with the switches that keep the
@@ -136,6 +143,9 @@ impl<A> HeadlessEnd<A> {
 
     /// Its web searches.
     pub fn searches(&self) -> u64 {
-        self.models.values().map(|used| used.web_search_requests).sum()
+        self.models
+            .values()
+            .map(|used| used.web_search_requests)
+            .sum()
     }
 }

@@ -1,20 +1,41 @@
 //! The manager puts a task or a row of its plan first or last, and a refusal writes nothing.
 
-use std::fs;
-use std::path::Path;
-use std::thread;
+use std::{
+    fs,
+    path::Path,
+    thread,
+};
 
-use co_core::{StepTaken, TaskId};
-use co_review::order::Sequence;
-use co_review::plan::HandFile;
-use co_store::order::{Base, End, Subtask};
-use co_store::task::Tasks;
+use co_core::{
+    StepTaken,
+    TaskId,
+};
+use co_review::{
+    order::Sequence,
+    plan::HandFile,
+};
+use co_store::{
+    order::{
+        Base,
+        End,
+        Subtask,
+    },
+    task::Tasks,
+};
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+};
 
 /// The keys of an order, each with ` new` where no list names it.
 fn keys(order: &Sequence) -> Vec<String> {
-    order.lines.iter().map(|(key, by, _)| format!("{key}{by}")).collect()
+    order
+        .lines
+        .iter()
+        .map(|(key, by, _)| format!("{key}{by}"))
+        .collect()
 }
 
 /// Breaks: put a task at the other end; or name a new task when another goes first.
@@ -30,7 +51,11 @@ fn a_task_goes_first_or_last_and_a_new_one_stays_new() -> Outcome {
     desk.co("manager").place(&first, End::First)?;
     assert_eq!(
         board()?,
-        [first.to_string(), second.to_string(), format!("{third} new")]
+        [
+            first.to_string(),
+            second.to_string(),
+            format!("{third} new")
+        ]
     );
     desk.co("manager").place(&first, End::Last)?;
     assert_eq!(board()?, [second.to_string(), third, first.to_string()]);
@@ -69,7 +94,9 @@ fn a_closed_task_is_not_placed() -> Outcome {
 
 /// A plan with an open row `Menu` and `more` under it.
 fn menu(more: &str) -> String {
-    format!("| row | owner | state |\n|---|---|---|\n| Menu. draw it | free (developer) | open |\n{more}")
+    format!(
+        "| row | owner | state |\n|---|---|---|\n| Menu. draw it | free (developer) | open |\n{more}"
+    )
 }
 
 /// Breaks: drop the check of who asks; or take a closed row, or a name of none, for an open one.
@@ -78,14 +105,21 @@ fn the_manager_alone_places_an_open_row() -> Outcome {
     let desk = Desk::open()?;
     let plan = menu("| Oven. bake | free (developer) | done |\n");
     fs::write(desk.path("plan.md"), &plan)?;
-    let place = |key: &str, row: &str| desk.co(key).place_row(&menu_row(&desk, row), End::Last);
+    let place =
+        |key: &str, row: &str| desk.co(key).place_row(&menu_row(&desk, row), End::Last);
 
-    assert_eq!(place("team-lead", "Menu").refused(), "the manager orders the work");
+    assert_eq!(
+        place("team-lead", "Menu").refused(),
+        "the manager orders the work"
+    );
     for row in ["Oven", "Till"] {
         let refused = place("manager", row).refused();
         assert_eq!(refused, format!("{}/{row} is no open row", desk.task));
     }
-    assert_eq!(desk.co("manager").row_order(desk.id())?.base, Base::default());
+    assert_eq!(
+        desk.co("manager").row_order(desk.id())?.base,
+        Base::default()
+    );
 
     place("manager", "Menu")?;
     assert_eq!(
@@ -115,7 +149,9 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
         let desk = Desk::beside(root, task).expect("a desk");
         (0..TIMES).try_for_each(|n| {
             let text = menu(&format!("| Edit{n}. more | free (developer) | open |\n"));
-            let planned = desk.co("team-lead").plan(&desk.rewrite(HandFile::Plan, &text, None));
+            let planned =
+                desk.co("team-lead")
+                    .plan(&desk.rewrite(HandFile::Plan, &text, None));
             planned.map(drop).map_err(|error| error.to_string())
         })
     };
@@ -135,6 +171,9 @@ fn a_move_and_an_edit_of_the_plan_at_once_both_stand() -> Outcome {
     assert_eq!((edited, moved), (Ok(()), Ok(())));
     let written = desk.store().text_at("order/events.jsonl")?;
     assert_eq!(written.lines().count(), TIMES);
-    assert!(desk.file("plan.md").contains(&format!("Edit{}. more", TIMES - 1)));
+    assert!(
+        desk.file("plan.md")
+            .contains(&format!("Edit{}. more", TIMES - 1))
+    );
     Ok(())
 }

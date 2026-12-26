@@ -53,7 +53,11 @@ impl Fragment for PathsRaw {
 impl From<PathsRaw> for Option<Vec<String>> {
     fn from(raw: PathsRaw) -> Self {
         let files = raw.files.filter(|files| {
-            !files.page_info.has_next_page && files.nodes.iter().all(|file| file.change_type != Kind::Moved)
+            !files.page_info.has_next_page
+                && files
+                    .nodes
+                    .iter()
+                    .all(|file| file.change_type != Kind::Moved)
         })?;
         Some(files.nodes.into_iter().map(|file| file.path).collect())
     }

@@ -2,22 +2,51 @@
 //! sees whole, and the owner's login for every other read, a merge or a shell alias, with a fake gh and the App as a
 //! double.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::env;
-use std::ffi::{OsStr, OsString};
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::{Path, PathBuf};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 use tempfile::TempDir;
 
-use co_command::ghapp::{Age, AppError, Mint, Scope};
-use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
-use co_core::company::OWNER;
-use co_core::{Acts, ActsError, Env};
-use co_fixtures::Program;
-use co_fixtures::github::Repo as _;
+use co_command::{
+    ghapp::{
+        Age,
+        AppError,
+        Mint,
+        Scope,
+    },
+    shim::{
+        MOST_NESTED,
+        NESTED,
+        Shim,
+        ShimError,
+    },
+};
+use co_core::{
+    Acts,
+    ActsError,
+    Env,
+    company::OWNER,
+};
+use co_fixtures::{
+    Program,
+    github::Repo as _,
+};
 
 const URL: &str = "https://github.com/ada/company/pull/9";
 
@@ -98,7 +127,12 @@ impl GhFolder {
     }
 
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
-    fn env(&self, args: &[&str], given: &[(&str, &str)], app: &impl Mint) -> Result<Env, ShimError> {
+    fn env(
+        &self,
+        args: &[&str],
+        given: &[(&str, &str)],
+        app: &impl Mint,
+    ) -> Result<Env, ShimError> {
         self.env_by(&Acts::read(Path::new("no folder"), true), args, given, app)
     }
 
@@ -140,7 +174,11 @@ struct Write<'a> {
 }
 
 impl<'a> Write<'a> {
-    fn new(args: &'a [&'a str], given: &'a [(&'a str, &'a str)], repo: &'a str) -> Write<'a> {
+    fn new(
+        args: &'a [&'a str],
+        given: &'a [(&'a str, &'a str)],
+        repo: &'a str,
+    ) -> Write<'a> {
         Write { args, given, repo }
     }
 }
@@ -176,10 +214,15 @@ fn a_call_s_token_may_do_what_the_call_does() {
         &["release", "create", "v1"],
         &["api", "repos/o/r/issues", "-f", "title=t"],
     ];
-    for (scope, calls) in [(Scope::Talk, &talk[..]), (Scope::Everything, &everything[..])] {
+    for (scope, calls) in [
+        (Scope::Talk, &talk[..]),
+        (Scope::Everything, &everything[..]),
+    ] {
         for args in calls {
             let app = App::default();
-            folder.env(args, &[], &app).unwrap_or_else(|e| panic!("{args:?}: {e}"));
+            folder
+                .env(args, &[], &app)
+                .unwrap_or_else(|e| panic!("{args:?}: {e}"));
             assert_eq!(app.scopes.borrow().as_slice(), [scope], "{args:?}");
         }
     }
@@ -208,7 +251,9 @@ fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
         &["--version"],
     ];
     for args in calls {
-        let env = folder.env(args, &[("GH_TOKEN", "mine")], &app).expect("an environment");
+        let env = folder
+            .env(args, &[("GH_TOKEN", "mine")], &app)
+            .expect("an environment");
         assert_eq!(
             token(&env),
             None,
@@ -233,7 +278,12 @@ fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
         &["workflow", "list", "-R", "ada/company"],
         &["pr", "diff", URL],
         &["api", "repos/ada/company/commits/main"],
-        &["api", "/repos/ada/company/commits?per_page=5", "--jq", ".[].sha"],
+        &[
+            "api",
+            "/repos/ada/company/commits?per_page=5",
+            "--jq",
+            ".[].sha",
+        ],
         &["api", "repos/ada/company/compare/main...b"],
         &["api", "repos/ada/company/contents/README.md?ref=main"],
         &["api", "repos/ada/company/git/ref/heads/main"],
@@ -242,12 +292,20 @@ fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
         &["api", "repos/ada/company/actions/jobs/7/logs"],
     ];
     for args in calls {
-        let env = folder.env(args, &[("GH_TOKEN", "mine")], &app).expect("an environment");
+        let env = folder
+            .env(args, &[("GH_TOKEN", "mine")], &app)
+            .expect("an environment");
         assert_eq!(token(&env), Some(OsStr::new("reads-ada")), "{args:?}");
-        let env = folder.env(args, &[], &NoInstallation).expect("an environment");
+        let env = folder
+            .env(args, &[], &NoInstallation)
+            .expect("an environment");
         assert_eq!(token(&env), None, "{args:?} where the App is not installed");
     }
-    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0], "no token that writes");
+    assert_eq!(
+        app.asked.borrow().as_slice(),
+        [] as [String; 0],
+        "no token that writes"
+    );
 }
 
 /// The App would answer each of these with less than the owner's login, and say nothing of it. Break: let the App read
@@ -271,7 +329,9 @@ fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
         &["api", "repos/ada/company/actions/secrets"],
     ];
     for args in calls {
-        let env = folder.env(args, &[], &App::default()).expect("an environment");
+        let env = folder
+            .env(args, &[], &App::default())
+            .expect("an environment");
         assert_eq!(token(&env), None, "{args:?}");
     }
 }
@@ -288,7 +348,9 @@ fn a_read_that_names_its_repository_takes_no_other_account() {
     ];
     for (args, reads) in calls {
         let given = [("GH_REPO", "bea/site")];
-        let env = folder.env(args, &given, &App::default()).expect("an environment");
+        let env = folder
+            .env(args, &given, &App::default())
+            .expect("an environment");
         assert_eq!(token(&env), Some(OsStr::new(reads)), "{args:?}");
     }
 }
@@ -299,12 +361,15 @@ fn a_read_that_names_its_repository_takes_no_other_account() {
 fn a_watch_starts_with_a_new_token() {
     let folder = GhFolder::new(None);
     let args = ["run", "watch", "7", "--exit-status", "-R", "ada/company"];
-    let env = folder.env(&args, &[], &App::default()).expect("an environment");
+    let env = folder
+        .env(&args, &[], &App::default())
+        .expect("an environment");
     assert_eq!(token(&env), Some(OsStr::new("reads-ada-for-an-hour")));
 }
 
 #[test]
-fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_the_folders() {
+fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_the_folders()
+ {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
     let calls = [
@@ -315,7 +380,14 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
         ),
         Write::new(&["pr", "comment", URL, "-b", "x"], &[], "ada/company"),
         Write::new(
-            &["api", "-X", "POST", "repos/o/r2/issues/9/comments", "-f", "body=x"],
+            &[
+                "api",
+                "-X",
+                "POST",
+                "repos/o/r2/issues/9/comments",
+                "-f",
+                "body=x",
+            ],
             &[],
             "o/r2",
         ),
@@ -332,7 +404,9 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
         ),
     ];
     for call in calls {
-        let env = folder.env(call.args, call.given, &app).expect("an environment");
+        let env = folder
+            .env(call.args, call.given, &app)
+            .expect("an environment");
         let expected = format!("app-token-for-{}", call.repo);
         assert_eq!(token(&env), Some(OsStr::new(&expected)), "{:?}", call.args);
     }
@@ -391,10 +465,16 @@ fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write
             None,
         ),
         (
-            &[("remote.origin.url", "https://github.com.example.org/ada/company")],
+            &[(
+                "remote.origin.url",
+                "https://github.com.example.org/ada/company",
+            )],
             None,
         ),
-        (&[("remote.origin.url", "/srv/github.com/ada/company")], None),
+        (
+            &[("remote.origin.url", "/srv/github.com/ada/company")],
+            None,
+        ),
         (&[], None),
     ];
     for (config, expected) in cases {
@@ -403,9 +483,20 @@ fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write
         for (key, value) in config {
             folder.dir.path().run(&["config", key, value]);
         }
-        let env = |args| folder.env(args, &[], &App::default()).expect("an environment");
-        assert_eq!(token(&env(&["run", "list"])), expected.map(OsStr::new), "{config:?}");
-        assert_eq!(token(&env(&comment)), Some(OsStr::new("app-token-for-owner/asked")));
+        let env = |args| {
+            folder
+                .env(args, &[], &App::default())
+                .expect("an environment")
+        };
+        assert_eq!(
+            token(&env(&["run", "list"])),
+            expected.map(OsStr::new),
+            "{config:?}"
+        );
+        assert_eq!(
+            token(&env(&comment)),
+            Some(OsStr::new("app-token-for-owner/asked"))
+        );
     }
 }
 
@@ -451,14 +542,25 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
     ];
     let refused: Vec<String> = forms
         .iter()
-        .filter(|args| matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_))))
+        .filter(|args| {
+            matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_)))
+        })
         .map(|args| args.join(" "))
         .collect();
     assert_eq!(refused, forms.map(|args| args.join(" ")));
-    let why = |args: &[&str]| folder.env(args, &[], &app).map(|_| ()).map_err(|e| e.to_string());
-    let reason =
-        format!("prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; `gh auth status` runs");
-    assert_eq!(why(&["auth", "token"]), Err(format!("gh auth token {reason}")));
+    let why = |args: &[&str]| {
+        folder
+            .env(args, &[], &app)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    };
+    let reason = format!(
+        "prints, writes or drops {OWNER}'s GitHub credential, so the shim refuses it; `gh auth status` runs"
+    );
+    assert_eq!(
+        why(&["auth", "token"]),
+        Err(format!("gh auth token {reason}"))
+    );
     assert_eq!(
         why(&["auth", "status", "-at"]),
         Err(format!("gh auth status with a token flag {reason}"))
@@ -507,12 +609,18 @@ fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
     ];
     let refused: Vec<String> = forms
         .iter()
-        .filter(|args| matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_))))
+        .filter(|args| {
+            matches!(folder.env(args, &[], &app), Err(ShimError::Credential(_)))
+        })
         .map(|args| args.join(" "))
         .collect();
     assert_eq!(refused, forms.map(|args| args.join(" ")));
     let why = folder
-        .env(&["config", "get", "-h", "github.com", "oauth_token"], &[], &app)
+        .env(
+            &["config", "get", "-h", "github.com", "oauth_token"],
+            &[],
+            &app,
+        )
         .map(|_| ())
         .map_err(|e| e.to_string());
     assert_eq!(
@@ -543,14 +651,20 @@ fn the_shim_counts_its_nesting_and_stops_at_its_bound() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
     let nested = |env: &Env| env.0.get(OsStr::new(NESTED)).cloned();
-    let first = folder.env(&["pr", "view", "9"], &[], &app).expect("a first call runs");
+    let first = folder
+        .env(&["pr", "view", "9"], &[], &app)
+        .expect("a first call runs");
     assert_eq!(nested(&first), Some(OsString::from("1")));
     let below = (MOST_NESTED - 1).to_string();
     for args in [&["pr", "comment", "9"][..], &["sh"][..]] {
         let env = folder
             .env(args, &[(NESTED, below.as_str())], &app)
             .expect("a call under the bound runs");
-        assert_eq!(nested(&env), Some(OsString::from(MOST_NESTED.to_string())), "{args:?}");
+        assert_eq!(
+            nested(&env),
+            Some(OsString::from(MOST_NESTED.to_string())),
+            "{args:?}"
+        );
     }
     let at = MOST_NESTED.to_string();
     for args in [&["pr", "view", "9"][..], &["sh"][..]] {
@@ -573,21 +687,34 @@ fn a_flag_before_the_verb_is_refused() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
     let calls: [(&[&str], &str); 18] = [
-        (&["auth", "--hostname", "github.com", "status"], "--hostname"),
+        (
+            &["auth", "--hostname", "github.com", "status"],
+            "--hostname",
+        ),
         (&["auth", "-u", "me", "status"], "-u"),
         (&["--user", "me", "auth", "status"], "--user"),
-        (&["config", "--host", "github.com", "get", "git_protocol"], "--host"),
+        (
+            &["config", "--host", "github.com", "get", "git_protocol"],
+            "--host",
+        ),
         (&["config", "-h", "github.com", "list"], "-h"),
         (
-            &["pr", "--body", "view", "comment", "5", "--body", "x", "-R", "o/r"],
+            &[
+                "pr", "--body", "view", "comment", "5", "--body", "x", "-R", "o/r",
+            ],
             "--body",
         ),
         (
-            &["issue", "--title", "list", "create", "--title", "x", "-R", "o/r"],
+            &[
+                "issue", "--title", "list", "create", "--title", "x", "-R", "o/r",
+            ],
             "--title",
         ),
         (&["pr", "--body=x", "comment", "5"], "--body"),
-        (&["pr", "--title", "view", "create", "--body", "x"], "--title"),
+        (
+            &["pr", "--title", "view", "create", "--body", "x"],
+            "--title",
+        ),
         (&["pr", "--body", "merge", "comment", "5"], "--body"),
         (&["-X", "pr", "api", "repos/o/r"], "-X"),
         (&["pr", "--version", "view", "comment", "5"], "--version"),
@@ -608,7 +735,10 @@ fn a_flag_before_the_verb_is_refused() {
     let why = folder
         .env(&["pr", "--body", "view", "comment", "5"], &[], &app)
         .expect_err("refused");
-    assert!(why.to_string().starts_with("put the flags after the verb"), "{why}");
+    assert!(
+        why.to_string().starts_with("put the flags after the verb"),
+        "{why}"
+    );
     assert_eq!(
         app.asked.borrow().as_slice(),
         [] as [String; 0],
@@ -652,7 +782,10 @@ fn a_write_runs_on_the_login_the_company_names_for_its_act() {
             &["pr", "merge", "9", "-R", "https://github.com/Acme/Engine"],
             engine_app,
         ),
-        (&["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"], engine_app),
+        (
+            &["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"],
+            engine_app,
+        ),
         (
             &[
                 "api",
@@ -666,13 +799,28 @@ fn a_write_runs_on_the_login_the_company_names_for_its_act() {
         (&["release", "create", "v1", "-R", "acme/engine"], None),
         (&["release", "edit", "v1", "-R", "acme/engine"], None),
         (
-            &["pr", "comment", "https://github.com/acme/engine/pull/9", "-b", "x"],
+            &[
+                "pr",
+                "comment",
+                "https://github.com/acme/engine/pull/9",
+                "-b",
+                "x",
+            ],
             None,
         ),
-        (&["issue", "comment", "9", "-R", "acme/engine", "-b", "x"], None),
+        (
+            &["issue", "comment", "9", "-R", "acme/engine", "-b", "x"],
+            None,
+        ),
         (&["pc", "9", "-R", "acme/engine", "-b", "x"], None),
-        (&["pr", "review", "9", "-R", "acme/engine", "--approve"], engine_app),
-        (&["pr", "create", "-R", "acme/engine", "-t", "x", "-b", "x"], engine_app),
+        (
+            &["pr", "review", "9", "-R", "acme/engine", "--approve"],
+            engine_app,
+        ),
+        (
+            &["pr", "create", "-R", "acme/engine", "-t", "x", "-b", "x"],
+            engine_app,
+        ),
         (&["run", "cancel", "7", "-R", "acme/engine"], engine_app),
         (
             &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
@@ -708,8 +856,14 @@ fn a_gh_api_call_that_merges_nothing_keeps_the_apps_token() {
         ],
     ];
     for args in calls {
-        let env = folder.env(args, &[], &App::default()).expect("an environment");
-        assert_eq!(token(&env), Some(OsStr::new("app-token-for-o/r")), "{args:?}");
+        let env = folder
+            .env(args, &[], &App::default())
+            .expect("an environment");
+        assert_eq!(
+            token(&env),
+            Some(OsStr::new("app-token-for-o/r")),
+            "{args:?}"
+        );
     }
 }
 
@@ -724,9 +878,18 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
     let site = "https://github.com/acme/site/pull/9";
     let engine = Some("acme/engine");
     let calls: [(&[&str], Option<&str>); 11] = [
-        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], engine),
         (
-            &["pr", "comment", "HTTPS://x@github.com/acme/site/pull/9", "-b", "x"],
+            &["pr", "merge", "https://github.com:443/acme/site/pull/9"],
+            engine,
+        ),
+        (
+            &[
+                "pr",
+                "comment",
+                "HTTPS://x@github.com/acme/site/pull/9",
+                "-b",
+                "x",
+            ],
             engine,
         ),
         (
@@ -739,19 +902,41 @@ fn a_call_that_may_name_another_repository_runs_as_the_app() {
             ],
             None,
         ),
-        (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], None),
+        (
+            &["pr", "comment", site, "-R", "acme/engine", "-b", "x"],
+            None,
+        ),
         (&["pr", "comment", site, "-b", "x"], engine),
         (
-            &["pr", "comment", "http://www.github.com/acme/site/pull/9", "-b", "x"],
+            &[
+                "pr",
+                "comment",
+                "http://www.github.com/acme/site/pull/9",
+                "-b",
+                "x",
+            ],
             engine,
         ),
         (&["pr", "comment", "9", "--body", "-Racme/engine"], None),
         (
-            &["pr", "comment", "9", "-R", "acme/engine", "-wR", "acme/site", "-b", "x"],
+            &[
+                "pr",
+                "comment",
+                "9",
+                "-R",
+                "acme/engine",
+                "-wR",
+                "acme/site",
+                "-b",
+                "x",
+            ],
             None,
         ),
         (&["pr", "merge", "9", "--body", "-Racme/engine"], None),
-        (&["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"], engine),
+        (
+            &["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"],
+            engine,
+        ),
         (&["pr", "comment", "9", "-b", "x"], None),
     ];
     for (args, gh_repo) in calls {
@@ -773,14 +958,21 @@ fn a_merge_a_program_does_is_refused() {
     );
     let calls: [&[&str]; 3] = [
         &["pr", "merge", "9"],
-        &["pr", "merge", "https://github.com/acme/infra/pull/9", "-R", "acme/site"],
+        &[
+            "pr",
+            "merge",
+            "https://github.com/acme/infra/pull/9",
+            "-R",
+            "acme/site",
+        ],
         &["api", "-X", "PUT", "repos/acme/infra/pulls/9/merge"],
     ];
     for args in calls {
         let refused = folder.env_by(&acts, args, &[], &App::default());
         let why = refused.expect_err("refused").to_string();
         assert_eq!(
-            why, "in acme/infra a program of the company's merges: `co pr merge` starts it",
+            why,
+            "in acme/infra a program of the company's merges: `co pr merge` starts it",
             "{args:?}"
         );
     }
@@ -796,10 +988,28 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
     let refused: [&[&str]; 14] = [
         &["pr", "merge", "9", "-R", "acme/site", "--squash"],
         &["pr", "merge", "https://github.com/Acme/Site/pull/9"],
-        &["pr", "merge", "https://github.com/acme/site/pull/9", "--auto"],
-        &["pr", "merge", "https://github.com:443/acme/site/pull/9", "--admin"],
+        &[
+            "pr",
+            "merge",
+            "https://github.com/acme/site/pull/9",
+            "--auto",
+        ],
+        &[
+            "pr",
+            "merge",
+            "https://github.com:443/acme/site/pull/9",
+            "--admin",
+        ],
         &["pr", "merge", "9", "--body", "-Racme/site"],
-        &["pr", "merge", "9", "-R", "acme/site", "--body", "--disable-auto"],
+        &[
+            "pr",
+            "merge",
+            "9",
+            "-R",
+            "acme/site",
+            "--body",
+            "--disable-auto",
+        ],
         &["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"],
         &[
             "api",
@@ -807,9 +1017,23 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
             "https://api.github.com/repos/Acme/Site/pulls/9/merge",
         ],
         &["api", "-X", "PUT", "repos/{owner}/{repo}/pulls/9/merge"],
-        &["api", "-X", "PUT", "repos/:owner/:repo/pulls/9/merge", "-f", "sha=x"],
+        &[
+            "api",
+            "-X",
+            "PUT",
+            "repos/:owner/:repo/pulls/9/merge",
+            "-f",
+            "sha=x",
+        ],
         &["api", "-X", "PUT", "repositories/7/pulls/9/merge"],
-        &["api", "repos/acme/site/merges", "-f", "base=main", "-f", "head=side"],
+        &[
+            "api",
+            "repos/acme/site/merges",
+            "-f",
+            "base=main",
+            "-f",
+            "head=side",
+        ],
         &[
             "api",
             "repos/{owner}/{repo}/merges",
@@ -821,12 +1045,17 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         &["api", "repositories/7/merges", "--input", "body.json"],
     ];
     for args in refused {
-        let why = folder.env_by(&acts, args, &[], &App::default()).expect_err("refused");
+        let why = folder
+            .env_by(&acts, args, &[], &App::default())
+            .expect_err("refused");
         assert!(
             matches!(&why, ShimError::OnlyCo(only) if only.as_str() == "acme/site"),
             "{args:?}: {why}"
         );
-        assert!(why.to_string().contains("`co pr merge <link> --at <head>`"), "{why}");
+        assert!(
+            why.to_string().contains("`co pr merge <link> --at <head>`"),
+            "{why}"
+        );
     }
     let site = GhFolder::new(Some("acme/site"));
     for (folder, args, given) in [
@@ -834,7 +1063,10 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         (&folder, &["pr", "merge", "9"], &[("GH_REPO", "acme/site")]),
     ] {
         let env = folder.env_by(&acts, args, given, &App::default());
-        assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}");
+        assert!(
+            matches!(env, Err(ShimError::OnlyCo(_))),
+            "{args:?}: {env:?}"
+        );
     }
     let go_on: [&[&str]; 9] = [
         &["pr", "merge", engine, "--squash"],
@@ -842,7 +1074,14 @@ fn a_merge_by_hand_is_refused_where_co_alone_merges() {
         &["pr", "merge", "9", "-R", "acme/site", "--disable-auto"],
         &["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"],
         &["api", "repos/acme/site/pulls/9/merge"],
-        &["api", "repos/acme/engine/merges", "-f", "base=main", "-f", "head=side"],
+        &[
+            "api",
+            "repos/acme/engine/merges",
+            "-f",
+            "base=main",
+            "-f",
+            "head=side",
+        ],
         &["api", "-X", "PUT", "repos/acme/site/pulls/9/update-branch"],
         &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
         &["pr", "view", "9", "-R", "acme/site"],
@@ -866,7 +1105,8 @@ fn an_escaped_slash_stays_in_its_step_of_the_route() {
         "repos/acme/%73ite/pulls/9/m%65rge?of=x",
         "HTTPS://api.github.com/repos/acme/site/pulls/9/merge/",
     ] {
-        let env = folder.env_by(&acts, &["api", "-X", "PUT", route], &[], &App::default());
+        let env =
+            folder.env_by(&acts, &["api", "-X", "PUT", route], &[], &App::default());
         assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{route}: {env:?}");
     }
 }
@@ -877,8 +1117,11 @@ fn an_escaped_slash_stays_in_its_step_of_the_route() {
 #[test]
 fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alone() {
     let text = "[act]\nonly_co_merges = ['acme/site']\n";
-    let sends =
-        |merge: &str| format!("mutation {{ {merge}(input: {{pullRequestId: \"PR_9\"}}) {{ clientMutationId }} }}");
+    let sends = |merge: &str| {
+        format!(
+            "mutation {{ {merge}(input: {{pullRequestId: \"PR_9\"}}) {{ clientMutationId }} }}"
+        )
+    };
     for (folder, app, goes) in [
         ("acme/site", true, false),
         ("acme/engine", true, true),
@@ -895,7 +1138,10 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
             fs::write(folder.dir.path().join("query"), &query).expect("a file");
             let field = format!("query={query}");
             let letter = format!("\\u{:04x}", merge.as_bytes()[0]);
-            let body = format!("{{\"query\": \"mutation {{ {letter}{}(input: {{}}) }}\"}}", &merge[1..]);
+            let body = format!(
+                "{{\"query\": \"mutation {{ {letter}{}(input: {{}}) }}\"}}",
+                &merge[1..]
+            );
             fs::write(folder.dir.path().join("body"), &body).expect("a file");
             folder.input = body;
             let calls: [&[&str]; 7] = [
@@ -911,12 +1157,20 @@ fn a_merge_by_graphql_is_refused_where_its_login_reaches_a_repository_of_co_alon
                 let env = folder.env_by(&acts, args, &[], &App::default());
                 match goes {
                     true => assert!(env.is_ok(), "{args:?}: {:?}", env.err()),
-                    false => assert!(matches!(env, Err(ShimError::OnlyCo(_))), "{args:?}: {env:?}"),
+                    false => assert!(
+                        matches!(env, Err(ShimError::OnlyCo(_))),
+                        "{args:?}: {env:?}"
+                    ),
                 }
             }
         }
         let field = format!("query={}", sends("addComment"));
-        let other = folder.env_by(&acts, &["api", "graphql", "-f", &field], &[], &App::default());
+        let other = folder.env_by(
+            &acts,
+            &["api", "graphql", "-f", &field],
+            &[],
+            &App::default(),
+        );
         assert!(other.is_ok(), "{:?}", other.err());
     }
 }
@@ -927,7 +1181,10 @@ fn a_table_that_does_not_read_stops_each_write_and_no_read() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let acts = acts("[act]\nmerge = 'nobody'\n", true);
     let env = |args: &[&str]| folder.env_by(&acts, args, &[], &App::default());
-    for args in [&["pr", "merge", "9"][..], &["pr", "create", "-t", "x", "-b", "x"]] {
+    for args in [
+        &["pr", "merge", "9"][..],
+        &["pr", "create", "-t", "x", "-b", "x"],
+    ] {
         assert!(matches!(env(args), Err(ShimError::Acts(_))), "{args:?}");
     }
     assert!(env(&["pr", "view", "9"]).is_ok());
@@ -945,7 +1202,9 @@ fn without_an_app_every_write_runs_on_the_login_gh_holds() {
         &["pr", "review", "9", "--approve"],
     ];
     for args in calls {
-        let env = folder.env_by(&none, args, &[], &app).expect("an environment");
+        let env = folder
+            .env_by(&none, args, &[], &app)
+            .expect("an environment");
         assert_eq!(token(&env), None, "{args:?}");
     }
     assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
@@ -976,11 +1235,15 @@ fn a_closed_login_stops_no_write_of_the_app() {
         .expect_err("gh names no repository");
     assert!(why.to_string().contains("no git remotes found"), "{why}");
     let named = [&args[..], &["-R", "o/r"]].concat();
-    let open = folder.env(&named, &given, &App::default()).expect("an environment");
+    let open = folder
+        .env(&named, &given, &App::default())
+        .expect("an environment");
     assert_eq!(settings(&open), None);
 
     fs::set_permissions(&login, Permissions::from_mode(0o000)).expect("it closes");
-    let closed = folder.env(&args, &given, &App::default()).expect("an environment");
+    let closed = folder
+        .env(&args, &given, &App::default())
+        .expect("an environment");
     assert_eq!(settings(&closed), Some("/var/empty".into()));
     assert_eq!(token(&closed), Some(OsStr::new("app-token-for-o/r")));
 }
@@ -1039,14 +1302,20 @@ fn a_branch_names_its_pull_request_as_gh_has_it() {
             at.run(&["config", "branch.main.merge", merges]);
         }
         let args = ["pr", "view"].map(str::to_owned);
-        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        let read = shim
+            .owners_read(&args)
+            .expect("a call")
+            .expect("a read of the owner's");
         let last = read.as_ref().ok().and_then(|read| read.args().pop());
         assert_eq!(last.as_deref(), word, "{merges:?}: {read:?}");
     }
     for branch in ["1234", "fix/#12"] {
         at.run(&["checkout", "--quiet", "-b", branch]);
         let args = ["pr", "view"].map(str::to_owned);
-        let read = shim.owners_read(&args).expect("a call").expect("a read of the owner's");
+        let read = shim
+            .owners_read(&args)
+            .expect("a call")
+            .expect("a read of the owner's");
         assert!(read.is_err(), "{branch}: {read:?}");
     }
 }

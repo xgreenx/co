@@ -1,15 +1,44 @@
 //! `page.waits`: what it says of buttons that were pressed at once.
 
-use co_messages::button::list::{ListItem, ListStand, PressedList};
-use co_messages::button::{Grade, Mark, Stand};
-use co_messages::door::Browser;
-use co_messages::messages::lists::{KeptList, ListLine};
-use co_messages::messages::record::{Awaited, Record};
-use co_page::waits::OnOwner;
-use co_page::waits::button::WaitingStand;
+use co_messages::{
+    button::{
+        Grade,
+        Mark,
+        Stand,
+        list::{
+            ListItem,
+            ListStand,
+            PressedList,
+        },
+    },
+    door::Browser,
+    messages::{
+        lists::{
+            KeptList,
+            ListLine,
+        },
+        record::{
+            Awaited,
+            Record,
+        },
+    },
+};
+use co_page::waits::{
+    OnOwner,
+    button::WaitingStand,
+};
 
-use crate::button::{Told, button, ready};
-use crate::day::{Page, at};
+use crate::{
+    button::{
+        Told,
+        button,
+        ready,
+    },
+    day::{
+        Page,
+        at,
+    },
+};
 
 const PAGE: &str = "https://github.com/acme/shop/pull/8";
 
@@ -100,17 +129,22 @@ fn a_stopped_list_keeps_its_reason_until_github_is_read() {
 /// Break: leave out the item alone, and the page shows a list that ran less than it did.
 #[test]
 fn a_list_that_names_what_stays_out_is_counted_alone() {
-    let waits = Page::open().waits_with(stopped("T-0008 is not merged."), Some(Told::Nothing));
+    let waits =
+        Page::open().waits_with(stopped("T-0008 is not merged."), Some(Told::Nothing));
     assert_eq!((waits.lists.len(), waits.hidden), (0, 1));
 }
 
 /// Break: say `unread` where no press is taken, and the page waits for a button that never comes.
 #[test]
 fn a_daemon_that_takes_no_press_shows_no_button() {
-    let OnOwner { items, lists, .. } = Page::open().waits_with(stopped("A check is red."), None);
+    let OnOwner { items, lists, .. } =
+        Page::open().waits_with(stopped("A check is red."), None);
     assert!(lists.is_empty());
     assert_eq!(
-        items.iter().map(|item| item.stand.as_ref()).collect::<Vec<_>>(),
+        items
+            .iter()
+            .map(|item| item.stand.as_ref())
+            .collect::<Vec<_>>(),
         [None, None]
     );
 }

@@ -1,18 +1,48 @@
 //! What this machine kept of the versions of co that it tried, and whether a commit that names one may still merge.
 
-use std::fmt;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    fmt,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use co_core::{Env, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha};
-use co_github::{Commit, GitHub};
-use co_watch::train::{End, LastCall};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use co_core::{
+    Env,
+    IfThere as _,
+    ORIGIN_MAIN,
+    Refusal,
+    Replace as _,
+    Sha,
+};
+use co_github::{
+    Commit,
+    GitHub,
+};
+use co_watch::train::{
+    End,
+    LastCall,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::DeserializeOwned,
+};
 
-use super::next::LAST_CALL;
-use super::pin::{LOCKED, PIN, Pin};
-use super::version::{LIVE, Passed};
+use super::{
+    next::LAST_CALL,
+    pin::{
+        LOCKED,
+        PIN,
+        Pin,
+    },
+    version::{
+        LIVE,
+        Passed,
+    },
+};
 use crate::git_in::GitIn;
 
 /// The checkout of a trial, in the folder of its version.
@@ -53,7 +83,12 @@ pub struct Proofs<'a> {
 
 impl<'a> Proofs<'a> {
     /// Those of the main checkout `main`, whose updates build in the folder `builds`.
-    pub fn of(main: &'a Path, env: &'a Env, github: &'a dyn GitHub, builds: &Path) -> Proofs<'a> {
+    pub fn of(
+        main: &'a Path,
+        env: &'a Env,
+        github: &'a dyn GitHub,
+        builds: &Path,
+    ) -> Proofs<'a> {
         Proofs {
             main: GitIn::of(main, env),
             github,
@@ -69,18 +104,24 @@ impl Proofs<'_> {
     pub fn merges(&self, head: &Sha) -> Result<(), Refusal> {
         let commit = self.pin(head)?.source();
         if self.tried(&commit)?.is_none_or(|tried| tried.head != *head) {
-            return Err(Refusal::new(format!("no trial of this machine passed {head}")));
+            return Err(Refusal::new(format!(
+                "no trial of this machine passed {head}"
+            )));
         }
-        let changed = self
-            .main
-            .git(&["diff", "--name-only", &format!("{ORIGIN_MAIN}...{head}")])?;
+        let changed = self.main.git(&[
+            "diff",
+            "--name-only",
+            &format!("{ORIGIN_MAIN}...{head}"),
+        ])?;
         if let Some(other) = changed.lines().find(|path| ![PIN, LOCKED].contains(path)) {
             return Err(Refusal::new(format!(
                 "{head} changes {other}, which is no part of the pin"
             )));
         }
         if let Some(before) = self.unwatched(head)? {
-            return Err(Refusal::new(format!("{before}, which serves, has not passed its look")));
+            return Err(Refusal::new(format!(
+                "{before}, which serves, has not passed its look"
+            )));
         }
         self.sound(&commit, head)
     }
@@ -88,7 +129,10 @@ impl Proofs<'_> {
     /// The version that origin's main names while its look has not passed, for which `head`, the request of the next one,
     /// waits; none where `head` is a way back, or where main names a commit without a version, which nobody looks at.
     pub(crate) fn unwatched(&self, head: &Sha) -> Result<Option<Commit>, Refusal> {
-        if self.tried(&self.pin(head)?.source())?.is_some_and(|tried| tried.back) {
+        if self
+            .tried(&self.pin(head)?.source())?
+            .is_some_and(|tried| tried.back)
+        {
             return Ok(None);
         }
         let pin = self.pin(ORIGIN_MAIN)?;
@@ -120,7 +164,8 @@ impl Proofs<'_> {
             .and_then(|pin| pin.lay(self.github, self.main.env, &again))
             .ok_or_else(|| Refusal::new(format!("{head} pins no program of {commit}")))?;
         laid.map_err(Refusal::of)?;
-        fs::remove_file(&again).map_err(|e| Refusal::new(format!("{}: {e}", again.display())))
+        fs::remove_file(&again)
+            .map_err(|e| Refusal::new(format!("{}: {e}", again.display())))
     }
 
     /// The pin at `head`.
@@ -151,20 +196,31 @@ impl Proofs<'_> {
     }
 
     /// What `file` keeps of `version`; none where it is not there.
-    pub(crate) fn kept<T: DeserializeOwned>(&self, version: &Commit, file: &str) -> Result<Option<T>, Refusal> {
+    pub(crate) fn kept<T: DeserializeOwned>(
+        &self,
+        version: &Commit,
+        file: &str,
+    ) -> Result<Option<T>, Refusal> {
         Proofs::read(&self.own(version).join(file))
     }
 
     /// What `file` keeps; none where it is not there.
     fn read<T: DeserializeOwned>(file: &Path) -> Result<Option<T>, Refusal> {
         let unread = |why: String| Refusal::new(format!("{}: {why}", file.display()));
-        let text = fs::read(file).if_there().map_err(|e| unread(e.to_string()))?;
+        let text = fs::read(file)
+            .if_there()
+            .map_err(|e| unread(e.to_string()))?;
         text.map(|text| serde_json::from_slice(&text).map_err(|e| unread(e.to_string())))
             .transpose()
     }
 
     /// Keeps `what` of `version` in `file`.
-    pub(crate) fn keep(&self, version: &Commit, file: &str, what: &impl Serialize) -> Result<(), Refusal> {
+    pub(crate) fn keep(
+        &self,
+        version: &Commit,
+        file: &str,
+        what: &impl Serialize,
+    ) -> Result<(), Refusal> {
         let own = self.own(version);
         let file = own.join(file);
         let unwritten = |why: String| Refusal::new(format!("{}: {why}", file.display()));

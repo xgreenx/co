@@ -3,7 +3,10 @@
 
 use std::sync::LazyLock;
 
-use co_core::{Approvals, pattern};
+use co_core::{
+    Approvals,
+    pattern,
+};
 use regex::Regex;
 
 /// A line's own marks: its indent, and those of a quote or a table.
@@ -12,8 +15,9 @@ const MARKS: [char; 5] = [' ', '\t', '\r', '>', '|'];
 const LINES: usize = 4;
 
 /// A turn with one of these may stand beside a secret that has no shape of its own.
-static WORDS: LazyLock<Regex> =
-    pattern!(r"(?i)\b(?:passphrase|seed phrase|mnemonic|recovery code|one-time code|otp)\b");
+static WORDS: LazyLock<Regex> = pattern!(
+    r"(?i)\b(?:passphrase|seed phrase|mnemonic|recovery code|one-time code|otp)\b"
+);
 
 /// A key's shape in a text. It holds nothing of the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +34,10 @@ impl Key {
     pub fn find(text: &str, approvals: &Approvals) -> Option<Key> {
         let at = |(line, text): (usize, &str)| {
             let shape = approvals.note_shape(text)?.to_owned();
-            Some(Key { shape, line: line + 1 })
+            Some(Key {
+                shape,
+                line: line + 1,
+            })
         };
         let lines: Vec<&str> = text.split('\n').collect();
         if let Some(key) = lines.iter().copied().enumerate().find_map(at) {

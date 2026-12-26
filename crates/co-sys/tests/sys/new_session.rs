@@ -1,7 +1,12 @@
 //! A child in a session of its own.
 
-use std::io;
-use std::process::{Child, Command};
+use std::{
+    io,
+    process::{
+        Child,
+        Command,
+    },
+};
 
 use co_sys::NewSession;
 
@@ -15,7 +20,12 @@ impl Session for Child {
         let pid = libc::pid_t::try_from(self.id()).expect("a pid fits pid_t");
         // SAFETY: getsid takes a pid by value and reads no memory of this process.
         let session = unsafe { libc::getsid(pid) };
-        assert_ne!(session, -1, "getsid({pid}) failed: {}", io::Error::last_os_error());
+        assert_ne!(
+            session,
+            -1,
+            "getsid({pid}) failed: {}",
+            io::Error::last_os_error()
+        );
         session
     }
 }
@@ -30,7 +40,10 @@ fn a_child_started_in_a_new_session_leads_it() {
         .new_session()
         .spawn()
         .expect("sleep starts");
-    let beside = Command::new("/bin/sleep").arg("30").spawn().expect("sleep starts");
+    let beside = Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .expect("sleep starts");
     let (leader, session, shared) = (alone.id(), alone.session(), beside.session());
     for mut child in [alone, beside] {
         child.kill().expect("the child stops");

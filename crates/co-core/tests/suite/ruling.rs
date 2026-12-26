@@ -2,8 +2,17 @@
 
 use std::slice;
 
-use co_core::company::OWNER;
-use co_core::{Build, Changed, Config, ConfigError, Critical, HeldBy, MergeTable, Ruling};
+use co_core::{
+    Build,
+    Changed,
+    Config,
+    ConfigError,
+    Critical,
+    HeldBy,
+    MergeTable,
+    Ruling,
+    company::OWNER,
+};
 
 /// Where the owner merges.
 const INFRA: &str = "acme/infra";
@@ -61,12 +70,21 @@ fn edited<'f>(path: &'f str, lines: &[&'f str]) -> Changed<'f> {
 
 /// Why `files` of `repo` are the owner's while the approvals at the head carry `said`, as `path: rule`; none where
 /// they are the company's.
-fn held(repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, HeldBy)> {
+fn held(
+    repo: &str,
+    files: &[Changed<'_>],
+    said: &[(&str, &str)],
+) -> Option<(String, HeldBy)> {
     held_in(&table(), repo, files, said)
 }
 
 /// [`held`], by `table`.
-fn held_in(table: &MergeTable, repo: &str, files: &[Changed<'_>], said: &[(&str, &str)]) -> Option<(String, HeldBy)> {
+fn held_in(
+    table: &MergeTable,
+    repo: &str,
+    files: &[Changed<'_>],
+    said: &[(&str, &str)],
+) -> Option<(String, HeldBy)> {
     let repo = repo.parse().expect("a repo");
     match table.ruling(&repo, files, |role, check| said.contains(&(role, check))) {
         Ruling::Company => None,
@@ -82,7 +100,10 @@ fn where_the_owner_merges_every_path_must_be_routine() {
     assert_eq!(held(INFRA, slice::from_ref(&docs), &[]), None);
     let unnamed = |path: &str| Some((path.to_owned(), HeldBy::Unnamed));
     let agents = edited("overlays/live/shop.toml", &["one"]);
-    assert_eq!(held(INFRA, &[docs, agents], &[]), unnamed("overlays/live/shop.toml"));
+    assert_eq!(
+        held(INFRA, &[docs, agents], &[]),
+        unnamed("overlays/live/shop.toml")
+    );
     let moved = Changed {
         path: "docs/old.md",
         previous: Some("alerts/old.md"),
@@ -90,7 +111,10 @@ fn where_the_owner_merges_every_path_must_be_routine() {
     };
     assert_eq!(held(INFRA, &[moved], &[]), unnamed("alerts/old.md"));
     // `!src/till/**` takes a folder out of `src/**`.
-    assert_eq!(held("acme/site", &[edited("src/page.ts", &["one"])], &[]), None);
+    assert_eq!(
+        held("acme/site", &[edited("src/page.ts", &["one"])], &[]),
+        None
+    );
     let till = edited("src/till/pay.ts", &["one"]);
     assert_eq!(held("acme/site", &[till], &[]), unnamed("src/till/pay.ts"));
 }
@@ -126,13 +150,20 @@ fn an_asked_path_is_the_companys_once_its_role_says_its_check() {
         role: "security-auditor".into(),
         check: "not-critical".into(),
     };
-    let says =
-        format!("it is {OWNER}'s until a security-auditor's approve at this head carries `--checks not-critical`");
+    let says = format!(
+        "it is {OWNER}'s until a security-auditor's approve at this head carries `--checks not-critical`"
+    );
     assert_eq!(why.to_string(), says);
     let asked = Some((".github/workflows/ci.yml".to_owned(), why));
     assert_eq!(held(ENGINE, &workflow, &[]), asked);
-    assert_eq!(held(ENGINE, &workflow, &[("developer", "not-critical")]), asked);
-    assert_eq!(held(ENGINE, &workflow, &[("security-auditor", "notcritical")]), asked);
+    assert_eq!(
+        held(ENGINE, &workflow, &[("developer", "not-critical")]),
+        asked
+    );
+    assert_eq!(
+        held(ENGINE, &workflow, &[("security-auditor", "notcritical")]),
+        asked
+    );
     let said = [("security-auditor", "not-critical")];
     assert_eq!(held(ENGINE, &workflow, &said), None);
     // The row names other repos.
@@ -163,7 +194,11 @@ fn a_row_with_lines_lets_a_change_of_those_whole_lines_alone_through() {
         unshown,
         moved,
     ] {
-        assert_eq!(held(INFRA, slice::from_ref(&file), &said), lines, "{file:?}");
+        assert_eq!(
+            held(INFRA, slice::from_ref(&file), &said),
+            lines,
+            "{file:?}"
+        );
     }
     assert!(held(INFRA, &[edited(SHOP, &[IMAGE])], &[]).is_some());
 }
@@ -173,8 +208,14 @@ fn a_row_with_lines_lets_a_change_of_those_whole_lines_alone_through() {
 fn a_marked_line_is_the_owners_and_so_is_one_github_does_not_show() {
     let address = format!("the vault is 0x{}", "a1".repeat(20));
     let page = "docs/vault.md";
-    assert_eq!(held(ENGINE, &[edited(page, &["the vault moves"])], &[]), None);
-    assert_eq!(held(ENGINE, &[edited("src/vault.rs", &[&address])], &[]), None);
+    assert_eq!(
+        held(ENGINE, &[edited(page, &["the vault moves"])], &[]),
+        None
+    );
+    assert_eq!(
+        held(ENGINE, &[edited("src/vault.rs", &[&address])], &[]),
+        None
+    );
     let unshown = Changed {
         path: page,
         previous: None,
@@ -211,7 +252,10 @@ fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
             role: role.into(),
             check: check.into(),
         };
-        assert_eq!(held_in(&table, ENGINE, &plain, &[said]), Some((page.to_owned(), asked)));
+        assert_eq!(
+            held_in(&table, ENGINE, &plain, &[said]),
+            Some((page.to_owned(), asked))
+        );
     }
     assert_eq!(held_in(&table, ENGINE, &plain, &both), None);
 }
@@ -219,8 +263,8 @@ fn a_path_two_rows_hold_is_the_owners_until_both_let_it_go() {
 /// Break: pass over a key no rule has, and a misspelt `never` leaves its paths to the company.
 #[test]
 fn every_change_is_the_owners_while_the_table_has_a_key_co_does_not_know() {
-    let table: MergeTable =
-        toml::from_str(&TWICE.replace("[never]", "[nevr]")).expect("the rest of the table still loads");
+    let table: MergeTable = toml::from_str(&TWICE.replace("[never]", "[nevr]"))
+        .expect("the rest of the table still loads");
     let docs = [edited("docs/live/shop.md", &["one"])];
     for repo in [INFRA, ENGINE] {
         let repo = repo.parse().expect("a repo");
@@ -264,15 +308,22 @@ fn a_row_that_names_an_importance_asks_for_the_paths_routing_gives_it() {
         held(COMPANY, &gate, &[]),
         Some(("build/routing.toml".to_owned(), asked))
     );
-    assert_eq!(held(COMPANY, &gate, &[("security-auditor", "not-critical")]), None);
+    assert_eq!(
+        held(COMPANY, &gate, &[("security-auditor", "not-critical")]),
+        None
+    );
     // The importance `design` holds this one.
-    assert_eq!(held(COMPANY, &[edited("build/roles.toml", &["next"])], &[]), None);
+    assert_eq!(
+        held(COMPANY, &[edited("build/roles.toml", &["next"])], &[]),
+        None
+    );
     assert_eq!(held(ENGINE, &gate, &[]), None);
 }
 
 /// Breaks, each in turn: leave the row without paths and go on; or ask for a path in any one of its repos.
 #[test]
-fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_routing_is_read() {
+fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_routing_is_read()
+ {
     let table = TWICE.replace(r#"globs = ["docs/*.md"]"#, r#"importance = "gate""#);
     let alone: MergeTable = toml::from_str(&table).expect("a merge table");
     let repo = ENGINE.parse().expect("a repo");
@@ -292,9 +343,11 @@ fn an_importance_no_path_has_does_not_load_and_every_change_is_the_owners_until_
         let folder = tempfile::tempdir().expect("a folder");
         for name in ["routing.toml", "approvals.toml"] {
             let text = Build::compiled().text(name).expect("the sample's table");
-            std::fs::write(folder.path().join(name), text.replace(row, &written)).expect("it writes");
+            std::fs::write(folder.path().join(name), text.replace(row, &written))
+                .expect("it writes");
         }
-        let refused = Config::load(&Build::at(folder.path())).expect_err("a repo has no such path");
+        let refused =
+            Config::load(&Build::at(folder.path())).expect_err("a repo has no such path");
         assert!(
             matches!(&refused, ConfigError::Unknown { named, .. } if named == &[pathless]),
             "{refused}"
@@ -318,7 +371,8 @@ fn a_path_names_the_checks_that_its_merge_waits_for() {
     let asks = |repo: &str, path: &str| -> Vec<(String, String)> {
         let repo = repo.parse().expect("a repo");
         let asks = table.asks(&repo, path);
-        asks.map(|(role, check)| (role.to_owned(), check.to_owned())).collect()
+        asks.map(|(role, check)| (role.to_owned(), check.to_owned()))
+            .collect()
     };
 
     let auditor = ("security-auditor".to_owned(), "not-critical".to_owned());

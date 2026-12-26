@@ -3,43 +3,112 @@
 //! it once its approvals are in, updates, and looks at what serves. It stops at the first step that fails, and says which.
 //! `co version next` finds by itself which version that is.
 
-use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::fmt;
-use std::fs;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
-use std::str::FromStr;
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fmt,
+    fs,
+    io::{
+        self,
+        Write,
+    },
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::ExitCode,
+    str::FromStr,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
 use clap::Args;
-use co_core::company::{PROGRAM_REPOSITORY, Settings};
 use co_core::{
-    Build, Clock as _, Command, CommandRunner as _, Done, IfThere as _, ORIGIN_MAIN, Refusal, Replace as _, Sha,
-    ShortSha as _, System, SystemClock,
+    Build,
+    Clock as _,
+    Command,
+    CommandRunner as _,
+    Done,
+    IfThere as _,
+    ORIGIN_MAIN,
+    Refusal,
+    Replace as _,
+    Sha,
+    ShortSha as _,
+    System,
+    SystemClock,
+    company::{
+        PROGRAM_REPOSITORY,
+        Settings,
+    },
 };
 use co_github::Commit;
 use co_messages::queue::QueueCheck;
-use co_store::order::Subtask;
-use co_store::store::Store;
-use co_watch::train::{End, Opened};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    order::Subtask,
+    store::Store,
+};
+use co_watch::train::{
+    End,
+    Opened,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use super::beside::ACTS;
-use super::cargo::FindsCargo as _;
-use super::faults::Faults;
-use super::fetch::{Release, Version};
-use super::live::{CompanyRequests, Offer, Offered, Requests};
-use super::pin::{FOLDER, LOCKED, PIN, Pin};
-use super::proofs::{CHECKOUT, Proofs, Tried};
-use super::trial::{Trial, Tries};
-use super::turn::Turn;
-use super::{BUILDS, BUILT, CURRENT, CompanyDaemon, MIN_FREE, SETTINGS, Tree, Update};
-use crate::cmd::msg::Print as _;
-use crate::git_in::GitIn;
-use crate::{Checked, Command as CliCommand, Context};
+use super::{
+    BUILDS,
+    BUILT,
+    CURRENT,
+    CompanyDaemon,
+    MIN_FREE,
+    SETTINGS,
+    Tree,
+    Update,
+    beside::ACTS,
+    cargo::FindsCargo as _,
+    faults::Faults,
+    fetch::{
+        Release,
+        Version,
+    },
+    live::{
+        CompanyRequests,
+        Offer,
+        Offered,
+        Requests,
+    },
+    pin::{
+        FOLDER,
+        LOCKED,
+        PIN,
+        Pin,
+    },
+    proofs::{
+        CHECKOUT,
+        Proofs,
+        Tried,
+    },
+    trial::{
+        Trial,
+        Tries,
+    },
+    turn::Turn,
+};
+use crate::{
+    Checked,
+    Command as CliCommand,
+    Context,
+    cmd::msg::Print as _,
+    git_in::GitIn,
+};
 
 /// The settings of a version's trial and of the look at it, in the build folder.
 const FILE: &str = "version.toml";
@@ -121,7 +190,9 @@ impl To {
     pub(crate) fn of_branch(branch: &str) -> Option<To> {
         let name = branch.strip_prefix(BRANCH)?;
         let back = name.strip_prefix(BACK);
-        if back.is_some_and(|rev| !rev.is_empty() && rev.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+        if back.is_some_and(|rev| {
+            !rev.is_empty() && rev.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }) {
             return Some(To::Back);
         }
         name.parse().ok().map(To::Version)
@@ -174,7 +245,9 @@ impl Stage {
     pub(crate) fn may_pass(self) -> bool {
         match self {
             Stage::Checks | Stage::Fetch | Stage::Request | Stage::Merge => true,
-            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => false,
+            Stage::Answer | Stage::Pin | Stage::Trial | Stage::Install | Stage::Look => {
+                false
+            }
         }
     }
 }
@@ -325,7 +398,11 @@ impl CliCommand for VersionArgs {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        _checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
@@ -370,11 +447,18 @@ impl Way<'_> {
             return Ok(());
         }
         let other = fs::read_to_string(self.folder().join(UNDER_WAY)).unwrap_or_default();
-        Err(Refusal::new(format!("`co version {}` is under way", other.trim())))
+        Err(Refusal::new(format!(
+            "`co version {}` is under way",
+            other.trim()
+        )))
     }
 
     /// How far it came; none where another call is under way.
-    pub(crate) fn goes(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<Option<End>, Halt> {
+    pub(crate) fn goes(
+        &self,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<Option<End>, Halt> {
         let folder = self.folder();
         let unwritten = |e: io::Error| Refusal::new(format!("{}: {e}", folder.display()));
         let Some(_turn) = Turn::of_a_way(&folder).map_err(unwritten)? else {
@@ -402,24 +486,42 @@ impl Way<'_> {
     pub(crate) fn stands(&self) -> Result<Stands, Halt> {
         let main = self.main();
         let head = main.fetched().at(Stage::Checks)?;
-        let named = main.git(&["show", &format!("{head}:{PIN}")]).at(Stage::Checks)?;
+        let named = main
+            .git(&["show", &format!("{head}:{PIN}")])
+            .at(Stage::Checks)?;
         let named = Way::pin(&named).at(Stage::Checks)?;
         let serves = self.serves(&named).at(Stage::Checks)?;
-        Ok(Stands { head, named, serves })
+        Ok(Stands {
+            head,
+            named,
+            serves,
+        })
     }
 
     /// Goes on to the version that `args` name.
-    pub(crate) fn on(&self, stands: &Stands, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
+    pub(crate) fn on(
+        &self,
+        stands: &Stands,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
-        let Stands { head, named, serves } = stands;
+        let Stands {
+            head,
+            named,
+            serves,
+        } = stands;
         // Once main is back at a version, the one before main's last move is the one it left.
         let went_back = *to == To::Back && self.went_back(named).at(Stage::Checks)?;
         if !went_back {
             let next = Next::of(to, &main, (head, named)).at(Stage::Checks)?;
             if next.commit != *named {
                 if args.seen.is_some() {
-                    return Err(format!("--seen is for the faults of {named}, which main names")).at(Stage::Checks);
+                    return Err(format!(
+                        "--seen is for the faults of {named}, which main names"
+                    ))
+                    .at(Stage::Checks);
                 }
                 return self.requested(&next, args, out);
             }
@@ -437,7 +539,10 @@ impl Way<'_> {
 
     /// Whether main came to `version` by a way back.
     pub(crate) fn went_back(&self, version: &Commit) -> Result<bool, Refusal> {
-        Ok(self.proofs().tried(version)?.is_some_and(|tried| tried.back))
+        Ok(self
+            .proofs()
+            .tried(version)?
+            .is_some_and(|tried| tried.back))
     }
 
     /// Whether the settings have the daemon bring the versions.
@@ -447,13 +552,26 @@ impl Way<'_> {
     }
 
     /// Opens the request of `next`, or merges the open one and installs what it names.
-    fn requested(&self, next: &Next, args: &VersionArgs, out: &mut dyn Write) -> Result<End, Halt> {
+    fn requested(
+        &self,
+        next: &Next,
+        args: &VersionArgs,
+        out: &mut dyn Write,
+    ) -> Result<End, Halt> {
         let to = &args.to;
         let main = self.main();
         let ours = main.repository()?;
-        if let Some(request) = self.update.github.open_pr(&ours, &next.branch).at(Stage::Request)? {
+        if let Some(request) = self
+            .update
+            .github
+            .open_pr(&ours, &next.branch)
+            .at(Stage::Request)?
+        {
             let request = request.to_string();
-            let open = self.update.github.pull_request(Some(&request), None, main.folder);
+            let open = self
+                .update
+                .github
+                .pull_request(Some(&request), None, main.folder);
             let open = open.at(Stage::Request)?;
             let tried = self.proofs().tried(&next.commit).at(Stage::Merge)?;
             let Some(tried) = tried.filter(|tried| tried.head == open.head_sha) else {
@@ -466,7 +584,8 @@ impl Way<'_> {
             if args.by_itself && open.draft {
                 // As it was opened: the call that did ended before it told the daemon, which makes it ready.
                 out.print(format_args!("{request} is open and not offered yet\n"))?;
-                let trials = Trials::of(&Build::at(main.folder.join(BUILT))).at(Stage::Request)?;
+                let trials =
+                    Trials::of(&Build::at(main.folder.join(BUILT))).at(Stage::Request)?;
                 return Ok(End::Opened(Opened {
                     laid: tried.laid,
                     pr: open.reference,
@@ -481,10 +600,14 @@ impl Way<'_> {
             match next.made {
                 Made::Release(_) => self.proofs().sound(&next.commit, &open.head_sha),
                 // It brings what has served.
-                Made::Merge(_) => next.commit.prove(self.update.github).map_err(Refusal::from),
+                Made::Merge(_) => {
+                    next.commit.prove(self.update.github).map_err(Refusal::from)
+                }
             }
             .at(Stage::Merge)?;
-            self.requests.merge(&open.reference, &open.head_sha).at(Stage::Merge)?;
+            self.requests
+                .merge(&open.reference, &open.head_sha)
+                .at(Stage::Merge)?;
             out.print(format_args!("merged {request}\n"))?;
             let head = main.fetched().at(Stage::Install)?;
             self.install(&head, &next.commit, to, out)?;
@@ -508,7 +631,9 @@ impl Way<'_> {
             branch: &next.branch,
             head: &opened.head,
         };
-        offered.asks(self.requests, args.row.as_ref(), out).at(Stage::Request)?;
+        offered
+            .asks(self.requests, args.row.as_ref(), out)
+            .at(Stage::Request)?;
         out.print(format_args!(
             "once the approvals that `co pr state {link}` asks for are in, run `co version {to}` again: \
              it merges the request and installs the version\n"
@@ -536,7 +661,11 @@ impl Way<'_> {
     /// Keeps `why` with each fault of `version` that a look named and nobody answered yet.
     fn seen(&self, version: &Commit, why: &str) -> Result<(), Refusal> {
         let mut named: Named = self.proofs().kept(version, FAULTS)?.unwrap_or_default();
-        let mut open = named.0.values_mut().filter(|seen| seen.is_none()).peekable();
+        let mut open = named
+            .0
+            .values_mut()
+            .filter(|seen| seen.is_none())
+            .peekable();
         if open.peek().is_none() {
             return Err(Refusal::new(format!(
                 "no look at {version} named a fault that waits for --seen"
@@ -584,8 +713,15 @@ impl Way<'_> {
         let shown = checkout.display().to_string();
         // A program finds its company's settings through the git folder that a checkout shares, so this one has its own.
         let from = main.folder.display().to_string();
-        main.git(&["clone", "--quiet", "--shared", "--no-checkout", &from, &shown])
-            .at(Stage::Pin)?;
+        main.git(&[
+            "clone",
+            "--quiet",
+            "--shared",
+            "--no-checkout",
+            &from,
+            &shown,
+        ])
+        .at(Stage::Pin)?;
         let there = GitIn::of(&checkout, self.update.env);
         there
             .git(&["remote", "set-url", "origin", &main.address()?])
@@ -614,8 +750,10 @@ impl Way<'_> {
                 let text = fs::read_to_string(&manifest).at(Stage::Pin)?;
                 let text = release.pinned_in(&text, &next.named).at(Stage::Pin)?;
                 fs::write(&manifest, text).at(Stage::Pin)?;
-                let cargo = ["cargo", "update", "--quiet", "--workspace"].map(str::to_owned);
-                self.ran(&cargo, &checkout.join(FOLDER), &[]).at(Stage::Pin)?;
+                let cargo =
+                    ["cargo", "update", "--quiet", "--workspace"].map(str::to_owned);
+                self.ran(&cargo, &checkout.join(FOLDER), &[])
+                    .at(Stage::Pin)?;
             }
             Made::Merge(merge) => {
                 // A merge is undone against its first parent; git takes no `-m` for a squash, which has one.
@@ -633,7 +771,9 @@ impl Way<'_> {
                     .join(Tree::in_files(&checkout)?.binary());
                 if before.exists() {
                     fs::copy(&before, &laid)
-                        .map_err(|e| format!("{}, the program before: {e}", before.display()))
+                        .map_err(|e| {
+                            format!("{}, the program before: {e}", before.display())
+                        })
                         .at(Stage::Fetch)?;
                 } else {
                     let text = fs::read_to_string(checkout.join(PIN)).at(Stage::Pin)?;
@@ -670,7 +810,9 @@ impl Way<'_> {
             }
             // Its commit undoes them with the pin, and git has them ready for it.
             Made::Merge(_) => {
-                let undone = there.git(&["diff", "--cached", "--name-only"]).at(Stage::Pin)?;
+                let undone = there
+                    .git(&["diff", "--cached", "--name-only"])
+                    .at(Stage::Pin)?;
                 let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
                 beside.map(str::to_owned).collect()
             }
@@ -679,7 +821,8 @@ impl Way<'_> {
             .git(&["commit", "--quiet", "--signoff", "-m", &next.title()])
             .at(Stage::Pin)?;
         let tried = there.commit("HEAD").at(Stage::Pin)?;
-        let mut commands = vec![vec![program.display().to_string(), "settings".to_owned()]];
+        let mut commands =
+            vec![vec![program.display().to_string(), "settings".to_owned()]];
         if checkout.join(ACTS).exists() {
             commands.push(
                 [&program.display().to_string(), "settings", "acts", ACTS]
@@ -709,7 +852,9 @@ impl Way<'_> {
             back: matches!(next.made, Made::Merge(_)),
             laid: laid.clone(),
         };
-        self.proofs().passed(&next.commit, &record).at(Stage::Trial)?;
+        self.proofs()
+            .passed(&next.commit, &record)
+            .at(Stage::Trial)?;
         main.git(&["fetch", "--quiet", "--no-write-fetch-head", &shown, "HEAD"])
             .at(Stage::Request)?;
         let to = format!("+{tried}:refs/heads/{}", next.branch);
@@ -723,7 +868,9 @@ impl Way<'_> {
             body: &body,
         };
         let request = self.requests.open(&offer).at(Stage::Request)?;
-        self.proofs().keep(&next.commit, REQUEST, &request).at(Stage::Request)?;
+        self.proofs()
+            .keep(&next.commit, REQUEST, &request)
+            .at(Stage::Request)?;
         Ok(Opened {
             pr: request,
             head: tried,
@@ -734,7 +881,8 @@ impl Way<'_> {
 
     /// Has `program` lay its own texts in `checkout`: the files that it wrote.
     fn lays(&self, program: &Path, checkout: &Path) -> Result<Vec<String>, Refusal> {
-        let lay = [&program.display().to_string(), "settings", "lay", "."].map(str::to_owned);
+        let lay =
+            [&program.display().to_string(), "settings", "lay", "."].map(str::to_owned);
         let done = self.ran(&lay, checkout, &[])?;
         Ok(String::from_utf8_lossy(&done.stdout)
             .lines()
@@ -751,8 +899,12 @@ impl Way<'_> {
         out: &mut dyn Write,
     ) -> Result<(), Halt> {
         for command in commands {
-            self.ran(command, checkout, &[(PROGRAM, program.as_os_str().to_owned())])
-                .at(Stage::Trial)?;
+            self.ran(
+                command,
+                checkout,
+                &[(PROGRAM, program.as_os_str().to_owned())],
+            )
+            .at(Stage::Trial)?;
             out.print(format_args!("passed: {}\n", command.join(" ")))?;
         }
         Ok(())
@@ -766,11 +918,21 @@ impl Way<'_> {
     }
 
     /// Brings `head`, which names `version`, into the main checkout, updates, and looks at what serves.
-    fn install(&self, head: &Sha, version: &Commit, to: &To, out: &mut dyn Write) -> Result<(), Halt> {
+    fn install(
+        &self,
+        head: &Sha,
+        version: &Commit,
+        to: &To,
+        out: &mut dyn Write,
+    ) -> Result<(), Halt> {
         let main = self.main();
         let branch = main.git(&["branch", "--show-current"]).at(Stage::Install)?;
         if branch.trim() != "main" {
-            return Err(format!("the main checkout is on {:?}, not main", branch.trim())).at(Stage::Install);
+            return Err(format!(
+                "the main checkout is on {:?}, not main",
+                branch.trim()
+            ))
+            .at(Stage::Install);
         }
         main.git(&["merge", "--ff-only", "--quiet", head.as_str()])
             .at(Stage::Install)?;
@@ -795,7 +957,8 @@ impl Way<'_> {
         let named = [(PROGRAM, program.as_os_str().to_owned())];
         self.ran(&reads, checkout, &named).at(Stage::Look)?;
         for command in &trials.look {
-            self.passes_once_up(command, checkout, &named).at(Stage::Look)?;
+            self.passes_once_up(command, checkout, &named)
+                .at(Stage::Look)?;
         }
         if let Some(log) = &trials.log {
             let began = self.serves_since().at(Stage::Look)?;
@@ -804,17 +967,28 @@ impl Way<'_> {
             if left.is_positive() {
                 let shown = SignedDuration::from_secs(left.as_secs());
                 out.print(format_args!("serves; its log is read in {shown:#}\n"))?;
-                self.waits(version, began + log.after, out).at(Stage::Look)?;
+                self.waits(version, began + log.after, out)
+                    .at(Stage::Look)?;
             }
-            let mut named: Named = self.proofs().kept(version, FAULTS).at(Stage::Look)?.unwrap_or_default();
+            let mut named: Named = self
+                .proofs()
+                .kept(version, FAULTS)
+                .at(Stage::Look)?
+                .unwrap_or_default();
             let mut stops = Vec::new();
             let (before, since) = log.around(self.work, began).at(Stage::Look)?;
             for grown in since.grown_since(&before, log.after) {
                 out.print(format_args!("{grown}\n"))?;
             }
             for (fault, count) in since.new_since(&before) {
-                if log.starts.iter().any(|known| fault.contains(known.as_str())) {
-                    out.print(format_args!("as each start brings, {count} times: {fault}\n"))?;
+                if log
+                    .starts
+                    .iter()
+                    .any(|known| fault.contains(known.as_str()))
+                {
+                    out.print(format_args!(
+                        "as each start brings, {count} times: {fault}\n"
+                    ))?;
                 } else if let Some(why) = named.0.entry(fault.to_owned()).or_default() {
                     out.print(format_args!("seen, {why}, {count} times: {fault}\n"))?;
                 } else {
@@ -822,7 +996,9 @@ impl Way<'_> {
                 }
             }
             if !stops.is_empty() {
-                self.proofs().keep(version, FAULTS, &named).at(Stage::Look)?;
+                self.proofs()
+                    .keep(version, FAULTS, &named)
+                    .at(Stage::Look)?;
                 let why = format!(
                     "the log has faults that it had not before:\n{}\n`co version back` takes a version back; \
                      `co version {to} --seen \"<why>\"` goes on once you looked at them",
@@ -833,17 +1009,26 @@ impl Way<'_> {
         }
         if let To::Version(number) = to {
             for command in &trials.passed {
-                if let Err(why) = self.ran(command, checkout, &[(NUMBER, number.to_string().into())]) {
-                    out.print(format_args!("live, but `{}` failed: {why}\n", command.join(" ")))?;
+                if let Err(why) =
+                    self.ran(command, checkout, &[(NUMBER, number.to_string().into())])
+                {
+                    out.print(format_args!(
+                        "live, but `{}` failed: {why}\n",
+                        command.join(" ")
+                    ))?;
                 }
             }
         }
         match self.waited(version) {
             Ok(Some(waited)) => out.print(format_args!("{waited}\n"))?,
             Ok(None) => {}
-            Err(why) => out.print(format_args!("nobody knows how long its changes waited: {why}\n"))?,
+            Err(why) => out.print(format_args!(
+                "nobody knows how long its changes waited: {why}\n"
+            ))?,
         }
-        let passed = Passed { at: Timestamp::now() };
+        let passed = Passed {
+            at: Timestamp::now(),
+        };
         self.proofs().keep(version, LIVE, &passed).at(Stage::Look)?;
         out.print(format_args!("live: {version}\n"))?;
         Ok(())
@@ -854,12 +1039,18 @@ impl Way<'_> {
         let link = self.update.checkout.join("bin").join(CURRENT);
         let unread = |why: String| Refusal::new(format!("{}: {why}", link.display()));
         let laid = fs::symlink_metadata(&link).and_then(|link| link.modified());
-        Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?).map_err(|e| unread(e.to_string()))
+        Timestamp::try_from(laid.map_err(|e| unread(e.to_string()))?)
+            .map_err(|e| unread(e.to_string()))
     }
 
     /// Runs `command` as [`Way::ran`] does, again and again while it fails, for as long as the services may take. They
     /// start anew with the program, and none of them tells when it answers.
-    fn passes_once_up(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+    fn passes_once_up(
+        &self,
+        command: &[String],
+        folder: &Path,
+        vars: &[(&str, OsString)],
+    ) -> Result<Done, Refusal> {
         let began = Instant::now();
         loop {
             let ran = self.ran(command, folder, vars);
@@ -871,21 +1062,28 @@ impl Way<'_> {
     }
 
     /// Runs `command` in `folder` with `vars`; its words where it fails.
-    fn ran(&self, command: &[String], folder: &Path, vars: &[(&str, OsString)]) -> Result<Done, Refusal> {
+    fn ran(
+        &self,
+        command: &[String],
+        folder: &Path,
+        vars: &[(&str, OsString)],
+    ) -> Result<Done, Refusal> {
         let mut env = self.update.env.clone().real().with_cargo();
         for (name, value) in vars {
             env.0.insert(name.into(), value.clone());
         }
-        let run = Command::new(command.iter().cloned(), TRIED).cwd(folder).env(env);
+        let run = Command::new(command.iter().cloned(), TRIED)
+            .cwd(folder)
+            .env(env);
         let done = System::default().run(&run)?;
         if done.succeeded() {
             return Ok(done);
         }
         // A script says why it fails on either output.
         let said = format!("{}\n{}", String::from_utf8_lossy(&done.stdout), done.said());
-        let ended = done
-            .code
-            .map_or("ended by a signal".to_owned(), |code| format!("exited {code}"));
+        let ended = done.code.map_or("ended by a signal".to_owned(), |code| {
+            format!("exited {code}")
+        });
         Err(Refusal::new(format!(
             "`{}` {ended}: {}",
             command.join(" "),
@@ -903,7 +1101,11 @@ impl Tail<'_> {
 
 impl fmt::Display for Tail<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let lines: Vec<&str> = self.0.lines().filter(|line| !line.trim().is_empty()).collect();
+        let lines: Vec<&str> = self
+            .0
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
         f.write_str(&lines[lines.len().saturating_sub(Self::LINES)..].join("\n"))
     }
 }
@@ -912,7 +1114,8 @@ impl Log {
     /// The faults in the time before `began` and in the time after it.
     fn around(&self, work: &Path, began: Timestamp) -> Result<(Faults, Faults), Refusal> {
         let file = work.join(&self.file);
-        let log = fs::read(&file).map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
+        let log = fs::read(&file)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
         let log = String::from_utf8_lossy(&log);
         let before = Faults::between(&log, began - self.before, began);
         Ok((before, Faults::between(&log, began, began + self.after)))
@@ -941,7 +1144,11 @@ pub(crate) struct Next {
 
 impl Next {
     /// That of `to`, where origin's main stands at `head`.
-    pub(crate) fn of(to: &To, main: &GitIn<'_>, (head, named): (&Sha, &Commit)) -> Result<Next, Refusal> {
+    pub(crate) fn of(
+        to: &To,
+        main: &GitIn<'_>,
+        (head, named): (&Sha, &Commit),
+    ) -> Result<Next, Refusal> {
         match to {
             To::Version(version) => {
                 let repo = PROGRAM_REPOSITORY.parse()?;
@@ -950,11 +1157,23 @@ impl Next {
                     rev: head.clone(),
                 };
                 let tag = format!("refs/tags/{version}");
-                let told = main.git(&["ls-remote", &commit.url(), &tag, &format!("{tag}^{{}}")])?;
+                let told = main.git(&[
+                    "ls-remote",
+                    &commit.url(),
+                    &tag,
+                    &format!("{tag}^{{}}"),
+                ])?;
                 // The commit of a tag that is an object of its own stands on the line after it.
-                let rev = told.lines().last().and_then(|line| line.split_whitespace().next());
-                let rev = rev.ok_or_else(|| Refusal::new(format!("{} has no version {version}", commit.repo)))?;
-                commit.rev = rev.parse().map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
+                let rev = told
+                    .lines()
+                    .last()
+                    .and_then(|line| line.split_whitespace().next());
+                let rev = rev.ok_or_else(|| {
+                    Refusal::new(format!("{} has no version {version}", commit.repo))
+                })?;
+                commit.rev = rev
+                    .parse()
+                    .map_err(|e| Refusal::new(format!("{tag}: {e}")))?;
                 Ok(Next {
                     on: head.clone(),
                     named: named.clone(),
@@ -965,7 +1184,14 @@ impl Next {
             }
             To::Next => Err(Refusal::new("`next` is no version")),
             To::Back => {
-                let touched = main.git(&["log", "--first-parent", "--format=%H", head.as_str(), "--", PIN])?;
+                let touched = main.git(&[
+                    "log",
+                    "--first-parent",
+                    "--format=%H",
+                    head.as_str(),
+                    "--",
+                    PIN,
+                ])?;
                 let moved = touched.lines().find_map(|merge| {
                     let before = main.git(&["show", &format!("{merge}^:{PIN}")]);
                     match before.and_then(|text| Way::pin(&text)) {
@@ -973,9 +1199,12 @@ impl Next {
                         before => Some(before.map(|before| (merge, before))),
                     }
                 });
-                let (moved, before) =
-                    moved.ok_or_else(|| Refusal::new(format!("main never named another version than {named}")))??;
-                let moved: Sha = moved.parse().map_err(|e| Refusal::new(format!("{moved}: {e}")))?;
+                let (moved, before) = moved.ok_or_else(|| {
+                    Refusal::new(format!("main never named another version than {named}"))
+                })??;
+                let moved: Sha = moved
+                    .parse()
+                    .map_err(|e| Refusal::new(format!("{moved}: {e}")))?;
                 Ok(Next {
                     on: head.clone(),
                     named: named.clone(),
@@ -1010,7 +1239,9 @@ impl Next {
         let laid: String = laid
             .iter()
             .map(|file| match self.made {
-                Made::Release(_) => format!("\n- `{file}` is the text that this version lays."),
+                Made::Release(_) => {
+                    format!("\n- `{file}` is the text that this version lays.")
+                }
                 Made::Merge(_) => format!("\n- `{file}` goes back too."),
             })
             .collect();

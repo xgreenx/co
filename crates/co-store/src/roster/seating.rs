@@ -1,6 +1,11 @@
 //! The standing members as review seats fall to them.
 
-use co_core::{Group, PullRequestRef, StaffLimits, Work};
+use co_core::{
+    Group,
+    PullRequestRef,
+    StaffLimits,
+    Work,
+};
 
 /// The standing members a review seat falls to where its task has no member for it.
 #[derive(Clone, Debug, Default)]
@@ -24,11 +29,17 @@ pub struct Sitter {
 
 impl Seating {
     /// The sessions of the members whose position is in `group` and that take a seat on `pr`.
-    pub fn takers<'a>(&'a self, pr: &PullRequestRef, group: &'a Group) -> impl Iterator<Item = &'a str> {
+    pub fn takers<'a>(
+        &'a self,
+        pr: &PullRequestRef,
+        group: &'a Group,
+    ) -> impl Iterator<Item = &'a str> {
         self.sitters
             .iter()
             .filter(|sitter| group.contains(&sitter.position))
-            .filter(move |sitter| self.limits.over(&sitter.name, Work::Seat(pr)).is_none())
+            .filter(move |sitter| {
+                self.limits.over(&sitter.name, Work::Seat(pr)).is_none()
+            })
             .map(|sitter| sitter.session.as_str())
     }
 }

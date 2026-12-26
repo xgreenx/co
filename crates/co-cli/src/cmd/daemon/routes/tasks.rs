@@ -3,19 +3,23 @@
 use std::sync::Arc;
 
 use co_messages::msg::buttons::KeptButtons;
-use co_page::deploys::TaskDeploys;
-use co_page::history::TaskHistory;
-use co_page::mail::Unread;
-use co_page::rows::TaskPlan;
-use co_page::steps::TaskSteps;
-use co_page::talk::TaskTalk;
-use co_page::waits::OwnerWaits;
-use co_page::wishes::WishList;
+use co_page::{
+    deploys::TaskDeploys,
+    history::TaskHistory,
+    mail::Unread,
+    rows::TaskPlan,
+    steps::TaskSteps,
+    talk::TaskTalk,
+    waits::OwnerWaits,
+    wishes::WishList,
+};
 use co_staff::staff::Standings;
 
 use super::Handlers;
-use crate::cmd::daemon::Daemon;
-use crate::cmd::daemon::common::Common;
+use crate::cmd::daemon::{
+    Daemon,
+    common::Common,
+};
 
 impl Common<'_> {
     /// What waits for the owner, which says where `buttons` stand.

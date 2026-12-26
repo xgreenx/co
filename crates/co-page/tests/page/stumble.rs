@@ -1,19 +1,42 @@
 //! `page.stumble` over a company's settings and its mailroom.
 
-use std::fs;
-use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::{
+    fs,
+    num::NonZeroU32,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Clock as _, StaffLimits};
-use co_fixtures::clock::Hands;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::TaskFolder;
-use co_messages::button::Sent;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::room::Room;
-use co_messages::msg::notices::WatcherSends;
-use co_page::stumble::{Engine, ErrorName, Pressed, Spot, Stumble, Stumbled, Stumbles};
+use co_core::{
+    Build,
+    Clock as _,
+    StaffLimits,
+    daemon::Serves as _,
+};
+use co_fixtures::{
+    clock::Hands,
+    settings::settings,
+    tasks::TaskFolder,
+};
+use co_messages::{
+    button::Sent,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        room::Room,
+    },
+    msg::notices::WatcherSends,
+};
+use co_page::stumble::{
+    Engine,
+    ErrorName,
+    Pressed,
+    Spot,
+    Stumble,
+    Stumbled,
+    Stumbles,
+};
 use co_store::store::Store;
 use tempfile::TempDir;
 
@@ -37,7 +60,11 @@ impl Desk {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, clock.now().into());
+        let mailroom = Mailroom::start(
+            &folder.path().join("messages"),
+            &history,
+            clock.now().into(),
+        );
         let room = Arc::new(Room::of(mailroom.expect("a start")));
         let sends = WatcherSends {
             room: Arc::clone(&room),
@@ -55,11 +82,20 @@ impl Desk {
 
     /// The handler of a daemon that starts now.
     fn daemon(&self) -> Stumbles {
-        Stumbles::of(Build::at(self.folder.path()), self.sends.clone(), self.folder.path())
+        Stumbles::of(
+            Build::at(self.folder.path()),
+            self.sends.clone(),
+            self.folder.path(),
+        )
     }
 
     /// What `daemon` tells of `stumbles` in the page of the commit that `digit` fills; none where it tells nothing.
-    fn told(&self, daemon: &Stumbles, digit: &str, stumbles: Vec<Stumble>) -> Option<String> {
+    fn told(
+        &self,
+        daemon: &Stumbles,
+        digit: &str,
+        stumbles: Vec<Stumble>,
+    ) -> Option<String> {
         let id = self.room.read(|mailroom| mailroom.next_id());
         let commit = digit.repeat(40).parse().expect("a commit");
         let stumbled = Stumbled {
@@ -77,7 +113,11 @@ fn error(line: u32) -> Stumble {
     let file = "space/hands.js".to_owned();
     Stumble::Error {
         name: Some(ErrorName::TypeError),
-        at: Some(Spot { file, line, column: 7 }),
+        at: Some(Spot {
+            file,
+            line,
+            column: 7,
+        }),
         times: NonZeroU32::MIN,
     }
 }
@@ -98,15 +138,25 @@ const NAMED: &str = "unnamed = []\nstumbles = \"dry-developer\"\n";
 fn a_place_is_told_once_in_a_commit() {
     let desk = Desk::open(NAMED);
     let daemon = desk.daemon();
-    let first = desk.told(&daemon, "1", vec![error(210)]).expect("a message");
+    let first = desk
+        .told(&daemon, "1", vec![error(210)])
+        .expect("a message");
     assert!(
         first.contains("space/hands.js:210:7") && first.contains("TypeError"),
         "{first}"
     );
-    assert!(first.contains("1111111") && first.contains("WebKit"), "{first}");
+    assert!(
+        first.contains("1111111") && first.contains("WebKit"),
+        "{first}"
+    );
     assert_eq!(desk.told(&daemon, "1", vec![error(210)]), None);
-    let second = desk.told(&daemon, "1", vec![error(210), error(9)]).expect("a message");
-    assert!(second.contains(":9:7") && !second.contains(":210:7"), "{second}");
+    let second = desk
+        .told(&daemon, "1", vec![error(210), error(9)])
+        .expect("a message");
+    assert!(
+        second.contains(":9:7") && !second.contains(":210:7"),
+        "{second}"
+    );
 
     let again = desk.daemon();
     assert_eq!(
@@ -114,7 +164,10 @@ fn a_place_is_told_once_in_a_commit() {
         None,
         "a daemon that starts again"
     );
-    assert!(desk.told(&again, "2", vec![error(210)]).is_some(), "another commit");
+    assert!(
+        desk.told(&again, "2", vec![error(210)]).is_some(),
+        "another commit"
+    );
 }
 
 /// Breaks: count slow presses as any other place, and they leave no room for an error; or tell without end.
@@ -123,7 +176,9 @@ fn slow_presses_leave_room_for_errors_and_a_commit_has_ten_places() {
     let desk = Desk::open(NAMED);
     let daemon = desk.daemon();
     let presses = [Pressed::Press, Pressed::Ask, Pressed::Word].map(slow);
-    let told = desk.told(&daemon, "1", presses.to_vec()).expect("a message");
+    let told = desk
+        .told(&daemon, "1", presses.to_vec())
+        .expect("a message");
     assert_eq!(told.matches("slow answer").count(), 2, "{told}");
     let told = desk
         .told(&daemon, "1", (1..=20).map(error).collect())
@@ -194,8 +249,11 @@ fn a_slow_press_has_the_word_it_is_sent_with() {
         ("free_disk", r#""marks":[]"#),
         ("end", r#""list":3"#),
     ] {
-        let sent: Sent = serde_json::from_str(&format!(r#"{{"send":"{word}",{fields}}}"#)).expect("a press");
-        let named: Pressed = serde_json::from_str(&format!("\"{word}\"")).expect("its name");
+        let sent: Sent =
+            serde_json::from_str(&format!(r#"{{"send":"{word}",{fields}}}"#))
+                .expect("a press");
+        let named: Pressed =
+            serde_json::from_str(&format!("\"{word}\"")).expect("its name");
         assert_eq!(pressed(&sent), named);
     }
 }

@@ -5,34 +5,77 @@
 //! their task's version. A checkout serves its own pin and the company commits its tasks recorded
 //! (`personality/.keep`), each with its prompts at `personality/<commit>.agents/`.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::io;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::{
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    ffi::OsString,
+    fs::{
+        self,
+        Permissions,
+    },
+    io,
+    os::unix::fs::PermissionsExt,
+    path::{
+        Path,
+        PathBuf,
+    },
+    process,
+    sync::LazyLock,
+    time::Duration,
+};
 
 use co_core::{
-    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Refusal, Refuses, Replace as _, RunError, Sha, StoreJson,
-    System, pattern,
+    Command,
+    CommandRunner,
+    Env,
+    GitDir,
+    Globs,
+    IfThere as _,
+    Refusal,
+    Refuses,
+    Replace as _,
+    RunError,
+    Sha,
+    StoreJson,
+    System,
+    pattern,
 };
-use co_github::{GitObject, GitObjects};
-use co_store::roster::{DirectoryError, RosterError};
-use co_store::store::StoreError;
-use co_store::task::LoadError;
+use co_github::{
+    GitObject,
+    GitObjects,
+};
+use co_store::{
+    roster::{
+        DirectoryError,
+        RosterError,
+    },
+    store::StoreError,
+    task::LoadError,
+};
 use co_sys::FileLock;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Serialize;
-use sha1::{Digest, Sha1};
+use sha1::{
+    Digest,
+    Sha1,
+};
 use thiserror::Error;
 
-use super::catalog::{Pin, Section};
-use super::pins::PinStateError;
+use super::{
+    catalog::{
+        Pin,
+        Section,
+    },
+    pins::PinStateError,
+};
 
 /// The folder of a checkout that holds the exports and the task pins' prompts.
 pub const EXPORT: &str = "personality";
@@ -44,7 +87,8 @@ pub const KEEP: &str = ".keep";
 pub const PROMPTS: &str = ".agents";
 /// Under the SessionStart hook's 120 s, so a stuck fetch fails with a message instead of being killed.
 const DEADLINE: Duration = Duration::from_secs(90);
-static GITHUB_SSH: LazyLock<Regex> = pattern!(r"^(?:git@github\.com:|ssh://git@github\.com/)");
+static GITHUB_SSH: LazyLock<Regex> =
+    pattern!(r"^(?:git@github\.com:|ssh://git@github\.com/)");
 
 /// Why a personality export, a keep list or a task pin cannot be served.
 #[derive(Debug, Error)]
@@ -93,7 +137,9 @@ pub enum PersonalityError {
         source: io::Error,
     },
     /// A pin this repository does not have, even after a fetch: a typo, or a personality commit.
-    #[error("{0} is not a commit of this repository; a task's pin is the company commit in its status.md")]
+    #[error(
+        "{0} is not a commit of this repository; a task's pin is the company commit in its status.md"
+    )]
     NotACommit(Sha),
     /// A commit of this repository that is not on origin's main: a branch head no review approved.
     #[error("{0} is not on origin's main; a task's pin is a merged commit")]
@@ -145,10 +191,15 @@ pub(crate) struct Git<'a> {
 impl Git<'_> {
     /// git's standard output with `args`, fed `input`; git never waits for a credential, passphrase or host-key
     /// answer nobody is there to give.
-    pub(crate) fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
+    pub(crate) fn run(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+    ) -> Result<Vec<u8>, PersonalityError> {
         let args = [self.options, args].concat();
         let mut env = Env::current().real().for_repo();
-        env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
+        env.0
+            .insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
         env.0
             .entry(OsString::from("GIT_SSH_COMMAND"))
             .or_insert_with(|| OsString::from("ssh -o BatchMode=yes"));
@@ -166,14 +217,19 @@ impl Git<'_> {
         match System::default().run(&command) {
             Ok(done) if done.succeeded() => Ok(done.stdout),
             Ok(done) => Err(failed(done.said())),
-            Err(RunError::Timeout { .. }) => Err(failed(format!("no answer in {} s", DEADLINE.as_secs()))),
+            Err(RunError::Timeout { .. }) => {
+                Err(failed(format!("no answer in {} s", DEADLINE.as_secs())))
+            }
             Err(e) => Err(failed(e.to_string())),
         }
     }
 
     /// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run;
     /// none for a name git has no object for.
-    pub(crate) fn objects(&self, names: &[String]) -> Result<Vec<Option<GitObject>>, PersonalityError> {
+    pub(crate) fn objects(
+        &self,
+        names: &[String],
+    ) -> Result<Vec<Option<GitObject>>, PersonalityError> {
         if names.is_empty() {
             return Ok(Vec::new());
         }
@@ -216,11 +272,13 @@ impl Tree for Path {
     fn read_only(&self) -> Result<(), PersonalityError> {
         for entry in fs::read_dir(self).map_err(PersonalityError::io(self))? {
             let path = entry.map_err(PersonalityError::io(self))?.path();
-            let meta = fs::symlink_metadata(&path).map_err(PersonalityError::io(&path))?;
+            let meta =
+                fs::symlink_metadata(&path).map_err(PersonalityError::io(&path))?;
             if meta.is_dir() {
                 path.read_only()?;
             } else if meta.is_file() {
-                fs::set_permissions(&path, Permissions::from_mode(0o444)).map_err(PersonalityError::io(&path))?;
+                fs::set_permissions(&path, Permissions::from_mode(0o444))
+                    .map_err(PersonalityError::io(&path))?;
             }
         }
         Ok(())
@@ -261,9 +319,11 @@ impl Checkout {
 
     /// The machine's personality cache, in the repository's common git directory.
     pub fn cache(&self) -> Result<PathBuf, PersonalityError> {
-        let common = GitDir::shared(&self.0, &System::default()).map_err(|e| PersonalityError::Git {
-            command: "rev-parse --git-common-dir".to_owned(),
-            why: e.to_string(),
+        let common = GitDir::shared(&self.0, &System::default()).map_err(|e| {
+            PersonalityError::Git {
+                command: "rev-parse --git-common-dir".to_owned(),
+                why: e.to_string(),
+            }
         })?;
         Ok(common.join("personality.git"))
     }
@@ -347,14 +407,23 @@ impl Checkout {
 
     /// Removes every entry of `personality/` but the keep list, the personality `exports` and the `prompts` folders of
     /// the company commits kept; a link is removed like any stray entry. Returns the names removed.
-    pub fn prune(&self, exports: &BTreeSet<Sha>, prompts: &BTreeSet<Sha>) -> Result<Vec<String>, PersonalityError> {
+    pub fn prune(
+        &self,
+        exports: &BTreeSet<Sha>,
+        prompts: &BTreeSet<Sha>,
+    ) -> Result<Vec<String>, PersonalityError> {
         let path = self.folder()?;
         if !path.is_dir() {
             return Ok(Vec::new());
         }
-        let mut wanted: BTreeSet<OsString> = exports.iter().map(|c| OsString::from(c.as_str())).collect();
+        let mut wanted: BTreeSet<OsString> =
+            exports.iter().map(|c| OsString::from(c.as_str())).collect();
         wanted.insert(OsString::from(KEEP));
-        wanted.extend(prompts.iter().map(|c| OsString::from(format!("{c}{PROMPTS}"))));
+        wanted.extend(
+            prompts
+                .iter()
+                .map(|c| OsString::from(format!("{c}{PROMPTS}"))),
+        );
         let mut entries: Vec<(OsString, bool)> = Vec::new();
         for entry in fs::read_dir(&path).map_err(PersonalityError::io(&path))? {
             let entry = entry.map_err(PersonalityError::io(&path))?;
@@ -381,7 +450,10 @@ impl Checkout {
 
     /// Drops every keep line whose task or session `alive` does not hold; returns the lines dropped, writing the list
     /// only when there are some.
-    pub fn retain(&self, alive: impl Fn(&str) -> bool) -> Result<Vec<String>, PersonalityError> {
+    pub fn retain(
+        &self,
+        alive: impl Fn(&str) -> bool,
+    ) -> Result<Vec<String>, PersonalityError> {
         let dropped = self.keep_lines(|_, task| !alive(task))?;
         if dropped.is_empty() {
             return Ok(dropped);
@@ -394,7 +466,10 @@ impl Checkout {
     }
 
     /// The keep list's lines `keep` holds, as `<commit> <task>`.
-    fn keep_lines(&self, keep: impl Fn(&str, &str) -> bool) -> Result<Vec<String>, PersonalityError> {
+    fn keep_lines(
+        &self,
+        keep: impl Fn(&str, &str) -> bool,
+    ) -> Result<Vec<String>, PersonalityError> {
         let kept = self.kept()?;
         let lines = kept
             .iter()
@@ -413,7 +488,10 @@ impl Checkout {
         fill: impl FnOnce(&Path) -> Result<(), PersonalityError>,
     ) -> Result<(), PersonalityError> {
         let name = export.file_name().unwrap_or_default().display();
-        let aside = |what: &str| self.0.join(format!(".{EXPORT}.{what}.{name}.{}", process::id()));
+        let aside = |what: &str| {
+            self.0
+                .join(format!(".{EXPORT}.{what}.{name}.{}", process::id()))
+        };
         let (new, old) = (aside("new"), aside("old"));
         new.delete()?;
         old.delete()?;
@@ -445,7 +523,8 @@ impl Checkout {
         fs::create_dir_all(&path).map_err(PersonalityError::io(&path))?;
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         let keep = path.join(KEEP);
-        keep.replace_with(text.as_bytes()).map_err(PersonalityError::io(&keep))
+        keep.replace_with(text.as_bytes())
+            .map_err(PersonalityError::io(&keep))
     }
 }
 
@@ -481,7 +560,12 @@ impl Personality {
         Personality::of(Checkout(root.to_path_buf()), pin, OnceCell::new(), url)
     }
 
-    fn of(checkout: Checkout, pin: Pin, cache: OnceCell<PathBuf>, url: Option<String>) -> Personality {
+    fn of(
+        checkout: Checkout,
+        pin: Pin,
+        cache: OnceCell<PathBuf>,
+        url: Option<String>,
+    ) -> Personality {
         Personality {
             export: checkout.0.join(EXPORT).join(pin.commit.as_str()),
             checkout,
@@ -501,7 +585,12 @@ impl Personality {
             commit,
             ..self.pin.clone()
         };
-        Personality::of(self.checkout.clone(), pin, self.cache.clone(), self.url.clone())
+        Personality::of(
+            self.checkout.clone(),
+            pin,
+            self.cache.clone(),
+            self.url.clone(),
+        )
     }
 
     /// The same personality read from its commit alone: what a check composes the agents from, so an edited export
@@ -519,7 +608,10 @@ impl Personality {
         if let Some(url) = &self.url {
             return url.clone();
         }
-        let origin = self.checkout.git(&["remote", "get-url", "origin"]).unwrap_or_default();
+        let origin = self
+            .checkout
+            .git(&["remote", "get-url", "origin"])
+            .unwrap_or_default();
         let repo = &self.pin.repo;
         match GITHUB_SSH.is_match(origin.trim()) {
             true => format!("git@github.com:{repo}.git"),
@@ -550,7 +642,10 @@ impl Personality {
         let inside = !path
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..");
-        Ok((self.reads_export && inside && self.exported(path)? && self.in_sync()?).then(|| self.export.join(path)))
+        Ok(
+            (self.reads_export && inside && self.exported(path)? && self.in_sync()?)
+                .then(|| self.export.join(path)),
+        )
     }
 
     /// Whether the commit holds `path`.
@@ -561,7 +656,13 @@ impl Personality {
             return Ok(true);
         }
         if self.paths.get().is_none() {
-            let out = self.cache_git(&["ls-tree", "-r", "-z", "--name-only", self.pin.commit.as_str()])?;
+            let out = self.cache_git(&[
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                self.pin.commit.as_str(),
+            ])?;
             let paths = out
                 .split(|b| *b == 0)
                 .filter(|p| !p.is_empty())
@@ -583,7 +684,9 @@ impl Personality {
         }
         let out = self.cache_git(&["show", &format!("{}:{path}", self.pin.commit)])?;
         let text = String::from_utf8_lossy(&out).into_owned();
-        self.blobs.borrow_mut().insert(path.to_owned(), text.clone());
+        self.blobs
+            .borrow_mut()
+            .insert(path.to_owned(), text.clone());
         Ok(text)
     }
 
@@ -601,7 +704,8 @@ impl Personality {
         let level = section.heading.len() - section.heading.trim_start_matches('#').len();
         let ends = |line: &str| {
             let hashes = line.len() - line.trim_start_matches('#').len();
-            line.trim() == "---" || (1..=level).contains(&hashes) && line[hashes..].starts_with(' ')
+            line.trim() == "---"
+                || (1..=level).contains(&hashes) && line[hashes..].starts_with(' ')
         };
         let end = (start + 1..lines.len())
             .find(|&i| ends(lines[i]))
@@ -618,7 +722,9 @@ impl Personality {
         StoreJson { ascii: true }
             .write(&stamp)
             .map(|json| json + "\n")
-            .map_err(|e| PersonalityError::Pin(format!("the stamp of {}: {e}", self.pin.short())))
+            .map_err(|e| {
+                PersonalityError::Pin(format!("the stamp of {}: {e}", self.pin.short()))
+            })
     }
 
     /// Whether the export is a folder stamped with the pin.
@@ -703,14 +809,26 @@ impl Personality {
     }
 
     /// Each file and link under `folder`, by its path under `top`, with its blob id or `symlink`; no link is followed.
-    fn walk(top: &Path, folder: &Path, into: &mut BTreeMap<String, String>) -> Result<(), PersonalityError> {
-        let Some(entries) = fs::read_dir(folder).if_there().map_err(PersonalityError::io(folder))? else {
+    fn walk(
+        top: &Path,
+        folder: &Path,
+        into: &mut BTreeMap<String, String>,
+    ) -> Result<(), PersonalityError> {
+        let Some(entries) = fs::read_dir(folder)
+            .if_there()
+            .map_err(PersonalityError::io(folder))?
+        else {
             return Ok(());
         };
         for entry in entries {
             let path = entry.map_err(PersonalityError::io(folder))?.path();
-            let meta = fs::symlink_metadata(&path).map_err(PersonalityError::io(&path))?;
-            let name = path.strip_prefix(top).unwrap_or(&path).to_string_lossy().into_owned();
+            let meta =
+                fs::symlink_metadata(&path).map_err(PersonalityError::io(&path))?;
+            let name = path
+                .strip_prefix(top)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
             if meta.is_symlink() {
                 into.insert(name, "symlink".to_owned());
             } else if meta.is_dir() {
@@ -762,12 +880,12 @@ impl Personality {
     /// Whether the working set holds `path`: a glob that matches it whole, or a path it is or lies under.
     fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
         Ok(self.globs()?.holds(path)
-            || self
-                .pin
-                .paths
-                .iter()
-                .filter(|p| !p.contains('*'))
-                .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/'))))
+            || self.pin.paths.iter().filter(|p| !p.contains('*')).any(|p| {
+                path == p
+                    || path
+                        .strip_prefix(p.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            }))
     }
 
     /// Mode and blob id per path of the working set at the pin.
@@ -791,14 +909,17 @@ impl Personality {
 
     /// Writes the working set to a new folder, read-only and stamped, then swaps it in for the export.
     fn lay_down(&self) -> Result<(), PersonalityError> {
-        self.checkout
-            .lay(&self.export, &self.stamp()?, |folder| self.write_files(folder))
+        self.checkout.lay(&self.export, &self.stamp()?, |folder| {
+            self.write_files(folder)
+        })
     }
 
     /// Writes each file of the working set at the pin under `folder`, read in one `git cat-file --batch`.
     fn write_files(&self, folder: &Path) -> Result<(), PersonalityError> {
         let tree = self.tree()?;
-        if let Some((path, _)) = tree.iter().find(|(_, (mode, _))| !mode.starts_with("100")) {
+        if let Some((path, _)) =
+            tree.iter().find(|(_, (mode, _))| !mode.starts_with("100"))
+        {
             return Err(PersonalityError::NotAFile {
                 path: path.clone(),
                 short: self.pin.short().to_owned(),
@@ -812,7 +933,9 @@ impl Personality {
         };
         let objects = git.objects(&ids)?;
         for ((path, (mode, id)), object) in tree.iter().zip(objects) {
-            let Some(GitObject { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
+            let Some(GitObject { data, .. }) =
+                object.filter(|o| o.kind == "blob" && o.id == *id)
+            else {
                 return Err(PersonalityError::Git {
                     command: "cat-file --batch".to_owned(),
                     why: format!("no blob {id} for {path}"),
@@ -824,7 +947,8 @@ impl Personality {
             }
             fs::write(&target, data).map_err(PersonalityError::io(&target))?;
             if mode == "100755" {
-                fs::set_permissions(&target, Permissions::from_mode(0o755)).map_err(PersonalityError::io(&target))?;
+                fs::set_permissions(&target, Permissions::from_mode(0o755))
+                    .map_err(PersonalityError::io(&target))?;
             }
         }
         Ok(())

@@ -1,18 +1,36 @@
 //! A Bash call that starts a container without a label, given the task's before it runs: for the members
 //! `build/shell.toml` serves, with each change written down.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+};
 
 use co_command::lock::Lock;
-use co_core::{At, Build, ConfigError, Home, Refusal, ToolUseId};
+use co_core::{
+    At,
+    Build,
+    ConfigError,
+    Home,
+    Refusal,
+    ToolUseId,
+};
 use co_docker::Labels;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::Company;
-use crate::cmd::docker::Taker;
-use crate::cmd::hook::labelled::Unlabelled;
-use crate::cmd::hook::post::Kept;
+use crate::{
+    Company,
+    cmd::{
+        docker::Taker,
+        hook::{
+            labelled::Unlabelled,
+            post::Kept,
+        },
+    },
+};
 
 /// The table in the build folder.
 pub const FILE: &str = "shell.toml";
@@ -96,7 +114,10 @@ impl Repaired {
 
     /// `call`'s line with a label on each container and written down, with what the member reads of it; none when each has
     /// one, its caller has no open row, or the settings leave the caller out.
-    pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
+    pub(crate) fn of(
+        company: &Company<'_>,
+        call: &Call<'_>,
+    ) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
             return Ok(None);

@@ -1,15 +1,38 @@
 //! The duty by which the main checkout follows main.
 
-use std::process::Command;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::{
+    process::Command,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::{Refusal, Repo, Whole as _};
-use co_watch::duty::{Duty as _, Tell};
-use co_watch::event::GitHubEvent;
-use co_watch::followmain::{FollowMain, FollowTold, Followed, Follows, MainNews};
-use co_watch::hook::Kind;
-use co_watch::prs::Hears as _;
+use co_core::{
+    Refusal,
+    Repo,
+    Whole as _,
+};
+use co_watch::{
+    duty::{
+        Duty as _,
+        Tell,
+    },
+    event::GitHubEvent,
+    followmain::{
+        FollowMain,
+        FollowTold,
+        Followed,
+        Follows,
+        MainNews,
+    },
+    hook::Kind,
+    prs::Hears as _,
+};
 use jiff::Timestamp;
 
 use crate::deploys::event;
@@ -21,7 +44,10 @@ struct Stands(Arc<Mutex<Followed>>, Arc<Mutex<Option<Vec<String>>>>);
 impl Stands {
     /// A checkout that stands as `followed` says, whose settings name nobody the staff lacks.
     fn at(followed: Followed) -> Stands {
-        Stands(Arc::new(Mutex::new(followed)), Arc::new(Mutex::new(Some(Vec::new()))))
+        Stands(
+            Arc::new(Mutex::new(followed)),
+            Arc::new(Mutex::new(Some(Vec::new()))),
+        )
     }
 }
 
@@ -67,14 +93,20 @@ fn a_lead_hears_once_of_each_cause_that_holds_the_checkout_back() {
         "it may be over by the next look"
     );
     let (first, next) = pass(held(by_hand));
-    let [tell] = first.as_slice() else { panic!("{first:?}") };
+    let [tell] = first.as_slice() else {
+        panic!("{first:?}")
+    };
     assert!(tell.text.contains(by_hand), "{}", tell.text);
     assert_eq!(next, soon);
     assert_eq!(pass(held(by_hand)), (Vec::new(), soon));
     assert_eq!(pass(version()), (Vec::new(), soon));
     assert_eq!(pass(held(other)), (Vec::new(), soon));
     assert_eq!(pass(held(by_hand)), (Vec::new(), soon));
-    assert_eq!(pass(held(by_hand)), (Vec::new(), soon), "it is told already");
+    assert_eq!(
+        pass(held(by_hand)),
+        (Vec::new(), soon),
+        "it is told already"
+    );
     assert_eq!(pass(held(other)).0.len(), 0);
     assert_eq!(pass(held(other)).0.len(), 1);
     assert_eq!(pass(Followed::AtMain), (Vec::new(), hour));
@@ -127,7 +159,9 @@ fn the_end_of_a_look_for_a_version_rings() {
     let mut bell = duty.news().expect("the news").expect("a bell");
     let runs = Duration::from_millis(200);
     let began = Instant::now();
-    let look = Command::new("sleep").arg(runs.as_secs_f64().to_string()).spawn();
+    let look = Command::new("sleep")
+        .arg(runs.as_secs_f64().to_string())
+        .spawn();
     Arc::new(news)
         .after(look.expect("a look"))
         .expect("somebody waits for its end");
@@ -147,7 +181,8 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
     let mut pass = |followed: Followed, strangers: Option<&[&str]>| -> Vec<Tell> {
         now += Duration::from_secs(300);
         *stands.0.lock().whole() = followed;
-        *stands.1.lock().whole() = strangers.map(|all| all.iter().map(|one| (*one).to_owned()).collect());
+        *stands.1.lock().whole() =
+            strangers.map(|all| all.iter().map(|one| (*one).to_owned()).collect());
         duty.pass(&mut told, now).expect("a pass")
     };
     let (ann, bob) = (
@@ -156,7 +191,9 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
     );
 
     let first = pass(Followed::AtMain, Some(&[ann]));
-    let [tell] = first.as_slice() else { panic!("{first:?}") };
+    let [tell] = first.as_slice() else {
+        panic!("{first:?}")
+    };
     assert!(
         tell.text.contains(ann) && tell.text.contains("refuses nothing"),
         "{}",
@@ -174,8 +211,14 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
         "what is not on the checkout yet is not told"
     );
     let next = pass(Followed::AtMain, Some(&[ann, bob]));
-    let [tell] = next.as_slice() else { panic!("{next:?}") };
-    assert!(tell.text.contains(bob) && !tell.text.contains(ann), "{}", tell.text);
+    let [tell] = next.as_slice() else {
+        panic!("{next:?}")
+    };
+    assert!(
+        tell.text.contains(bob) && !tell.text.contains(ann),
+        "{}",
+        tell.text
+    );
     assert_eq!(pass(Followed::AtMain, Some(&[bob])), Vec::new());
     assert_eq!(
         pass(Followed::AtMain, None),
@@ -188,5 +231,9 @@ fn a_lead_hears_once_of_each_name_on_main_that_the_staff_lacks() {
         "nor forgets what was told"
     );
     let again = pass(Followed::AtMain, Some(&[ann, bob]));
-    assert_eq!(again.len(), 1, "a name taken out and put back is told again: {again:?}");
+    assert_eq!(
+        again.len(),
+        1,
+        "a name taken out and put back is told again: {again:?}"
+    );
 }

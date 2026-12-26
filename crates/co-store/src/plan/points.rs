@@ -1,9 +1,14 @@
 //! How much work a row is, on one scale.
 
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    fmt,
+    str::FromStr,
+};
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// How much work a row is: a number of [`Points::SCALE`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -48,8 +53,12 @@ impl FromStr for Points {
     type Err = OffScale;
 
     fn from_str(text: &str) -> Result<Self, OffScale> {
-        let on_scale = Points::SCALE.into_iter().find(|number| number.to_string() == text);
-        on_scale.map(Points).ok_or_else(|| OffScale(text.to_owned()))
+        let on_scale = Points::SCALE
+            .into_iter()
+            .find(|number| number.to_string() == text);
+        on_scale
+            .map(Points)
+            .ok_or_else(|| OffScale(text.to_owned()))
     }
 }
 

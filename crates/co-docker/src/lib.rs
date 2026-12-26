@@ -20,15 +20,68 @@ mod routes;
 mod rules;
 mod words;
 
-pub use containers::{Container, Docker, DockerError};
-pub use disk::{GaveBack, Kept, NoSize, Size, TRIMMER, TrimError, UNHURRIED};
-pub use holds::{Due, Hold, HoldError, Holder, Holds};
-pub use kernel::KernelSeen;
-pub use leftovers::{ContainerId, Label, Labels, Leftover, Leftovers, LeftoversError, NoContainerId};
-pub use machine::{Machine, MachineError};
-pub use routes::{
-    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,
-    OwnersMachine, Power, Stands, Wish,
+pub use containers::{
+    Container,
+    Docker,
+    DockerError,
 };
-pub use rules::{DockerRules, Mount, MountError, MountPath};
-pub use words::{DockerWords, Ground, NotForDocker, RunOptions, Starter};
+pub use disk::{
+    GaveBack,
+    Kept,
+    NoSize,
+    Size,
+    TRIMMER,
+    TrimError,
+    UNHURRIED,
+};
+pub use holds::{
+    Due,
+    Hold,
+    HoldError,
+    Holder,
+    Holds,
+};
+pub use kernel::KernelSeen;
+pub use leftovers::{
+    ContainerId,
+    Label,
+    Labels,
+    Leftover,
+    Leftovers,
+    LeftoversError,
+    NoContainerId,
+};
+pub use machine::{
+    Machine,
+    MachineError,
+};
+pub use routes::{
+    AskExtend,
+    AskHold,
+    Because,
+    DoneRoute,
+    ExtendRoute,
+    Given,
+    Held,
+    HoldRoute,
+    LookRoute,
+    NoReason,
+    NotHeld,
+    OwnersMachine,
+    Power,
+    Stands,
+    Wish,
+};
+pub use rules::{
+    DockerRules,
+    Mount,
+    MountError,
+    MountPath,
+};
+pub use words::{
+    DockerWords,
+    Ground,
+    NotForDocker,
+    RunOptions,
+    Starter,
+};

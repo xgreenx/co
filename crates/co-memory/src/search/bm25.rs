@@ -6,8 +6,9 @@ use co_core::Okapi;
 
 /// Words too common to rank by.
 const STOP: [&str; 27] = [
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have", "in", "is", "it", "its", "of", "on",
-    "or", "that", "the", "this", "to", "was", "were", "will", "with",
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have", "in",
+    "is", "it", "its", "of", "on", "or", "that", "the", "this", "to", "was", "were",
+    "will", "with",
 ];
 
 /// A text's search terms, in the order written: each lowercase run of `a-z` and `0-9`, stop words left out.
@@ -67,7 +68,8 @@ impl Bm25 {
                 continue;
             }
             if let Some(postings) = self.words.get(&word) {
-                for (&passage, &weight) in postings.passages.iter().zip(&postings.weights) {
+                for (&passage, &weight) in postings.passages.iter().zip(&postings.weights)
+                {
                     scores[passage] += weight;
                 }
             }
@@ -92,7 +94,8 @@ impl Bm25 {
                 None => counts.push((word, 1)),
             }
         }
-        self.lengths.push(counts.iter().map(|(_, count)| count).sum());
+        self.lengths
+            .push(counts.iter().map(|(_, count)| count).sum());
         for (word, count) in counts {
             let postings = self.words.entry(word).or_default();
             postings.passages.push(place);
@@ -109,7 +112,9 @@ impl Bm25 {
                 .passages
                 .iter()
                 .zip(&postings.counts)
-                .map(|(&passage, &count)| texts.weight(holding, count, self.lengths[passage]))
+                .map(|(&passage, &count)| {
+                    texts.weight(holding, count, self.lengths[passage])
+                })
                 .collect();
         }
     }

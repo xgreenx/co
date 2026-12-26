@@ -2,10 +2,16 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use crate::{Hex as _, WrittenOut};
+use crate::{
+    Hex as _,
+    WrittenOut,
+};
 
 /// The SHA-256 of a file's bytes, which names it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -22,9 +28,12 @@ impl Sum {
     const DIGITS: usize = 64;
 }
 
-crate::checked_text!(Sum, |text| text.len() == Sum::DIGITS && text.is_hex(), NotASum, |_| {
-    NotASum
-});
+crate::checked_text!(
+    Sum,
+    |text| text.len() == Sum::DIGITS && text.is_hex(),
+    NotASum,
+    |_| { NotASum }
+);
 
 impl From<[u8; 32]> for Sum {
     /// The sum that a hasher gave.
@@ -91,7 +100,9 @@ pub enum FileKind {
 impl fmt::Display for FileKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            FileKind::Png | FileKind::Jpeg | FileKind::Webp | FileKind::Gif => "a picture",
+            FileKind::Png | FileKind::Jpeg | FileKind::Webp | FileKind::Gif => {
+                "a picture"
+            }
             FileKind::Pdf => "a PDF",
             FileKind::Text => "a text",
             FileKind::Other => "a file",

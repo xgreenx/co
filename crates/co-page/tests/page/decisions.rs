@@ -1,17 +1,50 @@
 //! `page.decisions`: what it says of each decision, in which pieces, and what it keeps off the page.
 
-use std::sync::Arc;
-use std::{fs, iter};
+use std::{
+    fs,
+    iter,
+    sync::Arc,
+};
 
-use co_core::daemon::Serves as _;
-use co_core::{Build, Config, DecisionId, Way};
-use co_ledger::decisions::{Draft, Ends, KeptLedger, Ledger, Level, Line as DecisionLine, Reach, Spoken};
-use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
+use co_core::{
+    Build,
+    Config,
+    DecisionId,
+    Way,
+    daemon::Serves as _,
+};
+use co_ledger::decisions::{
+    Draft,
+    Ends,
+    KeptLedger,
+    Ledger,
+    Level,
+    Line as DecisionLine,
+    Reach,
+    Spoken,
+};
+use co_page::decisions::{
+    Ask,
+    Decisions,
+    DecisionsRoute,
+    EveryDecision,
+    OwnerSaid,
+};
 use co_shown::Line;
-use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, ReadStore, Store};
+use co_store::{
+    log::LogRow as _,
+    store::{
+        CURRENT,
+        ReadStore,
+        Store,
+    },
+};
 
-use crate::day::{Page, at, created};
+use crate::day::{
+    Page,
+    at,
+    created,
+};
 
 /// The owner's word on the cart, recorded in T-0001.
 pub(crate) fn cart() -> Draft {
@@ -43,7 +76,8 @@ impl Page {
 
     fn every_decision(&self) -> EveryDecision {
         let build = self.home.path().join("build");
-        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")
+            .expect("the projects");
         EveryDecision {
             ledger: self.ledger(),
             staff: Arc::clone(&self.days.staff),
@@ -53,11 +87,16 @@ impl Page {
     }
 
     /// Records `drafts` in turn: their ids.
-    pub(crate) fn says(&self, drafts: impl IntoIterator<Item = Draft>) -> Vec<DecisionId> {
+    pub(crate) fn says(
+        &self,
+        drafts: impl IntoIterator<Item = Draft>,
+    ) -> Vec<DecisionId> {
         let folder = self.home.path().join("tasks").join(DecisionLine::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
         let log = folder.join(CURRENT);
-        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let approvals = Config::load(&Build::compiled())
+            .expect("the settings")
+            .approvals;
         let store = Store::folder(self.home.path().join("tasks"));
         let mut text = fs::read_to_string(&log).unwrap_or_default();
         let ids = drafts
@@ -79,7 +118,12 @@ impl Page {
         let [first] = self.says([draft])[..] else {
             panic!("one decision")
         };
-        let log = self.home.path().join("tasks").join(DecisionLine::FOLDER).join(CURRENT);
+        let log = self
+            .home
+            .path()
+            .join("tasks")
+            .join(DecisionLine::FOLDER)
+            .join(CURRENT);
         let text = fs::read_to_string(&log).expect("the log");
         let line = text.lines().last().expect("its line");
         let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(id.next()))
@@ -132,8 +176,15 @@ fn every_decision_says_what_replaced_it() {
 
     let all = page.decisions(Ask::default());
 
-    let chain: Vec<_> = all.decisions.iter().map(|said| (said.id, said.replaced_by)).collect();
-    assert_eq!(chain, [(white, None), (blue, Some(white)), (red, Some(blue))]);
+    let chain: Vec<_> = all
+        .decisions
+        .iter()
+        .map(|said| (said.id, said.replaced_by))
+        .collect();
+    assert_eq!(
+        chain,
+        [(white, None), (blue, Some(white)), (red, Some(blue))]
+    );
     let Some(OwnerSaid {
         day,
         task,
@@ -145,7 +196,10 @@ fn every_decision_says_what_replaced_it() {
         panic!("three decisions")
     };
     assert_eq!(
-        (day.to_string().as_str(), task.as_ref().map(|task| task.as_str())),
+        (
+            day.to_string().as_str(),
+            task.as_ref().map(|task| task.as_str())
+        ),
         ("2026-12-17", Some("T-0001"))
     );
     let texts = [words, settles].map(|text| text.as_ref().map(Line::as_str));
@@ -198,11 +252,17 @@ fn a_long_list_comes_in_pieces() {
     let page = Page::open();
     let most = DecisionsRoute::MOST;
     // P-0012 is on the list.
-    let nowhere = Draft { task: None, ..cart() };
+    let nowhere = Draft {
+        task: None,
+        ..cart()
+    };
     let recorded = page.says_often(nowhere, most + 2);
 
     let first = page.decisions(Ask::default());
-    assert_eq!((first.decisions.len(), first.next), (most, Some(recorded[1])));
+    assert_eq!(
+        (first.decisions.len(), first.next),
+        (most, Some(recorded[1]))
+    );
     let rest = page.decisions(Ask {
         before: first.next,
         task: None,
@@ -224,7 +284,11 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
         words: "Do as T-0008 does.".into(),
         ..cart()
     }]);
-    fs::write(page.home.path().join("tasks/T-0001/intake.md"), "Yes, red.\n").expect("a file");
+    fs::write(
+        page.home.path().join("tasks/T-0001/intake.md"),
+        "Yes, red.\n",
+    )
+    .expect("a file");
     let shop = || Level::Repository("acme/shop".parse().expect("a repository"));
     let numbered = |level, source: &str| Draft {
         settles: "The cart is as in #71.".into(),
@@ -265,13 +329,17 @@ fn a_decision_that_names_a_held_thing_is_missing_with_what_it_replaced() {
 #[test]
 fn a_decision_of_a_task_that_does_not_read_is_counted_with_what_it_replaced() {
     let page = Page::open();
-    let nowhere = || Draft { task: None, ..cart() };
+    let nowhere = || Draft {
+        task: None,
+        ..cart()
+    };
     let ids = page.says([nowhere(), nowhere()]);
     page.says([Draft {
         supersedes: Some(ids[0]),
         ..cart()
     }]);
-    fs::write(page.home.path().join("tasks/T-0001").join(CURRENT), "{\n").expect("a broken log");
+    fs::write(page.home.path().join("tasks/T-0001").join(CURRENT), "{\n")
+        .expect("a broken log");
 
     let all = page.decisions(Ask::default());
 

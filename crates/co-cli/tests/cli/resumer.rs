@@ -1,33 +1,64 @@
 //! The ringer's waker: a down member's session resumed headless through co-staff's `Resume`, against a `claude`
 //! script on its `PATH`, its answers read as co-watch's ring port types them.
 
-use std::ffi::OsString;
-use std::fs;
-use std::io;
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::LazyLock;
-use std::thread;
+use std::{
+    ffi::OsString,
+    fs,
+    io,
+    path::PathBuf,
+    sync::{
+        Arc,
+        LazyLock,
+    },
+    thread,
+};
 
 use co_cli::wake::Resumer;
-use co_core::{Build, CompanySession, Home};
-use co_fixtures::staff::hired;
-use co_fixtures::store::GitStore;
-use co_fixtures::{Program, Suite};
+use co_core::{
+    Build,
+    CompanySession,
+    Home,
+};
+use co_fixtures::{
+    Program,
+    Suite,
+    staff::hired,
+    store::GitStore,
+};
 use co_session::session::SessionId;
-use co_staff::servers::WakeServers;
-use co_staff::wake::{Resume, WAKE_DEADLINE};
-use co_store::roster::FOLDER;
-use co_store::store::{Store, StoreError};
-use co_watch::ring::{Wake, WakeEnd, Waker};
+use co_staff::{
+    servers::WakeServers,
+    wake::{
+        Resume,
+        WAKE_DEADLINE,
+    },
+};
+use co_store::{
+    roster::FOLDER,
+    store::{
+        Store,
+        StoreError,
+    },
+};
+use co_watch::ring::{
+    Wake,
+    WakeEnd,
+    Waker,
+};
 
 /// The conversation a wake resumes.
 const RESUMED: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
 /// The conversation a wake prints it continued in.
 const CONTINUED: &str = "7b2e9c14-3d6f-4a80-b5c2-1e9d8f0a6b37";
 
-static HIRED: LazyLock<String> =
-    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
+static HIRED: LazyLock<String> = LazyLock::new(|| {
+    hired(
+        "2026-12-17T10:33:00+00:00",
+        "local_peer",
+        "dev-2",
+        "developer",
+    )
+});
 
 /// A folder with `bin/claude` in it, a resume whose wakes find that claude first, and a store whose staff holds
 /// `local_peer` as the developer dev-2.
@@ -47,7 +78,9 @@ impl Fake {
         let script = bin.join("claude");
         let out = dir.root().display();
         script
-            .script(&format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/argv'\n{body}\n"))
+            .script(&format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{out}/argv'\n{body}\n"
+            ))
             .expect("the script");
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let resume = Resume {
@@ -63,7 +96,9 @@ impl Fake {
         let git = GitStore::open();
         let store = git.store();
         store
-            .log(FOLDER, "hire", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
+            .log(FOLDER, "hire", |_| {
+                Ok::<_, StoreError>(vec![HIRED.to_owned()])
+            })
             .expect("a staff line");
         Fake {
             dir,
@@ -85,7 +120,10 @@ impl Fake {
     }
 
     /// Wakes `local_peer`: its answer, and the pids it launched.
-    fn launch(&self, mut launched: impl FnMut(u32) -> io::Result<()>) -> Result<Option<SessionId>, WakeEnd> {
+    fn launch(
+        &self,
+        mut launched: impl FnMut(u32) -> io::Result<()>,
+    ) -> Result<Option<SessionId>, WakeEnd> {
         let waker: &dyn Waker = &self.waker();
         waker.launch(&self.wake(), &mut launched)
     }
@@ -129,7 +167,8 @@ fn a_wake_resumes_its_conversation_and_answers_the_one_it_printed() {
     let argv = fake.argv();
     assert_eq!(argv[..3], ["-p", "--resume", RESUMED]);
     assert!(
-        argv.last().is_some_and(|prompt| prompt.contains("(M-0001)")),
+        argv.last()
+            .is_some_and(|prompt| prompt.contains("(M-0001)")),
         "{argv:?}"
     );
     assert_eq!(

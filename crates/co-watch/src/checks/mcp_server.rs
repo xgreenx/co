@@ -1,13 +1,24 @@
 //! Whether a session that starts now gets the tools of an MCP server on this machine.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::time::Duration;
-use std::{fs, io};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io,
+    path::Path,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Env, IfThere as _, RunError};
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    IfThere as _,
+    RunError,
+};
+use serde::{
+    Deserialize,
+    de::DeserializeOwned,
+};
 
 /// Claude Code's own file, in the home, with the entry of each server.
 const ENTRIES: &str = ".claude.json";
@@ -125,9 +136,14 @@ struct Proxied {
 
 impl McpServer {
     /// The document `file` of `home`; an empty one where it is not there.
-    fn read<T: DeserializeOwned + Default>(home: &Path, file: &'static str) -> Result<T, McpServerError> {
+    fn read<T: DeserializeOwned + Default>(
+        home: &Path,
+        file: &'static str,
+    ) -> Result<T, McpServerError> {
         let text = fs::read_to_string(home.join(file)).if_there();
-        let Some(text) = text.map_err(|source| McpServerError::Unread { file, source })? else {
+        let Some(text) =
+            text.map_err(|source| McpServerError::Unread { file, source })?
+        else {
             return Ok(T::default());
         };
         serde_json::from_str(&text).map_err(|error| McpServerError::Shape {
@@ -186,8 +202,14 @@ impl McpServer {
                 "- The entry `{name}` in `~/{ENTRIES}` is missing, or is not of type http at {url} with the helper {helper}."
             ));
         }
-        for other in written.beside.iter().filter(|other| !servers.contains_key(*other)) {
-            lines.push(format!("- The entry `{other}` is missing in `~/{ENTRIES}`."));
+        for other in written
+            .beside
+            .iter()
+            .filter(|other| !servers.contains_key(*other))
+        {
+            lines.push(format!(
+                "- The entry `{other}` is missing in `~/{ENTRIES}`."
+            ));
         }
         let direct = settings.env.direct.unwrap_or_default();
         if !direct.split(',').any(|direct| direct.trim() == host) {
@@ -196,7 +218,9 @@ impl McpServer {
             ));
         }
         if status != answers.to_string() {
-            lines.push(format!("- `{name}` answers {status} at {url}, not {answers}."));
+            lines.push(format!(
+                "- `{name}` answers {status} at {url}, not {answers}."
+            ));
         }
         if lines.is_empty() {
             return Ok(String::new());

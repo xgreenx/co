@@ -1,23 +1,47 @@
 //! Who has a piece in work, and why such a member gets no other: neither by a take nor by a plan that names it.
 
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::{CompanyRoles, Refusal};
+use co_core::{
+    CompanyRoles,
+    Refusal,
+};
 use co_ledger::stages::Stages;
-use co_store::called::called;
-use co_store::raised::TaskQuestions;
-use co_store::roster::{CLAUDE, Member, Roster};
-use co_store::store::Write;
-use co_store::task::{Task, TaskFile, Tasks as _};
-use co_store::{Plan, Row};
+use co_store::{
+    Plan,
+    Row,
+    called::called,
+    raised::TaskQuestions,
+    roster::{
+        CLAUDE,
+        Member,
+        Roster,
+    },
+    store::Write,
+    task::{
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 
-use crate::allowance::InWork;
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
-use crate::last_row::Board;
-use crate::plan::{HandFile, Rewrite};
-use crate::split::Splits as _;
+use crate::{
+    allowance::InWork,
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
+    last_row::Board,
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::Splits as _,
+};
 
 /// What the daemon tells of the open tasks, asked before a write holds the store.
 pub(crate) struct Known {
@@ -34,7 +58,10 @@ pub struct AtRest(pub(crate) Vec<(String, &'static str)>);
 impl fmt::Display for AtRest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let AtRest(rows) = self;
-        let each: Vec<String> = rows.iter().map(|(row, waits)| format!("{row} for {waits}")).collect();
+        let each: Vec<String> = rows
+            .iter()
+            .map(|(row, waits)| format!("{row} for {waits}"))
+            .collect();
         match rows.len() {
             0 => f.write_str("You are free: you have nothing open."),
             1 => write!(
@@ -52,7 +79,8 @@ impl fmt::Display for AtRest {
 }
 
 /// How the text of a piece ends that a member reads while others of its own wait.
-pub const SENT_BACK: &str = "When a review sends a piece back, mend that first, then go on here.";
+pub const SENT_BACK: &str =
+    "When a review sends a piece back, mend that first, then go on here.";
 
 /// The pieces a member has in work, as a refusal names them.
 struct Hands<'w>(Vec<&'w FreeRow>);
@@ -72,10 +100,19 @@ impl InWork {
     /// The pieces that keep a member from `row` of `task`: those it began, and for a free row also those that the plan
     /// means for it. None where `row` is a part split off one that it began there: it serves a feature of that one and is
     /// `cut` from it.
-    fn against(&self, task: &Task, row: &Row, cut: impl Fn(&Row) -> bool) -> Vec<&FreeRow> {
+    fn against(
+        &self,
+        task: &Task,
+        row: &Row,
+        cut: impl Fn(&Row) -> bool,
+    ) -> Vec<&FreeRow> {
         let begun = |one: &&FreeRow| one.row.taker().is_some();
         let same = |one: &FreeRow| {
-            let shared = one.row.features.iter().any(|name| row.features.contains(name));
+            let shared = one
+                .row
+                .features
+                .iter()
+                .any(|name| row.features.contains(name));
             one.task == task.id && shared && cut(&one.row)
         };
         if self.rows.iter().filter(begun).any(same) {
@@ -104,7 +141,9 @@ impl Board<'_> {
     /// The names of the members of `role` among `roster` with nothing in work.
     fn unoccupied<'m>(&self, roster: &'m Roster, role: &str) -> Vec<&'m str> {
         let members = roster.members().iter();
-        let able = members.filter(|one| one.harness == CLAUDE && CompanyRoles::position_of(&one.role) == role);
+        let able = members.filter(|one| {
+            one.harness == CLAUDE && CompanyRoles::position_of(&one.role) == role
+        });
         able.filter(|one| self.in_work(one).rows.is_empty())
             .map(|one| one.name.as_str())
             .collect()
@@ -121,7 +160,10 @@ impl Company<'_> {
     }
 
     /// [`Company::known_now`] for `rewrite`, where it gives a member a row; nothing else of a plan needs the daemon.
-    pub(crate) fn known_for(&self, rewrite: &Rewrite<'_>) -> Result<Option<Known>, CompanyError> {
+    pub(crate) fn known_for(
+        &self,
+        rewrite: &Rewrite<'_>,
+    ) -> Result<Option<Known>, CompanyError> {
         if rewrite.file != HandFile::Plan {
             return Ok(None);
         }
@@ -142,7 +184,8 @@ impl Company<'_> {
         let task = rewrite.task_id.as_str();
         let held = write.text(task, TaskFile::Plan)?;
         let roster = self.staff()?;
-        let names: BTreeSet<&String> = roster.members().iter().map(|member| &member.name).collect();
+        let names: BTreeSet<&String> =
+            roster.members().iter().map(|member| &member.name).collect();
         let handed = rewrite.handed(&held, &names);
         if handed.is_empty() {
             return Ok(None);
@@ -155,10 +198,14 @@ impl Company<'_> {
         let here = write.load(task)?;
         let board = self.board_in(write, &roster, known)?;
         let refused = |(row, name): &(Row, &String)| {
-            let member: &Member = roster.members().iter().find(|member| member.name == **name)?;
+            let member: &Member = roster
+                .members()
+                .iter()
+                .find(|member| member.name == **name)?;
             let work = board.in_work(member).without(task, row);
             let anew = !had.contains(row.id());
-            let hands = work.against(&here, row, |of| anew || here.came_since(row.id(), of.id()));
+            let hands =
+                work.against(&here, row, |of| anew || here.came_since(row.id(), of.id()));
             if hands.is_empty() {
                 return None;
             }

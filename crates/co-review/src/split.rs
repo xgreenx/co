@@ -1,22 +1,58 @@
 //! What the split of a plan comes to, counted: how long it takes at least, and what in it could go on at once.
 
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
-use std::iter::successors;
-use std::sync::Arc;
+use std::{
+    cmp::Reverse,
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fmt,
+    iter::successors,
+    sync::Arc,
+};
 
-use co_core::{Body, Globs, PlanSplit, Refusal, Repo, SplitWhy, StaffLimits, TaskId};
-use co_store::roster::{Member, Roster};
-use co_store::store::ReadStore;
-use co_store::task::{Task, Tasks as _};
-use co_store::{Plan, Row, Stands, What};
+use co_core::{
+    Body,
+    Globs,
+    PlanSplit,
+    Refusal,
+    Repo,
+    SplitWhy,
+    StaffLimits,
+    TaskId,
+};
+use co_store::{
+    Plan,
+    Row,
+    Stands,
+    What,
+    roster::{
+        Member,
+        Roster,
+    },
+    store::ReadStore,
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 
-use crate::allowance::InWork;
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
-use crate::last_row::{Board, Open};
-use crate::plan::{HandFile, Rewrite};
+use crate::{
+    allowance::InWork,
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
+    last_row::{
+        Board,
+        Open,
+    },
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+};
 
 /// So many shared files are named; the rest are counted.
 const NAMED: usize = 5;
@@ -52,14 +88,22 @@ pub struct Ready {
 
 impl Split {
     /// The split of `task`, whose plan `board` holds, among `members` by what `limits` lets each take.
-    pub(crate) fn of(board: &Board<'_>, task: &TaskId, members: &[Member], limits: &StaffLimits) -> Split {
+    pub(crate) fn of(
+        board: &Board<'_>,
+        task: &TaskId,
+        members: &[Member],
+        limits: &StaffLimits,
+    ) -> Split {
         let Some((task, rows)) = board.planned(task.as_str()) else {
             return Split::default();
         };
         let order = Order::of(board, task, rows);
         let (chain, longest) = order.longest();
-        let ids = |rows: Vec<&Row>| rows.into_iter().map(|row| row.id().to_owned()).collect();
-        let over = rows.iter().map(|row| (row.id().to_owned(), InWork::weight(row)));
+        let ids =
+            |rows: Vec<&Row>| rows.into_iter().map(|row| row.id().to_owned()).collect();
+        let over = rows
+            .iter()
+            .map(|row| (row.id().to_owned(), InWork::weight(row)));
         Split {
             chain: ids(chain),
             longest,
@@ -77,7 +121,12 @@ impl Split {
 impl Ready {
     /// Those of `task` by the role each row is free for: the rows that [`Board::vacant`] has offered, and those of
     /// `members` that can take one of them and have nothing in work.
-    fn of(board: &Board<'_>, task: &Task, members: &[Member], limits: &StaffLimits) -> BTreeMap<String, Ready> {
+    fn of(
+        board: &Board<'_>,
+        task: &Task,
+        members: &[Member],
+        limits: &StaffLimits,
+    ) -> BTreeMap<String, Ready> {
         let mut free: BTreeMap<&str, Vec<Row>> = BTreeMap::new();
         for (_, row) in board.vacant().filter(|(of, _)| of.id == task.id) {
             if let Some(role) = row.free_for() {
@@ -86,7 +135,9 @@ impl Ready {
         }
         let ready = free.into_iter().map(|(role, rows)| {
             let able = members.iter().filter(|member| {
-                let takes = FreeRow::among(member, &rows, task, limits, None).next().is_some();
+                let takes = FreeRow::among(member, &rows, task, limits, None)
+                    .next()
+                    .is_some();
                 takes && board.in_work(member).rows.is_empty()
             });
             let members = able.map(|member| member.name.clone()).collect();
@@ -118,7 +169,9 @@ impl<'r> Order<'r> {
             let needed = board.waits.needed(&task.id, row).into_iter();
             let open = needed.filter(|one| one.stands != Stands::Done);
             let here = open.filter_map(|one| match one.need.what {
-                What::Row { task: of, id } if of.as_ref().is_none_or(|of| of.as_str() == task.id) => {
+                What::Row { task: of, id }
+                    if of.as_ref().is_none_or(|of| of.as_str() == task.id) =>
+                {
                     places.get(id.as_str()).copied()
                 }
                 _ => None,
@@ -137,7 +190,11 @@ impl<'r> Order<'r> {
             found
         };
         let before = after.iter().map(all).collect();
-        Order { rows, after, before }
+        Order {
+            rows,
+            after,
+            before,
+        }
     }
 
     /// Whether the row at `place` waits for itself in the end.
@@ -157,7 +214,9 @@ impl<'r> Order<'r> {
     /// The chain of the most points and those points; of two alike the one that ends first in the plan. A row in a ring
     /// is part of none.
     fn longest(&self) -> (Vec<&'r Row>, u32) {
-        let mut places: Vec<usize> = (0..self.rows.len()).filter(|place| !self.in_ring(*place)).collect();
+        let mut places: Vec<usize> = (0..self.rows.len())
+            .filter(|place| !self.in_ring(*place))
+            .collect();
         // Whatever a row waits for waits for fewer rows than it does.
         places.sort_by_key(|place| self.before[*place].len());
         // By a chain's last row: its points, and the row before the last.
@@ -167,7 +226,8 @@ impl<'r> Order<'r> {
                 .iter()
                 .filter_map(|last| Some((chains.get(last)?.0, *last)));
             let longest = ends.max_by_key(|(points, last)| (*points, Reverse(*last)));
-            let points = longest.map_or(0, |(points, _)| points) + InWork::weight(&self.rows[place]);
+            let points = longest.map_or(0, |(points, _)| points)
+                + InWork::weight(&self.rows[place]);
             chains.insert(place, (points, longest.map(|(_, last)| last)));
         }
         let end = chains
@@ -176,7 +236,9 @@ impl<'r> Order<'r> {
         let Some((end, (points, _))) = end else {
             return (Vec::new(), 0);
         };
-        let last = successors(Some(*end), |place| chains.get(place).and_then(|(_, before)| *before));
+        let last = successors(Some(*end), |place| {
+            chains.get(place).and_then(|(_, before)| *before)
+        });
         let mut chain: Vec<&Row> = last.map(|place| &self.rows[place]).collect();
         chain.reverse();
         (chain, *points)
@@ -184,7 +246,8 @@ impl<'r> Order<'r> {
 
     /// Whether the rows at the two places can run at the same time: neither waits for the other, and both can start.
     fn at_once(&self, one: usize, other: usize) -> bool {
-        let waits = self.before[one].contains(&other) || self.before[other].contains(&one);
+        let waits =
+            self.before[one].contains(&other) || self.before[other].contains(&one);
         !waits && !self.in_ring(one) && !self.in_ring(other)
     }
 
@@ -192,7 +255,8 @@ impl<'r> Order<'r> {
     /// that holds the other's path, the file is that path. The same path in two repositories is two files, and only a
     /// task of one repository leaves its name out.
     fn shared(&self, task: &Task) -> BTreeMap<String, Vec<String>> {
-        let files: Vec<Vec<Owned>> = self.rows.iter().map(|row| Owned::of(row, task)).collect();
+        let files: Vec<Vec<Owned>> =
+            self.rows.iter().map(|row| Owned::of(row, task)).collect();
         let several = task.repos.len() > 1;
         let mut shared: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
         for (one, first) in files.iter().enumerate() {
@@ -203,7 +267,9 @@ impl<'r> Order<'r> {
                 let pairs = first
                     .iter()
                     .flat_map(|file| second.iter().map(move |other| (file, other)));
-                for (repo, path) in pairs.filter_map(|(file, other)| file.shared_with(other)) {
+                for (repo, path) in
+                    pairs.filter_map(|(file, other)| file.shared_with(other))
+                {
                     let file = match repo.filter(|_| several) {
                         Some(repo) => format!("{repo}: {path}"),
                         None => path.to_owned(),
@@ -218,7 +284,10 @@ impl<'r> Order<'r> {
                 .map(|place| self.rows[place].id().to_owned())
                 .collect()
         };
-        shared.into_iter().map(|(file, places)| (file, ids(places))).collect()
+        shared
+            .into_iter()
+            .map(|(file, places)| (file, ids(places)))
+            .collect()
     }
 }
 
@@ -364,10 +433,13 @@ pub trait Splits {
 
 impl Splits for Task {
     fn splits(&self) -> impl Iterator<Item = &PlanSplit> {
-        self.events.iter().rev().filter_map(|event| match &event.body {
-            Body::PlanSplit(split) => Some(&**split),
-            _ => None,
-        })
+        self.events
+            .iter()
+            .rev()
+            .filter_map(|event| match &event.body {
+                Body::PlanSplit(split) => Some(&**split),
+                _ => None,
+            })
     }
 
     fn came_since(&self, row: &str, of: &str) -> bool {
@@ -413,9 +485,15 @@ impl GivenWhy for SplitWhy {
             beside: read.beside.trim().to_owned(),
             tests: read.tests.trim().to_owned(),
         };
-        let parts = [("first", &why.first), ("beside", &why.beside), ("tests", &why.tests)];
+        let parts = [
+            ("first", &why.first),
+            ("beside", &why.beside),
+            ("tests", &why.tests),
+        ];
         match parts.iter().find(|(_, said)| said.is_empty()) {
-            Some((part, _)) => Err(format!("the answer on the split says nothing under `{part}`")),
+            Some((part, _)) => Err(format!(
+                "the answer on the split says nothing under `{part}`"
+            )),
             None => Ok(why),
         }
     }
@@ -424,7 +502,12 @@ impl GivenWhy for SplitWhy {
 impl Rewrite<'_> {
     /// The line on the split that this rewrite, which makes `text` of the plan `held`, writes to the log of `task`; none
     /// for a write that needs no answer and gives none.
-    pub(crate) fn split_line(&self, task: &Task, held: &str, text: &str) -> Result<Option<PlanSplit>, Unanswered> {
+    pub(crate) fn split_line(
+        &self,
+        task: &Task,
+        held: &str,
+        text: &str,
+    ) -> Result<Option<PlanSplit>, Unanswered> {
         let plan = Plan::from(text);
         let anew = plan.split_since(&Plan::from(held));
         let owed = task.last_split().filter(|last| last.answer.is_none());
@@ -471,15 +554,27 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             false => store.plan(id),
         };
         let board = Board::of(self.crew(&roster).past_hold(), open, plan, &told)?;
-        Ok(Split::of(&board, task, roster.members(), &self.build.limits()?))
+        Ok(Split::of(
+            &board,
+            task,
+            roster.members(),
+            &self.build.limits()?,
+        ))
     }
 
     /// The question on `rows` of the plan `text` of `task`, which replaces `held`; without the counts where they do not read, since the question
     /// stands without them. Not inside a write: the daemon, which tells the questions that rows wait for, would wait for
     /// the store.
-    pub fn asks_split(&self, task: &TaskId, rows: &[String], (held, text): (&str, &str)) -> Asks {
+    pub fn asks_split(
+        &self,
+        task: &TaskId,
+        rows: &[String],
+        (held, text): (&str, &str),
+    ) -> Asks {
         let split = self.split_of(task, text);
-        let split = split.inspect_err(|error| tracing::warn!(%error, %task, "the counts of a plan's split"));
+        let split = split.inspect_err(
+            |error| tracing::warn!(%error, %task, "the counts of a plan's split"),
+        );
         Asks {
             task: task.clone(),
             rows: rows.to_vec(),
@@ -502,18 +597,30 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 impl fmt::Display for Split {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Split {
-            chain, longest, points, ..
+            chain,
+            longest,
+            points,
+            ..
         } = self;
         if !chain.is_empty() {
             let chain = chain.join(", ");
-            writeln!(f, "- The longest chain holds {longest} of {points} points: {chain}")?;
+            writeln!(
+                f,
+                "- The longest chain holds {longest} of {points} points: {chain}"
+            )?;
         }
         if !self.ring.is_empty() {
             let ring = self.ring.join(", ");
-            writeln!(f, "- These wait for each other in a ring, so none can start: {ring}")?;
+            writeln!(
+                f,
+                "- These wait for each other in a ring, so none can start: {ring}"
+            )?;
         }
         if !self.over.is_empty() {
-            let over = self.over.iter().map(|(row, points)| format!("{row} ({points})"));
+            let over = self
+                .over
+                .iter()
+                .map(|(row, points)| format!("{row} ({points})"));
             let over = over.collect::<Vec<_>>().join(", ");
             writeln!(f, "- More points than a member may hold: {over}")?;
         }
@@ -523,7 +630,10 @@ impl fmt::Display for Split {
                 .iter()
                 .map(|(file, rows)| format!("`{file}` ({})", rows.join(", ")));
             let named = shared.take(NAMED).collect::<Vec<_>>().join(", ");
-            write!(f, "- Rows that can run at the same time own the same file: {named}")?;
+            write!(
+                f,
+                "- Rows that can run at the same time own the same file: {named}"
+            )?;
             match self.shared.len().saturating_sub(NAMED) {
                 0 => f.write_str("\n")?,
                 more => writeln!(f, " and {more} more")?,
@@ -532,7 +642,10 @@ impl fmt::Display for Split {
         for (role, Ready { rows, members }) in &self.ready {
             let (count, free) = (rows.len(), members.len());
             let (rows, names) = (rows.join(", "), members.join(", "));
-            write!(f, "- Ready for the role {role}: {count} ({rows}), free members: {free}")?;
+            write!(
+                f,
+                "- Ready for the role {role}: {count} ({rows}), free members: {free}"
+            )?;
             match names.is_empty() {
                 true => f.write_str("\n")?,
                 false => writeln!(f, " ({names})")?,

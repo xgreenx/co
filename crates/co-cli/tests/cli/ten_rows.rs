@@ -2,47 +2,132 @@
 //! rows and what GitHub tells: how each row stands after each act, who is offered it and what whoever ended one starts
 //! next, with nobody typing a state.
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::symlink,
+    path::Path,
+    sync::Arc,
+};
 
-use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::offer::LiveOffers;
-use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Home, Left, MemberName, PrLinked, PrRow, PrSettled, PrState, TaskId};
-use co_fixtures::store::git;
-use co_fixtures::tasks::{TaskFolder, pull, session};
-use co_fixtures::{member_name, pr};
-use co_messages::envelope::{Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::questions::{Asked, Ended, How, Question};
-use co_messages::messages::record::Record;
-use co_messages::messages::room::Room;
-use co_messages::msg::decisions::DecisionsRoute;
-use co_messages::question::{AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, RaisedRoute, Reply};
-use co_messages::queue::Item;
-use co_review::at_rest::Moves;
-use co_review::next_piece::{GivenPiece, Looking, OnTheWay, PieceAsk, PieceRoute};
-use co_store::Waits;
-use co_store::log::LogRow as _;
-use co_store::raised::TellsQuestions as _;
-use co_store::roster::{Change, FOLDER, Roster};
-use co_store::store::StoreError;
-use co_store::task::{TaskFile, Tasks as _};
-use co_watch::duty::Duty as _;
-use co_watch::resolved::{Resolved, ResolvedTold};
-use co_watch::rowfree::TakesBack as _;
+use co_cli::cmd::{
+    daemon::Daemon,
+    offer::LiveOffers,
+};
+use co_core::{
+    At,
+    Body,
+    Build,
+    Home,
+    Left,
+    MemberName,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    TaskId,
+    daemon::{
+        Request,
+        Route as _,
+    },
+};
+use co_fixtures::{
+    member_name,
+    pr,
+    store::git,
+    tasks::{
+        TaskFolder,
+        pull,
+        session,
+    },
+};
+use co_messages::{
+    envelope::{
+        Outgoing,
+        Recipient,
+        SendRoute,
+        SentTo,
+        StandsRoute,
+    },
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        questions::{
+            Asked,
+            Ended,
+            How,
+            Question,
+        },
+        record::Record,
+        room::Room,
+    },
+    msg::decisions::DecisionsRoute,
+    question::{
+        AnswerRoute,
+        Answered,
+        Answering,
+        AskRoute,
+        Asking,
+        Placed,
+        RaisedRoute,
+        Reply,
+    },
+    queue::Item,
+};
+use co_review::{
+    at_rest::Moves,
+    next_piece::{
+        GivenPiece,
+        Looking,
+        OnTheWay,
+        PieceAsk,
+        PieceRoute,
+    },
+};
+use co_store::{
+    Waits,
+    log::LogRow as _,
+    raised::TellsQuestions as _,
+    roster::{
+        Change,
+        FOLDER,
+        Roster,
+    },
+    store::StoreError,
+    task::{
+        TaskFile,
+        Tasks as _,
+    },
+};
+use co_watch::{
+    duty::Duty as _,
+    resolved::{
+        Resolved,
+        ResolvedTold,
+    },
+    rowfree::TakesBack as _,
+};
 use jiff::Timestamp;
-use serde::Deserialize;
-use serde::de::IgnoredAny;
+use serde::{
+    Deserialize,
+    de::IgnoredAny,
+};
 use tempfile::TempDir;
 
-use crate::member::Member;
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    member::Member,
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// The request of the row `Page`, for whose merge `Wire` waits.
 const REQUEST: &str = pr!(21);
@@ -92,15 +177,22 @@ impl Case {
         let task = folder.staffed().id;
         let home = short_home();
         git(folder.suite().root(), &["init", "-q", "-b", "tasks"]);
-        fs::write(folder.root().join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+        fs::write(folder.root().join(".git"), "gitdir: ../.git\n")
+            .expect("the store's link to its repository");
         let build = naming(&folder.suite().root().join("build"));
-        let daemon = Daemon::at(&build, Home::at(home.path()), Some(folder.root().to_owned())).expect("a daemon");
+        let daemon = Daemon::at(
+            &build,
+            Home::at(home.path()),
+            Some(folder.root().to_owned()),
+        )
+        .expect("a daemon");
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
         let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
-        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started).expect("a mailroom");
+        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started)
+            .expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
         let kept = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         let mut case = Case {
@@ -133,19 +225,27 @@ impl Case {
             home: self.home.path(),
             tasks: self.folder.root(),
         };
-        stand_in.serve(
-            move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask) {
-                (SendRoute::NAME, Some(Written::Message(outgoing))) => Answer::of(&sent(&outgoing)),
-                (AskRoute::NAME, Some(Written::Question(asking))) => Answer::of(&ask(&room, *asking)),
-                (AnswerRoute::NAME, Some(Written::Answer(answering))) => Answer::of(&answer(&room, answering)),
+        stand_in.serve(move |asked: Request<Option<Written>>| {
+            match (asked.route.as_str(), asked.ask) {
+                (SendRoute::NAME, Some(Written::Message(outgoing))) => {
+                    Answer::of(&sent(&outgoing))
+                }
+                (AskRoute::NAME, Some(Written::Question(asking))) => {
+                    Answer::of(&ask(&room, *asking))
+                }
+                (AnswerRoute::NAME, Some(Written::Answer(answering))) => {
+                    Answer::of(&answer(&room, answering))
+                }
                 (RaisedRoute::NAME, Some(Written::Tasks(tasks))) => {
                     Answer::of(&(*room).of(&tasks).expect("its questions"))
                 }
-                (DecisionsRoute::NAME | StandsRoute::NAME, _) => Answer::of(&None::<String>),
+                (DecisionsRoute::NAME | StandsRoute::NAME, _) => {
+                    Answer::of(&None::<String>)
+                }
                 (PieceRoute::NAME, _) => Answer::of(&None::<GivenPiece>),
                 _ => Answer::of(&Vec::<Item>::new()),
-            },
-        );
+            }
+        });
     }
 
     fn hire(&self, name: &str, role: &str) {
@@ -182,7 +282,13 @@ impl Case {
     /// The same, which must succeed.
     fn co(&self, name: &str, args: &[&str]) {
         let ran = self.run(name, args, "");
-        assert_eq!(ran.code, Some(0), "{name}: co {args:?}\n{}{}", ran.out, ran.err);
+        assert_eq!(
+            ran.code,
+            Some(0),
+            "{name}: co {args:?}\n{}{}",
+            ran.out,
+            ran.err
+        );
     }
 
     /// `co plan` run by the task's lead with `text` for the plan.
@@ -191,14 +297,28 @@ impl Case {
         let stands = self.folder.store().text(&self.task, TaskFile::Plan);
         fs::write(&base, stands.expect("the plan")).expect("a base");
         let base = base.display().to_string();
-        let args = ["plan", &self.task, "plan.md", "--body-file", "-", "--base-file", &base];
+        let args = [
+            "plan",
+            &self.task,
+            "plan.md",
+            "--body-file",
+            "-",
+            "--base-file",
+            &base,
+        ];
         self.run("team-lead", &args, text)
     }
 
     fn takes(&self, name: &str, row: &str) {
         self.co(
             name,
-            &["take", &self.task, row, "--alone", "each row is another's part"],
+            &[
+                "take",
+                &self.task,
+                row,
+                "--alone",
+                "each row is another's part",
+            ],
         );
     }
 
@@ -220,9 +340,12 @@ impl Case {
 
     /// What the watcher and `co pr link` write into the task's log, as `name`.
     fn writes(&self, name: &str, body: impl Into<Body>) {
-        let written = self
-            .folder
-            .append(&self.task, &session(&format!("local_{name}")), body.into(), None);
+        let written = self.folder.append(
+            &self.task,
+            &session(&format!("local_{name}")),
+            body.into(),
+            None,
+        );
         written.expect("an event");
     }
 
@@ -256,13 +379,17 @@ impl Case {
 
     /// Whom the next pass of the duty tells what about which row.
     fn told(&mut self) -> Vec<String> {
-        let tells = self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
+        let tells = self
+            .duty
+            .pass(&mut self.told, Timestamp::now())
+            .expect("a pass");
         tells
             .into_iter()
             .map(|tell| {
                 let name = tell.address.trim_start_matches("local_");
                 let row = |says: &str| {
-                    let before = tell.text.lines().find_map(|line| line.split_once(says))?.0;
+                    let before =
+                        tell.text.lines().find_map(|line| line.split_once(says))?.0;
                     Some(before.rsplit(' ').next()?.trim_matches('`').to_owned())
                 };
                 let news = [
@@ -271,9 +398,9 @@ impl Case {
                     (" is done, says ", "hears the end of"),
                     (" is linked in no task", "hears of the unknown"),
                 ];
-                let told = news
-                    .iter()
-                    .find_map(|(says, what)| Some(format!("{name} {what} {}", row(says)?)));
+                let told = news.iter().find_map(|(says, what)| {
+                    Some(format!("{name} {what} {}", row(says)?))
+                });
                 told.unwrap_or_else(|| format!("{name}: {}", tell.text))
             })
             .collect()
@@ -378,7 +505,8 @@ fn ask(room: &Room, asking: Asking) -> Placed {
         to: "team-lead".to_owned(),
         ask: "M-0001".parse().expect("an id"),
     };
-    room.add(vec![Record::QuestionAsked(asked)]).expect("the question");
+    room.add(vec![Record::QuestionAsked(asked)])
+        .expect("the question");
     Placed {
         id,
         to: "team-lead".to_owned(),
@@ -395,10 +523,14 @@ fn answer(room: &Room, answering: Answering) -> Answered {
         id: answering.id,
         by: "local_team-lead".to_owned(),
         at: Timestamp::now().into(),
-        how: How::Answered { words, struck: strike },
+        how: How::Answered {
+            words,
+            struck: strike,
+        },
         item: None,
     };
-    room.add(vec![Record::QuestionEnded(ended)]).expect("the answer");
+    room.add(vec![Record::QuestionEnded(ended)])
+        .expect("the answer");
     Answered::Ended {
         heard: Vec::<MemberName>::new(),
         nobody: Vec::new(),
@@ -413,7 +545,9 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     let mut case = Case::new();
     let task = case.task.clone();
 
-    let rows = ROWS.map(|(row, owner, after)| format!("| {row}: its part | {owner} | {after} | 1 | open |\n"));
+    let rows = ROWS.map(|(row, owner, after)| {
+        format!("| {row}: its part | {owner} | {after} | 1 | open |\n")
+    });
     let plan = format!(
         "| task | owner | after | points | state |\n|---|---|---|---|---|\n{}",
         rows.concat()
@@ -444,15 +578,17 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         "manager hears of the unknown https://github.com/ada/company/pull/21",
     ]);
 
-    let typed = ["done", "in review", "waiting"].into_iter().filter(|state| {
-        let typed = plan.replacen("| open |", &format!("| {state} |"), 1);
-        let taken = case.plans(&typed).code == Some(0);
-        assert!(
-            !taken || case.plans(&plan).code == Some(0),
-            "{state}: the plan is not put back"
-        );
-        taken
-    });
+    let typed = ["done", "in review", "waiting"]
+        .into_iter()
+        .filter(|state| {
+            let typed = plan.replacen("| open |", &format!("| {state} |"), 1);
+            let taken = case.plans(&typed).code == Some(0);
+            assert!(
+                !taken || case.plans(&plan).code == Some(0),
+                "{state}: the plan is not put back"
+            );
+            taken
+        });
     assert_eq!(
         typed.collect::<Vec<_>>(),
         [""; 0],
@@ -460,7 +596,12 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     );
 
     let early = case.run("dev-1", &["take", &task, "Page"], "");
-    assert_ne!(early.code, Some(0), "a row that waits was taken: {}", early.out);
+    assert_ne!(
+        early.code,
+        Some(0),
+        "a row that waits was taken: {}",
+        early.out
+    );
     case.takes("arch-1", "Shape");
     case.takes("dev-1", "Store");
     case.takes("dev-2", "Fee");
@@ -540,7 +681,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
             state: PrState::Merged,
         },
     );
-    case.then(&["Page is taken by dev-2", "Wire is ready for free (developer)"]);
+    case.then(&[
+        "Page is taken by dev-2",
+        "Wire is ready for free (developer)",
+    ]);
 
     let unseen = case.run("dev-2", &["finish", &task, "Page"], "");
     assert!(
@@ -590,7 +734,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         .looks
         .take_back(&id, taken, left)
         .expect("the row back");
-    case.then(&["Clean is ready for free (developer)", "dev-2 may take Clean"]);
+    case.then(&[
+        "Clean is ready for free (developer)",
+        "dev-2 may take Clean",
+    ]);
 
     case.co("team-lead", &["answer", "Q-0001", "yes"]);
     case.then(&["Fee is ready for free (developer)", "dev-2 may take Fee"]);
@@ -631,7 +778,10 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
         (
             "dev-2",
             "Wire",
-            &["Release is ready for free (release-operator)", "rel-1 may take Release"],
+            &[
+                "Release is ready for free (release-operator)",
+                "rel-1 may take Release",
+            ],
             &["dev-2 has nothing to start"],
         ),
         ("dev-1", "Clean", &[], &["dev-1 has nothing to start"]),
@@ -645,11 +795,17 @@ fn ten_rows_go_from_written_to_closed_and_nobody_types_a_state() {
     for (name, row, now, next) in last {
         case.takes(name, row);
         case.finishes(name, row);
-        let (done, heard) = (format!("{row} is done"), format!("manager hears the end of {row}"));
+        let (done, heard) = (
+            format!("{row} is done"),
+            format!("manager hears the end of {row}"),
+        );
         case.then(&[&[done.as_str()], now, &[heard.as_str()], next].concat());
     }
     for step in ["knowledge", "learning", "done"] {
-        case.co("manager", &["step", &task, step, "--note", "all ten rows are done"]);
+        case.co(
+            "manager",
+            &["step", &task, step, "--note", "all ten rows are done"],
+        );
     }
     case.then(&[]);
 }

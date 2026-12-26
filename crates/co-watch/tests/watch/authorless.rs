@@ -1,17 +1,50 @@
 //! The open requests whose author is off or has left: who hears of them, when, and how often.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    sync::Arc,
+    time::Duration,
+};
 
-use co_core::{Body, Decision, Limit, MemberName, Never, PrState, StaffLimits};
-use co_fixtures::github::{FakeGitHub, ci_at};
-use co_fixtures::pr;
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::{HEAD, URL, linked, session, verdict_of};
-use co_github::{Known, MergeMethods, MergeState, MergeStatus, RollupState};
+use co_core::{
+    Body,
+    Decision,
+    Limit,
+    MemberName,
+    Never,
+    PrState,
+    StaffLimits,
+};
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        ci_at,
+    },
+    pr,
+    settings::settings,
+    tasks::{
+        HEAD,
+        URL,
+        linked,
+        session,
+        verdict_of,
+    },
+};
+use co_github::{
+    Known,
+    MergeMethods,
+    MergeState,
+    MergeStatus,
+    RollupState,
+};
 use co_messages::members::KeptStaff;
-use co_watch::authorless::Authorless;
-use co_watch::duty::{Duty as _, Passed, RETRY};
+use co_watch::{
+    authorless::Authorless,
+    duty::{
+        Duty as _,
+        Passed,
+        RETRY,
+    },
+};
 
 use crate::duties::Desk;
 
@@ -86,7 +119,10 @@ impl Orphans {
     }
 
     fn write(&self, by: &str, body: impl Into<Body>) {
-        self.desk.tasks.append(TASK, &session(by), body.into(), None).unwrap();
+        self.desk
+            .tasks
+            .append(TASK, &session(by), body.into(), None)
+            .unwrap();
     }
 
     /// Whom this turn told what.
@@ -107,7 +143,10 @@ impl Orphans {
 #[test]
 fn a_draft_whose_author_is_off_is_told_to_its_lead_once() {
     let mut orphans = Orphans::new();
-    orphans.write("local_developer", verdict_of("developer", Decision::Approve));
+    orphans.write(
+        "local_developer",
+        verdict_of("developer", Decision::Approve),
+    );
     assert_eq!(orphans.told(), [], "its author works");
     orphans.off("dry-developer");
     let text = format!(
@@ -133,7 +172,10 @@ fn the_requests_of_one_that_left_come_in_one_message_with_what_each_asks() {
     assert_eq!(told.len(), 1, "{told:?}");
     let (to, text) = &told[0];
     assert_eq!(to, LEAD);
-    assert!(text.starts_with("**dry-developer has left the staff"), "{text}");
+    assert!(
+        text.starts_with("**dry-developer has left the staff"),
+        "{text}"
+    );
     assert!(text.contains(&format!("{URL}: ")), "{text}");
     assert!(
         text.contains(&format!(
@@ -147,7 +189,10 @@ fn the_requests_of_one_that_left_come_in_one_message_with_what_each_asks() {
 #[test]
 fn a_request_that_asks_nothing_of_its_author_is_told_once_it_does() {
     let mut orphans = Orphans::new();
-    orphans.write("local_developer", verdict_of("developer", Decision::Approve));
+    orphans.write(
+        "local_developer",
+        verdict_of("developer", Decision::Approve),
+    );
     orphans.off("dry-developer");
     orphans.github(&[(URL, MergeStatus::Clean)], RollupState::Success);
     assert_eq!(orphans.told(), [], "it waits for its reviewers");
@@ -188,7 +233,9 @@ fn a_paused_accounts_request_is_told_later_and_the_other_now() {
     orphans.off("dry-developer");
     let github = Arc::get_mut(&mut orphans.duty.github).expect("no turn runs");
     github.paused.insert("elsewhere".to_owned());
-    let named = |told: Vec<(String, String)>| [URL, elsewhere].map(|pr| told.iter().any(|(_, text)| text.contains(pr)));
+    let named = |told: Vec<(String, String)>| {
+        [URL, elsewhere].map(|pr| told.iter().any(|(_, text)| text.contains(pr)))
+    };
     assert_eq!(named(orphans.told()), [true, false]);
     let now = NOW.parse().expect("a moment");
     assert_eq!(orphans.duty.every(now), RETRY);

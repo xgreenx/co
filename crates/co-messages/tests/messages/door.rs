@@ -1,14 +1,31 @@
 //! What a browser at the door of the owner's page says of itself, and the company behind the door.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::SystemTime,
+};
 
 use co_core::Refusal;
 use co_fixtures::member_name;
-use co_messages::answer::Asking;
-use co_messages::door::{BrowserLabel, Chats, EntryCode};
-use co_messages::members::{Reach, Staff};
+use co_messages::{
+    answer::Asking,
+    door::{
+        BrowserLabel,
+        Chats,
+        EntryCode,
+    },
+    members::{
+        Reach,
+        Staff,
+    },
+};
 use co_session::prompt::Prompted;
 use co_store::roster::Directory;
 use jiff::Timestamp;
@@ -24,7 +41,10 @@ impl Staff for Office {
     fn reach(&self) -> Result<Reach, Refusal> {
         Ok(Reach {
             directory: Arc::new(Directory {
-                roles: BTreeMap::from([("manager".to_owned(), BTreeSet::from([BOSS.to_owned()]))]),
+                roles: BTreeMap::from([(
+                    "manager".to_owned(),
+                    BTreeSet::from([BOSS.to_owned()]),
+                )]),
                 ..Directory::default()
             }),
         })
@@ -78,7 +98,13 @@ fn a_claim_of_a_browser_is_short_and_plain() {
     ] {
         assert!(text.parse::<BrowserLabel>().is_err(), "{text:?}");
     }
-    for text in ["K7P4Q2M", "K7P4-Q2M1", "K7P4--Q2MX", "K7-P4Q2MX", "K7P4 Q2MX"] {
+    for text in [
+        "K7P4Q2M",
+        "K7P4-Q2M1",
+        "K7P4--Q2MX",
+        "K7-P4Q2MX",
+        "K7P4 Q2MX",
+    ] {
         assert!(text.parse::<EntryCode>().is_err(), "{text:?}");
     }
     let code: EntryCode = "k7p4q2mx".parse().expect("a code");

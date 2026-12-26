@@ -2,14 +2,39 @@
 
 use std::fmt;
 
-use co_core::{PrMends, PrRow, PrSettled, PrState, PullRequestRef, Refusal, TaskId};
-use co_store::roster::Roster;
-use co_store::task::{Recorded, Task, TaskFile, Tasks as _};
-use co_store::{OwnerCell, Plan, Row, Waits};
+use co_core::{
+    PrMends,
+    PrRow,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    TaskId,
+};
+use co_store::{
+    OwnerCell,
+    Plan,
+    Row,
+    Waits,
+    roster::Roster,
+    task::{
+        Recorded,
+        Task,
+        TaskFile,
+        Tasks as _,
+    },
+};
 
-use crate::company::{Company, CompanyError, QuestionTasks as _, Took};
-use crate::take::Taking;
-use crate::wanted::Wanted;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+        QuestionTasks as _,
+        Took,
+    },
+    take::Taking,
+    wanted::Wanted,
+};
 
 /// The rows a pull request is for, as far as the plan tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,11 +132,17 @@ impl fmt::Display for RowLine<'_> {
                     .filter(|one| *one != row)
                     .peekable();
                 match before.peek() {
-                    Some(_) => writeln!(f, "It is for {} too.", before.collect::<Vec<_>>().join(", ")),
+                    Some(_) => writeln!(
+                        f,
+                        "It is for {} too.",
+                        before.collect::<Vec<_>>().join(", ")
+                    ),
                     None => Ok(()),
                 }
             }
-            RowOfPr::Untaken(row, why) => writeln!(f, "{pr} is for row {row}, which you have not taken: {why}"),
+            RowOfPr::Untaken(row, why) => {
+                writeln!(f, "{pr} is for row {row}, which you have not taken: {why}")
+            }
             RowOfPr::OneOf(rows) => writeln!(
                 f,
                 "You have several open rows in {task}: {}. Name the one it is for: `co pr link {task} {pr} --row <row>`.",
@@ -145,7 +176,11 @@ pub enum JoinedRows<'a> {
 impl Company<'_> {
     /// The open row `named` of `task_id`'s plan for a request this session links. Refused where the plan has no such row or
     /// another member took it, and to a session outside the task, before anything of the link is written.
-    pub fn open_row(&self, task_id: &TaskId, named: &str) -> Result<OpenRow, CompanyError> {
+    pub fn open_row(
+        &self,
+        task_id: &TaskId,
+        named: &str,
+    ) -> Result<OpenRow, CompanyError> {
         let task = self.store.load(task_id.as_str())?;
         let plan = self.store.text(task_id.as_str(), TaskFile::Plan)?;
         let roster = self.staff()?;
@@ -164,22 +199,37 @@ impl Company<'_> {
 
     /// `pr`, a merged request of `task_id` for its rows, whose repair this session links: whoever wrote it, and whether its
     /// rows ended or not. Refused where the task links no such request of a row that merged.
-    pub fn mended(&self, task_id: &TaskId, pr: &PullRequestRef) -> Result<Mended, CompanyError> {
+    pub fn mended(
+        &self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+    ) -> Result<Mended, CompanyError> {
         Ok(self.store.load(task_id.as_str())?.mended(pr)?)
     }
 
     /// Records that `pr`, linked by this session's member, mends `mended`, and is for its rows too: whether it is
     /// new. What is recorded already is written no second time.
-    pub fn mends(&mut self, task_id: &TaskId, pr: &PullRequestRef, mended: &Mended) -> Result<bool, CompanyError> {
+    pub fn mends(
+        &mut self,
+        task_id: &TaskId,
+        pr: &PullRequestRef,
+        mended: &Mended,
+    ) -> Result<bool, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let member = task.member_id(&self.session.id);
             if task.prs.get(pr).is_none_or(|by| by != member) {
-                return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
+                return Err(
+                    Refusal::new(format!("{task_id} links no {pr} of yours.")).into()
+                );
             }
             let held = task.rows_of(pr);
-            let mut rows = mended.rows.iter().filter(|row| !held.contains(row)).cloned();
+            let mut rows = mended
+                .rows
+                .iter()
+                .filter(|row| !held.contains(row))
+                .cloned();
             if let Some(row) = rows.next() {
                 let named = PrRow {
                     url: pr.clone(),
@@ -201,19 +251,32 @@ impl Company<'_> {
     }
 
     /// The row `named` of `task`'s `plan`, open and taken by nobody else of `roster`.
-    fn linkable_row(&self, (task, roster): (&Task, &Roster), plan: &str, named: &str) -> Result<Row, CompanyError> {
+    fn linkable_row(
+        &self,
+        (task, roster): (&Task, &Roster),
+        plan: &str,
+        named: &str,
+    ) -> Result<Row, CompanyError> {
         let id = &task.id;
         let mut rows = Plan::from(plan).unfinished();
         let Some(at) = rows.iter().position(|row| row.id() == named) else {
             let ids: Vec<&str> = rows.iter().map(|row| row.id()).collect();
             let ids = ids.join(", ");
-            return Err(Refusal::new(format!("{id} has no open row {named}; its open rows: {ids}.")).into());
+            return Err(Refusal::new(format!(
+                "{id} has no open row {named}; its open rows: {ids}."
+            ))
+            .into());
         };
         let row = rows.swap_remove(at);
         if let Some(by) = row.taker() {
-            let known = self.member_of(task, roster).and_then(|member| task.names.get(member));
+            let known = self
+                .member_of(task, roster)
+                .and_then(|member| task.names.get(member));
             if known.is_none_or(|name| name != by) {
-                return Err(Refusal::new(format!("row {named} of {id} is {by}'s, who took it.")).into());
+                return Err(Refusal::new(format!(
+                    "row {named} of {id} is {by}'s, who took it."
+                ))
+                .into());
             }
         }
         Ok(row)
@@ -232,9 +295,9 @@ impl Company<'_> {
         let mut open = tasks.iter().filter(|task| task.open());
         let task = match joined {
             JoinedRows::OfRequest(own) => open.find(|task| task.prs.contains_key(own)),
-            JoinedRows::Named(_) => {
-                open.find(|task| task.prs.contains_key(into) && task.member_of(&self.session).is_some())
-            }
+            JoinedRows::Named(_) => open.find(|task| {
+                task.prs.contains_key(into) && task.member_of(&self.session).is_some()
+            }),
         };
         let Some(id) = task.map(|task| &task.id) else {
             return Ok(Vec::new());
@@ -271,18 +334,25 @@ impl Company<'_> {
     /// The rows that `pr` is for, as the open task that links it records them.
     pub fn rows_of(&self, pr: &PullRequestRef) -> Result<Vec<String>, CompanyError> {
         let tasks = self.store.tasks()?.tasks;
-        let task = tasks.iter().find(|task| task.open() && task.prs.contains_key(pr));
+        let task = tasks
+            .iter()
+            .find(|task| task.open() && task.prs.contains_key(pr));
         Ok(task.map_or_else(Vec::new, |task| task.rows_of(pr).to_vec()))
     }
 
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or
     /// without one its only open row that works in that repository; none where it has none. Refused for a row that is not
     /// the caller's, and where it has several and names none.
-    pub fn rows_to_join(&self, into: &PullRequestRef, named: &[String]) -> Result<Vec<String>, CompanyError> {
+    pub fn rows_to_join(
+        &self,
+        into: &PullRequestRef,
+        named: &[String],
+    ) -> Result<Vec<String>, CompanyError> {
         let tasks = self.store.tasks()?.tasks;
         let mut open = tasks.iter().filter(|task| task.open());
-        let Some(task) = open.find(|task| task.prs.contains_key(into) && task.member_of(&self.session).is_some())
-        else {
+        let Some(task) = open.find(|task| {
+            task.prs.contains_key(into) && task.member_of(&self.session).is_some()
+        }) else {
             return Ok(Vec::new());
         };
         let plan = Plan::from(self.store.text(&task.id, TaskFile::Plan)?.as_str());
@@ -296,9 +366,17 @@ impl Company<'_> {
         };
         let mut own = plan.unfinished();
         own.retain(|row| row.owned_by(name));
-        let ids = |rows: &[Row]| rows.iter().map(|row| row.id().to_owned()).collect::<Vec<_>>();
+        let ids = |rows: &[Row]| {
+            rows.iter()
+                .map(|row| row.id().to_owned())
+                .collect::<Vec<_>>()
+        };
         if let Some(other) = named.iter().find(|one| !ids(&own).contains(one)) {
-            return Err(Refusal::new(format!("{other} is no open row of yours in {}", task.id)).into());
+            return Err(Refusal::new(format!(
+                "{other} is no open row of yours in {}",
+                task.id
+            ))
+            .into());
         }
         if !named.is_empty() {
             return Ok(named.to_vec());
@@ -332,12 +410,17 @@ impl Company<'_> {
             let task = write.load(task_id.as_str())?;
             let member = task.member_id(&co.session.id);
             if task.prs.get(pr).is_none_or(|by| by != member) {
-                return Err(Refusal::new(format!("{task_id} links no {pr} of yours.")).into());
+                return Err(
+                    Refusal::new(format!("{task_id} links no {pr} of yours.")).into()
+                );
             }
             let held = task.rows_of(pr);
             let plan = write.text(task_id.as_str(), TaskFile::Plan)?;
             let (row, beside) = match &named {
-                Some(OpenRow { id, beside }) => (co.linkable_row((&task, &roster), &plan, id)?, beside.clone()),
+                Some(OpenRow { id, beside }) => (
+                    co.linkable_row((&task, &roster), &plan, id)?,
+                    beside.clone(),
+                ),
                 None => {
                     if !held.is_empty() {
                         return Ok(RowOfPr::Named(held.to_vec()));
@@ -348,7 +431,11 @@ impl Company<'_> {
                     match <[Row; 1]>::try_from(own) {
                         Ok([row]) => (row, Vec::new()),
                         Err(own) if own.is_empty() => return Ok(RowOfPr::NoRow),
-                        Err(own) => return Ok(RowOfPr::OneOf(own.iter().map(|row| row.id().to_owned()).collect())),
+                        Err(own) => {
+                            return Ok(RowOfPr::OneOf(
+                                own.iter().map(|row| row.id().to_owned()).collect(),
+                            ))
+                        }
                     }
                 }
             };
@@ -356,12 +443,16 @@ impl Company<'_> {
             let open = Plan::from(plan.as_str()).unfinished();
             let own = task.names.get(member).map_or("", String::as_str);
             let others = |id: &&String| {
-                let taker = open.iter().find(|row| row.id() == **id).and_then(Row::taker);
+                let taker = open
+                    .iter()
+                    .find(|row| row.id() == **id)
+                    .and_then(Row::taker);
                 taker.is_some_and(|by| by != own)
             };
             let mut beside = beside;
             let joined = held.iter().filter(others).filter(|id| **id != row.id());
-            let joined: Vec<String> = joined.filter(|id| !beside.contains(id)).cloned().collect();
+            let joined: Vec<String> =
+                joined.filter(|id| !beside.contains(id)).cloned().collect();
             beside.extend(joined);
             let last = task.last_rows.get(pr).into_iter().flatten();
             let dropped = last.filter(|one| **one != row.id() && !beside.contains(one));
@@ -422,7 +513,8 @@ impl Mendable for Task {
                 "{id} links no {pr}, so its repair is for no row there."
             )));
         };
-        let merged = |settled: &Recorded<PrSettled>| settled.body.state == PrState::Merged;
+        let merged =
+            |settled: &Recorded<PrSettled>| settled.body.state == PrState::Merged;
         if !self.settled.get(pr).is_some_and(merged) {
             return Err(Refusal::new(format!(
                 "{pr} is not merged: its author mends it on its own branch."

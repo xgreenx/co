@@ -1,12 +1,27 @@
 //! What a suite puts in the daemon's place where a message is sent or an act pressed: GitHub, the finder of credentials
 //! and the look at who hears.
 
-use co_core::{PullRequestRef, Refusal, RunRef};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    RunRef,
+};
 use co_github::RunStand;
 
-use crate::messages::record::{Ending, Settling};
-use crate::msg::wait::{Heard, Hearing};
-use crate::send::{Secrets, Settlements};
+use crate::{
+    messages::record::{
+        Ending,
+        Settling,
+    },
+    msg::wait::{
+        Heard,
+        Hearing,
+    },
+    send::{
+        Secrets,
+        Settlements,
+    },
+};
 
 /// GitHub where every pull request is open and no run has started.
 #[derive(Debug)]
@@ -31,7 +46,10 @@ impl Settlements for OpenPrs {
 pub struct Unasked;
 
 impl Hearing for Unasked {
-    #[expect(clippy::panic, reason = "a suite that parks no wait fails where one is asked for")]
+    #[expect(
+        clippy::panic,
+        reason = "a suite that parks no wait fails where one is asked for"
+    )]
     fn look(&self) -> Box<dyn Heard + '_> {
         panic!("asked who hears with no wait parked")
     }

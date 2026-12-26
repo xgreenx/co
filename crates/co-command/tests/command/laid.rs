@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use co_command::laid::{Laid, Places};
+use co_command::laid::{
+    Laid,
+    Places,
+};
 
 mod launcher;
 mod post_merge;

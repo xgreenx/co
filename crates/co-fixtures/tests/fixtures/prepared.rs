@@ -1,14 +1,22 @@
 //! `Prepared`: a folder made once and copied into each test.
 
-use std::error::Error;
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::thread;
-use std::time::Duration;
+use std::{
+    error::Error,
+    fs,
+    os::unix::fs::PermissionsExt,
+    sync::atomic::{
+        AtomicU32,
+        Ordering,
+    },
+    thread,
+    time::Duration,
+};
 
-use co_fixtures::store::GitStore;
-use co_fixtures::{Prepared, Suite};
+use co_fixtures::{
+    Prepared,
+    Suite,
+    store::GitStore,
+};
 
 /// Every test of the program shares one filling, and each copy is its own. Breaks: fill at each copy (eight fillings),
 /// or hand out the kept folder itself (the second test reads the first one's write).
@@ -30,7 +38,10 @@ fn a_folder_is_filled_once_and_each_copy_is_its_own() -> Result<(), Box<dyn Erro
         let copy = suite.root().join(n.to_string());
         FOLDER.copy(&copy)?;
         assert_eq!(fs::read_to_string(copy.join("bin/run"))?, "first");
-        assert_eq!(fs::metadata(copy.join("bin/run"))?.permissions().mode() & 0o777, 0o755);
+        assert_eq!(
+            fs::metadata(copy.join("bin/run"))?.permissions().mode() & 0o777,
+            0o755
+        );
     }
     // None when an earlier run of this build left it.
     assert!(FILLED.load(Ordering::SeqCst) <= 1);
@@ -53,7 +64,10 @@ fn a_folder_being_filled_is_never_copied_half() -> Result<(), Box<dyn Error>> {
             let copy = suite.root().join(n.to_string());
             scope.spawn(move || {
                 FOLDER.copy(&copy).expect("a copy");
-                assert_eq!(fs::read_to_string(copy.join("last")).expect("its file"), "whole");
+                assert_eq!(
+                    fs::read_to_string(copy.join("last")).expect("its file"),
+                    "whole"
+                );
             });
         }
     });
@@ -65,7 +79,10 @@ fn a_folder_being_filled_is_never_copied_half() -> Result<(), Box<dyn Error>> {
 fn a_store_opens_clean_at_its_first_commit() {
     let (one, two) = (GitStore::open(), GitStore::open());
     one.git(&["commit", "-q", "--allow-empty", "-m", "mine"]);
-    assert_eq!((one.base.as_str(), two.status()), (two.head().as_str(), String::new()));
+    assert_eq!(
+        (one.base.as_str(), two.status()),
+        (two.head().as_str(), String::new())
+    );
     assert_eq!(one.subjects(), ["mine"]);
     assert!(two.subjects().is_empty());
 }

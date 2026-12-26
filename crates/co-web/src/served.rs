@@ -1,12 +1,25 @@
 //! Which commit's page a running server serves, as the server itself says on its socket.
 
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::{
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    time::{
+        Duration,
+        Instant,
+    },
+};
 
-use co_core::daemon::Restart;
-use co_core::{Deadline as _, NotASha, Sha};
+use co_core::{
+    Deadline as _,
+    NotASha,
+    Sha,
+    daemon::Restart,
+};
 
 use crate::server::COMMIT;
 
@@ -57,7 +70,10 @@ impl PageSocket {
             stream.set_read_timeout(Some(left))?;
             stream.set_write_timeout(Some(left))?;
         }
-        write!(stream, "GET {COMMIT} HTTP/1.1\r\nHost: co\r\nConnection: close\r\n\r\n")?;
+        write!(
+            stream,
+            "GET {COMMIT} HTTP/1.1\r\nHost: co\r\nConnection: close\r\n\r\n"
+        )?;
         let mut answer = String::new();
         stream.take(MOST).read_to_string(&mut answer)?;
         if answer.is_empty() {

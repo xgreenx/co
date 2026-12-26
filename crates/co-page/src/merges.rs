@@ -1,25 +1,59 @@
 //! `page.merges`: whether complete requests merge by themselves, and the requests a member keeps from merging; and
 //! `page.merge_titles`: what those requests are called.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::slice;
-use std::sync::Arc;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashSet,
+    },
+    slice,
+    sync::Arc,
+};
 
-use co_core::company::OWNER_WORD;
-use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, MemberName, PrState, PullRequestRef, Refusal, Repo, Sha, WATCHER};
+use co_core::{
+    At,
+    Clock,
+    MemberName,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    Sha,
+    WATCHER,
+    company::OWNER_WORD,
+    daemon::{
+        Route,
+        Serves,
+    },
+};
 use co_github::Seen;
-use co_messages::members::KeptStaff;
-use co_messages::messages::record::PrHold;
-use co_messages::messages::room::Room;
-use co_messages::messages::self_merges::StartedMerge;
-use co_messages::messages::stops::SelfMergeSwitched;
-use co_messages::queue::{SelfMergeSwitch, SelfMergesRoute};
-use co_shown::{Line, Screens};
-use serde::{Deserialize, Serialize};
+use co_messages::{
+    members::KeptStaff,
+    messages::{
+        record::PrHold,
+        room::Room,
+        self_merges::StartedMerge,
+        stops::SelfMergeSwitched,
+    },
+    queue::{
+        SelfMergeSwitch,
+        SelfMergesRoute,
+    },
+};
+use co_shown::{
+    Line,
+    Screens,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
 /// `page.merges`: how merging by itself stands, and every hold.
 pub struct MergesRoute;
@@ -152,8 +186,10 @@ impl Serves for RequestMerges {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let since = SelfMergesRoute::first_day(self.clock.now());
         let (switched, holds, started) = self.room.read(|mailroom| {
-            let holds: Vec<PrHold> = mailroom.holds_by_age().into_iter().cloned().collect();
-            let started: Vec<StartedMerge> = mailroom.self_merges_since(since).rev().cloned().collect();
+            let holds: Vec<PrHold> =
+                mailroom.holds_by_age().into_iter().cloned().collect();
+            let started: Vec<StartedMerge> =
+                mailroom.self_merges_since(since).rev().cloned().collect();
             (mailroom.last_self_merge().cloned(), holds, started)
         });
         // A hold outlives the merge or the close of its request in the log.
@@ -164,11 +200,20 @@ impl Serves for RequestMerges {
                 .map(|(pr, _)| pr.clone())
                 .collect()
         })?;
-        let open: Vec<PrHold> = holds.into_iter().filter(|hold| !settled.contains(&hold.pr)).collect();
+        let open: Vec<PrHold> = holds
+            .into_iter()
+            .filter(|hold| !settled.contains(&hold.pr))
+            .collect();
         let all = open.len();
-        let holds: Vec<HeldRequest> = open.into_iter().filter_map(|hold| reader.held(hold)).collect();
+        let holds: Vec<HeldRequest> = open
+            .into_iter()
+            .filter_map(|hold| reader.held(hold))
+            .collect();
         let tried = started.len();
-        let mut merged: Vec<MergedRequest> = started.iter().filter_map(|merge| reader.merged(merge)).collect();
+        let mut merged: Vec<MergedRequest> = started
+            .iter()
+            .filter_map(|merge| reader.merged(merge))
+            .collect();
         let merged_hidden = tried - merged.len();
         let mut done = 0;
         merged.retain(|merge| {
@@ -182,7 +227,9 @@ impl Serves for RequestMerges {
         let named = |repo: Repo| reader.line(repo.name(), slice::from_ref(&repo));
         Ok(Merges {
             switched: switched.map(|switched| reader.switched(switched)),
-            repos: repos.ok().map(|repos| repos.into_iter().filter_map(named).collect()),
+            repos: repos
+                .ok()
+                .map(|repos| repos.into_iter().filter_map(named).collect()),
             hidden: all - holds.len(),
             holds,
             merged_hidden,
@@ -223,7 +270,10 @@ pub struct RequestTitle {
 /// What requests are called on GitHub.
 pub trait Titles: Send + Sync {
     /// The title of each of `prs` that the page may show; one that a stranger opened has none.
-    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>;
+    fn titles(
+        &self,
+        prs: &[PullRequestRef],
+    ) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>;
 }
 
 /// The daemon's answer to `page.merge_titles`.
@@ -242,9 +292,13 @@ impl Serves for ListedTitles {
         let Merges { holds, merged, .. } = self.merges.serve(())?;
         let held = holds.iter().map(|hold| &hold.pr);
         let listed = held.chain(merged.iter().map(|merge| &merge.pr));
-        let prs: BTreeSet<PullRequestRef> = listed.map(PrLink::request).collect::<Result<_, _>>()?;
+        let prs: BTreeSet<PullRequestRef> =
+            listed.map(PrLink::request).collect::<Result<_, _>>()?;
         let titles = self.titles.titles(&Vec::from_iter(prs))?;
-        let titled = |(pr, title): (PullRequestRef, Line)| RequestTitle { pr: pr.into(), title };
+        let titled = |(pr, title): (PullRequestRef, Line)| RequestTitle {
+            pr: pr.into(),
+            title,
+        };
         Ok(MergeTitles {
             titles: titles.into_iter().map(titled).collect(),
         })
@@ -254,11 +308,18 @@ impl Serves for ListedTitles {
 impl Reader {
     /// Whether the page may show `pr`.
     pub(crate) fn may_link(&self, pr: &PullRequestRef) -> bool {
-        !self.screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
+        !self
+            .screen
+            .names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
     }
 
     /// `hold` as the page shows it; none where it never shows the request.
-    fn held(&self, PrHold { pr, by, at, reason, .. }: PrHold) -> Option<HeldRequest> {
+    fn held(
+        &self,
+        PrHold {
+            pr, by, at, reason, ..
+        }: PrHold,
+    ) -> Option<HeldRequest> {
         if !self.may_link(&pr) {
             return None;
         }
@@ -273,32 +334,51 @@ impl Reader {
 
     /// `merge` as the page shows it; none where it never shows the request.
     fn merged(&self, merge: &StartedMerge) -> Option<MergedRequest> {
-        let StartedMerge { start, ended, commit } = merge;
+        let StartedMerge {
+            start,
+            ended,
+            commit,
+        } = merge;
         let pr = start.pr().filter(|pr| self.may_link(pr))?.clone();
         let repos = slice::from_ref(&pr.repo);
         let at = ended.as_ref().map_or(start.at, |ended| ended.at);
         let end = match ended.as_ref().map(|ended| &ended.seen) {
-            _ if merge.is_merged() => Ended::Merged(merge.by().and_then(|by| self.line(by, repos))),
+            _ if merge.is_merged() => {
+                Ended::Merged(merge.by().and_then(|by| self.line(by, repos)))
+            }
             Some(Seen::NotDone { why }) => Ended::NotMerged(self.line(why, repos)),
             Some(Seen::Unknown { why, .. }) => Ended::Untold(self.line(why, repos)),
-            Some(Seen::Done { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => Ended::Started,
+            Some(Seen::Done { .. } | Seen::Runs { .. } | Seen::Waits { .. }) | None => {
+                Ended::Started
+            }
         };
         Some(MergedRequest {
             at,
             end,
             commit: commit.as_ref().and_then(|commit| commit.parse().ok()),
-            approved: start.approved.iter().filter_map(|by| self.line(by, repos)).collect(),
+            approved: start
+                .approved
+                .iter()
+                .filter_map(|by| self.line(by, repos))
+                .collect(),
             pr: pr.into(),
         })
     }
 
     /// `switched` with its member's name.
-    fn switched(&self, SelfMergeSwitched { to, switch, pr }: SelfMergeSwitched) -> Switched {
+    fn switched(
+        &self,
+        SelfMergeSwitched { to, switch, pr }: SelfMergeSwitched,
+    ) -> Switched {
         let by = match switch.by.as_str() {
             OWNER_WORD => By::Owner,
             WATCHER => By::Co(pr.filter(|pr| self.may_link(pr)).map(PrLink::from)),
             session => By::Member(self.member(session)),
         };
-        Switched { to, by, at: switch.at }
+        Switched {
+            to,
+            by,
+            at: switch.at,
+        }
     }
 }

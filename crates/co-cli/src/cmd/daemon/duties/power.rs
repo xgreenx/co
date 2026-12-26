@@ -1,9 +1,17 @@
-use co_core::{Refusal, System};
-use co_watch::power::{Pmset, Power};
+use co_core::{
+    Refusal,
+    System,
+};
+use co_watch::power::{
+    Pmset,
+    Power,
+};
 
 use super::Starting;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::serves::Serves;
+use crate::cmd::daemon::{
+    common::Common,
+    serves::Serves,
+};
 
 impl Starting<'_> {
     /// Starts [`Power`], for the company's daemon on macOS alone.

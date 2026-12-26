@@ -1,16 +1,33 @@
 //! Which open pull request of a repository a change is best joined with, and how many of them there may be.
 
-use std::cmp::Reverse;
-use std::collections::BTreeSet;
-use std::fmt;
+use std::{
+    cmp::Reverse,
+    collections::BTreeSet,
+    fmt,
+};
 
-use co_core::{At, PullRequestRef, Repo};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    At,
+    PullRequestRef,
+    Repo,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
-use crate::github::GitHub;
-use crate::github::error::GitHubError;
-use crate::github::pull_request::{Ci, OpenPull, Outcome};
-use crate::mains::MainRow;
+use crate::{
+    github::{
+        GitHub,
+        error::GitHubError,
+        pull_request::{
+            Ci,
+            OpenPull,
+            Outcome,
+        },
+    },
+    mains::MainRow,
+};
 
 /// How the text of a pull request begins the line that says why it is joined with no other.
 pub const ALONE: &str = "Alone:";
@@ -50,7 +67,10 @@ impl Change<'_> {
     /// What its text says in a line that begins with `label`; none where nothing follows it.
     fn says(&self, label: &str) -> Option<&str> {
         let said = |line| str::trim(line).strip_prefix(label).map(str::trim);
-        self.text.lines().filter_map(said).find(|said| !said.is_empty())
+        self.text
+            .lines()
+            .filter_map(said)
+            .find(|said| !said.is_empty())
     }
 
     /// Whether its text says why it stands alone, or which red run it mends.
@@ -61,7 +81,9 @@ impl Change<'_> {
     /// Whether its text names `branch` among what it took in.
     pub fn took_in(&self, branch: &str) -> bool {
         let from = FromBranch(branch).to_string();
-        self.text.lines().any(|line| line.trim_end().ends_with(&from))
+        self.text
+            .lines()
+            .any(|line| line.trim_end().ends_with(&from))
     }
 
     /// The run that it mends, by the link in its text.
@@ -78,7 +100,9 @@ impl Change<'_> {
     /// How many of its folders `other` changes files in.
     fn folders(&self, other: &OpenPull) -> usize {
         let of = |files: &[String]| -> BTreeSet<String> {
-            let folder = |path: &String| path.rsplit_once('/').map(|(folder, _)| folder.to_owned());
+            let folder = |path: &String| {
+                path.rsplit_once('/').map(|(folder, _)| folder.to_owned())
+            };
             files.iter().filter_map(folder).collect()
         };
         of(self.files).intersection(&of(&other.files)).count()
@@ -111,7 +135,8 @@ impl OpenPull {
         let checks = github.checks(&drafts)?.whole()?;
         for one in open.iter_mut().filter(|one| one.draft) {
             let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
-            one.passed.take_if(|_| !checks.get(&one.pr).is_some_and(tested));
+            one.passed
+                .take_if(|_| !checks.get(&one.pr).is_some_and(tested));
         }
         Ok(open)
     }
@@ -154,7 +179,9 @@ pub struct Few {
 impl Few {
     /// For the repository `repo`, by its row of `rows`.
     pub fn of(rows: &[MainRow], repo: &str) -> Few {
-        let row = rows.iter().find(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
+        let row = rows
+            .iter()
+            .find(|row| row.repo.as_str().eq_ignore_ascii_case(repo));
         Few {
             base: row.map_or_else(|| "main".to_owned(), |row| row.branch.clone()),
             most: row.map_or(MainRow::most_ready(), |row| row.most_ready),

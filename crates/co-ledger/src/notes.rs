@@ -11,25 +11,68 @@ mod quotation;
 mod showing;
 
 pub use form::{
-    AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, On, Program, Shown, Text, TextError, Topic,
-    Touch, Without,
+    AnyOf,
+    Checked,
+    Event,
+    Form,
+    How,
+    Known,
+    KnownError,
+    Needed,
+    NoForm,
+    On,
+    Program,
+    Shown,
+    Text,
+    TextError,
+    Topic,
+    Touch,
+    Without,
 };
-pub use near::{Near, Topics};
-pub use place::{Place, Source};
+pub use near::{
+    Near,
+    Topics,
+};
+pub use place::{
+    Place,
+    Source,
+};
 pub use quotation::Quotation;
-pub use showing::{Showing, Showings};
+pub use showing::{
+    Showing,
+    Showings,
+};
 
-use co_core::{Approvals, At, NoteId, Refusal, blank};
-use co_store::log::LogRow;
-use co_store::task::Tasks;
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use co_core::{
+    Approvals,
+    At,
+    NoteId,
+    Refusal,
+    blank,
+};
+use co_store::{
+    log::LogRow,
+    task::Tasks,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+};
 
 use self::form::NoteMoment;
-use crate::log::{LogError, Rows, Version};
-use crate::signature::Signature;
+use crate::{
+    log::{
+        LogError,
+        Rows,
+        Version,
+    },
+    signature::Signature,
+};
 
 /// A note as its row in the log holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,7 +269,9 @@ impl Standing {
     /// The event that brings it by itself: the one a member gave it later, else the one it is needed for.
     pub fn event(&self) -> Option<&Event> {
         match (&self.moment, self.needed()) {
-            (Some(NoteMoment::Event(event)), _) | (_, Needed::Event(event)) => Some(event),
+            (Some(NoteMoment::Event(event)), _) | (_, Needed::Event(event)) => {
+                Some(event)
+            }
             (_, Needed::Topic(_)) => None,
         }
     }
@@ -293,7 +338,9 @@ impl Notes {
 
     /// The notes their reader let in, in the order they were written.
     pub fn live(&self) -> impl Iterator<Item = &Standing> {
-        self.held.values().filter(|standing| standing.state == State::Live)
+        self.held
+            .values()
+            .filter(|standing| standing.state == State::Live)
     }
 
     /// The live notes that an event brings: the only ones a member is shown, also where a question finds them.
@@ -303,13 +350,16 @@ impl Notes {
 
     /// The notes that wait for a reader, in the order they were written.
     pub fn waiting(&self) -> impl Iterator<Item = &Standing> {
-        self.held.values().filter(|standing| standing.state == State::Waiting)
+        self.held
+            .values()
+            .filter(|standing| standing.state == State::Waiting)
     }
 
     /// The notes not over whose source stands where `source` does, whatever words each quotes.
     pub fn resting_on(&self, source: &Source) -> impl Iterator<Item = &Standing> {
         self.held.values().filter(move |standing| {
-            !matches!(standing.state, State::Ended(_)) && standing.note.form.source.same_place(source)
+            !matches!(standing.state, State::Ended(_))
+                && standing.note.form.source.same_place(source)
         })
     }
 
@@ -332,17 +382,28 @@ impl Notes {
 
     /// The note `by` writes at `now` while it works on `task`, which waits for a reader, and the line that records it.
     /// Refused when it extends a note that is over, or replaces one that is not live.
-    pub fn add(&self, form: Checked, by: &str, task: Option<String>, now: At) -> Result<(Standing, Line), Refusal> {
+    pub fn add(
+        &self,
+        form: Checked,
+        by: &str,
+        task: Option<String>,
+        now: At,
+    ) -> Result<(Standing, Line), Refusal> {
         let form = Form::from(form);
         for touch in &form.touches {
-            let Known::Note(old) = touch.what else { continue };
+            let Known::Note(old) = touch.what else {
+                continue
+            };
             let state = self.note(old)?.state;
             let stands = match touch.how {
                 How::Extends => !matches!(state, State::Ended(_)),
                 How::Replaces => state == State::Live,
             };
             if !stands {
-                return Err(Refusal::new(format!("{old} is {state}: no note {} it", touch.how)));
+                return Err(Refusal::new(format!(
+                    "{old} is {state}: no note {} it",
+                    touch.how
+                )));
             }
         }
         let last = self.held.last_key_value().map(|(id, _)| *id);
@@ -375,7 +436,10 @@ impl Notes {
             )));
         }
         if let Move::Live { topic, found, text } = &to {
-            topic.iter().chain(found).try_for_each(|topic| topic.check(approvals))?;
+            topic
+                .iter()
+                .chain(found)
+                .try_for_each(|topic| topic.check(approvals))?;
             if let Some(text) = text {
                 let text = text.clone();
                 Form {

@@ -1,15 +1,38 @@
 //! Each member's queue of asks: a message to it that owes an answer waits there from the genesis line on,
 //! until the member answers it, hands it on or parks it until an event; and the member a role's message goes to.
 
-use std::convert::Infallible;
-use std::time::Duration;
+use std::{
+    convert::Infallible,
+    time::Duration,
+};
 
-use co_core::{At, PullRequestRef};
-use co_messages::messages::WATCHER;
-use co_messages::messages::inbox::Inbox;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Merge, MergeLine, MessageId, Parked, Read, Record, Sent, Settling, Until};
-use co_messages::messages::room::{Room, Unappended};
+use co_core::{
+    At,
+    PullRequestRef,
+};
+use co_messages::messages::{
+    WATCHER,
+    inbox::Inbox,
+    mailroom::{
+        History,
+        Mailroom,
+    },
+    record::{
+        Merge,
+        MergeLine,
+        MessageId,
+        Parked,
+        Read,
+        Record,
+        Sent,
+        Settling,
+        Until,
+    },
+    room::{
+        Room,
+        Unappended,
+    },
+};
 use tempfile::TempDir;
 
 use crate::mailroom::id;
@@ -78,7 +101,10 @@ fn park(n: u32, by: &str, until: Until) -> Record {
 
 /// A mailroom started from a history of `before`, with `after` appended past its genesis line.
 fn started(before: &[Record], after: &[Record]) -> (TempDir, Room) {
-    let log: String = before.iter().map(|r| r.line().expect("a line") + "\n").collect();
+    let log: String = before
+        .iter()
+        .map(|r| r.line().expect("a line") + "\n")
+        .collect();
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("messages");
     let history = History {
@@ -119,12 +145,17 @@ impl Look for Room {
 }
 
 #[test]
-fn a_message_that_owes_an_answer_asks_from_the_genesis_line_on_and_one_before_it_asks_nothing() {
+fn a_message_that_owes_an_answer_asks_from_the_genesis_line_on_and_one_before_it_asks_nothing()
+ {
     let old = Record::Sent(sent(1, LEAD, &[DEV]));
     let (_folder, room) = started(&[old], &[Record::Sent(sent(2, LEAD, &[DEV, ARCH]))]);
     assert_eq!(room.queue(DEV), [id(2)]);
     assert_eq!(room.queue(ARCH), [id(2)]);
-    assert_eq!(room.queue(LEAD), [], "a sender's own message asks it nothing");
+    assert_eq!(
+        room.queue(LEAD),
+        [],
+        "a sender's own message asks it nothing"
+    );
     assert_eq!(
         room.inbox(DEV).unread().count(),
         2,
@@ -208,7 +239,10 @@ fn a_park_until_a_message_answered_already_leaves_the_ask_in_the_queue() {
     assert_eq!(room.queue(DEV), [id(1)]);
     let (_folder, room) = started(
         &[Record::Sent(mine.clone()), Record::Sent(answer(3, &mine))],
-        &[Record::Sent(sent(4, LEAD, &[DEV])), park(4, DEV, Until::Answer(id(2)))],
+        &[
+            Record::Sent(sent(4, LEAD, &[DEV])),
+            park(4, DEV, Until::Answer(id(2))),
+        ],
     );
     assert!(
         room.read(|mailroom| mailroom.answered(id(2))),
@@ -219,7 +253,8 @@ fn a_park_until_a_message_answered_already_leaves_the_ask_in_the_queue() {
 
 /// Break: keep the settle in memory alone, and a restarted daemon parks the ask again until GitHub tells it anew.
 #[test]
-fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stays_back_after_a_reopen() {
+fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stays_back_after_a_reopen()
+ {
     let pr = PR.parse().expect("a pull request");
     let (folder, room) = started(
         &[],
@@ -229,9 +264,13 @@ fn an_ask_parked_until_a_pull_request_returns_once_its_settle_is_logged_and_stay
         ],
     );
     assert!(room.read(|mailroom| mailroom.waits_on(&pr)));
-    let other = "https://github.com/o/r/pull/8".parse().expect("a pull request");
+    let other = "https://github.com/o/r/pull/8"
+        .parse()
+        .expect("a pull request");
     assert!(
-        !room.settle(&other, at(5), Settling::Closed).expect("a settle"),
+        !room
+            .settle(&other, at(5), Settling::Closed)
+            .expect("a settle"),
         "no ask waits on 8"
     );
     assert_eq!(room.queue(DEV), []);
@@ -266,7 +305,10 @@ impl Heard for Room {
         let of = |sent: &Sent| (sent.text.clone(), sent.prompts());
         self.read(|mailroom| {
             let unread = mailroom.inbox(member).unread();
-            unread.filter(|sent| sent.sender == WATCHER).map(of).collect()
+            unread
+                .filter(|sent| sent.sender == WATCHER)
+                .map(of)
+                .collect()
         })
     }
 
@@ -280,7 +322,12 @@ impl Heard for Room {
 /// Two asks of the lead's to the developer, which it parked until `until`.
 fn both_parked(until: &Until) -> [Record; 4] {
     let ask = |n| Record::Sent(sent(n, LEAD, &[DEV]));
-    [ask(1), ask(2), park(1, DEV, until.clone()), park(2, DEV, until.clone())]
+    [
+        ask(1),
+        ask(2),
+        park(1, DEV, until.clone()),
+        park(2, DEV, until.clone()),
+    ]
 }
 
 /// Break: return the asks and write nothing, and a member that parked them and went idle sleeps on.
@@ -342,7 +389,10 @@ fn a_settle_that_ends_a_parked_merge_line_names_only_what_is_back() {
         let (_folder, room) = started(&[], &begins);
         assert!(room.settle(&pr, at(5), how).expect("a settle"));
         assert_eq!(room.queue(DEV), [id(2)]);
-        let back = format!("{PR} {word}. Back in your queue, parked until then: {}.", id(2));
+        let back = format!(
+            "{PR} {word}. Back in your queue, parked until then: {}.",
+            id(2)
+        );
         assert_eq!(room.told(DEV), [(back, true)]);
     }
 }
@@ -368,7 +418,11 @@ fn an_answer_wakes_who_parked_until_it_unless_it_reaches_them_itself() {
     assert_eq!(room.told(LEAD), []);
 
     let mine = sent(3, DEV, &[ARCH]);
-    let begins = [&[Record::Sent(mine.clone())][..], &both_parked(&Until::Answer(id(3)))].concat();
+    let begins = [
+        &[Record::Sent(mine.clone())][..],
+        &both_parked(&Until::Answer(id(3))),
+    ]
+    .concat();
     let (_folder, room) = started(&[], &begins);
     room.say(answer(4, &mine));
     assert_eq!(room.queue(DEV), [id(1), id(2)]);
@@ -420,7 +474,8 @@ fn a_park_by_another_member_or_of_no_ask_changes_nothing() {
 }
 
 #[test]
-fn a_roles_message_goes_to_a_free_member_else_the_least_loaded_else_the_oldest_last_message() {
+fn a_roles_message_goes_to_a_free_member_else_the_least_loaded_else_the_oldest_last_message()
+ {
     let (_folder, room) = started(
         &[],
         &[
@@ -485,7 +540,11 @@ fn a_read_ask_in_the_queue_is_work_and_a_parked_one_is_none() {
         ],
     );
     assert_eq!(room.inbox("dev_1").load(), 1);
-    assert_eq!(room.inbox("dev_4").load(), 1, "an unread ask is one piece of work");
+    assert_eq!(
+        room.inbox("dev_4").load(),
+        1,
+        "an unread ask is one piece of work"
+    );
     assert_eq!(room.inbox("dev_2").load(), 0);
     assert!(room.settle(&pr, at(5), Settling::Closed).expect("a settle"));
     assert_eq!(room.queue("dev_2"), [id(2)], "back from its park");
@@ -514,7 +573,10 @@ fn a_free_spare_stands_in_only_when_no_member_is_free() {
         Some("perf_2"),
         "the free spare with the oldest last message"
     );
-    assert_eq!(room.dispatch(&["rev_1", "rev_2"], &["perf_2"]), Some("rev_2"));
+    assert_eq!(
+        room.dispatch(&["rev_1", "rev_2"], &["perf_2"]),
+        Some("rev_2")
+    );
     assert_eq!(
         room.dispatch(&["rev_1"], &["perf_1"]),
         Some("rev_1"),

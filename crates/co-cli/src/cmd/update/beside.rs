@@ -1,15 +1,39 @@
 //! The folder an installed `co` finds beside it: who does each act on GitHub, the company's programs that do some, and
 //! the App's settings, all of one commit.
 
-use std::collections::BTreeMap;
-use std::fs::{self, DirBuilder, OpenOptions, Permissions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Component, Path};
+use std::{
+    collections::BTreeMap,
+    fs::{
+        self,
+        DirBuilder,
+        OpenOptions,
+        Permissions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    os::unix::fs::{
+        DirBuilderExt as _,
+        OpenOptionsExt as _,
+        PermissionsExt as _,
+    },
+    path::{
+        Component,
+        Path,
+    },
+};
 
 use co_core::IfThere as _;
-use co_github::{GitObjectError, GitObjects};
-use rustix::fs::{CWD, RenameFlags, renameat_with};
+use co_github::{
+    GitObjectError,
+    GitObjects,
+};
+use rustix::fs::{
+    CWD,
+    RenameFlags,
+    renameat_with,
+};
 use thiserror::Error;
 
 /// The tables and the programs, in the main checkout.
@@ -78,7 +102,10 @@ impl Listed {
 
     /// What [`CONTENT`] reads for these files: the id of each, a line each.
     pub(crate) fn ids(&self) -> String {
-        self.0.values().map(|held| format!("{}\n", held.id)).collect()
+        self.0
+            .values()
+            .map(|held| format!("{}\n", held.id))
+            .collect()
     }
 
     /// These files with their content, as [`CONTENT`] `printed` it for [`Listed::ids`].
@@ -93,7 +120,10 @@ impl Listed {
     }
 
     /// The files that git printed, each by what `name` takes of its path.
-    fn named(printed: &[u8], name: impl Fn(&str) -> Option<&str>) -> Result<Listed, NoFile> {
+    fn named(
+        printed: &[u8],
+        name: impl Fn(&str) -> Option<&str>,
+    ) -> Result<Listed, NoFile> {
         let printed = String::from_utf8_lossy(printed);
         let files = printed.split_terminator('\0').map(|line| {
             let unknown = || NoFile::Unknown(line.to_owned());
@@ -104,7 +134,9 @@ impl Listed {
                 _ => return Err(NoFile::NotPlain(path.to_owned())),
             };
             let id = what.rsplit(' ').next().ok_or_else(unknown)?.to_owned();
-            let name = name(path).ok_or_else(|| NoFile::Outside(path.to_owned()))?.to_owned();
+            let name = name(path)
+                .ok_or_else(|| NoFile::Outside(path.to_owned()))?
+                .to_owned();
             Ok((name, Held { id, runs }))
         });
         Ok(Listed(files.collect::<Result<_, _>>()?))
@@ -124,7 +156,8 @@ impl Folder {
         for entry in entries {
             let entry = entry?;
             let name = entry.file_name();
-            let Some((held, content)) = name.to_str().and_then(|name| self.0.get(name)) else {
+            let Some((held, content)) = name.to_str().and_then(|name| self.0.get(name))
+            else {
                 return Ok(false);
             };
             let meta = entry.metadata()?;
@@ -171,7 +204,9 @@ impl Folder {
                 fs::rename(folder, staged)?;
             }
             (false, false) => return fs::rename(staged, folder),
-            (false, true) => renameat_with(CWD, staged, CWD, folder, RenameFlags::EXCHANGE)?,
+            (false, true) => {
+                renameat_with(CWD, staged, CWD, folder, RenameFlags::EXCHANGE)?
+            }
         }
         fs::remove_dir_all(staged)
     }

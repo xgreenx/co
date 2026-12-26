@@ -1,14 +1,19 @@
 //! What each part of the program costs while it works: its threads' processor time and what they asked of the system.
 
-use std::cell::Cell;
-use std::collections::BTreeMap;
-use std::mem;
-use std::ops::AddAssign;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    mem,
+    ops::AddAssign,
+    sync::Mutex,
+    time::Duration,
+};
 
 use co_core::Whole as _;
-use co_sys::{ThisThread, Used};
+use co_sys::{
+    ThisThread,
+    Used,
+};
 
 use crate::github::counts::Part;
 
@@ -115,7 +120,9 @@ pub(crate) struct Working {
 impl Working {
     /// What this thread does from now on for `part`, as so many `turns` of it.
     pub(crate) fn begins(part: Part, turns: u64) -> Working {
-        let since = BETWEEN.try_with(Between::counts).unwrap_or_else(|_| Spent::here());
+        let since = BETWEEN
+            .try_with(Between::counts)
+            .unwrap_or_else(|_| Spent::here());
         Working { part, turns, since }
     }
 }

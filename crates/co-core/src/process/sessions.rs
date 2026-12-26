@@ -1,16 +1,33 @@
 //! What the session records say of the members: which Claude conversations are a member's, which one a wake
 //! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
 
-use std::path::PathBuf;
-use std::{fs, io, iter};
+use std::{
+    fs,
+    io,
+    iter,
+    path::PathBuf,
+};
 
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
-use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::there::IfThere as _;
-use crate::{At, Home, LastChange as _, Refuses};
+use super::{
+    Pid,
+    SessionRecord,
+    SessionRecords,
+    lstart,
+};
+use crate::{
+    At,
+    Home,
+    LastChange as _,
+    Refuses,
+    there::IfThere as _,
+};
 
 /// Claude Code's folder of session records does not list, so nobody can tell which sessions run.
 #[derive(Debug, Error)]
@@ -73,7 +90,9 @@ impl SessionRecord {
         let Some(pid) = self.pid else {
             return false;
         };
-        Pid(pid).read().is_some_and(|proc| self.started_at(proc.since))
+        Pid(pid)
+            .read()
+            .is_some_and(|proc| self.started_at(proc.since))
     }
 
     /// Whether its process is the one that started at `since`, seconds since the epoch: claude records the start as
@@ -95,7 +114,9 @@ impl SessionRecord {
 
     /// Since when its claude runs a turn, stands at a question, or waits for a turn.
     fn since(&self) -> Option<At> {
-        Timestamp::from_millisecond(self.status_updated_at?).ok().map(At::from)
+        Timestamp::from_millisecond(self.status_updated_at?)
+            .ok()
+            .map(At::from)
     }
 
     /// Whether its process runs for `member`: the app started it with the member's host session id, or the member is a
@@ -130,7 +151,10 @@ impl SessionRecords {
     pub fn all(&self) -> Result<Sessions, SessionsError> {
         let files = self.files()?;
         Ok(Sessions(
-            files.iter().filter_map(|file| SessionRecord::read(file)).collect(),
+            files
+                .iter()
+                .filter_map(|file| SessionRecord::read(file))
+                .collect(),
         ))
     }
 
@@ -138,7 +162,9 @@ impl SessionRecords {
     /// writes it.
     pub fn pids(&self) -> Result<Vec<i32>, SessionsError> {
         let files = self.files()?;
-        let named = files.iter().filter_map(|file| file.file_stem()?.to_str()?.parse().ok());
+        let named = files
+            .iter()
+            .filter_map(|file| file.file_stem()?.to_str()?.parse().ok());
         Ok(named.collect())
     }
 
@@ -155,7 +181,10 @@ impl SessionRecords {
         for entry in entries {
             files.push(entry.map_err(unread)?.path());
         }
-        files.retain(|file| file.extension().is_some_and(|extension| extension == "json"));
+        files.retain(|file| {
+            file.extension()
+                .is_some_and(|extension| extension == "json")
+        });
         Ok(files)
     }
 }
@@ -174,7 +203,10 @@ impl Sessions {
         let mut mine: Vec<&SessionRecord> = self
             .0
             .iter()
-            .filter(|r| r.runs_for(member) || last.is_some_and(|last| r.session_id.as_deref() == Some(last)))
+            .filter(|r| {
+                r.runs_for(member)
+                    || last.is_some_and(|last| r.session_id.as_deref() == Some(last))
+            })
             .collect();
         mine.sort_by_key(|r| r.updated_at.unwrap_or(0));
         let claude = match (last, mine.last()) {
@@ -187,27 +219,51 @@ impl Sessions {
 
     /// The state of the member whose session is `member`: working, stuck or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
-    pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
+    pub fn presence(
+        &self,
+        member: &str,
+        alive: impl Fn(&SessionRecord) -> bool,
+        woke: bool,
+    ) -> Presence {
         self.attendance(member, alive, woke).state
     }
 
     /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, is
     /// stuck since the first question came, and waits since the last of its sessions ended a turn.
-    pub fn attendance(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Attendance {
-        let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
+    pub fn attendance(
+        &self,
+        member: &str,
+        alive: impl Fn(&SessionRecord) -> bool,
+        woke: bool,
+    ) -> Attendance {
+        let live: Vec<&SessionRecord> = self
+            .0
+            .iter()
+            .filter(|r| r.runs_for(member) && alive(r))
+            .collect();
         let first = |is: fn(&SessionRecord) -> bool| {
             let mut those = live.iter().copied().filter(|record| is(record)).peekable();
             those.peek()?;
             Some(those.filter_map(SessionRecord::since).min())
         };
         let (state, since) = if live.is_empty() {
-            (if woke { Presence::Headless } else { Presence::Down }, None)
+            (
+                if woke {
+                    Presence::Headless
+                } else {
+                    Presence::Down
+                },
+                None,
+            )
         } else if let Some(since) = first(SessionRecord::busy) {
             (Presence::Working, since)
         } else if let Some(since) = first(SessionRecord::stuck) {
             (Presence::Stuck, since)
         } else {
-            (Presence::Idle, live.into_iter().filter_map(SessionRecord::since).max())
+            (
+                Presence::Idle,
+                live.into_iter().filter_map(SessionRecord::since).max(),
+            )
         };
         Attendance { state, since }
     }
@@ -228,7 +284,9 @@ impl Wakes {
         let path = self.0.join(format!("{member}.json"));
         let ended = fs::metadata(&path).ok()?.changed()?;
         let raw = fs::read(&path).ok()?;
-        let answered = raw.is_empty() || serde_json::from_slice(&raw).is_ok_and(|result: WakeResult| !result.is_error);
+        let answered = raw.is_empty()
+            || serde_json::from_slice(&raw)
+                .is_ok_and(|result: WakeResult| !result.is_error);
         answered.then(|| At::from(ended))
     }
 }

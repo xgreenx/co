@@ -1,23 +1,46 @@
 //! For whom a decision holds and what ends it, and whether it holds at a moment, which the plan, the task's state and
 //! the calendar answer: closing a row needs no second step.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeMap;
-use std::fmt;
-use std::rc::Rc;
-use std::str::FromStr;
-use std::sync::Arc;
+use std::{
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::BTreeMap,
+    fmt,
+    rc::Rc,
+    str::FromStr,
+    sync::Arc,
+};
 
-use co_core::{DecisionId, OneLine as _, Refusal, Refuses, Repo, TaskId};
-use co_store::task::Tasks;
-use co_store::{Plan, Row};
+use co_core::{
+    DecisionId,
+    OneLine as _,
+    Refusal,
+    Refuses,
+    Repo,
+    TaskId,
+};
+use co_store::{
+    Plan,
+    Row,
+    task::Tasks,
+};
 use jiff::civil::Date;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use thiserror::Error;
 
 use super::CheckError;
-use crate::day::Day;
-use crate::projects::{ProjectName, Projects};
+use crate::{
+    day::Day,
+    projects::{
+        ProjectName,
+        Projects,
+    },
+};
 
 /// For whom a decision holds, and what ends it: only the pairs that fit each other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +114,9 @@ pub struct LevelError(String);
 
 /// A text that is no end.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-#[error("{0:?} is no end: used, rows, task, a day such as 2026-12-31, \"when <words>\" or replaced")]
+#[error(
+    "{0:?} is no end: used, rows, task, a day such as 2026-12-31, \"when <words>\" or replaced"
+)]
 pub struct EndsError(String);
 
 /// Why a level and an end make no reach.
@@ -104,7 +129,9 @@ pub enum ReachError {
     #[error("a decision for the whole task names no rows to end with")]
     NoRows,
     /// A task's decision ends with its task at the latest.
-    #[error("only a decision for a repository, a project or the company holds until another replaces it")]
+    #[error(
+        "only a decision for a repository, a project or the company holds until another replaces it"
+    )]
     Endless,
     /// An event without words is found by nobody.
     #[error("the event that ends it needs words")]
@@ -165,11 +192,14 @@ impl Reach {
         };
         match (&level, &ends) {
             (_, Ends::When(event)) if event.is_empty() => Err(ReachError::NoEvent),
-            (Level::Task { rows, .. }, Ends::Rows) if rows.is_empty() => Err(ReachError::NoRows),
-            (Level::Task { .. }, Ends::Replaced) => Err(ReachError::Endless),
-            (Level::Repository(_) | Level::Project(_) | Level::Company, Ends::Rows | Ends::Task) => {
-                Err(ReachError::NoTask)
+            (Level::Task { rows, .. }, Ends::Rows) if rows.is_empty() => {
+                Err(ReachError::NoRows)
             }
+            (Level::Task { .. }, Ends::Replaced) => Err(ReachError::Endless),
+            (
+                Level::Repository(_) | Level::Project(_) | Level::Company,
+                Ends::Rows | Ends::Task,
+            ) => Err(ReachError::NoTask),
             _ => Ok(Reach { level, ends }),
         }
     }
@@ -185,21 +215,36 @@ impl Reach {
     }
 
     /// Refused when its task, one of its rows or its project is none that `tasks` or `projects` hold.
-    pub fn check(&self, tasks: &(impl Tasks + ?Sized), projects: &Projects) -> Result<(), CheckError> {
+    pub fn check(
+        &self,
+        tasks: &(impl Tasks + ?Sized),
+        projects: &Projects,
+    ) -> Result<(), CheckError> {
         match &self.level {
             Level::Task { task, rows } => {
                 if !tasks.folders()?.contains(task.as_str()) {
                     return Err(Refusal::new(format!("{task} is no task")).into());
                 }
                 let plan = tasks.plan(task.as_str())?.rows();
-                match rows.iter().find(|name| !plan.iter().any(|row| name.names(row))) {
-                    Some(name) => Err(Refusal::new(format!("the plan of {task} has no row {name}")).into()),
+                match rows
+                    .iter()
+                    .find(|name| !plan.iter().any(|row| name.names(row)))
+                {
+                    Some(name) => Err(Refusal::new(format!(
+                        "the plan of {task} has no row {name}"
+                    ))
+                    .into()),
                     None => Ok(()),
                 }
             }
             Level::Project(name) if !projects.has(name) => {
-                let known: Vec<String> = projects.names().map(ToString::to_string).collect();
-                Err(Refusal::new(format!("{name} is no project; there are: {}", known.join(", "))).into())
+                let known: Vec<String> =
+                    projects.names().map(ToString::to_string).collect();
+                Err(Refusal::new(format!(
+                    "{name} is no project; there are: {}",
+                    known.join(", ")
+                ))
+                .into())
             }
             Level::Project(_) | Level::Repository(_) | Level::Company => Ok(()),
         }
@@ -244,7 +289,9 @@ impl FromStr for RowName {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match Row::id_of(text) {
-            name if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c == '|' || c == ',') => {
+            name if name.is_empty()
+                || name.contains(|c: char| c.is_whitespace() || c == '|' || c == ',') =>
+            {
                 Err(RowNameError(text.to_owned()))
             }
             name => Ok(RowName(name.to_owned())),
@@ -295,7 +342,8 @@ impl fmt::Display for Level {
             Level::Task { rows, .. } => match rows.as_slice() {
                 [] => f.write_str("whole task"),
                 rows => {
-                    let names: Vec<String> = rows.iter().map(ToString::to_string).collect();
+                    let names: Vec<String> =
+                        rows.iter().map(ToString::to_string).collect();
                     let word = if rows.len() == 1 { "row" } else { "rows" };
                     write!(f, "{word} {}", names.join(", "))
                 }
@@ -356,7 +404,10 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
     }
 
     /// The moment with each of `tasks`, by its id, open or not as its caller keeps it, read from no log.
-    pub fn knowing(self, tasks: impl IntoIterator<Item = (String, bool)>) -> Moment<'t, T> {
+    pub fn knowing(
+        self,
+        tasks: impl IntoIterator<Item = (String, bool)>,
+    ) -> Moment<'t, T> {
         let known = tasks.into_iter().map(|(task, open)| {
             let plan = OnceCell::new();
             (task, Some(Rc::new(State { open, plan })))
@@ -373,7 +424,9 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         };
         let ended = match (&reach.ends, &reach.level, &state) {
             (Ends::Used, ..) => Some(Over::Used),
-            (Ends::On(last), ..) => (last.date() < self.today).then_some(Over::Past(*last)),
+            (Ends::On(last), ..) => {
+                (last.date() < self.today).then_some(Over::Past(*last))
+            }
             (Ends::Rows, Level::Task { task, rows }, Some(state)) => self
                 .rows(task, state)
                 .filter(|plan| rows.iter().all(|name| name.closed_in(plan)))
@@ -398,7 +451,9 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
                 None
             }
         };
-        self.read.borrow_mut().insert(task.to_string(), state.clone());
+        self.read
+            .borrow_mut()
+            .insert(task.to_string(), state.clone());
         state
     }
 
@@ -411,6 +466,10 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
             );
             plan.ok()
         };
-        state.plan.get_or_init(read).as_ref().map(|plan| plan.every())
+        state
+            .plan
+            .get_or_init(read)
+            .as_ref()
+            .map(|plan| plan.every())
     }
 }

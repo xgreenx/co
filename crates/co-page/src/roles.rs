@@ -3,28 +3,57 @@
 mod commits;
 mod parts;
 
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::PathBuf,
+    sync::Arc,
+};
 
-use co_core::daemon::{Route, Serves};
 use co_core::{
-    At, Build, Effort, GitDir, IfThere as _, MemberName, ORIGIN_MAIN, PullRequestRef, Refusal, Repo, RoleSettings,
+    At,
+    Build,
+    Effort,
+    GitDir,
+    IfThere as _,
+    MemberName,
+    ORIGIN_MAIN,
+    PullRequestRef,
+    Refusal,
+    Repo,
+    RoleSettings,
+    daemon::{
+        Route,
+        Serves,
+    },
 };
 use co_messages::members::KeptStaff;
-use co_roles::roles::{Checkout, Committed, Read, Role, TaskPin};
-use co_shown::{Line, Screens};
+use co_roles::roles::{
+    Checkout,
+    Committed,
+    Read,
+    Role,
+    TaskPin,
+};
+use co_shown::{
+    Line,
+    Screens,
+};
 use co_store::settings::Settings;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 pub use commits::Commits;
 pub use parts::PromptPart;
 
 use commits::RolesAt;
 
-use crate::link::PrLink;
-use crate::reader::Reader;
+use crate::{
+    link::PrLink,
+    reader::Reader,
+};
 
 /// `page.roles`: each role's setup, in the order of the company's list.
 pub struct RolesRoute;
@@ -196,11 +225,18 @@ struct Pinned {
 
 impl RoleSetups {
     fn source(&self) -> Result<Source, Refusal> {
-        let git = GitDir::of(&self.main)
-            .ok_or_else(|| Refusal::new(format!("page.roles: {} is no checkout", self.main.display())))?;
-        let commit = git
-            .commit(ORIGIN_MAIN)
-            .ok_or_else(|| Refusal::new(format!("page.roles: {} has no {ORIGIN_MAIN}", self.main.display())))?;
+        let git = GitDir::of(&self.main).ok_or_else(|| {
+            Refusal::new(format!(
+                "page.roles: {} is no checkout",
+                self.main.display()
+            ))
+        })?;
+        let commit = git.commit(ORIGIN_MAIN).ok_or_else(|| {
+            Refusal::new(format!(
+                "page.roles: {} has no {ORIGIN_MAIN}",
+                self.main.display()
+            ))
+        })?;
         let main = TaskPin::new(&self.main, &commit);
         let refused = |e| Refusal::new(format!("page.roles: {e}"));
         let holders = self.staff.read(|_, roster| {
@@ -233,7 +269,9 @@ impl RoleSetups {
         let mut members = BTreeMap::new();
         for (commit, names) in kept {
             // A pin this checkout no longer has says nothing of its members' prompts.
-            let Some(committed) = read.get(&commit) else { continue };
+            let Some(committed) = read.get(&commit) else {
+                continue
+            };
             members.extend(names.into_iter().map(|name| (name, Arc::clone(committed))));
         }
         Ok(Pinned {
@@ -244,16 +282,19 @@ impl RoleSetups {
 
     /// The names of the account's skills, sorted; none where it has no folder of them.
     fn skills(&self) -> Vec<String> {
-        let folders = fs::read_dir(&self.skills).if_there().unwrap_or_else(|error| {
-            tracing::warn!(%error, "co-page: the page shows no skill");
-            None
-        });
+        let folders = fs::read_dir(&self.skills)
+            .if_there()
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "co-page: the page shows no skill");
+                None
+            });
         let names = folders
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|folder| folder.file_name().into_string().ok());
-        let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();
+        let mut names: Vec<String> =
+            names.filter(|name| !name.starts_with('.')).collect();
         names.sort_unstable();
         names
     }
@@ -261,7 +302,8 @@ impl RoleSetups {
     /// `role` with `prompt`, its prompt on `main`.
     fn setup(&self, role: &Role, prompt: &str, source: &Source) -> Option<RoleSetup> {
         let line = |text: &str| source.reader.line(text, &source.repos);
-        let lines = |texts: &[String]| texts.iter().filter_map(|text| line(text)).collect();
+        let lines =
+            |texts: &[String]| texts.iter().filter_map(|text| line(text)).collect();
         let named = source.skills.iter().filter(|skill| names(prompt, skill));
         let reads = source.main.catalog.common_read.iter().chain(&role.read);
         let setup = RoleSetup {
@@ -269,7 +311,12 @@ impl RoleSetups {
             title: line(&role.title)?,
             description: line(&role.description),
             model: line(&role.model)?,
-            effort: source.settings.get(&role.key).copied().unwrap_or_default().effort,
+            effort: source
+                .settings
+                .get(&role.key)
+                .copied()
+                .unwrap_or_default()
+                .effort,
             tools: lines(&role.tools),
             skills: named.filter_map(|skill| line(skill)).collect(),
             opens: reads.filter_map(|read| source.opens(read)).collect(),
@@ -297,7 +344,9 @@ impl RoleSetups {
         let routing = &self.settings.now().config.routing;
         let always = routing.always.iter().map(|group| (ALWAYS, group));
         let importances = routing.importance.iter();
-        let tagged = importances.flat_map(|(name, groups)| groups.iter().map(move |group| (name.as_str(), group)));
+        let tagged = importances.flat_map(|(name, groups)| {
+            groups.iter().map(move |group| (name.as_str(), group))
+        });
         let given = always
             .chain(tagged)
             .filter(|(_, group)| group.iter().any(|role| role == key));
@@ -344,7 +393,8 @@ impl Source {
 
     /// The members that hold role `key`, and whether each last read the prompt `main` has.
     fn holders(&self, key: &str) -> Vec<RoleHolder> {
-        let prompt = |committed: &Arc<Committed>| committed.prompts.get(&file(key)).cloned();
+        let prompt =
+            |committed: &Arc<Committed>| committed.prompts.get(&file(key)).cloned();
         let main = self.pinned.main.as_ref().and_then(prompt);
         let holding = self.holders.iter().filter(|(_, role)| role == key);
         holding
@@ -353,7 +403,10 @@ impl Source {
                 let read = self.pinned.members.get(name).map(prompt);
                 Some(RoleHolder {
                     name: name.parse().ok()?,
-                    current: main.as_ref().zip(read).map(|(main, read)| read.as_ref() == Some(main)),
+                    current: main
+                        .as_ref()
+                        .zip(read)
+                        .map(|(main, read)| read.as_ref() == Some(main)),
                 })
             })
             .collect()
@@ -363,16 +416,21 @@ impl Source {
     fn changed(&self, file: &str) -> Option<Changed> {
         let change = self.main.changes.get(file)?;
         let repo = self.repos.first();
-        let pr = repo.zip(change.number).map(|(repo, number)| PullRequestRef {
-            repo: repo.clone(),
-            number,
-        });
+        let pr = repo
+            .zip(change.number)
+            .map(|(repo, number)| PullRequestRef {
+                repo: repo.clone(),
+                number,
+            });
         let link = pr.as_ref().map(PullRequestRef::to_string);
         let texts = link.as_deref().into_iter().chain([change.subject.as_str()]);
         let shown = !self.reader.screen.names(texts, &self.repos);
         Some(Changed {
             at: change.at,
-            subject: self.reader.line(&change.subject, &self.repos).filter(|_| shown),
+            subject: self
+                .reader
+                .line(&change.subject, &self.repos)
+                .filter(|_| shown),
             pr: pr.filter(|_| shown).map(PrLink::from),
         })
     }
@@ -393,7 +451,10 @@ impl RoleSetup {
                 .flat_map(|paths| paths.globs.iter().chain([&paths.repo]));
             review.any_of.iter().chain([&review.asked]).chain(paths)
         });
-        let subject = self.changed.iter().filter_map(|changed| changed.subject.as_ref());
+        let subject = self
+            .changed
+            .iter()
+            .filter_map(|changed| changed.subject.as_ref());
         let lines = one.chain(lists).chain(opens).chain(reviews).chain(subject);
         let members = self.members.iter().map(|member| member.name.as_str());
         lines.map(Line::as_str).chain(members)

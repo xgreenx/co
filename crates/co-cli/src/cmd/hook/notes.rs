@@ -5,16 +5,41 @@
 
 use std::path::Path;
 
-use co_core::{At, Clock as _, CompanyRoles, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
-use co_ledger::notes::{Line, Note, Notes, Showing, Showings, Standing};
+use co_core::{
+    At,
+    Clock as _,
+    CompanyRoles,
+    GitDir,
+    Home,
+    HookRoom,
+    Repo,
+    SystemClock,
+    ToolUseId,
+};
+use co_ledger::notes::{
+    Line,
+    Note,
+    Notes,
+    Showing,
+    Showings,
+    Standing,
+};
 use co_store::log::LogRow as _;
 
-use crate::Company;
-use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::heard::Heard;
-use crate::cmd::hook::lines::Lines;
-use crate::cmd::hook::post::{Conversation, GAP, Kept};
-use crate::cmd::hook::workplace::Workplace;
+use crate::{
+    Company,
+    cmd::hook::{
+        call::ToolCall,
+        heard::Heard,
+        lines::Lines,
+        post::{
+            Conversation,
+            GAP,
+            Kept,
+        },
+        workplace::Workplace,
+    },
+};
 
 /// What a hook's input brought: the call that returned, or a message or prompt.
 pub struct Brought<'c> {
@@ -33,7 +58,9 @@ impl<'c> Brought<'c> {
     pub fn call(call: &'c ToolCall, cwd: Option<&'c str>) -> Brought<'c> {
         let given = &call.tool_input;
         let refusal = call.error.as_ref().filter(|_| given.command.is_none());
-        let named = [&given.file_path, &given.path, &given.command].into_iter().flatten();
+        let named = [&given.file_path, &given.path, &given.command]
+            .into_iter()
+            .flatten();
         let parts = named.chain(refusal).map(String::as_str).chain(cwd);
         Brought {
             heard: Heard::call(call),
@@ -79,14 +106,19 @@ impl<'c> Brought<'c> {
             Some(workplace) => is(&workplace.repository),
             None => {
                 let stands = || GitDir::of(self.cwd?)?.origin();
-                repositories.iter().any(|repository| self.names(repository)) || stands().is_some_and(|repo| is(&repo))
+                repositories.iter().any(|repository| self.names(repository))
+                    || stands().is_some_and(|repo| is(&repo))
             }
         }
     }
 
     /// Whether it names `repository`, by `<owner>/<name>` or, as a path in a clone does, by the name alone.
     fn names(&self, repository: &str) -> bool {
-        let name = repository.rsplit('/').next().unwrap_or(repository).to_lowercase();
+        let name = repository
+            .rsplit('/')
+            .next()
+            .unwrap_or(repository)
+            .to_lowercase();
         let word = |c: char| c.is_alphanumeric() || c == '-' || c == '_';
         !name.is_empty()
             && self.touched.match_indices(&name).any(|(at, found)| {
@@ -121,10 +153,14 @@ impl Showable<'_> {
         let store = self
             .company
             .reader()
-            .inspect_err(|error| tracing::warn!(%error, "co hook: no store to read the notes in"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co hook: no store to read the notes in"),
+            )
             .ok()?;
         let log = Line::log_text(&**store)
-            .inspect_err(|error| tracing::warn!(%error, "co hook: the notes did not read"))
+            .inspect_err(
+                |error| tracing::warn!(%error, "co hook: the notes did not read"),
+            )
             .ok()?;
         let (notes, unread) = Notes::readable(&log);
         for error in unread {

@@ -3,10 +3,17 @@
 use std::process::ExitCode;
 
 use clap::Args;
-use co_core::{Refusal, TaskId};
+use co_core::{
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
 
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+};
 
 /// Record the decision on a blocker `B1`; a question, `Q-0001`, takes `co answer`.
 #[derive(Debug, Args)]
@@ -24,7 +31,11 @@ impl Command for ResolveArgs {
         QueueCheck::Resolve
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let mut co = place.acting(place.store(&checked)?)?;
         co.resolve(&self.id, &self.blocker, &self.decision)?;

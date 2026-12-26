@@ -2,14 +2,36 @@
 
 use std::fs;
 
-use co_core::{Assigned, DEVELOPER, Joined, Learned, MANAGER, SessionRecords, TEAM_LEAD};
-use co_review::company::Took;
-use co_review::plan::HandFile;
-use co_store::roster::CLAUDE;
-use co_store::task::{Step, Tasks};
+use co_core::{
+    Assigned,
+    DEVELOPER,
+    Joined,
+    Learned,
+    MANAGER,
+    SessionRecords,
+    TEAM_LEAD,
+};
+use co_review::{
+    company::Took,
+    plan::HandFile,
+};
+use co_store::{
+    roster::CLAUDE,
+    task::{
+        Step,
+        Tasks,
+    },
+};
 
-use crate::fixture::{Desk, Outcome, Refused, stuck};
-use crate::new::PIN;
+use crate::{
+    fixture::{
+        Desk,
+        Outcome,
+        Refused,
+        stuck,
+    },
+    new::PIN,
+};
 
 /// The staffed task, on which `local_before` holds a role beside `local_<heir>`: both were hired as `name`, and
 /// `local_<heir>` last.
@@ -88,7 +110,8 @@ const PLAN: &str = "| row | owner | files | state |\n|---|---|---|---|\n\
 /// that left, and the answer is refused; a `take_refusal` that does refuses the row to the reviewer that left; a
 /// `refused_take` that does names no row it could take.
 #[test]
-fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_one() -> Outcome {
+fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_one()
+-> Outcome {
     let replaced = Replaced::open(DEVELOPER, "dev-1", "new")?;
     let desk = &replaced.desk;
     let task = desk.task.as_str();
@@ -118,8 +141,14 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
         "{refused}"
     );
     let Took { task: taken, .. } = now.take(&task.parse()?, "A")?;
-    assert_eq!(taken.members.get("local_new").map(String::as_str), Some(DEVELOPER));
-    assert_eq!(taken.names.get("local_new").map(String::as_str), Some("dev-1"));
+    assert_eq!(
+        taken.members.get("local_new").map(String::as_str),
+        Some(DEVELOPER)
+    );
+    assert_eq!(
+        taken.names.get("local_new").map(String::as_str),
+        Some("dev-1")
+    );
     assert!(
         desk.file("plan.md")
             .contains("| A. the gate | dev-1 (took; was free (developer)) |")
@@ -139,12 +168,15 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
     let before = "local_before";
 
     assert_eq!(desk.opens("before", PIN).refused(), replaced.refusal());
-    let handed = desk.co("before").handover("local_manager", before, &records);
+    let handed = desk
+        .co("before")
+        .handover("local_manager", before, &records);
     assert_eq!(handed.refused(), replaced.refusal());
     assert_eq!(desk.store().tasks()?.tasks.len(), 1);
 
     desk.opens("manager", PIN)?;
-    desk.co("manager").handover(before, "local_manager", &records)?;
+    desk.co("manager")
+        .handover(before, "local_manager", &records)?;
     assert!(!desk.store().load(&desk.task)?.members.contains_key(before));
     Ok(())
 }

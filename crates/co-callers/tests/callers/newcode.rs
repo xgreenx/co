@@ -2,11 +2,20 @@
 
 use std::collections::BTreeSet;
 
-use co_callers::{Changed, Count, Place};
+use co_callers::{
+    Changed,
+    Count,
+    Place,
+};
 use co_core::System;
 
-use crate::code::{LIB, Post};
-use crate::told;
+use crate::{
+    code::{
+        LIB,
+        Post,
+    },
+    told,
+};
 
 /// The trace of `size` in the program of [`Post`], from its caller on.
 const UP: &str = "size < checked < deliver < SendArgs::run";
@@ -30,10 +39,15 @@ const LATE: &str = "\nstruct Reading {}\n\nimpl Reading {\n    fn late(&self) {\
 /// Break: pass over a name that two bear.
 #[test]
 fn a_new_method_called_on_a_value_leads_up_though_another_has_its_name() {
-    let changed = Post::new().changed(&[("    1;\n}\n", &format!("    reading.late();\n}}\n{LATE}"))]);
+    let changed = Post::new()
+        .changed(&[("    1;\n}\n", &format!("    reading.late();\n}}\n{LATE}"))]);
     let up = UP.replace("size", "size?");
     for name in ["Reading::late", "Verdict::late"] {
-        assert_eq!(ways(&changed, name)[0], format!("Command send: {up}"), "{name}");
+        assert_eq!(
+            ways(&changed, name)[0],
+            format!("Command send: {up}"),
+            "{name}"
+        );
     }
 }
 
@@ -41,7 +55,10 @@ fn a_new_method_called_on_a_value_leads_up_though_another_has_its_name() {
 #[test]
 fn a_name_that_a_test_has_too_means_the_program_s() {
     let post = Post::new();
-    post.write("crates/post/src/config.rs", "pub fn a_size_is_told() {\n    2;\n}\n");
+    post.write(
+        "crates/post/src/config.rs",
+        "pub fn a_size_is_told() {\n    2;\n}\n",
+    );
     let changed = post.changed(&[("    1;", "    a_size_is_told();")]);
     let up = UP.replace("size", "size?");
     assert_eq!(
@@ -79,11 +96,20 @@ fn a_trace_goes_through_what_others_added_since_the_index_was_made() {
     let post = Post::new();
     let between = "    between();\n}\n\nfn between() {\n    1;\n}\n";
     let base = post.change(&[("    1;\n}\n", between)]);
-    let head = post.change(&[("    1;\n}\n", "    fresh();\n}\n\nfn fresh() {\n    8;\n}\n")]);
+    let head = post.change(&[(
+        "    1;\n}\n",
+        "    fresh();\n}\n\nfn fresh() {\n    8;\n}\n",
+    )]);
     let changed = post.reaches(&base, head).changed;
-    let names: BTreeSet<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+    let names: BTreeSet<&str> = changed
+        .iter()
+        .map(|changed| changed.name.as_str())
+        .collect();
     assert_eq!(names, ["between", "fresh"].into());
-    assert_eq!(ways(&changed, "fresh")[0], format!("Command send: between < {UP}"));
+    assert_eq!(
+        ways(&changed, "fresh")[0],
+        format!("Command send: between < {UP}")
+    );
 }
 
 /// Break: read the change's own files alone.
@@ -98,7 +124,10 @@ fn a_trace_goes_through_a_file_that_others_changed_since() {
     let base = post.commit();
     post.write("crates/post/src/deep.rs", "pub fn down() {\n    4;\n}\n");
     let changed = post.reaches(&base, post.commit()).changed;
-    let names: Vec<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+    let names: Vec<&str> = changed
+        .iter()
+        .map(|changed| changed.name.as_str())
+        .collect();
     assert_eq!(names, ["deep::down"]);
     assert_eq!(
         ways(&changed, "deep::down")[0],
@@ -110,9 +139,15 @@ fn a_trace_goes_through_a_file_that_others_changed_since() {
 #[test]
 fn a_call_that_moved_to_another_function_is_that_one_s() {
     let split = "fn checked() {\n    apart();\n}\n\nfn apart() {\n    size();\n}";
-    let changed = Post::new().changed(&[("fn checked() {\n    size();\n}", split), ("    1;", "    4;")]);
+    let changed = Post::new().changed(&[
+        ("fn checked() {\n    size();\n}", split),
+        ("    1;", "    4;"),
+    ]);
     let up = UP.replace("size < ", "");
-    assert_eq!(ways(&changed, "size")[0], format!("Command send: apart < {up}"));
+    assert_eq!(
+        ways(&changed, "size")[0],
+        format!("Command send: apart < {up}")
+    );
 }
 
 /// Break: tell it by the name that it had.
@@ -120,9 +155,15 @@ fn a_call_that_moved_to_another_function_is_that_one_s() {
 fn a_function_with_another_name_is_told_by_that_alone() {
     let changed = Post::new().changed(&[
         ("fn size() {", "fn length() {"),
-        ("    size();\n}\n\nfn length", "    length();\n}\n\nfn length"),
+        (
+            "    size();\n}\n\nfn length",
+            "    length();\n}\n\nfn length",
+        ),
     ]);
-    let names: Vec<&str> = changed.iter().map(|changed| changed.name.as_str()).collect();
+    let names: Vec<&str> = changed
+        .iter()
+        .map(|changed| changed.name.as_str())
+        .collect();
     assert_eq!(names, ["checked", "length"]);
     let up = UP.replace("size < ", "");
     assert_eq!(ways(&changed, "length")[0], format!("Command send: {up}"));
@@ -172,7 +213,11 @@ fn a_new_name_that_nothing_was_found_to_call_is_an_open_end() {
     let changed = Post::new().changed(&[("    1;\n}\n", new)]);
     for name in ["lonely", "below"] {
         let one = named(&changed, name);
-        assert_eq!((one.ways.len(), one.open_end.as_deref()), (0, Some("lonely")), "{name}");
+        assert_eq!(
+            (one.ways.len(), one.open_end.as_deref()),
+            (0, Some("lonely")),
+            "{name}"
+        );
     }
     let unread = Post::new().changed(&[("fn listed() {\n", "fn listed() {\n    0;\n")]);
     assert_eq!(named(&unread, "listed").open_end, None);
@@ -182,7 +227,11 @@ fn a_new_name_that_nothing_was_found_to_call_is_an_open_end() {
 #[test]
 fn of_two_with_one_name_each_has_its_own_traces() {
     let post = Post::new();
-    let from = |of: &str| format!("impl From<{of}> for Reading {{\n    fn from() {{\n        6;\n    }}\n}}\n\n");
+    let from = |of: &str| {
+        format!(
+            "impl From<{of}> for Reading {{\n    fn from() {{\n        6;\n    }}\n}}\n\n"
+        )
+    };
     let both = format!("{}{}fn size() {{", from("A"), from("B"));
     let head = post.change(&[("fn size() {", &both)]);
     let traces = post
@@ -211,7 +260,10 @@ fn the_same_change_is_told_the_same_each_time() {
         );
     }
     post.write("crates/post/src/deep.rs", "pub fn down() {\n    3;\n}\n");
-    let calls: String = callers.iter().map(|by| format!("    {by}::{by}();\n")).collect();
+    let calls: String = callers
+        .iter()
+        .map(|by| format!("    {by}::{by}();\n"))
+        .collect();
     let head = post.change(&[("    1;\n", calls.as_str())]);
     let told = || {
         let traces = post

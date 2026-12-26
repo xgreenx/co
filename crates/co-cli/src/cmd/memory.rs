@@ -3,17 +3,41 @@
 pub mod propose;
 mod reader;
 
-use std::io::Write;
-use std::process::ExitCode;
+use std::{
+    io::Write,
+    process::ExitCode,
+};
 
-use clap::{Args, Subcommand};
-use co_core::{Learned, NoteId, Refusal, TaskId};
+use clap::{
+    Args,
+    Subcommand,
+};
+use co_core::{
+    Learned,
+    NoteId,
+    Refusal,
+    TaskId,
+};
 use co_messages::queue::QueueCheck;
 
-use crate::cmd::memory::propose::Proposal;
-use crate::cmd::memory::reader::{Evidence, NoteReader};
-use crate::cmd::msg::{BodyFile, Print};
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    cmd::{
+        memory::{
+            propose::Proposal,
+            reader::{
+                Evidence,
+                NoteReader,
+            },
+        },
+        msg::{
+            BodyFile,
+            Print,
+        },
+    },
+};
 
 /// The folder of the memory commands' logs, in the work folder.
 const FOLDER: &str = "memory";
@@ -72,12 +96,18 @@ impl Command for MemoryArgs {
     fn queue(&self) -> QueueCheck {
         let MemoryArgs::Memory(args) = self;
         match args.command {
-            Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => QueueCheck::Resolve,
+            Action::Propose { .. } | Action::Read { .. } | Action::Learned { .. } => {
+                QueueCheck::Resolve
+            }
             Action::Look => QueueCheck::Read,
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let MemoryArgs::Memory(args) = self;
         let folder = ctx.company.home()?.work().join(FOLDER);
         match args.command {
@@ -87,14 +117,19 @@ impl Command for MemoryArgs {
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("{task}: learned {learned}\n"))?;
             }
-            Action::Propose { task, body_file, save } => {
+            Action::Propose {
+                task,
+                body_file,
+                save,
+            } => {
                 let body = body_file.read()?;
                 let proposal = Proposal {
                     body: &body,
                     task,
                     save,
                 };
-                let said = proposal.of(&ctx.company, ctx.company.store(&checked)?, &folder)?;
+                let said =
+                    proposal.of(&ctx.company, ctx.company.store(&checked)?, &folder)?;
                 let out: &mut dyn Write = ctx.out;
                 out.print(said)?;
             }

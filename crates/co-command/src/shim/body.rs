@@ -2,7 +2,13 @@
 
 use std::fmt;
 
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{
+    Deserialize,
+    Deserializer,
+    MapAccess,
+    SeqAccess,
+    Visitor,
+};
 
 /// Each name and text of a JSON document in its order, one that stands twice there twice.
 #[derive(Debug, Default, PartialEq, Eq)]

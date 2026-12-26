@@ -6,7 +6,13 @@ use co_store::by_id::ById;
 #[test]
 fn a_late_id_is_found_and_a_held_value_stays() {
     let mut held: ById<u64, Vec<&str>> = ById::default();
-    for (id, word) in [(5, "five"), (9, "nine"), (7, "late"), (5, "again"), (1, "first")] {
+    for (id, word) in [
+        (5, "five"),
+        (9, "nine"),
+        (7, "late"),
+        (5, "again"),
+        (1, "first"),
+    ] {
         held.or_default(id).push(word);
     }
     held.put(9, vec!["new"]);

@@ -1,15 +1,51 @@
 //! An item a manager adds to the owner's list: a question of its task where only the owner's word ends it.
 
-use co_core::details::{Belongs, Draft, Hold};
-use co_core::{Refusal, TaskId};
-use co_store::roster::Session;
-use co_store::task::Tasks as _;
+use co_core::{
+    Refusal,
+    TaskId,
+    details::{
+        Belongs,
+        Draft,
+        Hold,
+    },
+};
+use co_store::{
+    roster::Session,
+    task::Tasks as _,
+};
 
-use super::{QuestionError, Questioning};
-use crate::answer::{self, Answer};
-use crate::awaited::{Add, AddRoute, Edit, EditRoute, Item, Join, JoinRoute, NotListed, Others};
-use crate::messages::record::{AwaitedJoined, Record};
-use crate::question::{About, AskRoute, Asking, Placed, Whom};
+use super::{
+    QuestionError,
+    Questioning,
+};
+use crate::{
+    answer::{
+        self,
+        Answer,
+    },
+    awaited::{
+        Add,
+        AddRoute,
+        Edit,
+        EditRoute,
+        Item,
+        Join,
+        JoinRoute,
+        NotListed,
+        Others,
+    },
+    messages::record::{
+        AwaitedJoined,
+        Record,
+    },
+    question::{
+        About,
+        AskRoute,
+        Asking,
+        Placed,
+        Whom,
+    },
+};
 
 impl About {
     /// Its row among `holds`, what an item holds up, first where it was not there.
@@ -56,7 +92,9 @@ impl Add {
         let mut needs = held
             .filter_map(|hold| Whom::held(hold, &about.task))
             .collect::<Result<Vec<_>, _>>()?;
-        needs.retain(|whom| !matches!(whom, Whom::Row(row) if about.row.as_ref() == Some(row)));
+        needs.retain(
+            |whom| !matches!(whom, Whom::Row(row) if about.row.as_ref() == Some(row)),
+        );
         Ok(Some(Asking {
             about: about.clone(),
             what: self.what.clone(),
@@ -83,7 +121,11 @@ impl Answer<AddRoute> for Questioning {
     /// Refused for the whole of an open task that has open rows.
     fn answer(&self, by: &answer::Asking, add: Add) -> Result<Item, Refusal> {
         self.sending.managers_alone(by)?;
-        let open = |about: &About| self.store.load(about.task.as_str()).is_ok_and(|task| task.open());
+        let open = |about: &About| {
+            self.store
+                .load(about.task.as_str())
+                .is_ok_and(|task| task.open())
+        };
         let Some(about) = add.about().filter(open) else {
             return Answer::<AddRoute>::answer(&self.sending, by, add);
         };
@@ -99,7 +141,11 @@ impl Answer<AddRoute> for Questioning {
             .sending
             .room
             .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(item?)?)));
-        listed.ok_or_else(|| Refusal::new(format!("{id} is asked, and the owner's list does not show it yet")))
+        listed.ok_or_else(|| {
+            Refusal::new(format!(
+                "{id} is asked, and the owner's list does not show it yet"
+            ))
+        })
     }
 }
 
@@ -113,13 +159,21 @@ impl Answer<EditRoute> for Questioning {
             .read(|mailroom| mailroom.awaited_item(edit.n).cloned());
         let stood = item.ok_or(NotListed(edit.n))?.details;
         let stays = edit.row.is_none()
-            && edit.details.task == stood.as_ref().and_then(|stood| stood.task.clone()).map(Belongs::Task);
+            && edit.details.task
+                == stood
+                    .as_ref()
+                    .and_then(|stood| stood.task.clone())
+                    .map(Belongs::Task);
         if let Some(Belongs::Task(task)) = edit.details.task.clone().filter(|_| !stays) {
             let about = About {
                 task,
                 row: edit.row.clone(),
             };
-            if self.store.load(about.task.as_str()).is_ok_and(|task| task.open()) {
+            if self
+                .store
+                .load(about.task.as_str())
+                .is_ok_and(|task| task.open())
+            {
                 self.scene(&about.task)?.one_subtask(&about)?;
                 if about.row.is_some() {
                     let held = || stood.map(|stood| stood.holds).unwrap_or_default();
@@ -137,7 +191,10 @@ impl Questioning {
     pub(crate) fn heard_by(&self, n: u32, members: &[String]) -> Result<String, Refusal> {
         let (what, task) = self.sending.room.read(|mailroom| {
             let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
-            let task: Option<TaskId> = item.details.as_ref().and_then(|details| details.task.clone());
+            let task: Option<TaskId> = item
+                .details
+                .as_ref()
+                .and_then(|details| details.task.clone());
             Ok::<_, NotListed>((item.what.clone(), task))
         })?;
         let closed = self.build.closed_tasks()?;
@@ -153,7 +210,12 @@ impl Questioning {
             };
             if let Some(member) = members.iter().find(|member| !hears(member)) {
                 let member = directory.label(member).to_owned();
-                return Err(QuestionError::Kept { item: n, task, member }.into());
+                return Err(QuestionError::Kept {
+                    item: n,
+                    task,
+                    member,
+                }
+                .into());
             }
         }
         Ok(what)
@@ -170,7 +232,9 @@ impl Answer<JoinRoute> for Questioning {
             let scene = self.scene(&task)?;
             for whom in whom {
                 match scene.members(&whom) {
-                    named if named.is_empty() => return Err(QuestionError::Reaches(whom).into()),
+                    named if named.is_empty() => {
+                        return Err(QuestionError::Reaches(whom).into())
+                    }
                     named => members.extend(named),
                 }
             }

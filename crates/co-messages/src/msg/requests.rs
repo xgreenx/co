@@ -1,9 +1,18 @@
 //! What the buttons and the open presses go by between two reads of GitHub: the pull requests that the daemon keeps.
 
-use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{PullRequestRef, Refusal, Whole as _};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    Whole as _,
+};
 use co_github::Act;
 use jiff::Timestamp;
 

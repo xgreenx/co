@@ -1,15 +1,44 @@
 //! The steps in which a row of a plan is built: who writes them, how many there are, and who says that one is done.
 
-use co_core::{At, MANAGER, Refusal, TEAM_LEAD, TaskId};
-use co_store::called::called;
-use co_store::order::Subtask;
-use co_store::steps::{GivenSteps, RowList, RowStep, RowSteps, Sight, StepList, StepRow, Steps};
-use co_store::store::Write;
-use co_store::task::Tasks as _;
-use co_store::{Plan, Points, Row, RowState};
+use co_core::{
+    At,
+    MANAGER,
+    Refusal,
+    TEAM_LEAD,
+    TaskId,
+};
+use co_store::{
+    Plan,
+    Points,
+    Row,
+    RowState,
+    called::called,
+    order::Subtask,
+    steps::{
+        GivenSteps,
+        RowList,
+        RowStep,
+        RowSteps,
+        Sight,
+        StepList,
+        StepRow,
+        Steps,
+    },
+    store::Write,
+    task::Tasks as _,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::plan::{HandFile, Planned, Rewrite};
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    plan::{
+        HandFile,
+        Planned,
+        Rewrite,
+    },
+};
 
 /// The steps of a row after a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +54,11 @@ pub struct Stepped {
 impl Company<'_> {
     /// Writes `given` as the steps of `row`, for one of its owners or the task's team lead or manager. A step whose text
     /// stays keeps its mark.
-    pub fn write_steps(&mut self, row: &Subtask, given: &GivenSteps) -> Result<Stepped, CompanyError> {
+    pub fn write_steps(
+        &mut self,
+        row: &Subtask,
+        given: &GivenSteps,
+    ) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let points = self.stepped_row(write, row)?.points;
@@ -43,7 +76,12 @@ impl Company<'_> {
 
     /// Marks the step of `row` that a reader counts as `number` as done, or as open again where not `done`, for the same
     /// writers. A row that is done is open again with the step that says it was seen live: it is done once that was.
-    pub fn mark_step(&mut self, row: &Subtask, number: usize, done: bool) -> Result<Stepped, CompanyError> {
+    pub fn mark_step(
+        &mut self,
+        row: &Subtask,
+        number: usize,
+        done: bool,
+    ) -> Result<Stepped, CompanyError> {
         let store = self.store;
         store.write(|write| {
             let stands = self.stepped_row(write, row)?;
@@ -104,7 +142,12 @@ impl Company<'_> {
     }
 
     /// Refused where a row of `points` has another number of steps than `list`, or one of them holds a credential.
-    fn fits(&self, row: &Subtask, points: Option<Points>, list: &StepList) -> Result<(), Refusal> {
+    fn fits(
+        &self,
+        row: &Subtask,
+        points: Option<Points>,
+        list: &StepList,
+    ) -> Result<(), Refusal> {
         let wanted = StepList::wanted(points);
         if !wanted.contains(&list.iter().len()) {
             return Err(Refusal::new(format!(
@@ -114,7 +157,8 @@ impl Company<'_> {
                 wanted.end()
             )));
         }
-        list.iter().try_for_each(|step| self.clean(&step.to_string()))
+        list.iter()
+            .try_for_each(|step| self.clean(&step.to_string()))
     }
 
     /// The lines that hold `given` as the steps of `row`, a row of `points`.
@@ -133,9 +177,11 @@ impl Company<'_> {
             }
             GivenSteps::From(from) => {
                 let held = RowSteps::written(write, from.task.as_str())?;
-                let steps = held
-                    .of_row(&from.row)
-                    .ok_or_else(|| Refusal::new(format!("{from} has no steps that {row} could take over")))?;
+                let steps = held.of_row(&from.row).ok_or_else(|| {
+                    Refusal::new(format!(
+                        "{from} has no steps that {row} could take over"
+                    ))
+                })?;
                 Ok(StepRow::moved(at, session, &row.row, from, steps))
             }
         }
@@ -192,14 +238,22 @@ impl Company<'_> {
 
     /// The steps that the write `planned` of a plan of `task` left behind: those of each row that was open, that it
     /// dropped or whose name it took out, and whose steps no other row of the plan took over.
-    pub fn steps_left(&self, task: &TaskId, planned: &Planned) -> Result<Vec<(String, Steps)>, CompanyError> {
+    pub fn steps_left(
+        &self,
+        task: &TaskId,
+        planned: &Planned,
+    ) -> Result<Vec<(String, Steps)>, CompanyError> {
         if planned.file != HandFile::Plan {
             return Ok(Vec::new());
         }
         let after = Plan::from(planned.after.as_str()).rows();
         let mut gone = Plan::from(planned.before.as_str()).open_rows();
         let goes_on = |row: &Row| RowState::ended(row) != Some(RowState::Dropped);
-        gone.retain(|row| !after.iter().any(|stands| stands.id() == row.id() && goes_on(stands)));
+        gone.retain(|row| {
+            !after
+                .iter()
+                .any(|stands| stands.id() == row.id() && goes_on(stands))
+        });
         if gone.is_empty() {
             return Ok(Vec::new());
         }
@@ -209,9 +263,11 @@ impl Company<'_> {
                 task: task.clone(),
                 row: row.id().to_owned(),
             };
-            let went = after
-                .iter()
-                .any(|stands| steps.of_row(stands.id()).is_some_and(|steps| steps.came_from(&from)));
+            let went = after.iter().any(|stands| {
+                steps
+                    .of_row(stands.id())
+                    .is_some_and(|steps| steps.came_from(&from))
+            });
             let left = steps.of_row(row.id()).filter(|_| !went)?;
             Some((from.row, left.clone()))
         });
@@ -233,12 +289,23 @@ impl Company<'_> {
     }
 
     /// The row `named`, for whoever may write its steps.
-    fn stepped_row(&self, write: &Write<'_>, named: &Subtask) -> Result<Row, CompanyError> {
+    fn stepped_row(
+        &self,
+        write: &Write<'_>,
+        named: &Subtask,
+    ) -> Result<Row, CompanyError> {
         let task = write.load(named.task.as_str())?;
         if !task.open() {
-            return Err(Refusal::new(format!("{} is closed; its rows stay as they are.", task.id)).into());
+            return Err(Refusal::new(format!(
+                "{} is closed; its rows stay as they are.",
+                task.id
+            ))
+            .into());
         }
-        let row = write.plan(&task.id)?.one_row(&named.row).map_err(Refusal::of)?;
+        let row = write
+            .plan(&task.id)?
+            .one_row(&named.row)
+            .map_err(Refusal::of)?;
         let staff = self.staff()?;
         let own = self.member_of(&task, &staff).unwrap_or(&self.session.id);
         let leads = matches!(self.role(&task, &staff), Some(TEAM_LEAD | MANAGER));
@@ -253,7 +320,12 @@ impl Company<'_> {
         Ok(row)
     }
 
-    fn add_steps(&self, write: &mut Write<'_>, row: &Subtask, lines: &[StepRow]) -> Result<Steps, CompanyError> {
+    fn add_steps(
+        &self,
+        write: &mut Write<'_>,
+        row: &Subtask,
+        lines: &[StepRow],
+    ) -> Result<Steps, CompanyError> {
         write.add_task_rows(row.task.as_str(), lines, "steps")?;
         let steps = RowSteps::of(&*write, row.task.as_str())?;
         Ok(steps.of_row(&row.row).cloned().unwrap_or_default())

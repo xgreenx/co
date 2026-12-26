@@ -1,20 +1,42 @@
 //! `co finish`: a row ended with what it leaves, or given up.
 
-use std::env;
-use std::process::ExitCode;
+use std::{
+    env,
+    process::ExitCode,
+};
 
 use clap::Args;
-use co_core::daemon::ask;
-use co_core::{Refusal, TaskId};
-use co_messages::envelope::ShowRoute;
-use co_messages::queue::QueueCheck;
-use co_review::finish::{Done, Finish, How, LiveLook, MetAnswer, Part, Proof};
+use co_core::{
+    Refusal,
+    TaskId,
+    daemon::ask,
+};
+use co_messages::{
+    envelope::ShowRoute,
+    queue::QueueCheck,
+};
+use co_review::finish::{
+    Done,
+    Finish,
+    How,
+    LiveLook,
+    MetAnswer,
+    Part,
+    Proof,
+};
 
 use super::Post;
-use crate::about::About;
-use crate::cmd::msg::{ANSWER, Print};
-use crate::row_runs::QueueRuns;
-use crate::{Checked, Command, Context};
+use crate::{
+    Checked,
+    Command,
+    Context,
+    about::About,
+    cmd::msg::{
+        ANSWER,
+        Print,
+    },
+    row_runs::QueueRuns,
+};
 
 /// End a plan row of yours: it reads `done`, and the rows that waited for it can start. The task's team lead or
 /// manager may end any row, or give one up.
@@ -60,7 +82,11 @@ impl Command for FinishArgs {
         Some(About::default().rows(self.row.first()).within(&self.id))
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(
+        self,
+        ctx: &mut Context<'_>,
+        checked: Checked<Self>,
+    ) -> Result<ExitCode, Refusal> {
         let FinishArgs {
             id,
             row,
@@ -75,8 +101,12 @@ impl Command for FinishArgs {
         let store = place.store(&checked)?;
         let mut co = place.acting(store)?;
         let out = &mut *ctx.out;
-        let folder = env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
-        let results: Vec<Proof> = results.into_iter().map(|one| one.from_folder(&folder)).collect();
+        let folder = env::current_dir()
+            .map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let results: Vec<Proof> = results
+            .into_iter()
+            .map(|one| one.from_folder(&folder))
+            .collect();
         for result in &results {
             if let Proof::Message(message) = result {
                 ask::<ShowRoute>(place.daemon()?, message, ANSWER)?;

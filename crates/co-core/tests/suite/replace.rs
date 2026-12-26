@@ -1,7 +1,15 @@
 //! `Replace`: a file is replaced whole, for its owner alone.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+};
 
 use co_core::Replace as _;
 
@@ -15,7 +23,10 @@ fn a_replaced_file_is_its_owners_alone() {
     fs::set_permissions(&path, Permissions::from_mode(0o644)).expect("its mode");
     path.replace_with(b"new").expect("replaced");
     assert_eq!(fs::read(&path).expect("the file"), b"new");
-    let mode = fs::metadata(&path).expect("the file's mode").permissions().mode();
+    let mode = fs::metadata(&path)
+        .expect("the file's mode")
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
 }
@@ -38,7 +49,8 @@ fn a_failed_replace_leaves_nothing_beside_the_path() {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("a-folder");
     fs::create_dir(&path).expect("a folder in the file's place");
-    path.replace_with(b"new").expect_err("no file replaces a folder");
+    path.replace_with(b"new")
+        .expect_err("no file replaces a folder");
     assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
 }
 
@@ -51,7 +63,10 @@ fn a_synced_replace_leaves_the_new_file_alone() {
         path.replace_synced(text.as_bytes()).expect("replaced");
         assert_eq!(fs::read_to_string(&path).expect("the file"), text);
     }
-    let mode = fs::metadata(&path).expect("the file's mode").permissions().mode();
+    let mode = fs::metadata(&path)
+        .expect("the file's mode")
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o777, 0o600);
     assert_eq!(fs::read_dir(folder.path()).expect("the folder").count(), 1);
 }

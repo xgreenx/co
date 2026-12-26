@@ -1,6 +1,9 @@
 //! A tool call's id.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Claude Code's id of a tool call, `toolu_…`, as the hook's input and the transcript's call and result carry it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

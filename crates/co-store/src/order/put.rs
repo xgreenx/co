@@ -2,13 +2,30 @@
 
 use std::sync::Arc;
 
-use co_core::{Refuses, TaskId};
+use co_core::{
+    Refuses,
+    TaskId,
+};
 use thiserror::Error;
 
-use super::{Base, Change, OrderError, Orders, Placed, Stamp, Subtask};
-use crate::plan::Row;
-use crate::store::StoreError;
-use crate::task::{LoadError, Task, Tasks};
+use super::{
+    Base,
+    Change,
+    OrderError,
+    Orders,
+    Placed,
+    Stamp,
+    Subtask,
+};
+use crate::{
+    plan::Row,
+    store::StoreError,
+    task::{
+        LoadError,
+        Task,
+        Tasks,
+    },
+};
 
 /// What is put where. A place is counted from 0, and past the end it is the last.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +124,12 @@ impl Put {
 
     /// The line that puts it there in `orders`, those of `tasks`, written as `written` says. Refused for a closed task, for
     /// a row that is not open, and where the order that stands is another one than `written` was made from.
-    pub fn change(self, tasks: &impl Tasks, orders: &Orders, written: Stamp) -> Result<Change, PutError> {
+    pub fn change(
+        self,
+        tasks: &impl Tasks,
+        orders: &Orders,
+        written: Stamp,
+    ) -> Result<Change, PutError> {
         let task = tasks.load(self.task().as_str())?;
         if !task.open() {
             return Err(PutError::Closed(self.task().clone()));
@@ -123,7 +145,10 @@ impl Put {
             }
             Put::Row { row, at } => {
                 let plan = tasks.plan(&task.id)?;
-                let placed = Put::holding(&row, orders.placed_rows(&task, &row.task, plan.rows()))?;
+                let placed = Put::holding(
+                    &row,
+                    orders.placed_rows(&task, &row.task, plan.rows()),
+                )?;
                 Change::Subtasks {
                     written,
                     keys: Placed::put(&row, at, placed),
@@ -151,7 +176,10 @@ impl Put {
     }
 
     /// `placed`, which has to hold `row`.
-    fn holding(row: &Subtask, placed: Vec<Placed<Subtask>>) -> Result<Vec<Placed<Subtask>>, PutError> {
+    fn holding(
+        row: &Subtask,
+        placed: Vec<Placed<Subtask>>,
+    ) -> Result<Vec<Placed<Subtask>>, PutError> {
         match placed.iter().any(|one| one.key == *row) {
             true => Ok(placed),
             false => Err(PutError::NoRow(row.clone())),

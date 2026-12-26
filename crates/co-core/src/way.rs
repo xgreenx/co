@@ -1,6 +1,10 @@
 //! The way in to the owner's page: from the company's own network, or over the internet.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{
+    Deserialize,
+    Deserializer,
+    Serialize,
+};
 
 use crate::Lenient;
 
@@ -34,7 +38,10 @@ impl<T> EachWay<T> {
     }
 
     /// What `make` makes of each.
-    pub fn try_map<U, E>(&self, make: impl Fn(&T) -> Result<U, E>) -> Result<EachWay<U>, E> {
+    pub fn try_map<U, E>(
+        &self,
+        make: impl Fn(&T) -> Result<U, E>,
+    ) -> Result<EachWay<U>, E> {
         Ok(EachWay {
             inside: make(&self.inside)?,
             internet: self.internet.as_ref().map(&make).transpose()?,
@@ -46,7 +53,8 @@ impl Way {
     /// The way a stored field holds; [`Way::Internet`] for one this `co` does not know. It is for `deserialize_with`,
     /// beside `default`.
     pub fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Way, D::Error> {
-        Lenient::deserialize(deserializer).map(|way: Lenient<Way>| way.into_option().unwrap_or_default())
+        Lenient::deserialize(deserializer)
+            .map(|way: Lenient<Way>| way.into_option().unwrap_or_default())
     }
 
     /// `sentence` as a reader gets it: one from outside the company's network says so first.

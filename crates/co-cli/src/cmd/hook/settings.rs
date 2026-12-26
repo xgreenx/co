@@ -1,23 +1,39 @@
 //! `hook settings`: the part of `.claude/settings.json` that ties a session to co, as Claude Code reads it: each hook
 //! with the command it runs, and git's settings as variables. `hook clones`: the file git's settings include.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    process::ExitCode,
+    time::Duration,
+};
 
 use clap::Args;
-use co_command::ghapp::AppConfig;
-use co_command::git::{GitSettings, PublicClones};
-use co_core::Refusal;
-use co_core::company::CHECKOUT;
-use serde::de::IgnoredAny;
-use serde::{Deserialize, Serialize};
+use co_command::{
+    ghapp::AppConfig,
+    git::{
+        GitSettings,
+        PublicClones,
+    },
+};
+use co_core::{
+    Refusal,
+    company::CHECKOUT,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::IgnoredAny,
+};
 
-use crate::Context;
-use crate::cmd::hook::post::Event;
-use crate::cmd::msg::Print as _;
-use crate::cmd::roles::CHECKOUT as SERVES;
+use crate::{
+    Context,
+    cmd::{
+        hook::post::Event,
+        msg::Print as _,
+        roles::CHECKOUT as SERVES,
+    },
+};
 
 /// Each hook of a session, the one place that names its event.
 const LINES: [Line; 9] = [
@@ -77,7 +93,11 @@ impl Line {
     /// startup too: in a worktree that file is whatever its branch brings.
     fn direct(&self, checkout: &str) -> String {
         let main = format!("$HOME/{checkout}");
-        let serves = if self.starts_up() { "$CLAUDE_PROJECT_DIR" } else { &main };
+        let serves = if self.starts_up() {
+            "$CLAUDE_PROJECT_DIR"
+        } else {
+            &main
+        };
         let (args, after) = (self.args, self.after());
         format!("{SERVES}=\"{serves}\" \"{main}/bin/co-current\" {args}{after}")
     }
@@ -190,7 +210,12 @@ impl Standings {
     pub(crate) fn all(self) -> Vec<Standing> {
         let mut all = Vec::new();
         for (event, groups) in self.hooks {
-            for Matched { matcher, hooks, more } in groups {
+            for Matched {
+                matcher,
+                hooks,
+                more,
+            } in groups
+            {
                 all.extend(hooks.into_iter().map(|run| Standing {
                     event: event.clone(),
                     matcher: matcher.clone(),
@@ -251,9 +276,11 @@ impl SettingsHook {
         }
         let settings = Settings {
             hooks,
-            env: AppConfig::named(ctx.company.build()).then(|| GitSettings::SESSION.env()),
+            env: AppConfig::named(ctx.company.build())
+                .then(|| GitSettings::SESSION.env()),
         };
-        let text = serde_json::to_string_pretty(&settings).map_err(|e| Refusal::new(format!("the settings: {e}")))?;
+        let text = serde_json::to_string_pretty(&settings)
+            .map_err(|e| Refusal::new(format!("the settings: {e}")))?;
         ctx.out.print(text + "\n")?;
         Ok(ExitCode::SUCCESS)
     }

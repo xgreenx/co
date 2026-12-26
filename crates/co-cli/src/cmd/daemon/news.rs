@@ -2,12 +2,26 @@
 
 use std::sync::Arc;
 
-use co_core::daemon::{Caller, Handler, Reply, Route as _};
-use co_core::{Build, Refusal};
-use co_messages::answer::Identify;
-use co_messages::members::KeptStaff;
+use co_core::{
+    Build,
+    Refusal,
+    daemon::{
+        Caller,
+        Handler,
+        Reply,
+        Route as _,
+    },
+};
+use co_messages::{
+    answer::Identify,
+    members::KeptStaff,
+};
 use co_page::hidden_tasks;
-use co_review::news::{GivenNews, Looking, NewsRoute};
+use co_review::news::{
+    GivenNews,
+    Looking,
+    NewsRoute,
+};
 use co_shown::Screens;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -43,7 +57,12 @@ impl News {
         let set = self.looks.settings();
         let company = self.looks.company(&set);
         // Every turn of every member ends here: the page is read only for one the company names news to.
-        if !company.config.routing.news.serves(&member.name, &member.role) {
+        if !company
+            .config
+            .routing
+            .news
+            .serves(&member.name, &member.role)
+        {
             return Ok(None);
         }
         let hidden = hidden_tasks(&self.staff, &*self.screens, &self.build)?;
@@ -68,9 +87,14 @@ impl Handler for News {
 
     fn reached(&self, _: &str, answer: &RawValue) {
         let recorded = serde_json::from_str::<Option<GivenNews>>(answer.get())
-            .map_err(|error| Refusal::new(format!("the named news does not read: {error}")))
+            .map_err(|error| {
+                Refusal::new(format!("the named news does not read: {error}"))
+            })
             .and_then(|news| match news {
-                Some(news) => Ok(self.looks.company(&self.looks.settings()).news_reached(news)?),
+                Some(news) => Ok(self
+                    .looks
+                    .company(&self.looks.settings())
+                    .news_reached(news)?),
                 None => Ok(()),
             });
         if let Err(error) = recorded {

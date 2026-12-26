@@ -20,31 +20,69 @@ mod turn;
 mod write;
 mod writing;
 
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write as _};
-use std::panic::resume_unwind;
-use std::path::{Path, PathBuf};
-use std::str::Utf8Error;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        HashMap,
+    },
+    fmt,
+    fs::{
+        self,
+        File,
+        OpenOptions,
+    },
+    io::{
+        self,
+        Write as _,
+    },
+    panic::resume_unwind,
+    path::{
+        Path,
+        PathBuf,
+    },
+    str::Utf8Error,
+    sync::{
+        Arc,
+        Mutex,
+        MutexGuard,
+        OnceLock,
+    },
+    thread::{
+        self,
+        ThreadId,
+    },
+    time::Duration,
+};
 
 use co_core::{
-    Clock, CommandRunner, Done, Env, FileStamp, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
+    Clock,
+    CommandRunner,
+    Done,
+    Env,
+    FileStamp,
+    GitDir,
+    IfThere as _,
+    Refuses,
+    RunError,
+    System,
+    SystemClock,
     Whole as _,
 };
 use co_sys::Used;
 use jiff::Timestamp;
 use thiserror::Error;
 
-use crate::index::Index;
-use crate::plan::Plan;
-use crate::roster::Roster;
-use crate::task::Task;
+use crate::{
+    index::Index,
+    plan::Plan,
+    roster::Roster,
+    task::Task,
+};
 
-pub use journal::{JOURNAL, JOURNAL_LIMIT};
+pub use journal::{
+    JOURNAL,
+    JOURNAL_LIMIT,
+};
 pub use live::LiveStore;
 pub use mark::MARK;
 pub use snapshot::Snapshot;
@@ -52,8 +90,10 @@ pub use tasks::Writer;
 pub use write::Write;
 pub use writing::Store;
 
-use files::Blob;
-use files::OnDisk;
+use files::{
+    Blob,
+    OnDisk,
+};
 use git::Git;
 use logs::Number;
 use plans::Plans;
@@ -144,7 +184,9 @@ pub enum StoreError {
         path: PathBuf,
     },
     /// The approvals name no checkout that writes the company's store.
-    #[error("nothing may write the company's tasks: `[store] writer` in build/approvals.toml is missing")]
+    #[error(
+        "nothing may write the company's tasks: `[store] writer` in build/approvals.toml is missing"
+    )]
     NoWriter,
     /// Another checkout writes the company's store.
     #[error(
@@ -254,7 +296,9 @@ pub enum StoreError {
         root: PathBuf,
     },
     /// A write began inside another one on the same thread, which holds the lock it would wait for.
-    #[error("a write began inside another one: the inner part takes the outer one's `Write`")]
+    #[error(
+        "a write began inside another one: the inner part takes the outer one's `Write`"
+    )]
     Nested,
     /// git failed or ran past its deadline.
     #[error(transparent)]
@@ -416,7 +460,10 @@ impl ReadStore {
     }
 
     /// The `tasks` branch's work tree at `root`, its git run by `process`.
-    pub fn branch(root: impl Into<PathBuf>, process: impl CommandRunner + Send + Sync + 'static) -> ReadStore {
+    pub fn branch(
+        root: impl Into<PathBuf>,
+        process: impl CommandRunner + Send + Sync + 'static,
+    ) -> ReadStore {
         ReadStore {
             git: true,
             process: Arc::new(process),
@@ -425,7 +472,10 @@ impl ReadStore {
     }
 
     /// The company's store in the main checkout `main`, which reads without the approvals.
-    pub fn company(main: &Path, process: impl CommandRunner + Send + Sync + 'static) -> ReadStore {
+    pub fn company(
+        main: &Path,
+        process: impl CommandRunner + Send + Sync + 'static,
+    ) -> ReadStore {
         ReadStore::branch(Store::company_folder(main), process)
     }
 
@@ -480,15 +530,27 @@ impl ReadStore {
     /// by then, none appended since and none torn; empty when the commit holds none. Two gits read it, however many
     /// files it has.
     pub fn read_log_at(&self, folder: &str, commit: &str) -> Result<String, StoreError> {
-        let listed = self.run(&["ls-tree", "-z", commit, "--", &format!("{folder}/")], None)?;
+        let listed = self.run(
+            &["ls-tree", "-z", commit, "--", &format!("{folder}/")],
+            None,
+        )?;
         let prefix = format!("{folder}/");
         let mut older = Vec::new();
         let mut current = None;
-        for (meta, path) in listed.split('\0').filter_map(|entry| entry.split_once('\t')) {
+        for (meta, path) in listed
+            .split('\0')
+            .filter_map(|entry| entry.split_once('\t'))
+        {
             // A regular file of the folder itself, as the older files on disk are: no link, no folder.
             let mut kind = meta.split(' ');
-            let regular = matches!((kind.next(), kind.next()), (Some("100644" | "100755"), Some("blob")));
-            let Some(name) = path.strip_prefix(&prefix).filter(|name| regular && !name.contains('/')) else {
+            let regular = matches!(
+                (kind.next(), kind.next()),
+                (Some("100644" | "100755"), Some("blob"))
+            );
+            let Some(name) = path
+                .strip_prefix(&prefix)
+                .filter(|name| regular && !name.contains('/'))
+            else {
                 continue;
             };
             if name == CURRENT {
@@ -523,7 +585,8 @@ impl ReadStore {
         let path = format!("{folder}/{CURRENT}");
         self.uncrossed(folder, || {
             let found = read(&path)?;
-            let current = String::from_utf8_lossy(found.as_deref().unwrap_or_default()).into_owned();
+            let current = String::from_utf8_lossy(found.as_deref().unwrap_or_default())
+                .into_owned();
             if folder != MESSAGES {
                 return Ok(Some(current));
             }
@@ -540,7 +603,9 @@ impl ReadStore {
                         .map_err(|source| StoreError::Io { path: file, source })?,
                 );
             }
-            if older.iter().any(Option::is_none) || found.is_none() && read(&path)?.is_some() {
+            if older.iter().any(Option::is_none)
+                || found.is_none() && read(&path)?.is_some()
+            {
                 return Ok(None);
             }
             let older: Vec<String> = older
@@ -570,7 +635,9 @@ impl ReadStore {
                 continue;
             }
             let info = fs::metadata(entry.path()).if_there().map_err(unread)?;
-            bytes += info.filter(fs::Metadata::is_file).map_or(0, |info| info.len());
+            bytes += info
+                .filter(fs::Metadata::is_file)
+                .map_or(0, |info| info.len());
         }
         Ok(bytes)
     }
@@ -604,13 +671,18 @@ impl ReadStore {
 
     /// The checkout whose `.tasks` this store is.
     fn checkout(&self) -> PathBuf {
-        self.root.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+        self.root
+            .parent()
+            .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
     }
 
     /// Whether the store's work tree stands: only "not found" means that it does not, so a store this process may not
     /// read is an error.
     fn present(&self) -> Result<bool, StoreError> {
-        self.root.join(".git").try_exists().map_err(|e| self.io(".git", e))
+        self.root
+            .join(".git")
+            .try_exists()
+            .map_err(|e| self.io(".git", e))
     }
 
     /// Checks the `tasks` branch out for a read of a new clone; a store that was here and is gone is an error. Whether
@@ -653,9 +725,12 @@ impl ReadStore {
 
     /// Whether the checkout's git names the commit `reference`.
     fn has(&self, reference: &str) -> Result<bool, StoreError> {
-        let done = self
-            .git_in(&self.checkout())
-            .ask(&["rev-parse", "--verify", "--quiet", reference])?;
+        let done = self.git_in(&self.checkout()).ask(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            reference,
+        ])?;
         Ok(done.succeeded())
     }
 
@@ -688,7 +763,9 @@ impl ReadStore {
         let mut trees = Trees::default();
         for tree in listed.split("\0\0") {
             let mut fields = tree.split('\0');
-            let path = fields.next().and_then(|field| field.strip_prefix("worktree "));
+            let path = fields
+                .next()
+                .and_then(|field| field.strip_prefix("worktree "));
             if path.is_some_and(|path| Path::new(path) == own) {
                 trees.own = true;
             } else if fields.any(|field| field == on_branch) {
@@ -736,12 +813,18 @@ impl ReadStore {
     /// Keeps the store's folder out of the main checkout's own changes, on a line of its own.
     fn exclude(&self) -> Result<(), StoreError> {
         let exclude = self.common_dir()?.join("info").join("exclude");
-        let entry = format!("/{}/", self.root.file_name().unwrap_or_default().to_string_lossy());
+        let entry = format!(
+            "/{}/",
+            self.root.file_name().unwrap_or_default().to_string_lossy()
+        );
         let io = |e| StoreError::Io {
             path: exclude.clone(),
             source: e,
         };
-        let text = fs::read(&exclude).if_there().map_err(io)?.unwrap_or_default();
+        let text = fs::read(&exclude)
+            .if_there()
+            .map_err(io)?
+            .unwrap_or_default();
         let listed = text
             .split(|byte| *byte == b'\n')
             .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == entry.as_bytes());
@@ -771,9 +854,13 @@ impl ReadStore {
             return Ok(link);
         }
         let named = fs::read_to_string(&link).map_err(|e| self.io(".git", e))?;
-        Ok(self
-            .root
-            .join(named.trim().strip_prefix("gitdir:").unwrap_or(named.trim()).trim()))
+        Ok(self.root.join(
+            named
+                .trim()
+                .strip_prefix("gitdir:")
+                .unwrap_or(named.trim())
+                .trim(),
+        ))
     }
 
     /// Each path the next commit changes, with its blob before and after; a link or a repository has no blob after.
@@ -798,10 +885,13 @@ impl ReadStore {
             .0
             .iter()
             .filter_map(|[entry, path]| {
-                let [_, mode, before, after, _] = entry.split_whitespace().collect::<Vec<_>>()[..] else {
+                let [_, mode, before, after, _] =
+                    entry.split_whitespace().collect::<Vec<_>>()[..]
+                else {
                     return None;
                 };
-                let after = matches!(mode, "100644" | "000000").then(|| Blob::from(after));
+                let after =
+                    matches!(mode, "100644" | "000000").then(|| Blob::from(after));
                 Some(((*path).to_owned(), (Blob::from(before), after)))
             })
             .collect())
@@ -809,26 +899,33 @@ impl ReadStore {
 
     /// git in the store's work tree, holding the store lock while this thread's write holds it.
     fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
-        self.git_in(&self.root).holding(self.held()?).run(args, paths)
+        self.git_in(&self.root)
+            .holding(self.held()?)
+            .run(args, paths)
     }
 
     /// The answers to `questions`, each a git that only reads, all asked at the same time in the store's work tree: each
     /// holds the store lock as [`ReadStore::run`]'s does where this thread's write holds it, and all have ended once this
     /// returns.
-    fn ask_at_once<const N: usize>(&self, questions: [&[&str]; N]) -> [Result<String, RunError>; N] {
+    fn ask_at_once<const N: usize>(
+        &self,
+        questions: [&[&str]; N],
+    ) -> [Result<String, RunError>; N] {
         thread::scope(|scope| {
             let asked = questions.map(|args| {
                 // A thread of its own has no write, so it finds no lock.
                 let held = self.held()?;
                 thread::Builder::new()
                     .spawn_scoped(scope, move || {
-                        let answer = self.git_in(&self.root).holding(held).run(args, None);
+                        let answer =
+                            self.git_in(&self.root).holding(held).run(args, None);
                         (answer, Used::so_far())
                     })
                     .map_err(ReadStore::no_git)
             });
             asked.map(|asked| {
-                let (answer, used) = asked?.join().unwrap_or_else(|panic| resume_unwind(panic));
+                let (answer, used) =
+                    asked?.join().unwrap_or_else(|panic| resume_unwind(panic));
                 Used::takes_on(used);
                 answer
             })
@@ -838,8 +935,12 @@ impl ReadStore {
     /// The store lock again, where this thread's write holds it.
     fn held(&self) -> Result<Option<File>, RunError> {
         let writing = self.writing();
-        let held = writing.get(&thread::current().id()).and_then(Option::as_ref);
-        held.map(File::try_clone).transpose().map_err(ReadStore::no_git)
+        let held = writing
+            .get(&thread::current().id())
+            .and_then(Option::as_ref);
+        held.map(File::try_clone)
+            .transpose()
+            .map_err(ReadStore::no_git)
     }
 
     fn no_git(source: io::Error) -> RunError {

@@ -1,6 +1,13 @@
 //! The messages a hook or a prompt carries to a session name the tasks its turns serve, as those an inbox read prints do.
 
-use crate::fixture::{Company, Counts, Line, PR_9, carried, co};
+use crate::fixture::{
+    Company,
+    Counts,
+    Line,
+    PR_9,
+    carried,
+    co,
+};
 
 /// A prompt that names no task.
 const WOKEN: &str = "<task-notification>the wait finished</task-notification>";
@@ -11,7 +18,10 @@ fn served(lines: &[Line]) -> [u64; 4] {
     company.running("s", "local_s", None);
     company.transcript("s").write(lines);
     let document = company.answer(&co());
-    let untied = document.untied.get("local_s").map_or(0, |tokens| tokens.input);
+    let untied = document
+        .untied
+        .get("local_s")
+        .map_or(0, |tokens| tokens.input);
     [
         document.input("T-0001"),
         document.input("T-0002"),

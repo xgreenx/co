@@ -1,7 +1,12 @@
 //! A repository's name parses only as `owner/name` and prints lowercase; a text links one pull request, or none that
 //! can be told; a subject is a PR, a release, a push or the route.
 
-use co_core::{PullRequestRef, Repo, Sha, Subject};
+use co_core::{
+    PullRequestRef,
+    Repo,
+    Sha,
+    Subject,
+};
 
 /// `owner/name` in any case reads, and prints lowercase.
 #[test]
@@ -18,7 +23,14 @@ fn a_sha_is_forty_hex_digits() {
     let sha: Sha = "ABCDEF0123".repeat(4).parse().expect("a sha");
     assert_eq!(sha.as_str(), "abcdef0123".repeat(4));
     let forty = format!("../{}", "a".repeat(37));
-    for text in ["", "abc", "../../../escaped", &forty, &"a".repeat(41), &"g".repeat(40)] {
+    for text in [
+        "",
+        "abc",
+        "../../../escaped",
+        &forty,
+        &"a".repeat(41),
+        &"g".repeat(40),
+    ] {
         assert!(text.parse::<Sha>().is_err(), "{text:?}");
     }
 }

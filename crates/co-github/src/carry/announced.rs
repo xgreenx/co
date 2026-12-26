@@ -1,9 +1,14 @@
 //! What GitHub's events tell of what a carry reads: the base of a PR, and the branches that moved.
 
-use std::collections::HashMap;
-use std::time::Duration;
+use std::{
+    collections::HashMap,
+    time::Duration,
+};
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{
+    PullRequestRef,
+    Repo,
+};
 
 use super::FRESH;
 use crate::github::pull_request::Base;
@@ -44,7 +49,8 @@ impl Announced {
         match news {
             News::PullRequest(number, base) => {
                 let repo = repo.clone();
-                self.bases.insert(PullRequestRef { repo, number }, (at, base.cloned()));
+                self.bases
+                    .insert(PullRequestRef { repo, number }, (at, base.cloned()));
             }
             News::Push(branch) => {
                 self.pushes.insert((repo.clone(), branch.to_owned()), at);
@@ -55,7 +61,8 @@ impl Announced {
 
     /// Whether an answer about `repo`, asked for at `asked`, stands at `now` unless an event moved it.
     pub(crate) fn follows(&self, repo: &Repo, asked: Duration, now: Duration) -> bool {
-        now.saturating_sub(asked) < STANDS && self.since.get(repo).is_some_and(|since| *since <= asked)
+        now.saturating_sub(asked) < STANDS
+            && self.since.get(repo).is_some_and(|since| *since <= asked)
     }
 
     /// Whether an event of `pr` came at `asked` or later.

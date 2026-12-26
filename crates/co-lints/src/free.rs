@@ -1,10 +1,24 @@
 //! The free functions of a file whose first parameter is an object.
 
 use crate::taken::Taken;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 use std::fmt;
-use syn::visit::{self, Visit};
-use syn::{Attribute, FnArg, GenericParam, ItemFn, ItemMod, Pat, Signature};
+use syn::{
+    Attribute,
+    FnArg,
+    GenericParam,
+    ItemFn,
+    ItemMod,
+    Pat,
+    Signature,
+    visit::{
+        self,
+        Visit,
+    },
+};
 
 /// The attributes that the compiler and `tracing` read. Any other hands the function, or the module around it, to a
 /// framework or to a macro, which wants it free.
@@ -80,10 +94,14 @@ impl Free {
         if !matches!(&*first.pat, Pat::Ident(_)) {
             return None;
         }
-        let generics = signature.generics.params.iter().filter_map(|param| match param {
-            GenericParam::Type(param) => Some(&param.ident),
-            _ => None,
-        });
+        let generics = signature
+            .generics
+            .params
+            .iter()
+            .filter_map(|param| match param {
+                GenericParam::Type(param) => Some(&param.ident),
+                _ => None,
+            });
         let taken = Taken::of(&first.ty, &generics.collect::<Vec<_>>())?;
         // One that takes a value and gives another makes it from the first.
         (taken.lent || !Taken::made(&signature.output)).then(|| Free {

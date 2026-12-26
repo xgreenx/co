@@ -1,12 +1,27 @@
 //! A note as its writer gives it, and the checks before it enters the log.
 
-use co_core::{Approvals, DecisionId, NoteId, Refusal, Refuses, Repo};
-use serde::{Deserialize, Serialize};
-use std::fmt;
-use std::str::FromStr;
+use co_core::{
+    Approvals,
+    DecisionId,
+    NoteId,
+    Refusal,
+    Refuses,
+    Repo,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
+use std::{
+    fmt,
+    str::FromStr,
+};
 use thiserror::Error;
 
-use super::place::{Place, Source};
+use super::place::{
+    Place,
+    Source,
+};
 
 /// A note as its writer gives it, before it has an id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -265,7 +280,8 @@ impl Form {
 
     /// The first field that is empty, or holds an empty text.
     fn missing(&self) -> Option<&'static str> {
-        let has_none = matches!(&self.needed, Needed::Event(event) if event.has.is_empty());
+        let has_none =
+            matches!(&self.needed, Needed::Event(event) if event.has.is_empty());
         let no_steps = matches!(self.without, Without::Steps { count: 0, .. });
         self.fields()
             .into_iter()
@@ -292,12 +308,18 @@ impl Form {
     pub fn repos(&self) -> Vec<Repo> {
         let named = self.repositories.iter().chain(&self.learned_in);
         let source = self.source.repo().cloned();
-        named.filter_map(|repo| repo.parse().ok()).chain(source).collect()
+        named
+            .filter_map(|repo| repo.parse().ok())
+            .chain(source)
+            .collect()
     }
 
     /// Every text of the form.
     fn texts(&self) -> Vec<&str> {
-        self.fields().into_iter().flat_map(|(_, texts)| texts).collect()
+        self.fields()
+            .into_iter()
+            .flat_map(|(_, texts)| texts)
+            .collect()
     }
 
     /// Each field that holds texts, by its name.
@@ -316,8 +338,14 @@ impl Form {
             ("without", self.without.texts()),
             ("source", self.source.texts()),
             ("roles", self.roles.iter().map(String::as_str).collect()),
-            ("repositories", self.repositories.iter().map(String::as_str).collect()),
-            ("learned in", self.learned_in.iter().map(String::as_str).collect()),
+            (
+                "repositories",
+                self.repositories.iter().map(String::as_str).collect(),
+            ),
+            (
+                "learned in",
+                self.learned_in.iter().map(String::as_str).collect(),
+            ),
         ]
     }
 }
@@ -426,7 +454,8 @@ impl FromStr for Text {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let text = text.trim();
-        if text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')) {
+        if text.contains(|c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
             return Err(TextError::Control);
         }
         match text.chars().count() {
@@ -476,7 +505,10 @@ pub(crate) fn refuse_secret<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     approvals: &Approvals,
 ) -> Result<(), Refusal> {
-    match texts.into_iter().find_map(|text| approvals.note_secret(text)) {
+    match texts
+        .into_iter()
+        .find_map(|text| approvals.note_secret(text))
+    {
         None => Ok(()),
         Some(leak) => Err(Refusal::new(format!(
             "the note holds a credential ({leak}): say where it is kept, never the value"

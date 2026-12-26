@@ -3,13 +3,22 @@
 
 use std::fmt;
 
-use co_core::company::OWNER;
-use co_core::{At, PullRequestRef, Refuses, TaskId};
+use co_core::{
+    At,
+    PullRequestRef,
+    Refuses,
+    TaskId,
+    company::OWNER,
+};
 use co_ledger::Terms;
 
-use crate::awaited::Link;
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::Awaited;
+use crate::{
+    awaited::Link,
+    messages::{
+        mailroom::Mailroom,
+        record::Awaited,
+    },
+};
 
 /// What an item asks about.
 struct Subject {
@@ -54,8 +63,17 @@ impl Refuses for StandsAlready {}
 
 impl fmt::Display for StandsAlready {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "nothing is added yet: {OWNER}'s list holds what may ask the same.")?;
-        for Standing { n, what, task, since } in &self.0 {
+        write!(
+            f,
+            "nothing is added yet: {OWNER}'s list holds what may ask the same."
+        )?;
+        for Standing {
+            n,
+            what,
+            task,
+            since,
+        } in &self.0
+        {
             write!(f, "\n{n}. {what} (")?;
             if let Some(task) = task {
                 write!(f, "{task}, ")?;
@@ -72,15 +90,24 @@ impl fmt::Display for StandsAlready {
 
 impl Mailroom {
     /// Refused while an item on the owner's list may ask what `new` asks and is none of `unlike`, which its asker read.
-    pub(crate) fn asked_once(&self, new: &Awaited, unlike: &[u32]) -> Result<(), StandsAlready> {
+    pub(crate) fn asked_once(
+        &self,
+        new: &Awaited,
+        unlike: &[u32],
+    ) -> Result<(), StandsAlready> {
         let subject = Subject::of(new);
         let alike: Vec<Standing> = self
             .awaited_items()
-            .filter(|item| !unlike.contains(&item.n) && subject.is_like(&Subject::of(item)))
+            .filter(|item| {
+                !unlike.contains(&item.n) && subject.is_like(&Subject::of(item))
+            })
             .map(|item| Standing {
                 n: item.n,
                 what: item.what.clone(),
-                task: item.details.as_ref().and_then(|details| details.task.clone()),
+                task: item
+                    .details
+                    .as_ref()
+                    .and_then(|details| details.task.clone()),
                 since: item.at,
             })
             .collect();

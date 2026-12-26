@@ -1,18 +1,45 @@
 //! What the gh shim tells the writer of a PR, an issue or a release: a number that is no link, an `@name` that is
 //! nobody on the repository. It changes nothing gh reads.
 
-use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Read, Seek};
-use std::os::fd::AsRawFd;
-use std::path::Path;
-use std::process::Command;
-use std::thread;
+use std::{
+    ffi::OsString,
+    fs::{
+        self,
+        File,
+    },
+    io::{
+        self,
+        Read,
+        Seek,
+    },
+    os::fd::AsRawFd,
+    path::Path,
+    process::Command,
+    thread,
+};
 
-use co_command::ghapp::{Age, AppError, Mint, Scope};
-use co_command::reads::Shown;
-use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
-use co_core::{Acts, Env};
+use co_command::{
+    ghapp::{
+        Age,
+        AppError,
+        Mint,
+        Scope,
+    },
+    reads::Shown,
+    shim::{
+        Advice,
+        GhCall,
+        Place,
+        Prose,
+        Shim,
+        Source,
+        Written,
+    },
+};
+use co_core::{
+    Acts,
+    Env,
+};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -111,17 +138,26 @@ fn a_call_s_text_is_read_from_the_flags_its_command_takes() {
             &["pr", "create", "--title", "t", "--body", "x"][..],
             argument(Place::PullRequest, "x"),
         ),
-        (&["pr", "new", "--body=x=y"][..], argument(Place::PullRequest, "x=y")),
+        (
+            &["pr", "new", "--body=x=y"][..],
+            argument(Place::PullRequest, "x=y"),
+        ),
         (
             &["pr", "edit", "9", "--body-file", "b.md"][..],
             file(Place::PullRequest, "b.md"),
         ),
-        (&["pr", "comment", "9", "-b", "x"][..], argument(Place::Comment, "x")),
+        (
+            &["pr", "comment", "9", "-b", "x"][..],
+            argument(Place::Comment, "x"),
+        ),
         (
             &["-R", "o/r", "pr", "comment", "9", "-bx"][..],
             argument(Place::Comment, "x"),
         ),
-        (&["pr", "comment", "9", "-b=x"][..], argument(Place::Comment, "x")),
+        (
+            &["pr", "comment", "9", "-b=x"][..],
+            argument(Place::Comment, "x"),
+        ),
         (
             &["pr", "comment", "9", "-F", "-"][..],
             Some((Place::Comment, Source::Input)),
@@ -130,13 +166,22 @@ fn a_call_s_text_is_read_from_the_flags_its_command_takes() {
             &["pr", "review", "9", "-c", "--body-file=b.md"][..],
             file(Place::Review, "b.md"),
         ),
-        (&["pr", "close", "9", "-c", "x"][..], argument(Place::Comment, "x")),
+        (
+            &["pr", "close", "9", "-c", "x"][..],
+            argument(Place::Comment, "x"),
+        ),
         (
             &["pr", "reopen", "9", "--comment", "x"][..],
             argument(Place::Comment, "x"),
         ),
-        (&["issue", "create", "-Fb.md"][..], file(Place::Issue, "b.md")),
-        (&["issue", "edit", "9", "--body", "x"][..], argument(Place::Issue, "x")),
+        (
+            &["issue", "create", "-Fb.md"][..],
+            file(Place::Issue, "b.md"),
+        ),
+        (
+            &["issue", "edit", "9", "--body", "x"][..],
+            argument(Place::Issue, "x"),
+        ),
         (
             &["issue", "comment", "9", "--body", "x"][..],
             argument(Place::Comment, "x"),
@@ -159,7 +204,10 @@ fn a_call_s_text_is_read_from_the_flags_its_command_takes() {
         ),
         (&["pr", "comment", "9"][..], None),
         (&["pr", "comment", "9", "--body"][..], None),
-        (&["pr", "create", "--base", "main", "--body-files", "x"][..], None),
+        (
+            &["pr", "create", "--base", "main", "--body-files", "x"][..],
+            None,
+        ),
         (&["pr", "merge", "9", "--body", "x"][..], None),
         (&["pr", "view", "9", "-c"][..], None),
         (&["repo", "edit", "--description", "x"][..], None),
@@ -184,7 +232,10 @@ fn a_number_stands_bare_only_outside_code_links_and_other_words() {
         ),
         ("#1 #2 (#3)\n#1", &["#1", "#2", "#3"]),
         ("PR #40: see\nPR 41", &["PR #40", "PR 41"]),
-        ("`#1`, ``a ` #2``\n```sh\ngh pr view #3 `x`\n```\n#4", &["#4"]),
+        (
+            "`#1`, ``a ` #2``\n```sh\ngh pr view #3 `x`\n```\n#4",
+            &["#4"],
+        ),
         ("a ` alone, #5", &["#5"]),
         (
             "https://github.com/o/r/pull/6#issuecomment-7 [#8](https://github.com/o/r/pull/8) <!-- #9 -->",
@@ -219,14 +270,26 @@ fn a_login_is_a_name_after_an_at_that_no_word_runs_into() {
 fn a_bare_number_is_named_everywhere_but_in_a_pr_body() {
     let folder = Folder::new();
     for (args, place) in [
-        (["pr", "comment", "9", "--body", "after #5 and PR 6"], "comment"),
-        (["pr", "review", "9", "--body", "after #5 and PR 6"], "review"),
-        (["issue", "edit", "9", "--body", "after #5 and PR 6"], "issue"),
+        (
+            ["pr", "comment", "9", "--body", "after #5 and PR 6"],
+            "comment",
+        ),
+        (
+            ["pr", "review", "9", "--body", "after #5 and PR 6"],
+            "review",
+        ),
+        (
+            ["issue", "edit", "9", "--body", "after #5 and PR 6"],
+            "issue",
+        ),
         (
             ["release", "create", "v1", "--notes", "after #5 and PR 6"],
             "release notes",
         ),
-        (["pc", "9", "--body", "after #5 and PR 6", "--edit-last"], "comment"),
+        (
+            ["pc", "9", "--body", "after #5 and PR 6", "--edit-last"],
+            "comment",
+        ),
     ] {
         let line = format!(
             "write each number in the {place} as its full link, https://github.com/<owner>/<repo>/pull/<n>: #5, PR 6"
@@ -255,17 +318,29 @@ fn a_login_that_is_nobody_on_the_repository_is_named() {
         )
     };
     let text = "@bo, @reviewer and @down: @human";
-    let named = folder.advice(&["pr", "comment", "9", "-R", "O/There", "--body", text], "");
+    let named =
+        folder.advice(&["pr", "comment", "9", "-R", "O/There", "--body", text], "");
     let untold = |repo: &str, place: &str| {
-        format!("whether somebody on {repo} has the login the {place} names was not looked up: @down")
+        format!(
+            "whether somebody on {repo} has the login the {place} names was not looked up: @down"
+        )
     };
-    assert_eq!(named.lines, [line("o/there", "comment"), untold("o/there", "comment")]);
-    let asked = ["bo", "reviewer", "down", "human"].map(|login| format!("repos/o/there/assignees/{login}"));
+    assert_eq!(
+        named.lines,
+        [line("o/there", "comment"), untold("o/there", "comment")]
+    );
+    let asked = ["bo", "reviewer", "down", "human"]
+        .map(|login| format!("repos/o/there/assignees/{login}"));
     assert_eq!(folder.asked(), asked);
     let here = folder.advice(&["pr", "create", "--body", text], "");
-    assert_eq!(here.lines, [line("o/here", "PR body"), untold("o/here", "PR body")]);
     assert_eq!(
-        folder.advice(&["pr", "comment", "9", "--body", "@bo @down"], "").lines,
+        here.lines,
+        [line("o/here", "PR body"), untold("o/here", "PR body")]
+    );
+    assert_eq!(
+        folder
+            .advice(&["pr", "comment", "9", "--body", "@bo @down"], "")
+            .lines,
         [untold("o/here", "comment")]
     );
 }
@@ -274,7 +349,9 @@ fn a_login_that_is_nobody_on_the_repository_is_named() {
 #[test]
 fn the_daemon_tells_of_a_login_before_the_shims_own_gh() {
     let folder = Folder::new();
-    let args = ["pr", "comment", "9", "--body", "@bo @eve"].as_slice().owned();
+    let args = ["pr", "comment", "9", "--body", "@bo @eve"]
+        .as_slice()
+        .owned();
     let daemon = |args: &[String]| {
         let [api, silent, route] = args else {
             panic!("{args:?}");
@@ -313,7 +390,10 @@ fn a_body_file_is_read_in_the_call_s_folder() {
 fn a_body_that_comes_through_a_pipe_is_left_to_gh() {
     let folder = Folder::new();
     let pipe = folder.dir.path().join("pipe");
-    let made = Command::new("mkfifo").arg(&pipe).status().expect("mkfifo ran");
+    let made = Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo ran");
     assert!(made.success());
     let writer = thread::spawn({
         let pipe = pipe.clone();
@@ -322,7 +402,10 @@ fn a_body_that_comes_through_a_pipe_is_left_to_gh() {
     let said = folder.advice(&["pr", "comment", "9", "--body-file", "pipe"], "");
     assert_eq!(said.lines, Vec::<String>::new());
     assert_eq!(fs::read(&pipe).expect("the pipe"), b"after #5");
-    writer.join().expect("the writer").expect("the pipe written");
+    writer
+        .join()
+        .expect("the writer")
+        .expect("the pipe written");
 }
 
 /// gh reads an open file named in `/dev/fd` from its start. macOS shares the descriptor's place with whoever opens that
@@ -340,7 +423,12 @@ fn a_body_file_named_as_a_descriptor_is_whole_for_gh() {
     fs::rename(&body, folder.dir.path().join(&descriptor)).expect("its name");
     let name = format!("/dev/fd/{descriptor}");
     let said = folder.advice(&["pr", "comment", "9", "--body-file", &name], "");
-    assert_eq!(said.lines.is_empty(), cfg!(target_os = "macos"), "{:?}", said.lines);
+    assert_eq!(
+        said.lines.is_empty(),
+        cfg!(target_os = "macos"),
+        "{:?}",
+        said.lines
+    );
     assert_eq!(heredoc.stream_position().expect("where gh reads on"), 0);
 }
 
@@ -378,13 +466,18 @@ impl Read for Cut {
 #[test]
 fn standard_input_is_read_only_for_a_text_that_comes_from_it() {
     let folder = Folder::new();
-    let advice = |args: &[&str]| folder.shim(|shim| shim.advice(&args.owned(), &mut Cut, |_| None));
+    let advice = |args: &[&str]| {
+        folder.shim(|shim| shim.advice(&args.owned(), &mut Cut, |_| None))
+    };
     for args in [
         &["pr", "comment", "9", "--body", "x"][..],
         &["pr", "view", "9"][..],
         &["api", "repos/o/r/issues", "--input", "-"][..],
     ] {
-        assert!(advice(args).expect("nothing read").input.is_none(), "{args:?}");
+        assert!(
+            advice(args).expect("nothing read").input.is_none(),
+            "{args:?}"
+        );
     }
     assert!(advice(&["pr", "comment", "9", "--body-file", "-"]).is_err());
 }

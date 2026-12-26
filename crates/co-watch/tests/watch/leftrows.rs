@@ -1,16 +1,31 @@
 //! The rows that a closed task left open: who hears of them, and a pass that is repeated or failed.
 
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt as _;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        Permissions,
+    },
+    os::unix::fs::PermissionsExt as _,
+    sync::Arc,
+    time::Duration,
+};
 
-use co_fixtures::tasks::{session, step};
+use co_fixtures::tasks::{
+    session,
+    step,
+};
 use co_messages::members::KeptStaff;
-use co_store::roster::Change;
-use co_store::task::Step;
-use co_watch::duty::{Duty, Passed};
-use co_watch::leftrows::LeftRows;
+use co_store::{
+    roster::Change,
+    task::Step,
+};
+use co_watch::{
+    duty::{
+        Duty,
+        Passed,
+    },
+    leftrows::LeftRows,
+};
 use jiff::Timestamp;
 
 use crate::duties::Desk;
@@ -72,7 +87,9 @@ impl Desk {
 
     fn close(&self) {
         let closed = step(Step::Done, "finished: the last pull request merged");
-        self.tasks.append(TASK, &session(MANAGER), closed, None).unwrap();
+        self.tasks
+            .append(TASK, &session(MANAGER), closed, None)
+            .unwrap();
     }
 
     /// One turn at `now` of the duty, as a daemon started then holds it.
@@ -116,8 +133,9 @@ fn a_closed_task_names_its_open_rows_to_its_lead_once() {
         panic!("the turn did not run")
     };
     let sent: Vec<_> = ids.into_iter().map(|id| desk.room.logged(id)).collect();
-    let text =
-        format!("T-0001 closed with these rows of its plan.md open. Move each to an open task, or drop it:\n{LISTED}");
+    let text = format!(
+        "T-0001 closed with these rows of its plan.md open. Move each to an open task, or drop it:\n{LISTED}"
+    );
     let shape: Vec<_> = sent
         .iter()
         .map(|sent| (sent.to.join(" "), sent.notice, sent.text.as_str()))
@@ -152,7 +170,10 @@ fn a_pass_whose_message_fails_tells_it_at_the_next_once() {
     desk.close();
     assert_eq!(desk.turn(NEXT), Passed::Failed);
     desk.hire("local_chief", "chief", "manager");
-    assert_eq!(desk.told("2026-12-18T00:05:00Z"), told("local_chief", LISTED));
+    assert_eq!(
+        desk.told("2026-12-18T00:05:00Z"),
+        told("local_chief", LISTED)
+    );
     assert_eq!(desk.told("2026-12-18T00:10:00Z"), vec![]);
 }
 
@@ -163,7 +184,8 @@ fn a_plan_that_does_not_read_is_told_once_it_reads() {
     assert_eq!(desk.told(EVE), vec![]);
     desk.close();
     let plan = desk.store.root().join(TASK).join("plan.md");
-    fs::set_permissions(&plan, Permissions::from_mode(0o000)).expect("nobody may read it");
+    fs::set_permissions(&plan, Permissions::from_mode(0o000))
+        .expect("nobody may read it");
     assert_eq!(desk.told(NEXT), vec![]);
     fs::set_permissions(&plan, Permissions::from_mode(0o600)).expect("it reads again");
     assert_eq!(desk.told("2026-12-18T00:05:00Z"), told(LEAD, LISTED));

@@ -12,74 +12,241 @@ mod take;
 mod turn_end;
 mod verdict;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsString;
-use std::fs::{self, Permissions};
-use std::io::{Read as _, Write};
-use std::iter;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
-use std::path::PathBuf;
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ffi::OsString,
+    fs::{
+        self,
+        Permissions,
+    },
+    io::{
+        Read as _,
+        Write,
+    },
+    iter,
+    os::unix::fs::{
+        PermissionsExt as _,
+        symlink,
+    },
+    path::PathBuf,
+    process::{
+        Child,
+        Command,
+        ExitCode,
+        Stdio,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
 use clap::Parser;
-use co_cli::cmd::company::{CompanyArgs, VerdictReads};
-use co_cli::cmd::daemon::Daemon;
-use co_cli::cmd::daemon::untaken::LeftFree;
-use co_cli::cmd::offer::LiveOffers;
-use co_cli::piped::{Output, Piped};
-use co_cli::{Command as _, Context};
-use co_core::Home;
-use co_core::company::{CHECKOUT, OWNER};
-use co_core::daemon::{Request, Route as _, StoreId};
+use co_cli::{
+    Command as _,
+    Context,
+    cmd::{
+        company::{
+            CompanyArgs,
+            VerdictReads,
+        },
+        daemon::{
+            Daemon,
+            untaken::LeftFree,
+        },
+        offer::LiveOffers,
+    },
+    piped::{
+        Output,
+        Piped,
+    },
+};
 use co_core::{
-    At, Blocker, Body, Build, Env, Pid, PieceNamed, PrLinked, PrRow, PrSettled, PrState, PullRequestRef, Refusal,
-    SessionRecord, SystemClock, TaskId, WATCHER,
+    At,
+    Blocker,
+    Body,
+    Build,
+    Env,
+    Home,
+    Pid,
+    PieceNamed,
+    PrLinked,
+    PrRow,
+    PrSettled,
+    PrState,
+    PullRequestRef,
+    Refusal,
+    SessionRecord,
+    SystemClock,
+    TaskId,
+    WATCHER,
+    company::{
+        CHECKOUT,
+        OWNER,
+    },
+    daemon::{
+        Request,
+        Route as _,
+        StoreId,
+    },
 };
-use co_fixtures::github::{FakeGitHub, Repo as _};
-use co_fixtures::member_name;
-use co_fixtures::name;
-use co_fixtures::store::git;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
-use co_fixtures::transcript::StopMark;
-use co_github::{Carry, FetchLogin, Known, Source};
-use co_messages::envelope::{
-    Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
-    StandsRoute,
+use co_fixtures::{
+    github::{
+        FakeGitHub,
+        Repo as _,
+    },
+    member_name,
+    name,
+    store::git,
+    tasks::{
+        HEAD,
+        REPO,
+        TaskFolder,
+        URL,
+        commit_id,
+        linked,
+        pull,
+        session,
+    },
+    transcript::StopMark,
 };
-use co_messages::files::{FileKind, LaidName, Picked, Stored};
-use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::Wake;
-use co_messages::messages::room::Room;
-use co_messages::msg::answer_files::NoteFilesRoute;
-use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
-use co_messages::msg::taken::{Marked, TakenRoute};
-use co_messages::question::{self, AskRoute, Asking, Placed};
-use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
-use co_messages::word::TakeFileRoute;
-use co_review::at_rest::{GivenRest, RestRoute};
-use co_review::at_work::SENT_BACK;
-use co_review::early::{EarlyAsk, EarlyRoute, EarlyWords};
-use co_review::merge::FilesRoute;
-use co_review::news::{GivenNews, NewsRoute};
-use co_review::next_piece::{GivenPiece, PieceAsk, PieceRoute};
-use co_store::log::LogRow as _;
-use co_store::raised::TaskQuestions;
-use co_store::roster::{Change, FOLDER};
-use co_store::store::{Store, StoreError};
-use co_store::task::{Step, TaskFile, Tasks};
-use co_watch::calls::HearRoute;
-use co_watch::duty::{Duty, Tell};
-use co_watch::event::ApprovedRoute;
-use co_watch::resolved::{Resolved as OpenRows, ResolvedTold};
-use jiff::{SignedDuration, Timestamp};
+use co_github::{
+    Carry,
+    FetchLogin,
+    Known,
+    Source,
+};
+use co_messages::{
+    envelope::{
+        Envelope,
+        Kind,
+        Message,
+        MessageId,
+        Outgoing,
+        ReadRoute,
+        Received,
+        Recipient,
+        SendRoute,
+        Sender,
+        SentTo,
+        ShowRoute,
+        StandsRoute,
+    },
+    files::{
+        FileKind,
+        LaidName,
+        Picked,
+        Stored,
+    },
+    members::KeptStaff,
+    messages::{
+        mailroom::{
+            History,
+            Mailroom,
+        },
+        record::Wake,
+        room::Room,
+    },
+    msg::{
+        answer_files::NoteFilesRoute,
+        decisions::{
+            DecisionsAsk,
+            DecisionsRoute,
+        },
+        taken::{
+            Marked,
+            TakenRoute,
+        },
+    },
+    question::{
+        self,
+        AskRoute,
+        Asking,
+        Placed,
+    },
+    queue::{
+        Item,
+        QueueCheck,
+        Resolve,
+        ResolveRoute,
+        Resolved,
+        ReviewAsk,
+        Stop,
+    },
+    word::TakeFileRoute,
+};
+use co_review::{
+    at_rest::{
+        GivenRest,
+        RestRoute,
+    },
+    at_work::SENT_BACK,
+    early::{
+        EarlyAsk,
+        EarlyRoute,
+        EarlyWords,
+    },
+    merge::FilesRoute,
+    news::{
+        GivenNews,
+        NewsRoute,
+    },
+    next_piece::{
+        GivenPiece,
+        PieceAsk,
+        PieceRoute,
+    },
+};
+use co_store::{
+    log::LogRow as _,
+    raised::TaskQuestions,
+    roster::{
+        Change,
+        FOLDER,
+    },
+    store::{
+        Store,
+        StoreError,
+    },
+    task::{
+        Step,
+        TaskFile,
+        Tasks,
+    },
+};
+use co_watch::{
+    calls::HearRoute,
+    duty::{
+        Duty,
+        Tell,
+    },
+    event::ApprovedRoute,
+    resolved::{
+        Resolved as OpenRows,
+        ResolvedTold,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 use serde::Deserialize;
 use tempfile::TempDir;
 
-use crate::member::Member;
-use crate::ran::{Ran, short_home};
-use crate::stand_in::{Answer, StandIn};
+use crate::{
+    member::Member,
+    ran::{
+        Ran,
+        short_home,
+    },
+    stand_in::{
+        Answer,
+        StandIn,
+    },
+};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = concat!(
@@ -105,7 +272,9 @@ const QUESTIONS: &str = "# Questions\n\n## Q1 Should the courier pay?\n\
 
 /// What `co take` prints last, whatever the row.
 fn ask_first() -> String {
-    format!("Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n")
+    format!(
+        "Ask whoever the row needs before code; {OWNER}'s questions go through the manager.\n"
+    )
 }
 
 /// The notices a fake daemon took, in order, until [`Post::inbox`] reads them.
@@ -204,7 +373,9 @@ impl Post {
             deaf: None,
         };
         SentTo {
-            id: format!("M-{:04}", taken.len()).parse::<MessageId>().expect("an id"),
+            id: format!("M-{:04}", taken.len())
+                .parse::<MessageId>()
+                .expect("an id"),
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
@@ -218,8 +389,9 @@ impl Post {
     fn mail(&self, key: &str) -> Vec<(Kind, String)> {
         let address = format!("local_{key}");
         let mut sent = self.0.lock().expect("the notices");
-        let (mine, rest): (Vec<Outgoing>, Vec<Outgoing>) =
-            sent.drain(..).partition(|outgoing| outgoing.address == address);
+        let (mine, rest): (Vec<Outgoing>, Vec<Outgoing>) = sent
+            .drain(..)
+            .partition(|outgoing| outgoing.address == address);
         *sent = rest;
         mine.into_iter()
             .map(|outgoing| (outgoing.kind, outgoing.text))
@@ -248,7 +420,10 @@ struct Offers {
 impl Offers {
     /// What the next pass tells, each with its member's key or its address.
     fn next(&mut self) -> Vec<(String, String)> {
-        let tells = self.duty.pass(&mut self.told, Timestamp::now()).expect("a pass");
+        let tells = self
+            .duty
+            .pass(&mut self.told, Timestamp::now())
+            .expect("a pass");
         Offers::by_key(tells)
     }
 
@@ -259,8 +434,16 @@ impl Offers {
 
     /// `tells`, each with its member's key or its address.
     fn by_key(tells: Vec<Tell>) -> Vec<(String, String)> {
-        let key = |address: String| address.strip_prefix("local_").map(str::to_owned).unwrap_or(address);
-        tells.into_iter().map(|tell| (key(tell.address), tell.text)).collect()
+        let key = |address: String| {
+            address
+                .strip_prefix("local_")
+                .map(str::to_owned)
+                .unwrap_or(address)
+        };
+        tells
+            .into_iter()
+            .map(|tell| (key(tell.address), tell.text))
+            .collect()
     }
 }
 
@@ -338,9 +521,14 @@ impl Case {
             tasks: self.folder.root(),
         };
         let post = Post::default();
-        let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
+        let (taken, stands, refusal) = (
+            post.clone(),
+            stands.map(str::to_owned),
+            refusal.map(str::to_owned),
+        );
         let tasks = self.folder.root().to_owned();
-        let members = Home::at(self.home.path()).members_dir(&StoreId::of(&tasks).expect("the store"));
+        let members = Home::at(self.home.path())
+            .members_dir(&StoreId::of(&tasks).expect("the store"));
         let words = EarlyWords::of(&self.home.path().join("words"));
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
         // ids, the questions' the tasks; every other route asks nothing.
@@ -468,7 +656,11 @@ impl Case {
         let mark = StopMark::at(Timestamp::now() - SignedDuration::from_mins(2));
         let projects = self.home.path().join(".claude/projects/-dev");
         fs::create_dir_all(&projects).expect("the transcripts' folder");
-        fs::write(projects.join(format!("{claude}.jsonl")), format!("{mark}\n")).expect("a transcript");
+        fs::write(
+            projects.join(format!("{claude}.jsonl")),
+            format!("{mark}\n"),
+        )
+        .expect("a transcript");
     }
 
     /// A running process with Claude Code's record that it is `key`'s session, which stands as `status`.
@@ -507,7 +699,15 @@ impl Case {
         let base = self.saved("base.md", &held);
         self.co(
             key,
-            &["plan", &self.task, "plan.md", "--body-file", "-", "--base-file", &base],
+            &[
+                "plan",
+                &self.task,
+                "plan.md",
+                "--body-file",
+                "-",
+                "--base-file",
+                &base,
+            ],
             text,
         )
     }
@@ -542,24 +742,33 @@ impl Case {
         let (main, tasks) = (self.folder.suite().root(), self.folder.root());
         if !tasks.join(".git").exists() {
             git(main, &["init", "-q", "-b", "tasks"]);
-            fs::write(tasks.join(".git"), "gitdir: ../.git\n").expect("the store's link to its repository");
+            fs::write(tasks.join(".git"), "gitdir: ../.git\n")
+                .expect("the store's link to its repository");
         }
         git(tasks, &["add", "-A"]);
-        git(tasks, &["commit", "-q", "-m", &format!("{}: plan.md", self.task)]);
+        git(
+            tasks,
+            &["commit", "-q", "-m", &format!("{}: plan.md", self.task)],
+        );
     }
 
     /// The daemon's duty over this case's store and home, which has seen the plan as it stands.
     fn offers(&self) -> Offers {
         git(self.folder.root(), &["init", "-q", "-b", "tasks"]);
         let build = Build::compiled();
-        let daemon = Daemon::at(&build, Home::at(self.home.path()), Some(self.folder.root().to_owned()));
+        let daemon = Daemon::at(
+            &build,
+            Home::at(self.home.path()),
+            Some(self.folder.root().to_owned()),
+        );
         let daemon = daemon.expect("a daemon");
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
         let started = "2026-12-17T10:00:00+00:00".parse().expect("a moment");
-        let mailroom = Mailroom::start(&self.home.path().join("messages"), &history, started);
+        let mailroom =
+            Mailroom::start(&self.home.path().join("messages"), &history, started);
         let room = Arc::new(Room::of(mailroom.expect("a mailroom")));
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.folder.shared().reading())));
         let mut offers = Offers {
@@ -576,7 +785,10 @@ impl Case {
     fn offer(&self, id: &str, line: &str, names: &[&str]) -> String {
         let co = self.home.path().join(&*CHECKOUT).join("bin/co");
         let all = match names.len() > 1 {
-            true => format!("\n{} hear of it at once, and the first take gets it.", names.join(", ")),
+            true => format!(
+                "\n{} hear of it at once, and the first take gets it.",
+                names.join(", ")
+            ),
             false => String::new(),
         };
         format!(
@@ -639,8 +851,19 @@ fn a_note_s_file_comes_from_the_member_s_folder_and_needs_room() {
     assert!(full.err.contains("no room for a file"), "{}", full.err);
     post.1.lock().expect("the queue").roomy = true;
     let outside = tell(&elsewhere);
-    assert!(outside.err.contains("a file goes out from there"), "{}", outside.err);
-    let notes = || case.folder.store().load(&case.task).expect("the task").notes().count();
+    assert!(
+        outside.err.contains("a file goes out from there"),
+        "{}",
+        outside.err
+    );
+    let notes = || {
+        case.folder
+            .store()
+            .load(&case.task)
+            .expect("the task")
+            .notes()
+            .count()
+    };
     let hidden = own.join("hidden.txt");
     fs::write(&hidden, "what the page never shows").expect("a text");
     let judged = tell(&hidden.display().to_string());
@@ -664,13 +887,17 @@ fn a_command_that_shows_starts_neither_git_nor_gh() {
     let programs = TempDir::new().expect("a folder");
     let started = programs.path().join("started");
     for program in ["git", "gh"] {
-        let script = format!("#!/bin/sh\necho \"{program} $*\" >> '{}'\nexit 1\n", started.display());
+        let script = format!(
+            "#!/bin/sh\necho \"{program} $*\" >> '{}'\nexit 1\n",
+            started.display()
+        );
         let file = programs.path().join(program);
         fs::write(&file, script).expect("a program");
         fs::set_permissions(&file, Permissions::from_mode(0o755)).expect("one that runs");
     }
     let real = std::env::var_os("PATH").unwrap_or_default();
-    let paths = iter::once(programs.path().to_owned()).chain(std::env::split_paths(&real));
+    let paths =
+        iter::once(programs.path().to_owned()).chain(std::env::split_paths(&real));
     let path = std::env::join_paths(paths).expect("a path");
     let member = Member {
         home: case.home.path(),
@@ -705,7 +932,10 @@ fn a_forward_step_whose_queue_no_daemon_names_is_refused_unwritten() {
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(1));
-    assert_eq!(ran.err, "co: cannot read your queue: co daemon not answering\n");
+    assert_eq!(
+        ran.err,
+        "co: cannot read your queue: co daemon not answering\n"
+    );
     assert_eq!(case.file("plan.md"), PLAN);
 }
 
@@ -725,7 +955,8 @@ fn a_closed_task_takes_what_a_member_learned() {
     );
     let ran = case.co("manager", &["memory", "learned", &case.task, "none"], "");
     assert!(
-        ran.err.contains("neither a note's id, as N-0001, nor `nothing`"),
+        ran.err
+            .contains("neither a note's id, as N-0001, nor `nothing`"),
         "{}",
         ran.err
     );
@@ -750,7 +981,11 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     let post = case.daemon();
     let plan = case.folder.root().join(&case.task).join("plan.md");
     let told = |cell: &str| {
-        let text = format!("{}: your rows of {} changed:\n{cell}\n", case.task, plan.display());
+        let text = format!(
+            "{}: your rows of {} changed:\n{cell}\n",
+            case.task,
+            plan.display()
+        );
         [(Kind::Notice, text)]
     };
     case.plan(OWNED);
@@ -760,9 +995,16 @@ fn a_changed_row_tells_its_owner_the_changed_cells_and_nothing_once_closed() {
     case.plan(POINTED);
     assert_eq!(post.mail("developer"), told("A, points: 5"));
     case.plan(&POINTED.replace("| 5 | open |", "|  | dropped |"));
-    assert_eq!(post.mail("developer"), told("A, points: (empty)\nA, state: dropped"));
+    assert_eq!(
+        post.mail("developer"),
+        told("A, points: (empty)\nA, state: dropped")
+    );
     case.plan(&POINTED.replace("open", "dropped"));
-    assert_eq!(post.waiting(), 0, "the row was closed before its points came back");
+    assert_eq!(
+        post.waiting(),
+        0,
+        "the row was closed before its points came back"
+    );
 }
 
 /// `co` as its command line reads a task action.
@@ -808,13 +1050,19 @@ impl Desk {
 
     /// The staffed task's plan.
     pub(crate) fn plan(&self) -> String {
-        let plan = self.case.folder.store().text(&self.case.task, TaskFile::Plan);
+        let plan = self
+            .case
+            .folder
+            .store()
+            .text(&self.case.task, TaskFile::Plan);
         plan.expect("the plan")
     }
 
     /// What `co task show` prints of it.
     pub(crate) fn shown(&self) -> String {
-        let shown = self.case.co("manager", &["task", "show", &self.case.task], "");
+        let shown = self
+            .case
+            .co("manager", &["task", "show", &self.case.task], "");
         assert_eq!(shown.code, Some(0), "{}", shown.err);
         shown.out
     }
@@ -836,10 +1084,12 @@ impl Desk {
             state: PrState::Merged,
         };
         for body in [linked(url), of.into(), settled.into()] {
-            let written = self
-                .case
-                .folder
-                .append(&self.case.task, &session("local_developer"), body, None);
+            let written = self.case.folder.append(
+                &self.case.task,
+                &session("local_developer"),
+                body,
+                None,
+            );
             written.expect("an event");
         }
     }
@@ -861,7 +1111,12 @@ impl Desk {
     }
 
     /// The same, printed into `out`.
-    fn runs_into(&self, out: &mut dyn Output, key: &str, args: &[&str]) -> Result<(), Refusal> {
+    fn runs_into(
+        &self,
+        out: &mut dyn Output,
+        key: &str,
+        args: &[&str],
+    ) -> Result<(), Refusal> {
         let env = self.env(key);
         let mut ctx = Context {
             company: co_cli::Company::new(&env, Build::at(&self.build), SystemClock),
@@ -882,11 +1137,13 @@ impl Desk {
             .map_while(Result::ok)
         {
             if entry.file_name() != "reviews.toml" {
-                symlink(entry.path(), build.join(entry.file_name())).expect("a shipped file");
+                symlink(entry.path(), build.join(entry.file_name()))
+                    .expect("a shipped file");
             }
         }
         let roles = case.folder.suite().root().join(".claude");
-        symlink(shipped.path().join("..").join(".claude"), roles).expect("the shipped roles");
+        symlink(shipped.path().join("..").join(".claude"), roles)
+            .expect("the shipped roles");
         fs::write(build.join("reviews.toml"), "roles = []\n").expect("no typed seats");
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &["build/approvals.toml"]);
@@ -907,7 +1164,10 @@ impl Desk {
                 OsString::from("CO_STORE"),
                 self.case.folder.root().as_os_str().to_owned(),
             ),
-            (OsString::from("HOME"), self.case.home.path().as_os_str().to_owned()),
+            (
+                OsString::from("HOME"),
+                self.case.home.path().as_os_str().to_owned(),
+            ),
             (
                 OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
                 OsString::from(format!("local_{key}")),
@@ -923,7 +1183,12 @@ impl Desk {
     }
 
     /// The same, printed into `out`, also what stands above a refusal.
-    fn verdict_into(&self, out: &mut dyn Write, key: &str, args: &[&str]) -> Result<(), Refusal> {
+    fn verdict_into(
+        &self,
+        out: &mut dyn Write,
+        key: &str,
+        args: &[&str],
+    ) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         let CompanyArgs::Verdict(verdict) = action(&line) else {
             panic!("{line:?} is no verdict");
@@ -940,7 +1205,10 @@ impl Desk {
                 Carry::monotonic(),
             )),
             source: Source {
-                address: format!("file://{}/", self.case.home.path().join("github").display()),
+                address: format!(
+                    "file://{}/",
+                    self.case.home.path().join("github").display()
+                ),
                 protocol: "file",
                 login: FetchLogin::Nobody,
             },
@@ -959,7 +1227,9 @@ impl Desk {
     fn approve(&self, keys: &[&str]) -> String {
         let says = |key: &str| match key {
             // The merge asks it of the auditor, since PR 9 changes a file of the gate.
-            "security-auditor" => self.judge(key, &["approve", "--checks", "not-critical"]),
+            "security-auditor" => {
+                self.judge(key, &["approve", "--checks", "not-critical"])
+            }
             _ => self.judge(key, &["approve"]),
         };
         keys.iter().map(|key| says(key)).collect()
@@ -1011,7 +1281,12 @@ fn a_misspelt_task_or_link_is_no_command() {
     let cases: [(&[&str], &str); 7] = [
         (&["verdict", "t-0001", URL, "approve"], "not a task id"),
         (
-            &["verdict", "T-0001", "http://github.com/o/r/pull/9", "approve"],
+            &[
+                "verdict",
+                "T-0001",
+                "http://github.com/o/r/pull/9",
+                "approve",
+            ],
             "not a PR link, a release",
         ),
         (
@@ -1021,7 +1296,10 @@ fn a_misspelt_task_or_link_is_no_command() {
         (&["take", "T-0001/..", "Core"], "not a task id"),
         (&["pr", "link", "T-1", URL], "not a task id"),
         (&["pr", "diff", "9"], "not a PR link"),
-        (&["pr", "link", "T-0001", URL, "--branch", "b"], "--head <HEAD>"),
+        (
+            &["pr", "link", "T-0001", URL, "--branch", "b"],
+            "--head <HEAD>",
+        ),
     ];
     for (args, why) in cases {
         let refused = Line::try_parse_from(["co"].iter().chain(args))
@@ -1065,5 +1343,8 @@ const SETTLED: &str = "settled: ask M-0011 from dry-developer; if it asks more t
 
 /// The asks `printed` says a verdict answered.
 fn settled(printed: &str) -> Vec<&str> {
-    printed.lines().filter(|line| line.starts_with("settled: ")).collect()
+    printed
+        .lines()
+        .filter(|line| line.starts_with("settled: "))
+        .collect()
 }

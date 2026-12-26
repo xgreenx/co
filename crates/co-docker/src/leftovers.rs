@@ -1,15 +1,23 @@
 //! The containers that tests left in the machine's Docker: listed by a label, looked at, and removed one by one, each by
 //! its id. Nothing here names a volume, and a container's own volumes stay where it goes.
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::str::FromStr;
+use std::{
+    collections::BTreeMap,
+    fmt,
+    str::FromStr,
+};
 
 use co_core::RunError;
 use serde::Deserialize;
 
-use crate::containers::{Docker, DockerError, LOOK};
-use crate::machine::Machine;
+use crate::{
+    containers::{
+        Docker,
+        DockerError,
+        LOOK,
+    },
+    machine::Machine,
+};
 
 /// The labels of a member's containers, `[container]` of `shell.toml`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -36,7 +44,10 @@ impl FromStr for ContainerId {
     type Err = NoContainerId;
 
     fn from_str(text: &str) -> Result<ContainerId, NoContainerId> {
-        let whole = text.len() == 64 && text.bytes().all(|sign| matches!(sign, b'0'..=b'9' | b'a'..=b'f'));
+        let whole = text.len() == 64
+            && text
+                .bytes()
+                .all(|sign| matches!(sign, b'0'..=b'9' | b'a'..=b'f'));
         match whole {
             true => Ok(ContainerId(text.to_owned())),
             false => Err(NoContainerId(text.to_owned())),
@@ -84,7 +95,9 @@ pub struct Leftover {
 
 impl fmt::Display for Leftover {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Leftover { name, image, task, .. } = self;
+        let Leftover {
+            name, image, task, ..
+        } = self;
         write!(f, "the container {name} ({image}) of {task}")
     }
 }
@@ -142,7 +155,10 @@ impl<'a> Leftovers<'a> {
         let args = ["ps", "--all", "--quiet", "--no-trunc", "--filter", &label];
         let printed = self.docker.call(args, LOOK)?.stdout;
         let printed = String::from_utf8_lossy(&printed);
-        printed.split_whitespace().map(|id| Ok(id.parse()?)).collect()
+        printed
+            .split_whitespace()
+            .map(|id| Ok(id.parse()?))
+            .collect()
     }
 
     /// The container `id` as it is now; none where it is gone, runs, is to stay or names no task.
@@ -151,7 +167,8 @@ impl<'a> Leftovers<'a> {
             return Ok(None);
         };
         let labels = container.config.labels.unwrap_or_default();
-        let stopped = ["created", "exited", "dead"].contains(&container.state.status.as_str());
+        let stopped =
+            ["created", "exited", "dead"].contains(&container.state.status.as_str());
         let Some(task) = labels.get(&self.labels.test_of) else {
             return Ok(None);
         };
@@ -161,7 +178,10 @@ impl<'a> Leftovers<'a> {
         let label = match self.inspected::<Image>("image", &container.image)? {
             None => Label::Untold,
             Some(image) => {
-                let labels = image.config.and_then(|config| config.labels).unwrap_or_default();
+                let labels = image
+                    .config
+                    .and_then(|config| config.labels)
+                    .unwrap_or_default();
                 match labels.contains_key(&self.labels.test_of) {
                     true => Label::OfImage,
                     false => Label::Own,
@@ -183,13 +203,20 @@ impl<'a> Leftovers<'a> {
     }
 
     /// What Docker says of the one thing `name` of `kind`; none where it has no such thing.
-    fn inspected<T: for<'de> Deserialize<'de>>(&self, kind: &str, name: &str) -> Result<Option<T>, LeftoversError> {
+    fn inspected<T: for<'de> Deserialize<'de>>(
+        &self,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<T>, LeftoversError> {
         let done = match self.docker.call([kind, "inspect", "--", name], LOOK) {
             Ok(done) => done,
             // A Docker that still answers has no such thing.
-            Err(error) => return self.docker.kernel().map(|_| None).map_err(|_| error.into()),
+            Err(error) => {
+                return self.docker.kernel().map(|_| None).map_err(|_| error.into())
+            }
         };
-        let mut found: Vec<T> = serde_json::from_slice(&done.stdout).map_err(DockerError::from)?;
+        let mut found: Vec<T> =
+            serde_json::from_slice(&done.stdout).map_err(DockerError::from)?;
         Ok(found.pop())
     }
 }

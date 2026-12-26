@@ -1,15 +1,35 @@
 //! What a forward step is about, and which unread messages it goes on over.
 
-use co_core::daemon::ask;
-use co_core::{PullRequestRef, Refusal, TaskId};
-use co_messages::envelope::{Message, MessageId, Sender};
-use co_messages::messages::tells_hold;
-use co_messages::queue::MergeLinesRoute;
-use co_store::roster::{Directory, Standing};
-use co_store::task::{Task, Tasks as _};
+use co_core::{
+    PullRequestRef,
+    Refusal,
+    TaskId,
+    daemon::ask,
+};
+use co_messages::{
+    envelope::{
+        Message,
+        MessageId,
+        Sender,
+    },
+    messages::tells_hold,
+    queue::MergeLinesRoute,
+};
+use co_store::{
+    roster::{
+        Directory,
+        Standing,
+    },
+    task::{
+        Task,
+        Tasks as _,
+    },
+};
 
-use crate::Company;
-use crate::cmd::msg::ANSWER;
+use crate::{
+    Company,
+    cmd::msg::ANSWER,
+};
 
 /// The pull requests and the plan rows one forward step is about.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,7 +60,9 @@ impl About {
 
     /// The same step, on the rows that `named` names too, each by its first word.
     pub fn rows<'a>(mut self, named: impl IntoIterator<Item = &'a String>) -> About {
-        let first = named.into_iter().filter_map(|words| words.split_whitespace().next());
+        let first = named
+            .into_iter()
+            .filter_map(|words| words.split_whitespace().next());
         self.rows
             .extend(first.map(|word| word.trim_end_matches('.').to_owned()));
         self
@@ -102,7 +124,9 @@ impl About {
                     !rows.is_empty() && rows.iter().all(|row| !hold.stops(task, row))
                 };
                 let task = tasks.iter().find(|task| task.id == id.as_str());
-                task.is_some_and(|task| !self.rows.is_empty() && self.rows.iter().all(|name| goes(task, name)))
+                task.is_some_and(|task| {
+                    !self.rows.is_empty() && self.rows.iter().all(|name| goes(task, name))
+                })
             }
             Some(_) => true,
             None => false,
@@ -111,9 +135,18 @@ impl About {
             return Ok(false);
         }
         let goes = |pr: &PullRequestRef| {
-            let mut linked = tasks.iter().filter(|task| task.prs.contains_key(pr)).peekable();
+            let mut linked = tasks
+                .iter()
+                .filter(|task| task.prs.contains_key(pr))
+                .peekable();
             // One that is linked only now is for the rows that the step names.
-            let stops = |task: &Task| hold.stops_reviews(&task.id, task.rows_of(pr), task.outside.contains_key(pr));
+            let stops = |task: &Task| {
+                hold.stops_reviews(
+                    &task.id,
+                    task.rows_of(pr),
+                    task.outside.contains_key(pr),
+                )
+            };
             (linked.peek().is_some() || named) && linked.all(|task| !stops(task))
         };
         Ok((named || !self.requests.is_empty()) && self.requests.iter().all(goes))
@@ -136,11 +169,17 @@ impl About {
             return !(self.goes_on && message.envelope.sender == Sender::Watcher);
         }
         let words = || text.split(|c: char| !(c.is_alphanumeric() || c == '-'));
-        let numbers: Vec<String> = self.requests.iter().map(|pr| pr.number.to_string()).collect();
-        let own = words().any(|word| self.rows.iter().chain(&numbers).any(|named| named == word));
+        let numbers: Vec<String> = self
+            .requests
+            .iter()
+            .map(|pr| pr.number.to_string())
+            .collect();
+        let own = words()
+            .any(|word| self.rows.iter().chain(&numbers).any(|named| named == word));
         let subjects = text.split(|c: char| !(c.is_alphanumeric() || "-/".contains(c)));
         let mut rows = subjects.filter_map(|word| word.split_once('/'));
-        let row = rows.any(|(task, row)| !row.is_empty() && task.parse::<TaskId>().is_ok());
+        let row =
+            rows.any(|(task, row)| !row.is_empty() && task.parse::<TaskId>().is_ok());
         own || !(row || PullRequestRef::linked(text).next().is_some())
     }
 }

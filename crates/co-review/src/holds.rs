@@ -2,11 +2,21 @@
 
 use std::fmt;
 
-use co_core::{MANAGER, PullRequestRef, Refusal, TaskId};
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    TaskId,
+};
 use co_ledger::stages::Stages;
 use co_messages::queue::HeldPr;
-use co_store::called::called;
-use co_store::raised::{TaskQuestions, TellsQuestions};
+use co_store::{
+    called::called,
+    raised::{
+        TaskQuestions,
+        TellsQuestions,
+    },
+};
 
 /// Who tells the holds that stand.
 pub trait Holds {
@@ -32,13 +42,17 @@ pub struct Untold;
 
 impl Holds for Untold {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
-        Err(Refusal::new(format!("whether {pr} is held is not known here.")))
+        Err(Refusal::new(format!(
+            "whether {pr} is held is not known here."
+        )))
     }
 }
 
 impl TellsQuestions for Untold {
     fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
-        Err(Refusal::new("the open questions of a task are not known here."))
+        Err(Refusal::new(
+            "the open questions of a task are not known here.",
+        ))
     }
 }
 

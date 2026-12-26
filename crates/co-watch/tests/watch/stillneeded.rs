@@ -1,21 +1,61 @@
 //! The tasks that nothing moves: whose lead is asked, what the owner is asked then, and what spares a task.
 
-use std::collections::BTreeSet;
-use std::fs::{self, File};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    fs::{
+        self,
+        File,
+    },
+    sync::{
+        Arc,
+        Mutex,
+    },
+};
 
-use co_core::{Body, Clock as _, KeptBack, Needed, QuestionId, Refusal, StaffLimits};
-use co_fixtures::settings::settings;
-use co_fixtures::tasks::session;
-use co_messages::messages::questions::{Asked, Ended, How, Question};
-use co_messages::messages::record::Record;
-use co_messages::messages::room::Room;
-use co_messages::question::Asking;
-use co_store::roster::{Change, Hold};
-use co_store::store::Store;
-use co_watch::duty::Passed;
-use co_watch::stillneeded::{Owner, StillNeeded};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Body,
+    Clock as _,
+    KeptBack,
+    Needed,
+    QuestionId,
+    Refusal,
+    StaffLimits,
+};
+use co_fixtures::{
+    settings::settings,
+    tasks::session,
+};
+use co_messages::{
+    messages::{
+        questions::{
+            Asked,
+            Ended,
+            How,
+            Question,
+        },
+        record::Record,
+        room::Room,
+    },
+    question::Asking,
+};
+use co_store::{
+    roster::{
+        Change,
+        Hold,
+    },
+    store::Store,
+};
+use co_watch::{
+    duty::Passed,
+    stillneeded::{
+        Owner,
+        StillNeeded,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use crate::duties::Desk;
 
@@ -58,7 +98,9 @@ impl Owner for List {
             to: "manager".to_owned(),
             ask: "M-0001".parse().expect("a message's id"),
         };
-        self.room.add(vec![Record::QuestionAsked(asked)]).expect("it logs");
+        self.room
+            .add(vec![Record::QuestionAsked(asked)])
+            .expect("it logs");
         self.asked.lock().expect("the list").push(asking);
         Ok(id)
     }
@@ -84,7 +126,9 @@ impl Case {
         };
         let clock = desk.tasks.clock().clone();
         let duty = StillNeeded {
-            store: Arc::new(Store::folder(desk.store.root().to_owned()).with_clock(clock)),
+            store: Arc::new(
+                Store::folder(desk.store.root().to_owned()).with_clock(clock),
+            ),
             sends: desk.duties.sends.clone(),
             settings: settings(StaffLimits::default()),
             owner: list,
@@ -126,12 +170,17 @@ impl Case {
     /// The questions put to the owner, by task.
     fn asked(&self) -> Vec<String> {
         let asked = self.duty.owner.asked.lock().expect("the list");
-        asked.iter().map(|asking| asking.about.task.to_string()).collect()
+        asked
+            .iter()
+            .map(|asking| asking.about.task.to_string())
+            .collect()
     }
 
     /// The asks that wait for `member`.
     fn open(&self, member: &str) -> usize {
-        self.desk.room.read(|mailroom| mailroom.inbox(member).queue().count())
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(member).queue().count())
     }
 
     /// The lead's word on the task.
@@ -160,7 +209,10 @@ impl Case {
             },
             item: None,
         };
-        self.desk.room.add(vec![Record::QuestionEnded(ended)]).expect("it logs");
+        self.desk
+            .room
+            .add(vec![Record::QuestionEnded(ended)])
+            .expect("it logs");
     }
 }
 
@@ -171,10 +223,15 @@ fn a_task_nothing_moves_is_asked_of_its_lead_and_then_of_the_owner() {
     let mut case = Case::new();
     assert_eq!(case.told(119), []);
     let told = case.told(120);
-    let [(to, text)] = &told[..] else { panic!("{told:?}") };
+    let [(to, text)] = &told[..] else {
+        panic!("{told:?}")
+    };
     assert_eq!(to, LEAD);
     let command = "`co task needed T-0001 --because ";
-    assert!(text.starts_with("Is T-0001 still needed? Nothing moved it since 2026-12-18.") && text.contains(command));
+    assert!(
+        text.starts_with("Is T-0001 still needed? Nothing moved it since 2026-12-18.")
+            && text.contains(command)
+    );
     assert_eq!((case.told(143), case.asked()), (vec![], vec![]));
 
     assert_eq!(case.told(144), []);
@@ -187,7 +244,10 @@ fn a_task_nothing_moves_is_asked_of_its_lead_and_then_of_the_owner() {
     assert_eq!(asking.recommend, "yes".parse().ok());
 
     case.answers("yes: it goes on");
-    assert_eq!((case.told(150), case.told(150 + 14 * 24 - 1)), (vec![], vec![]));
+    assert_eq!(
+        (case.told(150), case.told(150 + 14 * 24 - 1)),
+        (vec![], vec![])
+    );
     assert_eq!(case.asked().len(), 1);
     assert_eq!(case.told(150 + 14 * 24).len(), 1);
 }
@@ -199,15 +259,23 @@ fn a_lead_s_word_spares_a_task_or_brings_the_owner_s() {
     let mut case = Case::new();
     assert_eq!(case.told(120).len(), 1);
     case.says(Some("the row Menu asks for it"));
-    assert_eq!((case.told(150), case.open(LEAD), case.asked()), (vec![], 0, vec![]));
+    assert_eq!(
+        (case.told(150), case.open(LEAD), case.asked()),
+        (vec![], 0, vec![])
+    );
 
     let mut case = Case::new();
     assert_eq!(case.told(120).len(), 1);
     case.says(None);
-    assert_eq!((case.told(121), case.asked()), (vec![], vec![TASK.to_owned()]));
+    assert_eq!(
+        (case.told(121), case.asked()),
+        (vec![], vec![TASK.to_owned()])
+    );
     let asking = case.duty.owner.asked.lock().expect("the list")[0].clone();
     assert!(
-        asking.why.contains("Its lead can't say whether we need it."),
+        asking
+            .why
+            .contains("Its lead can't say whether we need it."),
         "{}",
         asking.why
     );
@@ -228,7 +296,9 @@ fn a_task_kept_back_goes_to_the_manager_and_never_on_the_list() {
         }
         assert_eq!(case.told(120).len(), 1);
         let told = case.told(144);
-        let [(to, text)] = &told[..] else { panic!("{told:?}") };
+        let [(to, text)] = &told[..] else {
+            panic!("{told:?}")
+        };
         assert_eq!(to, MANAGER);
         assert!(text.contains("It is kept back"), "{text}");
         assert_eq!((case.told(200), case.asked()), (vec![], vec![]));
@@ -276,18 +346,22 @@ fn the_hours_of_a_stop_are_no_quiet_ones() {
         words: "Go on.".to_owned(),
         stops: None,
     };
-    case.desk.roster(hold(10, "P-1", "T-0002/Bread").into(), "hold");
+    case.desk
+        .roster(hold(10, "P-1", "T-0002/Bread").into(), "hold");
     case.desk.roster(lift(34, "P-2"), "lift");
-    case.desk.roster(hold(40, "P-3", "T-0001/Menu").into(), "hold");
+    case.desk
+        .roster(hold(40, "P-3", "T-0001/Menu").into(), "hold");
     case.desk.roster(lift(50, "P-4"), "lift");
     assert_eq!(case.told(143), []);
-    case.desk.roster(hold(143, "P-5", "T-0002/Bread").into(), "hold");
+    case.desk
+        .roster(hold(143, "P-5", "T-0002/Bread").into(), "hold");
     assert_eq!(case.told(400), []);
     case.desk.roster(lift(400, "P-6"), "lift");
     assert_eq!(case.told(400), []);
     assert_eq!(case.told(401).len(), 1);
 
-    case.desk.roster(hold(402, "P-7", "T-0002/Bread").into(), "hold");
+    case.desk
+        .roster(hold(402, "P-7", "T-0002/Bread").into(), "hold");
     assert_eq!((case.told(450), case.open(LEAD)), (vec![], 1));
     case.desk.roster(lift(450, "P-8"), "lift");
     assert_eq!((case.told(472), case.asked()), (vec![], vec![]));

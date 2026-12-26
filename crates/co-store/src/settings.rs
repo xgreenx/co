@@ -1,8 +1,18 @@
 //! The settings that a running service takes anew: one set, read and checked whole.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{
+    Arc,
+    RwLock,
+};
 
-use co_core::{Build, Config, ConfigError, SET_FILES, StaffLimits, Whole as _};
+use co_core::{
+    Build,
+    Config,
+    ConfigError,
+    SET_FILES,
+    StaffLimits,
+    Whole as _,
+};
 
 /// One set of the settings, all as they stood together.
 #[derive(Debug)]

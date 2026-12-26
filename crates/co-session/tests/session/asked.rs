@@ -1,15 +1,25 @@
 //! Prompt lines whose fields may take any JSON shape, written as a transcript and read back as what each line says.
 
-use std::fs;
-use std::path::PathBuf;
+use std::{
+    fs,
+    path::PathBuf,
+};
 
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
 
-use co_session::place::Place;
-use co_session::prompt::{Said, Why};
-use co_session::transcript::{Prompts, Transcript};
+use co_session::{
+    place::Place,
+    prompt::{
+        Said,
+        Why,
+    },
+    transcript::{
+        Prompts,
+        Transcript,
+    },
+};
 
 /// The `co` command a summons names.
 pub(crate) const CO: &str = "/opt/co/bin/co";
@@ -260,14 +270,23 @@ impl Asked {
         self.read(after)
             .unparsed
             .iter()
-            .map(|unparsed| Timestamp::try_from(unparsed.at).expect("a time").to_string())
+            .map(|unparsed| {
+                Timestamp::try_from(unparsed.at)
+                    .expect("a time")
+                    .to_string()
+            })
             .collect()
     }
 
     pub(crate) fn seen(prompts: &Prompts) -> Vec<Seen> {
         let said = prompts.said.iter().map(Seen::of);
-        said.chain(prompts.unparsed.iter().map(|unparsed| Seen::Unparsed(unparsed.why)))
-            .collect()
+        said.chain(
+            prompts
+                .unparsed
+                .iter()
+                .map(|unparsed| Seen::Unparsed(unparsed.why)),
+        )
+        .collect()
     }
 
     /// What one line says.

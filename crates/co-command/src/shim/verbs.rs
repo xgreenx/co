@@ -56,7 +56,15 @@ const VERBS: [(&str, &[&str]); 32] = [
     ("attestation", &["download", "trusted-root", "verify"]),
     (
         "auth",
-        &["login", "logout", "refresh", "setup-git", "status", "switch", "token"],
+        &[
+            "login",
+            "logout",
+            "refresh",
+            "setup-git",
+            "status",
+            "switch",
+            "token",
+        ],
     ),
     ("cache", &["delete", "list", "ls"]),
     ("codespace", CODESPACE),
@@ -74,11 +82,15 @@ const VERBS: [(&str, &[&str]); 32] = [
     (
         "issue",
         &[
-            "close", "comment", "create", "delete", "develop", "edit", "list", "lock", "ls", "new", "pin", "reopen",
-            "status", "transfer", "unlock", "unpin", "view",
+            "close", "comment", "create", "delete", "develop", "edit", "list", "lock",
+            "ls", "new", "pin", "reopen", "status", "transfer", "unlock", "unpin",
+            "view",
         ],
     ),
-    ("label", &["clone", "create", "delete", "edit", "list", "ls"]),
+    (
+        "label",
+        &["clone", "create", "delete", "edit", "list", "ls"],
+    ),
     ("org", &["list", "ls"]),
     (
         "pr",
@@ -172,7 +184,10 @@ const VERBS: [(&str, &[&str]); 32] = [
             "view",
         ],
     ),
-    ("repo autolink", &["create", "delete", "list", "ls", "new", "view"]),
+    (
+        "repo autolink",
+        &["create", "delete", "list", "ls", "new", "view"],
+    ),
     ("repo deploy-key", &["add", "delete", "list", "ls"]),
     ("repo gitignore", &["list", "ls", "view"]),
     ("repo license", &["list", "ls", "view"]),
@@ -180,19 +195,27 @@ const VERBS: [(&str, &[&str]); 32] = [
     ("ruleset", RULESET),
     (
         "run",
-        &["cancel", "delete", "download", "list", "ls", "rerun", "view", "watch"],
+        &[
+            "cancel", "delete", "download", "list", "ls", "rerun", "view", "watch",
+        ],
     ),
     ("search", &["code", "commits", "issues", "prs", "repos"]),
     ("secret", &["delete", "list", "ls", "remove", "set"]),
     ("ssh-key", &["add", "delete", "list", "ls"]),
-    ("variable", &["delete", "get", "list", "ls", "remove", "set"]),
-    ("workflow", &["disable", "enable", "list", "ls", "run", "view"]),
+    (
+        "variable",
+        &["delete", "get", "list", "ls", "remove", "set"],
+    ),
+    (
+        "workflow",
+        &["disable", "enable", "list", "ls", "run", "view"],
+    ),
 ];
 
 /// The verbs of `codespace` and `cs`.
 const CODESPACE: &[&str] = &[
-    "code", "cp", "create", "delete", "edit", "jupyter", "list", "logs", "ls", "ports", "rebuild", "ssh", "stop",
-    "view",
+    "code", "cp", "create", "delete", "edit", "jupyter", "list", "logs", "ls", "ports",
+    "rebuild", "ssh", "stop", "view",
 ];
 
 /// The verbs of `extension` and `ext`.
@@ -205,5 +228,8 @@ const RULESET: &[&str] = &["check", "list", "ls", "view"];
 
 /// The verbs `command`, or a command and its verb, takes; None where it takes none.
 pub(crate) fn verbs(command: &str) -> Option<&'static [&'static str]> {
-    VERBS.iter().find(|(name, _)| *name == command).map(|(_, verbs)| *verbs)
+    VERBS
+        .iter()
+        .find(|(name, _)| *name == command)
+        .map(|(_, verbs)| *verbs)
 }

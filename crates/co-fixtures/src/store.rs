@@ -1,14 +1,32 @@
 //! Task stores a test writes and reads back, for the suites of every crate that reads the store: a work tree of a
 //! `tasks` branch with one commit, and clones of one origin, as the company's main checkout and a clone beside it.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::{
+    path::{
+        Path,
+        PathBuf,
+    },
+    process::Command,
+};
 
-use co_core::{CommandRunner, Env, System};
-use co_store::store::{Store, Writers};
+use co_core::{
+    CommandRunner,
+    Env,
+    System,
+};
+use co_store::store::{
+    Store,
+    Writers,
+};
 
-use crate::github::{ORIGIN, Repo};
-use crate::{Prepared, Suite};
+use crate::{
+    Prepared,
+    Suite,
+    github::{
+        ORIGIN,
+        Repo,
+    },
+};
 
 /// The identity of each commit a test makes itself.
 const IDENTITY: [(&str, &str); 4] = [
@@ -20,7 +38,11 @@ const IDENTITY: [(&str, &str); 4] = [
 
 /// What a person's configuration may ask of git and a test may not have: a signature, which can prompt for a key, and
 /// upkeep left running behind a command, whose lock file comes and goes in a folder a test looks at.
-const QUIET: [&str; 3] = ["commit.gpgsign=false", "tag.gpgsign=false", "maintenance.auto=false"];
+const QUIET: [&str; 3] = [
+    "commit.gpgsign=false",
+    "tag.gpgsign=false",
+    "maintenance.auto=false",
+];
 
 /// The real git in `cwd`, not a company shim, naming no other repository, its commits made by the test's identity and
 /// unsigned. It moves a store's branch as the manager's repair does, past the hook that refuses anyone else.
@@ -39,7 +61,8 @@ pub fn command(cwd: &Path) -> Command {
 
 /// git's standard output for `args` in `cwd`, run as a person at the terminal runs it; a failure ends the test.
 pub fn git(cwd: &Path, args: &[&str]) -> String {
-    cwd.git(args).unwrap_or_else(|e| panic!("in {}: {e}", cwd.display()))
+    cwd.git(args)
+        .unwrap_or_else(|e| panic!("in {}: {e}", cwd.display()))
 }
 
 /// Makes `at` a repository on the branch `tasks`, whose one commit holds only `.gitignore`: a copy of one prepared
@@ -55,7 +78,8 @@ pub fn repository(at: &Path) -> String {
         Ok(())
     });
     TASKS.copy(at).expect("the repository's folder");
-    let commit = std::fs::read_to_string(at.join(".git/refs/heads/tasks")).expect("the branch's commit");
+    let commit = std::fs::read_to_string(at.join(".git/refs/heads/tasks"))
+        .expect("the branch's commit");
     commit.trim().to_owned()
 }
 
@@ -93,7 +117,10 @@ impl GitStore {
     }
 
     /// The store, written from any checkout, its git run by `process`.
-    pub fn store_with(&self, process: impl CommandRunner + Send + Sync + 'static) -> Store {
+    pub fn store_with(
+        &self,
+        process: impl CommandRunner + Send + Sync + 'static,
+    ) -> Store {
         Store::branch(&self.root, Writers::Any, process)
     }
 
@@ -109,10 +136,15 @@ impl GitStore {
 
     /// The subjects of the commits since [`GitStore::base`], oldest first.
     pub fn subjects(&self) -> Vec<String> {
-        self.git(&["log", "--reverse", "--format=%s", &format!("{}..HEAD", self.base)])
-            .lines()
-            .map(str::to_owned)
-            .collect()
+        self.git(&[
+            "log",
+            "--reverse",
+            "--format=%s",
+            &format!("{}..HEAD", self.base),
+        ])
+        .lines()
+        .map(str::to_owned)
+        .collect()
     }
 
     /// A file as the last commit holds it; empty when it holds none.
@@ -180,7 +212,9 @@ impl Clones {
     /// A new clone of the origin as it was opened, named `name`.
     pub fn clone(&self, name: &str) -> PathBuf {
         let clone = self.dir().join(name);
-        Clones::PREPARED.copy_part("clone", &clone).expect("the clone's folder");
+        Clones::PREPARED
+            .copy_part("clone", &clone)
+            .expect("the clone's folder");
         clone.follow(&self.origin());
         clone
     }

@@ -2,7 +2,13 @@
 
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    RunError,
+};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -94,14 +100,18 @@ impl From<Inspected> for Container {
 impl Docker<'_> {
     /// The ids of the containers that run. It fails where Docker does not answer.
     pub fn running(&self) -> Result<Vec<String>, RunError> {
-        let printed = self.of_each(["ps", "--quiet", "--no-trunc"], &[], LOOK)?.stdout;
+        let printed = self
+            .of_each(["ps", "--quiet", "--no-trunc"], &[], LOOK)?
+            .stdout;
         let printed = String::from_utf8_lossy(&printed);
         Ok(printed.split_whitespace().map(str::to_owned).collect())
     }
 
     /// The release of the kernel it runs on.
     pub fn kernel(&self) -> Result<String, RunError> {
-        let printed = self.call(["info", "--format", "{{.KernelVersion}}"], LOOK)?.stdout;
+        let printed = self
+            .call(["info", "--format", "{{.KernelVersion}}"], LOOK)?
+            .stdout;
         Ok(String::from_utf8_lossy(&printed).trim().to_owned())
     }
 
@@ -130,12 +140,26 @@ impl Docker<'_> {
         args: impl IntoIterator<Item = impl Into<String>>,
         deadline: Duration,
     ) -> Result<Done, RunError> {
-        let argv = self.program.iter().cloned().chain(args.into_iter().map(Into::into));
+        let argv = self
+            .program
+            .iter()
+            .cloned()
+            .chain(args.into_iter().map(Into::into));
         let command = Command::new(argv, deadline).env(Env::current().real());
         self.runner.run(&command).and_then(Done::checked)
     }
 
-    fn of_each<const N: usize>(&self, verb: [&str; N], ids: &[String], within: Duration) -> Result<Done, RunError> {
-        self.call(verb.map(str::to_owned).into_iter().chain(ids.iter().cloned()), within)
+    fn of_each<const N: usize>(
+        &self,
+        verb: [&str; N],
+        ids: &[String],
+        within: Duration,
+    ) -> Result<Done, RunError> {
+        self.call(
+            verb.map(str::to_owned)
+                .into_iter()
+                .chain(ids.iter().cloned()),
+            within,
+        )
     }
 }

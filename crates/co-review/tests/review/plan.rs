@@ -1,45 +1,70 @@
 //! `co plan`: a task's own manager or team lead writes its hand files whole, and a body
 //! built from text the file no longer holds is refused.
 
-use std::fs;
-use std::os::unix::fs::symlink;
+use std::{
+    fs,
+    os::unix::fs::symlink,
+};
 
-use co_core::{Paused, TakeSaid};
-use co_review::plan::{HandFile, Rewrite};
-use co_review::split::SplitAnswer;
-use co_review::wanted::Wanted;
+use co_core::{
+    Paused,
+    TakeSaid,
+};
+use co_review::{
+    plan::{
+        HandFile,
+        Rewrite,
+    },
+    split::SplitAnswer,
+    wanted::Wanted,
+};
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{
+    Desk,
+    Outcome,
+    Refused,
+};
 
 /// A plan is written whole and its diff printed.
 #[test]
 fn a_plan_is_written_whole_and_its_diff_printed() -> Outcome {
     let desk = Desk::open()?;
     let base = desk.held("plan.md")?;
-    desk.co("team-lead")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| a |\n| b |", Some(&base)))?;
+    desk.co("team-lead").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| a |\n| b |",
+        Some(&base),
+    ))?;
     assert_eq!(desk.file("plan.md"), "# plan\n\n| a |\n| b |\n");
     let base = desk.held("plan.md")?;
-    let planned = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| a |\n| c |\n", Some(&base)))?;
+    let planned = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| a |\n| c |\n",
+        Some(&base),
+    ))?;
     assert_eq!(
         planned.diff(),
         "--- plan.md before\n+++ plan.md\n@@ -1,4 +1,4 @@\n # plan\n \n | a |\n-| b |\n+| c |\n"
     );
     let base = desk.held("plan.md")?;
-    let same = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| a |\n| c |", Some(&base)))?;
+    let same = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| a |\n| c |",
+        Some(&base),
+    ))?;
     assert_eq!(same.diff(), "");
-    let keys = desk
-        .co("team-lead")
-        .plan(&desk.rewrite(HandFile::ThreatModel, "Keys", Some("")))?;
+    let keys = desk.co("team-lead").plan(&desk.rewrite(
+        HandFile::ThreatModel,
+        "Keys",
+        Some(""),
+    ))?;
     assert!(keys.diff().contains("\n+Keys"), "{}", keys.diff());
     let base = desk.held("discovery.md")?;
-    let options = desk
-        .co("team-lead")
-        .plan(&desk.rewrite(HandFile::Discovery, "Options", Some(&base)))?;
+    let options = desk.co("team-lead").plan(&desk.rewrite(
+        HandFile::Discovery,
+        "Options",
+        Some(&base),
+    ))?;
     assert!(options.diff().contains("\n+Options"), "{}", options.diff());
     Ok(())
 }
@@ -49,11 +74,16 @@ fn a_plan_is_written_whole_and_its_diff_printed() -> Outcome {
 #[test]
 fn a_write_that_changes_only_line_ends_shows_them() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\r\n\r\n| A | x |\r\n", None))?;
-    let planned = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| A | x |\n", None))?;
+    desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\r\n\r\n| A | x |\r\n",
+        None,
+    ))?;
+    let planned = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| A | x |\n",
+        None,
+    ))?;
     assert_eq!(
         planned.diff(),
         "--- plan.md before\n+++ plan.md\n@@ -1,3 +1,3 @@\n-# plan\r\n-\r\n-| A | x |\r\n+# plan\n+\n+| A | x |\n"
@@ -67,11 +97,17 @@ fn a_write_that_changes_only_line_ends_shows_them() -> Outcome {
 fn a_plan_file_with_crlf_line_ends_can_be_written_again() -> Outcome {
     let desk = Desk::open()?;
     let base = desk.held("plan.md")?;
-    desk.co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\r\n\r\n| A | x |\r\n", Some(&base)))?;
+    desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\r\n\r\n| A | x |\r\n",
+        Some(&base),
+    ))?;
     let shown = desk.held("plan.md")?.replace("\r\n", "\n");
-    desk.co("team-lead")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| A | y |", Some(&shown)))?;
+    desk.co("team-lead").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| A | y |",
+        Some(&shown),
+    ))?;
     assert_eq!(desk.file("plan.md"), "# plan\n\n| A | y |\n");
     Ok(())
 }
@@ -82,15 +118,20 @@ fn a_plan_file_with_crlf_line_ends_can_be_written_again() -> Outcome {
 fn a_body_built_from_text_the_plan_no_longer_holds_is_refused() -> Outcome {
     let desk = Desk::open()?;
     let base = desk.held("plan.md")?;
-    desk.co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| A | free (developer) |", Some(&base)))?;
+    desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| A | free (developer) |",
+        Some(&base),
+    ))?;
     let base = desk.held("plan.md")?;
     let both = "# plan\n\n| A | free (developer) |\n| B | dev-2 |";
     desk.co("team-lead")
         .plan(&desk.rewrite(HandFile::Plan, both, Some(&base)))?;
-    let reverts = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "# plan\n\n| A | dev-3 |", Some(&base)));
+    let reverts = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "# plan\n\n| A | dev-3 |",
+        Some(&base),
+    ));
     assert_eq!(
         reverts.refused(),
         format!(
@@ -107,13 +148,19 @@ fn a_body_built_from_text_the_plan_no_longer_holds_is_refused() -> Outcome {
 #[test]
 fn a_refusal_shows_six_moved_lines_and_counts_the_rest() -> Outcome {
     let desk = Desk::open()?;
-    let rows = |mark: &str| (1..=5).map(|n| format!("| {n} | {mark} |\n")).collect::<String>();
+    let rows = |mark: &str| {
+        (1..=5)
+            .map(|n| format!("| {n} | {mark} |\n"))
+            .collect::<String>()
+    };
     let base = rows("old");
     desk.co("manager")
         .plan(&desk.rewrite(HandFile::Plan, &rows("new"), None))?;
-    let stale = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "| 1 | mine |", Some(&base)));
+    let stale = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "| 1 | mine |",
+        Some(&base),
+    ));
     let shown = "-| 1 | old |\n-| 2 | old |\n-| 3 | old |\n-| 4 | old |\n-| 5 | old |\n+| 1 | new |\n… 4 more";
     assert!(stale.refused().ends_with(&format!("(-):\n{shown}")));
     Ok(())
@@ -126,7 +173,9 @@ fn the_tasks_own_manager_or_team_lead_writes() -> Outcome {
     let before = desk.file("plan.md");
     for key in ["developer", "architect", "security-auditor"] {
         assert_eq!(
-            desk.co(key).plan(&desk.rewrite(HandFile::Plan, "mine", None)).refused(),
+            desk.co(key)
+                .plan(&desk.rewrite(HandFile::Plan, "mine", None))
+                .refused(),
             format!(
                 "this belongs to manager or team-lead; this session is {key} in {}.",
                 desk.task
@@ -164,17 +213,23 @@ fn a_plan_is_one_of_five_files_and_holds_text_and_no_credential() -> Outcome {
             .unwrap_or_default();
         assert_eq!(
             refusal,
-            format!("'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md, spec.md.")
+            format!(
+                "'{name}' is not one of plan.md, discovery.md, threat-model.md, intake.md, spec.md."
+            )
         );
     }
     for file in HandFile::ALL {
         assert_eq!(file.name().parse::<HandFile>()?, file);
     }
     let desk = Desk::open()?;
-    let empty = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, " \n", None));
+    let empty = desk
+        .co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, " \n", None));
     assert_eq!(empty.refused(), "the text is empty.");
     let token = format!("ghp_{}", "a".repeat(36));
-    let secret = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &token, None));
+    let secret = desk
+        .co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, &token, None));
     assert_eq!(
         secret.refused(),
         "the text holds a credential (ghp_aa…); task files are pushed to the tasks branch, so remove it."
@@ -190,19 +245,23 @@ fn a_misshapen_row_or_an_unread_table_is_refused_after_the_credential_scan() -> 
     let desk = Desk::open()?;
     let before = desk.file("plan.md");
     let table = |cell: &str| {
-        format!("| row | owner | files | state |\n|---|---|---|---|\n| N1. Read `{cell}` first | dev-4 | co | open |\n")
+        format!(
+            "| row | owner | files | state |\n|---|---|---|---|\n| N1. Read `{cell}` first | dev-4 | co | open |\n"
+        )
     };
-    let split = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, &table("a || b"), None));
+    let split =
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, &table("a || b"), None));
     assert_eq!(
         split.refused(),
         "a table row's cells differ from its header's: \"N1. Read `a\" has 6 cells and its header 4. Escape a `|` \
          inside a cell as `\\|`."
     );
-    let unruled = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Plan, "| row | owner |\n| N1 | dev-4 |\n", None));
+    let unruled = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Plan,
+        "| row | owner |\n| N1 | dev-4 |\n",
+        None,
+    ));
     assert_eq!(
         unruled.refused(),
         "an owner table reads as text, so its rows are never read: \"row\". Put its `|---|` rule on the line under \
@@ -214,15 +273,21 @@ fn a_misshapen_row_or_an_unread_table_is_refused_after_the_credential_scan() -> 
         .co("manager")
         .plan(&desk.rewrite(HandFile::Plan, &forged, None))
         .refused();
-    assert!(secret.contains("credential") && !secret.contains(&token), "{secret}");
+    assert!(
+        secret.contains("credential") && !secret.contains(&token),
+        "{secret}"
+    );
     assert_eq!(desk.file("plan.md"), before);
     for text in [&table("a \\|\\| b"), "| a | b |\n|---|---|\n| 1 | 2 |\n"] {
-        desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None))?;
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))?;
         assert_eq!(desk.file("plan.md"), text);
     }
-    let shown = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Discovery, &table("a || b"), None));
+    let shown = desk.co("manager").plan(&desk.rewrite(
+        HandFile::Discovery,
+        &table("a || b"),
+        None,
+    ));
     assert!(shown.is_ok(), "a discovery is no plan table");
     Ok(())
 }
@@ -230,7 +295,8 @@ fn a_misshapen_row_or_an_unread_table_is_refused_after_the_credential_scan() -> 
 /// A free owner cell with notes is refused where the write adds or changes it. Breaks: drop the check, and the
 /// noted cell is written; check every row, and the untouched one blocks the write; refuse a closed or a bare row.
 #[test]
-fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() -> Outcome {
+fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() -> Outcome
+{
     let desk = Desk::open()?;
     let head = "| row | owner | state |\n|---|---|---|\n";
     let noted = "| A. one | free (developer): dev-2 is busy | open |\n";
@@ -239,9 +305,11 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
         "| B. two | free (developer), after A | open |\n",
         "| B. two | free (developer); lead-2 reviews | open |\n",
     ] {
-        let added = desk
-            .co("manager")
-            .plan(&desk.rewrite(HandFile::Plan, &format!("{head}{noted}{row}"), None));
+        let added = desk.co("manager").plan(&desk.rewrite(
+            HandFile::Plan,
+            &format!("{head}{noted}{row}"),
+            None,
+        ));
         assert_eq!(
             added.refused(),
             "an owner cell starting `free (` holds more than `free (<role>)` in rows B, so neither `co take` nor the \
@@ -261,7 +329,9 @@ fn a_free_owner_cell_with_notes_is_refused_where_the_write_adds_or_changes_it() 
         "| B. two | free (developer) | open |\n",
     ] {
         let text = format!("{head}{noted}{row}");
-        let planned = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, &text, None))?;
+        let planned =
+            desk.co("manager")
+                .plan(&desk.rewrite(HandFile::Plan, &text, None))?;
         assert_eq!(desk.file("plan.md"), text);
         assert_eq!(planned.noted_free(), ["A"]);
     }
@@ -318,12 +388,14 @@ fn a_write_names_the_untouched_rows_whose_free_cell_carries_notes() -> Outcome {
         None,
     ))?;
     assert_eq!(planned.noted_free(), ["C"]);
-    let bare = desk.co("manager").plan(&desk.rewrite(HandFile::Plan, plan, None))?;
+    let bare = desk
+        .co("manager")
+        .plan(&desk.rewrite(HandFile::Plan, plan, None))?;
     assert_eq!(bare.noted_free(), Vec::<String>::new());
     let table = format!("{plan}{noted}");
-    let discovery = desk
-        .co("manager")
-        .plan(&desk.rewrite(HandFile::Discovery, &table, None))?;
+    let discovery =
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Discovery, &table, None))?;
     assert_eq!(discovery.noted_free(), Vec::<String>::new());
     Ok(())
 }
@@ -342,7 +414,10 @@ fn a_link_at_the_file_is_refused() -> Outcome {
         .co("manager")
         .plan(&desk.rewrite(HandFile::Plan, "mine", None))
         .refused();
-    assert!(linked.contains("not a file of the task's own folder"), "{linked}");
+    assert!(
+        linked.contains("not a file of the task's own folder"),
+        "{linked}"
+    );
     assert_eq!(fs::read_to_string(&outside)?, "theirs\n");
     Ok(())
 }
@@ -373,9 +448,14 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-8", "developer", "claude")?;
     let plan = |cart: &str, till: &str| {
-        format!("| row | owner | state |\n|---|---|---|\n| Cart | {cart} |\n| Till | {till} |\n")
+        format!(
+            "| row | owner | state |\n|---|---|---|\n| Cart | {cart} |\n| Till | {till} |\n"
+        )
     };
-    let write = |text: &str| desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None));
+    let write = |text: &str| {
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))
+    };
     write(&plan("dev-9 | open", "dev-8 | open"))?;
     desk.write_as(
         "manager",
@@ -387,11 +467,17 @@ fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
     let kept = plan("dev-9 | held (until Q-0007)", "free (developer) | open");
     write(&kept)?;
     for given in [
-        plan("dev-9, dev-8 | held (until Q-0007)", "free (developer) | open"),
+        plan(
+            "dev-9, dev-8 | held (until Q-0007)",
+            "free (developer) | open",
+        ),
         plan("dev-9 | held (until Q-0007)", "dev-8 | open"),
     ] {
         let refused = write(&given).refused();
-        assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");
+        assert!(
+            refused.contains("W-0001") && refused.contains("to dev-8"),
+            "{refused}"
+        );
     }
     assert_eq!(desk.file("plan.md"), kept);
     Ok(())
@@ -405,17 +491,19 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
     desk.hire("dev-9", "developer", "claude")?;
     desk.hire("dev-8", "developer", "claude")?;
     let plan = |rows: &[(&str, &str, &str)]| {
-        let rows = rows
-            .iter()
-            .map(|(row, feature, owner)| format!("| {row} | {feature} | {owner} | 1 | open |\n"));
+        let rows = rows.iter().map(|(row, feature, owner)| {
+            format!("| {row} | {feature} | {owner} | 1 | open |\n")
+        });
         format!(
             "| row | feature | owner | points | state |\n|---|---|---|---|---|\n{}",
             rows.collect::<String>()
         )
     };
-    let write = |text: &str| desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None));
-    let spec =
-        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
+    let write = |text: &str| {
+        desk.co("manager")
+            .plan(&desk.rewrite(HandFile::Plan, text, None))
+    };
+    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n| Pay | A till takes coins. | |\n";
     fs::write(desk.path("spec.md"), spec)?;
     let cart = ("Cart", "Buy", "dev-9 (took; was free (developer))");
     fs::write(desk.path("plan.md"), plan(&[cart]))?;
@@ -449,7 +537,8 @@ fn a_plan_gives_a_piece_to_nobody_at_work() -> Outcome {
 fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
     let desk = Desk::open()?.asking_split();
     desk.hire("dev-9", "developer", "claude")?;
-    let spec = "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
+    let spec =
+        "| name | feature | state |\n|---|---|---|\n| Buy | A basket is paid. | |\n";
     fs::write(desk.path("spec.md"), spec)?;
     let row = |id: &str, owner: &str| format!("| {id} | Buy | {owner} | 1 | open |\n");
     let write = |rows: &[String]| -> Outcome {
@@ -480,7 +569,10 @@ fn a_member_at_work_takes_a_part_split_off_since_its_take() -> Outcome {
     let taken = row("Cart", "dev-9 (took; was free (developer))");
     write(&[taken, free("Till"), free("Basket")])?;
 
-    let refused = take("Till").err().map(|why| why.to_string()).unwrap_or_default();
+    let refused = take("Till")
+        .err()
+        .map(|why| why.to_string())
+        .unwrap_or_default();
     assert!(refused.contains("Cart in work"), "{refused}");
     assert_eq!(take("Basket")?, "Basket");
     Ok(())

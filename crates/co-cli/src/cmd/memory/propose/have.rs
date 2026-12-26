@@ -1,15 +1,28 @@
 //! What we have already that is nearest to a note: the decision it rests on, the lines members read without any note,
 //! and the live notes.
 
-use co_core::{ClosedTasks, Refusal};
-use co_ledger::decisions::Ledger;
-use co_ledger::notes::{Notes, Source, Standing};
+use co_core::{
+    ClosedTasks,
+    Refusal,
+};
+use co_ledger::{
+    decisions::Ledger,
+    notes::{
+        Notes,
+        Source,
+        Standing,
+    },
+};
 use co_memory::search::Bm25;
 use co_reader::Opened;
 use co_roles::roles::Catalog;
 use co_store::store::ReadStore;
 
-use super::{NEAREST, Reads, ToldLines};
+use super::{
+    NEAREST,
+    Reads,
+    ToldLines,
+};
 use crate::Company;
 
 /// Where what we have stands.
@@ -43,7 +56,8 @@ impl Have<'_, '_> {
             }));
         }
         let build = self.company.build();
-        let catalog = Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
+        let catalog =
+            Catalog::load(build).map_err(|e| Refusal::new(format!("the roles: {e}")))?;
         let told = ToldLines::of(build, catalog.roles.values().map(Reads::from));
         have.extend(told.nearest(&text, &form.roles).lines().map(|line| Opened {
             place: format!("read by members without any note, {}", line.place),
@@ -64,7 +78,8 @@ impl Have<'_, '_> {
             })
         });
         let others: Vec<Opened> = others.collect();
-        let best = Bm25::of(others.iter().map(|other| other.text.as_str())).scored(text, NEAREST);
+        let best = Bm25::of(others.iter().map(|other| other.text.as_str()))
+            .scored(text, NEAREST);
         best.into_iter().map(|(at, _)| others[at].clone()).collect()
     }
 }

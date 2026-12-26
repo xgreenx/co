@@ -1,19 +1,43 @@
 //! What a member that comes to rest left with nobody: a question that holds no reader, and a row it began that nothing
 //! moves on.
 
-use std::collections::{BTreeSet, HashMap};
-use std::fmt;
+use std::{
+    collections::{
+        BTreeSet,
+        HashMap,
+    },
+    fmt,
+};
 
-use co_core::daemon::Route;
-use co_core::{At, TaskId};
+use co_core::{
+    At,
+    TaskId,
+    daemon::Route,
+};
 use co_messages::messages::record::MessageId;
-use co_store::Label;
-use co_store::roster::{Member, Roster};
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use co_store::{
+    Label,
+    roster::{
+        Member,
+        Roster,
+    },
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
-use crate::company::{Company, CompanyError};
-use crate::free::FreeRow;
+use crate::{
+    company::{
+        Company,
+        CompanyError,
+    },
+    free::FreeRow,
+};
 
 /// So long nothing already said to a member is said again: what held its row may be another thing by then.
 const SAID: SignedDuration = SignedDuration::from_hours(1);
@@ -73,7 +97,8 @@ impl Heard {
         let said = self.0.entry(given.member).or_default();
         said.unheld = given.unheld.or(said.unheld);
         said.rows.retain(|_, at| now.duration_since(*at) < SAID);
-        said.rows.extend(given.rows.into_iter().map(|row| (row, now)));
+        said.rows
+            .extend(given.rows.into_iter().map(|row| (row, now)));
     }
 }
 
@@ -153,7 +178,8 @@ impl Moves {
     /// Whether it moves on `one`, which its member took at `taken`, none for a row nobody took: whoever owes the member
     /// an answer to an ask since then does.
     pub(crate) fn on(&self, one: &FreeRow, taken: Option<At>) -> bool {
-        let answers = taken.is_some_and(|taken| self.asked.is_some_and(|asked| taken <= asked));
+        let answers =
+            taken.is_some_and(|taken| self.asked.is_some_and(|asked| taken <= asked));
         self.any || answers || self.tasks.iter().any(|task| task.as_str() == one.task)
     }
 }

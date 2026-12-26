@@ -16,7 +16,24 @@ mod free;
 mod standing;
 mod taken;
 
-pub use apart::{Answers, Program, ReadError, Reader, Sides};
-pub use change::{Added, Edited};
-pub use free::{Free, NotRust};
-pub use standing::{Judged, OnGitHub, Standing, Unread};
+pub use apart::{
+    Answers,
+    Program,
+    ReadError,
+    Reader,
+    Sides,
+};
+pub use change::{
+    Added,
+    Edited,
+};
+pub use free::{
+    Free,
+    NotRust,
+};
+pub use standing::{
+    Judged,
+    OnGitHub,
+    Standing,
+    Unread,
+};

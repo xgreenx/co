@@ -23,14 +23,21 @@ fn a_container_without_a_label_gets_the_task_s() {
             "docker run --rm postgres:18",
             format!("docker run {label} --rm postgres:18"),
         ),
-        ("docker create redis", format!("docker create {label} redis")),
+        (
+            "docker create redis",
+            format!("docker create {label} redis"),
+        ),
         (
             "cd /tmp && PORT=1 docker --context colima container run -d redis",
-            format!("cd /tmp && PORT=1 docker --context colima container run {label} -d redis"),
+            format!(
+                "cd /tmp && PORT=1 docker --context colima container run {label} -d redis"
+            ),
         ),
         (
             "ID=\"$(docker run -d redis)\"; docker logs $ID; docker run alpine",
-            format!("ID=\"$(docker run {label} -d redis)\"; docker logs $ID; docker run {label} alpine"),
+            format!(
+                "ID=\"$(docker run {label} -d redis)\"; docker logs $ID; docker run {label} alpine"
+            ),
         ),
         (
             "for i in 1 2; do timeout 60 /opt/bin/docker run x; done",
@@ -40,7 +47,10 @@ fn a_container_without_a_label_gets_the_task_s() {
             "docker run x <<EOF\ndocker run y\nEOF",
             format!("docker run {label} x <<EOF\ndocker run y\nEOF"),
         ),
-        ("ls # it's\ndocker run x", format!("ls # it's\ndocker run {label} x")),
+        (
+            "ls # it's\ndocker run x",
+            format!("ls # it's\ndocker run {label} x"),
+        ),
         (
             "docker run x <<-EOF\n\ty\n\tEOF\ndocker run z",
             format!("docker run {label} x <<-EOF\n\ty\n\tEOF\ndocker run {label} z"),

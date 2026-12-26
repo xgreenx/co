@@ -1,18 +1,37 @@
 //! A call to the other machine through the door of whoever may make it.
 
-use std::error::Error;
-use std::fs;
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
+use std::{
+    error::Error,
+    fs,
+    io::{
+        self,
+        Read as _,
+        Write as _,
+    },
+    os::unix::net::{
+        UnixListener,
+        UnixStream,
+    },
+    path::PathBuf,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
 
 use co_fixtures::Program as _;
-use co_run::{JOB, Job, Machine, Parcel, Reach, Relayed, Stays};
-use nix::sys::stat::Mode;
-use nix::unistd::mkfifo;
+use co_run::{
+    JOB,
+    Job,
+    Machine,
+    Parcel,
+    Reach,
+    Relayed,
+    Stays,
+};
+use nix::{
+    sys::stat::Mode,
+    unistd::mkfifo,
+};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -63,7 +82,11 @@ impl Door {
     }
 
     /// How a job ends that `files` go with, and its log.
-    fn run(&self, files: &[u8], silent: Duration) -> Outcome<(Result<i32, Stays>, String)> {
+    fn run(
+        &self,
+        files: &[u8],
+        silent: Duration,
+    ) -> Outcome<(Result<i32, Stays>, String)> {
         let job = Job {
             repo: "ada/tool".parse()?,
             commit: "1".repeat(40).parse()?,
@@ -76,7 +99,8 @@ impl Door {
         };
         let mut log = Vec::new();
         let waits = self.folder.path().join("waits");
-        let ended = machine.run(&job, |_| Ok(Parcel::Tar(files.to_vec())), &waits, &mut log);
+        let ended =
+            machine.run(&job, |_| Ok(Parcel::Tar(files.to_vec())), &waits, &mut log);
         Ok((ended, String::from_utf8(log)?))
     }
 }
@@ -165,7 +189,12 @@ fn a_refused_sign_in_is_no_closed_machine() -> Outcome {
             refuses,
             Relayed::Refused,
         ),
-        ("Host key verification failed.", 255, refuses, Relayed::Refused),
+        (
+            "Host key verification failed.",
+            255,
+            refuses,
+            Relayed::Refused,
+        ),
         (
             "ssh: connect to host 192.0.2.1 port 22: Operation timed out",
             255,
@@ -205,7 +234,12 @@ fn a_shut_door_is_no_reason_to_run_here() -> Outcome {
         shown: None,
     };
     let waits = folder.path().join("waits");
-    let ended = nowhere.run(&job, |_| Ok(Parcel::Tar(Vec::new())), &waits, &mut Vec::new());
+    let ended = nowhere.run(
+        &job,
+        |_| Ok(Parcel::Tar(Vec::new())),
+        &waits,
+        &mut Vec::new(),
+    );
     assert!(matches!(ended, Err(Stays::Shut(_))), "{ended:?}");
     Ok(())
 }

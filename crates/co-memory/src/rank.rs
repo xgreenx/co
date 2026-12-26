@@ -1,7 +1,12 @@
 //! A search of passages: texts in, each one's passages ranked with their scores out.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
 /// A passage a search found, with its score.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,7 +77,11 @@ impl SearchError {
     }
 
     /// Line `number` of `path` does not parse.
-    pub(crate) fn line(path: &Path, number: usize, source: serde_json::Error) -> SearchError {
+    pub(crate) fn line(
+        path: &Path,
+        number: usize,
+        source: serde_json::Error,
+    ) -> SearchError {
         SearchError::Line {
             path: path.to_owned(),
             number,

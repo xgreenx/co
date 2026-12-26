@@ -1,16 +1,25 @@
 //! The words of a review on a draft, as the daemon keeps them.
 
-use std::error::Error;
-use std::fs;
+use std::{
+    error::Error,
+    fs,
+};
 
 use co_core::Decision;
-use co_review::early::{Early, EarlyAsk, EarlyDoes, EarlyWords};
+use co_review::early::{
+    Early,
+    EarlyAsk,
+    EarlyDoes,
+    EarlyWords,
+};
 use tempfile::TempDir;
 
 /// What `on_behalf` of a position, else the reviewer itself, does with its words on one request.
 fn ask(on_behalf: Option<&str>, does: EarlyDoes) -> EarlyAsk {
     EarlyAsk {
-        pr: "https://github.com/acme/app/pull/7".parse().expect("a request"),
+        pr: "https://github.com/acme/app/pull/7"
+            .parse()
+            .expect("a request"),
         on_behalf: on_behalf.map(str::to_owned),
         does,
     }
@@ -54,13 +63,20 @@ fn each_reviewer_reads_its_own_words_until_its_verdict() -> Result<(), Box<dyn E
 
 /// Break: join the reviewer and the position in one name.
 #[test]
-fn reviewers_whose_names_begin_alike_keep_their_words_apart() -> Result<(), Box<dyn Error>> {
+fn reviewers_whose_names_begin_alike_keep_their_words_apart() -> Result<(), Box<dyn Error>>
+{
     let state = TempDir::new()?;
     let kept = EarlyWords::of(state.path());
     kept.does("dev-2", &ask(None, EarlyDoes::Keep(words("a race"))))?;
 
-    kept.does("dev", &ask(Some("2"), EarlyDoes::Keep(words("all is well"))))?;
-    assert_eq!(kept.does("dev-2", &ask(None, EarlyDoes::Read))?, Some(words("a race")));
+    kept.does(
+        "dev",
+        &ask(Some("2"), EarlyDoes::Keep(words("all is well"))),
+    )?;
+    assert_eq!(
+        kept.does("dev-2", &ask(None, EarlyDoes::Read))?,
+        Some(words("a race"))
+    );
     Ok(())
 }
 
@@ -75,7 +91,8 @@ fn words_in_the_folder_of_an_older_version_are_not_read() -> Result<(), Box<dyn 
         serde_json::to_vec(&words("from before"))?,
     )?;
 
-    let read = EarlyWords::of(state.path()).does("local_a", &ask(None, EarlyDoes::Read))?;
+    let read =
+        EarlyWords::of(state.path()).does("local_a", &ask(None, EarlyDoes::Read))?;
     assert_eq!(read, None);
     Ok(())
 }

@@ -1,15 +1,35 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha, Tags};
+use co_core::{
+    MANAGER,
+    PullRequestRef,
+    Refusal,
+    SECURITY_AUDITOR,
+    Sha,
+    Tags,
+};
 use co_github::PullRequest;
-use co_store::called::called;
-use co_store::store::ReadStore;
+use co_store::{
+    called::called,
+    store::ReadStore,
+};
 
-use crate::change::{ChangeError, Checkout};
-use crate::company::{Company, CompanyError};
-use crate::lifts::Lifter;
-use crate::verdict::{Reviewer, Since};
+use crate::{
+    change::{
+        ChangeError,
+        Checkout,
+    },
+    company::{
+        Company,
+        CompanyError,
+    },
+    lifts::Lifter,
+    verdict::{
+        Reviewer,
+        Since,
+    },
+};
 
 /// A PR's change as a member asks `co pr diff` for it.
 #[derive(Clone, Copy, Debug)]
@@ -61,21 +81,25 @@ impl Whole {
             )));
         };
         let unfetched = |why: ChangeError| match why {
-            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
-                "{why}: {}",
-                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
-            )),
+            ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => {
+                Refusal::new(format!(
+                    "{why}: {}",
+                    clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
+                ))
+            }
             other => Refusal::of(other),
         };
         let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
         let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
         let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
-        let diff = clone.resolved_diff(&[start.clone(), head.clone()]).map_err(|why| {
-            Refusal::new(format!(
-                "{} cannot give the change {start}..{head}: {why}",
-                clone.path().display()
-            ))
-        })?;
+        let diff = clone
+            .resolved_diff(&[start.clone(), head.clone()])
+            .map_err(|why| {
+                Refusal::new(format!(
+                    "{} cannot give the change {start}..{head}: {why}",
+                    clone.path().display()
+                ))
+            })?;
         let files = clone.files(&start, &head).map_err(Refusal::from)?;
         Ok(Whole {
             base: base_sha.clone(),
@@ -140,7 +164,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Err(why) if why.leaves_the_whole() => {
                     lines.insert(
                         0,
-                        format!("the whole change, not the one since your last verdict: {why}"),
+                        format!(
+                            "the whole change, not the one since your last verdict: {why}"
+                        ),
                     );
                 }
                 Err(failed) => return Err(Refusal::from(failed).into()),
@@ -160,7 +186,12 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                     "your last {} verdict, changes, held these findings; `prior` judges each:",
                     called(role.as_str())
                 ));
-                lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
+                lines.extend(
+                    before
+                        .iter()
+                        .enumerate()
+                        .map(|(n, found)| Self::held(n + 1, found)),
+                );
             }
         }
         if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
@@ -183,7 +214,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             if one.verdict.findings.is_empty() || !Lifter::before(&one, head) {
                 continue;
             }
-            let (by, whom) = (task.reviewer(one.member, one.verdict), called(role.as_str()));
+            let (by, whom) = (
+                task.reviewer(one.member, one.verdict),
+                called(role.as_str()),
+            );
             lines.push(String::new());
             lines.push(format!(
                 "{by} asks for changes as {whom}; a review that judges each of these ends that: \
@@ -204,6 +238,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
     /// text indented under the first.
     fn held(n: usize, found: &Tags) -> String {
-        format!("{n}. {}: {}", found.place, found.text.trim().replace('\n', "\n   "))
+        format!(
+            "{n}. {}: {}",
+            found.place,
+            found.text.trim().replace('\n', "\n   ")
+        )
     }
 }

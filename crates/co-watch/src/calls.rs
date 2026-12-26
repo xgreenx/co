@@ -6,38 +6,112 @@
 
 mod board;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io;
-use std::slice;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+        HashMap,
+    },
+    io,
+    slice,
+    sync::Arc,
+    time::Duration,
+};
 
 use co_core::{
-    At, CompanyRoles, Config, Decision, GateName, Group, MANAGER, PrState, Presence, PullRequestRef, RoleKey, Sha,
-    ShortSha as _, StaffRow, TEAM_LEAD,
+    At,
+    CompanyRoles,
+    Config,
+    Decision,
+    GateName,
+    Group,
+    MANAGER,
+    PrState,
+    Presence,
+    PullRequestRef,
+    RoleKey,
+    Sha,
+    ShortSha as _,
+    StaffRow,
+    TEAM_LEAD,
 };
-use co_github::{Answers, ByPr, Carry, CarryError, FileDiff, GitHub, GitHubError, Head, KeptCarry, Measured, Unread};
-use co_messages::members::{KeptStaff, Members};
-use co_messages::messages::mailroom::Mailroom;
-use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::OwnerCell;
-use co_store::index::Index;
-use co_store::raised::TaskQuestions;
-use co_store::roster::Roster;
-use co_store::settings::{Settings, SettingsSet};
-use co_store::store::ReadStore;
-use co_store::task::{Asking, Cast, OwnChecks, Task, Tasks as _, Turn};
+use co_github::{
+    Answers,
+    ByPr,
+    Carry,
+    CarryError,
+    FileDiff,
+    GitHub,
+    GitHubError,
+    Head,
+    KeptCarry,
+    Measured,
+    Unread,
+};
+use co_messages::{
+    members::{
+        KeptStaff,
+        Members,
+    },
+    messages::{
+        mailroom::Mailroom,
+        record::Wake,
+    },
+    msg::notices::WatcherSends,
+};
+use co_store::{
+    OwnerCell,
+    index::Index,
+    raised::TaskQuestions,
+    roster::Roster,
+    settings::{
+        Settings,
+        SettingsSet,
+    },
+    store::ReadStore,
+    task::{
+        Asking,
+        Cast,
+        OwnChecks,
+        Task,
+        Tasks as _,
+        Turn,
+    },
+};
 use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 pub use board::{
-    CallBoard, CallNews, CalledSends, CallsRoute, Followed, HearRoute, NotTaken, OpenSeat, SeatTakes, TakeRoute,
+    CallBoard,
+    CallNews,
+    CalledSends,
+    CallsRoute,
+    Followed,
+    HearRoute,
+    NotTaken,
+    OpenSeat,
+    SeatTakes,
+    TakeRoute,
 };
 
-use crate::duty::{Duty, News, PassError, STORE_REST, Tell};
-use crate::recalls::{Push, Pushes, Reader as PushReader};
-use crate::unbegun::Attendance;
+use crate::{
+    duty::{
+        Duty,
+        News,
+        PassError,
+        STORE_REST,
+        Tell,
+    },
+    recalls::{
+        Push,
+        Pushes,
+        Reader as PushReader,
+    },
+    unbegun::Attendance,
+};
 
 /// How often the requests are read with no change of a task and no event, at least.
 const EVERY: Duration = Duration::from_secs(60 * 60);
@@ -225,7 +299,11 @@ impl Open {
                 }
                 let author = task.member_id(author);
                 let links = index.tasks().filter(|task| task.prs.contains_key(pr));
-                let same = looked.vacant.get(pr).is_some_and(|(then, ..)| *then == events) && looked.found_by(set);
+                let same = looked
+                    .vacant
+                    .get(pr)
+                    .is_some_and(|(then, ..)| *then == events)
+                    && looked.found_by(set);
                 open.push(Open {
                     pr: pr.clone(),
                     task: task.id.clone(),
@@ -313,7 +391,9 @@ impl Words {
 
     /// What is said of `vacant`; `alone` where one member keeps it until its verdict.
     fn of(round: &Round<'_>, vacant: &Vacant, alone: bool) -> Words {
-        let Round { open, sha, members, .. } = round;
+        let Round {
+            open, sha, members, ..
+        } = round;
         let Open {
             pr,
             task,
@@ -326,7 +406,9 @@ impl Words {
         let author = members.directory.label(author);
         let mut whose = format!("It is {author}'s, for {task}, \"{title}\".");
         if let Some(merged) = mends {
-            whose += &format!(" It mends {merged}: ask for changes where it does more than that.");
+            whose += &format!(
+                " It mends {merged}: ask for changes where it does more than that."
+            );
         }
         let sha = sha.short_sha();
         let minutes = READ.as_secs() / 60;
@@ -345,8 +427,12 @@ impl Words {
             )
         };
         let lifts = |besides: Option<&str>| {
-            let asking = vacant.asking.iter().filter(|by| Some(by.as_str()) != besides);
-            let asking: Vec<&str> = asking.map(|by| members.directory.label(by)).collect();
+            let asking = vacant
+                .asking
+                .iter()
+                .filter(|by| Some(by.as_str()) != besides);
+            let asking: Vec<&str> =
+                asking.map(|by| members.directory.label(by)).collect();
             match asking.as_slice() {
                 [] => String::new(),
                 by => format!(
@@ -361,7 +447,10 @@ impl Words {
         let since = if others.is_empty() { " --since" } else { "" };
         Words {
             first: ask("your review", "") + &lifts(None),
-            again: ask("your review again, at a commit newer than your verdict", since) + &others,
+            again: ask(
+                "your review again, at a commit newer than your verdict",
+                since,
+            ) + &others,
             offer: format!(
                 "{pr} waits for a review as {positions}, at `{sha}`. {whose}\n`co pr take {pr}` makes it yours. Everybody \
                  of that role who is free hears of it at once, and the first take gets it."
@@ -392,13 +481,15 @@ impl Round<'_> {
                 && !self.helpers.contains(&member.session)
                 && vacant.group.iter().any(|role| role == position)
         });
-        let mut readers: BTreeSet<String> = sitters.map(|member| member.session.clone()).collect();
+        let mut readers: BTreeSet<String> =
+            sitters.map(|member| member.session.clone()).collect();
         if vacant.is_leads() {
             match &self.open.lead {
                 Some(lead) => {
                     readers.insert(lead.clone());
                 }
-                None => readers.extend(self.members.directory.resolve(MANAGER).unwrap_or_default()),
+                None => readers
+                    .extend(self.members.directory.resolve(MANAGER).unwrap_or_default()),
             }
         }
         readers
@@ -411,7 +502,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let named = self.news.take();
         let looked = &mut self.looked.live;
         looked.retain(|pr, _| open.iter().any(|open| open.pr == *pr));
-        looked.retain(|pr, live| !named.requests.contains(pr) && now.duration_since(live.read).unsigned_abs() < EVERY);
+        looked.retain(|pr, live| {
+            !named.requests.contains(pr)
+                && now.duration_since(live.read).unsigned_abs() < EVERY
+        });
         let due: Vec<PullRequestRef> = open
             .iter()
             .map(|open| &open.pr)
@@ -421,7 +515,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         if due.is_empty() {
             return Ok(());
         }
-        let (heads, mut unread) = Answers::past_limit(self.github.heads(&due), &due)?.apart();
+        let (heads, mut unread) =
+            Answers::past_limit(self.github.heads(&due), &due)?.apart();
         let is_ready = |head: &Head| head.state == PrState::Open && !head.draft;
         let asked: Vec<PullRequestRef> = heads
             .iter()
@@ -431,7 +526,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let mut paths = ByPr::new();
         if !asked.is_empty() {
             // Those whose heads were read are called, whatever becomes of the rest.
-            let (told, unlisted) = Answers::of(self.github.changed_paths(&asked), &asked).apart();
+            let (told, unlisted) =
+                Answers::of(self.github.changed_paths(&asked), &asked).apart();
             paths = told;
             unread.extend(unlisted);
         }
@@ -473,7 +569,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     fn alone(&self, pr: &PullRequestRef) -> Result<Vec<String>, GitHubError> {
         // A list cut short names no file for sure: the reviews every request needs stand then.
         let files = self.github.whole_files(pr)?.unwrap_or_default();
-        Ok(files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect())
+        Ok(files
+            .iter()
+            .flat_map(FileDiff::paths)
+            .map(str::to_owned)
+            .collect())
     }
 
     /// Has the next pass come at `then` at the latest: no event tells of it.
@@ -510,7 +610,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let thread = task.thread(&pr.into());
         let last = |group: &Group| {
             let mut given = thread.iter().rev().filter(|entry| {
-                entry.counted().is_some_and(|verdict| verdict.role.is_in(group))
+                entry
+                    .counted()
+                    .is_some_and(|verdict| verdict.role.is_in(group))
                     && task.member_id(&entry.event.session) != open.author
             });
             given.next().map(|entry| Judged {
@@ -523,7 +625,11 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
         let read = merged.map(|merged| task.thread(&merged.into()));
         let knows = |group: &Group| {
             let entries = read.iter().flat_map(|thread| thread.iter().rev());
-            let of_group = entries.filter(|entry| entry.counted().is_some_and(|verdict| verdict.role.is_in(group)));
+            let of_group = entries.filter(|entry| {
+                entry
+                    .counted()
+                    .is_some_and(|verdict| verdict.role.is_in(group))
+            });
             let mut readers = of_group.map(|entry| task.member_id(&entry.event.session));
             readers
                 .find(|&reader| reader != open.author && Some(reader) != wrote)
@@ -533,11 +639,20 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let standing = group
                 .iter()
                 .flat_map(|role| task.asking(pr, &RoleKey::from(role.as_str())));
-            let (typed, bare): (Vec<_>, Vec<_>) = standing.partition(|one| !one.verdict.findings.is_empty());
-            let names = |asking: Vec<Asking<'_>>| asking.into_iter().map(|one| one.member.to_owned()).collect();
+            let (typed, bare): (Vec<_>, Vec<_>) =
+                standing.partition(|one| !one.verdict.findings.is_empty());
+            let names = |asking: Vec<Asking<'_>>| {
+                asking
+                    .into_iter()
+                    .map(|one| one.member.to_owned())
+                    .collect()
+            };
             (names(typed), names(bare))
         };
-        let unmet = cast.unmet(&groups, &[]).into_iter().filter(|group| !answered(group));
+        let unmet = cast
+            .unmet(&groups, &[])
+            .into_iter()
+            .filter(|group| !answered(group));
         Ok(unmet
             .map(|group| {
                 let (asking, bare) = asking(&group);
@@ -569,7 +684,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 enforced: self.carry.second_look().enforce_reviews,
                 readers: looks
                     .iter()
-                    .map(|look| PushReader::of(look, task.reviewer(look.member, look.verdict)))
+                    .map(|look| {
+                        PushReader::of(look, task.reviewer(look.member, look.verdict))
+                    })
                     .collect(),
             },
             (Err(error), _) => {
@@ -594,9 +711,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     ) -> (HashMap<PullRequestRef, Vec<Vacant>>, BTreeSet<String>) {
         let reads = Arc::clone(&self.carry);
         let mut carry = reads.carry();
-        let moved = open.iter().filter(|one| self.looked.moved(one, set)).map(|one| &one.pr);
+        let moved = open
+            .iter()
+            .filter(|one| self.looked.moved(one, set))
+            .map(|one| &one.pr);
         carry.expect(&moved.collect::<Vec<_>>());
-        let (mut vacant, mut kept, mut unknown) = (HashMap::new(), HashMap::new(), BTreeSet::new());
+        let (mut vacant, mut kept, mut unknown) =
+            (HashMap::new(), HashMap::new(), BTreeSet::new());
         for one in open {
             let Some(live) = self.looked.live.get(&one.pr) else {
                 // GitHub does not show it: whoever was called stays so.
@@ -620,9 +741,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
                 (None, Some(task)) => judged(task),
                 (None, None) => {
                     // Its commit moved and its task did not.
-                    let read = self
-                        .staff
-                        .read(|index, _| index.task_of(&(&one.pr).into()).ok().flatten().cloned());
+                    let read = self.staff.read(|index, _| {
+                        index.task_of(&(&one.pr).into()).ok().flatten().cloned()
+                    });
                     match read {
                         Ok(Some(task)) => judged(&task),
                         Ok(None) | Err(_) => {
@@ -634,7 +755,10 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             };
             match seats {
                 Ok(seats) => {
-                    kept.insert(one.pr.clone(), (one.events, live.sha.clone(), seats.clone()));
+                    kept.insert(
+                        one.pr.clone(),
+                        (one.events, live.sha.clone(), seats.clone()),
+                    );
                     vacant.insert(one.pr.clone(), seats);
                 }
                 Err(error) => {
@@ -678,24 +802,41 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// Who can fill `vacant`; `busy` read another seat of the request.
-    fn sitters(&self, round: &Round<'_>, vacant: &Vacant, busy: &BTreeSet<String>) -> Sitters {
-        let seating = round.members.roster.seating(&self.sends.settings.now().limits);
+    fn sitters(
+        &self,
+        round: &Round<'_>,
+        vacant: &Vacant,
+        busy: &BTreeSet<String>,
+    ) -> Sitters {
+        let seating = round
+            .members
+            .roster
+            .seating(&self.sends.settings.now().limits);
         let able: BTreeSet<String> = seating
             .takers(&round.open.pr, &vacant.group)
-            .filter(|session| *session != round.open.author && !round.helpers.contains(*session))
+            .filter(|session| {
+                *session != round.open.author && !round.helpers.contains(*session)
+            })
             .map(str::to_owned)
             .collect();
         let rests = |session: &&String| {
             let state = round.state(session);
-            let at_rest =
-                state.is_some_and(|state| !matches!(state, Presence::Working | Presence::Stuck | Presence::Off));
+            let at_rest = state.is_some_and(|state| {
+                !matches!(state, Presence::Working | Presence::Stuck | Presence::Off)
+            });
             at_rest && !busy.contains(*session)
         };
         let works = |session: &&String| {
             let state = round.state(session);
-            state.is_some_and(|state| matches!(state, Presence::Working | Presence::Stuck)) && !busy.contains(*session)
+            state
+                .is_some_and(|state| matches!(state, Presence::Working | Presence::Stuck))
+                && !busy.contains(*session)
         };
-        let here = |session: &String| round.state(session).is_some_and(|state| state != Presence::Off);
+        let here = |session: &String| {
+            round
+                .state(session)
+                .is_some_and(|state| state != Presence::Off)
+        };
         Sitters {
             free: able.iter().filter(rests).cloned().collect(),
             working: able.iter().filter(works).cloned().collect(),
@@ -705,7 +846,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// Who gets the ask for `vacant` without a take.
-    fn given(&self, round: &Round<'_>, vacant: &Vacant, sitters: &Sitters) -> Option<Given> {
+    fn given(
+        &self,
+        round: &Round<'_>,
+        vacant: &Vacant,
+        sitters: &Sitters,
+    ) -> Option<Given> {
         if let Some(by) = &vacant.bound
             && sitters.able.contains(by)
             && !round.off(by)
@@ -713,21 +859,37 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let to = by.clone();
             return Some(Given { to, alone: true });
         }
-        let last = vacant.last.as_ref().map(|last| &last.by).or(vacant.knows.as_ref());
+        let last = vacant
+            .last
+            .as_ref()
+            .map(|last| &last.by)
+            .or(vacant.knows.as_ref());
         if let Some(to) = last.filter(|to| sitters.free.contains(*to)) {
             let to = to.clone();
             return Some(Given { to, alone: false });
         }
         (vacant.is_leads() && sitters.nobody).then(|| Given {
-            to: round.open.lead.clone().unwrap_or_else(|| MANAGER.to_owned()),
+            to: round
+                .open
+                .lead
+                .clone()
+                .unwrap_or_else(|| MANAGER.to_owned()),
             alone: true,
         })
     }
 
     /// Who has the open ask for `vacant` already, since when, and what it says: one of `texts`, which an earlier commit may
     /// have had it say. No other ask counts, though it names the request: a question about it asks for no review.
-    fn asked(&self, round: &Round<'_>, vacant: &Vacant, texts: &[&str]) -> Option<(String, At, String)> {
-        let mut readers = round.readers(vacant).into_iter().filter(|member| !round.off(member));
+    fn asked(
+        &self,
+        round: &Round<'_>,
+        vacant: &Vacant,
+        texts: &[&str],
+    ) -> Option<(String, At, String)> {
+        let mut readers = round
+            .readers(vacant)
+            .into_iter()
+            .filter(|member| !round.off(member));
         readers.find_map(|to| {
             let told = |mailroom: &Mailroom| {
                 let inbox = mailroom.inbox(&to);
@@ -763,9 +925,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             heard: BTreeSet::new(),
             rode: BTreeSet::new(),
         };
-        if let Some(reading) = reading.filter(|reading| self.reads_on(reading, given.as_ref(), now)) {
+        if let Some(reading) =
+            reading.filter(|reading| self.reads_on(reading, given.as_ref(), now))
+        {
             call = reading;
-        } else if let Some(Given { to, .. }) = given.filter(|given| given.alone || last.is_none()) {
+        } else if let Some(Given { to, .. }) =
+            given.filter(|given| given.alone || last.is_none())
+        {
             // An open seat is only taken.
             call.text = words.ask(vacant.last.as_ref().is_some_and(|last| last.by == to));
             tells.push(Tell::owed(&to, &call.text, Wake::Now));
@@ -789,12 +955,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             tells.extend(new.map(|member| Tell::notice(member, &words.offer, Wake::Now)));
             if sitters.free.is_empty() {
                 // A turn can last for hours, and the seat would wait for its end.
-                let new = sitters
-                    .working
-                    .iter()
-                    .filter(|member| !call.heard.contains(*member) && !call.rode.contains(*member));
+                let new = sitters.working.iter().filter(|member| {
+                    !call.heard.contains(*member) && !call.rode.contains(*member)
+                });
                 let new: Vec<String> = new.cloned().collect();
-                tells.extend(new.iter().map(|member| Tell::notice(member, &words.offer, Wake::Ride)));
+                tells.extend(
+                    new.iter()
+                        .map(|member| Tell::notice(member, &words.offer, Wake::Ride)),
+                );
                 call.rode.extend(new);
             }
             call.heard.extend(sitters.free);
@@ -820,7 +988,13 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
     }
 
     /// The call of who has the seat `vacant`: by an open ask, or by `last`, whose ask was closed without a verdict.
-    fn reading(&self, round: &Round<'_>, vacant: &Vacant, words: &Words, last: Option<&Call>) -> Option<Call> {
+    fn reading(
+        &self,
+        round: &Round<'_>,
+        vacant: &Vacant,
+        words: &Words,
+        last: Option<&Call>,
+    ) -> Option<Call> {
         let (pr, group) = (&round.open.pr, &vacant.group);
         let last = last.filter(|call| call.to.is_some() && !call.nobody);
         let taken = self.board.ask(pr, group);
@@ -835,7 +1009,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Calls<G, A> {
             let sits = to == MANAGER || round.readers(vacant).contains(&to);
             (sits && !round.off(&to)).then(|| (to, last.at, last.text.clone()))
         })?;
-        let longer = last.is_some_and(|last| last.longer && last.to.as_ref() == Some(&to));
+        let longer =
+            last.is_some_and(|last| last.longer && last.to.as_ref() == Some(&to));
         Some(Call {
             group: group.clone(),
             longer: longer || self.board.keeps(pr, group, &to),
@@ -878,17 +1053,27 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
         Ok(Some(self.news.wakes()))
     }
 
-    fn pass(&mut self, told: &mut CallsTold, now: Timestamp) -> Result<Vec<Tell>, PassError> {
+    fn pass(
+        &mut self,
+        told: &mut CallsTold,
+        now: Timestamp,
+    ) -> Result<Vec<Tell>, PassError> {
         // The log may still open, and the staff answers meanwhile: neither is read inside the other.
         let ids = self.staff.read(|index, _| index.ids())?;
-        let questions = self.sends.room.read(|mailroom| mailroom.questions().of(&ids));
+        let questions = self
+            .sends
+            .room
+            .read(|mailroom| mailroom.questions().of(&ids));
         let members = self.staff.members()?;
         let set = self.settings.now();
-        let mut open = self
-            .staff
-            .read(|index, roster| Open::all((index, roster), &set, &questions, &self.looked))?;
+        let mut open = self.staff.read(|index, roster| {
+            Open::all((index, roster), &set, &questions, &self.looked)
+        })?;
         open.retain(|open| {
-            let holds = self.sends.room.held(&members.directory, slice::from_ref(&open.pr));
+            let holds = self
+                .sends
+                .room
+                .held(&members.directory, slice::from_ref(&open.pr));
             holds.is_empty()
         });
         self.looked.next = None;
@@ -897,7 +1082,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
 
         let stop = members.roster.hold.clone();
         let mut rows = None;
-        let (mut calls, mut shown, mut tells) = (BTreeMap::new(), BTreeMap::new(), Vec::new());
+        let (mut calls, mut shown, mut tells) =
+            (BTreeMap::new(), BTreeMap::new(), Vec::new());
         // No seat is taken between the look at the asks and what the board shows.
         let board = self.board.clone();
         let turn = board.turn();
@@ -907,9 +1093,9 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             let url = one.pr.to_string();
             let before = told.0.get(&url).cloned().unwrap_or_default();
             // A stop of the work sends no call and takes none back: its end lets them go.
-            let stopped = stop
-                .as_ref()
-                .is_some_and(|hold| hold.stops_reviews(&one.task, &one.rows, one.outside));
+            let stopped = stop.as_ref().is_some_and(|hold| {
+                hold.stops_reviews(&one.task, &one.rows, one.outside)
+            });
             if stopped || unknown.contains(&url) {
                 stand.extend(before.iter().map(|call| call.text.clone()));
                 if let Some(mut followed) = self.board.seats(&one.pr) {
@@ -922,10 +1108,12 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 calls.insert(url, before);
                 continue;
             }
-            let Some(seats) = vacant.get(&one.pr).filter(|seats| !seats.is_empty()) else {
+            let Some(seats) = vacant.get(&one.pr).filter(|seats| !seats.is_empty())
+            else {
                 continue;
             };
-            let Some(sha) = self.looked.live.get(&one.pr).map(|live| live.sha.clone()) else {
+            let Some(sha) = self.looked.live.get(&one.pr).map(|live| live.sha.clone())
+            else {
                 continue;
             };
             let rows = match &mut rows {
@@ -939,10 +1127,14 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
                 rows,
                 helpers: self.helpers(one, &members.roster),
             };
-            let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) = (Vec::new(), Vec::new());
+            let (mut out, mut seen): (Vec<Call>, Vec<OpenSeat>) =
+                (Vec::new(), Vec::new());
             for seat in seats {
-                let last = before.iter().find(|call| call.group == seat.group && !seat.ended(call));
-                let busy: BTreeSet<String> = out.iter().filter_map(|call| call.to.clone()).collect();
+                let last = before
+                    .iter()
+                    .find(|call| call.group == seat.group && !seat.ended(call));
+                let busy: BTreeSet<String> =
+                    out.iter().filter_map(|call| call.to.clone()).collect();
                 let seated = self.seat(&round, seat, (last, &busy), now);
                 stand.insert(seated.call.text.clone());
                 out.push(seated.call);
@@ -965,7 +1157,8 @@ impl<G: GitHub + Send + Sync + 'static, A: Attendance> Duty for Calls<G, A> {
             self.sends.take_back(text)?;
         }
         told.0 = calls;
-        let draft = |one: &&Open| self.looked.live.get(&one.pr).is_some_and(|live| live.draft);
+        let draft =
+            |one: &&Open| self.looked.live.get(&one.pr).is_some_and(|live| live.draft);
         let drafts = open
             .iter()
             .filter(draft)

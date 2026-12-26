@@ -1,9 +1,14 @@
 //! The PATH of a build co starts.
 
-use std::collections::BTreeMap;
-use std::env;
-use std::ffi::{OsStr, OsString};
-use std::fs;
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::{
+        OsStr,
+        OsString,
+    },
+    fs,
+};
 
 use co_core::Env;
 use co_fixtures::Program as _;
@@ -15,7 +20,8 @@ use co_run::PastBuilds as _;
 #[test]
 fn a_build_co_starts_passes_cargo_s_shim_alone() {
     let dir = tempfile::tempdir().expect("a folder");
-    let [shims, builds, bin] = ["shims", "builds", "bin"].map(|name| dir.path().join(name));
+    let [shims, builds, bin] =
+        ["shims", "builds", "bin"].map(|name| dir.path().join(name));
     for (folder, program, text) in [
         (&shims, "git", "#!/bin/sh\n# co shim\nexit 1\n"),
         (&builds, "cargo", "#!/bin/sh\n# co shim\nexit 2\n"),

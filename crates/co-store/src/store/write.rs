@@ -1,20 +1,35 @@
 //! One write of a store: what it adds stays in memory, where its own reads see it, until the write ends; then all of
 //! it lands in one commit, or none of it does.
 
-use std::cell::{OnceCell, RefCell};
-use std::collections::BTreeSet;
-use std::fs;
-use std::sync::Arc;
+use std::{
+    cell::{
+        OnceCell,
+        RefCell,
+    },
+    collections::BTreeSet,
+    fs,
+    sync::Arc,
+};
 
 use co_core::StoreJson;
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
-use super::files::OnDisk;
-use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::index::Index;
-use crate::log::{LogRow, TaskRow};
-use crate::task::TaskFile;
+use super::{
+    CURRENT,
+    MESSAGES,
+    Store,
+    StoreError,
+    files::OnDisk,
+};
+use crate::{
+    index::Index,
+    log::{
+        LogRow,
+        TaskRow,
+    },
+    task::TaskFile,
+};
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -71,7 +86,9 @@ impl<'s> Write<'s> {
         let before = self.before(path)?;
         Ok(match (before, self.added(path)) {
             (before, None) => before,
-            (before, Some(added)) => Some([before.unwrap_or_default().as_slice(), added].concat()),
+            (before, Some(added)) => {
+                Some([before.unwrap_or_default().as_slice(), added].concat())
+            }
         })
     }
 
@@ -81,7 +98,11 @@ impl<'s> Write<'s> {
     }
 
     /// Appends `rows` to their log; `kind` names the part in the commit. No row, no part.
-    pub fn add_rows<R: LogRow>(&mut self, rows: &[R], kind: &str) -> Result<(), StoreError> {
+    pub fn add_rows<R: LogRow>(
+        &mut self,
+        rows: &[R],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         let lines = rows.iter().map(R::line).collect::<Result<Vec<_>, _>>();
         let lines = lines.map_err(|source| StoreError::Unwritten {
             folder: R::FOLDER,
@@ -92,7 +113,12 @@ impl<'s> Write<'s> {
 
     /// Appends `rows` to their file in the folder of `task_id`, whose log must exist; `kind` names the part in the
     /// commit. No row, no part.
-    pub fn add_task_rows<R: TaskRow>(&mut self, task_id: &str, rows: &[R], kind: &str) -> Result<(), StoreError> {
+    pub fn add_task_rows<R: TaskRow>(
+        &mut self,
+        task_id: &str,
+        rows: &[R],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         self.task_exists(task_id)?;
         for row in rows {
             let line = StoreJson { ascii: false }.write(row);
@@ -110,13 +136,23 @@ impl<'s> Write<'s> {
 
     /// Appends `lines` to `folder`'s log, damaged ones too.
     #[cfg(feature = "test-helpers")]
-    pub fn add_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    pub fn add_lines(
+        &mut self,
+        folder: &str,
+        lines: &[String],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         self.append_lines(folder, lines, kind)
     }
 
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
     /// No line, no part.
-    fn append_lines(&mut self, folder: &str, lines: &[String], kind: &str) -> Result<(), StoreError> {
+    fn append_lines(
+        &mut self,
+        folder: &str,
+        lines: &[String],
+        kind: &str,
+    ) -> Result<(), StoreError> {
         if lines.is_empty() {
             return Ok(());
         }
@@ -270,7 +306,9 @@ impl<'s> Write<'s> {
             for (path, data) in &self.added {
                 if Store::owned(path) {
                     let base = self.before(path)?;
-                    if let Some(part) = store.closes(path, base.as_deref().unwrap_or_default())? {
+                    if let Some(part) =
+                        store.closes(path, base.as_deref().unwrap_or_default())?
+                    {
                         // The part comes first: a reader, or a writer cut here, still finds each line.
                         let held = base.clone().unwrap_or_default();
                         before.push((part.clone(), store.disk(&part)?));
@@ -326,7 +364,10 @@ impl<'s> Write<'s> {
                 store.replace(path, new)?;
             }
             let changes = after.iter().map(|(path, data)| {
-                let old = before.iter().find(|(p, _)| p == path).and_then(|(_, old)| old.clone());
+                let old = before
+                    .iter()
+                    .find(|(p, _)| p == path)
+                    .and_then(|(_, old)| old.clone());
                 (path.clone(), old, Some(data.clone()))
             });
             store.commit(tip, changes.collect(), &self.kinds.join("; "))
@@ -369,7 +410,11 @@ impl<'s> Write<'s> {
     }
 
     /// Puts each file back as it was before the write, but a hand file somebody added to since, which is theirs.
-    fn undo(&self, before: &[(String, Option<Vec<u8>>)], after: &[(String, Vec<u8>)]) -> Result<(), StoreError> {
+    fn undo(
+        &self,
+        before: &[(String, Option<Vec<u8>>)],
+        after: &[(String, Vec<u8>)],
+    ) -> Result<(), StoreError> {
         let store = self.store;
         for (path, old) in before.iter().rev() {
             let Some(now) = store.disk(path)? else {

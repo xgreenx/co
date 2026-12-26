@@ -1,9 +1,17 @@
 //! The text of a commit's files, as git holds it.
 
-use co_core::{Command, CommandRunner, Env, RunError, Sha};
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::time::Duration;
+use co_core::{
+    Command,
+    CommandRunner,
+    Env,
+    RunError,
+    Sha,
+};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    time::Duration,
+};
 
 /// How long git may take to read them.
 const GIT: Duration = Duration::from_secs(60);
@@ -24,20 +32,32 @@ pub struct Files<'c> {
 impl Files<'_> {
     /// The path of each, one a line; a path with a line's end in it is in quotes.
     pub(crate) fn paths(&self) -> Result<String, RunError> {
-        let command = Command::git(["ls-tree", "-r", "--name-only", &self.commit.to_string()], GIT)
-            .cwd(self.clone)
-            .env(Env::current().real().for_repo());
+        let command = Command::git(
+            ["ls-tree", "-r", "--name-only", &self.commit.to_string()],
+            GIT,
+        )
+        .cwd(self.clone)
+        .env(Env::current().real().for_repo());
         let listed = self.runner.run(&command)?.checked()?.stdout;
         Ok(String::from_utf8_lossy(&listed).into_owned())
     }
 
     /// The text of each of `files` that the commit holds.
-    pub fn texts<'f>(&self, files: impl IntoIterator<Item = &'f str>) -> Result<Texts, RunError> {
-        let files: Vec<&str> = files.into_iter().filter(|file| !file.contains('\n')).collect();
+    pub fn texts<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Result<Texts, RunError> {
+        let files: Vec<&str> = files
+            .into_iter()
+            .filter(|file| !file.contains('\n'))
+            .collect();
         if files.is_empty() {
             return Ok(Texts::new());
         }
-        let asks: String = files.iter().map(|file| format!("{}:{file}\n", self.commit)).collect();
+        let asks: String = files
+            .iter()
+            .map(|file| format!("{}:{file}\n", self.commit))
+            .collect();
         let command = Command::git(["cat-file", "--batch"], GIT)
             .cwd(self.clone)
             .env(Env::current().real().for_repo())

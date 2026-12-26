@@ -1,14 +1,34 @@
 //! `page.history`: what was done in a task.
 
-use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{PrLinked, PrSettled, PrState};
+use co_core::{
+    PrLinked,
+    PrSettled,
+    PrState,
+    daemon::Serves as _,
+    details::Details,
+};
 use co_fixtures::tasks::pull;
-use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
-use co_page::history::{Ask, Done, TaskHistory};
-use co_page::place::PartOf;
+use co_messages::messages::record::{
+    Awaited,
+    AwaitedDone,
+    Ending,
+    Record,
+};
+use co_page::{
+    history::{
+        Ask,
+        Done,
+        TaskHistory,
+    },
+    place::PartOf,
+};
 
-use crate::{Company, MEMBERS, Outcome, TASKS};
+use crate::{
+    Company,
+    MEMBERS,
+    Outcome,
+    TASKS,
+};
 
 /// A pull request that merged, an item the owner approved and two decisions, one of which names a task the page never
 /// shows.
@@ -23,12 +43,22 @@ pub(crate) fn sample() -> Outcome<PartOf<Done>> {
         url: pull(url),
         author: String::new(),
     };
-    company.log("T-0001", "2026-05-03T09:00:00+00:00", "local_dev", link.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-03T09:00:00+00:00",
+        "local_dev",
+        link.into(),
+    )?;
     let merged = PrSettled {
         url: pull(url),
         state: PrState::Merged,
     };
-    company.log("T-0001", "2026-05-04T07:40:00+00:00", "local_dev", merged.into())?;
+    company.log(
+        "T-0001",
+        "2026-05-04T07:40:00+00:00",
+        "local_dev",
+        merged.into(),
+    )?;
     let asked = Awaited {
         n: 4,
         by: "local_lead".into(),

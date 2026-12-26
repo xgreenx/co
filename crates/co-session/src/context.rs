@@ -1,12 +1,16 @@
 //! How much of its context a conversation holds, by its transcript's last call of the model.
 
-use std::fs::File;
-use std::io;
+use std::{
+    fs::File,
+    io,
+};
 
 use serde::Deserialize;
 
-use crate::backwards::Backwards;
-use crate::transcript::Transcript;
+use crate::{
+    backwards::Backwards,
+    transcript::Transcript,
+};
 
 /// An answer of the model.
 #[derive(Deserialize)]
@@ -41,7 +45,10 @@ impl Transcript {
         let file = File::open(self.path())?;
         let end = file.metadata()?.len();
         for answered in Backwards::<Answered>::before(file, end, &[br#""usage""#])? {
-            let Answered { is_sidechain, message } = answered?;
+            let Answered {
+                is_sidechain,
+                message,
+            } = answered?;
             if !is_sidechain {
                 let Usage {
                     input_tokens,

@@ -3,9 +3,11 @@ use std::sync::Arc;
 use co_core::Refusal;
 
 use super::Starting;
-use crate::cmd::daemon::BUILD;
-use crate::cmd::daemon::common::Common;
-use crate::cmd::daemon::locked::LockedSessions;
+use crate::cmd::daemon::{
+    BUILD,
+    common::Common,
+    locked::LockedSessions,
+};
 
 impl Starting<'_> {
     /// Starts [`LockedSessions`].

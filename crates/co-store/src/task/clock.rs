@@ -1,11 +1,22 @@
 //! How long a row took, from its take to the last merge of its requests, and what it waited for in that time, as the log
 //! of its task tells.
 
-use std::collections::BTreeSet;
-use std::ops::Range;
+use std::{
+    collections::BTreeSet,
+    ops::Range,
+};
 
-use co_core::{Body, Decision, Event, PullRequestRef, Sha};
-use jiff::{SignedDuration, Timestamp};
+use co_core::{
+    Body,
+    Decision,
+    Event,
+    PullRequestRef,
+    Sha,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 use super::Task;
 
@@ -43,7 +54,9 @@ impl Clock {
     /// What the time of `whole` went to: work, but for what `stretches` tell.
     pub fn over(whole: &Range<Timestamp>, stretches: &[Stretch]) -> Clock {
         let within = |at: &Timestamp| *at > whole.start && *at < whole.end;
-        let ends = stretches.iter().flat_map(|(range, _)| [range.start, range.end]);
+        let ends = stretches
+            .iter()
+            .flat_map(|(range, _)| [range.start, range.end]);
         let mut marks: BTreeSet<Timestamp> = ends.filter(within).collect();
         marks.extend([whole.start, whole.end]);
         let mut clock = Clock::default();
@@ -122,17 +135,20 @@ impl Task {
     /// The rows that ended with a merged request of their own between the moments of `week`, by when.
     pub fn ended_in(&self, week: &Range<Timestamp>) -> Vec<Ended<'_>> {
         let ended = self.events.iter().filter_map(|event| match &event.body {
-            Body::Finished(finished) if finished.dropped.is_none() && week.contains(&event.at.into()) => {
-                let requests = self
-                    .settled
-                    .iter()
-                    .filter(|(pr, _)| self.merged(pr) && self.rows_of(pr).contains(&finished.row));
+            Body::Finished(finished)
+                if finished.dropped.is_none() && week.contains(&event.at.into()) =>
+            {
+                let requests = self.settled.iter().filter(|(pr, _)| {
+                    self.merged(pr) && self.rows_of(pr).contains(&finished.row)
+                });
                 let merges = requests.map(|(_, settled)| Timestamp::from(settled.at));
                 // A repair of the row merges after its end and is none of its time.
                 let merged = merges.filter(|merged| *merged <= event.at.into()).max()?;
                 Some(Ended {
                     row: &finished.row,
-                    took: self.first_take(&finished.row).filter(|took| *took < merged)?,
+                    took: self
+                        .first_take(&finished.row)
+                        .filter(|took| *took < merged)?,
                     merged,
                     at: event.at.into(),
                 })
@@ -145,14 +161,19 @@ impl Task {
     /// When somebody first took `row`; none for one that nobody did.
     fn first_take(&self, row: &str) -> Option<Timestamp> {
         let mut takes = self.events_of(row);
-        takes.find_map(|(_, event)| matches!(event.body, Body::Taken(_)).then(|| event.at.into()))
+        takes.find_map(|(_, event)| {
+            matches!(event.body, Body::Taken(_)).then(|| event.at.into())
+        })
     }
 
     /// What the time `whole` of `row` went to; `beside` holds the waits that the log does not tell.
     pub fn clock(&self, row: &str, whole: &Range<Timestamp>, beside: &Beside) -> Clock {
         let until = whole.end;
         let mut let_go = None;
-        let turns = beside.turns.iter().map(|turn| (turn.clone(), Goes::InQueue));
+        let turns = beside
+            .turns
+            .iter()
+            .map(|turn| (turn.clone(), Goes::InQueue));
         let held = beside.held.iter().map(|held| (held.clone(), Goes::Waiting));
         let mut stretches: Vec<Stretch> = turns.chain(held).collect();
         for (_, event) in self.events_of(row) {
@@ -167,7 +188,11 @@ impl Task {
             }
         }
         stretches.extend(let_go.map(|since| (since..until, Goes::Waiting)));
-        for pr in self.prs_of(row).iter().filter(|pr| self.prs.contains_key(*pr)) {
+        for pr in self
+            .prs_of(row)
+            .iter()
+            .filter(|pr| self.prs.contains_key(*pr))
+        {
             stretches.extend(self.waited(pr, until));
         }
 
@@ -177,11 +202,15 @@ impl Task {
     /// The rows of the take that gave `row` last: one member's takes that stand side by side in the log, itself among them.
     pub fn taken_with<'t>(&'t self, row: &str) -> Vec<&'t str> {
         let mut takes = self.events_of(row).rev();
-        let Some((last, take)) = takes.find(|(_, event)| matches!(event.body, Body::Taken(_))) else {
+        let Some((last, take)) =
+            takes.find(|(_, event)| matches!(event.body, Body::Taken(_)))
+        else {
             return Vec::new();
         };
         let beside = |event: &'t Event| match &event.body {
-            Body::Taken(taken) if event.session == take.session => Some(taken.row.as_str()),
+            Body::Taken(taken) if event.session == take.session => {
+                Some(taken.row.as_str())
+            }
             _ => None,
         };
         let (before, after) = self.events.split_at(last);
@@ -233,7 +262,11 @@ impl Task {
                 true => round.called = true,
                 false => drop(round.approved.insert(verdict.role.as_str())),
             }
-            let every = |group: &Vec<String>| group.iter().any(|role| round.approved.contains(role.as_str()));
+            let every = |group: &Vec<String>| {
+                group
+                    .iter()
+                    .any(|role| round.approved.contains(role.as_str()))
+            };
             let next = match verdict.required.iter().all(every) {
                 _ if !round.against.is_empty() => None,
                 true => Some(Goes::ReadyToMerge),

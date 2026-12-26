@@ -2,11 +2,13 @@
 
 #[cfg(target_os = "macos")]
 use std::ffi::CString;
-use std::fmt;
-use std::io;
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::{
+    fmt,
+    io,
+    path::Path,
+};
 
 use rustix::fs::statvfs;
 
@@ -75,7 +77,10 @@ impl OwnSpace for Path {
             fileattr: 0,
             forkattr: libc::ATTR_CMNEXT_PRIVATESIZE,
         };
-        let mut answer = Answer { length: 0, private: 0 };
+        let mut answer = Answer {
+            length: 0,
+            private: 0,
+        };
         // SAFETY: `path` ends with a zero byte, and `asked` and `answer` live through the call, which writes no more
         // than the size it is given into `answer`, plain integers any bytes are valid for.
         let done = unsafe {

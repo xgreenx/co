@@ -1,20 +1,57 @@
 //! The check that removes what tests of closed tasks left in Docker: what goes, and all that stays.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    fs,
+    sync::{
+        Arc,
+        Mutex,
+    },
+    time::Duration,
+};
 
-use co_core::{Build, Command, CommandRunner, Done, Env, Home, RunError};
+use co_core::{
+    Build,
+    Command,
+    CommandRunner,
+    Done,
+    Env,
+    Home,
+    RunError,
+};
 use co_docker::Labels;
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{TaskFolder, session, step};
-use co_store::store::ReadStore;
-use co_store::task::Step;
-use co_watch::checks::{Check, Checks, ChecksTold, LabelsNow, OwnChecks, OwnCosts, TestsOf};
-use co_watch::dockerkeep::DockerNews;
-use co_watch::duty::Duty as _;
-use jiff::{SignedDuration, Timestamp};
+use co_fixtures::{
+    github::FakeGitHub,
+    tasks::{
+        TaskFolder,
+        session,
+        step,
+    },
+};
+use co_store::{
+    store::ReadStore,
+    task::Step,
+};
+use co_watch::{
+    checks::{
+        Check,
+        Checks,
+        ChecksTold,
+        LabelsNow,
+        OwnChecks,
+        OwnCosts,
+        TestsOf,
+    },
+    dockerkeep::DockerNews,
+    duty::Duty as _,
+};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
 
 /// What Docker holds, what it was asked, and what it was told to remove.
 #[derive(Default)]
@@ -45,13 +82,18 @@ impl CommandRunner for Docker {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let words = command.argv();
         // `docker --config <folder> --host <socket>`, then what it is asked.
-        assert!(words[4].ends_with("docker.sock"), "another Docker: {words:?}");
+        assert!(
+            words[4].ends_with("docker.sock"),
+            "another Docker: {words:?}"
+        );
         let asked: Vec<&str> = words[5..].iter().map(String::as_str).collect();
         let said = self.held(|held| {
             held.asked.push(asked.join(" "));
             match asked.as_slice() {
                 ["ps", ..] if held.broken => Some("a table".to_owned()),
-                ["ps", ..] => Some(held.containers.keys().map(|id| format!("{id}\n")).collect()),
+                ["ps", ..] => {
+                    Some(held.containers.keys().map(|id| format!("{id}\n")).collect())
+                }
                 ["container", "inspect", "--", id] => held.containers.get(*id).cloned(),
                 ["image", "inspect", "--", id] => held.images.get(*id).cloned(),
                 ["container", "rm", id] if !held.refuses.contains(*id) => {
@@ -106,7 +148,9 @@ impl Company {
     /// T-0001 takes `step`.
     fn steps(mut self, next: Step) -> Company {
         let lead = session("local_lead");
-        let taken = self.tasks.append("T-0001", &lead, step(next, "finished: tried"), None);
+        let taken =
+            self.tasks
+                .append("T-0001", &lead, step(next, "finished: tried"), None);
         let taken = taken.expect("a step");
         self.closed = Timestamp::from(taken.steps.last().expect("the step").at);
         self
@@ -118,7 +162,8 @@ impl Company {
         let text = format!(
             r#"[{{"Name":"/{name}","Image":"{PLAIN}","State":{{"Status":"{status}"}},"Config":{{"Image":"postgres:18","Env":["PASSWORD=hush"],"Labels":{{{labels}}}}}}}]"#
         );
-        self.docker.held(|held| held.containers.insert(id.clone(), text));
+        self.docker
+            .held(|held| held.containers.insert(id.clone(), text));
         id
     }
 
@@ -142,7 +187,12 @@ impl Company {
     }
 
     /// The same, where the company gives `labels`.
-    fn looks_by(&self, labels: Option<Labels>, hours: i64, removes: bool) -> (Vec<String>, Option<String>) {
+    fn looks_by(
+        &self,
+        labels: Option<Labels>,
+        hours: i64,
+        removes: bool,
+    ) -> (Vec<String>, Option<String>) {
         let mut duty = self.duty(Box::new(move || Ok(labels.clone())), removes);
         let now = self.closed + SignedDuration::from_hours(hours);
         let tells = duty.pass(&mut ChecksTold::default(), now).expect("a pass");
@@ -198,7 +248,12 @@ fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
         company.container(2, "unstarted", "created", OF_CLOSED),
     ];
     company.container(3, "runs", "running", OF_CLOSED);
-    company.container(4, "stays", "exited", &format!(r#"{OF_CLOSED},"keep":"for the talk""#));
+    company.container(
+        4,
+        "stays",
+        "exited",
+        &format!(r#"{OF_CLOSED},"keep":"for the talk""#),
+    );
     company.container(5, "open", "exited", r#""test-of":"T-0002""#);
     company.container(6, "unknown", "exited", r#""test-of":"T-0099""#);
     company.container(7, "no task", "exited", r#""test-of":"../T-0001""#);
@@ -219,10 +274,20 @@ fn a_stopped_container_of_a_closed_task_goes_and_all_else_stays() {
     );
     assert_eq!(company.gone(), goes);
     let asked = company.docker.held(|held| held.asked.clone());
-    let kinds: BTreeSet<&str> = asked.iter().filter_map(|asked| asked.split(' ').next()).collect();
-    assert_eq!(kinds, BTreeSet::from(["container", "image", "ps"]), "{asked:?}");
+    let kinds: BTreeSet<&str> = asked
+        .iter()
+        .filter_map(|asked| asked.split(' ').next())
+        .collect();
+    assert_eq!(
+        kinds,
+        BTreeSet::from(["container", "image", "ps"]),
+        "{asked:?}"
+    );
     let removals = asked.iter().filter(|asked| asked.contains(" rm "));
-    assert!(removals.eq(&goes.map(|id| format!("container rm {id}"))), "{asked:?}");
+    assert!(
+        removals.eq(&goes.map(|id| format!("container rm {id}"))),
+        "{asked:?}"
+    );
 }
 
 /// Break: count from the first closing.
@@ -246,8 +311,14 @@ fn a_label_that_came_with_the_image_removes_nothing() {
     company
         .docker
         .held(|held| held.images.insert("labelled".to_owned(), image));
-    company.off(&company.container(1, "theirs", "exited", OF_CLOSED), "labelled");
-    company.off(&company.container(2, "orphan", "exited", OF_CLOSED), "no such image");
+    company.off(
+        &company.container(1, "theirs", "exited", OF_CLOSED),
+        "labelled",
+    );
+    company.off(
+        &company.container(2, "orphan", "exited", OF_CLOSED),
+        "no such image",
+    );
     let (told, _) = company.looks(24, true);
     assert_eq!(
         told,
@@ -297,7 +368,10 @@ fn a_check_that_only_says_removes_nothing() {
     let company = Company::new();
     company.container(1, "left", "exited", OF_CLOSED);
     let (told, _) = company.looks(24, false);
-    assert_eq!(told, ["Would remove the container left (postgres:18) of T-0001."]);
+    assert_eq!(
+        told,
+        ["Would remove the container left (postgres:18) of T-0001."]
+    );
     assert_eq!(company.gone(), Vec::<String>::new());
 }
 
@@ -307,9 +381,18 @@ fn a_list_or_a_task_that_does_not_read_is_a_failed_check() {
     let company = Company::new();
     company.container(1, "left", "exited", OF_CLOSED);
     company.docker.held(|docker| docker.broken = true);
-    assert!(company.looks(24, true).1.is_some_and(|why| why.contains("no id")));
+    assert!(
+        company
+            .looks(24, true)
+            .1
+            .is_some_and(|why| why.contains("no id"))
+    );
     company.docker.held(|docker| docker.broken = false);
-    fs::write(company.tasks.root().join("T-0001/events.jsonl"), "no event\n").expect("a broken log");
+    fs::write(
+        company.tasks.root().join("T-0001/events.jsonl"),
+        "no event\n",
+    )
+    .expect("a broken log");
     assert!(
         company
             .looks(24, true)
@@ -327,7 +410,10 @@ fn a_company_that_gives_no_labels_has_a_failed_check() {
     let (told, failed) = company.looks_by(None, 24, true);
     assert!(told.is_empty(), "{told:?}");
     let why = failed.expect("a failure");
-    assert!(why.contains("needs the labels of `[container]` in shell.toml"), "{why}");
+    assert!(
+        why.contains("needs the labels of `[container]` in shell.toml"),
+        "{why}"
+    );
     assert!(company.docker.held(|held| held.asked.is_empty()));
 }
 
@@ -342,7 +428,10 @@ fn labels_given_later_count_from_the_next_look() {
     };
     let given = Arc::new(Mutex::new(None));
     let read = Arc::clone(&given);
-    let mut duty = company.duty(Box::new(move || Ok(read.lock().expect("the labels").clone())), false);
+    let mut duty = company.duty(
+        Box::new(move || Ok(read.lock().expect("the labels").clone())),
+        false,
+    );
     let mut told = ChecksTold::default();
     let now = company.closed + SignedDuration::from_hours(25);
 
@@ -380,7 +469,9 @@ fn it_waits_where_nothing_is_heard_of_docker() {
             github: Arc::new(FakeGitHub::default()),
         },
     );
-    let tells = duty.pass(&mut ChecksTold::default(), Timestamp::now()).expect("a pass");
+    let tells = duty
+        .pass(&mut ChecksTold::default(), Timestamp::now())
+        .expect("a pass");
     assert!(tells.is_empty() && duty.tried().is_empty());
     assert!(company.docker.held(|held| held.asked.is_empty()));
 }

@@ -5,8 +5,19 @@
 
 use co_core::At;
 
-use crate::button::list::{ListItem, ListStand, Pick, PressedList};
-use crate::button::{Act, Press, Ready, Stand, Told as _};
+use crate::button::{
+    Act,
+    Press,
+    Ready,
+    Stand,
+    Told as _,
+    list::{
+        ListItem,
+        ListStand,
+        Pick,
+        PressedList,
+    },
+};
 
 /// What became of an act that was started.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,7 +64,12 @@ impl News {
                 waits: None,
             },
             News::Done { link } => Stand::Done { at, link },
-            News::Failed { why, link, next } => Stand::Failed { at, why, link, next },
+            News::Failed { why, link, next } => Stand::Failed {
+                at,
+                why,
+                link,
+                next,
+            },
             News::Unanswered { link } => Stand::Unanswered { at: pressed, link },
         }
     }
@@ -92,13 +108,19 @@ impl ListItem {
 impl PressedList {
     /// The list of `items`, each with what its button does, under the number `list` and pressed at the moment `at`: its
     /// first item is next.
-    pub fn of(list: u32, at: At, items: impl IntoIterator<Item = (Pick, Act)>) -> PressedList {
-        let items = items.into_iter().map(|(Pick { item, mark }, act)| ListItem {
-            item,
-            words: act.words().to_owned(),
-            mark,
-            stand: Stand::Listed { list },
-        });
+    pub fn of(
+        list: u32,
+        at: At,
+        items: impl IntoIterator<Item = (Pick, Act)>,
+    ) -> PressedList {
+        let items = items
+            .into_iter()
+            .map(|(Pick { item, mark }, act)| ListItem {
+                item,
+                words: act.words().to_owned(),
+                mark,
+                stand: Stand::Listed { list },
+            });
         let mut pressed = PressedList {
             list,
             at,
@@ -150,7 +172,12 @@ impl PressedList {
 
     /// The turn of `item`, which GitHub shows as `now`: the act to start where its button still does what was pressed. None where
     /// somebody has done it meanwhile, and the next item is on; none for any other change, and the list has stopped.
-    pub fn start(&mut self, item: u32, now: Stand, at: At) -> Result<Option<Act>, NotNow> {
+    pub fn start(
+        &mut self,
+        item: u32,
+        now: Stand,
+        at: At,
+    ) -> Result<Option<Act>, NotNow> {
         let turn = self.stand == ListStand::Runs { item };
         let listed = self
             .item_mut(item)
@@ -182,10 +209,15 @@ impl PressedList {
     /// also where it had stopped because a run waited for an approval or nothing answered; it stops at any other end.
     pub fn news(&mut self, item: u32, news: News, at: At) -> Result<(), NotNow> {
         let listed = self.item_mut(item).ok_or(NotNow::NotRunning(item))?;
-        let (Stand::Pressed { at: pressed, .. } | Stand::Unanswered { at: pressed, .. }) = listed.stand else {
+        let (Stand::Pressed { at: pressed, .. } | Stand::Unanswered { at: pressed, .. }) =
+            listed.stand
+        else {
             return Err(NotNow::NotRunning(item));
         };
-        let (runs, done) = (matches!(news, News::Runs { .. }), matches!(news, News::Done { .. }));
+        let (runs, done) = (
+            matches!(news, News::Runs { .. }),
+            matches!(news, News::Done { .. }),
+        );
         listed.stand = news.stand(pressed, at);
         let running = self.stand == ListStand::Runs { item };
         if !running && !self.stopped(item) {
@@ -205,7 +237,10 @@ impl PressedList {
     pub fn go_on(&mut self, press: &Press, now: Stand, at: At) -> Result<Act, NotNow> {
         let item = press.item;
         let listed = self.stopped_at(item)?;
-        if matches!(listed.stand, Stand::Pressed { .. } | Stand::Unanswered { .. }) {
+        if matches!(
+            listed.stand,
+            Stand::Pressed { .. } | Stand::Unanswered { .. }
+        ) {
             return Err(NotNow::Started(item));
         }
         let ready = match now {

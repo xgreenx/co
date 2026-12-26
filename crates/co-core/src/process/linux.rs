@@ -1,11 +1,19 @@
 //! Linux: /proc gives every process's parent, start, executable, argv and environment.
 
 use rustix::param::clock_ticks_per_second;
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{
+        Path,
+        PathBuf,
+    },
+};
 
-use super::{Pid, Proc};
+use super::{
+    Pid,
+    Proc,
+};
 
 impl Pid {
     fn folder(self) -> PathBuf {
@@ -41,11 +49,15 @@ impl Pid {
             .map(|raw| {
                 nul_words(&raw)
                     .into_iter()
-                    .filter_map(|e| e.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
+                    .filter_map(|e| {
+                        e.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))
+                    })
                     .collect()
             })
             .unwrap_or_default();
-        let hertz = i64::try_from(clock_ticks_per_second()).unwrap_or(100).max(1);
+        let hertz = i64::try_from(clock_ticks_per_second())
+            .unwrap_or(100)
+            .max(1);
         let since = booted + ticks / hertz;
         Some(Proc {
             pid: self,

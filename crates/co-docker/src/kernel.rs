@@ -1,7 +1,13 @@
 //! The kernel of the machine, and since when it has been the same: nothing renews it by itself.
 
-use jiff::{SignedDuration, Timestamp};
-use serde::{Deserialize, Serialize};
+use jiff::{
+    SignedDuration,
+    Timestamp,
+};
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// How long a kernel may stay the same before it counts as old.
 const OLD: SignedDuration = SignedDuration::from_hours(45 * 24);
@@ -20,12 +26,18 @@ pub struct KernelSeen {
 
 impl KernelSeen {
     /// The kernel once Docker names `release` at `now`: `before` where it is the same one.
-    pub fn after(before: Option<KernelSeen>, release: String, now: Timestamp) -> KernelSeen {
-        before.filter(|seen| seen.release == release).unwrap_or(KernelSeen {
-            release,
-            since: now,
-            told: false,
-        })
+    pub fn after(
+        before: Option<KernelSeen>,
+        release: String,
+        now: Timestamp,
+    ) -> KernelSeen {
+        before
+            .filter(|seen| seen.release == release)
+            .unwrap_or(KernelSeen {
+                release,
+                since: now,
+                told: false,
+            })
     }
 
     /// That it is old, in one line; none until it is.

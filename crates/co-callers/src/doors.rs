@@ -1,17 +1,29 @@
 //! The entry points that a program shows by itself: what it hands to a server or starts beside itself, what an attribute
 //! or an `extern` opens to other programs, the methods of a remote interface, and a library's public functions.
 
-use crate::Kind;
-use crate::added::{indent, is_public};
-use crate::arguments::Arguments;
-use crate::build::Items;
-use crate::scip::Occurrence;
-use crate::texts::Texts;
-use co_core::pattern;
-use co_core::regex::Regex;
-use std::collections::{BTreeMap, BTreeSet};
-use std::ops::RangeInclusive;
-use std::sync::LazyLock;
+use crate::{
+    Kind,
+    added::{
+        indent,
+        is_public,
+    },
+    arguments::Arguments,
+    build::Items,
+    scip::Occurrence,
+    texts::Texts,
+};
+use co_core::{
+    pattern,
+    regex::Regex,
+};
+use std::{
+    collections::{
+        BTreeMap,
+        BTreeSet,
+    },
+    ops::RangeInclusive,
+    sync::LazyLock,
+};
 
 /// The functions that take another one and run it later, by their package.
 const TAKES: [(Kind, &str, &[&str]); 7] = [
@@ -86,15 +98,20 @@ const COMMON: [&str; 24] = [
 const NO_METHOD: [&str; 5] = ["any", "fallback", "from_fn", "from_fn_with_state", "on"];
 
 /// An attribute by which actix-web and its like hand a path to the function below it.
-static PATH: LazyLock<Regex> =
-    pattern!(r#"#\[(?:\w+::)*(get|post|put|patch|delete|head|options|trace|connect|route)\(\s*"([^"]*)""#);
+static PATH: LazyLock<Regex> = pattern!(
+    r#"#\[(?:\w+::)*(get|post|put|patch|delete|head|options|trace|connect|route)\(\s*"([^"]*)""#
+);
 /// The same as utoipa describes it, for the function that it gives to a server.
-static DESCRIBED: LazyLock<Regex> = pattern!(r#"#\[utoipa::path\(\s*(\w+),(?s:.*?)\bpath\s*=\s*"([^"]*)""#);
+static DESCRIBED: LazyLock<Regex> =
+    pattern!(r#"#\[utoipa::path\(\s*(\w+),(?s:.*?)\bpath\s*=\s*"([^"]*)""#);
 /// What opens a function to other programs and languages.
-static OPENED: LazyLock<Regex> =
-    pattern!(r#"(?m)^\s*(?:#\[(?:unsafe\()?(?:no_mangle|export_name|wasm_bindgen)\b|(?:pub )?(?:unsafe )?extern ")"#);
+static OPENED: LazyLock<Regex> = pattern!(
+    r#"(?m)^\s*(?:#\[(?:unsafe\()?(?:no_mangle|export_name|wasm_bindgen)\b|(?:pub )?(?:unsafe )?extern ")"#
+);
 /// The head of an `impl`: the path of its trait and the trait's name, where it has one.
-static IMPL: LazyLock<Regex> = pattern!(r"^\s*(?:unsafe )?impl\b(?:<[^{]*?>)? (?:((?:\w+::)*)(\w+)(?:<[^{]*>)? for )?");
+static IMPL: LazyLock<Regex> = pattern!(
+    r"^\s*(?:unsafe )?impl\b(?:<[^{]*?>)? (?:((?:\w+::)*)(\w+)(?:<[^{]*>)? for )?"
+);
 /// A trait of a remote interface: jsonrpsee makes a server's trait of it, by its name and `Server`.
 static RPC: LazyLock<Regex> = pattern!(r"#\[(?:\w+::)*rpc\((?s:.*?)\btrait (\w+)");
 
@@ -119,21 +136,28 @@ impl<'t> Block<'t> {
             .collect();
         let blocks = texts.iter().map(|(file, text)| {
             let lines: Vec<&str> = text.lines().collect();
-            let opens = (0..lines.len()).filter_map(|at| Block::read(&lines, at, &remote));
+            let opens =
+                (0..lines.len()).filter_map(|at| Block::read(&lines, at, &remote));
             (file.as_str(), opens.collect())
         });
         blocks.collect()
     }
 
     /// The one that opens on the line `at` of `lines`, where another program calls it.
-    fn read(lines: &[&'t str], at: usize, remote: &BTreeSet<String>) -> Option<Block<'t>> {
+    fn read(
+        lines: &[&'t str],
+        at: usize,
+        remote: &BTreeSet<String>,
+    ) -> Option<Block<'t>> {
         let head = lines.get(at)?;
         let found = IMPL.captures(head)?;
         let of = found.get(2).map(|of| of.as_str());
         let above = lines.iter().take(at).rev();
         let mut above = above.take_while(|line| line.trim_start().starts_with("#["));
         let kind = if of.is_some_and(|of| remote.contains(of))
-            || found.get(1).is_some_and(|path| path.as_str().ends_with("_server::"))
+            || found
+                .get(1)
+                .is_some_and(|path| path.as_str().ends_with("_server::"))
         {
             Kind::Route
         } else if above.any(|line| line.contains("wasm_bindgen")) {
@@ -188,7 +212,9 @@ impl<'s> Doors<'_, '_, 's> {
         let opened = functions.filter_map(|(number, symbol)| {
             let item = self.items.items.get(number as usize)?;
             let head = self.items.code.head(symbol);
-            if let Some(found) = PATH.captures(&head).or_else(|| DESCRIBED.captures(&head)) {
+            if let Some(found) =
+                PATH.captures(&head).or_else(|| DESCRIBED.captures(&head))
+            {
                 let (method, path) = (found.get(1)?.as_str(), found.get(2)?.as_str());
                 let name = match method {
                     "route" => path.to_owned(),
@@ -205,18 +231,25 @@ impl<'s> Doors<'_, '_, 's> {
             let read = self.items.symbol(number)?;
             let of = read.implements().and_then(|(_, of)| of);
             let block = blocks.get(item.at.file.as_str()).into_iter().flatten();
-            let block = block.into_iter().find(|block| block.lines.contains(&item.at.line));
+            let block = block
+                .into_iter()
+                .find(|block| block.lines.contains(&item.at.line));
             let (kind, name) = if OPENED.is_match(&head) {
                 (Kind::Export, item.name.clone())
             } else if of.is_some_and(|of| {
-                let there = HANDLERS.contains(&of) || item.callers.is_empty() && is_called_there(of);
+                let there = HANDLERS.contains(&of)
+                    || item.callers.is_empty() && is_called_there(of);
                 there && !self.items.defines(of)
             }) {
                 (Kind::Handler, item.name.clone())
             } else {
                 match block? {
-                    block if block.kind == Kind::Export && !is_public(&head) => return None,
-                    Block { kind, of: Some(of), .. } => (*kind, format!("{of}::{}", read.name())),
+                    block if block.kind == Kind::Export && !is_public(&head) => {
+                        return None
+                    }
+                    Block {
+                        kind, of: Some(of), ..
+                    } => (*kind, format!("{of}::{}", read.name())),
                     Block { kind, of: None, .. } => (*kind, item.name.clone()),
                 }
             };
@@ -248,28 +281,41 @@ impl<'s> Doors<'_, '_, 's> {
             }
             let found = names.iter().filter_map(|(at, name)| {
                 let symbol = self.items.code.symbols.get(name.symbol)?;
-                let (kind, package, _) = TAKES
-                    .iter()
-                    .find(|(_, package, names)| *package == symbol.package && names.contains(&symbol.name()))?;
+                let (kind, package, _) = TAKES.iter().find(|(_, package, names)| {
+                    *package == symbol.package && names.contains(&symbol.name())
+                })?;
                 let given = text.after(at + symbol.name().len())?;
                 let handed = names
                     .iter()
-                    .filter(|(at, _)| given.contains(at) && text.is_outermost(&given, *at))
-                    .filter_map(|(at, name)| Some((*at, self.items.function(name.symbol)?)));
+                    .filter(|(at, _)| {
+                        given.contains(at) && text.is_outermost(&given, *at)
+                    })
+                    .filter_map(|(at, name)| {
+                        Some((*at, self.items.function(name.symbol)?))
+                    });
                 let item = match handed.max_by_key(|(at, _)| *at) {
                     Some((_, item)) => item,
-                    None if text.has_closure(&given) => self.items.around(document.file, name.line)?,
+                    None if text.has_closure(&given) => {
+                        self.items.around(document.file, name.line)?
+                    }
                     None => return None,
                 };
-                let known = self.items.items.get(item as usize).filter(|item| !item.test)?;
+                let known = self
+                    .items
+                    .items
+                    .get(item as usize)
+                    .filter(|item| !item.test)?;
                 let path = match (*kind, *package) {
                     (Kind::Route, "axum" | "actix-web") => text.path_around(*at),
                     (Kind::Route, _) => text.first(&given),
                     _ => None,
                 };
-                let method = (*package == "axum" && !NO_METHOD.contains(&symbol.name())).then(|| symbol.name());
+                let method = (*package == "axum" && !NO_METHOD.contains(&symbol.name()))
+                    .then(|| symbol.name());
                 let shown = match (path, method) {
-                    (Some(path), Some(method)) => format!("{} {path}", method.to_uppercase()),
+                    (Some(path), Some(method)) => {
+                        format!("{} {path}", method.to_uppercase())
+                    }
                     (Some(path), None) => path.to_owned(),
                     (None, _) => known.name.clone(),
                 };
@@ -277,7 +323,8 @@ impl<'s> Doors<'_, '_, 's> {
                     item,
                     kind: *kind,
                     name: shown,
-                    tested: path.is_some_and(|path| self.speaks(path)) || self.items.is_tested(item),
+                    tested: path.is_some_and(|path| self.speaks(path))
+                        || self.items.is_tested(item),
                 })
             });
             doors.extend(found);
@@ -290,7 +337,13 @@ impl<'s> Doors<'_, '_, 's> {
         let used = self.items.used_packages();
         let offered = self.items.functions().filter_map(|(number, symbol)| {
             let package = self.items.symbol(number)?.package;
-            let public = self.items.code.head(symbol).lines().last().is_some_and(is_public);
+            let public = self
+                .items
+                .code
+                .head(symbol)
+                .lines()
+                .last()
+                .is_some_and(is_public);
             let item = self.items.items.get(number as usize)?;
             (public && !used.contains(package)).then(|| Door {
                 item: number,

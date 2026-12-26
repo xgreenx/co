@@ -1,16 +1,51 @@
 //! A run: what it deletes, what it leaves, and how the next one ends the work of one that died.
 
-use std::fs::{self, File};
-use std::os::unix::fs::{MetadataExt as _, symlink};
-use std::path::PathBuf;
-use std::time::Duration;
+use std::{
+    fs::{
+        self,
+        File,
+    },
+    os::unix::fs::{
+        MetadataExt as _,
+        symlink,
+    },
+    path::PathBuf,
+    time::Duration,
+};
 
-use co_core::{Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Cache, Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
-use co_docker::{Docker as Dockers, GaveBack, UNHURRIED};
-use rustix::fs::{FlockOperation, flock};
+use co_core::{
+    Command,
+    CommandRunner,
+    Done,
+    RunError,
+    System,
+    SystemClock,
+};
+use co_disk::{
+    Cache,
+    Disk,
+    Kind,
+    KindName,
+    Ran,
+    Run,
+    RunLog,
+    Users,
+    UsersError,
+};
+use co_docker::{
+    Docker as Dockers,
+    GaveBack,
+    UNHURRIED,
+};
+use rustix::fs::{
+    FlockOperation,
+    flock,
+};
 
-use crate::{Home, TARGET};
+use crate::{
+    Home,
+    TARGET,
+};
 
 /// The folder that takes what goes of the clone's build folder.
 const ASIDE: &str = "work/ada/engine/target/.co-disk-goes";
@@ -87,7 +122,9 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
     let seen = home.kind(KindName::Builds);
     let ran = home.free(std::slice::from_ref(&seen));
 
-    let [gone] = ran.went.as_slice() else { panic!("{ran:?}") };
+    let [gone] = ran.went.as_slice() else {
+        panic!("{ran:?}")
+    };
     assert_eq!(
         (gone.kind, gone.things, gone.bytes),
         (KindName::Builds, 1, seen.goes[0].bytes)
@@ -98,7 +135,12 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
         assert!(home.is_there(&format!("{TARGET}/{left}")), "{left}");
     }
     assert!(home.is_there("work/ada/engine/new.rs"));
-    for gone in ["debug/deps", "debug/engine", "debug/engine.d", ".co-disk-goes"] {
+    for gone in [
+        "debug/deps",
+        "debug/engine",
+        "debug/engine.d",
+        ".co-disk-goes",
+    ] {
         assert!(!home.is_there(&format!("{TARGET}/{gone}")), "{gone}");
     }
 }
@@ -108,7 +150,11 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
 fn a_link_in_a_build_folder_goes_and_what_it_leads_to_stays() {
     let home = Home::new();
     home.write("results/one", "a result");
-    symlink(home.path("results"), home.path(TARGET).join("debug/deps/results")).expect("a link");
+    symlink(
+        home.path("results"),
+        home.path(TARGET).join("debug/deps/results"),
+    )
+    .expect("a link");
     home.free(&[home.kind(KindName::Builds)]);
     assert!(!home.is_there(&format!("{TARGET}/debug/deps")));
     assert!(home.is_there("results/one"));
@@ -119,7 +165,8 @@ fn a_link_in_a_build_folder_goes_and_what_it_leads_to_stays() {
 fn a_build_that_began_since_the_look_keeps_its_folder() {
     let mut home = Home::new();
     let lock = File::open(home.path(TARGET).join("debug/.cargo-lock")).expect("the lock");
-    let begins = |_: &mut Home| flock(&lock, FlockOperation::LockExclusive).expect("a build");
+    let begins =
+        |_: &mut Home| flock(&lock, FlockOperation::LockExclusive).expect("a build");
     home.left_after(begins, "a build runs in it");
 }
 
@@ -132,7 +179,10 @@ fn a_folder_the_settings_name_no_more_stays() {
         "we don't know what it is, so it stays",
     );
     home.rules.clones.push("work/ada".into());
-    home.left_after(|home| home.rules.keep.push(TARGET.into()), "it is marked to be kept");
+    home.left_after(
+        |home| home.rules.keep.push(TARGET.into()),
+        "it is marked to be kept",
+    );
 }
 
 /// Break: look for the stop once, before the first thing.
@@ -172,7 +222,10 @@ fn the_next_run_ends_what_a_dead_one_moved_aside_and_only_that() {
     assert!(aside.join("0/engine.o").exists());
 
     // A line that a death cut short stands before it.
-    home.write("runs.jsonl", &format!("{{\"takes\":{{\"ki\n{}", takes(held.ino())));
+    home.write(
+        "runs.jsonl",
+        &format!("{{\"takes\":{{\"ki\n{}", takes(held.ino())),
+    );
     let ran = home.free(&[]);
     assert!(!aside.exists());
     assert_eq!(ran.stays, []);
@@ -213,7 +266,10 @@ fn a_cache_goes_whole_after_a_run_that_died_before_its_first_move() {
     }];
     let ran = home.free(&[home.kind(KindName::Caches)]);
     assert_eq!(ran.stays, []);
-    assert_eq!(fs::read_dir(home.path("cache")).expect("the cache").count(), 0);
+    assert_eq!(
+        fs::read_dir(home.path("cache")).expect("the cache").count(),
+        0
+    );
 }
 
 /// Breaks: compare the spelling of a kept folder, or let a misspelt one pass unheard.
@@ -239,7 +295,9 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
         stopped: &|| false,
         clock: &SystemClock,
     };
-    let refused = run.free(&[seen]).expect_err("a kept folder that is not there");
+    let refused = run
+        .free(&[seen])
+        .expect_err("a kept folder that is not there");
     assert!(refused.to_string().contains("work/adda"), "{refused}");
     assert!(home.is_there(&format!("{TARGET}/debug/deps/engine.o")));
 }
@@ -310,7 +368,12 @@ fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
     assert_eq!(builds.stays, []);
 
     symlink(home.path("work/ada"), home.path("shared")).expect("a link");
-    for seen in ["", "work/ada/engine", "work/ada/engine/target/debug", "shared"] {
+    for seen in [
+        "",
+        "work/ada/engine",
+        "work/ada/engine/target/debug",
+        "shared",
+    ] {
         home.stays_beside(&next(seen), "a container can see it once Docker is on");
     }
 
@@ -318,14 +381,26 @@ fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
         .expect("the folder")
         .join("debug/engine");
     let used = Off(format!("p7\ncengine\nn{}\n", open.display()));
-    home.stays_beside(&Users::now(&used, Some(Vec::new())), "engine is using it (process 7)");
+    home.stays_beside(
+        &Users::now(&used, Some(Vec::new())),
+        "engine is using it (process 7)",
+    );
 
-    let another = Users::now(&Lsof(Some(0), "p1\ncinit\nn/\n"), Some(vec![home.path("work")]));
+    let another = Users::now(
+        &Lsof(Some(0), "p1\ncinit\nn/\n"),
+        Some(vec![home.path("work")]),
+    );
     home.stays_beside(&another, "a container can see it once Docker is on");
 
-    assert!(matches!(Users::now(&idle(), None), Err(UsersError::Docker(_))));
+    assert!(matches!(
+        Users::now(&idle(), None),
+        Err(UsersError::Docker(_))
+    ));
     let silent = Users::now(&Silent, Some(Vec::new()));
-    assert!(matches!(silent, Err(UsersError::Docker(RunError::Timeout { .. }))));
+    assert!(matches!(
+        silent,
+        Err(UsersError::Docker(RunError::Timeout { .. }))
+    ));
 }
 
 /// Break: go by the files a process has open alone; it closes each module once it has read it.
@@ -351,7 +426,10 @@ fn packages_that_a_process_reads_through_a_link_stay() {
 /// Break: take an answer without a number for nothing to give back.
 #[test]
 fn a_docker_that_names_no_bytes_gave_nothing_back_and_says_so() {
-    let gave = GaveBack::from(Dockers::of_account(&Docker("the operation is not supported")).give_back(UNHURRIED));
+    let gave = GaveBack::from(
+        Dockers::of_account(&Docker("the operation is not supported"))
+            .give_back(UNHURRIED),
+    );
     let GaveBack::Nothing(why) = gave else {
         panic!("{gave:?}")
     };
