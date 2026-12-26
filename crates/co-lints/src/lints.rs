@@ -67,14 +67,25 @@ pub enum LintMode {
 }
 
 impl Lint {
-    /// Every lint.
-    pub const ALL: &[Lint] = &[Lint {
-        name: FREE_FUNCTION,
-        question: "Why is this no method of its first parameter's type?",
-        starts: LintMode::Refuse,
+    /// What a change adds or leaves behind without a caller outside tests. Whoever holds an index of who calls whom finds it.
+    pub const NO_CALLER: Lint = Lint {
+        name: "no-caller",
+        question: "Who calls it? Else take it out.",
+        starts: LintMode::Told,
         reads: &[".rs"],
         finds: Finds::InChange,
-    }];
+    };
+    /// Every lint.
+    pub const ALL: &[Lint] = &[
+        Lint {
+            name: FREE_FUNCTION,
+            question: "Why is this no method of its first parameter's type?",
+            starts: LintMode::Refuse,
+            reads: &[".rs"],
+            finds: Finds::InChange,
+        },
+        Lint::NO_CALLER,
+    ];
 
     /// The lint called `name`; none where there is none, as of a later version.
     fn called(name: &str) -> Option<&'static Lint> {
@@ -92,7 +103,7 @@ impl Lint {
     }
 
     /// Whether it reads the file at `path`.
-    pub(crate) fn reads(&self, path: &str) -> bool {
+    pub fn reads(&self, path: &str) -> bool {
         self.reads.iter().any(|end| path.ends_with(end))
     }
 

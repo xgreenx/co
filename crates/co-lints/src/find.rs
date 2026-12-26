@@ -13,6 +13,7 @@ use serde::{
 };
 
 use crate::lints::{
+    Lint,
     LintMode,
     LintRules,
 };
@@ -103,6 +104,22 @@ impl Linted {
             .filter(|found| rules.mode(found.lint.as_str()) == LintMode::Refuse);
         let lines: String = refused.map(|found| format!("- {found}\n")).collect();
         (!lines.is_empty()).then_some(lines)
+    }
+
+    /// Adds that `lint` looked at the whole change, and what it `finds`: each with its file.
+    pub fn over_change(
+        &mut self,
+        lint: &Lint,
+        finds: impl IntoIterator<Item = (String, Find)>,
+    ) {
+        let name = LintName::fixed(lint.name);
+        self.finds
+            .extend(finds.into_iter().map(|(file, find)| Found {
+                lint: name.clone(),
+                file,
+                find,
+            }));
+        self.read.insert(name);
     }
 
     /// The same with the finds alone that hold a request by `rules`: those of a lint that asks or refuses.

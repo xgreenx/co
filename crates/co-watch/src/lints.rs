@@ -3,12 +3,20 @@
 
 use std::{
     collections::BTreeMap,
-    path::Path,
+    path::{
+        Path,
+        PathBuf,
+    },
     sync::Arc,
     time::Duration,
 };
 
-use co_callers::Files;
+use co_callers::{
+    Asked,
+    Files,
+    Shelf,
+    Uncalled,
+};
 use co_core::{
     Build,
     PullRequestRef,
@@ -31,6 +39,9 @@ use co_github::{
 };
 use co_lints::{
     Edited,
+    Find,
+    Lint,
+    LintMode,
     LintRules,
     Linted,
     LintsError,
@@ -71,6 +82,8 @@ pub struct Linter {
     pub copies: Arc<Copies>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
+    /// The folder below which the indexes of who calls whom are kept.
+    pub state: PathBuf,
     /// The settings, which say what each lint does.
     pub build: Build,
 }
@@ -107,8 +120,45 @@ impl Linter {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read(&self.reader, &rules, clone, (start, head), sides)
+                let mut linted =
+                    Linter::read(&self.reader, &rules, clone, (start, head), sides)?;
+                let mut files = compare.files.iter();
+                let runs = rules.mode(Lint::NO_CALLER.name) != LintMode::Off;
+                if runs && files.any(|file| Lint::NO_CALLER.reads(&file.filename)) {
+                    let asked = Asked {
+                        clone,
+                        base: start.clone(),
+                        head: head.clone(),
+                    };
+                    self.uncalled(repo, &asked, &mut linted);
+                }
+                Ok(linted)
             })?
+    }
+
+    /// Adds to `linted` what `asked`, a change of `repo`, adds or leaves behind without a caller. Without an answer of the
+    /// index the other lints' words stand.
+    fn uncalled(&self, repo: &Repo, asked: &Asked<'_>, linted: &mut Linted) {
+        let name = Lint::NO_CALLER.name;
+        match Shelf::of(&self.state, repo).uncalled(asked, &System::default()) {
+            Ok(Some(uncalled)) => {
+                let finds = uncalled.into_iter().map(|Uncalled { name, at, left }| {
+                    let says = match left {
+                        true => {
+                            format!("the change takes the last caller of `{name}` outside tests")
+                        }
+                        false => format!("nothing outside tests calls the new `{name}`"),
+                    };
+                    let line = at.line as usize;
+                    (at.file, Find { line, key: name, says })
+                });
+                linted.over_change(&Lint::NO_CALLER, finds);
+            }
+            Ok(None) => linted.unread.push(format!(
+                "{name}: no index of who calls whom in {repo} is kept"
+            )),
+            Err(error) => linted.unread.push(format!("{name}: {error}")),
+        }
     }
 
     /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file

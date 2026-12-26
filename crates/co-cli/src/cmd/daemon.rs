@@ -732,6 +732,7 @@ impl Daemon {
             linter: Linter {
                 copies,
                 reader,
+                state: home.state_dir(&id),
                 build: build.clone(),
             },
             refused,
