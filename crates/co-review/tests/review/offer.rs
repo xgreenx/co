@@ -1,21 +1,20 @@
 //! What a merge line gives the owner to press: a merge that waits for nothing but the owner's word, and nothing else.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::details::{Details, His};
-use co_core::{MergesWithoutOwner, PrRow, PrState, PullRequestRef, Refusal};
+use co_core::{MergesWithoutOwner, PrRow, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, commit_id};
 use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
 use co_messages::messages::record::{ByItself, MergeLine, What};
 use co_messages::msg::merge::{Offer, Whose};
-use co_review::merge::{Files, HeadFiles, MergeRequest};
+use co_review::merge::{Files, HeadFiles};
 use co_store::roster::Change;
 
-use crate::fixture::{Desk, Outcome, Told};
+use crate::fixture::{Checks, Desk, Outcome, Told};
 use crate::merge::{github, with};
 
 /// A line of the request's author, for the commit it ends at.
@@ -324,28 +323,6 @@ fn a_merge_without_its_reviews_or_with_a_hold_is_not_offered() -> Outcome {
     *desk.holds.0.borrow_mut() = Some(vec![Told::hold()?]);
     assert_eq!(desk.whose(&github, &line()?)?, Whose::NotYet);
     Ok(())
-}
-
-/// A check of a merge's files that tells what it holds, and counts how often it was asked.
-struct Checks {
-    tells: Result<Files, String>,
-    asked: Cell<usize>,
-}
-
-impl Checks {
-    fn telling(tells: Result<Files, String>) -> Checks {
-        Checks {
-            tells,
-            asked: Cell::new(0),
-        }
-    }
-}
-
-impl HeadFiles for Checks {
-    fn lets(&self, _: &MergeRequest) -> Result<Files, Refusal> {
-        self.asked.set(self.asked.get() + 1);
-        self.tells.clone().map_err(Refusal::new)
-    }
 }
 
 /// The owner's list gets no merge whose files have a fault that main lacks, and one with main's own faults tells them
