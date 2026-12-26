@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use co_core::{At, Clock, Fold as _, MemberName, PullRequestRef, Refusal};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{
@@ -18,6 +18,10 @@ use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
 use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing};
+
+/// How much older than a message logged before it one may be: each gets its time before it waits for its place in the
+/// log.
+const STRAY: SignedDuration = SignedDuration::from_hours(1);
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -68,10 +72,17 @@ impl FindAsk {
             && self.since.is_none_or(|since| Timestamp::from(message.at) >= since)
             && self.words.iter().all(|word| text.contains(word))
     }
+
+    /// Whether every message logged before `sent` is older than what is asked for.
+    fn ends_at(&self, sent: &Sent) -> bool {
+        let older = |since: Timestamp| since.duration_since(sent.at.into()) > STRAY;
+        self.since.is_some_and(older)
+    }
 }
 
 impl Answer<FindRoute> for Reading {
-    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held. Each
+    /// The log's files are read once the lock is let go, a message at a time, and at most `limit` of them are held, back to
+    /// the moment asked for. Each
     /// one it answers is read again as `co msg show` reads it, so a line rewritten in place refuses the answer.
     fn answer(&self, asking: &Asking, mut ask: FindAsk) -> Result<FoundMail, Refusal> {
         for word in &mut ask.words {
@@ -86,6 +97,9 @@ impl Answer<FindRoute> for Reading {
         written
             .newest_of(asking.member.as_str(), |sent| {
                 let Ok(mail) = &mut found else { return false };
+                if ask.ends_at(&sent) {
+                    return false;
+                }
                 match Self::shown(&reach, &sent) {
                     Ok(message) if ask.describes(&message) => {
                         mail.more = mail.newest.len() == ask.limit;
