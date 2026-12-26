@@ -2263,8 +2263,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "shell.toml",
             "slack.toml",
             "times.toml",
-            "triggers.toml",
-            "version.toml"
+            "triggers.toml"
         ]
     );
 }
