@@ -1803,6 +1803,39 @@ fn a_change_of_a_held_row_joins_nothing() {
     }
 }
 
+/// A request that names no row merges by itself in no stop, so it goes into no other one either. Breaks: let a change
+/// through whose request is for no row, or one that has neither a request nor a row.
+#[test]
+fn a_change_for_no_row_joins_nothing_while_work_is_held() {
+    for own in [true, false] {
+        let mut listed = vec![Listed::of(9, Joining::THEIRS, "b.txt")];
+        listed.extend(own.then(|| Listed::of(31, BRANCH, "c.txt")));
+        let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+        let task = &joining.case.task;
+        if own {
+            let linked = PrLinked {
+                url: pull(NEW),
+                author: String::new(),
+            };
+            joining
+                .case
+                .folder
+                .append(task, &session("local_team-lead"), linked.into(), None)
+                .expect("the link");
+        }
+        joining.case.holds_but(&["Butter"]);
+        let ran = joining.joins();
+        assert_ne!(ran.code, Some(0), "{}", ran.out);
+        let who = match own {
+            true => format!("{NEW} is for no row that goes on"),
+            false => "this branch is for no open row of yours".to_owned(),
+        };
+        let says = format!("{who}, so it does not go into {URL}, since all work is held");
+        assert!(ran.err.contains(&says), "{}", ran.err);
+        assert_eq!(joining.theirs().lines().count(), 2, "{}", joining.theirs());
+    }
+}
+
 /// Break: pass over `--row` where the branch has a request, and its caller believes that the row went along.
 #[test]
 fn a_row_named_beside_a_request_is_refused_with_the_rows_it_brings() {

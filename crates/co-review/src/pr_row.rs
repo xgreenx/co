@@ -350,10 +350,11 @@ impl Company<'_> {
             .collect())
     }
 
-    /// Refused where the owner's stop holds one of the rows of `joined`, whose work is to go into `into`: that would merge
-    /// with it.
+    /// Refused where the owner's stop holds the work that is to go into `into`, which would merge with it: one of the rows
+    /// of `joined`, the merge of `own`, the request it had, or without one a change for no row.
     pub fn may_go_along(
         &self,
+        own: Option<&PullRequestRef>,
         joined: &[JoinedRows],
         into: &PullRequestRef,
     ) -> Result<(), CompanyError> {
@@ -364,13 +365,21 @@ impl Company<'_> {
         let mut rows = joined
             .iter()
             .flat_map(|one| one.rows.iter().map(move |row| (&one.task, row)));
-        match rows.find(|(task, row)| hold.holds(task, row)) {
-            Some((task, row)) => Err(Refusal::new(format!(
-                "row {row} of {task} does not go into {into}, since all work is {hold}."
-            ))
-            .into()),
-            None => Ok(()),
-        }
+        let held = match (rows.find(|(task, row)| hold.holds(task, row)), own) {
+            (Some((task, row)), _) => format!("row {row} of {task} does not go"),
+            (None, Some(own)) => {
+                let listing = self.store.tasks()?;
+                if staff.hold_of_merge(listing.iter(), own).is_none() {
+                    return Ok(());
+                }
+                format!("{own} is for no row that goes on, so it does not go")
+            }
+            (None, None) if joined.is_empty() => {
+                "this branch is for no open row of yours, so it does not go".to_owned()
+            }
+            (None, None) => return Ok(()),
+        };
+        Err(Refusal::new(format!("{held} into {into}, since all work is {hold}.")).into())
     }
 
     /// The rows that a change of the caller without a request of its own is for, which is to go into `into`: `named`, or

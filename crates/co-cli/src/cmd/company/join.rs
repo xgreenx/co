@@ -161,7 +161,7 @@ impl Command for JoinArgs {
             Some(own) => co.rows_of(&own.pr)?,
             None => co.rows_to_join(&url, &row)?.into_iter().collect(),
         };
-        co.may_go_along(&along, &url)?;
+        co.may_go_along(own.as_ref().map(|own| &own.pr), &along, &url)?;
         let goes_on = own.is_some() || !row.is_empty();
         // It saves time alone: where the daemon does not tell, the join goes on.
         let starts_anew = || {
