@@ -1141,14 +1141,19 @@ fn a_repair_is_for_the_rows_of_the_merged_request_that_ended_too() -> Outcome {
 /// The commit that `feature` left `main` at.
 const LEFT: &str = BASE_TIP;
 
+/// The push of the branch `feature`.
+fn feature() -> PushRef {
+    PushRef {
+        repo: REPO.parse().expect("a repository"),
+        branch: "feature".to_owned(),
+    }
+}
+
 /// A push of `feature` at [`HEAD`], shown from [`LEFT`] and let go, with the verdict of its author and what `given`
 /// says there: each a position and its decision.
 fn let_go(given: &[(&str, Decision)]) -> Outcome<Desk> {
     let desk = Desk::open()?;
-    let push = PushRef {
-        repo: REPO.parse()?,
-        branch: "feature".to_owned(),
-    };
+    let push = feature();
     for (role, decision) in [("developer", Decision::Approve)].iter().chain(given) {
         let verdict = Verdict {
             subject: Subject::Push(push.clone()),
@@ -1246,6 +1251,29 @@ fn a_push_s_verdict_stands_once_on_a_request_linked_twice() -> Outcome {
     Ok(())
 }
 
+/// Break: put the push's verdicts behind those that the request has, and an older approve ends a newer `changes`.
+#[test]
+fn a_push_s_verdict_stands_before_a_later_one_on_the_request() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Approve)])?;
+    let mislinked = PrLinked {
+        url: pull(OTHER),
+        author: String::new(),
+    };
+    desk.write_as("security-auditor", mislinked)?;
+    let later = Verdict {
+        subject: subject(OTHER),
+        ..verdict_of("team-lead", Decision::Changes)
+    };
+    desk.write_as("team-lead", later)?;
+    let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    let task = desk.linked_after(link, &github(LEFT, &[]))?;
+    let Ok(objectors) =
+        task.turns(&mut NoCarry)
+            .objectors(&pull(OTHER), Some(&commit_id(HEAD)), None);
+    assert_eq!(objectors.len(), 1);
+    Ok(())
+}
+
 /// Break: count its approves alone, and the request goes past what a reviewer asked to change.
 #[test]
 fn a_changes_on_the_push_stands_on_the_request() -> Outcome {
@@ -1256,6 +1284,64 @@ fn a_changes_on_the_push_stands_on_the_request() -> Outcome {
         task.turns(&mut NoCarry)
             .objectors(&pull(OTHER), Some(&commit_id(HEAD)), None);
     assert_eq!(objectors.len(), 1);
+    Ok(())
+}
+
+/// Break: let go of what a reviewer asked to change at an earlier commit of the push, which nobody answered.
+#[test]
+fn a_push_with_an_open_changes_at_an_earlier_commit_counts_on_nothing() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Approve)])?;
+    let read = |desk: &Desk| -> Outcome<bool> {
+        let link = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+        let github = github(LEFT, &[]);
+        let co = desk.co("developer");
+        let pushed = co.read_on_push(&github, &desk.task, &link.pr, &link.files)?;
+        Ok(pushed.is_some())
+    };
+    let on_push = |decision, sha: &str| Verdict {
+        subject: Subject::Push(feature()),
+        sha: Some(commit_id(sha)),
+        base_sha: None,
+        ..verdict_of("security-auditor", decision)
+    };
+    let earlier = "c".repeat(40);
+    desk.write_as("security-auditor", on_push(Decision::Changes, &earlier))?;
+    assert!(!read(&desk)?, "its reviewer answered it at no later commit");
+    desk.write_as("security-auditor", on_push(Decision::Approve, HEAD))?;
+    assert!(read(&desk)?, "the reviewer approved since");
+    Ok(())
+}
+
+/// Break: count a verdict on an earlier push of the branch at the commit of a later one, which its reviewer never read.
+#[test]
+fn a_verdict_on_an_earlier_push_does_not_count_at_a_later_one() -> Outcome {
+    let desk = let_go(&[("security-auditor", Decision::Approve)])?;
+    let first = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    let mut github = github(LEFT, &[]);
+    let mut co = desk.co("architect");
+    let pushed = co.read_on_push(&github, &desk.task, &first.pr, &first.files)?;
+    co.link(&desk.task, &Link { pushed, ..first })?;
+    let next = "c".repeat(40);
+    let verdict = Verdict {
+        subject: Subject::Push(feature()),
+        sha: Some(commit_id(&next)),
+        base_sha: None,
+        ..verdict_of("team-lead", Decision::Approve)
+    };
+    desk.write_as("team-lead", verdict)?;
+    desk.co("manager")
+        .push_let_go(&feature(), &commit_id(&next), &commit_id(LEFT))?;
+    let fork = github.compares[&("main".to_owned(), HEAD.to_owned())].clone();
+    github
+        .compares
+        .insert(("main".to_owned(), next.clone()), fork);
+    let mut second = Pr::on(OTHER, "feature", &[WORKFLOW])?;
+    second.pr.head_sha = commit_id(&next);
+    let task = desk.linked_after(second, &github)?;
+    let Ok(reviews) = task
+        .turns(&mut NoCarry)
+        .reviews(&pull(OTHER), Some(&commit_id(&next)));
+    assert_eq!(reviews.into_keys().collect::<Vec<_>>(), ["team-lead"]);
     Ok(())
 }
 

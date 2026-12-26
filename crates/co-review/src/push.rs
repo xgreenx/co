@@ -270,7 +270,8 @@ impl Company<'_> {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The push that brought the head of `pr`, which changes `files`, where the verdicts on it in `task_id` count on
-    /// `pr`: its reviewers read the same change, and the base branch changed none of `files` since.
+    /// `pr`: its reviewers read the same change, none asks for changes at an earlier commit still, and the base branch
+    /// changed none of `files` since.
     pub fn read_on_push(
         &self,
         github: &impl GitHub,
@@ -301,6 +302,19 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let Some(gone) = gone else {
             return Ok(None);
         };
+        // Its verdicts at this commit alone come along, so a `changes` that still stands at an earlier one would be lost.
+        let mut last = BTreeMap::new();
+        for entry in task.thread(&Subject::Push(gone.push.clone())) {
+            if let Some(verdict) = entry.verdict() {
+                let by = task.member_id(&entry.event.session);
+                last.insert((by, &verdict.role), (&verdict.decision, &verdict.sha));
+            }
+        }
+        if last.values().any(|(decision, at)| {
+            **decision == Decision::Changes && at.as_ref() != Some(sha)
+        }) {
+            return Ok(None);
+        }
         let base = gone.base.to_string();
         if github.merge_base(repo, &pr.base, &sha.to_string())? != gone.base {
             return Ok(None);

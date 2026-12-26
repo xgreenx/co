@@ -698,10 +698,10 @@ impl Task {
                     })
                     .collect();
                 let thread = self.threads.entry((&counts.url).into()).or_default();
-                // A second link of the PR counts them again.
-                let new = given.into_iter().filter(|at| !thread.contains(at));
-                let new: Vec<usize> = new.collect();
-                thread.extend(new);
+                // The last verdict of a member counts, and a second link of the PR brings them again.
+                thread.extend(given);
+                thread.sort_unstable();
+                thread.dedup();
                 self.pushed.insert(counts.url.clone(), (**counts).clone());
             }
             Body::PrSettled(settled) if settled.state == PrState::Open => {

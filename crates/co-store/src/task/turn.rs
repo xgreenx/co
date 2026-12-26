@@ -886,7 +886,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 ..verdict.clone()
             });
             let there = match pushed {
-                Some(pushed) => sha == Some(&pushed.sha),
+                Some(pushed) => {
+                    sha == Some(&pushed.sha) && verdict.sha.as_ref() == Some(&pushed.sha)
+                }
                 None => at.contains(&verdict.sha.as_ref()),
             };
             let stands = there
