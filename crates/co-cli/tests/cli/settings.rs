@@ -1946,7 +1946,7 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
         Cell::new(0),
     );
     let limit = "\n[[limit]]\nmember = \"dev-9\"\nnever = \"reviews\"\nreason = \"r\"\n";
-    let stranger = origin.written("main", "build/limits.toml", |was| format!("{was}{limit}"))?;
+    let stranger = origin.written("main~0", "build/limits.toml", |was| format!("{was}{limit}"))?;
     let told = origin.lets_by(COMPANY, &stranger, &staff)?;
     let Ok(Files::Pass(told)) = told else {
         return Err(format!("told and let through: {told:?}").into());
@@ -1957,7 +1957,7 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
     );
     assert_eq!(staff.1.get(), 1);
 
-    let other = origin.commit("main", "docs/org.md", "A line.\n")?;
+    let other = origin.commit("main~0", "docs/org.md", "A line.\n")?;
     let clean = origin.lets_by(COMPANY, &other, &staff)?;
     assert!(matches!(clean, Ok(Files::Clean(_))), "{clean:?}");
     assert_eq!(staff.1.get(), 1, "no file that names members changed");
