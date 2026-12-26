@@ -117,6 +117,8 @@ pub struct CallersIndex<G> {
     pub mains: BTreeMap<Repo, String>,
     /// When it last looked at every repository.
     pub looked: Option<Timestamp>,
+    /// What the last pass knew at its end, since the record takes nothing from one that failed; none before the first.
+    pub without: Option<Without>,
 }
 
 /// The repositories without the workflow, as GitHub said. One is asked about again once a run of it is heard of.
@@ -164,6 +166,9 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
     /// It looks at the repositories whose runs ended, and at all of them once in [`EVERY`]. One index that does not come
     /// keeps none of the others back.
     fn pass(&mut self, told: &mut Without, now: Timestamp) -> Result<Vec<Tell>, CallersIndexError> {
+        if let Some(without) = self.without.take() {
+            *told = without;
+        }
         let mut repos = mem::take(&mut *self.heard.of.lock().whole());
         told.0.retain(|repo| !repos.contains(repo));
         if self.looked.is_none_or(|at| at + EVERY <= now) {
@@ -188,6 +193,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for CallersIndex<G> {
                 }
             }
         }
+        self.without = Some(told.clone());
         kept.map(|()| Vec::new())
     }
 }

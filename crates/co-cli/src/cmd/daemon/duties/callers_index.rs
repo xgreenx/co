@@ -25,6 +25,7 @@ impl Starting<'_> {
             heard: indexes_heard.clone(),
             mains: BTreeMap::new(),
             looked: None,
+            without: None,
         })
     }
 }

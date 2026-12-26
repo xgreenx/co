@@ -143,6 +143,7 @@ impl Desk {
             heard,
             mains: BTreeMap::new(),
             looked: None,
+            without: None,
         }
     }
 
@@ -370,6 +371,29 @@ fn a_repository_without_the_workflow_is_asked_about_once_a_run_of_it_ended() {
     news.hear(&Desk::event("o/r", "callers.yml", false));
     duty.pass(&mut told, Timestamp::UNIX_EPOCH).expect("a pass");
     assert_eq!((desk.kept(), told), (vec!["a".to_owned()], Without::default()));
+}
+
+/// The record gives a pass what the last one that did not fail left. Break: begin from that alone, and the repository
+/// whose workflow came goes back among those without one.
+#[test]
+fn a_failure_at_one_repository_loses_nothing_learned_of_another() {
+    let desk = Desk::new();
+    let mut github = Desk::passing(&["o/r", "p/q"]);
+    let file = (2, format!("callers-{}", Desk::commit("a")));
+    github.run_files.insert(file, Desk::index(&Desk::commit("b"), ""));
+    let mut duty = desk.duty(github, &[]);
+    let (news, heard) = IndexNews::of();
+    duty.heard = heard;
+    for repo in ["o/r", "p/q"] {
+        news.hear(&Desk::event(repo, "callers.yml", false));
+    }
+    let record = Without([desk.repo.clone()].into());
+    for _ in 0..2 {
+        let mut told = record.clone();
+        duty.pass(&mut told, Timestamp::UNIX_EPOCH)
+            .expect_err("the index of p/q is another commit's");
+        assert_eq!((desk.kept(), told), (vec!["a".to_owned()], Without::default()));
+    }
 }
 
 /// Breaks: look at every repository at each run's end; or at those alone, and one whose news was lost gets no index.
