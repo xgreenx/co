@@ -211,6 +211,27 @@ fn a_new_function_is_known_and_a_comment_changes_nothing() {
     assert_eq!(ways("page/card.js", "import { wide } from './wide.js'", more), []);
 }
 
+/// Breaks: look for a changed line only in what has a definition, and what stands at the top of a script changes unseen; or
+/// name nobody for a call that is new there.
+#[test]
+fn a_change_at_the_top_of_a_script_is_the_scripts_own() {
+    let own = "Button click in page::card.js, untested: page::card.js";
+    let script = [(
+        "page::card.js".to_owned(),
+        vec!["Button click in page::card.js, untested: ".to_owned()],
+    )];
+    assert_eq!(ways("page/card.js", "  wide(1)\n})", "  wide(2)\n})"), script);
+
+    let with = "  wide(1)\n  fresh()\n})\n\nfunction fresh() {\n  const made = 1\n  return made\n}";
+    let changed = ways("page/card.js", "  wide(1)\n})", with);
+    let fresh = changed.iter().find(|(name, _)| name == "page::card.js::fresh");
+    assert_eq!(
+        fresh.map(|(_, ways)| ways.as_slice()),
+        Some(&[own.to_owned()][..]),
+        "{changed:?}"
+    );
+}
+
 /// Breaks: say of scripts that nothing compiled them, though their indexer reads the types; or say nothing of Rust that was
 /// read so.
 #[test]
