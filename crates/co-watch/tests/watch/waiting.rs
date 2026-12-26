@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::company::APP_LOGIN;
-use co_core::{Build, Config};
-use co_fixtures::github::FakeGitHub;
+use co_core::{Build, Config, PrState};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, TaskFolder, commit_id, pull};
 use co_github::github::pull_request::Account;
-use co_github::{Association, Login, SearchHit, SearchKind};
+use co_github::{Association, Login, MergeState, MergeStatus, ReviewDecision, SearchHit, SearchKind};
 use co_ledger::needs::NeedsError;
 use co_messages::messages::room::Room;
 use co_watch::event::GitHubEvent;
@@ -134,6 +134,33 @@ fn an_event_has_what_it_moved_read_again() {
     assert_eq!(case.look(), BTreeMap::new());
     case.passes(1);
     assert_eq!(case.look(), BTreeMap::from([("search", 5)]));
+}
+
+/// Breaks: keep a merge state that GitHub was still working out until an event or five minutes; or ask on once it is told.
+#[test]
+fn a_merge_state_still_worked_out_is_asked_for_at_the_next_look() {
+    let mut case = Case::new();
+    let told = |status| MergeState {
+        state: PrState::Open,
+        status,
+        decision: Some(ReviewDecision::Approved),
+        rebaseable: true,
+        stacked_on: None,
+        into_default: true,
+        methods: ALL_METHODS,
+        by_itself: false,
+    };
+    case.github
+        .merge_state
+        .insert(APPROVED.to_owned(), told(MergeStatus::Unknown));
+    case.look();
+    let again = BTreeMap::from([("merge_states", 1)]);
+    assert_eq!(case.look(), again);
+    case.github
+        .merge_state
+        .insert(APPROVED.to_owned(), told(MergeStatus::Clean));
+    assert_eq!(case.look(), again);
+    assert_eq!(case.look(), BTreeMap::new());
 }
 
 /// Break: keep what no event ever named, as in a repository that tells of none.
