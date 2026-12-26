@@ -12,6 +12,7 @@ use std::{
 use co_core::{
     At,
     Clock,
+    Env,
     PullRequestRef,
     Refusal,
 };
@@ -342,10 +343,11 @@ impl Common<'_> {
         RequestMerges {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            alone: Arc::new(MainSettings {
-                main: self.daemon.main.clone(),
-                settings: self.daemon.settings.clone(),
-            }),
+            alone: Arc::new(MainSettings::of(
+                Env::current(),
+                self.daemon.main.clone(),
+                self.daemon.settings.clone(),
+            )),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
         }
