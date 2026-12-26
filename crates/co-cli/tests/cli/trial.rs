@@ -10,6 +10,8 @@ use std::process::Command as Process;
 use co_cli::cmd::update::trial::Passed;
 use co_cli::cmd::update::trial::{GITHUB, Trial, Tries as _};
 use co_core::Home;
+#[cfg(target_os = "macos")]
+use co_core::SANDBOX;
 use co_fixtures::Program as _;
 use co_fixtures::renamed::Renamed;
 use co_sys::FileLock;
@@ -127,15 +129,18 @@ fn a_trial_reads_the_records_of_the_version_that_serves() {
     assert!(!tried.folder().exists());
 }
 
-/// macOS starts no sandbox inside another one. Break: take the sandbox for there where its program lies.
+/// macOS starts no sandbox inside another one. The one around lets `ps` go, which the trial's member needs and no sandbox
+/// starts otherwise. Break: take the sandbox for there where its program lies.
 #[cfg(target_os = "macos")]
 #[test]
 fn a_trial_inside_a_sandbox_reads_no_record_and_says_so() {
     let tried = Tried::open();
     tried.serves();
 
-    let ran = Process::new("/usr/bin/sandbox-exec")
-        .args(["-p", "(version 1)(allow default)"])
+    let around = r#"(version 1)(allow default)(allow process-exec* (with no-sandbox) (literal "/bin/ps"))"#;
+
+    let ran = Process::new(SANDBOX)
+        .args(["-p", around])
         .arg(tried.company.at("bin/co"))
         .args(["update", "try", "co"])
         .current_dir(tried.company.at("bin"))
