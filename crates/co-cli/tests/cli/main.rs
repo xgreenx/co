@@ -3,6 +3,7 @@
 //! Linux refuses while a child another test started still holds it open.
 
 mod agent;
+mod alone;
 mod awaited;
 mod callers;
 mod calls;

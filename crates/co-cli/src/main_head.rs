@@ -1,4 +1,5 @@
-//! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
+//! origin's main in the main checkout, or the checkout's own in a company without a remote: the pin of a card read now, or
+//! of a task opened now.
 
 use std::{
     fmt::Display,
@@ -19,12 +20,12 @@ use co_core::{
     Config,
     Env,
     GitDir,
-    ORIGIN_MAIN,
     Refusal,
     Repo,
     System,
     WATCHER,
     Whole as _,
+    company::main_ref,
 };
 use co_github::{
     Git,
@@ -70,11 +71,10 @@ impl<'m> MainHead<'m> {
     /// The commit origin/main names, fetched first only when the checkout has none: a card's pin. The checkout's ref
     /// files answer it, and git only where they do not.
     pub fn pin(&self) -> Result<String, Refusal> {
-        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN))
-        {
+        if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(main_ref())) {
             return Ok(head.into());
         }
-        if let Ok(Some(head)) = self.git.commit(self.main, ORIGIN_MAIN) {
+        if let Ok(Some(head)) = self.git.commit(self.main, main_ref()) {
             return Ok(head.into());
         }
         self.fetched()

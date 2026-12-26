@@ -156,8 +156,9 @@ pub enum Hook {
     /// Prints what `.claude/settings.json` holds so that Claude Code calls co: each hook, and git's settings as
     /// variables.
     Settings(SettingsHook),
-    /// Prints git's settings for a clone of each repository strangers read, `build/git-hooks/public.config`: its commits'
-    /// address and its hooks, from `build/git-hooks/program/config`.
+    /// Prints `build/git-hooks/public.config`, git's settings for the company's checkout, from
+    /// `build/git-hooks/company/config`, and for a clone of each repository strangers read: its commits' address and its
+    /// hooks, from `build/git-hooks/program/config`.
     Clones(ClonesHook),
 }
 

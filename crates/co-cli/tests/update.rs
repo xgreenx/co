@@ -137,6 +137,7 @@ use co_core::{
     PullRequestRef,
     Refusal,
     ReleaseRef,
+    Repo,
     SET_FILES,
     Sha,
     ShortSha as _,
@@ -161,7 +162,7 @@ use co_fixtures::{
     daemon::Played,
     github::{
         FakeGitHub,
-        Repo,
+        Repo as _,
         opened,
     },
     settings::settings,
@@ -4191,6 +4192,10 @@ impl Linked for Offered<'_> {
 }
 
 impl Requests for Origin {
+    fn visibility(&self, _: &Repo) -> Result<String, Refusal> {
+        unreachable!("a design alone asks it")
+    }
+
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
         requests.push(offer.drafted()?);
@@ -4477,6 +4482,10 @@ struct Versions {
 }
 
 impl Requests for Versions {
+    fn visibility(&self, _: &Repo) -> Result<String, Refusal> {
+        unreachable!("a design alone asks it")
+    }
+
     fn open(&self, offer: &Offer<'_>) -> Result<PullRequestRef, Refusal> {
         let mut requests = self.requests.lock().whole();
         requests.push(offer.drafted()?);

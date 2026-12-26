@@ -79,7 +79,7 @@ pub struct Lanes {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Mac {
-    /// The reasons; any text where there are none.
+    /// The reasons; any text where there are none, and for a repository that the settings name nowhere.
     reasons: Vec<String>,
 }
 
@@ -518,13 +518,21 @@ impl Lanes {
     }
 
     /// The folder of the machine that takes the runs of `repo`, below the home folder, with what may leave; none where a
-    /// script sends them, or nothing does.
+    /// script sends them, or nothing does. A repository that the settings name nowhere goes to the machine too, where
+    /// there is one.
     pub fn sends(&self, repo: &Repo) -> Option<(&Leaves, Option<&Path>)> {
-        let leaves = self
-            .leaves
-            .as_ref()
-            .filter(|leaves| leaves.repositories.contains(repo))?;
-        Some((leaves, leaves.machine.as_deref()))
+        let leaves = self.leaves.as_ref()?;
+        let machine = leaves.machine.as_deref();
+        let goes =
+            leaves.repositories.contains(repo) || machine.is_some() && !self.names(repo);
+        goes.then_some((leaves, machine))
+    }
+
+    /// Whether the settings say anything of `repo`.
+    fn names(&self, repo: &Repo) -> bool {
+        let leaves = self.leaves.as_ref();
+        self.repo.contains_key(repo)
+            || leaves.is_some_and(|leaves| leaves.repositories.contains(repo))
     }
 
     /// Whether `what` asks another machine first: its repository's runs go to one, and nothing binds it to this machine. A
@@ -598,10 +606,14 @@ impl Lanes {
         })
     }
 
-    /// Refuses a reason to run here that the settings do not list.
-    pub fn stays(&self, reason: &str) -> Result<(), Refusal> {
+    /// Refuses a reason to run `repo` here that the settings do not list. They list those of the repositories they name:
+    /// for another, any text is one.
+    pub fn stays(&self, reason: &str, repo: Option<&Repo>) -> Result<(), Refusal> {
         let reasons = &self.mac.reasons;
-        if reasons.is_empty() || reasons.iter().any(|listed| listed == reason) {
+        if reasons.is_empty()
+            || repo.is_some_and(|repo| !self.names(repo))
+            || reasons.iter().any(|listed| listed == reason)
+        {
             return Ok(());
         }
         Err(Refusal::new(format!(

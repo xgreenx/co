@@ -755,8 +755,9 @@ fn the_leads_hear_once_of_what_the_lock_leaves_open() -> Result<(), Box<dyn Erro
     let tells = pass(2)?;
     let to: Vec<&str> = tells.iter().map(|tell| tell.address.as_str()).collect();
     assert_eq!(to, [co_core::MANAGER, TEAM_LEAD]);
-    let count =
-        |ways: &str| format!("{ways} into closed places: `co lock check` prints them");
+    let count = |ways: &str| {
+        format!("{ways} into closed places: `co lock check --paths` names them")
+    };
     assert!(
         tells.iter().all(|tell| tell.text == count("2 new ways")),
         "{tells:?}"
@@ -827,7 +828,7 @@ fn the_look_through_the_lock_waits_for_the_walk() -> Result<(), Box<dyn Error>> 
     };
     let (mut told, now) = (BTreeSet::new(), Timestamp::now());
     let soon = now + SignedDuration::from_mins(10);
-    let new = "1 new way into closed places: `co lock check` prints them";
+    let new = "1 new way into closed places: `co lock check --paths` names them";
     let tells = duty.pass(&mut told, now)?;
     assert!(!tells.is_empty() && tells.iter().all(|tell| tell.text == new));
     assert_eq!(duty.next(now), Some(soon));

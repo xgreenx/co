@@ -20,6 +20,7 @@ use co_core::{
     ORIGIN_MAIN,
     Refusal,
     Sha,
+    company::remote,
 };
 use co_github::FetchesMain as _;
 use co_watch::followmain::{
@@ -64,7 +65,11 @@ pub struct MainCheckout<C> {
 }
 
 impl<C: Comes> Follows for MainCheckout<C> {
+    /// A company without a remote has its main here.
     fn follow(&self) -> Result<Followed, Refusal> {
+        if !remote() {
+            return Ok(Followed::AtMain);
+        }
         let env = Env::current();
         let check = HeadCheck {
             repository: &self.repository,

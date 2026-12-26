@@ -358,8 +358,12 @@ const LINES: &[Line] = &[
     Line {
         of: "crowded",
         first: &[
-            LOG,
             STAMP,
+            Grows {
+                what: What::Files,
+                each: 2,
+                why: "a start reads each task's log once, and the plan of each open request while more are open than may be",
+            },
             Grows {
                 what: What::Asked,
                 each: 1,
@@ -431,6 +435,10 @@ const UNMEASURED: &[(&str, &str)] = &[
     (
         "content-seats",
         "it stands in `co-cli`, out of reach of the tests that count; a head it read is not asked for again",
+    ),
+    (
+        "hosted-ends",
+        "it asks GitHub for the runs that wait for its Mac, whatever tasks there are",
     ),
     (
         "idle-lints",

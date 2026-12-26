@@ -5,8 +5,9 @@ on:
   # A draft is not tested; it is once it is made ready.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # `co run add` pushes a whole run of the tests to a branch `linux/run-<commit>` of its own.
   push:
-    branches: [main]
+    branches: [main, 'linux/run-*']
   # `release.yml` publishes nothing before this passed.
   workflow_call:
     inputs:
@@ -43,16 +44,14 @@ env:
   NIGHTLY: nightly-2026-08-10
 
 jobs:
-  check:
+  lints:
     name: ${{ matrix.name }}
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && !startsWith(github.ref, 'refs/heads/linux/') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     outputs:
       lints: ${{ steps.passed.outputs.lints }}
-      tests: ${{ steps.passed.outputs.tests }}
     strategy:
-      fail-fast: false
       matrix:
         include:
           - name: Lints on Linux
@@ -71,23 +70,7 @@ jobs:
               python3 -I changes/changes.py > /dev/null
               # What gives `co` its next number, with a stand-in for GitHub.
               python3 -I changes/number_test.py
-          - name: Tests on Linux
-            id: tests
-            os: ubuntu-24.04-arm
-            nextest: aarch64-unknown-linux-gnu
-            sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
-            run: |
-              cargo nextest run --locked --no-fail-fast -E "$TESTS"
-              cargo test --locked --doc
-              # Built with the tests. Fails where a sample is not what its route answers.
-              target/debug/examples/samples --check
-              # Fails for a new free function that takes an object first.
-              target/debug/co-lints
-              # What a job of the build server makes of its own end, with a stand-in for qemu.
-              python3 -I server/end_test.py
-              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
-              python3 -I trial/trial_test.py
-    steps:
+    steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -126,7 +109,7 @@ jobs:
       - name: Fetch what the versions that may serve try a change by
         # `trial.toml` says how. The token stands in this step alone. The script is the request's own, as this file is, and
         # the token reads contents alone.
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: versions
@@ -160,10 +143,12 @@ jobs:
         # line, a name with its version among them, may change every crate.
         if: matrix.nextest
         run: |
-          tests='all()'
+          tests='all()' server=yes
+          [[ $GITHUB_REF != refs/heads/linux/* ]] || server=no
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
             lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
+            grep -qE '^(server/|\.github/workflows/ci\.yml$)' <<< "$files" || server=no
             aside='README\.md|CHANGELOG\.md|changes/.*'
             if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
               aside+='|Cargo\.lock'
@@ -177,10 +162,11 @@ jobs:
             fi
           fi
           echo "$tests"
-          echo "TESTS=$tests" >> "$GITHUB_ENV"
+          printf '%s\n' "TESTS=$tests" "SERVER=$server" >> "$GITHUB_ENV"
 
       - name: Restore the dependencies' build
-        # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
+        # Main alone saves it, once for the jobs of one name, without the workspace's own output: each run builds the
+        # workspace from its own files.
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -191,6 +177,8 @@ jobs:
           key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
 
       - name: ${{ matrix.name }}
+        env:
+          PART: ${{ matrix.part }}
         run: |
           # The tests commit, and a runner has no git identity.
           git config --global user.name CI
@@ -198,17 +186,89 @@ jobs:
           ${{ matrix.run }}
 
       - name: Try the program as the versions that may serve will
-        if: matrix.id == 'tests'
+        if: env.TRIAL == 'true'
         uses: ./trial
         with:
           do: try
 
+      - name: Name the version that serves
+        id: serving
+        if: env.TRIAL == 'true'
+        env:
+          LIVE: ${{ runner.temp }}/versions.live
+        run: |
+          if [ ! -s "$LIVE" ]; then
+            echo "::error::No version that went live is named: the trial of the one that serves cannot run."
+            exit 1
+          fi
+          tag=$(cat "$LIVE")
+          # An annotated tag names its commit on the line that ends in `^{}`.
+          commit=$(git ls-remote --exit-code origin "refs/tags/$tag" "refs/tags/$tag^{}" |
+            awk '{ named = $1 } /\^\{\}$/ { peeled = $1 } END { print peeled ? peeled : named }')
+          if [ -z "$commit" ]; then
+            echo "::error::GitHub names $tag as the version that went live, and origin has no such tag."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the program of the version that serves
+        # Built once for each version, with its settings: main saves it, and a request takes main's.
+        id: serving-cache
+        if: env.TRIAL == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/co-serving
+          key: co-serving-${{ runner.os }}-${{ runner.arch }}-${{ steps.serving.outputs.commit }}
+
+      - name: Build the program of the version that serves
+        # From its tag, into the shared `target`, where the last build's `co` stands: this build's is kept aside meanwhile.
+        if: env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
+        env:
+          COMMIT: ${{ steps.serving.outputs.commit }}
+          SERVING: ${{ runner.temp }}/serving
+        run: |
+          git fetch --quiet --depth 1 origin "$COMMIT"
+          git worktree add --quiet --detach "$SERVING" "$COMMIT"
+          cp target/debug/co "$RUNNER_TEMP/co-built"
+          cargo build --locked --quiet --bin co --manifest-path "$SERVING/Cargo.toml" --target-dir target
+          mkdir -p ~/.cache/co-serving
+          mv target/debug/co ~/.cache/co-serving/co
+          # Its own version's settings: it refuses a key that a later version added.
+          cp "$SERVING/crates/co-fixtures/build/company.toml" ~/.cache/co-serving/co.toml
+          mv "$RUNNER_TEMP/co-built" target/debug/co
+
+      - name: Save the program of the version that serves
+        if: github.ref == 'refs/heads/main' && env.TRIAL == 'true' && steps.serving-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/co-serving
+          key: ${{ steps.serving-cache.outputs.cache-primary-key }}
+
+      - name: Have the version that serves try the program by its own trial
+        # The program that serves tries the next version before it installs it, by its own steps and answers; this
+        # change's trial may ask other things.
+        if: env.TRIAL == 'true'
+        env:
+          TAG: ${{ steps.serving.outputs.tag }}
+        run: |
+          if ! target/debug/examples/trial --serving ~/.cache/co-serving/co; then
+            echo "::error::$TAG, the version that serves, refuses this program in its trial: no version after it could come live. Let the program answer what the step above names as $TAG asks it, or first bring a version live that asks the new way."
+            exit 1
+          fi
+
       - name: Leave the workspace's own output out of the cache
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        run: cargo clean --workspace
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && (matrix.part || 1) == 1
+        env:
+          SERVING: ${{ runner.temp }}/serving
+        run: |
+          cargo clean --workspace
+          if [ -d "$SERVING" ]; then
+            cargo clean --workspace --manifest-path "$SERVING/Cargo.toml" --target-dir target
+          fi
 
       - name: Save the dependencies' build
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true' && (matrix.part || 1) == 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -220,22 +280,62 @@ jobs:
       - name: Say that every step passed
         id: passed
         env:
-          JOB: ${{ matrix.id }}
+          JOB: ${{ matrix.id }}${{ matrix.part }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
+  # Each builds the tests by itself and runs a third of them: a third takes as long as the build.
+  tests:
+    name: ${{ matrix.name }}, ${{ matrix.part }} of 3
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # The versions that may serve try a request and main, no whole run of its own branch.
+      TRIAL: ${{ matrix.part == 1 && !startsWith(github.ref, 'refs/heads/linux/') }}
+    outputs:
+      tests1: ${{ steps.passed.outputs.tests1 }}
+      tests2: ${{ steps.passed.outputs.tests2 }}
+      tests3: ${{ steps.passed.outputs.tests3 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first also runs what is no such test, and saves the build for all three.
+        part: [1, 2, 3]
+        include:
+          - name: Tests on Linux
+            id: tests
+            os: ubuntu-24.04-arm
+            nextest: aarch64-unknown-linux-gnu
+            sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
+            run: |
+              cargo nextest run --locked --no-fail-fast --no-tests=pass --partition "slice:$PART/3" -E "$TESTS"
+              [ "$PART" = 1 ] || exit 0
+              cargo test --locked --doc
+              # Built with the tests. Fails where a sample is not what its route answers.
+              target/debug/examples/samples --check
+              # Fails for a new free function that takes an object first.
+              target/debug/co-lints
+              # What a job of the build server makes of its own end, with a stand-in for qemu: a minute of waits.
+              [ "$SERVER" = no ] || python3 -I server/end_test.py
+              # What a project's own trial.toml makes of its versions, with a stand-in for GitHub.
+              python3 -I trial/trial_test.py
+    steps: *steps
+
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed. So
-  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested.
+  # on a draft it runs too, under another name, and `ci` is missing there until the draft is ready and tested. So it does on
+  # the branch of a whole run, which could hold the commit of a request.
   ci:
-    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || 'ci' }}
+    name: ${{ github.event.pull_request.draft && 'a draft is not tested' || startsWith(github.ref, 'refs/heads/linux/') && 'a whole run is no check' || 'ci' }}
     if: always()
-    needs: check
+    needs: [lints, tests]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Lints and tests passed every step
-        if: ${{ always() && !github.event.pull_request.draft }}
+        if: ${{ always() && !github.event.pull_request.draft && !startsWith(github.ref, 'refs/heads/linux/') }}
         env:
-          LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
+          LINTS: ${{ needs.lints.result }} ${{ needs.lints.outputs.lints }}
+          TESTS: ${{ needs.tests.result }} ${{ needs.tests.outputs.tests1 }} ${{ needs.tests.outputs.tests2 }} ${{ needs.tests.outputs.tests3 }}
         run: |
-          echo "Linux: $LINUX"
-          [ "$LINUX" = "success yes yes" ]
+          echo "Lints: $LINTS; tests: $TESTS"
+          [ "$LINTS; $TESTS" = "success yes; success yes yes yes" ]
