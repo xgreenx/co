@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, PullRequestRef, Repo, Sha, TEAM_LEAD, Whole as _};
+use co_core::{At, Clock, PullRequestRef, Repo, Sha, TEAM_LEAD, Whole as _};
 use co_github::OpenPull;
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Part, Room};
@@ -24,7 +24,7 @@ use crate::state::{StateError, StateFile};
 /// How long a free place is kept for whoever heard of it.
 const KEPT: SignedDuration = SignedDuration::from_mins(15);
 
-/// How long after a branch joined the line a team lead's word waits for its author to ask again.
+/// How long after a push a team lead's word waits for the author to ask again.
 const WORD: SignedDuration = SignedDuration::from_hours(24);
 
 /// Where a branch stands.
@@ -86,7 +86,7 @@ pub struct Finished {
     pub tip: Tip,
     /// Since when it waits.
     pub since: At,
-    /// When its author heard of a free place; none before.
+    /// When its author heard of a free place; none before, nor while they work on it again.
     pub told: Option<At>,
     /// The red run on the main branch that its text says it mends, by its link, where nothing else merges there meanwhile.
     #[serde(default)]
@@ -97,10 +97,10 @@ pub struct Finished {
     /// Who put it first; none where it waits its turn.
     #[serde(default)]
     pub first: Option<First>,
-    /// Whether its author works on it again since a push: it waits for no place then, and keeps the word of a team lead
-    /// for the next time that they ask.
+    /// When a push came that its author works on since: it waits for no place then, and keeps the word of a team lead for
+    /// the next time that they ask. None once they heard of a place.
     #[serde(default)]
-    pub works: bool,
+    pub works: Option<At>,
 }
 
 impl Finished {
@@ -111,12 +111,24 @@ impl Finished {
 
     /// Whether it waits for a place that its author has not heard of.
     fn waits(&self) -> bool {
-        self.told.is_none() && !self.works
+        self.told.is_none() && self.works.is_none()
     }
 
     /// Whether the place that its author heard of, or the word of a team lead that waits for them, has run out.
     fn is_over(&self, now: Timestamp) -> bool {
-        self.missed(now) || self.works && now.duration_since(self.since.into()) >= WORD
+        let waited = |pushed: At| now.duration_since(pushed.into()) >= WORD;
+        self.missed(now) || self.works.is_some_and(waited)
+    }
+
+    /// Its author has a place from `now` on, but for one that they have already.
+    fn gets_place(&mut self, now: At) {
+        self.told.get_or_insert(now);
+        self.works = None;
+    }
+
+    /// A push at `now` made it work again, but for one whose author has a place.
+    fn pushed(&mut self, now: At) {
+        self.works = self.told.is_none().then_some(now);
     }
 
     fn rank(&self) -> Rank {
@@ -138,7 +150,7 @@ impl Finished {
         let mut tells = Vec::new();
         for at in 0..line.len() {
             let (to, behind) = line.split_at_mut(at + 1);
-            let Some(one) = to.last_mut().filter(|one| one.repo == *repo && !one.works) else {
+            let Some(one) = to.last_mut().filter(|one| one.repo == *repo && one.works.is_none()) else {
                 continue;
             };
             let Some(first) = one.first.as_mut().filter(|first| !first.told) else {
@@ -251,7 +263,7 @@ impl Places<'_> {
         let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
         let line = line
             .iter()
-            .filter(|one| one.repo == *self.repo && (!one.works || is_own(one)) && !one.missed(self.now));
+            .filter(|one| one.repo == *self.repo && (one.works.is_none() || is_own(one)) && !one.missed(self.now));
         let line: Vec<&Finished> = line.collect();
         let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
         let called = line.get(at).is_some_and(|one| one.told.is_some());
@@ -270,6 +282,7 @@ impl Places<'_> {
 pub struct PlaceLine {
     line: Mutex<StateFile<Vec<Finished>>>,
     room: Arc<Room>,
+    clock: Arc<dyn Clock + Send + Sync>,
     bell: SyncSender<()>,
     rung: Mutex<Option<Receiver<()>>>,
 }
@@ -279,7 +292,7 @@ impl PlaceLine {
     pub const FILE: &'static str = "place-line.json";
 
     /// The line kept at `path`, which tells `room` when somebody else waits; an empty one where that holds no line.
-    pub fn open(path: PathBuf, room: Arc<Room>) -> Result<PlaceLine, StateError> {
+    pub fn open(path: PathBuf, room: Arc<Room>, clock: Arc<dyn Clock + Send + Sync>) -> Result<PlaceLine, StateError> {
         let line = match StateFile::open(path.clone()) {
             Err(error @ StateError::Shape { .. }) => {
                 tracing::warn!(%error, "placeline: whoever waited for a place has to ask again");
@@ -292,6 +305,7 @@ impl PlaceLine {
         Ok(PlaceLine {
             line: Mutex::new(line),
             room,
+            clock,
             bell,
             rung: Mutex::new(Some(rung)),
         })
@@ -329,7 +343,7 @@ impl PlaceLine {
             let before = line
                 .iter()
                 .take(at)
-                .filter(|one| one.repo == finished.repo && !one.works);
+                .filter(|one| one.repo == finished.repo && one.works.is_none());
             let before = before.count();
             line.insert(at, finished);
             before
@@ -370,7 +384,7 @@ impl PlaceLine {
     pub(crate) fn drafts_by(&self, repo: &Repo, branch: &str, now: Timestamp) {
         self.change(|line| {
             if let Some(one) = line.iter_mut().find(|one| one.is(repo, branch)) {
-                one.told.get_or_insert(now.into());
+                one.gets_place(now.into());
             }
         });
     }
@@ -409,7 +423,7 @@ impl PlaceLine {
             let before = line
                 .iter()
                 .take(at)
-                .filter(|other| other.repo == one.repo && !other.works);
+                .filter(|other| other.repo == one.repo && other.works.is_none());
             let before = before.count();
             line.insert(at, one);
             Ok(before)
@@ -470,7 +484,7 @@ impl PlaceLine {
                 let taken = places.taken(line, one.own.as_ref(), Some(&one.tip.branch));
                 let Some(one) = line.get_mut(at) else { continue };
                 if taken.leave_one(places.most) {
-                    one.told = Some(places.now.into());
+                    one.gets_place(places.now.into());
                     tells.push(one.call(places.most));
                 } else if !one.room
                     && let Some(asks) = one.asks_room(places.most)
@@ -497,11 +511,12 @@ impl Hears for PlaceLine {
         if let (Kind::Push, Some(branch), Some(head)) = (event.kind, &event.branch, &event.head) {
             let moved = |one: &Finished| one.is(&event.repo, branch) && one.tip.head != *head;
             if self.line.lock().whole().state().iter().any(moved) {
+                let now = self.clock.now().into();
                 self.change(|line| {
                     line.retain_mut(|one| {
                         if moved(one) {
                             one.tip.head = head.clone();
-                            one.works = one.told.is_none();
+                            one.pushed(now);
                             return one.told.is_some() || one.first.is_some();
                         }
                         true

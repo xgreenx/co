@@ -197,6 +197,7 @@ impl<'d> Common<'d> {
             line: Arc::new(PlaceLine::open(
                 daemon.home.state_dir(&daemon.id).join(PlaceLine::FILE),
                 Arc::clone(&room),
+                clock.clone(),
             )?),
             secrets: Arc::new(daemon.settings.clone()),
             clock: clock.clone(),

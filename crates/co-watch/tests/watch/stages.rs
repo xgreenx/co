@@ -143,7 +143,12 @@ impl Epic {
         let mail = TempDir::new_in(self._kept.path()).expect("a folder").keep();
         let room = room(&mail);
         let store = Arc::clone(self.folder.shared().reading());
-        let line = PlaceLine::open(self._kept.path().join(PlaceLine::FILE), Arc::clone(&room)).expect("a line");
+        let line = PlaceLine::open(
+            self._kept.path().join(PlaceLine::FILE),
+            Arc::clone(&room),
+            Arc::new(Hands::at(AT.parse().expect("a time"))),
+        )
+        .expect("a line");
         StageReads {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             store,
@@ -266,7 +271,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         mends: None,
         room: false,
         first: None,
-        works: false,
+        works: None,
     }
 }
 

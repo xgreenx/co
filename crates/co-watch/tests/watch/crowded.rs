@@ -78,7 +78,12 @@ impl Judge {
             pulls: Arc::new(OpenPulls::of(github)),
             board,
             line: Arc::new(
-                PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE), Arc::clone(&desk.room)).expect("a line"),
+                PlaceLine::open(
+                    desk.tasks.root().join(PlaceLine::FILE),
+                    Arc::clone(&desk.room),
+                    Arc::new(desk.now.clone()),
+                )
+                .expect("a line"),
             ),
             secrets: Arc::new(Planted),
             clock: Arc::new(Hands::at(NOW.parse().expect("a time"))),
@@ -448,7 +453,7 @@ fn waits(own: Option<&str>, branch: &str) -> Finished {
         mends: None,
         room: false,
         first: None,
-        works: false,
+        works: None,
     }
 }
 
@@ -797,6 +802,31 @@ fn a_push_keeps_the_word_that_put_a_branch_first() {
     assert_eq!(crowding.told(), []);
     let why = asks(&crowding, "c").expect("both places are taken");
     assert!(why.contains("2 before it"), "{why}");
+}
+
+/// Break: leave the mark of the push on a branch whose author has a place, and the next who asks gets it too.
+#[test]
+fn a_push_before_the_draft_opens_keeps_its_place() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    crowding.judge.0.line.join(waits(None, "door"));
+    crowding.judge.0.line.join(Finished {
+        first: Some(First {
+            by: "dry-team-lead".to_owned(),
+            because: "each build waits for it.".to_owned(),
+            told: true,
+        }),
+        ..waits(None, "sign")
+    });
+    crowding.judge.0.line.hear(&GitHubEvent {
+        branch: Some("sign".to_owned()),
+        head: Some("b".repeat(40).parse().expect("a commit")),
+        ..event(Kind::Push, None)
+    });
+
+    crowding.has(vec![open(5, "a.rs")]);
+    let refused = |branch, letter| crowding.judge.refused_at(None, &["c.rs"], "", tip(branch, letter));
+    assert_eq!(refused("sign", "b"), None);
+    assert!(refused("door", "a").is_some(), "the place is kept for the draft");
 }
 
 /// Break: ring for each event, though nobody waits there; or for a check that ended.
