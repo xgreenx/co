@@ -179,6 +179,7 @@ impl<'d> Common<'d> {
         let crowd = Crowd {
             build: Build::at(daemon.main.join(BUILD)),
             staff: Arc::clone(&staff),
+            store: Arc::clone(daemon.store.reading()),
             pulls: Arc::new(OpenPulls::of(github.clone())),
             board: board.clone(),
             line: Arc::new(PlaceLine::open(

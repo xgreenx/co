@@ -97,7 +97,7 @@ impl Told {
 }
 
 /// The requests of `task` that are for its `row` and neither closed nor linked elsewhere since.
-fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
+pub(crate) fn requests<'t>(task: &'t Task, row: &str) -> impl Iterator<Item = &'t PullRequestRef> {
     let of_row = task
         .pr_rows
         .iter()
@@ -139,12 +139,10 @@ impl OpenRow<'_> {
 
     /// Whether one of `waiting` is its finished branch, which has no request yet.
     fn is_in_line(&self, waiting: &[Finished]) -> bool {
-        let Some(take) = self.task.row_takes.get(self.row.id()) else {
-            return false;
-        };
-        let holds = |one: &Finished| take.repos.is_empty() || take.repos.iter().any(|repo| repo == one.repo.as_str());
-        let own = |one: &Finished| one.own.is_none() && one.name == take.name;
-        waiting.iter().any(|one| own(one) && holds(one))
+        let is_this = |row: &Subtask| self.task.id == row.task.as_str() && self.row.id() == row.row;
+        waiting
+            .iter()
+            .any(|one| one.own.is_none() && one.row.as_ref().is_some_and(is_this))
     }
 
     /// Its time by `times` and what it used of it at `now`, `plan` being its task's; one whose requests all merged used it

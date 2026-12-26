@@ -248,6 +248,7 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
         name: "dry-developer".to_owned(),
         repo: pull(URL).repo,
         own: own.map(pull),
+        row: own.is_none().then(|| "T-0001/Oven".parse().expect("a row")),
         tip: Tip {
             branch: "oven".to_owned(),
             head: commit_id(head),
@@ -257,8 +258,8 @@ fn finished(own: Option<&str>, head: &str) -> Finished {
     }
 }
 
-/// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let another
-/// member's branch free the row.
+/// Breaks: go by the draft alone, whatever was pushed to it since; go on after its author heard of a place; or let the
+/// branch of another row, or one of which nobody knows the row, free this one.
 #[test]
 fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
     let stood = |has_request: bool, github, waits: Finished| {
@@ -293,11 +294,13 @@ fn a_finished_change_that_waits_for_a_place_leaves_nothing_to_write() {
     assert_eq!(stood(true, draft(), heard), works);
 
     assert_eq!(stood(false, github(), finished(None, HEAD)), rests);
-    let others = Finished {
-        name: "dry-peer".to_owned(),
-        ..finished(None, HEAD)
-    };
-    assert_eq!(stood(false, github(), others), works);
+    for row in [None, Some("T-0001/Door".parse().expect("a row"))] {
+        let others = Finished {
+            row,
+            ..finished(None, HEAD)
+        };
+        assert_eq!(stood(false, github(), others), works);
+    }
 }
 
 /// The author of the request has `Oven`, the member whose change it took in has `Door`. Breaks: leave `Door` with its member,

@@ -6,7 +6,7 @@ use std::fs;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use co_core::{At, Build, Decision, Sha, Verdict};
+use co_core::{At, Build, Decision, Sha, TakeSaid, Taken, Verdict};
 use co_fixtures::clock::Hands;
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
@@ -69,6 +69,7 @@ impl Judge {
         Judge(Arc::new(Crowd {
             build: Build::at(build),
             staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
+            store: Arc::clone(desk.store.reading()),
             pulls: Arc::new(OpenPulls::of(github)),
             board,
             line: Arc::new(PlaceLine::open(desk.tasks.root().join(PlaceLine::FILE)).expect("a line")),
@@ -125,20 +126,13 @@ impl Crowding {
     fn new(requests: Vec<OpenPull>) -> Crowding {
         let desk = Desk::planned(&[]);
         desk.at(NOW);
-        let mut github = FakeGitHub::default();
         for one in &requests {
             if one.pr != pull(URL) && !one.title.contains("Stranger") {
                 let link = linked(&one.pr.to_string());
                 desk.tasks.append(TASK, &session(LEAD), link, None).expect("the link");
             }
-            if one.passed.is_some() {
-                let ci = ci_at(HEAD, Some(RollupState::Success), &one.branch, "main");
-                github.ci.insert(one.pr.to_string(), ci);
-            }
         }
-        github.open_in.insert(REPO.to_owned(), requests);
-        github.hidden.insert(HIDDEN.parse().expect("a repository"));
-        let github = Arc::new(github);
+        let github = Arc::new(Crowding::github(requests));
         let judge = Judge::over(&desk, github.clone(), CallBoard::default());
         let duty = judge.duty();
         Crowding {
@@ -149,12 +143,21 @@ impl Crowding {
         }
     }
 
-    /// The daemon starts anew, and GitHub shows `requests` in place of those before.
-    fn has(&mut self, requests: Vec<OpenPull>) {
+    /// The GitHub that shows `requests`, with the checks of those that passed.
+    fn github(requests: Vec<OpenPull>) -> FakeGitHub {
         let mut github = FakeGitHub::default();
+        for one in requests.iter().filter(|one| one.passed.is_some()) {
+            let ci = ci_at(HEAD, Some(RollupState::Success), &one.branch, "main");
+            github.ci.insert(one.pr.to_string(), ci);
+        }
         github.open_in.insert(REPO.to_owned(), requests);
         github.hidden.insert(HIDDEN.parse().expect("a repository"));
-        self.github = Arc::new(github);
+        github
+    }
+
+    /// The daemon starts anew, and GitHub shows `requests` in place of those before.
+    fn has(&mut self, requests: Vec<OpenPull>) {
+        self.github = Arc::new(Crowding::github(requests));
         self.judge = Judge::over(&self.desk, self.github.clone(), CallBoard::default());
         self.duty = Crowded(self.judge.0.clone());
     }
@@ -317,19 +320,24 @@ fn the_first_in_line_hears_of_a_free_place_and_then_the_next() {
     assert_eq!(in_line(&crowding), ["sign"]);
 }
 
-/// Break: count a draft whose author heard of a place as one of those that are done and as one that was called.
-#[test]
-fn a_draft_that_was_called_takes_one_place() {
-    let mut crowding = Crowding::new(Vec::new());
-    let waits = |own: Option<&str>, branch: &str| Finished {
+/// The change on `branch`, whose draft is `own`, as it waits in line.
+fn waits(own: Option<&str>, branch: &str) -> Finished {
+    Finished {
         member: "local_developer".to_owned(),
         name: "dry-developer".to_owned(),
         repo: REPO.parse().expect("a repository"),
         own: own.map(pull),
+        row: None,
         tip: tip(branch, "a").expect("a branch"),
         since: "2026-12-17T10:05:00+00:00".parse().expect("a time"),
         told: None,
-    };
+    }
+}
+
+/// Break: count a draft whose author heard of a place as one of those that are done and as one that was called.
+#[test]
+fn a_draft_that_was_called_takes_one_place() {
+    let mut crowding = Crowding::new(Vec::new());
     crowding.judge.0.line.join(waits(Some(URL), "change-9"));
     crowding.has(vec![OpenPull {
         draft: true,
@@ -340,6 +348,83 @@ fn a_draft_that_was_called_takes_one_place() {
     crowding.judge.0.line.join(waits(None, "oven"));
     let told = crowding.told();
     assert!(told.len() == 1 && told[0].1.contains("`oven`"), "{told:?}");
+}
+
+/// Breaks: count a draft that waits in line as one that has a place, and the one that was called is refused and called again;
+/// or tell the author of the other to join another request while it waits.
+#[test]
+fn a_draft_that_was_called_goes_in_past_another_in_line() {
+    let draft = |n, file: &str| OpenPull {
+        draft: true,
+        passed: Some("2026-12-17T09:00:00+00:00".parse().expect("a time")),
+        ..open(n, file)
+    };
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), draft(9, "b.rs"), draft(12, "c.rs")]);
+    for (own, branch) in [(URL, "change-9"), (&open(12, "").pr.to_string(), "change-12")] {
+        crowding.judge.0.line.join(waits(Some(own), branch));
+    }
+    let told = crowding.told();
+    assert!(
+        told.len() == 1 && told[0].1.contains(&format!("`gh pr ready {URL}`")),
+        "{told:?}"
+    );
+
+    let asks = |own: Option<&str>, branch: &str| crowding.judge.refused_at(own, &["d.rs"], "", tip(branch, "a"));
+    assert_eq!(asks(Some(URL), "change-9"), None);
+}
+
+/// Breaks: let a newcomer take the place that is kept for whoever was called, or one that is free before the next look while
+/// another waits.
+#[test]
+fn a_newcomer_goes_behind_those_in_line() {
+    let mut crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let refused = |crowding: &Crowding, branch| crowding.judge.refused_at(None, &["c.rs"], "", tip(branch, "a"));
+    assert!(refused(&crowding, "oven").is_some());
+    crowding.has(vec![open(5, "a.rs")]);
+    let why = refused(&crowding, "door").expect("oven waits longer");
+    assert!(why.contains(", 1 in line before yours"), "{why}");
+
+    assert!(crowding.told()[0].1.contains("`oven`"));
+    assert!(refused(&crowding, "sign").is_some(), "the place is kept");
+    assert_eq!(refused(&crowding, "oven"), None);
+}
+
+/// Break: keep a row where its author has two that it may be.
+#[test]
+fn a_change_in_line_keeps_the_one_row_that_it_is_for() {
+    let crowding = Crowding::new(vec![open(5, "a.rs"), open(12, "b.rs")]);
+    let owner = "dry-developer (took; was free (developer))";
+    let plan = format!(
+        "| task | owner | after | state |\n|---|---|---|---|\n| Oven: it bakes | {owner} | | open |\n\
+         | Door: it opens | {owner} | | open |\n"
+    );
+    fs::write(crowding.desk.tasks.root().join(TASK).join("plan.md"), plan).expect("a plan");
+    let mut rows = Vec::new();
+    for (row, branch) in [("Oven", "oven"), ("Door", "door")] {
+        let taken = Taken {
+            role: "developer".to_owned(),
+            member: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            row: row.to_owned(),
+            repos: Vec::new(),
+            said: TakeSaid::default(),
+        };
+        let by = session("local_developer");
+        crowding
+            .desk
+            .tasks
+            .append(TASK, &by, taken.into(), None)
+            .expect("a take");
+        assert!(
+            crowding
+                .judge
+                .refused_at(None, &["c.rs"], "", tip(branch, "a"))
+                .is_some()
+        );
+        let waiting = crowding.judge.0.line.waiting();
+        rows.push(waiting.last().and_then(|one| one.row.as_ref().map(ToString::to_string)));
+    }
+    assert_eq!(rows, [Some(format!("{TASK}/Oven")), None]);
 }
 
 /// Break: ring for each event, though nobody waits there; or for a check that ended.

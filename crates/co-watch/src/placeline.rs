@@ -9,6 +9,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use co_core::{At, PullRequestRef, Repo, Sha, Whole as _};
 use co_github::OpenPull;
 use co_messages::messages::record::Wake;
+use co_store::order::Subtask;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,8 @@ pub struct Finished {
     pub repo: Repo,
     /// Its draft, where it has one.
     pub own: Option<PullRequestRef>,
+    /// Its row of a plan; none where its author has several that it may be.
+    pub row: Option<Subtask>,
     /// Its branch as it was finished.
     pub tip: Tip,
     /// Since when it waits.
@@ -62,6 +65,11 @@ impl Finished {
         }
     }
 
+    /// Whether its author heard of a place and let it go by.
+    fn missed(&self, now: Timestamp) -> bool {
+        self.told.is_some_and(|told| now.duration_since(told.into()) >= KEPT)
+    }
+
     /// What its author hears once one of the `most` places of its repository is free.
     fn call(&self, most: usize) -> Tell {
         let (what, how) = match &self.own {
@@ -78,6 +86,51 @@ impl Finished {
             KEPT.as_mins()
         );
         Tell::ask(self.member.clone(), text, Wake::Now)
+    }
+}
+
+/// The places of a repository.
+pub(crate) struct Places<'p> {
+    pub(crate) repo: &'p Repo,
+    /// How many requests may be ready.
+    pub(crate) most: usize,
+    /// Those that are ready, or finished drafts.
+    pub(crate) done: &'p [&'p PullRequestRef],
+    pub(crate) now: Timestamp,
+}
+
+/// What takes the places that a change may want.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Taken {
+    /// The requests that have one.
+    pub(crate) done: usize,
+    /// The finished changes in line that get one first.
+    pub(crate) ahead: usize,
+}
+
+impl Taken {
+    /// Whether one of `most` places is left.
+    pub(crate) fn leave_one(self, most: usize) -> bool {
+        self.done + self.ahead < most
+    }
+}
+
+impl Places<'_> {
+    /// What takes them before the change `own` on `branch`: a draft in `line` has none, but whoever heard of one keeps it
+    /// for a while, and whoever waits longer goes first.
+    fn taken(&self, line: &[Finished], own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
+        let line = line
+            .iter()
+            .filter(|one| one.repo == *self.repo && !one.missed(self.now));
+        let line: Vec<&Finished> = line.collect();
+        let is_own = |one: &Finished| Some(one.tip.branch.as_str()) == branch;
+        let at = line.iter().position(|one| is_own(one)).unwrap_or(line.len());
+        let first = |(place, one): &(usize, &&Finished)| !is_own(one) && (*place < at || one.told.is_some());
+        let waits = |pr: &PullRequestRef| line.iter().any(|one| one.own.as_ref() == Some(pr));
+        Taken {
+            done: self.done.iter().filter(|pr| Some(**pr) != own && !waits(pr)).count(),
+            ahead: line.iter().enumerate().filter(first).count(),
+        }
     }
 }
 
@@ -130,8 +183,8 @@ impl PlaceLine {
             let before = before.filter(|one| one.repo == finished.repo).count();
             match at.and_then(|at| line.get_mut(at)) {
                 Some(stands) => {
-                    let since = stands.since;
-                    *stands = Finished { since, ..finished };
+                    let (since, row) = (stands.since, stands.row.clone().or(finished.row));
+                    *stands = Finished { since, row, ..finished };
                 }
                 None => line.push(finished),
             }
@@ -162,30 +215,32 @@ impl PlaceLine {
         line.state().iter().filter_map(|one| one.own.clone()).collect()
     }
 
-    /// Who hears at `now` that a place in `repo` is free, where `most` requests may be ready, `done` are and `open` are
-    /// all it has: as many as places are free, less those that somebody heard of and has not taken yet.
-    pub(crate) fn call(
-        &self,
-        repo: &Repo,
-        (done, most): (usize, usize),
-        open: &[OpenPull],
-        now: Timestamp,
-    ) -> Vec<Tell> {
+    /// Which of the `places` stand in the way of the change `own` on `branch`, at `now`.
+    pub(crate) fn taken(&self, places: &Places<'_>, own: Option<&PullRequestRef>, branch: Option<&str>) -> Taken {
+        places.taken(self.line.lock().whole().state(), own, branch)
+    }
+
+    /// Who hears that one of the `places` is free, where `open` are all the requests of the repository.
+    pub(crate) fn call(&self, places: &Places<'_>, open: &[OpenPull]) -> Vec<Tell> {
         self.change(|line| {
-            line.retain(|one| {
-                let missed = one.told.is_some_and(|told| now.duration_since(told.into()) >= KEPT);
-                one.repo != *repo || one.is_left_out(open) && !missed
-            });
-            let of_repo = line.iter_mut().filter(|one| one.repo == *repo);
-            let (called, waiting): (Vec<_>, Vec<_>) = of_repo.partition(|one| one.told.is_some());
-            let free = most.saturating_sub(done + called.len());
-            let first = waiting.into_iter().take(free);
-            first
-                .map(|one| {
-                    one.told = Some(now.into());
-                    one.call(most)
-                })
-                .collect()
+            line.retain(|one| one.repo != *places.repo || one.is_left_out(open) && !one.missed(places.now));
+            let mut tells = Vec::new();
+            for at in 0..line.len() {
+                let Some(one) = line
+                    .get(at)
+                    .filter(|one| one.repo == *places.repo && one.told.is_none())
+                else {
+                    continue;
+                };
+                let taken = places.taken(line, one.own.as_ref(), Some(&one.tip.branch));
+                if taken.leave_one(places.most)
+                    && let Some(one) = line.get_mut(at)
+                {
+                    one.told = Some(places.now.into());
+                    tells.push(one.call(places.most));
+                }
+            }
+            tells
         })
     }
 
