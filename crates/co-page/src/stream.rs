@@ -29,8 +29,9 @@ use crate::tasks::Bases;
 
 /// How many entries that went are remembered. Whoever was away for more gets the whole.
 const GONE: usize = 1000;
-/// How many times as long as it took to work out a topic rests.
-const RESTS: u32 = 10;
+/// How many times as long as it took to work out a topic rests, so that it takes a fifth of a processor at most. A change
+/// that comes meanwhile waits for the end of it.
+const RESTS: u32 = 4;
 /// How soon a topic that failed is tried again, where nothing of it moves before.
 const AGAIN: Duration = Duration::from_secs(5);
 
