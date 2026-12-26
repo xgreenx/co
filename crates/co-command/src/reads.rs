@@ -27,7 +27,7 @@ pub const ANSWER: Duration = DEADLINE
 /// How long the daemon's own looks may take: at the login's limit, and whether a repository is public.
 const LOOK: Duration = Duration::from_secs(15);
 /// How many reads a member has in [`HOUR`]. GitHub gives the login 5,000, which merges and approvals share.
-pub const READS: usize = 600;
+pub const READS: usize = 1000;
 /// The entries of a page.
 const PAGE: usize = 100;
 /// The most entries a list gives, and the most that all pages of a route give, a hundred on each.
