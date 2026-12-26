@@ -8,7 +8,6 @@ use std::fmt;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 use std::slice;
 
 use co_core::{IfThere as _, PrState, PullRequestRef, Refusal, ReleaseRef, Replace as _, Sha};
@@ -129,9 +128,9 @@ impl Way<'_> {
 
     /// Goes on with what comes next and writes how far it came, for the daemon that called it. While another call is
     /// under way that one writes.
-    pub fn reports(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    pub fn reports(&self, args: &VersionArgs, out: &mut dyn Write) -> Result<(), Refusal> {
         let end = match self.goes(args, out) {
-            Ok(None) => return Ok(ExitCode::SUCCESS),
+            Ok(None) => return Ok(()),
             Ok(Some(end)) => end,
             Err(why) => End::Stopped(why.to_string()),
         };
@@ -144,8 +143,7 @@ impl Way<'_> {
             end,
         };
         last.keep(&file)
-            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))?;
-        Ok(ExitCode::SUCCESS)
+            .map_err(|e| Refusal::new(format!("{}: {e}", file.display())))
     }
 
     /// Where a call writes how far it came, in the update's folder `builds`.
