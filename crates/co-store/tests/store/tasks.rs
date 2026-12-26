@@ -950,7 +950,7 @@ fn a_members_name_with_a_bar_stays_in_its_cell() {
 }
 
 /// Breaks: write a verdict as it was given, and one change has two threads; look a thread or a holder up by the name that was
-/// asked for alone; or rename the link of a request that shows no numbered change.
+/// asked for alone; or rename the link of a request that shows no numbered change; or hold a change only once it is judged.
 #[test]
 fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
     let folder = TaskFolder::open();
@@ -973,6 +973,10 @@ fn a_change_keeps_its_history_under_its_number_once_a_link_shows_it() {
         folder
             .append(&task.id, &author, body, None)
             .expect("a write");
+    }
+    let unjudged = folder.store().load(&task.id).expect("a task");
+    for on in ["C-0001", link] {
+        assert!(unjudged.holds(&subject(on)), "{on}");
     }
     let given = |on: &str| Verdict {
         subject: subject(on),
