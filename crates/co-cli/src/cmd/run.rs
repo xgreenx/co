@@ -58,10 +58,11 @@ pub enum RunCommand {
     Out(OutArgs),
     /// Let nothing start for a time, or until the hold is taken out (manager, team lead).
     Hold(HoldArgs),
-    /// Start a GitHub workflow run once more after it ended (manager): it goes as the App, never for a fork, a deployment
-    /// or a run started by hand.
+    /// Start a GitHub workflow run once more after it ended (manager), by the login that merges: never for a fork, a
+    /// deployment, a run started by hand, or one whose workflows read who started it or call another repository's.
     Again(OrderArgs),
-    /// End a GitHub workflow run that has not ended (manager), on the same terms.
+    /// End a GitHub workflow run that has not ended (manager), by the login that merges: never for a fork, a run that
+    /// waits for an approval, or a deployment.
     Stop(OrderArgs),
     /// What a run's own process does.
     #[command(name = TURN, hide = true)]
