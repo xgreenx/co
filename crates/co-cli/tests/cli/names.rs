@@ -158,7 +158,8 @@ fn git_sends_nothing_that_its_hook_finds() -> Outcome {
 }
 
 /// What `origin` holds is no news to it, also where a push names it by its address. Breaks: read the whole history of such
-/// a push; take what `origin` holds for known at another address.
+/// a push; take what `origin` holds for known at another address; or take for known what went to a remote's other address
+/// for pushes.
 #[test]
 fn a_push_to_an_address_is_searched_for_what_is_new_there() -> Outcome {
     let hooked = Hooked::new()?;
@@ -172,5 +173,16 @@ fn a_push_to_an_address_is_searched_for_what_is_new_there() -> Outcome {
     hooked.refused(&["push", &elsewhere, "HEAD:refs/heads/try"])?;
 
     hooked.commits(&format!("co: what {NAME} says now"))?;
+    hooked.refused(&["push", &there, "HEAD:refs/heads/more"])?;
+
+    // `origin` is pushed elsewhere, so what git saw it hold may lie there alone.
+    hooked.done(&["config", "remote.origin.pushurl", &elsewhere])?;
+    hooked.done(&[
+        "push",
+        "-q",
+        "--no-verify",
+        "origin",
+        "HEAD:refs/heads/more",
+    ])?;
     hooked.refused(&["push", &there, "HEAD:refs/heads/more"])
 }
