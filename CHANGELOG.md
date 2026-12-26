@@ -11,6 +11,7 @@ The middle number grows when a company has to do something: a settings file, a c
 - **The settings that a new company begins with know every kind of key** that the day's reader had in a list of its own. Copy `[threads]` and `[notes]` of `sample/build/approvals.toml` into yours, or its day's reader stops at fewer of them than before.
 - **What `[lock]` closes is held before it is there,** so nothing is made there under the lock, and by its real path where a folder above it is a link.
   Look through the paths of your `[lock]`: a program that makes one of them under the lock is refused now.
+- **Notes and hints look for plain words in a command.** Words count where they stand on a line, quoted or not. A file counts as written when Claude's own tool wrote it. In `triggers.toml` the kinds `command` and `hidden_exit` are gone: write a `call` pattern. The cost of a review comes from the verdict that was recorded.
 
 **What you may add**
 
@@ -41,6 +42,7 @@ The middle number grows when a company has to do something: a settings file, a c
   merges, its checks, its checksum and its signed record are read again.
 - **The table of all work counts what was said at each row:** `page.table` gives each row `comments`, those the owner wrote
   at it, and `unseen`, the answers to them that the owner has not read.
+- **A task takes another title:** `co task title <task> "<title>"`, for its manager or team lead.
 
 **Changed**
 
@@ -91,6 +93,9 @@ The middle number grows when a company has to do something: a settings file, a c
 - **`co hook write` changes no line for zsh any more.** A command with `$REV:crates/a.rs`, `echo ====` or
   `git grep x -- 'crates/*/src'` runs as it was written. `on` and `members` in `shell.toml` say whose containers get the
   labels of `[container]`. `~/.local/state/co/lines-repaired.jsonl` holds the lines whose containers got one.
+- **A new row says in plain words what it does:** where the table of a plan has the columns `what`, `why` and `gives`, `co plan`
+  refuses a new open row with an empty `what`, and a table that loses the column.
+- **Under the lock a command runs in the shell of its session again,** not in `sh`: what zsh alone reads broke. Hooks and tool servers keep `sh`.
 
 ## 0.7.0
 
