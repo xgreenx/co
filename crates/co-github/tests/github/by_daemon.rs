@@ -721,6 +721,24 @@ fn a_failure_keeps_what_its_caller_goes_by() {
     );
 }
 
+/// Break: ask GitHub in place of the daemon, and its first 250 commits read as all there are.
+#[test]
+fn too_many_commits_for_a_list_is_the_daemons_last_word() {
+    let gh = ScriptedGh::new(&[Answer::ok("[]")]);
+    let many = Says(|| {
+        Ok(Told::from(GitHubError::TooMany {
+            what: "a range".to_owned(),
+            most: 250,
+        }))
+    });
+    let told = many.closed(&gh).pr_commits(&pr());
+    assert!(
+        matches!(told, Err(GitHubError::TooMany { most: 250, .. })),
+        "{told:?}"
+    );
+    assert_eq!(gh.calls(), Vec::<Vec<String>>::new());
+}
+
 /// A name that goes into a route or a query leads nowhere else. Break: take one git would not.
 #[test]
 fn a_ref_is_a_name_that_git_takes() {
