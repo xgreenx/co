@@ -88,7 +88,7 @@ impl Folder {
             acts: &Acts::read(Path::new("no folder"), true),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        shim.advice(&words, &mut io::empty()).expect("no input").lines
+        shim.advice(&words, &mut io::empty(), |_| None).expect("no input").lines
     }
 
     fn write(&self, name: &str, text: &str) {

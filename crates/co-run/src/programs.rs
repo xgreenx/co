@@ -13,12 +13,12 @@ use co_sys::FreeSpace as _;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::entry::Entry;
-use crate::runs::{Runs, RunsError};
+use crate::runs::{Listed, Runs, RunsError};
 
 /// Has cargo name each program it made on its standard output, with the compiler's words on the other one.
 pub(crate) const NAMED: &str = "--message-format=json-render-diagnostics";
 /// The ending of the folder that holds a run's programs.
-const KIND: &str = "programs";
+pub(crate) const KIND: &str = "programs";
 /// The folder of the examples in it, as cargo has one: an example and a program may bear one name.
 const EXAMPLES: &str = "examples";
 /// How long a run's programs stay once it is over.
@@ -95,7 +95,11 @@ impl Runs {
 
     /// Removes what the clone of `entry` built before under `name`.
     fn make_room(&self, entry: &Entry, name: &Path) -> Result<(), RunsError> {
-        for other in self.with_programs()?.into_iter().filter(|other| other.id != entry.id) {
+        for other in self
+            .with_programs(&self.listed()?)
+            .into_iter()
+            .filter(|other| other.id != entry.id)
+        {
             if other.what.clone == entry.what.clone {
                 let before = self.file(other.id, KIND).join(name);
                 for before in [Settings::made_note(&before), before] {
@@ -106,9 +110,9 @@ impl Runs {
         Ok(())
     }
 
-    /// Removes the programs of each run that has been over for [`STAY`] at `now`.
-    pub(crate) fn drop_old_programs(&self, now: At) -> Result<(), RunsError> {
-        for run in self.with_programs()? {
+    /// Removes the programs of each run of `listed` that has been over for [`STAY`] at `now`.
+    pub(crate) fn drop_old_programs(&self, listed: &Listed, now: At) -> Result<(), RunsError> {
+        for run in self.with_programs(listed) {
             // One that died has no end.
             let over = run.ended.or(run.started).unwrap_or(run.added);
             if Timestamp::from(now).duration_since(Timestamp::from(over)) >= STAY {
@@ -122,7 +126,7 @@ impl Runs {
     /// `short` of room.
     pub fn spare_programs(&self, now: At, short: impl Fn() -> Result<bool, RunsError>) -> Result<(), RunsError> {
         let mut over: Vec<(Timestamp, u64)> = self
-            .with_programs()?
+            .with_programs(&self.listed()?)
             .into_iter()
             .filter_map(|run| Some((Timestamp::from(run.ended?), run.id)))
             .filter(|(ended, _)| Timestamp::from(now).duration_since(*ended) >= FRESH)
@@ -144,22 +148,16 @@ impl Runs {
         Ok(free < least.saturating_mul(GB))
     }
 
-    /// The runs whose programs are kept.
-    fn with_programs(&self) -> Result<Vec<Entry>, RunsError> {
-        let folder = self.folder();
+    /// The runs of `listed` whose programs are kept.
+    fn with_programs(&self, listed: &Listed) -> Vec<Entry> {
         let mut runs = Vec::new();
-        for found in fs::read_dir(folder).map_err(RunsError::io(folder))? {
-            let name = found.map_err(RunsError::io(folder))?.file_name();
-            let id = name.to_str().and_then(|name| name.split_once('.'));
-            let Some(id) = id.filter(|(_, kind)| *kind == KIND).and_then(|(id, _)| id.parse().ok()) else {
-                continue;
-            };
+        for &id in &listed.programs {
             match self.one(id) {
                 Ok(seen) => runs.push(seen.entry),
                 Err(error) => tracing::warn!(id, %error, "co run: the programs of a run stay"),
             }
         }
-        Ok(runs)
+        runs
     }
 
     /// Removes the programs of run `id`.
