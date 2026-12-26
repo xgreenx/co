@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Decision, Joined, Limit, Moved, Never, Orbit, PrLinked, PrSettled, PrState,
-    Refusal, Resolved, RouteName, Routing, StaffLimits, StoreJson, TaskId,
+    At, Blocker, Body, Build, Command, CommandRunner, Config, Decision, Done, Joined, Limit, Moved, Never, Orbit,
+    PrLinked, PrSettled, PrState, Refusal, Resolved, RouteName, Routing, RunError, StaffLimits, StoreJson, TaskId,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
@@ -413,9 +413,19 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
     Ok(())
 }
 
+/// Runs no program: whoever starts one fails its test.
+struct Nothing;
+
+impl CommandRunner for Nothing {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        panic!("it starts {:?}", command.argv());
+    }
+}
+
 /// A task's page: its members by role and name, the PRs neither merged nor closed with whose move they wait on, the
 /// blockers nobody answered, and the plan's open rows. Breaks, each in turn: list a merged PR, an
-/// answered blocker or a done row; or keep the plan's order where the subtasks have one of their own.
+/// answered blocker or a done row; keep the plan's order where the subtasks
+/// have one of their own; or read the plan from git, which a page starts not once.
 #[test]
 fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let folder = Folder::open()?;
@@ -463,8 +473,11 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let spec =
         "## Yard\n\n| name | feature | state |\n|---|---|---|\n| Gate | It opens. |  |\n| Bell | It rings. |  |\n";
     fs::write(folder.store.root().join(&task).join("spec.md"), spec)?;
-    let mut github = FakeGitHub::new();
-    github.states.insert(URL.into(), PrState::Merged);
+    let settled = PrSettled {
+        url: pull(URL),
+        state: PrState::Merged,
+    };
+    folder.append(&task, "manager", settled, None)?;
     let loaded = folder.store.load(&task)?;
     let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
 
@@ -474,15 +487,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         untold: None,
         rows: [("A".to_owned(), "working: its member opens a request".to_owned())].into(),
     };
-    let page = |stages| {
-        Page::of(
-            &folder.store,
-            &loaded,
-            Some(&github),
-            Some(&TaskQuestions::default()),
-            stages,
-        )
-    };
+    let page = |stages| Page::of(&folder.store, &loaded, Some(&TaskQuestions::default()), stages);
     let untold = page(None)?.to_string();
     assert!(untold.contains("how far they are is not told yet"), "{untold}");
     let late = RowStages {
@@ -518,7 +523,10 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
         keys: vec![format!("{task}/C").parse()?, format!("{task}/A").parse()?],
     };
     folder.store.write(|write| write.add_rows(&[order], "order"))?;
-    let ordered = Page::of(&folder.store, &loaded, None, None, None)?.to_string();
+    // As in the work tree of a branch.
+    fs::write(folder.store.root().join(".git"), "")?;
+    let committed = ReadStore::branch(folder.store.root(), Nothing);
+    let ordered = Page::of(&committed, &loaded, None, None)?.to_string();
     assert!(
         ordered.contains("\n  C the oven  bea\n  A the gate  ada  points 3\n"),
         "{ordered}"
@@ -612,12 +620,12 @@ fn a_task_s_page_names_the_question_that_holds_it_or_says_it_is_not_known() -> O
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let task = folder.store.load(&task)?;
-    let told = Page::of(&folder.store, &task, None, Asked::open()?.0.as_ref(), None)?.to_string();
+    let told = Page::of(&folder.store, &task, Asked::open()?.0.as_ref(), None)?.to_string();
     assert!(
         told.contains("open blockers\n  Q-0001 to team-lead: which lamp\nsubtasks, 0 open"),
         "{told}"
     );
-    let untold = Page::of(&folder.store, &task, None, None, None)?.to_string();
+    let untold = Page::of(&folder.store, &task, None, None)?.to_string();
     assert!(untold.contains("whether a question holds it is not known"), "{untold}");
     Ok(())
 }
