@@ -16,7 +16,7 @@
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
 //!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1},
 //!            {"finding": 3, "fixed": false, "decided": "M-0007"}],
-//!  "lifts": [{"by": "dev-2", "prior": [{"finding": 1, "fixed": true}]}]}
+//!  "lifts": [{"by": "dev-2", "given": "2026-12-17T10:33:00+00:00", "prior": [{"finding": 1, "fixed": true}]}]}
 //! ```
 
 use std::collections::BTreeMap;
@@ -25,7 +25,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Refusal, Scope, Sha, TEAM_LEAD, Tags, Trigger};
+use co_core::{At, Decision, Fix, Refusal, Scope, Sha, TEAM_LEAD, Tags, Trigger};
 use co_store::called::called;
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
@@ -293,6 +293,7 @@ impl Prior {
 #[serde(deny_unknown_fields)]
 pub struct Lift {
     by: Line,
+    given: At,
     prior: Vec<Prior>,
 }
 
@@ -300,6 +301,11 @@ impl Lift {
     /// The name of the member who asked for changes.
     pub(crate) fn by(&self) -> &str {
         &self.by.0
+    }
+
+    /// When the `changes` that it judges was given, by which a newer one of the same member is told from it.
+    pub(crate) fn given(&self) -> At {
+        self.given
     }
 
     /// The messages it names as the team lead's word on a finding it leaves open.

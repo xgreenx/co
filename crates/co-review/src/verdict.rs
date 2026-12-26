@@ -514,6 +514,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 member: &member,
                 name: own_name.unwrap_or_default(),
                 role: &role,
+                head: sha,
                 files: &head.files,
                 beside: beside.is_some(),
             };

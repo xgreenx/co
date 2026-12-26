@@ -1,7 +1,7 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Tags};
+use co_core::{MANAGER, PullRequestRef, Refusal, SECURITY_AUDITOR, Sha, Tags};
 use co_github::PullRequest;
 use co_store::called::called;
 use co_store::store::ReadStore;
@@ -88,6 +88,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 Err(failed) => return Err(Refusal::from(failed).into()),
             }
         }
+        let whole = step.is_none();
         let (files, diff) = match step {
             Some(step) => (step.files, step.diff),
             None => {
@@ -112,31 +113,32 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }
         }
-        if let Some(reviewer) = &reviewer {
-            lines.extend(Self::others(reviewer, &pr.reference));
+        if let Some(reviewer) = reviewer.as_ref().filter(|_| whole) {
+            lines.extend(Self::others(reviewer, &pr.reference, &pr.head_sha));
         }
         lines.push(String::new());
         lines.push(String::from_utf8_lossy(&diff).into_owned());
         Ok(lines.join("\n"))
     }
 
-    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place; none
-    /// for the author, and for the manager, whose `changes` its giver alone ends.
-    fn others(reviewer: &Reviewer, pr: &PullRequestRef) -> Vec<String> {
+    /// The findings by which other members of the reviewer's role ask for changes, which it may judge in their place: those of
+    /// a commit before `head`, which a read of the whole change ends. None for the author, and for the manager, whose `changes` its giver alone ends.
+    fn others(reviewer: &Reviewer, pr: &PullRequestRef, head: &Sha) -> Vec<String> {
         let Reviewer { task, member, role } = reviewer;
         let mut lines = Vec::new();
         if task.self_reviewer(pr) == Some(member.as_str()) || *role == *MANAGER {
             return lines;
         }
         for one in Lifter::others(task, pr, member, role) {
-            if one.verdict.findings.is_empty() {
+            if one.verdict.findings.is_empty() || !Lifter::before(&one, head) {
                 continue;
             }
             let (by, whom) = (task.reviewer(one.member, one.verdict), called(role.as_str()));
             lines.push(String::new());
             lines.push(format!(
                 "{by} asks for changes as {whom}; a review that judges each of these ends that: \
-                 \"lifts\": [{{\"by\": \"{by}\", \"prior\": […]}}]"
+                 \"lifts\": [{{\"by\": \"{by}\", \"given\": \"{}\", \"prior\": […]}}]",
+                one.at
             ));
             if *role == *SECURITY_AUDITOR {
                 lines.push(format!(

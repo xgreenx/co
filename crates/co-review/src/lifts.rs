@@ -1,13 +1,15 @@
 //! A review that ends the `changes` of other members of its role: whoever of a role is free reads a mended request, so a
 //! request waits for nobody who asked for the mend and is busy since.
 //!
-//! The review names each such member in `lifts` and judges every finding of theirs, as `prior` judges the reviewer's own.
-//! It is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
+//! The review names each such member in `lifts`, with when the `changes` it read was given, and judges every finding of
+//! theirs, as `prior` judges the reviewer's own. A newer `changes` that came while it read stands.
+//! Only a `changes` of an earlier commit ends so: at its own commit nothing is mended yet, and its findings would lead the
+//! look of whoever has not judged that commit. The review is given in the very role of the `changes`, reads the whole change, and is by nobody who has a part in the change.
 //! The manager's `changes` holds a merge and is no review, so its giver alone ends it.
 
 use std::collections::BTreeSet;
 
-use co_core::{Body, MANAGER, PullRequestRef, Refusal, RoleKey, Scope};
+use co_core::{Body, MANAGER, PullRequestRef, Refusal, RoleKey, Scope, Sha};
 use co_store::Plan;
 use co_store::called::called;
 use co_store::task::{Asking, Task};
@@ -24,6 +26,8 @@ pub(crate) struct Lifter<'a> {
     /// The member's name, as a plan has it.
     pub(crate) name: &'a str,
     pub(crate) role: &'a RoleKey,
+    /// The commit that the review judges.
+    pub(crate) head: &'a Sha,
     /// The files the request changes.
     pub(crate) files: &'a [String],
     /// Whether it is given beside the seats, where it counts for nothing.
@@ -112,12 +116,31 @@ impl<'a> Lifter<'a> {
             )));
         };
         let ended = others.swap_remove(at);
+        if !Lifter::before(&ended, self.head) {
+            return Err(Refusal::new(format!(
+                "{by} asks for changes at this very commit, where nothing is mended yet: a review of a later one ends that"
+            )));
+        }
+        if ended.at != lift.given() {
+            return Err(Refusal::new(format!(
+                "the changes of {by} that stands was given at {}, and your review judges the one of {}: read what it \
+                 asks for now with `co pr diff {}`",
+                ended.at,
+                lift.given(),
+                self.pr
+            )));
+        }
         if ended.verdict.findings.is_empty() {
             return Err(Refusal::new(format!(
                 "the changes of {by} holds no typed finding that you could judge: {by} alone ends it"
             )));
         }
         Ok(ended)
+    }
+
+    /// Whether `one` judges an earlier commit than `head`, so that what it asks for may be mended there.
+    pub(crate) fn before(one: &Asking<'_>, head: &Sha) -> bool {
+        one.verdict.sha.as_ref() != Some(head)
     }
 
     /// Each standing `changes` in `role` on `pr` of a member other than `member`.
