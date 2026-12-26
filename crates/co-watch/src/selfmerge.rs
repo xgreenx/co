@@ -399,6 +399,11 @@ where
             if !self.is_on() {
                 break;
             }
+            if !self.stands(&line) {
+                // It was merged or taken back while it was judged.
+                self.judged.reads.remove(&line.pr);
+                continue;
+            }
             let why = self.keep(&line, subject, looked, now);
             for why in told.entry(line.pr.clone()).or_default().news(why) {
                 let why = self.sending.secrets.clean(why);
@@ -439,6 +444,13 @@ impl<G, J, A> SelfMerging<G, J, A> {
             }
         }
         Ok(lines)
+    }
+
+    /// Whether `line` is still the last one of its sender on its request, and unanswered.
+    fn stands(&self, line: &MergeLine) -> bool {
+        self.sending
+            .room
+            .read(|mailroom| mailroom.last_merge_lines(&line.pr).any(|last| last.id == line.id))
     }
 
     /// Whether a merge in `repo` was started and has not ended.
