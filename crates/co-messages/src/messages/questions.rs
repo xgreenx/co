@@ -426,9 +426,10 @@ impl Questions {
         self.past.get(&id).map(|past| &past.ended)
     }
 
-    /// How many questions ended, answered or taken back.
+    /// How many questions are over, answered or taken back: one that ended with an item once that left the owner's list.
+    /// Whoever waits for this to rise looks at what the answers let go on.
     pub fn ends(&self) -> usize {
-        self.past.len()
+        self.past.len() - self.on_items.len()
     }
 
     /// The questions of `tasks`, the ended ones too, in the order asked. One that ended with an item is open while that

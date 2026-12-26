@@ -1631,6 +1631,30 @@ fn an_item_taken_back_holds_nothing_that_ended_with_it() {
     assert_eq!(told.answer(&id), Some(&raised::Answer::TakenBack));
 }
 
+/// An item that asks no question of a task ends none when it goes. Break: count a question as over where it ends with an
+/// item, in `Questions::ends()`, and nobody looks at the rows that wait for it once the item goes.
+#[test]
+fn what_ended_with_an_item_is_over_once_the_item_goes() {
+    let office = Office::new();
+    let room = &office.kitchen.desk.room;
+    let over = || room.read(|mailroom| mailroom.questions().ends());
+    let item = office.adds("Merge the new menu", Some(URL), &[]).expect("an item");
+    let id = office
+        .kitchen
+        .ask(PEER, &office.kitchen.question())
+        .expect("a question")
+        .id;
+    office
+        .kitchen
+        .act(LEAD, id, Reply::Same { item: item.n })
+        .expect("it ends");
+    assert_eq!((over(), office.kitchen.open()), (0, vec![id]));
+
+    let sending = office.kitchen.questioning.sending.clone();
+    Desk::ask::<DoneRoute, _>(sending, MANAGER, &item.n).expect("it is taken off");
+    assert_eq!((over(), office.kitchen.open()), (1, vec![]));
+}
+
 /// The compiled tables close T-0008. Break: let any member join any item, and who may not read the task's texts hears
 /// what the owner answered there.
 #[test]
