@@ -1,1 +1,0 @@
-- **`co wait list --follow` is gone,** and so is the daemon's answer `wait.follow`. `co wait list --json` prints the list once.

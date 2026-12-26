@@ -77,8 +77,13 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
                 Ok(Answered::Shown(shown))
             }
             Err(ReadError::AtOnce) => Ok(Answered::Full),
+            // The caller hears of its own mistake: the log warns of what the daemon could not do.
+            Err(error) if error.denied() => {
+                tracing::info!(asker = %name, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
+                Err(error.into())
+            }
             Err(error) => {
-                tracing::warn!(asker = %name, %whose, %words, %error, "co daemon: a read on the owner's login is refused");
+                tracing::warn!(asker = %name, %whose, %words, %error, "co daemon: a read on the owner's login failed");
                 Err(error.into())
             }
         }
@@ -94,8 +99,12 @@ impl<R: CommandRunner, C: Clock> OwnersReads<R, C> {
         let running = match allowed {
             Ok(running) => running,
             Err(ReadError::AtOnce) => return Ok(Told::Full),
+            Err(error) if error.denied() => {
+                tracing::info!(asker = %name, ?read, %error, "co daemon: a read of co's own is refused");
+                return Err(error.into());
+            }
             Err(error) => {
-                tracing::warn!(asker = %name, ?read, %error, "co daemon: a read of co's own is refused");
+                tracing::warn!(asker = %name, ?read, %error, "co daemon: a read of co's own failed");
                 return Err(error.into());
             }
         };

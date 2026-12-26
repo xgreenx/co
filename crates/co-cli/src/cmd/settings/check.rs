@@ -25,7 +25,7 @@ use super::staff::StaffRoll;
 use super::{SecretValue, Setting};
 use crate::Cli;
 use crate::cmd::hook::closed::SETTINGS;
-use crate::cmd::hook::repaired::ShellToml;
+use crate::cmd::hook::repaired::{FILE as SHELL, ShellToml};
 use crate::cmd::hook::settings::{Printed, Standings};
 use crate::cmd::update::beside::Folder;
 use crate::cmd::update::web::{WEB, Web};
@@ -188,11 +188,12 @@ impl Found {
     }
 
     /// Tells each member that `limits.toml` or a `[[limits]]` line names and `staff` lacks, and each in `limits.toml`
-    /// who left; a line may name one who left for a case of the past. None of it is wrong.
+    /// who left; a line may name one who left for a case of the past. None of it is wrong, but a word of the lock that is
+    /// no role either: one spelled wrong locks a member who stands outside, or frees one it holds.
     fn members(&mut self, build: &Build, expected: Option<&Expected>, staff: &StaffRoll) {
         let StaffRoll::Known { now, left } = staff else {
             self.told.push(format!(
-                "the members of build/limits.toml and build/{FILE} are not asked: no company's staff is here"
+                "the members of build/limits.toml, build/{SHELL} and build/{FILE} are not asked: no company's staff is here"
             ));
             return;
         };
@@ -205,6 +206,21 @@ impl Found {
             .extend(gone.map(|name| format!("build/limits.toml: {name} has left the staff")));
         self.strangers = staff.strangers(build, expected).unwrap_or_default();
         self.told.extend(self.strangers.iter().cloned());
+        // A table that does not read is told where the tables are.
+        let (Ok(shell), Ok(roles)) = (ShellToml::of(build), build.roles()) else {
+            return;
+        };
+        let listed = shell.lock.iter().flat_map(|lock| lock.who.listed());
+        for name in listed.filter(|name| !roles.has(name) && !now.contains(*name)) {
+            match left.contains(name) {
+                true => self
+                    .told
+                    .push(format!("build/{SHELL}: [lock] names {name}, who has left the staff")),
+                false => self.wrong.push(format!(
+                    "build/{SHELL}: [lock] names {name}, neither a role nor a member of the staff"
+                )),
+            }
+        }
     }
 
     /// The hooks of the sessions and the files co lays are what co prints for the company of the checkout.

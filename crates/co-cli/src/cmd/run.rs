@@ -27,7 +27,7 @@ use co_store::roster::{CLAUDE, Directory, FOLDER, Roster};
 use co_store::store::ReadStore;
 use co_store::task::Tasks as _;
 use co_watch::kernel::Kernel;
-use co_watch::runqueue::{Asked, Said};
+use co_watch::runqueue::{Answer, Asked, Said};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{Checked, Command as CliCommand, Company, Context};
@@ -468,8 +468,27 @@ impl fmt::Display for Told {
     }
 }
 
+/// What became of a command given to the queue.
+enum Added {
+    /// It waits in the queue; where and how, in words.
+    Queued(String),
+    /// GitHub's jobs answered it, so nothing waits.
+    Answered(Answer),
+}
+
+impl fmt::Display for Added {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Added::Queued(said) => f.write_str(said),
+            Added::Answered(answer) => {
+                writeln!(f, "not queued: {answer}\n`--mac <reason>` runs them here all the same")
+            }
+        }
+    }
+}
+
 impl AddArgs {
-    fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
+    fn run(self, queue: &Queue<'_, '_>) -> Result<Added, Refusal> {
         let lanes = Lanes::of(queue.company.build())?;
         lanes.admits(&self.command)?;
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
@@ -532,11 +551,7 @@ impl AddArgs {
              it ends"
         };
         let github = match queue.github(&what, &lanes) {
-            Ok(Some(Said::Answered(answer))) => {
-                return Ok(format!(
-                    "not queued: {answer}\n`--mac <reason>` runs them here all the same\n"
-                ));
-            }
+            Ok(Some(Said::Answered(answer))) => return Ok(Added::Answered(answer)),
             said => {
                 let wait = match &said {
                     Ok(Some(Said::Unseen)) => {
@@ -577,11 +592,11 @@ impl AddArgs {
         };
         let id = queue.start(what)?;
         let log = queue.runs.log(id);
-        Ok(format!(
+        Ok(Added::Queued(format!(
             "{github}{untold}{here}run {id} waits in the {lane} lane for {}, {keep}; its output: {}\n",
             starts.display(),
             log.display()
-        ))
+        )))
     }
 }
 
@@ -835,7 +850,7 @@ impl CliCommand for RunCommand {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let queue = || Queue::of(&ctx.company);
         let said = match self {
-            RunCommand::Add(args) => args.run(&queue()?)?,
+            RunCommand::Add(args) => args.run(&queue()?)?.to_string(),
             RunCommand::List(args) => args.run(&queue()?)?,
             RunCommand::Out(args) => args.run(&queue()?)?,
             RunCommand::Hold(args) => args.run(&queue()?)?,

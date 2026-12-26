@@ -2021,6 +2021,36 @@ fn a_member_the_settings_name_is_one_of_the_staff() -> Outcome {
     Ok(())
 }
 
+/// Each word of the lock is a role or a member. Breaks: take any word, so one spelled wrong locks a member who stands
+/// outside; know members alone, so a role is refused; or refuse one who left, so a member's leaving breaks main.
+#[test]
+fn a_word_of_the_lock_is_a_role_or_a_member() -> Outcome {
+    let checkout = Checkout::open()?;
+    let root = checkout.0.path();
+    let (home, env) = (Home::at(checkout.1.path()), Env::current());
+    let staff = StaffRoll::Known {
+        now: ["dev-1".to_owned()].into(),
+        left: ["dev-2".to_owned()].into(),
+    };
+    for list in ["only", "all-but"] {
+        let words = r#"["manager", "developer", "dev-1", "dev-2", "develper"]"#;
+        let table = format!("[lock]\non = false\nwho = {{ {list} = {words} }}\nplaces = []\n");
+        fs::write(root.join("build/shell.toml"), table)?;
+        let found = Found::at(root, &home, &env, &staff)?;
+        let lock = |fault: &&String| fault.contains("[lock]");
+        assert_eq!(
+            found.wrong().iter().filter(lock).collect::<Vec<_>>(),
+            ["build/shell.toml: [lock] names develper, neither a role nor a member of the staff"],
+            "{list}"
+        );
+        let left = "build/shell.toml: [lock] names dev-2, who has left the staff";
+        assert!(found.to_string().contains(left), "{found}");
+        let unread = Found::at(root, &home, &env, &StaffRoll::Unread)?;
+        assert_eq!(unread.wrong().iter().find(lock), None, "{list}");
+    }
+    Ok(())
+}
+
 /// A store with nobody ever on its staff, as a clone that tries a version has, gives no staff to ask; one with a hire
 /// gives it. Break: read an empty staff as one that knows nobody, so each named member is a stranger.
 #[test]
@@ -2050,9 +2080,10 @@ impl RollCall for Counted {
 }
 
 /// A merge that names a member the staff lacks in `limits.toml` passes and tells it; one that changes no file naming
-/// members asks no staff. Breaks: refuse the stranger, tell nothing of it, or read the staff at every merge.
+/// members asks no staff; one whose lock names nobody is refused. Breaks: refuse the stranger, tell nothing of it, read
+/// the staff at every merge, or not for the lock.
 #[test]
-fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
+fn a_merge_tells_a_member_the_staff_lacks_and_refuses_a_lock_that_names_nobody() -> Outcome {
     let origin = Origin::open()?;
     let staff = Counted(
         StaffRoll::Known {
@@ -2077,6 +2108,14 @@ fn a_merge_tells_a_member_the_staff_lacks_and_refuses_nothing() -> Outcome {
     let clean = origin.lets_by(COMPANY, &other, &staff)?;
     assert!(matches!(clean, Ok(Files::Clean(_))), "{clean:?}");
     assert_eq!(staff.1.get(), 1, "no file that names members changed");
+
+    let table = "[lock]\non = false\nwho = { all-but = [\"develper\"] }\nplaces = []\n";
+    let misspelt = origin.commit("main~0", "build/shell.toml", table)?;
+    let refused = origin.lets_by(COMPANY, &misspelt, &staff)?;
+    let Err(why) = refused else {
+        return Err(format!("let through: {refused:?}").into());
+    };
+    assert!(why.contains("[lock] names develper"), "{why}");
     Ok(())
 }
 

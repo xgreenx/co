@@ -1,6 +1,7 @@
 //! Whose reads on the owner's login the daemon runs, and what it says to the others.
 
 use std::fs;
+use std::io;
 use std::process::{self, Command as Program, Stdio};
 use std::sync::Arc;
 
@@ -10,6 +11,7 @@ use co_command::reads::{Answered, OwnersGh, ReadRoute, Shown};
 use co_core::daemon::{Caller, Handler as _, Reply, Route as _};
 use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, SystemClock};
 use co_fixtures::github::{Answer, ScriptedGh};
+use co_fixtures::logs::Warnings;
 use co_github::{Counts, GitHubReadRoute, Payer, Read, Told};
 use co_messages::answer::{Asking, Identify};
 use co_sys::Process;
@@ -43,9 +45,21 @@ impl CommandRunner for Echo {
     }
 }
 
+/// A gh that does not start.
+struct NoGh;
+
+impl CommandRunner for NoGh {
+    fn run(&self, _: &Command) -> Result<Done, RunError> {
+        Err(RunError::Spawn {
+            program: "gh".to_owned(),
+            source: io::ErrorKind::NotFound.into(),
+        })
+    }
+}
+
 /// The daemon's handler, in a company with an App.
-struct Desk {
-    reads: OwnersReads<Counting<Echo>, SystemClock>,
+struct Desk<R = Echo> {
+    reads: OwnersReads<Counting<R>, SystemClock>,
     build: TempDir,
     counts: Counts,
     /// Its program goes with it.
@@ -54,11 +68,18 @@ struct Desk {
 
 impl Desk {
     fn new() -> Desk {
+        Desk::over(Echo)
+    }
+}
+
+impl<R: CommandRunner + Send + Sync> Desk<R> {
+    /// The same over the gh `runner`.
+    fn over(runner: R) -> Desk<R> {
         let build = tempfile::tempdir().expect("a build folder");
         fs::write(build.path().join("app.toml"), APP).expect("the App's settings");
         let counts = Counts::default();
         let runner = Counting {
-            runner: Echo,
+            runner,
             counts: counts.clone(),
         };
         let github = ScriptedGh::new(&[Answer::ok(r#"{"default_branch": "main"}"#)]);
@@ -91,7 +112,7 @@ impl Desk {
     }
 }
 
-impl Desk {
+impl<R: CommandRunner + Send + Sync> Desk<R> {
     /// The reply to the read `read` of co's own, by the process `pid`.
     fn own(&self, pid: u32, read: &Read) -> Result<Told, String> {
         let caller = Caller {
@@ -214,4 +235,31 @@ fn a_read_of_cos_own_has_the_same_bounds() {
     other.wait().expect("it ends");
     let why = refused.expect_err("a refusal");
     assert!(why.contains("the installed co alone"), "{why}");
+}
+
+/// A look at a new version takes a warning for its fault. Breaks: warn of a read that the member may not make, by either
+/// route; or tell of one that gh did not answer as a word alone.
+#[test]
+fn a_refused_read_is_a_word_in_the_log_and_a_failed_one_a_warning() {
+    let desk = Desk::new();
+    let link = "https://github.com/eve/secret/pull/1";
+    let refused: [&dyn Fn() -> bool; 3] = [
+        &|| desk.ask(process::id(), &["repo", "list", "someone"]).is_err(),
+        &|| desk.ask(process::id(), &["pr", "view", link]).is_err(),
+        &|| desk.own(process::id(), &trunk("eve/secret")).is_err(),
+    ];
+    for ask in refused {
+        let (refused, log) = Warnings::during(ask);
+        assert!(refused && log.contains(" INFO "), "{log}");
+        assert!(log.contains("is refused") && !log.contains(" WARN "), "{log}");
+    }
+
+    let desk = Desk::over(NoGh);
+    let failed: [&dyn Fn() -> bool; 2] = [&|| desk.ask(process::id(), &VIEW).is_err(), &|| {
+        desk.own(process::id(), &trunk("eve/secret")).is_err()
+    }];
+    for ask in failed {
+        let (failed, log) = Warnings::during(ask);
+        assert!(failed && log.contains(" WARN ") && log.contains("failed"), "{log}");
+    }
 }

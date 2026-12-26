@@ -5,7 +5,7 @@ use std::{fs, iter};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, DecisionId, Way};
-use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line as DecisionLine, Reach, Spoken};
+use co_ledger::decisions::{Draft, Ends, KeptLedger, Ledger, Level, Line as DecisionLine, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_shown::Line;
 use co_store::log::LogRow as _;
@@ -35,11 +35,17 @@ fn company() -> Reach {
 }
 
 impl Page {
+    /// The decisions of this company, not read yet.
+    pub(crate) fn ledger(&self) -> Arc<KeptLedger> {
+        let store = ReadStore::folder(self.home.path().join("tasks"));
+        Arc::new(KeptLedger::of(Arc::new(store)))
+    }
+
     fn every_decision(&self) -> EveryDecision {
         let build = self.home.path().join("build");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         EveryDecision {
-            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
+            ledger: self.ledger(),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),
@@ -93,6 +99,16 @@ impl Page {
 
 fn ids(Decisions { decisions, .. }: &Decisions) -> Vec<DecisionId> {
     decisions.iter().map(|said| said.id).collect()
+}
+
+/// Break: keep the decisions of the first ask for good.
+#[test]
+fn a_decision_shows_at_the_next_ask_of_the_same_route() {
+    let page = Page::open();
+    let route = page.every_decision();
+    assert_eq!(ids(&route.serve(Ask::default()).expect("none yet")), []);
+    let said = page.says([cart()]);
+    assert_eq!(ids(&route.serve(Ask::default()).expect("the first")), said);
 }
 
 /// Break: list the oldest first, leave out what was replaced, or name the last decision of a chain for each before it.

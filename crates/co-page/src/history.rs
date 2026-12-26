@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
-use co_ledger::decisions::{Decision, Ledger};
+use co_ledger::decisions::{Decision, KeptLedger};
 use co_ledger::{Day, Projects};
 use co_messages::button::{Act, Shown};
 use co_messages::members::KeptStaff;
@@ -14,7 +14,6 @@ use co_messages::messages::ended::{EndedBy, EndedItem};
 use co_messages::messages::record::{Ending, RunEnding};
 use co_messages::messages::room::Room;
 use co_shown::{Line, Screens};
-use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
@@ -129,8 +128,8 @@ enum Piece<'p> {
 
 /// The `page.history` route's handler.
 pub struct TaskHistory {
-    /// The store, for the decisions.
-    pub store: Arc<ReadStore>,
+    /// The decisions.
+    pub ledger: Arc<KeptLedger>,
     /// The mailroom, for what was asked of the owner.
     pub room: Arc<Room>,
     /// The tasks and the members.
@@ -159,7 +158,7 @@ impl Serves for TaskHistory {
         let repos = places.of_task(task.as_str()).unwrap_or_default();
         reader.may_show(HistoryRoute::NAME, &task, title.as_deref(), repos)?;
 
-        let ledger = Ledger::of(&*self.store)?;
+        let ledger = self.ledger.read()?.ledger;
         let merges = merges.unwrap_or_default();
         let merged = merges.iter().map(|(pr, at)| {
             let place = Place::logged(*at, Number::PullRequest(pr.clone()));
