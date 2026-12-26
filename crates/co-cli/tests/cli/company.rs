@@ -42,7 +42,7 @@ use co_fixtures::name;
 use co_fixtures::store::git;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, linked, pull, session};
 use co_fixtures::transcript::StopMark;
-use co_github::{Carry, FetchLogin, Known, Lent, Source};
+use co_github::{Carry, FetchLogin, Known, Source};
 use co_messages::envelope::{
     Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
     StandsRoute,
