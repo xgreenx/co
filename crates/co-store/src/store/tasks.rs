@@ -78,19 +78,20 @@ impl Tasks for ReadStore {
         Ok(self.index()?.listing())
     }
 
-    /// The plan as the store keeps it, read again once its file changed.
+    /// The plan as the store keeps it, read again once its file changed. The lock holds through the read, so two that ask
+    /// at once read it once.
     fn plan(&self, task_id: &str) -> Result<Arc<Plan>, StoreError> {
         let path = self.root.join(task_id).join(TaskFile::Plan.to_string());
+        let mut kept = self.read_plans.lock().whole();
         // Looked at before the read: a write between the two makes the next ask read again.
         let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;
-        if let Some((at, plan)) = self.read_plans.lock().whole().get(task_id)
+        if let Some((at, plan)) = kept.get(task_id)
             && *at == stamp
         {
             return Ok(Arc::clone(plan));
         }
         let plan = Arc::new(Plan::from(self.text(task_id, TaskFile::Plan)?.as_str()));
-        let kept = (stamp, Arc::clone(&plan));
-        self.read_plans.lock().whole().insert(task_id.to_owned(), kept);
+        kept.insert(task_id.to_owned(), (stamp, Arc::clone(&plan)));
         Ok(plan)
     }
 

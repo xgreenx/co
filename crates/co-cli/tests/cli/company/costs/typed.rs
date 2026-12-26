@@ -151,7 +151,7 @@ pub(super) const TYPED: &[Typed] = &[
         "finish $TASK Bar --result https://example.org/left --seen 'the page there: it opens' --part 1=done",
     )
     .may(&[
-        grows(What::Files, 13, "breach: each plan is read twelve times in one finish"),
+        grows(What::Files, 9, "breach: each plan is read eight times in one finish"),
         grows(
             What::Looks,
             6,
@@ -262,6 +262,7 @@ pub(super) const UNMEASURED: &[&str] = &[
     "gh-app gh",
     "gh-app git-credential",
     "git",
+    "github",
     "handover",
     "harness run",
     "hook triggers",

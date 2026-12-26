@@ -28,8 +28,8 @@ const LINES: &[Line] = &[
         first: &[
             Grows {
                 what: What::Files,
-                each: 10,
-                why: "breach: the duties' first turns read each task's log once and its plan nine times",
+                each: 2,
+                why: "the duties' first turns read each task's log and plan once",
             },
             Grows {
                 what: What::Looks,
@@ -102,14 +102,7 @@ const LINES: &[Line] = &[
                 why: "a start reads each task's log and plan once",
             },
         ],
-        again: &[
-            STAMP,
-            Grows {
-                what: What::Files,
-                each: 1,
-                why: "breach: each plan is read again though none changed",
-            },
-        ],
+        again: &[STAMP],
     },
     Line {
         of: "left-rows",
@@ -185,11 +178,7 @@ const LINES: &[Line] = &[
                 why: "a start reads each task's log and plan once",
             },
         ],
-        again: &[Grows {
-            what: What::Files,
-            each: 1,
-            why: "breach: each plan is read again though none changed",
-        }],
+        again: &[],
     },
 ];
 
