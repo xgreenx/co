@@ -1225,6 +1225,27 @@ fn a_push_s_reviews_count_on_the_request_of_its_branch_at_that_commit() -> Outco
     Ok(())
 }
 
+/// Break: add the push's verdicts anew with each link, and the thread holds one twice once the author takes the request
+/// from who linked it wrongly.
+#[test]
+fn a_push_s_verdict_stands_once_on_a_request_linked_twice() -> Outcome {
+    let desk = let_go(&[("team-lead", Decision::Approve)])?;
+    let link = || Pr::on(OTHER, "feature", &[WORKFLOW]);
+    let github = github(LEFT, &[]);
+    let pushed = desk.co("developer").read_on_push(
+        &github,
+        &desk.task,
+        &link()?.pr,
+        &link()?.files,
+    )?;
+    let first = Link { pushed, ..link()? };
+    desk.co("security-auditor").link(&desk.task, &first)?;
+    let task = desk.linked_after(link()?, &github)?;
+    assert_eq!(task.self_reviewer(&pull(OTHER)), Some("local_developer"));
+    assert_eq!(task.thread(&subject(OTHER)).len(), 1);
+    Ok(())
+}
+
 /// Break: count its approves alone, and the request goes past what a reviewer asked to change.
 #[test]
 fn a_changes_on_the_push_stands_on_the_request() -> Outcome {
