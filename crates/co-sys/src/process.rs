@@ -29,6 +29,8 @@ use rustix::event::{
     Timespec,
     poll,
 };
+#[cfg(target_os = "linux")]
+use rustix::process::getuid;
 
 /// `PROC_PIDUNIQIDENTIFIERINFO`, `proc_pidinfo`'s flavor that answers a process's ids, its pid version among them.
 #[cfg(target_os = "macos")]
@@ -153,7 +155,7 @@ impl Process {
     /// Each process of this user: the folders of `/proc` that are theirs.
     #[cfg(target_os = "linux")]
     pub fn of_user() -> io::Result<Vec<Process>> {
-        let user = rustix::process::getuid().as_raw();
+        let user = getuid().as_raw();
         let entries = std::fs::read_dir("/proc")?.flatten();
         Ok(entries
             .filter(|entry| entry.metadata().is_ok_and(|held| held.uid() == user))
