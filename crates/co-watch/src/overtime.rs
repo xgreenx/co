@@ -127,7 +127,6 @@ struct Unanswered {
     /// The member asked.
     member: String,
     /// The question, by which it is taken back.
-    #[serde(default)]
     text: String,
     at: Timestamp,
     /// Whether the task's lead heard that it waits.
