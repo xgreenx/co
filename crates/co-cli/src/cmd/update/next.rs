@@ -63,6 +63,14 @@ impl fmt::Display for Note {
     }
 }
 
+/// What a call says about what stopped the way.
+struct Answer<'a> {
+    /// What was done about it; taken by the first stop that it answers.
+    done: Option<&'a str>,
+    /// Whether the call tries anew what was left.
+    again: bool,
+}
+
 /// A version that is out.
 struct Out {
     commit: Commit,
@@ -87,18 +95,21 @@ impl Way<'_> {
         }
         let mut known = self.known().at(Stage::Checks)?;
         self.leaves(&stands, &mut known).at(Stage::Checks)?;
-        let mut done = args.done.as_deref();
+        let mut answer = Answer {
+            done: args.done.as_deref(),
+            again: args.again,
+        };
         if args.again {
             self.tries_again(&mut known).at(Stage::Checks)?;
         } else {
-            self.goes_past_left(&mut known, &mut done).at(Stage::Answer)?;
+            self.goes_past_left(&mut known, &mut answer).at(Stage::Answer)?;
         }
         let next = self.newest(&stands.named, &mut known).at(Stage::Checks)?;
         if let Some(next) = &next {
-            self.goes_past_notes(&stands.named, next, &mut known, args.again, &mut done)
+            self.goes_past_notes(&stands.named, next, &mut known, &mut answer)
                 .at(Stage::Answer)?;
         }
-        if done.is_some() {
+        if answer.done.is_some() {
             return Err("nothing waits for --done").at(Stage::Checks);
         }
         let Some(next) = next else {
@@ -202,14 +213,14 @@ impl Way<'_> {
         self.drop_older(&stands.named, known)
     }
 
-    /// Refused while a version that was left has no answer; `done` is one.
-    fn goes_past_left(&self, known: &mut Known, done: &mut Option<&str>) -> Result<(), Refusal> {
+    /// Refused while a version that was left has no answer.
+    fn goes_past_left(&self, known: &mut Known, answer: &mut Answer<'_>) -> Result<(), Refusal> {
         let open = known.left.iter_mut().filter(|(_, left)| left.done.is_none());
         let open: Vec<_> = open.collect();
         if open.is_empty() {
             return Ok(());
         }
-        let Some(what) = done.take() else {
+        let Some(what) = answer.done.take() else {
             let open: Vec<String> = open.iter().map(|(rev, left)| format!("{rev}: {}", left.why)).collect();
             return Err(Refusal::new(format!("{}\n{WAITS}", open.join("\n"))));
         };
@@ -251,24 +262,23 @@ impl Way<'_> {
         self.keep_known(known)
     }
 
-    /// Refused while a note between `named` and `next` has no answer; `done` is one.
+    /// Refused while a note between `named` and `next` has no answer.
     fn goes_past_notes(
         &self,
         named: &Commit,
         next: &Out,
         known: &mut Known,
-        again: bool,
-        done: &mut Option<&str>,
+        answer: &mut Answer<'_>,
     ) -> Result<(), Refusal> {
         let mut open = self.notes(named, &next.commit)?;
         open.retain(|note| !known.notes.contains_key(&note.from));
         if open.is_empty() {
             return Ok(());
         }
-        let Some(what) = done.take() else {
+        let Some(what) = answer.done.take() else {
             let open: Vec<String> = open.iter().map(Note::to_string).collect();
             // An answer without `--again` would pass over the version that this call tries anew.
-            let words = if again { "--again --done" } else { "--done" };
+            let words = if answer.again { "--again --done" } else { "--done" };
             return Err(Refusal::new(format!(
                 "{} asks something of the company:\n{}\n`co version next {words} \"<what you did>\"` goes on",
                 next.version,
