@@ -160,6 +160,7 @@ Each file of the settings, those it leaves out too, is explained in its example,
 | [`routing.toml`](crates/co-fixtures/build/routing.toml) | which reviews a change needs, who is asked, and which members hear of their next piece |
 | [`approvals.toml`](crates/co-fixtures/build/approvals.toml) | who merges and releases what, and what no stored text may hold |
 | [`app.toml`](crates/co-fixtures/build/app.toml) | the GitHub App's id, key file and installations |
+| [`aws.toml`](crates/co-fixtures/build/aws.toml) | the AWS accounts a member gets short sessions of, and what cuts each |
 | [`reviews.toml`](crates/co-fixtures/build/reviews.toml), [`limits.toml`](crates/co-fixtures/build/limits.toml) | the roles that review, what a member never takes, and the words that keep an ask with its reader |
 | [`second-look.toml`](crates/co-fixtures/build/second-look.toml) | who reads a request again after a push |
 | [`asks.toml`](crates/co-fixtures/build/asks.toml) | whose turn is held while a reply asks the owner something that stands on no list |

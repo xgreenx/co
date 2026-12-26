@@ -14,6 +14,7 @@
 pub mod cmd {
     pub mod agent;
     pub mod awaited;
+    pub mod aws;
     pub mod callers;
     pub mod claude;
     pub mod company;
@@ -84,13 +85,13 @@ use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::outbox::Outbox;
 use cmd::msg::{Desk, Msg, MsgCommand};
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, callers::CallersArgs, claude::ClaudeArgs, company::CompanyArgs,
-    daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs,
-    ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs, names::NamesArgs,
-    page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
-    run::start::StartCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackArgs,
-    staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs,
-    update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
+    agent::AgentArgs, awaited::WaitCommand, aws::AwsArgs, callers::CallersArgs, claude::ClaudeArgs,
+    company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, docker::DockerArgs, hook::HookArgs,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, lock::LockArgs, memory::MemoryArgs, msg::MsgArgs,
+    names::NamesArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs,
+    run::RunCommand, run::start::StartCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
+    slack::SlackArgs, staff::StaffArgs, task::TaskArgs, tell::TellArgs, timeout::TimeoutArgs, update::CommandsArgs,
+    update::UpdateArgs, update::version::VersionArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -1063,6 +1064,8 @@ pub enum Area {
     Disk(DiskArgs),
     /// The virtual machine Docker runs in: whether it is on, and who holds it until when. It runs only while held.
     Docker(DockerArgs),
+    /// Short sessions of the company's AWS accounts, cut to what `aws.toml` allows.
+    Aws(AwsArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
@@ -1102,6 +1105,7 @@ impl Command for Area {
             Area::Update(args) => args.queue(),
             Area::Version(args) => args.queue(),
             Area::Lock(args) => args.queue(),
+            Area::Aws(args) => args.queue(),
             Area::Commands(args) => args.queue(),
             Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
@@ -1159,6 +1163,7 @@ impl Command for Area {
             Area::Update(args) => checked.hand(ctx, args),
             Area::Version(args) => checked.hand(ctx, args),
             Area::Lock(args) => checked.hand(ctx, args),
+            Area::Aws(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
             Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),

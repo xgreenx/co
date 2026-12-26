@@ -1,7 +1,7 @@
 //! The lock of macOS that a member's commands start under: what stands in a closed place is not read, listed, written
 //! or renamed, however a command spells it. co writes its files into one folder; a script there starts each command.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
@@ -47,6 +47,32 @@ pub struct Lock {
     /// laying says nothing of it, nor of what lies below it.
     #[serde(default)]
     pub harmless: Vec<LockedPath>,
+    /// The variables that a locked command starts with, each a path: a program then reads the file made for it in place of
+    /// one whose keys the lock closes. A command can set another value.
+    #[serde(default)]
+    pub vars: BTreeMap<Variable, LockedPath>,
+}
+
+/// The name of a variable of the environment.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Variable(String);
+
+/// A text that names no variable.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("`{0}` names no variable: capital letters, digits and `_` alone, a letter first")]
+pub struct NoVariable(String);
+
+impl TryFrom<String> for Variable {
+    type Error = NoVariable;
+
+    fn try_from(text: String) -> Result<Variable, NoVariable> {
+        let names = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
+        match text.starts_with(|c: char| c.is_ascii_uppercase()) && text.chars().all(names) {
+            true => Ok(Variable(text)),
+            false => Err(NoVariable(text)),
+        }
+    }
 }
 
 /// An application's bundle identifier.
@@ -501,7 +527,14 @@ impl LockFolder {
 
     /// Each file co lays there for `lock`: its name, its text and its mode.
     fn files(&self, lock: &Lock) -> [(&'static str, String, u32); 3] {
-        let script = include_str!("lock/run.sh").replace("@FOLDER@", &self.folder.to_string_lossy());
+        // Neither a name nor a path can hold a quote.
+        let vars = lock.vars.iter().map(|(Variable(name), path)| {
+            let path = path.spelled(&self.home);
+            format!("export {name}='{}'\n", path.display())
+        });
+        let script = include_str!("lock/run.sh")
+            .replace("@FOLDER@", &self.folder.to_string_lossy())
+            .replace("@VARS@\n", &vars.collect::<String>());
         [
             ("profile.sb", self.profile(lock), 0o600),
             ("sign", "read outside the lock alone\n".to_owned(), 0o600),
