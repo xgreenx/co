@@ -1481,7 +1481,7 @@ fn co_s_repository_is_public_without_a_word_of_the_settings() -> Outcome {
         let out = String::from_utf8(ran.stdout)?;
         let repos = out
             .lines()
-            .skip(1)
+            .skip(2)
             .filter_map(|line| line.strip_prefix("# "));
         Ok(repos.map(str::to_owned).collect())
     };

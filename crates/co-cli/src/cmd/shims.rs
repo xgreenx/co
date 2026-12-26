@@ -58,7 +58,6 @@ use co_core::{
     Refusal,
     System,
     SystemClock,
-    company::PUBLIC_REPOSITORIES,
     daemon::ask,
 };
 use co_github::{
@@ -140,13 +139,12 @@ impl Command for ShimsArgs {
                 let clones = ctx.company.build().path().join("git-hooks/public.config");
                 // git says nothing of an included file that is missing.
                 if app
-                    && !PUBLIC_REPOSITORIES.is_empty()
                     && fs::read_to_string(&clones).ok() != Some(PublicClones.to_string())
                 {
                     writeln!(
                         ctx.out,
-                        "co shims: {} is not what `co hook clones` prints, so a clone of a public repository may lack its \
-                         hooks and address: write it there",
+                        "co shims: {} is not what `co hook clones` prints, so the company's checkout may lack its settings, and a \
+                         clone of a public repository its hooks and address: write it there",
                         clones.display()
                     )
                     .map_err(|e| Refusal::new(format!("shims: {e}")))?;

@@ -162,6 +162,27 @@ fn nothing_under_the_lock_takes_it_off() -> Outcome {
     Ok(())
 }
 
+/// A new name for a kept file would write it by that name, so none is made, the second try neither. Break: leave `kept`
+/// out of the profile, and the link stands and writes the file.
+#[test]
+#[cfg(target_os = "macos")]
+fn a_kept_file_gets_no_new_name_under_the_lock() -> Outcome {
+    let home = Home::open()?;
+    for line in [
+        "ln settings.json linked && echo x >> linked",
+        "ln -f settings.json work/linked && echo x >> work/linked",
+    ] {
+        for _ in 0..2 {
+            let (went, said) = home.runs("member", line)?;
+            assert!(!went, "{line}: {said}");
+        }
+    }
+    assert!(!home.folder.join("linked").exists());
+    assert!(!home.folder.join("work/linked").exists());
+    assert_eq!(fs::read_to_string(home.folder.join("settings.json"))?, "{}");
+    Ok(())
+}
+
 /// Breaks: leave the places out of the reading profile, and the lead reads the word; let a closed file or a folder above
 /// one be renamed or linked, and it reads where it went; close folders or writes in it, and the listing or the switch
 /// is refused.
@@ -515,21 +536,18 @@ fn a_session_that_is_not_locked_runs_as_without_the_lock() -> Outcome {
     Ok(())
 }
 
-/// Breaks: set it for every session, and the owner's programs read the members' file; set it for a reader too, and a
-/// lead loses its own; or set none.
+/// A reader's programs read where the lock leaves them as a member's do: its own files may stand closed. Breaks: set
+/// them for every session, and the owner's programs read the members' file; set them for the whole lock alone, and a
+/// lead's `aws` or `docker` reads a closed file; or set none.
 #[test]
 #[cfg(target_os = "macos")]
 fn a_locked_command_alone_starts_with_the_variables_of_the_table() -> Outcome {
     let home = Home::open()?;
     let line = "echo \"$OWN_CONFIG\"";
     let path = format!("{}/work/a word\n", home.folder.display());
-    assert_eq!(home.runs("member", line)?, (true, path));
+    assert_eq!(home.runs("member", line)?, (true, path.clone()));
+    assert_eq!(home.runs("lead", line)?, (true, path));
     assert_eq!(home.runs("owner", line)?, (true, "\n".to_owned()));
-    assert_eq!(
-        home.runs("lead", line)?,
-        (true, "\n".to_owned()),
-        "a reader keeps its own"
-    );
     Ok(())
 }
 
