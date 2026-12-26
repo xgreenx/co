@@ -1,0 +1,2 @@
+- **Lints ask about a change of Rust,** each `told` until `lints.toml` says otherwise:
+  - `nested-deep` and `nested-too-deep`: a block stands more than five or six levels deep.

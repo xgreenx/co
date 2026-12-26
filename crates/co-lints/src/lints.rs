@@ -65,13 +65,29 @@ pub enum LintMode {
 
 impl Lint {
     /// Every lint.
-    pub const ALL: &[Lint] = &[Lint {
-        name: FREE_FUNCTION,
-        question: "Why is this no method of its first parameter's type?",
-        starts: LintMode::Refuse,
-        reads: &[".rs"],
-        finds: Finds::InChange,
-    }];
+    pub const ALL: &[Lint] = &[
+        Lint {
+            name: FREE_FUNCTION,
+            question: "Why is this no method of its first parameter's type?",
+            starts: LintMode::Refuse,
+            reads: &[".rs"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "nested-deep",
+            question: "Can the inner part be a function of its own, or an early return take a level away?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.nested_past(5)),
+        },
+        Lint {
+            name: "nested-too-deep",
+            question: "Which part becomes a function of its own?",
+            starts: LintMode::Told,
+            reads: &[".rs"],
+            finds: Finds::InFile(|file| file.nested_past(6)),
+        },
+    ];
 
     /// The lint called `name`; none where there is none, as of a later version.
     fn called(name: &str) -> Option<&'static Lint> {
