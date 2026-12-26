@@ -614,20 +614,20 @@ mod file_text {
         }
     }
 
-    /// Breaks: ask for each file on its own; or hand a file's text on under another's path.
+    /// The answer is GitHub's own to this query about `octocat/Hello-World`, whose head has no `no/such.file`. Breaks: ask
+    /// for each file on its own; hand a file's text on under another's path; or take a file that the answer leaves out
+    /// for one that is not there.
     #[test]
     fn many_files_are_asked_in_one_call() {
-        let script = ScriptedGh::new(&[Answer::ok(format!(
-            r#"{{"data": {{"repository": {{"commit": {{"oid": "{HEAD}"}}, "f0": {{"text": "a"}}, "f1": null, "f2": {{"text": "c"}}}}}}}}"#
-        ))]);
-        let texts = script
-            .gh()
-            .file_texts(&repo("o/r"), &["a", "b", "c"], "HEAD")
-            .expect("the texts");
+        let told = r#"{"data":{"repository":{"commit":{"oid":"7fd1a60b01f91b314f59955a4e4d4e80d8edf11d"},"f0":{"text":"Hello World!\n"},"f1":null}}}"#;
+        let script = ScriptedGh::new(&[Answer::ok(told), Answer::ok(told)]);
+        let texts = |paths: &[&str]| script.gh().file_texts(&repo("octocat/Hello-World"), paths, "HEAD");
+        let two = texts(&["README", "no/such.file"]).expect("the texts");
         assert_eq!(script.calls().len(), 1);
-        assert_eq!(texts["a"].as_deref(), Some("a"));
-        assert_eq!(texts["b"], None);
-        assert_eq!(texts["c"].as_deref(), Some("c"));
+        assert_eq!(two["README"].as_deref(), Some("Hello World!\n"));
+        assert_eq!(two["no/such.file"], None);
+        let short = texts(&["README", "no/such.file", "a third"]);
+        assert!(matches!(short, Err(GitHubError::Shape { .. })), "{short:?}");
     }
 }
 
