@@ -140,7 +140,7 @@ impl DiffArgs {
         let mut change = co.diff(&asked)?;
         // The daemon parses no stranger's text, so the lint of a request from outside the company is read here.
         if pull.outside() {
-            change.push_str(&whole.linted_here(clone.checkout().path()));
+            change.push_str(&whole.linted_here(co.build, clone.checkout().path()));
         }
         // The change is read all the same where what it is for does not read.
         let change = match co.handed(&asked) {

@@ -12,12 +12,16 @@
 
 mod apart;
 mod change;
+mod copies;
 mod find;
 mod foreign;
 mod free;
 mod lints;
 mod standing;
 mod taken;
+mod tree;
+mod untested;
+mod words;
 
 pub use apart::{
     Answers,
@@ -53,3 +57,4 @@ pub use standing::{
     Standing,
     Unread,
 };
+pub use tree::Tree;

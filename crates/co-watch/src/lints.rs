@@ -34,8 +34,10 @@ use co_lints::{
     Lint,
     LintRules,
     Linted,
+    LintsError,
     ReadError,
     Reader,
+    Tree,
 };
 use co_messages::{
     members::KeptStaff,
@@ -71,6 +73,8 @@ pub struct Linter {
     pub copies: Arc<Copies>,
     /// Parses them: a text can end the process that does.
     pub reader: Reader,
+    /// The settings, which say what each lint does.
+    pub build: Build,
 }
 
 /// Why nothing is said of a request.
@@ -85,6 +89,9 @@ pub enum LintError {
     /// The files were not parsed.
     #[error(transparent)]
     Read(#[from] ReadError),
+    /// The settings do not say what each lint does.
+    #[error(transparent)]
+    Rules(#[from] LintsError),
 }
 
 impl Linter {
@@ -95,20 +102,22 @@ impl Linter {
         base: &Sha,
         head: &Sha,
     ) -> Result<Linted, LintError> {
+        let rules = LintRules::of(&self.build)?;
         self.copies
             .reading(repo, (base, head), |clone, start, compare| {
                 let sides = compare.files.iter().map(|file| {
                     let path = file.filename.as_str();
                     (file.previous_filename.as_deref().unwrap_or(path), path)
                 });
-                Linter::read(&self.reader, clone, (start, head), sides)
+                Linter::read((&rules, &self.reader), clone, (start, head), sides)
             })?
     }
 
     /// What the lints say of the change in `clone` from `start` to `head`, by `sides`: the path of each changed file
-    /// before and after. Files that no lint reads are passed over.
+    /// before and after. Files that no lint reads are passed over. Those of the whole repository are read where `rules` let
+    /// a lint run that compares the change with them.
     pub fn read<'p>(
-        reader: &Reader,
+        (rules, reader): (&LintRules, &Reader),
         clone: &Path,
         (start, head): (&Sha, &Sha),
         sides: impl IntoIterator<Item = (&'p str, &'p str)>,
@@ -133,7 +142,25 @@ impl Linter {
                 after: after.get(*new).map(String::as_str),
             })
             .collect();
-        Ok(reader.added(&edited)?.linted())
+        let mut linted = reader.added(&edited)?.linted();
+        let paths: Vec<&str> = edited.iter().map(|file| file.path).collect();
+        let over_tree = rules.over_tree(&paths);
+        if over_tree.is_empty() {
+            return Ok(linted);
+        }
+        let paths = files(head).paths()?;
+        let tree = files(head).texts(paths.lines().filter(|path| Tree::reads(path)))?;
+        match reader.over_tree(&over_tree, &edited, tree) {
+            Ok(finds) => {
+                linted.finds.extend(finds);
+                linted.read.extend(over_tree);
+            }
+            Err(why) => {
+                let why = format!("the repository was not compared with the change: {why}");
+                linted.unread.push(why);
+            }
+        }
+        Ok(linted)
     }
 }
 
@@ -183,8 +210,6 @@ impl Serves for Linter {
 pub struct Lints<G> {
     /// Tells the base's commit of a request.
     pub github: Arc<G>,
-    /// The settings, which say what each lint does.
-    pub build: Build,
     /// Reads the change.
     pub linter: Linter,
     /// Tells the requests under review.
@@ -262,7 +287,7 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Lints<G> {
         let prs: Vec<PullRequestRef> =
             due.iter().map(|request| request.pr.clone()).collect();
         let (tips, _) = Answers::past_limit(self.github.tips(&prs), &prs)?.apart();
-        let rules = LintRules::of(&self.build).map_err(Refusal::of)?;
+        let rules = LintRules::of(&self.linter.build).map_err(Refusal::of)?;
         let mut tells = Vec::new();
         for request in due {
             let Some(tips) = tips.get(&request.pr) else {

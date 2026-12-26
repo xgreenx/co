@@ -17,6 +17,8 @@ use crate::{
         Found,
         LintName,
     },
+    tree::Tree,
+    words::Tongue,
 };
 
 /// The settings' name in the build folder.
@@ -44,6 +46,8 @@ pub struct Lint {
 pub enum Finds {
     /// In one file at a time, in the process that parses it; else why the file does not read.
     InFile(fn(&Edited<'_>) -> Result<Vec<Find>, String>),
+    /// Over the whole repository at the head: a change is compared with what it does not touch.
+    InTree(fn(&Tree<'_>) -> Vec<(String, Find)>),
     /// Over the whole change, by whoever holds what it needs beside the files' texts.
     InChange,
 }
@@ -65,13 +69,29 @@ pub enum LintMode {
 
 impl Lint {
     /// Every lint.
-    pub const ALL: &[Lint] = &[Lint {
-        name: FREE_FUNCTION,
-        question: "Why is this no method of its first parameter's type?",
-        starts: LintMode::Refuse,
-        reads: &[".rs"],
-        finds: Finds::InChange,
-    }];
+    pub const ALL: &[Lint] = &[
+        Lint {
+            name: FREE_FUNCTION,
+            question: "Why is this no method of its first parameter's type?",
+            starts: LintMode::Refuse,
+            reads: &[".rs"],
+            finds: Finds::InChange,
+        },
+        Lint {
+            name: "copied-block",
+            question: "Which one goes?",
+            starts: LintMode::Told,
+            reads: Tongue::ENDINGS,
+            finds: Finds::InTree(|tree| tree.copied()),
+        },
+        Lint {
+            name: "untested-solidity",
+            question: "Which test sees it?",
+            starts: LintMode::Told,
+            reads: &[".sol"],
+            finds: Finds::InTree(|tree| tree.untested()),
+        },
+    ];
 
     /// The lint called `name`; none where there is none, as of a later version.
     fn called(name: &str) -> Option<&'static Lint> {
@@ -92,6 +112,20 @@ impl Lint {
     /// Whether a lint reads the file at `path`.
     pub fn any_reads(path: &str) -> bool {
         Lint::ALL.iter().any(|lint| lint.reads(path))
+    }
+
+    /// What the lint called `name` finds in `tree`, where it is one over a whole repository.
+    pub(crate) fn in_tree(name: &LintName, tree: &Tree<'_>) -> Vec<Found> {
+        let Some(Finds::InTree(finds)) = Lint::called(name.as_str()).map(|lint| lint.finds)
+        else {
+            return Vec::new();
+        };
+        let finds = finds(tree).into_iter().map(|(file, find)| Found {
+            lint: name.clone(),
+            file,
+            find,
+        });
+        finds.collect()
     }
 
     pub(crate) fn reads(&self, path: &str) -> bool {
@@ -178,6 +212,17 @@ impl LintRules {
 
     fn any(&self, does: impl Fn(LintMode) -> bool) -> bool {
         Lint::ALL.iter().any(|lint| does(self.of_lint(lint)))
+    }
+
+    /// The lints over a whole repository that are not off and read one of the files at `paths`.
+    pub fn over_tree(&self, paths: &[&str]) -> Vec<LintName> {
+        let runs = |lint: &&Lint| {
+            matches!(lint.finds, Finds::InTree(_))
+                && self.of_lint(lint) != LintMode::Off
+                && paths.iter().any(|path| lint.reads(path))
+        };
+        let runs = Lint::ALL.iter().filter(runs);
+        runs.map(|lint| LintName::fixed(lint.name)).collect()
     }
 
     /// What the lint called `name` does; nothing where this version has none.
