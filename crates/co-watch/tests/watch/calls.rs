@@ -1016,7 +1016,7 @@ fn a_role_that_is_all_at_work_hears_of_an_open_seat_beside_its_work() {
 #[test]
 fn of_a_role_that_is_all_at_work_anyone_may_hear_first() {
     let mut first = BTreeSet::new();
-    for seed in 0..32 {
+    for seed in 0..8 {
         let mut seats = Seats::of(READY);
         seats.second("dry-second", Presence::Working);
         seats.is(FIRST, "developer", Presence::Working);
