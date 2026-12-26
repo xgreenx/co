@@ -42,6 +42,7 @@ use crate::{
         Own,
         OwnAnswered,
         RowBody,
+        bonded::Sides,
     },
     company::{
         Company,
@@ -446,7 +447,7 @@ impl Company<'_, Store> {
         if reviewer.task.prs.get(pr) == Some(&reviewer.member) {
             return Ok(None);
         }
-        self.ask(texts, questions)?;
+        self.ask(texts, questions, Sides::Unread)?;
         let log = AnswerLog::of(self.store, task_id, pr)?;
         let scopes = match log.here(sha).and_then(|here| here.scopes.clone()) {
             Some(scopes) => scopes,
