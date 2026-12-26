@@ -1,10 +1,14 @@
 //! One more pull request for the reviewers where they have many already.
 
-use co_core::At;
+use std::collections::BTreeMap;
+
+use co_core::{At, PrLinked};
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::tasks::{REPO, URL, pull};
 use co_github::crowd::{Change, Few};
-use co_github::{MainRow, OpenPull};
+use co_github::{Ci, MainRow, OpenPull, RollupState};
 use co_review::crowd::Crowded;
+use co_store::roster::{self, Except};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::fixture::{Desk, Outcome};
@@ -27,9 +31,22 @@ fn open(n: u64, files: &[&str]) -> OpenPull {
     }
 }
 
+/// A desk whose staffed task links each of `requests`, all but PR 9 by the team lead.
+fn linking(requests: &[OpenPull]) -> Outcome<Desk> {
+    let desk = Desk::open()?;
+    for one in requests.iter().filter(|one| one.pr.number != 9) {
+        let linked = PrLinked {
+            url: one.pr.clone(),
+            author: String::new(),
+        };
+        desk.write_as("team-lead", linked)?;
+    }
+    Ok(desk)
+}
+
 /// What a change of `files` with `text` is told beside `others`.
 fn told(others: &[OpenPull], files: &[&str], text: &str) -> Outcome<Option<Crowded>> {
-    let desk = Desk::open()?;
+    let desk = linking(others)?;
     let files: Vec<String> = files.iter().map(|&file| file.to_owned()).collect();
     let change = Change {
         own: None,
@@ -77,12 +94,12 @@ fn a_further_request_waits_while_as_many_as_may_be_are_done() -> Outcome {
 /// Breaks: leave a request itself in the count, or name it as the one to join.
 #[test]
 fn a_draft_is_held_against_the_others_alone() -> Outcome {
-    let desk = Desk::open()?;
     let draft = OpenPull {
         draft: true,
         ..open(1, &["a.rs"])
     };
     let all = [draft, open(2, &["b.rs"]), open(3, &["c.rs"])];
+    let desk = linking(&all)?;
     let goes_into = |own: &OpenPull| -> Outcome<Option<u64>> {
         let change = Change {
             own: Some(own),
@@ -94,6 +111,61 @@ fn a_draft_is_held_against_the_others_alone() -> Outcome {
     };
     let into: Vec<Option<u64>> = all.iter().map(goes_into).collect::<Outcome<_>>()?;
     assert_eq!(into, [Some(2), None, None]);
+    Ok(())
+}
+
+/// Breaks: count a request that no open task links, or one whose rows a hold of the owner's stops.
+#[test]
+fn only_what_a_member_goes_on_with_counts() -> Outcome {
+    let all = [open(1, &["a.rs"]), open(2, &["b.rs"])];
+    let crowded = |desk: &Desk| -> Outcome<bool> {
+        let change = Change {
+            own: None,
+            files: &[],
+            text: "",
+        };
+        Ok(desk.co("developer").crowded(&change, &all, MOST)?.is_some())
+    };
+    assert!(!crowded(&linking(&all[..1])?)?, "nobody of ours linked the second");
+    let desk = linking(&all)?;
+    assert!(crowded(&desk)?);
+    desk.staff(roster::Change::Held {
+        at: "2026-12-17T08:00:00+00:00".parse()?,
+        entry: "the owner's word".to_owned(),
+        words: "stop".to_owned(),
+        except: Except::default(),
+    })?;
+    assert!(!crowded(&desk)?, "both rest");
+    Ok(())
+}
+
+/// Break: read the state of a draft's checks alone, and a workflow that leaves drafts out makes each one finished.
+#[test]
+fn a_draft_whose_tests_did_not_run_is_not_finished() -> Outcome {
+    let draft = OpenPull {
+        draft: true,
+        passed: Some("2026-12-17T08:00:00+00:00".parse()?),
+        ..open(1, &["a.rs"])
+    };
+    let read = |tested: &[&str]| -> Outcome<bool> {
+        let ci = Ci {
+            tests: vec!["ci".to_owned()],
+            passed: tested.iter().map(|&name| name.to_owned()).collect(),
+            ..ci_at("a".repeat(40), Some(RollupState::Success), "change-1", "main")
+        };
+        let github = FakeGitHub {
+            open_in: BTreeMap::from([(REPO.to_owned(), vec![draft.clone()])]),
+            ci: BTreeMap::from([(draft.pr.to_string(), ci)]),
+            ..FakeGitHub::default()
+        };
+        let [read] = OpenPull::of(&github, &REPO.parse()?)?
+            .try_into()
+            .map_err(|_| "one request")?;
+        let read: OpenPull = read;
+        Ok(read.passed.is_some())
+    };
+    assert!(!read(&["a draft is not tested"])?);
+    assert!(read(&["ci"])?);
     Ok(())
 }
 

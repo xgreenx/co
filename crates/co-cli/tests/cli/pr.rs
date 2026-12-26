@@ -12,7 +12,7 @@ use clap::Parser;
 use co_cli::cmd::company::MergeArgs;
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
-use co_core::{Assigned, Build, PrLinked};
+use co_core::{Assigned, Body, Build, PrLinked, PrRow};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, pull, session};
 use co_fixtures::{Program, account, name};
@@ -897,6 +897,23 @@ impl Joining {
         Joining { case, origin, checkout }
     }
 
+    /// The team lead linked `url` for the row `Bread`.
+    fn links_for_a_row(&self, url: &str) {
+        let (lead, task) = (session("local_team-lead"), &self.case.task);
+        let linked = PrLinked {
+            url: pull(url),
+            author: String::new(),
+        };
+        let row = PrRow {
+            url: pull(url),
+            row: "Bread".to_owned(),
+            beside: Vec::new(),
+        };
+        for body in [Body::from(linked), row.into()] {
+            self.case.folder.append(task, &lead, body, None).expect("the link");
+        }
+    }
+
     fn joins(&self) -> Ran {
         self.case.co("team-lead", &["pr", "join", URL], &self.checkout.path())
     }
@@ -909,11 +926,13 @@ impl Joining {
     }
 }
 
-/// Breaks: push nothing; leave out the piece in the text; tell the author nothing; or leave the own request open.
+/// Breaks: push nothing; leave out the piece in the text; tell the author nothing; leave the row behind; or leave the own
+/// request open.
 #[test]
 fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    joining.links_for_a_row(NEW);
     let ran = joining.joins();
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);
     assert!(
@@ -934,6 +953,9 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
         matches!(told.as_slice(), [one] if one.contains("- c.txt") && one.contains(NEW)),
         "{told:?}"
     );
+    assert!(ran.out.contains(&format!("{URL} is for Bread too now")), "{}", ran.out);
+    let task = joining.case.task();
+    assert_eq!(task.rows_of(&pull(URL)), ["Bread"]);
     let closed = format!("pr close {NEW} --comment Joined into {URL}.");
     assert!(
         joining.case.gh_calls().contains(&closed),
@@ -942,6 +964,18 @@ fn a_join_puts_the_commits_onto_the_other_branch_and_closes_the_own_request() {
     );
     let trees = joining.checkout.path().run(&["worktree", "list"]);
     assert_eq!(trees.lines().count(), 1, "{trees}");
+}
+
+/// Break: join a request that no open task of ours links, such as a person's, and it holds commits nobody asked for.
+#[test]
+fn a_request_no_member_goes_on_with_takes_nothing_in() {
+    let joining = Joining::of("b.txt", "c.txt", &[Listed::of(31, "stranger", "b.txt")], "OPEN");
+    let ran = joining
+        .case
+        .co("team-lead", &["pr", "join", NEW], &joining.checkout.path());
+    assert_ne!(ran.code, Some(0), "{}", ran.out);
+    assert!(ran.err.contains("takes nothing in"), "{}", ran.err);
+    assert_eq!(joining.theirs().lines().count(), 2);
 }
 
 /// Break: close the own request without a look whether the other still takes commits in.
@@ -966,11 +1000,33 @@ fn a_join_whose_last_look_fails_says_what_stands_and_what_is_left() {
     assert!(joining.theirs().contains("c.txt"), "{}", joining.theirs());
     let says = [
         format!("your commits stand on the branch of {URL}"),
-        format!("then close {NEW}"),
+        format!("the notice and the end of {NEW}"),
     ];
     assert!(says.iter().all(|part| ran.err.contains(part)), "{}", ran.err);
     let calls = joining.case.gh_calls();
     assert!(!calls.iter().any(|call| call.starts_with("pr close")), "{calls:?}");
+}
+
+/// Break: refuse the second run, as the other branch has the commits by then, and the own request stays open for good.
+#[test]
+fn a_join_that_broke_off_after_its_push_is_ended_by_the_next_one() {
+    let listed = [Listed::of(9, Joining::THEIRS, "b.txt"), Listed::of(31, BRANCH, "c.txt")];
+    let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
+    let gh = joining.case.tools.path().join("gh");
+    let script = fs::read_to_string(&gh).expect("the stand-in gh");
+    let broken = script.replace("\"pr view \"*) echo", "\"pr view \"*) exit 1; echo");
+    assert_ne!(script, broken);
+    gh.script(&broken).expect("one that does not answer");
+    assert_ne!(joining.joins().code, Some(0));
+    assert_eq!(joining.theirs().lines().count(), 3, "the push went through");
+    gh.script(&script).expect("one that answers");
+    let ran = joining.joins();
+    let calls = joining.case.gh_calls();
+    assert!(
+        calls.iter().any(|call| call.starts_with("pr close")),
+        "{} {calls:?}",
+        ran.err
+    );
 }
 
 /// Breaks: push what conflicts, or leave the folder it was tried in behind.
@@ -996,6 +1052,9 @@ fn a_further_request_is_opened_only_with_a_reason() {
         .collect();
     let joining = Joining::of("b.txt", "c.txt", &listed, "OPEN");
     joining.checkout.path().run(&["fetch", "--quiet", "origin"]);
+    for one in &listed {
+        joining.links_for_a_row(&format!("https://github.com/{REPO}/pull/{}", one.number));
+    }
     let opens = |more: &[&str]| {
         let call = ["gh-app", "gh", "pr", "create", "--title", "x", "-R", REPO, "--body"];
         let call = [&call, more].concat();

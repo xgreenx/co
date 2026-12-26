@@ -11,7 +11,6 @@ use co_github::github::GitHub;
 use co_github::{GitHubError, MainRow, OpenPull};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
-use co_store::index::Index;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -31,9 +30,9 @@ pub struct Crowded<G> {
     pub github: Arc<G>,
 }
 
-/// The requests whose authors heard, by link, while they are open.
+/// The requests whose authors heard, while they are open.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct CrowdedTold(BTreeSet<String>);
+pub struct CrowdedTold(BTreeSet<PullRequestRef>);
 
 /// Why a pass told nothing.
 #[derive(Debug, Error)]
@@ -58,11 +57,11 @@ struct Crowd<'a> {
 }
 
 impl<'a> Crowd<'a> {
-    /// Of `open`, of which `most` may be ready or finished `now`. One of a fork, and one that stands alone, is in
-    /// neither.
-    fn of(open: &'a [OpenPull], most: usize, now: Timestamp) -> Crowd<'a> {
+    /// Of `open`, of which `most` may be ready or finished `now`. One of a fork, one that stands alone and one no member
+    /// goes on with is in neither.
+    fn of(open: &'a [OpenPull], most: usize, now: Timestamp, goes_on: impl Fn(&OpenPull) -> bool) -> Crowd<'a> {
         let mut done: Vec<&OpenPull> = open.iter().filter(|one| !one.fork && one.done(now)).collect();
-        done.retain(|one| !one.change().alone());
+        done.retain(|one| !one.change().alone() && goes_on(one));
         done.sort_by_key(|one| (Reverse(!one.draft), one.opened));
         let join = done.split_off(most.min(done.len()));
         Crowd { stay: done, join }
@@ -89,15 +88,6 @@ impl<'a> Crowd<'a> {
     }
 }
 
-/// Who linked `pr` to an open task of `index`, by session and name.
-fn author(index: &Index, pr: &PullRequestRef) -> Option<(String, String)> {
-    index.open().find_map(|task| {
-        let member = task.self_reviewer(pr)?;
-        let name = task.names.get(member).map_or(member, String::as_str);
-        Some((member.to_owned(), name.to_owned()))
-    })
-}
-
 impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
     const NAME: &'static str = "crowded";
     type Told = CrowdedTold;
@@ -109,27 +99,40 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Crowded<G> {
 
     fn pass(&mut self, told: &mut CrowdedTold, now: Timestamp) -> Result<Vec<Tell>, CrowdedError> {
         let mut tells = Vec::new();
-        let mut open = BTreeSet::new();
+        let mut unread = None;
+        let mut read = false;
         for row in MainRow::all(&self.build)? {
-            let pulls = self.github.open_pulls(&row.repo)?;
-            open.extend(pulls.iter().map(|one| one.pr.to_string()));
-            let crowd = Crowd::of(&pulls, row.most_ready, now);
-            for &one in &crowd.join {
-                if told.0.contains(&one.pr.to_string()) {
+            // One that GitHub does not show the App keeps nobody of the others from hearing.
+            let pulls = match OpenPull::of(&*self.github, &row.repo) {
+                Ok(pulls) => pulls,
+                Err(error) => {
+                    tracing::warn!(repo = %row.repo, %error, "crowded: the open requests did not read");
+                    unread.get_or_insert(error);
                     continue;
                 }
-                let tell = self.staff.read(|index, _| {
-                    let (member, _) = author(index, &one.pr)?;
-                    let text = crowd.told(one, |pr| author(index, pr).map(|(_, name)| name))?;
-                    Some(Tell::ask(member, text, Wake::Now))
-                })?;
-                if let Some(tell) = tell {
-                    told.0.insert(one.pr.to_string());
-                    tells.push(tell);
-                }
+            };
+            read = true;
+            told.0
+                .retain(|pr| pr.repo != row.repo || pulls.iter().any(|one| one.pr == *pr));
+            let heard = self.staff.read(|index, roster| {
+                let author = |pr: &PullRequestRef| roster.goes_on(index.open(), pr);
+                let crowd = Crowd::of(&pulls, row.most_ready, now, |one| author(&one.pr).is_some());
+                let new = crowd.join.iter().filter(|one| !told.0.contains(&one.pr));
+                let tell = |one: &&OpenPull| {
+                    let (member, _) = author(&one.pr)?;
+                    let text = crowd.told(one, |pr| author(pr).map(|(_, name)| name.to_owned()))?;
+                    Some((one.pr.clone(), Tell::ask(member.to_owned(), text, Wake::Now)))
+                };
+                new.filter_map(tell).collect::<Vec<_>>()
+            })?;
+            for (pr, tell) in heard {
+                told.0.insert(pr);
+                tells.push(tell);
             }
         }
-        told.0.retain(|link| open.contains(link));
+        if let Some(error) = unread.filter(|_| !read) {
+            return Err(error.into());
+        }
         Ok(tells)
     }
 }

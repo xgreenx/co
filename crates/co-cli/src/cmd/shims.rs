@@ -17,7 +17,7 @@ use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Acts, Build, Env, Home, Pid, Proc, Refusal};
 use co_core::{Command as Run, CommandRunner as _, System};
 use co_github::crowd::{Change, Few};
-use co_github::{GitHub as _, MainRow};
+use co_github::{GitHub as _, MainRow, OpenPull};
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::env_file::EnvFile;
@@ -361,7 +361,7 @@ impl RealGh<'_> {
         }
         let few = Few::of(&rows, repo);
         let github = self.company.github()?;
-        let open = github.open_pulls(&repo.parse()?)?;
+        let open = OpenPull::of(&github, &repo.parse()?)?;
         let cwd = env::current_dir().map_err(|e| Refusal::new(format!("this process's folder: {e}")))?;
         let own = match &opening.kind {
             OpeningKind::Ready(named) => {

@@ -3,10 +3,12 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-use co_core::At;
+use co_core::{At, PullRequestRef, Repo};
 use jiff::{SignedDuration, Timestamp};
 
-use crate::github::pull_request::OpenPull;
+use crate::github::GitHub;
+use crate::github::error::GitHubError;
+use crate::github::pull_request::{Ci, OpenPull, Outcome};
 use crate::mains::MainRow;
 
 /// How the text of a pull request begins the line that says why it is joined with no other.
@@ -67,6 +69,23 @@ impl Change<'_> {
 }
 
 impl OpenPull {
+    /// The open ones of `repo`, as [`GitHub::open_pulls`] tells them. Of a draft whose head shows no red check, the checks
+    /// that test it are read too: a workflow that leaves drafts out passes on one without a test.
+    pub fn of(github: &impl GitHub, repo: &Repo) -> Result<Vec<OpenPull>, GitHubError> {
+        let mut open = github.open_pulls(repo)?;
+        let passed = open.iter().filter(|one| one.draft && one.passed.is_some());
+        let drafts: Vec<PullRequestRef> = passed.map(|one| one.pr.clone()).collect();
+        if drafts.is_empty() {
+            return Ok(open);
+        }
+        let checks = github.checks(&drafts)?;
+        for one in open.iter_mut().filter(|one| one.draft) {
+            let tested = |ci: &Ci| ci.outcome() == Some(Outcome::Passed);
+            one.passed.take_if(|_| !checks.get(&one.pr).is_some_and(tested));
+        }
+        Ok(open)
+    }
+
     /// Whether it is ready, or a draft that is finished at `now`: its checks passed and nobody pushed to it for a while.
     pub fn done(&self, now: Timestamp) -> bool {
         let rested = At::from(now - RESTS);

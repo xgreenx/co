@@ -2,10 +2,13 @@
 //! ready or finished as may be, and which lies nearest to a change.
 
 use std::fmt;
+use std::sync::Arc;
 
 use co_core::PullRequestRef;
 use co_github::OpenPull;
 use co_github::crowd::{ALONE, Change};
+#[cfg(doc)]
+use co_store::roster::Roster;
 use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks as _};
 
@@ -54,7 +57,8 @@ impl fmt::Display for Crowded {
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Why `change` goes into another of `open`, the open pull requests of its repository, in place of being opened or
-    /// going to its reviewers: `most` others are ready, or finished drafts. None for one that stands alone, and where each of the others does.
+    /// going to its reviewers: `most` others are ready, or finished drafts, each in the hands of a member
+    /// ([`Roster::goes_on`]). None for one that stands alone, and where each of the others does.
     pub fn crowded(
         &self,
         change: &Change<'_>,
@@ -62,21 +66,29 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         most: usize,
     ) -> Result<Option<Crowded>, CompanyError> {
         let own = change.own.map(|own| &own.pr);
-        let others: Vec<&OpenPull> = open.iter().filter(|one| !one.fork && Some(&one.pr) != own).collect();
         let now = self.store.as_ref().now();
-        let done = others.iter().filter(|one| one.done(now)).count();
+        let (listing, roster) = (self.store.as_ref().tasks()?, self.staff()?);
+        let author = |one: &OpenPull| {
+            let open = listing.tasks.iter().map(Arc::as_ref).filter(|task| task.open());
+            roster.goes_on(open, &one.pr).map(|(_, name)| name.to_owned())
+        };
+        let others = open
+            .iter()
+            .filter(|one| !one.fork && Some(&one.pr) != own && one.done(now));
+        let mut others: Vec<&OpenPull> = others.filter(|one| author(one).is_some()).collect();
+        let done = others.len();
         if done < most || change.alone() {
             return Ok(None);
         }
-        let joinable: Vec<&OpenPull> = others.into_iter().filter(|one| !one.change().alone()).collect();
-        let Some(nearest) = change.nearest(&joinable) else {
+        others.retain(|one| !one.change().alone());
+        let Some(nearest) = change.nearest(&others) else {
             return Ok(None);
         };
         Ok(Some(Crowded {
             done,
             most,
             shared: change.shares(nearest).into_iter().map(str::to_owned).collect(),
-            author: self.author_of(&nearest.pr)?.map(|(_, name)| name),
+            author: author(nearest),
             nearest: nearest.clone(),
         }))
     }
@@ -89,16 +101,11 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         Ok(listing.tasks.iter().any(|task| mine(task)))
     }
 
-    /// The member that linked `pr` to an open task, by session and name.
+    /// The member that goes on with `pr`, by session and name ([`Roster::goes_on`]).
     pub fn author_of(&self, pr: &PullRequestRef) -> Result<Option<(String, String)>, CompanyError> {
-        let listing = self.store.as_ref().tasks()?;
-        let open = listing.tasks.iter().filter(|task| task.open());
-        Ok(open
-            .filter_map(|task| {
-                let member = task.self_reviewer(pr)?;
-                let name = task.names.get(member).map_or(member, String::as_str);
-                Some((member.to_owned(), name.to_owned()))
-            })
-            .next())
+        let (listing, roster) = (self.store.as_ref().tasks()?, self.staff()?);
+        let open = listing.tasks.iter().map(Arc::as_ref).filter(|task| task.open());
+        let author = roster.goes_on(open, pr);
+        Ok(author.map(|(member, name)| (member.to_owned(), name.to_owned())))
     }
 }
