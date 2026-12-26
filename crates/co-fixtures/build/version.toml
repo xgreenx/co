@@ -9,7 +9,10 @@
 # A known one with a new cause, or that comes far more often than before, is printed and stops nothing.
 # Before `trial`, `co version` itself lets a released program serve a manager and two members on a store of its own, in
 # `~/.cache/co-trial`, which it keeps where a step fails.
-# Without the file only that runs, once the program has read the settings.
+# After the trials it has the program rehearse the watcher's duties over a copy of the store in `~/.cache/duties`, and a
+# team lead hears what was wrong.
+# `co version next` finds the version by itself and says what it waits for; `--done "<what you did>"` answers it.
+# Without the file only the trial on that store and the rehearsal run, once the program has read the settings.
 
 # How `co version` tries a version and looks at it once it serves.
 trial = []
