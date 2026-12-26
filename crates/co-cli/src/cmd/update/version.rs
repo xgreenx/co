@@ -675,18 +675,26 @@ impl Way<'_> {
         let program = bin.join(Tree::in_files(&checkout)?.binary());
         fs::rename(&laid, &program).at(Stage::Pin)?;
         fs::copy(checkout.join(SETTINGS), Settings::beside(&program)).at(Stage::Pin)?;
+        there.git(&["add", "--", PIN, LOCKED]).at(Stage::Pin)?;
         let laid = match next.made {
-            Made::Release(_) => self.lays(&program, &checkout).at(Stage::Pin)?,
-            // Its commit undoes them with the pin.
+            Made::Release(_) => {
+                let laid = self.lays(&program, &checkout).at(Stage::Pin)?;
+                if !laid.is_empty() {
+                    let add: Vec<&str> = ["add", "--"]
+                        .into_iter()
+                        .chain(laid.iter().map(String::as_str))
+                        .collect();
+                    there.git(&add).at(Stage::Pin)?;
+                }
+                laid
+            }
+            // Its commit undoes them with the pin, and git has them ready for it.
             Made::Merge(_) => {
                 let undone = there.git(&["diff", "--cached", "--name-only"]).at(Stage::Pin)?;
                 let beside = undone.lines().filter(|path| ![PIN, LOCKED].contains(path));
                 beside.map(str::to_owned).collect()
             }
         };
-        let files = [PIN, LOCKED].into_iter().chain(laid.iter().map(String::as_str));
-        let add: Vec<&str> = ["add", "--"].into_iter().chain(files).collect();
-        there.git(&add).at(Stage::Pin)?;
         there
             .git(&["commit", "--quiet", "--signoff", "-m", &next.title()])
             .at(Stage::Pin)?;
