@@ -69,6 +69,14 @@ impl<T: DeserializeOwned + Default> StateFile<T> {
         Ok(StateFile { path, saved })
     }
 
+    /// The default state, which the next save writes to `path` over what stands there.
+    pub(crate) fn fresh(path: PathBuf) -> StateFile<T> {
+        StateFile {
+            path,
+            saved: T::default(),
+        }
+    }
+
     /// The state last saved.
     pub fn state(&self) -> &T {
         &self.saved

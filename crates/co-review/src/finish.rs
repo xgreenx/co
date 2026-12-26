@@ -13,6 +13,7 @@ use co_ledger::decisions::Ledger;
 use co_messages::envelope::MessageId;
 use co_store::called::called;
 use co_store::order::Subtask;
+use co_store::raised::TaskQuestions;
 use co_store::roster::Roster;
 use co_store::task::{Task, Tasks};
 use co_store::{LastPlanned, Plan, Row, Wait, Waits};
@@ -131,6 +132,8 @@ pub struct Closed {
     pub others: Vec<(String, Row)>,
     /// The open pull requests its text names and its owner did not link.
     pub named: Vec<PullRequestRef>,
+    /// The open questions read before the write, kept for post-finish checks.
+    pub questions: TaskQuestions,
 }
 
 /// What `co finish` came to.
@@ -318,11 +321,10 @@ struct States {
 
 impl States {
     fn read(
-        tasks: &impl Tasks,
+        tasks: &[Arc<Task>],
         github: Option<&impl GitHub>,
         asked: impl IntoIterator<Item = PullRequestRef>,
     ) -> Result<States, CompanyError> {
-        let tasks = tasks.tasks()?.tasks;
         let mut settled = Vec::new();
         let mut unknown = Vec::new();
         for pr in asked.into_iter().collect::<BTreeSet<_>>() {
@@ -502,11 +504,17 @@ impl Company<'_> {
         });
         let asked = linked.chain(PullRequestRef::linked(&row.line)).chain(given);
         // A row given up is asked for no proof, so it ends while GitHub is silent too.
-        let states = match how {
-            How::Done(_) if !row.closed() => States::read(&**store, github, asked)?,
-            How::Done(_) | How::Dropped(_) => States { settled: Vec::new() },
+        let (states, told) = match row.closed() {
+            true => (States { settled: Vec::new() }, TaskQuestions::default()),
+            false => {
+                let tasks = store.tasks()?.tasks;
+                let states = match how {
+                    How::Done(_) => States::read(&tasks, github, asked)?,
+                    How::Dropped(_) => States { settled: Vec::new() },
+                };
+                (states, self.questions_of(&tasks)?)
+            }
         };
-        let told = self.questions_of(&store.tasks()?.tasks)?;
         // The queue's files are read before the store is locked.
         let runs = match how {
             How::Done(done) if !row.closed() => self.runs(&task, &row, done)?,
@@ -515,8 +523,6 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let staff = self.staff()?;
-            let tasks = write.tasks()?.tasks;
-            let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
             let row = Company::one_row(task_id, &*write.plan(&task.id)?, &words)?;
             let owner = self.owner_ended(&task, &staff, &row, how)?;
             if row.closed() {
@@ -538,6 +544,8 @@ impl Company<'_> {
                 ))
                 .into());
             }
+            let tasks = write.tasks()?.tasks;
+            let before = Waits::of(&tasks, |id| write.plan(id), &told)?;
             let own = task.member_of(&self.session).unwrap_or(&self.session.id);
             let by = task.name_of(own, &staff).to_owned();
             let (state, results, dropped, parts, beside, met) = match how {
@@ -649,6 +657,7 @@ impl Company<'_> {
                 beside,
                 others,
                 named,
+                questions: told,
             })))
         })
     }

@@ -19,6 +19,7 @@ use co_fixtures::tasks::{
 use co_github::{Carry, Known, Tips};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
+use co_sys::Used;
 
 const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// A repo a task takes on while it runs, lowercase as intake keeps it.
@@ -924,6 +925,10 @@ fn a_write_reads_only_what_it_changed_itself() {
         write.append("T-0002", step(Step::Triage, ""), writer, None)?;
         write.replace("T-0002", TaskFile::Plan, |_| Ok::<_, LoadError>(row.to_owned()), "plan")?;
         let seen = write.tasks()?;
+        let looks_after_first = Used::so_far().looks;
+        let again = write.tasks()?;
+        assert_eq!(Used::so_far().looks, looks_after_first);
+        assert_eq!(again.tasks.len(), seen.tasks.len());
         assert!(seen.broken.is_empty(), "{:?}", seen.broken);
         let ids: Vec<&str> = seen.iter().map(|task| &*task.id).collect();
         assert_eq!(ids, ["T-0001", "T-0002", "T-0003"]);

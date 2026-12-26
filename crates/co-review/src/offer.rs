@@ -95,7 +95,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Ok(Whose::Unsaid);
         };
         let told = match files.lets(&request) {
-            Ok(Files::Pass(told)) => told,
+            // The offer's checks say that it passed already.
+            Ok(Files::Clean(_)) => None,
+            Ok(Files::Pass(told)) => Some(told),
             Ok(Files::Elsewhere) if only_settings => return Ok(Whose::NotYet),
             Ok(Files::Elsewhere) => None,
             Ok(Files::Faulty(why)) => return Ok(Whose::Faulty(why)),
