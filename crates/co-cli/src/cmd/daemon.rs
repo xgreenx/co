@@ -695,8 +695,8 @@ impl Daemon {
         staff: Arc<KeptStaff>,
         checks: Arc<HeadChecks<Gh>>,
         complete: Arc<dyn HearsComplete>,
-        clock: Arc<SystemClock>,
     ) -> Result<Notices, Refusal> {
+        let clock = Arc::new(SystemClock);
         let reach = Arc::new(Wakeable {
             processes: Arc::new(Machine::of(self.home.clone(), Arc::clone(&staff), clock.clone())),
             ringer: RingState::file(&self.home),

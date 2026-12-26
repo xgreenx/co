@@ -74,7 +74,6 @@ impl Common<'_> {
             staff.clone(),
             checks.clone(),
             Arc::new(self.merge_looks.clone()),
-            self.clock.clone(),
         )?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
