@@ -388,7 +388,7 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         if let Some(state) = self.read.borrow().get(task.as_str()) {
             return state.clone();
         }
-        let state = match self.tasks.load(task.as_str()) {
+        let state = match self.tasks.shared(task.as_str()) {
             Ok(read) => Some(Rc::new(State {
                 open: read.open(),
                 plan: OnceCell::new(),
