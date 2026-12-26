@@ -122,7 +122,8 @@ impl Book {
         options
     }
 
-    /// Where the file is written anew before it takes the place of `path`.
+    /// Where the file is written anew before it takes the place of `path`. Its name is always the same, so that one a power
+    /// cut left behind is found at the next open, and goes: it holds what people wrote.
     fn spare(path: &Path) -> PathBuf {
         path.with_extension("new")
     }

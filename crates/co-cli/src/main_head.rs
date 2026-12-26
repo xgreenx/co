@@ -121,8 +121,7 @@ impl MainHead<'_> {
     /// settings sends the address elsewhere, read with the git `env` finds.
     pub(crate) fn address(main: &Path, env: &Env) -> Result<String, Refusal> {
         let told = |args: &[&str]| -> Result<String, Refusal> {
-            let argv = ["git"].iter().chain(args).map(|&arg| arg.to_owned());
-            let git = Command::new(argv, FETCH).cwd(main).env(env.clone());
+            let git = Command::git(args, FETCH).cwd(main).env(env.clone());
             let done = System::default()
                 .run(&git)
                 .map_err(|e| Refusal::new(format!("git {}: {e}", args.join(" "))))?;

@@ -39,6 +39,8 @@ enum Jobs {
     NoMachine,
     /// A newer push came before any started.
     Cancelled,
+    /// A person stopped it while its tests ran.
+    Stopped,
     /// One failed, and GitHub no longer has its log.
     OldRed,
 }
@@ -49,7 +51,7 @@ impl Jobs {
         match self {
             Jobs::Passed => Conclusion::Success,
             Jobs::SecondTry | Jobs::Red(_) | Jobs::RedPage | Jobs::NoMachine | Jobs::OldRed => Conclusion::Failure,
-            Jobs::Cancelled => Conclusion::Cancelled,
+            Jobs::Cancelled | Jobs::Stopped => Conclusion::Cancelled,
         }
     }
 
@@ -75,6 +77,10 @@ impl Jobs {
             ],
             Jobs::Red(_) | Jobs::RedPage | Jobs::OldRed => vec![
                 job("Tests", true, Conclusion::Failure),
+                job("ci", true, Conclusion::Failure),
+            ],
+            Jobs::Stopped => vec![
+                job("Tests", true, Conclusion::Cancelled),
                 job("ci", true, Conclusion::Failure),
             ],
             Jobs::NoMachine => vec![given_up(), job("ci", false, Conclusion::Skipped)],
@@ -397,11 +403,14 @@ fn a_run_without_a_machine_is_told_to_the_lead_as_that() {
     assert_eq!(daemon.next(), ("local_team-lead".to_owned(), none, Wake::Ride));
 }
 
-/// Break: count a run cancelled before any job started as red, and each merge that follows another closely is blamed.
+/// Breaks: count a run cancelled before any job started as red, and each merge that follows another closely is blamed; or
+/// one that a person stopped, and whoever merged last is.
 #[test]
 fn a_cancelled_run_is_told_to_nobody() {
-    let branch = Branch::of(&[(8, Jobs::Passed), (9, Jobs::Cancelled)], REPAIR);
-    branch.daemon().quiet();
+    for cancelled in [Jobs::Cancelled, Jobs::Stopped] {
+        let branch = Branch::of(&[(8, Jobs::Passed), (9, cancelled)], REPAIR);
+        branch.daemon().quiet();
+    }
 }
 
 /// Break: wait for news alone, and a red main nobody repairs is told to nobody on a quiet evening.

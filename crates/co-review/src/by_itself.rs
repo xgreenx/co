@@ -164,6 +164,41 @@ impl Leaves {
         }
     }
 
+    /// Whether a person's merge settles it on `repo`: it keeps the line from merging by itself, not from a merge by hand.
+    /// A red branch stops a merge by hand only where a `[[main]]` row of `mains` for it says `stops_merges`.
+    fn is_for_a_person(&self, repo: &Repo, mains: &[MainRow]) -> bool {
+        match self {
+            Leaves::NoWord
+            | Leaves::Joint
+            | Leaves::ByHand(_)
+            | Leaves::Fork
+            | Leaves::Commit { .. }
+            | Leaves::Person { .. }
+            | Leaves::Stranger { .. }
+            | Leaves::Unchecked
+            | Leaves::Unwatched(_)
+            | Leaves::Unsaid { .. } => true,
+            Leaves::Stop(stop) => stop.kind == StopKind::ToRead,
+            Leaves::Red { branch, .. } => !mains
+                .iter()
+                .any(|row| row.stops_merges && row.repo == *repo && row.branch == *branch),
+            Leaves::Unlinked
+            | Leaves::NoLine
+            | Leaves::NoCommit(_)
+            | Leaves::After(_)
+            | Leaves::Closed(_)
+            | Leaves::Circle(_)
+            | Leaves::Work(_)
+            | Leaves::Running
+            | Leaves::Unsettled
+            | Leaves::Moved(_)
+            | Leaves::Owner(_)
+            | Leaves::Method(_)
+            | Leaves::Headless(_)
+            | Leaves::Faulty(_) => false,
+        }
+    }
+
     /// Who clears it.
     fn clears(&self) -> &'static str {
         match self {
@@ -291,6 +326,17 @@ impl Leaves {
     }
 }
 
+/// Where a merge line that a person merges stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hand {
+    /// Only a person's merge is missing: why it is left to one, a line each.
+    Ready(Vec<String>),
+    /// Only a person's merge is missing, once they read what stops it: it merges in a call of its own with `--read`.
+    Read(Vec<String>),
+    /// Something else is missing first, with who clears it.
+    Missing(String),
+}
+
 /// What was found of one request.
 #[derive(Clone, Debug)]
 pub struct Found {
@@ -310,6 +356,25 @@ impl Found {
             leaves,
             merge: None,
         }
+    }
+
+    /// Where the line stands for a person who merges it; none where it has no line, or nothing but time and events keeps
+    /// it from merging by itself.
+    pub fn by_hand(&self, mains: &[MainRow]) -> Option<Hand> {
+        let repo = &self.line.as_ref()?.pr.repo;
+        let personal = |why: &&Leaves| why.is_for_a_person(repo, mains);
+        if !self.leaves.iter().any(|why| personal(&why)) {
+            return None;
+        }
+        if let Some(why) = self.leaves.iter().find(|why| !personal(why)) {
+            return Some(Hand::Missing(format!("{why} ({})", why.clears())));
+        }
+        let why = self.leaves.iter().map(ToString::to_string).collect();
+        let read = |why: &Leaves| matches!(why, Leaves::Stop(stop) if stop.kind == StopKind::ToRead);
+        Some(match self.leaves.iter().any(read) {
+            true => Hand::Read(why),
+            false => Hand::Ready(why),
+        })
     }
 
     /// What becomes of the line. What passes by itself is told of nobody, and what else there is once it has passed.

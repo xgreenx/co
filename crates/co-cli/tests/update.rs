@@ -1313,7 +1313,7 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
         ("a test that hung", red, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "timed_out")])
         }),
-        ("a stop by a person", red, |s| {
+        ("a stop by a person", open, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "cancelled")])
         }),
         ("one red while another waits", red, |s| {

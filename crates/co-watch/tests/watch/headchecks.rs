@@ -1,7 +1,7 @@
 //! How often GitHub is read for the checks at a PR's head, over the events of its CI.
 
 use co_core::{Clock as _, PullRequestRef, SystemClock};
-use co_fixtures::github::{Answer, ScriptedGh};
+use co_fixtures::github::{Answer, SIGNED_OFF, ScriptedGh};
 use co_github::{Ci, Gh};
 use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
@@ -17,8 +17,6 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const RUNNING: &str = include_str!("headchecks/running.json");
 const RED: &str = include_str!("headchecks/red.json");
 const ENDED: &str = include_str!("headchecks/ended.json");
-/// One check of an app passed, and no workflow was made.
-const SIGNED_OFF: &str = include_str!("headchecks/signed-off.json");
 
 /// The checks of [`PR`], and the `gh` that answers for GitHub.
 struct Asked {

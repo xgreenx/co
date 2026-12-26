@@ -96,7 +96,7 @@ pub struct JobAttempt {
     pub machine: bool,
     /// How far it got.
     pub status: RunStatus,
-    /// Its conclusion once it ended.
+    /// Its conclusion once it ended: [`Conclusion::TimedOut`] where its time limit cut it off.
     pub conclusion: Option<Conclusion>,
     /// When it started; for one that waits, when it was queued.
     pub started: Option<At>,
@@ -154,7 +154,15 @@ pub struct Annotation {
     pub message: String,
 }
 
+/// How GitHub notes on a job that its time limit cut it off. The job's conclusion says `cancelled` then too.
+const OVER_TIME: &str = "exceeded the maximum execution time";
+
 impl Annotation {
+    /// Whether it says that the time limit cut the job off.
+    pub(crate) fn over_time(&self) -> bool {
+        self.message.contains(OVER_TIME)
+    }
+
     /// Whether `message`, an annotation's, says GitHub did not start the job because of the account's billing.
     pub fn billing(message: &str) -> bool {
         BILLING.iter().any(|words| message.contains(words))
