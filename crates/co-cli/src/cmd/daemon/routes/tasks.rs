@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use co_core::StaffLimits;
 use co_messages::msg::buttons::KeptButtons;
 use co_page::deploys::TaskDeploys;
 use co_page::history::TaskHistory;
@@ -89,7 +88,7 @@ impl Common<'_> {
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
-            at_work: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            at_work: self.daemon.standings(&self.room),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),

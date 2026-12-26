@@ -1,5 +1,6 @@
 //! `co verdict`: a session's verdict in its role on a pull request, a release, a push or the route.
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::Write;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Args;
+use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Body, Decision, GitDir, MANAGER, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Subject, TEAM_LEAD, TaskId,
@@ -51,6 +53,10 @@ pub struct VerdictArgs {
     /// Comma-separated checks that passed.
     #[arg(long, default_value = "")]
     pub checks: Keys,
+    /// Why a file of the pull request is critical, with an approve that lacks the check its merge asks of your role: the
+    /// task's team lead gets the sentence, and the merge stays the owner's.
+    #[arg(long, value_name = "WHY")]
+    pub critical: Option<String>,
     /// The verdict's note.
     #[arg(long, default_value = "")]
     pub note: String,
@@ -200,6 +206,64 @@ impl VerdictArgs {
         Ok(EarlyFile::of(&place.state_dir()?, &reviewer, pr))
     }
 
+    /// What the task's team lead hears of `pr` where `--critical` says why the company does not merge it. Refuses an approve
+    /// at the head that lacks a check which the merge asks of the reviewer's role and says neither, and `--critical` where
+    /// nothing asks for one.
+    fn critical(
+        &self,
+        co: &Company<'_>,
+        pr: &PullRequestRef,
+        live: Option<&Live>,
+        approves: bool,
+    ) -> Result<Option<String>, Refusal> {
+        let head = live.zip(self.sha.as_ref()).and_then(|(live, sha)| live.at(sha));
+        let role = match co.reviewer(pr, self.on_behalf.as_deref()) {
+            Ok(reviewer) => Some(reviewer.role),
+            // The verdict itself says why.
+            Err(CompanyError::Refused(_)) => None,
+            Err(other) => return Err(other.into()),
+        };
+        let mut unsaid: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        if approves && let Some((head, role)) = head.zip(role) {
+            for path in &head.files {
+                for (asked, check) in co.config.approvals.merge.asks(&pr.repo, path) {
+                    let paths = unsaid.entry(check).or_default();
+                    if role.as_str() == asked && !paths.contains(&path.as_str()) {
+                        paths.push(path);
+                    }
+                }
+            }
+        }
+        unsaid.retain(|check, paths| !paths.is_empty() && !self.checks.0.iter().any(|said| said == check));
+        let asked: Vec<String> = unsaid
+            .iter()
+            .map(|(check, paths)| format!("`{check}`: {}", paths.join(", ")))
+            .collect();
+        let asked = asked.join("; ");
+        match &self.critical {
+            None if unsaid.is_empty() => Ok(None),
+            None => {
+                let lacks: Vec<&str> = unsaid.into_keys().collect();
+                let checks: Vec<&str> = self.checks.0.iter().map(String::as_str).chain(lacks).collect();
+                Err(Refusal::new(format!(
+                    "no verdict is recorded: the merge asks your approve for a check that it lacks. {asked}. Give \
+                     the same verdict again with one of the two:\n- `--checks {}` where the company may merge it\n- `--critical \
+                     \"<why, in a sentence>\"` where it may not: the team lead gets the sentence",
+                    checks.join(",")
+                )))
+            }
+            Some(_) if unsaid.is_empty() => Err(Refusal::new(
+                "--critical goes with an approve at the head that lacks a check which the merge asks of your role: this \
+                 one lacks none",
+            )),
+            Some(why) if why.trim().is_empty() => Err(Refusal::new("--critical says why, in a sentence")),
+            Some(why) => Ok(Some(format!(
+                "{pr} is approved and critical, so {OWNER} merges it: {}\nLeft out, {asked}",
+                why.trim()
+            ))),
+        }
+    }
+
     /// Refuses the verdict on `pr`, a draft, unless it is its author's, and keeps what `words` say until its reviewer
     /// gives one.
     fn wait(
@@ -320,6 +384,13 @@ impl VerdictArgs {
             };
             self.wait(place, &co, pr, &words)?;
         }
+        let critical = match pr {
+            Some(pr) => {
+                let decision = typed.as_ref().map(Findings::decision).or(self.decision);
+                self.critical(&co, pr, live.as_ref(), decision == Some(Decision::Approve))?
+            }
+            None => None,
+        };
         let clone = pr.and_then(|pr| self.at_hand(&source, pr, live.as_ref()));
         let clone = clone.as_ref().map(AtHand::checkout);
         let judgment = Judgment {
@@ -421,6 +492,13 @@ impl VerdictArgs {
             Post::landed(
                 post.tell(lifted, text, Kind::Notice),
                 format!("the word to {lifted} that its changes ended"),
+            );
+        }
+        if let Some(critical) = critical {
+            let lead = task.lead(&roster.fired).unwrap_or(task.judge(pr));
+            Post::landed(
+                post.tell(lead, critical, Kind::Prompt),
+                format!("the word to the team lead why {pr} is critical"),
             );
         }
         let round = written.round(co.carry.as_mut(), &mut post);

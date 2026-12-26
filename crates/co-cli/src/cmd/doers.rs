@@ -7,11 +7,12 @@ use std::{env, fs};
 
 use co_command::ghapp::{AppConfig, AppError, Mint, Scope};
 use co_command::git::GitValue;
-use co_core::{Acts, ActsError, Approvals, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
+use co_core::{Acts, ActsError, Build, Doer, Home, PullRequestRef, Repo, Sha, SystemClock};
 use co_github::{
     Act, ActError, Acting, AppSignIn, AskAgain, Before, Doers, FetchLogin, Gh, HeldBack, Mirrors, Programs, Seen,
     Source, TakenBack,
 };
+use co_store::settings::Settings;
 use co_sys::FileLock;
 
 /// The folder of the acts' locks in the daemon's state folder.
@@ -53,7 +54,7 @@ impl AppSignIn for Signs {
 pub struct CompanyDoers {
     github: Arc<Gh>,
     app: Arc<dyn Mint + Send + Sync>,
-    approvals: Approvals,
+    settings: Settings,
     /// The folder of the company's own programs.
     programs: PathBuf,
     home: PathBuf,
@@ -67,7 +68,7 @@ impl CompanyDoers {
     pub fn installed(
         github: &Arc<Gh>,
         build: &Build,
-        approvals: &Approvals,
+        settings: &Settings,
         home: &Home,
         state: &Path,
     ) -> Result<CompanyDoers, ActsError> {
@@ -77,7 +78,7 @@ impl CompanyDoers {
         Ok(CompanyDoers {
             github: Arc::clone(github),
             app: Arc::new(build.clone()),
-            approvals: approvals.clone(),
+            settings: settings.clone(),
             programs: Acts::beside(&program),
             home: home.path().to_owned(),
             locks: state.join(LOCKS),
@@ -103,7 +104,7 @@ impl CompanyDoers {
             programs: Programs {
                 folder: self.programs.clone(),
                 home: self.home.clone(),
-                approvals: &self.approvals,
+                approvals: self.settings.now().config.approvals.clone(),
             },
             locks: self.locks.clone(),
             again: AskAgain::default(),

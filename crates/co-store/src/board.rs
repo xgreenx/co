@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::settings::Settings;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Body, Group, Orbit, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId};
 use indexmap::IndexMap;
@@ -57,7 +58,7 @@ pub struct Boards {
     /// The log `co publish` writes, which the table names while commits wait.
     pub publish_log: PathBuf,
     /// What the standing members never take.
-    pub limits: StaffLimits,
+    pub settings: Settings,
     /// The decisions' counts, read at each ask.
     pub decisions: Box<DecisionCounts>,
     /// The questions asked in the tasks.
@@ -69,9 +70,11 @@ impl Boards {
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
         Ok(Printed(match form {
-            Form::Json => Board::asked(&self.store, &self.limits, |tasks| self.questions.of(tasks))?
-                .with_decisions(&decisions)
-                .to_json()?,
+            Form::Json => Board::asked(&self.store, &self.settings.now().limits, |tasks| {
+                self.questions.of(tasks)
+            })?
+            .with_decisions(&decisions)
+            .to_json()?,
             Form::Table => Table::of(&self.store, &self.publish_log, &decisions)?.to_string(),
         }))
     }

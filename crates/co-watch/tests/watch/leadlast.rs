@@ -5,13 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
-use co_core::{Body, Decision, Fix, Group, PrSettled, PrState, Sha, Tags, Trigger, Verdict};
+use co_core::{
+    Body, Build, Config, Decision, Fix, Group, PrSettled, PrState, Sha, StaffLimits, Tags, Trigger, Verdict,
+};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
+use co_fixtures::settings::{configured, settings};
 use co_fixtures::tasks::{HEAD, URL, assigned, blocker, commit_id, linked, pull, resolved, session, verdict_of};
 use co_github::{Head, Login};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
+use co_store::settings::Settings;
 use co_watch::duty::{Duty as _, Passed};
 use co_watch::leadlast::{LeadLast, Looked};
 
@@ -53,7 +57,7 @@ impl Asks {
             sends: desk.duties.sends.clone(),
             carry: desk.carry(&github),
             github,
-            routing: desk.tasks.routing().clone(),
+            settings: settings(StaffLimits::default()),
             looked: Looked::default(),
         };
         Asks { desk, duty }
@@ -480,6 +484,13 @@ fn an_ask_stays_while_github_cannot_tell_whose_turn_it_is() {
     assert_eq!(asks.open(LEAD).0, 1);
 }
 
+/// The settings of a company whose reviewers are called for each request linked from `since` on.
+fn called(since: jiff::Timestamp) -> Settings {
+    let mut config = Config::load(&Build::compiled()).unwrap();
+    config.routing.reviewers_called = Some(since.into());
+    configured(config, StaffLimits::default())
+}
+
 /// Breaks: ask the lead beside the call that asks for the same verdict; leave an older ask for it out beside
 /// that call; or leave the changes to decide to nobody.
 #[test]
@@ -487,12 +498,12 @@ fn a_request_whose_reviewers_are_called_asks_its_lead_for_the_decision_alone() {
     let linked: jiff::Timestamp = "2026-12-17T10:00:00Z".parse().unwrap();
     let mut asks = Asks::waiting();
     assert_eq!(asks.told().len(), 1);
-    asks.duty.routing.reviewers_called = Some(linked.into());
+    asks.duty.settings = called(linked);
     assert_eq!(asks.told(), []);
     assert_eq!(asks.open(LEAD).0, 0, "the lead's call asks for it");
 
     let mut asks = Asks::contested();
-    asks.duty.routing.reviewers_called = Some(linked.into());
+    asks.duty.settings = called(linked);
     asks.desk.at(STOOD);
     assert_eq!(asks.told().len(), 1);
 }

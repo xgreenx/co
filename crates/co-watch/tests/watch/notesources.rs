@@ -3,8 +3,9 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use co_core::{Approvals, At, Build, Config, NoteId, WATCHER};
+use co_core::{Approvals, At, Build, Config, NoteId, StaffLimits, WATCHER};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::settings::settings;
 use co_fixtures::store::Clones;
 use co_ledger::Signature;
 use co_ledger::notes::{Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
@@ -114,7 +115,7 @@ impl Desk {
         let mut duty = NoteSources {
             store: Arc::clone(&self.store),
             github: Arc::new(std::mem::take(&mut self.github)),
-            approvals: Desk::approvals()?,
+            settings: settings(StaffLimits::default()),
         };
         let tells = duty.pass(&mut self.told, NOW.parse::<Timestamp>()?);
         self.github = Arc::into_inner(duty.github).expect("the duty's GitHub");

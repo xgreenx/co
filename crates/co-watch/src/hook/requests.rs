@@ -6,11 +6,12 @@
 use crate::hook::linked::{Linked, since};
 use crate::hook::logged::{Logged, Untold};
 use co_core::company::OWNER;
-use co_core::{At, PullRequestRef, Sha, StaffLimits};
+use co_core::{At, PullRequestRef, Sha};
 use co_github::{Asked, GitHub, Head, SearchKind};
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_store::settings::Settings;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -57,19 +58,19 @@ impl Reviews {
 pub(crate) struct Requests<G> {
     reviews: Reviews,
     staff: Arc<KeptStaff>,
-    limits: StaffLimits,
+    settings: Settings,
     github: Arc<G>,
     searched: bool,
 }
 
 impl<G: GitHub> Requests<G> {
-    /// The requests `reviews` names, read through `staff` and `github`, for a lead `limits` do not keep off; none
+    /// The requests `reviews` names, read through `staff` and `github`, for a lead whom the limits of `settings` do not keep off; none
     /// searched yet.
-    pub(crate) fn of(reviews: Reviews, staff: Arc<KeptStaff>, limits: StaffLimits, github: Arc<G>) -> Requests<G> {
+    pub(crate) fn of(reviews: Reviews, staff: Arc<KeptStaff>, settings: Settings, github: Arc<G>) -> Requests<G> {
         Requests {
             reviews,
             staff,
-            limits,
+            settings,
             github,
             searched: false,
         }
@@ -113,7 +114,7 @@ impl<G: GitHub> Requests<G> {
             });
             let judged: Vec<(PullRequestRef, Sha, At)> = judged.collect();
             let review = index.open().find(|open| open.id == *task);
-            let lead = review.and_then(|review| review.lead(&roster.gone(&self.limits)));
+            let lead = review.and_then(|review| review.lead(&roster.gone(&self.settings.now().limits)));
             (unlinked, judged, lead.map(str::to_owned))
         });
         let (unlinked, judged, lead) = read.map_err(|e| {

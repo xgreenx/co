@@ -13,7 +13,7 @@ impl Starting<'_> {
         let authorless = Authorless {
             staff: Arc::clone(staff),
             sends: self.duties.sends.clone(),
-            limits: daemon.limits()?,
+            settings: daemon.settings.clone(),
             github: daemon.github(),
             known: daemon.known.clone(),
         };

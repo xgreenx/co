@@ -15,7 +15,7 @@ impl Starting<'_> {
             sends: self.duties.sends.clone(),
             github: daemon.github(),
             carry: Arc::clone(&daemon.carry),
-            routing: daemon.config.routing.clone(),
+            settings: daemon.settings.clone(),
             looked: Looked::default(),
         };
         self.start(leads)

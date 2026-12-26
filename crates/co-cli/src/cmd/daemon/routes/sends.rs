@@ -20,6 +20,7 @@ use super::Handlers;
 use crate::cmd::daemon::Daemon;
 use crate::cmd::daemon::common::Common;
 use crate::cmd::daemon::managers::Managers;
+use crate::cmd::daemon::taking::Taking;
 
 impl Common<'_> {
     /// The handlers of a message sent, taken or resolved, of the lists of what is waited for, and of the notice
@@ -61,10 +62,15 @@ impl Common<'_> {
                 room: self.room.clone(),
                 staff: self.staff.clone(),
                 clock: self.clock.clone(),
-                limits: self.limits.clone(),
+                settings: self.daemon.settings.clone(),
             },
         };
         vec![
+            Arc::new(Taking {
+                build: self.daemon.build.clone(),
+                settings: self.daemon.settings.clone(),
+                calls: self.calls.clone(),
+            }),
             Arc::new(Managers::of(&sending, home, &state)),
             Arc::new(Served::<SendRoute, _>::of(called, identify.clone())),
             Arc::new(self.board.clone()),
