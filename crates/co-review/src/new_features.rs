@@ -11,7 +11,7 @@ use co_store::spec::{Building, COLUMNS, FeatureName, Spec};
 use co_store::steps::{GivenSteps, RowList};
 use co_store::store::Write;
 use co_store::task::{TaskFile, Tasks as _};
-use co_store::{Plan, Points, Row};
+use co_store::{Plain, Plan, Points, Row};
 use serde::Deserialize;
 
 use crate::company::{Company, CompanyError, NewTask, Pin};
@@ -273,10 +273,8 @@ impl NewFeatures {
                         (COLUMNS[1], name),
                         ("state", "open"),
                     ];
-                    let plain = [("what", &row.what), ("why", &row.why), ("gives", &row.gives)];
-                    let plain = plain.map(|(name, said)| Some((name, said.as_ref()?.one_line())));
-                    let plain: Vec<(&str, String)> = plain.into_iter().flatten().collect();
-                    let plain: Vec<(&str, &str)> = plain.iter().map(|(name, said)| (*name, said.as_str())).collect();
+                    let plain = row.plain();
+                    let plain = plain.as_ref().map(Plain::cells).unwrap_or_default();
                     plan.with_new_row(&row.label(decision), &cells, &plain)
                 }
             };
@@ -286,6 +284,16 @@ impl NewFeatures {
 }
 
 impl NewRow {
+    /// What it is in plain words; none where the file says not what it does.
+    fn plain(&self) -> Option<Plain> {
+        let said = |cell: &Option<String>| cell.as_ref().map(|cell| cell.one_line());
+        Some(Plain {
+            what: said(&self.what)?,
+            why: said(&self.why),
+            gives: said(&self.gives),
+        })
+    }
+
     /// Its first cell: its word and first sentence in bold, then the rest, and `decision`, which asks for it.
     fn label(&self, decision: Option<DecisionId>) -> String {
         let text = self.text.one_line();
