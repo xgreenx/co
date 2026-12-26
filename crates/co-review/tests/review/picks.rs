@@ -11,7 +11,7 @@ use crate::answers::{Case, OwnEntry};
 use crate::findings::{DROPPED, Found};
 use crate::fixture::{Outcome, approve};
 
-/// Six questions of a developer, three at a time and the first two first, and the one that ends every review.
+/// Seven questions of a developer, three at a time and the first two first, and the one that ends every review.
 const PICKS: &str = r#"
 author = "Show each."
 reviewer = "Before your verdict."
@@ -288,43 +288,26 @@ fn a_role_with_fewer_questions_than_places_is_asked_each_once() -> Outcome {
     Ok(())
 }
 
-/// The questions with `review` as half of the list and "names" and "hack" asked of each review.
-fn halved() -> String {
-    let each = "name = \"own-last\"\nrole = \"developer\"\n";
-    PICKS
-        .replace("review = 3", "review = \"half\"")
-        .replace(each, &format!("{each}each_review = true\n"))
-}
-
 /// Breaks: round half of seven down; ask one that does not fit before one that does, or say nothing of it; ask it anew
 /// before one that nobody was asked.
 #[test]
 fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
     let mut case = Case::picks()?;
-    let seventh = "\n    { name = \"cost\", text = \"What does it cost?\", card = \"cards/developer.md:8\" },\n]\n[[set]]\nname = \"own-last\"";
     let half = PICKS.replace("review = 3", "review = \"half\"");
-    let seven = half.replace(
-        "[{ name = \"plan\", text = \"Which index?\", card = \"cards/developer.md:5\" }]\n[[set]]\nname = \"own-last\"",
-        &format!("[{{ name = \"plan\", text = \"Which index?\", card = \"cards/developer.md:5\" }},{seventh}"),
-    );
-    assert_ne!(seven, half);
-    case.set("questions.toml", &seven)?;
+    case.set("questions.toml", &half)?;
     assert_eq!(
         case.names("peer", URL)?,
         ["caller", "same", "shape", "simpler", "claim"]
     );
 
-    let narrow = seven.replace("any = true", "scopes = [\"sql\"]");
-    case.set("questions.toml", &narrow)?;
+    case.set("questions.toml", &half.replace("any = true", "scopes = [\"sql\"]"))?;
     case.push(&head(1), SHAPE);
     let said = case.before("peer")?.ok_or("nothing")?;
     assert_eq!(names(&said), ["shape", "caller", "same", "simpler", "claim"]);
-    assert!(
-        said.contains("- caller (it does not fit the change: one word answers it)"),
-        "{said}"
-    );
-    assert!(!said.contains("- shape (it does not fit"), "{said}");
-    assert_eq!(case.names("second", URL)?, ["shape", "plan", "cost", "names", "claim"]);
+    let unfit = "(it does not fit the change: one word answers it)";
+    assert!(said.contains(&format!("- caller {unfit}")), "{said}");
+    assert_eq!(said.matches(unfit).count(), 3, "{said}");
+    assert_eq!(case.names("second", URL)?, ["shape", "plan", "names", "hack", "claim"]);
     Ok(())
 }
 
@@ -332,9 +315,10 @@ fn half_of_the_list_is_asked_and_filled_with_what_does_not_fit() -> Outcome {
 #[test]
 fn a_question_for_each_review_is_asked_at_every_head_and_of_every_reviewer() -> Outcome {
     let mut case = Case::picks()?;
-    case.set("questions.toml", &halved().replace("\"half\"", "4"))?;
-    let first = ["names", "hack", "caller", "same", "claim"];
-    assert_eq!(case.names("peer", URL)?, first);
+    let last = "name = \"own-last\"\n";
+    let each = PICKS.replace(last, &format!("{last}each_review = true\n"));
+    case.set("questions.toml", &each.replace("review = 3", "review = 4"))?;
+    assert_eq!(case.names("peer", URL)?, ["names", "hack", "caller", "same", "claim"]);
     assert_eq!(
         case.names("second", URL)?,
         ["names", "hack", "shape", "simpler", "claim"]
