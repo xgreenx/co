@@ -41,6 +41,7 @@ pub mod leadless;
 pub mod leftapprovals;
 pub mod leftrows;
 pub mod listed;
+pub mod mergelooks;
 pub mod moves;
 pub mod next;
 pub mod notesources;

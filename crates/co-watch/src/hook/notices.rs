@@ -44,6 +44,7 @@ use crate::hook::reach::Reach;
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
+use crate::mergelooks::HearsComplete;
 use crate::prs::Hears;
 use co_core::daemon::Serves;
 use co_core::{At, Build, Clock, Home, PrState, PullRequestRef, Refusal, Repo};
@@ -150,6 +151,8 @@ pub struct Ledgers {
     pub settles: Arc<dyn Settles>,
     /// A linked PR's merge, close or reopening, in its tasks.
     pub records: Arc<dyn TaskSettles>,
+    /// What hears of the requests whose reviews are all in.
+    pub complete: Arc<dyn HearsComplete>,
     /// The file of the news not told yet, which the next start tells.
     pub untold: PathBuf,
 }
@@ -174,6 +177,7 @@ impl Notices {
                     notices,
                     settles,
                     records,
+                    complete,
                     untold,
                 },
             unlinked,
@@ -205,6 +209,7 @@ impl Notices {
             co: home.co(),
             settles,
             records,
+            complete,
             requests,
             reports,
             trunk,
@@ -300,8 +305,8 @@ impl Serves for Notices {
 }
 
 /// The worker: the staff it reads tasks and the roster through, what its members never take, the GitHub it re-reads, who
-/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, the
-/// review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
+/// merges each repo's PRs, the parents every `co` process keeps, the `co` a notice names, the log it tells through, what
+/// hears of complete reviews, the review requests and the issues it looks for, the member and thing of each notice it told, when it last told a link
 /// from outside on each PR, whether each contributor is one of a repository's own people, whether what ended while no
 /// daemon ran is still to be read, the news a failed read or notice left untold, oldest first, and the PRs whose head
 /// waits for its first workflow, by when that wait ends, and those pushed to, by when their head has a check if any.
@@ -312,6 +317,7 @@ struct Teller<G> {
     log: Logged,
     settles: Arc<dyn Settles>,
     records: Arc<dyn TaskSettles>,
+    complete: Arc<dyn HearsComplete>,
     requests: Option<Requests<G>>,
     reports: Option<Watch<G>>,
     trunk: Trunk<G>,
